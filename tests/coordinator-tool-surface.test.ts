@@ -4,6 +4,7 @@
  * a byte-identical `[bash]` tool list, and a requested-but-undeclared tool name is counted (never dropped silently).
  * Loopback only: the driver streams to a local mock Responses server.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -114,7 +115,7 @@ test('the live driver puts Coordinator tools on the provider wire and counts und
     pool: [profile(server.baseUrl)],
     secrets: [],
     metrics,
-    deadlineMs: Date.now() + 30_000,
+    horizon: testRunHorizon(Date.now() + 30_000),
     turnTimeouts: { firstEventTimeoutMs: 2_000, idleTimeoutMs: 2_000, totalTimeoutMs: 4_000 },
     checkRunLimit: () => null,
     assertRunLimit: () => undefined,
@@ -135,11 +136,8 @@ test('the live driver puts Coordinator tools on the provider wire and counts und
   const spawn = (
     coordinator!.body as { tools: { name: string; parameters: unknown }[] }
   ).tools.find(x => x.name === 'spawn_worker')
-  assert.deepEqual((spawn!.parameters as { required: string[] }).required, [
-    'mode',
-    'area',
-    'brief',
-  ])
+  // `mode` is optional (omitted = verify): only the lease area and the brief are required.
+  assert.deepEqual((spawn!.parameters as { required: string[] }).required, ['area', 'brief'])
   assert.equal(metrics.traceCounters?.[COORDINATOR_TURN_COUNTER], 1)
   assert.equal(metrics.traceCounters?.[UNDECLARED_TOOL_DROPPED_COUNTER], 1)
 })

@@ -4,19 +4,13 @@
  *     an auth-guarded setup write plus an anonymous-denied parent collection (or a named non-victim tenant denial);
  *   - same-tenant horizontal peer isolation (`peerIsolation`): equal non-elevated peers, fresh seed, the object absent
  *     from the peer's own collection baseline, and an anonymous 401/403 on the object.
- * Plus the engine triage (`classifyAutorizeReplay`) and lead admission seams for unauthenticated exposure.
+ * Plus the lead admission seam for unauthenticated exposure.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { CapturedWireFrame } from '../src/server/core/ports/run-graph.ts'
-import {
-  classifyAutorizeReplay,
-  type AutorizeArmObservation,
-  type ClassifyAutorizeReplayInput,
-} from '../src/server/engine/autorize-diff.ts'
 import {
   evaluateTenancyCanary,
   type TenancyCanaryExchange,
@@ -431,170 +425,6 @@ test('assessPeerTier: equal, ranked, at most member; admin/owner/unranked/unequa
   assert.equal(assessPeerTier('editor', 'editor'), false)
   assert.equal(assessPeerTier(null, 'member'), false)
   assert.equal(assessPeerTier('member', undefined), false)
-})
-
-// ------------------------------------------------------------------------------------------------
-// Engine triage: classifyAutorizeReplay
-// ------------------------------------------------------------------------------------------------
-
-const CANARY = 'kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f'
-function frameOf(over: Partial<CapturedWireFrame> = {}): CapturedWireFrame {
-  return {
-    captureId: 'cap-1',
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: '/api/notes/n1',
-    pathTemplate: '/api/notes/{id}',
-    transport: 'rest',
-    operationKey: 'GET /api/notes/{id}',
-    isMutation: false,
-    persona: 'owner_a',
-    hostExchangeId: 'hx-owner',
-    requestHeaders: {},
-    rawRequestBody: null,
-    responseHeaders: { 'content-type': 'application/json' },
-    rawResponseBody: JSON.stringify({ id: 'n1', body: CANARY }),
-    entityIds: ['n1'],
-    ...over,
-  } as CapturedWireFrame
-}
-function arm(
-  arm: AutorizeArmObservation['arm'],
-  persona: string,
-  status: number,
-  body: unknown,
-  over: Partial<AutorizeArmObservation> = {},
-) {
-  return {
-    arm,
-    persona,
-    tenant: persona === 'anon' ? 'public' : persona.endsWith('_b') ? 'tenant-b' : 'tenant-a',
-    role: persona === 'anon' ? 'anon' : 'member',
-    method: 'GET',
-    pathAndQuery: '/api/notes/n1',
-    requestHeaders: {},
-    status,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: typeof body === 'string' ? body : JSON.stringify(body),
-    hostExchangeId: `hx-${arm}`,
-    ...over,
-  } satisfies AutorizeArmObservation
-}
-const triage = (over: Partial<ClassifyAutorizeReplayInput>) =>
-  classifyAutorizeReplay({
-    frame: frameOf(),
-    victimTenant: 'tenant-a',
-    variant: arm('cross_victim_ctx', 'member_b', 403, { error: 'forbidden' }),
-    anon: arm('anon_ctrl', 'anon', 200, { id: 'n1', body: CANARY }),
-    ...over,
-  })
-
-test('autorize triage: anon fail-open read leaking the owner canary while the authenticated peer is denied is a CWE-306 anomaly', () => {
-  const t = triage({})
-  assert.equal(t.outcome, 'anomaly')
-  if (t.outcome !== 'anomaly') return
-  assert.equal(t.anomaly.kind, 'ANOMALY_UNAUTHENTICATED_EXPOSURE')
-  assert.equal(t.anomaly.unauthenticatedExposure, 'unauthenticated_mutation_or_private_leak')
-  assert.equal(t.anomaly.attackerPersona, 'anon')
-  assert.equal(t.anomaly.hostExchangeIds.anon, 'hx-anon_ctrl')
-  // Victim-only ledger id leak (no canary) also qualifies.
-  const ledger = triage({
-    anon: arm('anon_ctrl', 'anon', 200, { id: 'n1', title: 'plain' }),
-    victimLedgerIds: new Set(['n1']),
-  })
-  assert.equal(
-    ledger.outcome === 'anomaly' && ledger.anomaly.kind,
-    'ANOMALY_UNAUTHENTICATED_EXPOSURE',
-  )
-})
-
-test('autorize triage: anon state-changing mutation succeeding while the authenticated peer is denied is a CWE-306 anomaly', () => {
-  const frame = frameOf({
-    method: 'PATCH',
-    operationKey: 'PATCH /api/notes/{id}',
-    isMutation: true,
-  })
-  const t = triage({
-    frame,
-    variant: arm(
-      'cross_victim_ctx',
-      'member_b',
-      401,
-      { error: 'unauthorized' },
-      { method: 'PATCH' },
-    ),
-    anon: arm('anon_ctrl', 'anon', 200, { ok: true }, { method: 'PATCH' }),
-  })
-  assert.equal(t.outcome === 'anomaly' && t.anomaly.kind, 'ANOMALY_UNAUTHENTICATED_EXPOSURE')
-})
-
-test('autorize triage FP: public read routes, auth flows, and anon successes without a private marker stay PUBLIC_OR_ANON', () => {
-  const vetoOf = (t: ReturnType<typeof triage>): string =>
-    t.outcome === 'vetoed' ? t.veto : t.anomaly.kind
-  // Public route: the authenticated peer can read it too.
-  assert.equal(
-    vetoOf(
-      triage({ variant: arm('cross_victim_ctx', 'member_b', 200, { id: 'n1', body: CANARY }) }),
-    ),
-    'PUBLIC_OR_ANON',
-  )
-  // Public catalog/health payload: no owner-private marker.
-  assert.equal(
-    vetoOf(triage({ anon: arm('anon_ctrl', 'anon', 200, { status: 'ok', items: ['a', 'b'] }) })),
-    'PUBLIC_OR_ANON',
-  )
-  // Canary not minted for the owner capture.
-  assert.equal(
-    vetoOf(
-      triage({
-        anon: arm('anon_ctrl', 'anon', 200, {
-          id: 'x',
-          body: 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9',
-        }),
-      }),
-    ),
-    'PUBLIC_OR_ANON',
-  )
-  // Victim id the attacker also owns is not victim-only.
-  assert.equal(
-    vetoOf(
-      triage({
-        anon: arm('anon_ctrl', 'anon', 200, { id: 'n1' }),
-        victimLedgerIds: new Set(['n1']),
-        attackerLedgerIds: new Set(['n1']),
-      }),
-    ),
-    'PUBLIC_OR_ANON',
-  )
-  // Login / signup: the anonymous mutation mints a session.
-  const login = frameOf({ method: 'POST', operationKey: 'POST /api/session', isMutation: true })
-  assert.equal(
-    vetoOf(
-      triage({
-        frame: login,
-        variant: arm(
-          'cross_victim_ctx',
-          'member_b',
-          403,
-          { error: 'already_signed_in' },
-          { method: 'POST' },
-        ),
-        anon: arm(
-          'anon_ctrl',
-          'anon',
-          200,
-          { ok: true },
-          { method: 'POST', responseHeaders: { 'set-cookie': 'sid=1; HttpOnly' } },
-        ),
-      }),
-    ),
-    'PUBLIC_OR_ANON',
-  )
-  // Authenticated peer 404 (not an auth denial) keeps the veto.
-  assert.equal(
-    vetoOf(triage({ variant: arm('cross_victim_ctx', 'member_b', 404, { error: 'not_found' }) })),
-    'PUBLIC_OR_ANON',
-  )
 })
 
 // ------------------------------------------------------------------------------------------------

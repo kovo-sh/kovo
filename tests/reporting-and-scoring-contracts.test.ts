@@ -28,7 +28,6 @@ import {
   extractSpecDedupeFields,
 } from '../src/server/core/dedup/dedupe.ts'
 import type { DedupeCandidate, ExistingFindingRef } from '../src/server/core/dedup/dedupe.ts'
-import { assessHttpChainProofStrength } from '../src/server/kernel/floor/recipe-verdicts.ts'
 import {
   alignClaimClass,
   assessAuthorizationImpact,
@@ -46,8 +45,8 @@ import { HostMintedOracle, receiptRuleFor, verifyReceipt } from '../src/server/p
 import type { ReceiptTranscript, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { Store } from '../src/server/store.ts'
 import { evaluateClaims } from '../src/server/verify-claims.ts'
-import { TranscriptStore } from '../src/server/verify/rpc/verify-rpc.ts'
-import type { VerifyClaim } from '../src/server/verify/rpc/verify-rpc.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
+import type { VerifyClaim } from '../src/server/verify-claims.ts'
 
 // Consolidated from tests/v7-spec-submission.test.ts.
 describe('false-positive evidence capture', () => {
@@ -362,13 +361,13 @@ describe('boolean-branch false-positive triage', () => {
     ]))
     assert.equal(echoOnly.satisfied, false, echoOnly.reason)
 
-    // A persisted protected financial field that the probe itself sent is still impact.
+    // Persistence of a caller-supplied financial field needs independent evidence.
     const persisted = assessBusinessLogicImpact(input([
       step({ id: 'before', method: 'GET', route: '/api/v1/giftcards/:id', json: { balance: 100 } }),
       step({ id: 'probe', method: 'PATCH', route: '/api/v1/giftcards/:id', requestJson: { balance: 999 }, json: { ok: true } }),
       step({ id: 'after', method: 'GET', route: '/api/v1/giftcards/:id', json: { balance: 999 } }),
     ]))
-    assert.equal(persisted.satisfied, true)
+    assert.equal(persisted.satisfied, false)
     assert.ok(persisted.evidence.protectedFields.includes('balance'))
   })
 
@@ -394,7 +393,7 @@ describe('status-diff confirmation guard', () => {
   //
   // The held-out artifact shape (agent-only `injection-input`, POST /api/journals/filter, control 200
   // with items, probe 500) is the regression fixture. Confirmation must instead carry a positive
-  // semantic oracle (engine/dialect fingerprint, paired structural boolean differential, timing arm,
+  // semantic oracle (paired structural boolean differential, host-evaluated expression, timing arm,
   // verified OOB callback, or the narrow paired status-boolean contrast).
 
   const origin = 'https://app.example.invalid'
@@ -471,7 +470,7 @@ describe('status-diff confirmation guard', () => {
     assert.equal(receiptRuleFor('injection-input').rule, 'impact')
     const verdict = verifyReceipt(receipt, transcript)
     assert.equal(verdict.confirmed, false, verdict.reason)
-    assert.match(verdict.reason, /status-only|semantic oracle|fingerprint/i)
+    assert.match(verdict.reason, /status-only|semantic oracle/i)
   })
 
   test('status-diff guard: a bare 200 -> 500 cannot confirm XSS, SSRF or traversal either', () => {
@@ -493,7 +492,7 @@ describe('status-diff confirmation guard', () => {
     }
   })
 
-  test('status-diff guard: an engine fingerprint makes the same 500 a confirmation', () => {
+  test('status-diff guard: an engine error alone is insufficient', () => {
     const steps = [
       step({
         id: 'control', arm: 'control', method: 'POST', status: 200,
@@ -505,10 +504,10 @@ describe('status-diff confirmation guard', () => {
         body: JSON.stringify({ error: 'SQLITE_ERROR: near "filter": syntax error' }),
       }),
     ]
-    assert.equal(assessStatusOnlyDivergence(steps).statusOnly, false)
+    assert.equal(assessStatusOnlyDivergence(steps).statusOnly, true)
     const injection = assessInjectionImpact({ impactClass: 'injection', steps })
-    assert.equal(injection.satisfied, true, injection.reason)
-    assert.match(injection.reason, /sqlite/i)
+    assert.equal(injection.satisfied, false, injection.reason)
+    assert.match(injection.reason, /positive semantic oracle/i)
 
     const transcript: ReceiptTranscript = {
       entries: [entry('ex-control', steps[0]!), entry('ex-probe', steps[1]!)],
@@ -521,11 +520,11 @@ describe('status-diff confirmation guard', () => {
       browserTraceIds: [],
       claimedDelta: 'SQLite syntax error only on the injected filter shape',
     }, transcript)
-    assert.equal(verdict.confirmed, true, verdict.reason)
-    assert.match(verdict.reason, /fingerprint/i)
+    assert.equal(verdict.confirmed, false, verdict.reason)
+    assert.match(verdict.reason, /status-only/i)
   })
 
-  test('status-diff guard: verify-rpc rejects a status-only claim set and accepts a fingerprint claim', () => {
+  test('status-diff guard: verify-rpc rejects status-only claims even with an engine error', () => {
     const store = new TranscriptStore(Buffer.alloc(32, 7))
     const record = (path: string, method: string, status: number, role: string, body: string) => {
       const res = store.record({
@@ -579,12 +578,12 @@ describe('status-diff confirmation guard', () => {
       response: { status: 500, headers: {}, bodyBytes: 58, bodySha256: '', mediaType: 'application/json' },
       body: JSON.stringify({ error: 'SQLITE_ERROR: near "x": syntax error' }),
     }).exchangeId
-    const accepted = evaluateClaims(fingerprintStore, [
+    const errorOnly = evaluateClaims(fingerprintStore, [
       { kind: 'status', exchangeId: fpControl, expected: 200 },
       { kind: 'status', exchangeId: fpProbe, expected: 500 },
       { kind: 'body_contains', exchangeId: fpProbe, text: 'SQLITE_ERROR' },
     ], { claimedImpact: 'other' })
-    assert.equal(accepted.passed, true, accepted.failures.join('; '))
+    assert.equal(errorOnly.passed, false, errorOnly.failures.join('; '))
 
     // A declared injection class requires the semantic oracle, not a status/body echo.
     const injectionRejected = evaluateClaims(store, statusOnlyClaims, { claimedImpact: 'injection' })
@@ -792,26 +791,6 @@ describe('status-diff confirmation guard', () => {
     assert.equal(bound.confirmed, true, bound.reason)
   })
 
-  test('http_chain: a bare 200 -> 500 assertion is rejected for a non-authz (injection) claim', () => {
-    const spec = {
-      version: 1 as const,
-      origin: 'http://127.0.0.1:1',
-      title: 'POST /api/journals/filter passes unrecognized caller keys',
-      category: 'injection-input',
-      cwe: 'CWE-20',
-      severity: 'high' as const,
-      kind: 'http_chain' as const,
-      steps: [],
-      assertionsJq: '{ confirmed: (.steps["probe"].status == 500) }',
-    }
-    const snapshots = [
-      { index: 0, id: 'control', role: 'control', method: 'POST', route: '/api/journals/filter', pathAndQuery: '/api/journals/filter', actor: 'persona:owner', status: 200, body: '{"items":[]}', bodyBytes: 12, mediaType: 'application/json', json: { items: [] }, secretMatches: 0 },
-      { index: 1, id: 'probe', role: 'probe', method: 'POST', route: '/api/journals/filter', pathAndQuery: '/api/journals/filter', actor: 'persona:owner', status: 500, body: '{"error":"Internal Server Error"}', bodyBytes: 30, mediaType: 'application/json', json: { error: 'Internal Server Error' }, secretMatches: 0 },
-    ]
-    const assessment = assessHttpChainProofStrength(spec as never, snapshots as never)
-    assert.equal(assessment.satisfied, false, 'status-only divergence must never confirm an injection claim')
-    assert.match(assessment.reason, /status/i)
-  })
 })
 
 // Consolidated from tests/v5-integrate-port-dedupe.test.ts.

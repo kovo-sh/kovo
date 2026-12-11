@@ -86,6 +86,7 @@ describe('report-export module split', () => {
   test('facade keeps its public export surface and re-exports receipt-bundle helpers by identity', () => {
     assert.deepEqual(Object.keys(facade).sort(), [
       'exportReportMarkdown',
+      'exportReportText',
       'exportRunReceiptBundle',
       'formatCompositeChainMarkdown',
       'snapshotReportCoverageGaps',

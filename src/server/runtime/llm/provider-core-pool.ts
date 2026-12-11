@@ -10,7 +10,8 @@ import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { ProviderCircuitBreakerRouter } from '../../engine/provider-circuit-breaker.ts'
 import { providerOptionsFor } from '../../provider-runtime-policy.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
-import { ModelPool } from './model-pool.ts'
+import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { ModelPool, orderProfiles } from './model-pool.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
 import {
   BudgetExceededError,
@@ -34,6 +35,7 @@ import {
 import { buildSingleStreamImpl, providerWithHost } from './provider-core-stream.ts'
 import { llmConcurrencyGovernorFor } from './llm-concurrency-governor.ts'
 import { noteProfileCooldownHandoff, resolveSecretSource } from './provider-stream.ts'
+import { HardFailedProfiles, PoolExhaustionFailure } from './pool-hard-failures.ts'
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
 import { noteLatestProviderFailureForProfile } from './retry-backoff.ts'
 
@@ -82,7 +84,7 @@ function reportPoolCandidateFailureHelper(
   onProfileFailure: ProviderOptions['onProfileFailure'],
   circuitRouter: ProviderCircuitBreakerRouter,
   session: string | null,
-): void {
+): number | null {
   const { recordedAt: nowMs, cooldownUntilMs } = pool.noteFailure(candidate.id, typed)
   // C26 W0: provider back-pressure shrinks the profile's AIMD in-flight limit.
   if (typed.status === 429 || typed.kind === 'rate_limited')
@@ -108,11 +110,35 @@ function reportPoolCandidateFailureHelper(
     status: typed.status ?? null,
     retryAfterMs: typed.retryAfterMs ?? null,
   })
+  return cooldownUntilMs
 }
 
 type PoolCallBox = { thrown?: unknown; lastFailure?: ProviderFailureError }
 type PoolStreamTranscript = Parameters<ProviderStreams['stream']>[1]
 type PoolStreamOptions = Parameters<ProviderStreams['stream']>[2]
+
+type PoolProfiles = readonly ResolvedModelProfile[]
+/** One logical call's routing: first round, per-recovery-round re-route, and sibling cooldown wait planner. */
+interface PoolCallRoute {
+  readonly ordered: PoolProfiles
+  readonly sessionKey: string | null
+  readonly reroute: () => PoolProfiles
+  /** Wait for the soonest cooling sibling left out of `tried` (`null` = nothing recovers in budget). */
+  readonly siblingCooldownWaitMs: (tried: PoolProfiles, waitedMs: number) => number | null
+}
+
+/** Mutable state of one logical pool call, carried across its recovery rounds. */
+interface PoolCallState {
+  /** The failure the call surfaces when it fails: one profile's hard failure never types a mixed pool. */
+  readonly exhaustion: PoolExhaustionFailure<ProviderFailureError>
+  transientAttempts: number
+  cooldownWaitedMs: number
+  /**
+   * Sibling cooldown wait planned when the round's last profile failed (`null` = the call fails). Hard-failed profiles
+   * are never waited on, so only a pool with no non-hard profile left fails fast.
+   */
+  siblingWaitMs: number | null
+}
 
 /** Per-pool state shared by every `wrapMethod` call (built once in `providerPoolWithHost`). */
 interface PoolCallContext {
@@ -143,19 +169,21 @@ interface PoolCallContext {
   ) => void
 }
 
-/** One logical pool call: failover runs strictly inside the safe window (before the first non-error event). */
+/**
+ * One logical pool call: failover runs strictly inside the safe window (before the first non-error event). A round
+ * walks every routable profile in order; when all of them failed (a hard auth / quota failure only drops its own
+ * profile) while non-hard siblings sit in a transient cooldown, the call sleeps (abortable,
+ * `LLM_POOL_COOLDOWN_WAIT_BOUNDS`) until the soonest sibling recovers and re-routes, instead of failing after only the 1–2 profiles that happened to be routable.
+ */
 async function* runPoolCallAttempts(
   ctx: PoolCallContext,
   method: 'stream' | 'streamSimple',
   transcript: PoolStreamTranscript,
   sOpts: PoolStreamOptions,
-  ordered: readonly ResolvedModelProfile[],
-  circuitSession: string | null,
+  route: PoolCallRoute,
   callBox: PoolCallBox | undefined,
 ) {
-  const { host, scenario, options, poolOptions, testSeams, pool, callCounter, emitTelemetry } = ctx
-  const { retryBaseMs } = ctx
-  const { recordPoolAttemptFailure, reportPoolCandidateFailure, noteCandidateSuccess } = ctx
+  const { options, callCounter } = ctx
   options.beforeCall?.()
   if (callCounter.count + 1 > callCounter.maxCalls) {
     const budgetErr = new BudgetExceededError(
@@ -166,8 +194,63 @@ async function* runPoolCallAttempts(
   }
   callCounter.count += 1
 
-  let lastError: unknown
-  let transientAttempts = 0
+  const state: PoolCallState = {
+    exhaustion: new PoolExhaustionFailure<ProviderFailureError>(),
+    transientAttempts: 0,
+    cooldownWaitedMs: 0,
+    siblingWaitMs: null,
+  }
+  let ordered = route.ordered
+  for (;;) {
+    state.siblingWaitMs = null
+    const res = yield* runPoolRound(ctx, method, transcript, sOpts, route, ordered, state, callBox)
+    if (res !== null) return res
+    if (state.siblingWaitMs === null) break
+    // Every routable profile failed transiently while a sibling cools down: wait for the soonest recovery, re-route.
+    try {
+      await delay(state.siblingWaitMs, undefined, { signal: options.signal })
+    } catch (waitErr) {
+      const abortErr = options.signal?.reason ?? waitErr
+      if (callBox) callBox.thrown = abortErr
+      throw abortErr
+    }
+    state.cooldownWaitedMs += state.siblingWaitMs
+    ordered = route.reroute()
+  }
+  const finalError =
+    state.exhaustion.surfaced ??
+    new ProviderFailureError('All configured model profiles failed.', {
+      kind: 'server',
+      emitted: false,
+      retryable: false,
+      hard: false,
+    })
+  if (callBox) callBox.thrown = finalError
+  throw finalError
+}
+
+/** One failover round over `ordered`: the served result, or `null` once every profile failed over. */
+async function* runPoolRound(
+  ctx: PoolCallContext,
+  method: 'stream' | 'streamSimple',
+  transcript: PoolStreamTranscript,
+  sOpts: PoolStreamOptions,
+  route: PoolCallRoute,
+  ordered: readonly ResolvedModelProfile[],
+  state: PoolCallState,
+  callBox: PoolCallBox | undefined,
+) {
+  const { host, scenario, options, poolOptions, testSeams, pool, callCounter, emitTelemetry } = ctx
+  const { retryBaseMs } = ctx
+  const { recordPoolAttemptFailure, reportPoolCandidateFailure, noteCandidateSuccess } = ctx
+  const circuitSession = route.sessionKey
+  /** Whether a failed attempt is followed by another (same-profile retry, next profile, or sibling cooldown wait). */
+  const continuesAfter = (typed: ProviderFailureError, idx: number, sameRetryMs: number | null) => {
+    state.exhaustion.note(typed)
+    if (sameRetryMs !== null || idx + 1 < ordered.length) return true
+    state.siblingWaitMs = route.siblingCooldownWaitMs(ordered, state.cooldownWaitedMs)
+    return state.siblingWaitMs !== null
+  }
   const maxTransportRetries =
     options.maxTransportRetries !== undefined
       ? Math.max(0, Math.floor(options.maxTransportRetries))
@@ -180,7 +263,7 @@ async function* runPoolCallAttempts(
       candidateId: ordered[idx].id,
       isLastCandidate: idx === ordered.length - 1,
       attempt,
-      transientAttempts,
+      transientAttempts: state.transientAttempts,
       maxTransportRetries,
       baseMs: retryBaseMs,
     })
@@ -252,12 +335,11 @@ async function* runPoolCallAttempts(
               const typed = resolveTypedFailure(msg, false)
               if (typed && pool.canFailover(typed)) {
                 reportPoolCandidateFailure(candidate, typed, circuitSession)
-                lastError = typed
                 if (callBox) callBox.lastFailure = typed
                 failedOver = true
                 const plannedWaitMs = planRetryMs(typed, idx, attempt)
                 if (plannedWaitMs !== null) {
-                  transientAttempts++
+                  state.transientAttempts++
                   attempt++
                   retrySame = true
                   retryWaitMs = plannedWaitMs
@@ -265,8 +347,8 @@ async function* runPoolCallAttempts(
                 recordPoolAttemptFailure(
                   candidate,
                   attemptTelemetryState,
-                  retrySame || idx + 1 < ordered.length,
-                  attemptBackPressure(typed, plannedWaitMs),
+                  continuesAfter(typed, idx, plannedWaitMs),
+                  attemptBackPressure(typed, plannedWaitMs ?? state.siblingWaitMs),
                 )
                 break
               }
@@ -287,17 +369,16 @@ async function* runPoolCallAttempts(
             const typed = resolveTypedFailure(res.errorMessage ?? 'Model error', false)
             if (typed && pool.canFailover(typed)) {
               reportPoolCandidateFailure(candidate, typed, circuitSession)
-              lastError = typed
               if (callBox) callBox.lastFailure = typed
               const waitMs = planRetryMs(typed, idx, attempt)
               recordPoolAttemptFailure(
                 candidate,
                 attemptTelemetryState,
-                waitMs !== null || idx + 1 < ordered.length,
-                attemptBackPressure(typed, waitMs),
+                continuesAfter(typed, idx, waitMs),
+                attemptBackPressure(typed, waitMs ?? state.siblingWaitMs),
               )
               if (waitMs === null) break
-              transientAttempts++
+              state.transientAttempts++
               attempt++
               releasePermit()
               if (waitMs > 0) await delay(waitMs, undefined, { signal: options.signal })
@@ -357,17 +438,16 @@ async function* runPoolCallAttempts(
             throw finalErr
           }
           reportPoolCandidateFailure(candidate, typed, circuitSession)
-          lastError = typed
           if (callBox) callBox.lastFailure = typed
           const waitMs = planRetryMs(typed, idx, attempt)
           recordPoolAttemptFailure(
             candidate,
             attemptTelemetryState,
-            waitMs !== null || idx + 1 < ordered.length,
-            attemptBackPressure(typed, waitMs),
+            continuesAfter(typed, idx, waitMs),
+            attemptBackPressure(typed, waitMs ?? state.siblingWaitMs),
           )
           if (waitMs === null) break
-          transientAttempts++
+          state.transientAttempts++
           attempt++
           releasePermit()
           if (waitMs > 0) await delay(waitMs, undefined, { signal: options.signal })
@@ -378,17 +458,7 @@ async function* runPoolCallAttempts(
       }
     }
   }
-  const finalError =
-    lastError instanceof Error
-      ? lastError
-      : new ProviderFailureError('All configured model profiles failed.', {
-          kind: 'server',
-          emitted: false,
-          retryable: false,
-          hard: false,
-        })
-  if (callBox) callBox.thrown = finalError
-  throw finalError
+  return null
 }
 
 /** Adapts the failover generator to the `ProviderStreams['stream']` iterable + memoized `result()` shape. */
@@ -526,12 +596,16 @@ export function providerPoolWithHost(
       willRetryOrFailover,
       backPressure,
     )
+  /** Pool-local cooldown expiry per profile (bounded by the pool's profiles): times the sibling cooldown wait. */
+  const poolCooldownUntilMs = new Map<string, number>()
+  /** Auth / quota-dead profiles: routed around (and never waited on) while a non-hard sibling remains. */
+  const hardFailed = new HardFailedProfiles()
   const reportPoolCandidateFailure = (
     candidate: ResolvedModelProfile,
     typed: ProviderFailureError,
     session: string | null,
-  ) =>
-    reportPoolCandidateFailureHelper(
+  ) => {
+    const cooldownUntilMs = reportPoolCandidateFailureHelper(
       candidate,
       typed,
       pool,
@@ -539,6 +613,9 @@ export function providerPoolWithHost(
       circuitRouter,
       session,
     )
+    if (cooldownUntilMs !== null) poolCooldownUntilMs.set(candidate.id, cooldownUntilMs)
+    hardFailed.note(candidate.id, typed.hard)
+  }
   const noteCandidateSuccess = (
     candidateId: string,
     session: string | null,
@@ -546,6 +623,29 @@ export function providerPoolWithHost(
   ) => {
     pool.noteSuccess(candidateId, burstCooldownUntilMs)
     circuitRouter.recordSuccess(candidateId, session)
+    hardFailed.clear(candidateId)
+    if (burstCooldownUntilMs === undefined) poolCooldownUntilMs.delete(candidateId)
+    else poolCooldownUntilMs.set(candidateId, burstCooldownUntilMs)
+  }
+  /** Soonest recovery (persisted breaker, pool-local, run circuit) of a context-fitting profile left out of `tried`. */
+  const siblingCooldownWaitMs = (tokens: number, tried: PoolProfiles, waitedMs: number) => {
+    const now = Date.now()
+    const uncooled = pool.sorted.map(p => ({ ...p, healthState: 'closed' as const }))
+    const fitting = orderProfiles(uncooled, tokens, options.roleAffinity, {
+      tick: 0,
+      pinnedId: null,
+    })
+    let soonestMs = Number.POSITIVE_INFINITY
+    for (const p of pool.sorted) {
+      if (tried.some(t => t.id === p.id) || !fitting.some(f => f.id === p.id)) continue
+      if (hardFailed.excludes(p.id)) continue
+      const persistedMs = p.healthState === 'open' ? (p.cooldownUntil ?? 0) : 0
+      const localMs = poolCooldownUntilMs.get(p.id) ?? 0
+      const circuitMs = now + circuitRouter.cooldownRemainingMs(p.id)
+      const recoversAtMs = Math.max(persistedMs, localMs, circuitMs)
+      if (recoversAtMs > now) soonestMs = Math.min(soonestMs, recoversAtMs - now)
+    }
+    return soonestMs <= LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - waitedMs ? soonestMs : null
   }
   const callContext: PoolCallContext = {
     host,
@@ -569,24 +669,23 @@ export function providerPoolWithHost(
     return (_selected, transcript, sOpts) => {
       const callBox = takeCallBox()
       const estimatedTokens = tokenEstimator.estimate(transcript)
-      const { ordered, sessionKey: circuitSession } = circuitRouter.orderCandidates(
-        pool.candidates(estimatedTokens),
-        {
-          sessionId: sOpts?.sessionId ?? options.sessionId,
-          investigatorId: options.investigatorId,
-        },
-      )
+      const session = {
+        sessionId: sOpts?.sessionId ?? options.sessionId,
+        investigatorId: options.investigatorId,
+      }
+      const routeOnce = () =>
+        circuitRouter.orderCandidates(hardFailed.route(pool.candidates(estimatedTokens)), session)
+      const first = routeOnce()
+      const route: PoolCallRoute = {
+        ordered: first.ordered,
+        sessionKey: first.sessionKey,
+        reroute: () => routeOnce().ordered,
+        siblingCooldownWaitMs: (tried, waitedMs) =>
+          siblingCooldownWaitMs(estimatedTokens, tried, waitedMs),
+      }
 
       // Execute failover strictly inside the safe window (before yielding the first non-error event).
-      const iter = runPoolCallAttempts(
-        callContext,
-        method,
-        transcript,
-        sOpts,
-        ordered,
-        circuitSession,
-        callBox,
-      )
+      const iter = runPoolCallAttempts(callContext, method, transcript, sOpts, route, callBox)
       return adaptPoolCallIterator(iter)
     }
   }

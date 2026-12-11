@@ -133,13 +133,31 @@ function parseLabOrigin(input: string): string | null {
   }
 }
 
+export type SeedEnvironment = 'public' | 'local-lab'
+
+/**
+ * The one seed-origin rule shared by the server schemas below and the client chip editor:
+ * local-lab projects accept lab http/port/private-IP origins only when the lab env is enabled;
+ * everything else must be a strict public HTTPS hostname. Returns the normalized origin or null.
+ */
+export function parseSeedOrigin(
+  input: string,
+  environment: SeedEnvironment,
+  labEnabled: boolean,
+): string | null {
+  const trimmed = input.trim()
+  return environment === 'local-lab' && labEnabled
+    ? parseLabOrigin(trimmed)
+    : parsePublicOrigin(trimmed)
+}
+
 export const publicAssetOrigin = z
   .string()
   .trim()
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const parsed = parsePublicOrigin(input)
+    const parsed = parseSeedOrigin(input, 'public', false)
     if (!parsed) {
       ctx.addIssue({
         code: 'custom',
@@ -156,23 +174,15 @@ export const labAssetOrigin = z
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    if (!isLocalLabEnvEnabled()) {
-      // Without KOVO_ALLOW_LOCAL_LAB=1 only strict public HTTPS hostnames are accepted
-      // (backwards compatible with v2 local-lab projects); http/port/IP origins stay rejected.
-      const pub = parsePublicOrigin(input)
-      if (pub) return pub
-      ctx.addIssue({
-        code: 'custom',
-        message: 'Local-lab http/port/IP origins are blocked unless KOVO_ALLOW_LOCAL_LAB=1.',
-      })
-      return z.NEVER
-    }
-    const parsed = parseLabOrigin(input)
+    const labEnabled = isLocalLabEnvEnabled()
+    const parsed = parseSeedOrigin(input, 'local-lab', labEnabled)
     if (!parsed) {
       ctx.addIssue({
         code: 'custom',
-        message:
-          'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, private Docker subnet, or hostname with optional port).',
+        message: labEnabled
+          ? 'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, private Docker subnet, or hostname with optional port).'
+          : // Without KOVO_ALLOW_LOCAL_LAB=1 only strict public HTTPS hostnames are accepted.
+            'Local-lab http/port/IP origins are blocked unless KOVO_ALLOW_LOCAL_LAB=1.',
       })
       return z.NEVER
     }
@@ -189,12 +199,10 @@ export const scopedAssetOrigin = z
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const pub = parsePublicOrigin(input)
-    if (pub) return pub
-    if (isLocalLabEnvEnabled()) {
-      const lab = parseLabOrigin(input)
-      if (lab) return lab
-    }
+    const parsed =
+      parseSeedOrigin(input, 'public', false) ??
+      parseSeedOrigin(input, 'local-lab', isLocalLabEnvEnabled())
+    if (parsed) return parsed
     ctx.addIssue({
       code: 'custom',
       message: 'Enter a hostname or HTTPS origin, such as example.com.',
@@ -202,7 +210,7 @@ export const scopedAssetOrigin = z
     return z.NEVER
   })
 
-export function assetOriginForEnvironment(env: 'public' | 'local-lab') {
+export function assetOriginForEnvironment(env: SeedEnvironment) {
   return env === 'local-lab' ? labAssetOrigin : publicAssetOrigin
 }
 

@@ -8,13 +8,15 @@
  * (or `invalid` / `not_found` / `error`), never `ok`. Pure, synchronous, zero I/O, zero dependencies,
  * static regex literals only (WS-20).
  */
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import {
+  type AuthDenialKind,
   classifyNextActionResponse,
   decodeNextFlightPayload,
-  hasMediaType,
-  headerCI,
+  httpAuthDenialKind,
+  isFlightMediaType,
+  isHttpAuthDeniedStatus,
 } from '../../core/http/next-flight.ts'
-import { isFlightMediaType, isHttpAuthDeniedStatus } from '../../core/http/next-flight.ts'
 import type {
   ArgSlot,
   CodecRequestMatch,
@@ -25,26 +27,33 @@ import type {
 } from '../operation-ir.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
-const MAX_JSON_PARSE_CHARS = 262_144
+// kovo-cap: physical:JSON_PARSE_DOS_GUARD (per-body parse ceiling; oversized JSON fails closed, never truncated)
+/** Body chars parsed as JSON / multipart per wire body (registered in `run-safety-budgets-transport.ts`). */
+export const MAX_JSON_PARSE_CHARS = 262_144
 const MAX_ARG_SLOTS = 64
 const MAX_SUBSTANTIVE_DEPTH = 8
 const MAX_ERROR_JSON_DEPTH = 4
 
-export const DENIAL_CODES: ReadonlySet<string> = new Set([
-  'UNAUTHENTICATED',
-  'UNAUTHORIZED',
-  'UNAUTHORISED',
-  'FORBIDDEN',
-  'ACCESS_DENIED',
-  'PERMISSION_DENIED',
-  'NOT_AUTHORIZED',
-  'NOT_AUTHENTICATED',
-  'AUTH_REQUIRED',
-  'AUTHENTICATION_REQUIRED',
-  'LOGIN_REQUIRED',
-  'INSUFFICIENT_PERMISSIONS',
-  'SESSION_EXPIRED',
-])
+/**
+ * Structured denial codes, each partitioned by {@link AuthDenialKind}: a code naming a dead / absent session is
+ * `unauthenticated` (401), a code naming an authenticated refusal is `forbidden` (403). Exact keys, never prose.
+ */
+const DENIAL_CODE_KINDS: Readonly<Record<string, AuthDenialKind>> = Object.freeze({
+  UNAUTHENTICATED: 'unauthenticated',
+  UNAUTHORIZED: 'unauthenticated',
+  UNAUTHORISED: 'unauthenticated',
+  NOT_AUTHENTICATED: 'unauthenticated',
+  AUTH_REQUIRED: 'unauthenticated',
+  AUTHENTICATION_REQUIRED: 'unauthenticated',
+  LOGIN_REQUIRED: 'unauthenticated',
+  SESSION_EXPIRED: 'unauthenticated',
+  FORBIDDEN: 'forbidden',
+  ACCESS_DENIED: 'forbidden',
+  PERMISSION_DENIED: 'forbidden',
+  NOT_AUTHORIZED: 'forbidden',
+  INSUFFICIENT_PERMISSIONS: 'forbidden',
+})
+export const DENIAL_CODES: ReadonlySet<string> = new Set(Object.keys(DENIAL_CODE_KINDS))
 const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
   'NOT_FOUND',
   'RESOURCE_NOT_FOUND',
@@ -172,15 +181,74 @@ export function classifyErrorCode(code: unknown): SemanticOutcome | null {
     return null
   }
   if (typeof code !== 'string') return null
-  const norm = code
-    .trim()
-    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
-    .toUpperCase()
-    .replace(/[\s.-]+/g, '_')
+  const norm = normalizeErrorCode(code)
   if (DENIAL_CODES.has(norm)) return 'denied'
   if (NOT_FOUND_CODES.has(norm)) return 'not_found'
   if (INVALID_CODES.has(norm)) return 'invalid'
   return null
+}
+
+/** Canonical code spelling: camelCase split, upper-cased, whitespace / `.` / `-` runs read as `_`. */
+function normalizeErrorCode(code: string): string {
+  return code
+    .trim()
+    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
+    .toUpperCase()
+    .replace(/[\s.-]+/g, '_')
+}
+
+/** Codec denial reasons carrying an HTTP status (`http_401`, `status_403`, `code_401`). */
+const STATUS_DENIAL_REASON_RE = /^(?:http|status|code)_(\d{3})$/
+const AUTH_REDIRECT_DENIAL_REASON = 'auth_redirect'
+/** RSC digest / login-row denial label: 401 vs. 403 is not recoverable from it (read `forbidden`, as before C51). */
+const RSC_AUTH_DENIAL_REASON = 'rsc_auth_denial'
+const CODE_SEGMENT_SPLIT_RE = /[^A-Z0-9]+/
+/** Widest {@link DENIAL_CODE_KINDS} key in `_` segments (derived from the table, not a tuned cap). */
+const DENIAL_CODE_SEGMENT_SPAN = Math.max(
+  ...Object.keys(DENIAL_CODE_KINDS).map(k => k.split('_').length),
+)
+const segmentsOfKind = (kind: AuthDenialKind): string[] =>
+  Object.keys(DENIAL_CODE_KINDS).flatMap(k => (DENIAL_CODE_KINDS[k] === kind ? k.split('_') : []))
+/**
+ * Segments spelled only by `unauthenticated` keys (`LOGIN`, `SESSION`, `EXPIRED`, `AUTHENTICATED`, ...), derived from
+ * the table: a compound reason carrying one (`LOGIN_FORBIDDEN`) never reads as an authorization refusal (fail closed).
+ */
+const UNAUTH_ONLY_SEGMENTS: ReadonlySet<string> = new Set(
+  segmentsOfKind('unauthenticated').filter(s => !segmentsOfKind('forbidden').includes(s)),
+)
+
+/**
+ * True when whole, adjacent segments of a code (`TRPC_UNAUTHORIZED`, a WS frame type `ERROR:UNAUTHORIZED` /
+ * `SESSION_EXPIRED_ERROR`) spell an `unauthenticated` table key, carry an unauthenticated-only key segment, or carry a
+ * 401 status segment: `unauthenticated` wins (a dead-session reply never reads as an authorization refusal control).
+ */
+function spellsUnauthenticated(code: string): boolean {
+  const segs = code.split(CODE_SEGMENT_SPLIT_RE).filter(s => s.length > 0)
+  for (let i = 0; i < segs.length; i += 1) {
+    if (UNAUTH_ONLY_SEGMENTS.has(segs[i]!)) return true
+    if (httpAuthDenialKind(Number(segs[i])) === 'unauthenticated') return true
+    for (let n = 1; n <= DENIAL_CODE_SEGMENT_SPAN && i + n <= segs.length; n += 1)
+      if (DENIAL_CODE_KINDS[segs.slice(i, i + n).join('_')] === 'unauthenticated') return true
+  }
+  return false
+}
+
+/**
+ * Structured kind of a codec `denialReason`, read off the reason grammar the codecs mint: an auth-redirect is
+ * `unauthenticated`; a status reason partitions on its HTTP status; an error code (tRPC-named, or a WS frame `type`
+ * carried verbatim) is `unauthenticated` when its segments spell an unauthenticated key (camelCase-split or raw, so a
+ * split never hides a whole raw token). The ambiguous RSC digest label, `message`, envelope labels, and unknown codes
+ * are `forbidden`.
+ */
+export function denialKindOfReason(reason: string | null | undefined): AuthDenialKind {
+  if (typeof reason !== 'string') return 'forbidden'
+  if (reason === AUTH_REDIRECT_DENIAL_REASON) return 'unauthenticated'
+  if (reason === RSC_AUTH_DENIAL_REASON) return 'forbidden'
+  const status = STATUS_DENIAL_REASON_RE.exec(reason)
+  if (status) return httpAuthDenialKind(Number(status[1])) ?? 'forbidden'
+  return [normalizeErrorCode(reason), reason.toUpperCase()].some(spellsUnauthenticated)
+    ? 'unauthenticated'
+    : 'forbidden'
 }
 
 /** Map an error message onto an outcome by explicit denial / not-found / validation phrasing; `null` if unknown. */
@@ -245,7 +313,7 @@ export function classifyErrorObject(
     if (o)
       return {
         outcome: o,
-        reason: typeof code === 'string' ? code.trim().toUpperCase() : `code_${String(code)}`,
+        reason: typeof code === 'string' ? normalizeErrorCode(code) : `code_${String(code)}`,
       }
   }
   for (const st of [

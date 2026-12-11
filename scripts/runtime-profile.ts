@@ -26,7 +26,7 @@ export const PRODUCTION_NODE_FLAGS: readonly string[] = Object.freeze([
 
 export const DEFAULT_TEST_NODE_OPTIONS = '--max-old-space-size=2048'
 
-export const HERMETIC_ENV_ALLOWLIST: readonly string[] = Object.freeze([
+const HERMETIC_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   'PATH',
   'HOME',
   'USER',
@@ -49,8 +49,6 @@ export const HERMETIC_ENV_ALLOWLIST: readonly string[] = Object.freeze([
 export interface HermeticTestEnvOptions {
   /** Ambient source environment (defaults to `process.env`). */
   baseEnv?: NodeJS.ProcessEnv
-  /** Additional ambient variable names explicitly allowed through. */
-  allowlist?: readonly string[]
   /** Explicit key/value overrides injected after isolation (undefined deletes). */
   extraEnv?: Record<string, string | undefined>
   /** Override NODE_OPTIONS for the child process (defaults to `--max-old-space-size=2048`). */
@@ -63,13 +61,8 @@ export function buildHermeticTestEnv(
 ): NodeJS.ProcessEnv {
   const resolvedTmp = resolve(tmpDir)
   const baseEnv = options.baseEnv ?? process.env
-  const allowed = new Set<string>(HERMETIC_ENV_ALLOWLIST)
-  if (options.allowlist) {
-    for (const key of options.allowlist) allowed.add(key)
-  }
-
   const env: NodeJS.ProcessEnv = {}
-  for (const key of allowed) {
+  for (const key of HERMETIC_ENV_ALLOWLIST) {
     const val = baseEnv[key]
     if (val !== undefined) {
       env[key] = val
@@ -115,7 +108,7 @@ export function buildHermeticTestEnv(
  * Linux Unix domain sockets (`sun_path` max 108 bytes) fail with `EINVAL` when `TMPDIR`
  * is nested deeply, so when the requested root exceeds 24 bytes we prefer `/tmp` if available.
  */
-export function resolveShortHermeticTmpRoot(preferredRoot: string = tmpdir()): string {
+function resolveShortHermeticTmpRoot(preferredRoot: string = tmpdir()): string {
   const resolved = resolve(preferredRoot)
   if (resolved.length <= 24) return resolved
   if (process.platform !== 'win32' && existsSync('/tmp')) return '/tmp'

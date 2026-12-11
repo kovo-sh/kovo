@@ -42,7 +42,9 @@ export const RUN_WALL_CLOCK_BUDGET_ENV_KEYS = {
  * Worker-concurrency scaling. Small 1–3 host / <6 repo runs keep the historical 6 slots as the CEILING; every 3
  * extra approved hosts and every 6 mounted repos add one slot, bounded by the run's USD budget
  * (one slot per `usdPerSlot`, never below `base`) and clamped to `[base, maxScaled]`. The Root Agent's scaled
- * sub-worker count is `min(maxScaled, budget / usdPerInitialLane, window / secPerInitialLane)` (`resolveMaxSubWorkers`).
+ * sub-worker count is `min(maxScaled, budget / usdPerInitialLane, window / secPerInitialLane)` (`resolveMaxSubWorkers`),
+ * an upper bound the live realized per-agent burn re-sizes at every spawn (`resolveBurnBoundMaxSubWorkers`), so
+ * `usdPerInitialLane` never has to guess the model's token price.
  */
 export const RUN_WORKER_CONCURRENCY_DEFAULTS = {
   base: 6,
@@ -95,9 +97,6 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
  * never exhaust the run before the investigator takes a turn. `budgetRequests <= 0` (unlimited) => no ceiling.
  */
 export const PREPASS_REQUEST_SHARE_DEFAULTS = { share: 0.5 } as const
-
-/** Stop reason a pre-investigator stage records when the run-share ceiling halts it. */
-export const PREPASS_REQUEST_CEILING_STOP_REASON = 'prepass_request_ceiling'
 
 export type RunWorkerConcurrencyInput = {
   approvedHosts?: number
@@ -316,6 +315,54 @@ export function resolveMaxSubWorkers(
   return { maxAgents, maxChildren: maxAgents - 1, source, clamped: maxAgents < requested }
 }
 
+/**
+ * The run's realized LLM burn per running agent (Root + sub-workers): USD spent per agent-second of wall clock since
+ * the Root started. `unmeasured` until any spend and agent time are observed. It carries the model's real token price
+ * (and its latency) as one number, so lane sizing needs no model names and no price table.
+ */
+export type RealizedAgentBurn =
+  | { readonly kind: 'unmeasured' }
+  | { readonly kind: 'measured'; readonly usdPerAgentSec: number }
+
+/** Live runway the burn bound spends (`null` = unbounded budget / no deadline: the burn bound never binds). */
+export interface LiveRunway {
+  readonly budgetLeftUsd: number | null
+  readonly secondsLeft: number | null
+}
+
+export interface LiveMaxSubWorkers {
+  /** Concurrent sub-workers the Root may run right now (<= the resolved topology's `maxChildren`). */
+  readonly maxChildren: number
+  /** `burn_rate`: the realized burn affords fewer agents over the remaining window than the topology allows. */
+  readonly bound: 'topology' | 'burn_rate'
+}
+
+/**
+ * Harness Law #2 burn-rate sizing: the agents (Root included) the remaining budget keeps running until the deadline at
+ * the realized per-agent burn, `floor(budgetLeft / (usdPerAgentSec * secondsLeft))`, minus the Root, never above the
+ * resolved topology and never below one lane when the topology grants any. A cheap model's burn never binds (its
+ * topology fan-out is unchanged); a model whose tokens cost 15x as much burns 15x the USD per agent-second and is
+ * sized down to the few deep lanes the budget can actually fund.
+ * An operator `explicit_override`, an unmeasured burn, an unbounded budget or no deadline keep the topology. Pure.
+ */
+export function resolveBurnBoundMaxSubWorkers(
+  topology: ResolvedMaxSubWorkers,
+  burn: RealizedAgentBurn,
+  runway: LiveRunway,
+): LiveMaxSubWorkers {
+  const keep: LiveMaxSubWorkers = { maxChildren: topology.maxChildren, bound: 'topology' }
+  if (topology.source === 'explicit_override' || burn.kind === 'unmeasured') return keep
+  const { budgetLeftUsd, secondsLeft } = runway
+  if (budgetLeftUsd === null || secondsLeft === null) return keep
+  const perAgentRunwayUsd = burn.usdPerAgentSec * finiteNonNegative(secondsLeft)
+  if (!(perAgentRunwayUsd > 0)) return keep
+  const agents = Math.floor(finiteNonNegative(budgetLeftUsd) / perAgentRunwayUsd + 1e-9)
+  // Burn sizing narrows breadth, never removes the swarm: a topology that grants lanes keeps >= 1 deep lane (a solo
+  // Root is a topology decision, `maxChildren === 0`); budget exhaustion is the run budget's own stop, not this bound.
+  const children = Math.max(Math.min(1, topology.maxChildren), agents - 1)
+  return children < topology.maxChildren ? { maxChildren: children, bound: 'burn_rate' } : keep
+}
+
 export interface ResolvedV9GlobalTurnBudget {
   readonly maxTurns: number
   readonly source: 'duration' | 'budget_scaled'
@@ -413,66 +460,11 @@ export function resolvePrepassRequestCeiling(
   return { ceiling, runBudgetRequests, share, reservedForAgent: runBudgetRequests - ceiling }
 }
 
-export interface PrepassRequestStopInput<R extends string = string> {
-  /** Stage label for telemetry (`matrix_sweep`, ...). */
-  readonly stage: string
-  readonly runBudgetRequests?: number | undefined
-  /** Live run-total request counter (includes Phase-0 and every earlier stage). */
-  readonly spentRequests?: (() => number) | undefined
-  /** Host stop seam; an upstream stop always wins. */
-  readonly shouldStop?: (() => R | null) | undefined
-  readonly onEvent?:
-    | ((kind: string, message: string, detail: Record<string, unknown>) => void)
-    | undefined
-}
+// ---- C26 W0: unified repo-walk file ceiling ----
 
 /**
- * Compose a stage's `shouldStop` with the pre-investigator run-share ceiling. Spreadable: returns `{}` when there is
- * neither a host stop seam nor a ceiling. Emits ONE structured `run.prepass_request_ceiling` event when it trips.
- */
-export function withPrepassRequestCeiling<R extends string>(
-  input: PrepassRequestStopInput<R>,
-): {
-  readonly shouldStop?: () => R | typeof PREPASS_REQUEST_CEILING_STOP_REASON | null
-} {
-  const resolved = resolvePrepassRequestCeiling({
-    runBudgetRequests: input.runBudgetRequests,
-  })
-  const spent = input.spentRequests,
-    upstream = input.shouldStop
-  if (!resolved || !spent) return upstream ? { shouldStop: upstream } : {}
-  let reported = false
-  return {
-    shouldStop: () => {
-      const hostStop = upstream?.() ?? null
-      if (hostStop !== null) return hostStop
-      const used = spent()
-      if (!Number.isFinite(used) || used < resolved.ceiling) return null
-      if (!reported) {
-        reported = true
-        input.onEvent?.(
-          'run.prepass_request_ceiling',
-          `${input.stage} stopped at ${used}/${resolved.runBudgetRequests} run requests; ${resolved.reservedForAgent} reserved for agentic investigation.`,
-          {
-            stage: input.stage,
-            spentRequests: used,
-            ceiling: resolved.ceiling,
-            runBudgetRequests: resolved.runBudgetRequests,
-            share: resolved.share,
-            reservedForAgent: resolved.reservedForAgent,
-          },
-        )
-      }
-      return PREPASS_REQUEST_CEILING_STOP_REASON
-    },
-  }
-}
-
-// ---- C26 W0: unified repo-walk file ceiling (policy model == Code Auditor sink walk) ----
-
-/**
- * Default policy-model repo-walk `maxFiles`: the same 50k the Code Auditor `$0` sink walk uses
- * (`resolveCodeAuditorSinkScanBudgets`), so a >20k-file monorepo is never truncated before its server tree is read.
+ * Default policy-model repo-walk `maxFiles` (50k), so a >20k-file monorepo is never truncated before its server tree
+ * is read.
  * `maxTotalBytes` stays the OOM bound; truncation is reported by the walk (`RepoSourceIndex.truncated`).
  */
 export const POLICY_REPO_WALK_MAX_FILES = 50_000

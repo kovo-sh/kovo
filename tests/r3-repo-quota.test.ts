@@ -289,7 +289,7 @@ test('R3-H-17: async measureDirectoryBytes fails closed on depth >32, enforces f
     () => measureProjectDiskBytes(projectReposDir(work, projectId)),
     err => err instanceof RepoDepthLimitExceededError && err.maxDepth === 32,
   )
-  assert.throws(
+  await assert.rejects(
     () => listProjectMountedRepos(work, projectId),
     err => err instanceof RepoDepthLimitExceededError && err.maxDepth === 32,
   )

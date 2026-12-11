@@ -18,7 +18,7 @@ import {
   isSemanticSuccess,
 } from '../protocol/operation-ir.ts'
 import { isPlainObj, parseJsonSafe } from '../protocol/slot-codec-framings.ts'
-import type { RecordedRequestExchange } from '../verify/compiler/trace-proof-compiler-types.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
   attestedAuthHeaderNames,
   isCustodyAnchoredRead,

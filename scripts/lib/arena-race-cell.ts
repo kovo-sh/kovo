@@ -41,9 +41,12 @@ import {
 import { createBroker } from '../../src/server/execution.ts'
 import { classifyPersonaMetadata } from '../../src/server/persona-privilege.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
-import { RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS } from '../../src/server/run-safety-budgets.ts'
+import { resolveRunWallClockBudget } from '../../src/server/run-safety-budgets.ts'
 import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
-import { loadLabFsSentinelFromEnv } from '../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
+import {
+  resolveLabFsSentinelForOrigins,
+  type LabFsSentinelMap,
+} from '../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { Store } from '../../src/server/store.ts'
 import { labFsSentinelPortOf } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { acquireCredentialsDirEnv, prepareIsolatedDataDir } from '../benchmark-realistic.ts'
@@ -63,6 +66,7 @@ import {
   UNREPORTED_STOP_REASON,
 } from './arena-fairness.ts'
 import {
+  persistedCellConfirmations,
   runCellTeardown,
   settleOrStrand,
   type ArenaCellStop,
@@ -240,6 +244,27 @@ export class ArenaCellFailure extends Error {
   }
 }
 
+/**
+ * The engine result an arena cell scores. A stopped cell (`partialResult`) already scored its stop-time persisted
+ * findings; a completed cell scores the host's terminal `confirmedPersisted` through the same
+ * `persistedCellConfirmations` basis, keeping the engine's self-reported count only as the unscored
+ * `engineReportedConfirmed` diagnostic (board dedup by agent-chosen operation key can confirm one finding twice).
+ * Throws (cell fails closed, no credit) when the host terminal metrics are unavailable.
+ */
+export function scoredCellResult(
+  result: KovoEngineResult,
+  terminalMetrics: RunCellResult['terminalMetrics'],
+  step: { readonly engineId: string; readonly target: string },
+): KovoEngineResult &
+  Partial<Pick<ArenaCellOutcome, 'confirmationBasis' | 'engineReportedConfirmed'>> {
+  if ((result as { readonly partialResult?: true }).partialResult === true) return result
+  return {
+    ...result,
+    ...persistedCellConfirmations(terminalMetrics, { ...step, phase: 'completed' }),
+    engineReportedConfirmed: result.confirmedCount,
+  }
+}
+
 export interface ArenaRunCellInput {
   readonly step: {
     readonly engineId: string
@@ -254,6 +279,8 @@ export interface ArenaRunCellInput {
   readonly secrets: readonly NamedSecret[]
   readonly seedTemplates: readonly RuntimeWireTemplate[]
   readonly repoDir: string | null
+  /** The cell's `ghsa-variant-leads.json` (`--variant-leads`); null = unassisted (any ambient path is cleared). */
+  readonly variantLeadsPath: string | null
   /** The cell's Store data dir (holds `agent-sessions/`); removed after the cell unless persisted. */
   readonly cellDir: { readonly dir: string; readonly persisted: boolean }
   /** Live / record cells copy this data dir's enabled model profiles; `null` binds no live LLM. */
@@ -263,18 +290,55 @@ export interface ArenaRunCellInput {
   readonly cassette: ArenaCassetteSelection
   readonly llmPool: Parameters<typeof openArenaCellCassette>[0]['llmPool']
   readonly raceStop: ArenaRaceStop
+  /** The race's multi-origin FS sentinel map, loaded ONCE at startup (`loadLabFsSentinelMap`; env consumed). */
+  readonly fsSentinels: LabFsSentinelMap
   /** The race's one canary listener (null: OOB rounds fail closed). */
   readonly oob: Pick<ArenaOobBroker, 'canaryBroker'> | null
 }
 
-/** Scope `vars` on `process.env` for the cell; the returned step restores the operator's prior values. */
-function scopedEnv(vars: Readonly<Record<string, string>>): () => void {
+/** Scope `vars` on `process.env` for the cell (`undefined` clears a key); the returned step restores prior values. */
+function scopedEnv(vars: Readonly<Record<string, string | undefined>>): () => void {
   const prev = Object.keys(vars).map(k => [k, process.env[k]] as const)
-  Object.assign(process.env, vars)
+  for (const [k, v] of Object.entries(vars))
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
   return () => {
     for (const [k, v] of prev)
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
+  }
+}
+
+/**
+ * The cell's REAL wall-clock horizon (ms) through the one registered resolver: the operator's `--timeout-sec` when
+ * armed (explicit), else `KOVO_MAX_DURATION_MS` / the workload-scaled run budget, always clamped to the hard ceiling.
+ * The seam's stall-credited `RunTimeHorizon` and the race stop then read one clock instead of a fake 4h one.
+ */
+export function arenaCellHorizonMs(
+  raceStop: Pick<ArenaRaceStop, 'cellTimeoutMs'>,
+  cell: { readonly budgetUsd: number; readonly repoDir: string | null },
+): number {
+  const timeoutMs = raceStop.cellTimeoutMs()
+  return resolveRunWallClockBudget({
+    budgetUsd: cell.budgetUsd,
+    approvedHosts: 1,
+    mountedRepos: cell.repoDir === null ? 0 : 1,
+    ...(timeoutMs === null ? {} : { explicitMs: timeoutMs }),
+  }).ms
+}
+
+/** The cell's mounted-lab sentinel port for its primary origin, from the startup-loaded multi-origin map. */
+export function arenaCellFsSentinel(map: LabFsSentinelMap, url: string) {
+  const resolved = resolveLabFsSentinelForOrigins(map, [url])
+  switch (resolved.kind) {
+    case 'mounted':
+      return labFsSentinelPortOf(resolved.mount, 'arena_target_no_lab_fs_sentinel_descriptor')
+    case 'unavailable':
+      return labFsSentinelPortOf(undefined, `arena_target_lab_fs_sentinel_${resolved.reason}`)
+    default: {
+      const unhandled: never = resolved
+      throw new Error(`unhandled LabFsSentinelResolution: ${JSON.stringify(unhandled)}`)
+    }
   }
 }
 
@@ -310,6 +374,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
     return { ...live.host, ...(live.engine.kind === 'live' ? live.engine.counters : {}) }
   }
   let stopTick: () => void = () => {}
+  let cellHorizonSec: number | null = null
   let llmModel = 'none'
   let runResult: RunCellResult | null = null
   let failure: { readonly error: unknown } | null = null
@@ -324,8 +389,15 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
       const iso = prepareIsolatedDataDir({ sourceDataDir: llmSource, targetDir: input.cellDir.dir })
       teardown.unshift(['credentials env', acquireCredentialsDirEnv(iso.credentialsDir)])
     }
-    // Arena targets are warm-farm labs (`--target-urls`): the cell's broker admits them as `local-lab`.
-    teardown.unshift(['local-lab env', scopedEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })])
+    // Arena targets are warm-farm labs (`--target-urls`): the cell's broker admits them as `local-lab`. The cell's
+    // `/surface/` projection reads its own leads file; an unassisted cell clears any ambient leads path.
+    teardown.unshift([
+      'cell env',
+      scopedEnv({
+        KOVO_ALLOW_LOCAL_LAB: '1',
+        KOVO_VARIANT_LEADS_PATH: input.variantLeadsPath ?? undefined,
+      }),
+    ])
     const storage = new Store(input.cellDir.dir)
     teardown.unshift(['store close', () => storage.close()])
     if (llmSource === null)
@@ -349,6 +421,8 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
     const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
     teardown.push(['surface removal', () => removeSurfaceDir(surfaceDir)])
     const ctl = new AbortController()
+    const horizonMs = arenaCellHorizonMs(input.raceStop, { ...step, repoDir: input.repoDir })
+    cellHorizonSec = horizonMs / 1000
     const observe = (rt: CellRuntime): CellRuntime => {
       // `runCell` hands `observe` the seam bridge runtime only (`seamRuntimeOf` fails closed otherwise).
       const seamRt = rt as CellRuntime &
@@ -405,21 +479,15 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
         personas: input.personas,
         ...(profileFilter !== '' && llm.kind !== 'disabled_no_llm' ? { profileFilter } : {}),
         budgetUsd: step.budgetUsd,
-        // The cell's own deadline is `--timeout-sec` (race stop); the seam keeps the registered hard ceiling.
-        maxDurationMs: RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS.maxDurationMs,
+        // The cell's real horizon: the seam's stall-credited RunTimeHorizon and the race stop share one clock.
+        maxDurationMs: horizonMs,
         signal: ctl.signal,
         observe,
         onLiveCountersReady: read => (readLive = read),
         surfaceOutDir: surfaceDir,
         seedTemplates: input.seedTemplates,
         // An external (containerized) target reaches only its lab's mounted sentinel (origin-bound descriptor).
-        fsSentinel: {
-          kind: 'mounted_lab',
-          port: labFsSentinelPortOf(
-            loadLabFsSentinelFromEnv([url], { ...process.env }).mount,
-            'arena_target_no_lab_fs_sentinel_descriptor',
-          ),
-        },
+        fsSentinel: { kind: 'mounted_lab', port: arenaCellFsSentinel(input.fsSentinels, url) },
       }),
       `${cellId} run cell`,
     )
@@ -428,6 +496,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
         ? {
             templates: runResult.surface.projection.templatesProjected,
             roleDenialPairs: runResult.surface.projection.roleDenialPairs,
+            variantLeads: runResult.surface.projection.variantLeads, // null = unassisted cell
           }
         : null
     const head = `${cellId}: llm=${llmModel} personas=${input.personas.length}`
@@ -460,7 +529,14 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
       throw new ArenaCellFailure(err, teardownErrors, spendUsd)
     }
   })()
-  const { result, counters, stop } = done
+  const { counters, stop } = done
+  const result = (() => {
+    try {
+      return scoredCellResult(done.result, cellRun.terminalMetrics, step)
+    } catch (err) {
+      throw new ArenaCellFailure(err, teardownErrors, spendUsd)
+    }
+  })()
   const telemetry = smokeCellTelemetry(
     cellRun,
     result.turnsUsed,
@@ -471,6 +547,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
   const cell = {
     ...result,
     ...hostStopOf(stop, cellRun.stopReason),
+    ...(cellHorizonSec === null ? {} : { cellHorizonSec }),
     connRefused,
     roleCost: roleMeter.snapshot(),
     llmLatency: latency.snapshot(counters),

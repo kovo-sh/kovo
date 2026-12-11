@@ -6,7 +6,6 @@ import test from 'node:test'
 import '../src/server/storage/oob-relay.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
-  applyCanaryHostResolution,
   canaryImdsBaseUrl,
   canaryImdsListenerConfig,
   canaryListenerHosts,
@@ -27,13 +26,10 @@ const bridged: NodeJS.Dict<NetworkInterfaceInfo[]> = {
   docker0: [iface('fe80::42:1', 'IPv6'), iface('172.17.0.1', 'IPv4')],
 }
 
-test('explicit KOVO_CANARY_HOST always wins (and is never overwritten)', () => {
+test('explicit KOVO_CANARY_HOST always wins', () => {
   const env: Record<string, string | undefined> = { KOVO_CANARY_HOST: ' 10.9.8.7 ' }
   const r = resolveCanaryHost({ env, dockerTargets: true, interfaces: bridged })
   assert.deepEqual(r, { bindHost: '10.9.8.7', advertiseHost: '10.9.8.7', source: 'explicit' })
-  applyCanaryHostResolution(env, r)
-  assert.equal(env.KOVO_CANARY_HOST, ' 10.9.8.7 ')
-  assert.equal(env.KOVO_CANARY_ADVERTISE_HOST, undefined)
   const adv = resolveCanaryHost({
     env: { KOVO_CANARY_HOST: '0.0.0.0', KOVO_CANARY_ADVERTISE_HOST: 'canary.internal' },
     dockerTargets: false,
@@ -45,11 +41,6 @@ test('Dockerized targets auto-detect the docker0 bridge IPv4 for bind + callback
   const env: Record<string, string | undefined> = {}
   const r = resolveCanaryHost({ env, dockerTargets: true, interfaces: bridged })
   assert.deepEqual(r, { bindHost: '172.17.0.1', advertiseHost: '172.17.0.1', source: 'docker0' })
-  applyCanaryHostResolution(env, r)
-  assert.equal(env.KOVO_CANARY_HOST, '172.17.0.1')
-  assert.equal(env.KOVO_CANARY_ADVERTISE_HOST, undefined)
-  // Idempotent: a second resolution sees the pinned host and changes nothing.
-  assert.equal(resolveCanaryHost({ env, dockerTargets: true, interfaces: {} }).source, 'explicit')
 })
 
 test('no docker0 bridge: wildcard bind advertising host.docker.internal', () => {
@@ -60,12 +51,9 @@ test('no docker0 bridge: wildcard bind advertising host.docker.internal', () => 
     advertiseHost: DOCKER_DESKTOP_CANARY_HOST,
     source: 'docker-desktop',
   })
-  applyCanaryHostResolution(env, r)
-  assert.equal(env.KOVO_CANARY_HOST, '0.0.0.0')
-  assert.equal(env.KOVO_CANARY_ADVERTISE_HOST, DOCKER_DESKTOP_CANARY_HOST)
 })
 
-test('pure loopback / NODE_ENV=test keeps the strict 127.0.0.1 default and leaves env untouched', () => {
+test('pure loopback / NODE_ENV=test keeps the strict 127.0.0.1 default', () => {
   for (const input of [
     { env: {}, dockerTargets: false, interfaces: bridged },
     { env: { NODE_ENV: 'test' }, dockerTargets: true, interfaces: bridged },
@@ -77,8 +65,6 @@ test('pure loopback / NODE_ENV=test keeps the strict 127.0.0.1 default and leave
       advertiseHost: LOOPBACK_CANARY_HOST,
       source: 'loopback',
     })
-    applyCanaryHostResolution(env, r)
-    assert.equal(env.KOVO_CANARY_HOST, undefined)
   }
 })
 

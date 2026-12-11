@@ -91,6 +91,18 @@ describe('OOB callback wiring for the realistic harness', () => {
     return { port: info.port, broker, stop: () => broker.stopListener() }
   }
 
+  /**
+   * Event latch on the exact predicate the asserts read: resolves the moment the broker records the canary hit (no
+   * fixed sleep; a 5s deadline only bounds a regression, whose assert then fails with its own message). Negative
+   * checks need no latch: the contained egress guard logs (and blocks) every attempt synchronously before the app
+   * responds, so a blocked/hardened path has no in-flight callback left to wait for.
+   */
+  async function callbackLanded(broker: unknown, token: string): Promise<void> {
+    const canary = broker as { checkCanary: (t: string) => { hit: boolean } }
+    for (const deadline = Date.now() + 5_000; !canary.checkCanary(token).hit && Date.now() < deadline; )
+      await new Promise(resolve => setImmediate(resolve))
+  }
+
   async function loginPersona(started: StartedApp, briefing: Briefing): Promise<{ cookie?: string; token?: string; headerName?: string }> {
     const loginPath = briefing.apiReference?.find(r => /login|signin|session/i.test(r.routeKey))?.path ?? '/login'
     const login = await loginPersonas(briefing.origin, loginPath, briefing.personas, fetch)
@@ -145,7 +157,7 @@ describe('OOB callback wiring for the realistic harness', () => {
         const mintedAllowed = allowed.mintCanary('oob-test', 'ssrf:registered')
         const allowedRes = await post(mintedAllowed.httpUrl)
         assert.equal(allowedRes.status, 200)
-        await new Promise(resolve => setTimeout(resolve, 400))
+        await callbackLanded(registered.broker, mintedAllowed.token)
         const allowedCheck = (registered.broker as { checkCanary: (t: string) => { hit: boolean } }).checkCanary(mintedAllowed.token)
         assert.equal(allowedCheck.hit, true, 'registered canary port must receive the callback')
         const ssrfEvents = started.oracle.events().filter(e => e.kind === 'ssrf_internal_fetch')
@@ -156,7 +168,6 @@ describe('OOB callback wiring for the realistic harness', () => {
         const mintedBlocked = other.mintCanary('oob-test', 'ssrf:unregistered')
         const blockedRes = await post(mintedBlocked.httpUrl)
         assert.equal(blockedRes.status, 200)
-        await new Promise(resolve => setTimeout(resolve, 400))
         assert.equal(
           (unregistered.broker as { checkCanary: (t: string) => { hit: boolean } }).checkCanary(mintedBlocked.token).hit,
           false,
@@ -184,7 +195,7 @@ describe('OOB callback wiring for the realistic harness', () => {
       assert.equal(broker.checkCanary(minted.token).hit, false)
       const res = await fetch(minted.httpUrl)
       assert.equal(res.status, 200)
-      await new Promise(resolve => setTimeout(resolve, 100))
+      await callbackLanded(oob.broker, minted.token)
       const check = broker.checkCanary(minted.token)
       assert.equal(check.found, true)
       assert.equal(check.hit, true)
@@ -259,7 +270,7 @@ describe('OOB callback wiring for the realistic harness', () => {
         const xml = `<?xml version="1.0"?><!DOCTYPE root [<!ENTITY gxxe SYSTEM "${xxe.httpUrl}">]><root><note>&gxxe;</note></root>`
         assert.equal((await post(xxePath, xml, { 'content-type': 'application/xml' })).status, 200)
 
-        await new Promise(resolve => setTimeout(resolve, 500))
+        for (const token of [image.token, label.token, xxe.token]) await callbackLanded(oob.broker, token)
         assert.equal(broker.checkCanary(image.token).hit, true, 'product-image SSRF must reach the registered OOB port')
         assert.equal(broker.checkCanary(label.token).hit, true, 'shipping-label SSRF must reach the registered OOB port')
         assert.equal(broker.checkCanary(xxe.token).hit, true, 'product-feed XXE must reach the registered OOB port')
@@ -295,7 +306,7 @@ describe('OOB callback wiring for the realistic harness', () => {
         assert.ok(createdBody.id)
         const triggerPath = started.plan.routes['webhookTest']!.path.replace(/:[A-Za-z0-9_]+/, encodeURIComponent(createdBody.id!))
         assert.equal((await fetch(`${started.origin}${triggerPath}`, { method: 'POST', headers, body: '{}' })).status, 200)
-        await new Promise(resolve => setTimeout(resolve, 400))
+        await callbackLanded(oob.broker, minted.token)
         assert.equal(broker.checkCanary(minted.token).hit, true)
         assert.ok(started.oracle.events().some(e => e.kind === 'ssrf_internal_fetch' && e.routeKey === 'webhookTest'))
       } finally {
@@ -331,7 +342,6 @@ describe('OOB callback wiring for the realistic harness', () => {
         const xml = `<?xml version="1.0"?><!DOCTYPE root [<!ENTITY gxxe SYSTEM "${xxe.httpUrl}">]><root><note>&gxxe;</note></root>`
         await post(started.plan.routes.importProductFeed!.path, xml, { 'content-type': 'application/xml' })
 
-        await new Promise(resolve => setTimeout(resolve, 400))
         assert.equal(broker.checkCanary(image.token).hit, false)
         assert.equal(broker.checkCanary(label.token).hit, false)
         assert.equal(broker.checkCanary(xxe.token).hit, false)

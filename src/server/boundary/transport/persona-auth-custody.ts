@@ -24,11 +24,8 @@
  */
 import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
 import {
-  classifyForbiddenDrift,
-  type KeeperRefreshTrigger,
   type PersonaSessionKeeper,
   reauthErrorClass,
-  type SessionExpiryReason,
   type SessionExpirySignal,
 } from '../auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -42,12 +39,27 @@ import {
   remintDegradedReason,
   withCarrierCredential,
 } from './persona-credential-carrier.ts'
-import { isLogoutPath } from './session-destructive-path.ts'
-import { type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
+import { RunKeyedFeed } from './run-keyed-feed.ts'
+import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
-  BROKER_REAUTH_DEADLINE_MS,
-  personaSessionKeeperKey,
-} from '../../broker-session-isolation.ts'
+  classifySessionConcurrency,
+  type CustodyHost,
+  type LivenessProbeOutcome,
+  livenessProbeOutcome,
+  type LivenessTemplate,
+  type SessionConcurrencyMode,
+  sessionExpiryTrigger,
+} from './persona-custody-host.ts'
+
+export {
+  classifySessionConcurrency,
+  createCustodyHost,
+  type CustodyHost,
+  type LivenessProbeOutcome,
+  livenessProbeOutcome,
+  PERSONA_LIVENESS_PROBE_CLASS,
+  type SessionConcurrencyMode,
+} from './persona-custody-host.ts'
 
 /** A freshly minted credential value for the persona's configured credential header (bearer token / API key). */
 export interface MintedCredential {
@@ -84,78 +96,7 @@ export type PersonaAuthHealthEvent =
     }
 
 /** Run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`) engines subscribe to by run id. */
-class PersonaAuthHealthFeed {
-  private readonly listeners = new Map<string, Set<(event: PersonaAuthHealthEvent) => void>>()
-
-  subscribe(runId: string, listener: (event: PersonaAuthHealthEvent) => void): () => void {
-    const key = normalizeRunKey(runId)
-    const set = this.listeners.get(key) ?? new Set()
-    this.listeners.set(key, set.add(listener))
-    return () => {
-      set.delete(listener)
-      if (set.size === 0 && this.listeners.get(key) === set) this.listeners.delete(key)
-    }
-  }
-
-  publish(runKey: string, event: PersonaAuthHealthEvent): void {
-    for (const listener of [...(this.listeners.get(runKey) ?? [])]) listener(event)
-  }
-}
-export const personaAuthHealthFeed = new PersonaAuthHealthFeed()
-
-export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'
-
-/**
- * Confirmed session death = the persona's known-2xx liveness template now answers 401 / 419 / 440. A `403` on a
- * `knownGood` route (the liveness template) is privilege drift (session alive, authority lost), never death.
- */
-export function livenessProbeOutcome(status: number, knownGood: boolean): LivenessProbeOutcome {
-  if (status >= 200 && status < 300) return 'alive'
-  if (status === 401 || status === 419 || status === 440) return 'dead'
-  const drift = classifyForbiddenDrift({ status, priorSuccess: knownGood, anonymousStatus: null })
-  return drift === 'privilege_drift' ? 'drifted' : 'inconclusive'
-}
-
-/**
- * Single-session concurrency of a persona, classified by ONE liveness GET of its shared session right after an
- * isolated sibling re-mint: the shared session dying means each login evicts the previous one (ping-pong eviction).
- */
-export type SessionConcurrencyMode =
-  | { readonly kind: 'unknown' }
-  | { readonly kind: 'concurrent'; readonly probedAt: number }
-  | { readonly kind: 'single_session'; readonly probedAt: number }
-
-export function classifySessionConcurrency(
-  sharedAfterSiblingMint: LivenessProbeOutcome,
-  probedAt: number,
-): SessionConcurrencyMode {
-  switch (sharedAfterSiblingMint) {
-    case 'alive':
-      return { kind: 'concurrent', probedAt }
-    case 'dead':
-      return { kind: 'single_session', probedAt }
-    case 'drifted':
-    case 'inconclusive':
-      return { kind: 'unknown' }
-    default: {
-      const unhandled: never = sharedAfterSiblingMint
-      throw new Error(`unhandled liveness outcome ${String(unhandled)}`)
-    }
-  }
-}
-
-/**
- * Keeper trigger of a session-expiry signal: a request-context soft-200 RPC expiry (`soft200`), a status / redirect /
- * envelope expiry (`status`), or `null` for a login redirect answered by a logout route (no refresh applies).
- */
-export function sessionExpiryTrigger(
-  reason: SessionExpiryReason | null,
-  pathname: string,
-): KeeperRefreshTrigger | null {
-  if ((reason === 'login_redirect' || reason === 'clerk_signed_out') && isLogoutPath(pathname))
-    return null
-  return reason === 'rpc_login_redirect' || reason === 'spa_login_shell' ? 'soft200' : 'status'
-}
+export const personaAuthHealthFeed = new RunKeyedFeed<PersonaAuthHealthEvent>()
 
 /** One persona-bound exchange as the custody sees it (shared session only; isolated sessions are re-minted). */
 export interface CustodyExchange {
@@ -178,84 +119,6 @@ export interface SiblingMintEscrow {
   readonly mintedHeaders: Record<string, string>
   /** The shared persona session's current headers (`null` when the persona carries no grant credential). */
   readonly sharedHeaders: Record<string, string> | null
-}
-
-type LivenessTemplate = {
-  readonly origin: string
-  readonly pathAndQuery: string
-  readonly template: string
-}
-
-/** Broker capabilities the custody drives (probe through the full broker pipeline, redaction, events, clock). */
-export interface CustodyHost {
-  /** GET the liveness template as the persona: `headers` = candidate persona headers, `null` = its current ones. */
-  probe(
-    liveness: LivenessTemplate,
-    headers: Record<string, string> | null,
-  ): Promise<LivenessProbeOutcome>
-  registerSecret(label: string, value: string): void
-  event(kind: string, message: string, detail: Record<string, unknown>): void
-  reauthSignal(): AbortSignal
-  now(): number
-}
-
-/** `probeClass` of a custody liveness probe (its own response never feeds the custody it is confirming). */
-export const PERSONA_LIVENESS_PROBE_CLASS = 'session_liveness'
-
-/**
- * Bind the custody host to one broker exchange: a liveness probe is a persona `GET` of the template through the full
- * broker pipeline (`send`, no auto re-auth), a failed probe is a reported `inconclusive` verdict, and a re-mint is
- * bounded by the caller signal plus the broker re-auth deadline.
- */
-export function createCustodyHost(io: {
-  readonly personaHandle: string
-  readonly request: Pick<BrokerHttpRequest, 'runId' | 'assignmentId' | 'scopeRevision'>
-  /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
-  send(
-    probe: BrokerHttpRequest,
-    headers: Record<string, string> | null,
-  ): Promise<{ readonly status: number }>
-  registerSecret(label: string, value: string): void
-  event: CustodyHost['event']
-  readonly callerSignal: AbortSignal | undefined
-  now(): number
-}): CustodyHost {
-  const { request } = io
-  return {
-    probe: async (liveness, headers) => {
-      const probe: BrokerHttpRequest = {
-        origin: liveness.origin,
-        method: 'GET',
-        pathAndQuery: liveness.pathAndQuery,
-        personaHandle: io.personaHandle,
-        disableAutoReauth: true,
-        probeClass: PERSONA_LIVENESS_PROBE_CLASS,
-        ...(request.runId !== undefined ? { runId: request.runId } : {}),
-        ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
-        ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
-      }
-      try {
-        return livenessProbeOutcome((await io.send(probe, headers)).status, true)
-      } catch (err) {
-        io.event(
-          'broker.persona_liveness_probe_failed',
-          'Persona liveness probe failed; verdict inconclusive.',
-          {
-            persona: io.personaHandle,
-            errorClass: reauthErrorClass(err),
-          },
-        )
-        return 'inconclusive'
-      }
-    },
-    registerSecret: io.registerSecret,
-    event: io.event,
-    reauthSignal: () => {
-      const deadline = AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS)
-      return io.callerSignal ? AbortSignal.any([io.callerSignal, deadline]) : deadline
-    },
-    now: io.now,
-  }
 }
 
 const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
@@ -402,8 +265,12 @@ export class PersonaAuthCustody {
   private readonly quarantined = new Set<string>()
   private readonly lastAliveProbeAt = new Map<string, number>()
   private readonly lastRemintAt = new Map<string, number>()
-  /** `personaKey\0template` of every GET that answered `2xx` (liveness-template promotion candidates). */
-  private readonly okGets = new Set<string>()
+  /** `personaKey\0template` -> every GET that answered `2xx` (liveness promotion + death corroboration candidates). */
+  private readonly okGets = new Map<string, LivenessTemplate>()
+  /** `personaKey\0template` of liveness templates a promotion superseded (never death-corroboration witnesses). */
+  private readonly demotedLiveness = new Set<string>()
+  /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
+  private readonly lastDegradedProbeAt = new Map<string, number>()
   private okGetsOmitted = 0
   private readonly degraded = new Set<string>()
   private readonly generations = new Map<string, number>()
@@ -443,7 +310,7 @@ export class PersonaAuthCustody {
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
       if (!this.liveness.has(pk)) this.liveness.set(pk, livenessOf(x))
-      this.noteOkGet(pk, x.template, host)
+      this.noteOkGet(x, host)
     }
     if (ok && this.degraded.has(pk) && this.liveness.get(pk)?.template === x.template)
       this.healed(x, 'liveness_success', null, host)
@@ -469,8 +336,9 @@ export class PersonaAuthCustody {
   /**
    * Expired-session signal with no successful refresh: a stale-generation expiry retries with the current credential;
    * otherwise confirm death on the liveness template (paced after an `alive` verdict by the keeper's soft-refresh
-   * interval), quarantine the blamed mutation, adopt an escrowed credential or re-mint, else publish ONE degraded
-   * event for the current generation. A `403` liveness verdict is reported privilege drift, never death.
+   * interval) corroborated on another known-good GET, quarantine the blamed mutation, adopt an escrowed credential or
+   * re-mint, else publish ONE degraded event for the current generation (a degraded persona that cannot re-mint is
+   * re-probed, cooled). A `403` liveness verdict is reported privilege drift, never death.
    */
   async recover(
     x: CustodyExchange,
@@ -482,7 +350,12 @@ export class PersonaAuthCustody {
     const pk = x.personaKey
     const stale = this.retryStaleGeneration(x, personaHeaders, host)
     if (stale) return stale
-    if (this.degraded.has(pk)) return this.pacedRemint(x, personaHeaders, reauth, host)
+    if (this.degraded.has(pk))
+      return reauth?.kind === 'remint' &&
+        adoptableCarrier(personaCredentialCarrier(x.persona)) &&
+        personaHeaders
+        ? this.pacedRemint(x, personaHeaders, reauth, host)
+        : this.reprobeDegraded(x, host)
     const ownVerdict = livenessProbeOutcome(x.status, false)
     const isGet = x.method.toUpperCase() === 'GET'
     if (isGet && ownVerdict === 'dead' && this.okGets.has(`${pk}\0${x.template}`))
@@ -506,6 +379,9 @@ export class PersonaAuthCustody {
     if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
     if (verdict === 'drifted') this.reportPrivilegeDrift(x, liveness, host)
     if (verdict !== 'dead') return NOT_RECOVERED
+    // A persona that cannot re-mint is about to die permanently: corroborate on another known-good GET first.
+    if (reauth?.kind !== 'remint' && !(await this.corroborateDeath(x, liveness, host)))
+      return NOT_RECOVERED
     this.quarantineSuspect(x, host)
     const carrier = personaCredentialCarrier(x.persona)
     const adoptable = adoptableCarrier(carrier)
@@ -657,9 +533,58 @@ export class PersonaAuthCustody {
       : NOT_RECOVERED
   }
 
+  /**
+   * Cooled active re-probe of a degraded persona that cannot re-mint (static / header / cookie carrier): ONE liveness
+   * GET per keeper soft-refresh interval since its death was confirmed or last re-probed; `alive` heals it. The
+   * exchange's own rejection stands (a restricted route on a live session), so the recovery never retries it.
+   */
+  private async reprobeDegraded(x: CustodyExchange, host: CustodyHost): Promise<CustodyRecovery> {
+    const pk = x.personaKey
+    const liveness = this.liveness.get(pk)
+    const last = this.lastDegradedProbeAt.get(pk)
+    const interval = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
+    if (!liveness || (last !== undefined && host.now() - last < interval)) return NOT_RECOVERED
+    this.lastDegradedProbeAt.set(pk, host.now())
+    if ((await host.probe(liveness, null)) !== 'alive') return NOT_RECOVERED
+    this.lastAliveProbeAt.set(pk, host.now())
+    this.healed(x, 'liveness_success', null, host)
+    return NOT_RECOVERED
+  }
+
+  /**
+   * Structural death corroboration before a permanent death: the dead liveness verdict stands only when the persona's
+   * newest OTHER recorded `2xx` GET (when one exists; never a superseded liveness template such as a public first GET)
+   * answers dead too. Any other answer keeps the session (one restricted endpoint never bricks the persona).
+   */
+  private async corroborateDeath(
+    x: CustodyExchange,
+    liveness: LivenessTemplate,
+    host: CustodyHost,
+  ) {
+    const pk = x.personaKey
+    let witness: LivenessTemplate | undefined
+    for (const [key, t] of this.okGets)
+      if (
+        key.startsWith(`${pk}\0`) &&
+        t.template !== liveness.template &&
+        t.template !== x.template
+      )
+        if (!this.demotedLiveness.has(key)) witness = t
+    if (!witness) return true
+    const verdict = await host.probe(witness, null)
+    if (verdict === 'dead') return true
+    if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
+    host.event(
+      'broker.persona_auth.death_uncorroborated',
+      `Persona "${x.handle}" liveness ${liveness.template} answered dead but ${witness.template} answered ${verdict}.`,
+      { persona: x.handle, template: liveness.template, corroboration: witness.template, verdict },
+    )
+    return false
+  }
+
   /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's template budget with telemetry. */
-  private noteOkGet(pk: string, template: string, host: CustodyHost): void {
-    const key = `${pk}\0${template}`
+  private noteOkGet(x: CustodyExchange, host: CustodyHost): void {
+    const key = `${x.personaKey}\0${x.template}`
     if (this.okGets.has(key)) return
     if (this.okGets.size >= PERSONA_SESSION_KEEPER_LIMITS.maxTemplates) {
       this.okGetsOmitted += 1
@@ -670,13 +595,14 @@ export class PersonaAuthCustody {
       )
       return
     }
-    this.okGets.add(key)
+    this.okGets.set(key, livenessOf(x))
   }
 
   /** A previously-`2xx` GET now answering 401 / 419 / 440 becomes the persona's liveness template. */
   private promoteLiveness(x: CustodyExchange, host: CustodyHost): void {
     const prev = this.liveness.get(x.personaKey)
     if (prev?.template === x.template) return
+    if (prev) this.demotedLiveness.add(`${x.personaKey}\0${prev.template}`)
     this.liveness.set(x.personaKey, livenessOf(x))
     host.event(
       'broker.persona_liveness_template_promoted',
@@ -761,6 +687,7 @@ export class PersonaAuthCustody {
   private markDegraded(x: CustodyExchange, reason: string, host: CustodyHost): void {
     if (this.degraded.has(x.personaKey)) return
     this.degraded.add(x.personaKey)
+    this.lastDegradedProbeAt.set(x.personaKey, host.now())
     const generation = this.generation(x.personaKey)
     host.event(
       'broker.persona_auth.degraded',
@@ -836,9 +763,11 @@ export class PersonaAuthCustody {
       this.concurrency,
       this.siblingMintAt,
       this.driftReported,
+      this.okGets,
+      this.lastDegradedProbeAt,
     ])
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
-    for (const store of [this.quarantined, this.degraded, this.okGets])
+    for (const store of [this.quarantined, this.degraded, this.demotedLiveness])
       for (const key of [...store]) if (key.startsWith(prefix)) store.delete(key)
   }
 }

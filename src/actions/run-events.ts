@@ -25,13 +25,16 @@ export function eventsResponse(request: Request, runId: string) {
     return new Response('Run not found.', { status: 404 })
   }
   const runtime = getAppRuntime({ dataDir: db.directory })
-  let runTenantId: string | null = null
+  // Fail closed: once `db.run` succeeded, a throw here is a tenant-isolation refusal. Opening the
+  // stream with a null tenant would scope the kill switch to the global switch only, so answer 404
+  // (no cross-tenant existence oracle) and never build the stream.
+  let resolvedTenant: string
   try {
-    const resolvedTenant = db.getRunTenant(runId)
-    runTenantId = resolvedTenant && resolvedTenant !== 'default' ? resolvedTenant : null
+    resolvedTenant = db.getRunTenant(runId)
   } catch {
-    runTenantId = null
+    return new Response('Run not found.', { status: 404 })
   }
+  const runTenantId = resolvedTenant && resolvedTenant !== 'default' ? resolvedTenant : null
   if (runtime.killSwitch.isActive(runTenantId)) {
     return new Response(
       JSON.stringify({ error: 'Kill switch active.', code: 'KILL_SWITCH_TRIPPED' }),

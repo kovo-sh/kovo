@@ -1,5 +1,5 @@
 /** Proof Kernel — Boolean-Pair Binding & Differential Verification (`R3-17`). */
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto'
 import { flattenJson, isBooleanDifferentialEchoOnly } from './reflection.ts'
 import {
   jsonParamHits,
@@ -19,11 +19,26 @@ import type {
   ReceiptTranscriptEntry,
 } from '../proof-receipt.ts'
 
+export interface SqlBooleanBreakout {
+  readonly closeParens?: string
+  readonly castType?: string
+  readonly commentTail?: string
+}
+
+export interface NormalizedSqlBooleanBreakout {
+  readonly closeParens: string
+  readonly castType: string
+  readonly commentTail: string
+  readonly framing: string
+}
+
 export interface HostBooleanPairBinding {
   challengeId?: string
   baseValue: string
   trueValue: string
   falseValue: string
+  style?: BooleanPairStyle
+  sqlBreakout?: SqlBooleanBreakout
 }
 export interface BooleanDifferentialArm {
   status: number | null
@@ -99,6 +114,7 @@ export interface HostMintedBooleanPairLike {
   readonly trueValue: string
   readonly falseValue: string
   readonly style?: BooleanPairStyle
+  readonly sqlBreakout?: SqlBooleanBreakout
 }
 export interface StampedBooleanPairRoundInput {
   baseline?: ReceiptTranscriptEntry
@@ -143,6 +159,11 @@ const UNCLOSED_STR_RE =
   /(\bNOT\s+)?(\(\s*)?(['"])([^'"]{0,64})\3(\s*)(==|=|!=|<>)(\s*)\3([^'"]{0,64})$/i
 const LIT_PRED_RE = /(\bNOT\s+)?(\(\s*)?(TRUE|FALSE)\s*$/i
 const INLINE_CMT_RE = /\/\*[^*]{0,128}\*\/\s*$/
+const SQL_BREAKOUT_CLOSE_PARENS_RE = /^\)*$/
+const SQL_BREAKOUT_CAST_TYPE_RE = /^[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*$/
+const SQL_BREAKOUT_CAST_SUFFIX_RE = /::[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*$/
+const SQL_BREAKOUT_COMMENT_TAIL_RE = /^(?:|-- ?|#|\/\*)$/
+const SQL_BREAKOUT_PRED_RE = /^ AND ([1-9][0-9]*)=([1-9][0-9]*)$/
 const STANDALONE_EMPTY_BASE_PRED_RE =
   /^\s*(?:['")]*\s*(?:AND|OR|&&|\|\|)\s*)?(?:NOT\s+)?\(?\s*(?:\d+\s*(?:==|=|!=|<>)\s*\d+(?:\s*[+-]\s*\d+)?|['"][^'"]*['"]\s*(?:==|=|!=|<>)\s*['"][^'"]*['"]?|(?:TRUE|FALSE))\s*\)?\s*(?:--[^\r\n]*|#[^\r\n]*|\/\*[\s\S]*?\*\/)?\s*$/i
 const XML_TAG_RE = /^[a-z_][\w:.-]*$/
@@ -192,6 +213,148 @@ export function sortedCharMultiset(value: string): string {
 }
 export function hasEqualLengthAndCharMultiset(a: string, b: string): boolean {
   return a.length === b.length && a !== b && sortedCharMultiset(a) === sortedCharMultiset(b)
+}
+
+function resolveSqlBooleanBreakout(
+  style: BooleanPairStyle | undefined,
+  sqlBreakout: SqlBooleanBreakout | null | undefined,
+): NormalizedSqlBooleanBreakout | null {
+  if (style !== 'numeric' && style !== 'single_quote' && style !== 'double_quote') return null
+  if (!sqlBreakout || typeof sqlBreakout !== 'object' || Array.isArray(sqlBreakout)) return null
+  const { closeParens: rawClose, castType: rawCast, commentTail: rawComment } = sqlBreakout
+  if (
+    (rawClose !== undefined && typeof rawClose !== 'string') ||
+    (rawCast !== undefined && typeof rawCast !== 'string') ||
+    (rawComment !== undefined && typeof rawComment !== 'string')
+  )
+    return null
+  const closeParens = rawClose ?? ''
+  const castType = rawCast ?? ''
+  const needsComment = style !== 'numeric' || castType !== '' || closeParens !== ''
+  const commentTail = rawComment ?? (needsComment ? '--' : '')
+  if (
+    !SQL_BREAKOUT_CLOSE_PARENS_RE.test(closeParens) ||
+    (castType !== '' && !SQL_BREAKOUT_CAST_TYPE_RE.test(castType)) ||
+    !SQL_BREAKOUT_COMMENT_TAIL_RE.test(commentTail)
+  )
+    return null
+  const quote = style === 'single_quote' ? "'" : style === 'double_quote' ? '"' : ''
+  const framing = `${quote}${castType ? `::${castType}` : ''}${closeParens}`
+  return { closeParens, castType, commentTail, framing }
+}
+
+export function buildBooleanPairChallengeBase(
+  baseValue: string,
+  options: {
+    style?: BooleanPairStyle
+    sqlBreakout?: SqlBooleanBreakout
+    param?: string | null
+    deterministicKey?: string
+  } = {},
+): Omit<HostMintedBooleanPairChallenge, 'nonceStamp'> {
+  if (typeof baseValue !== 'string' || baseValue.trim().length === 0) {
+    throw new Error(
+      'mintBooleanPair requires a non-empty baseValue (empty-base standalone predicates are forbidden).',
+    )
+  }
+  const style: BooleanPairStyle = options.style ?? 'numeric'
+  const breakout =
+    options.sqlBreakout !== undefined ? resolveSqlBooleanBreakout(style, options.sqlBreakout) : null
+  if (options.sqlBreakout !== undefined && !breakout) {
+    throw new Error('mintBooleanPair requires valid SQL breakout framing.')
+  }
+  const storedBreakout: SqlBooleanBreakout | undefined = breakout
+    ? Object.freeze({
+        ...(breakout.closeParens ? { closeParens: breakout.closeParens } : {}),
+        ...(breakout.castType ? { castType: breakout.castType } : {}),
+        ...(options.sqlBreakout?.commentTail !== undefined
+          ? { commentTail: breakout.commentTail }
+          : {}),
+      })
+    : undefined
+  let d1: number, d2: number, d3: number, challengeId: string
+  const mintedAtMs = 0
+  if (options.deterministicKey) {
+    const breakoutKey = breakout
+      ? `\0${breakout.closeParens}\0${breakout.castType}\0${breakout.commentTail}`
+      : ''
+    const digest = createHmac('sha256', 'kovo-floor-boolean-pair-v1')
+      .update(
+        `${options.deterministicKey}\0${baseValue}\0${style}\0${options.param ?? ''}${breakoutKey}`,
+        'utf8',
+      )
+      .digest()
+    d1 = (digest[0]! % 9) + 1
+    d2 = ((d1 + (digest[1]! % 8)) % 9) + 1
+    d3 = digest[2]! % 10
+    challengeId = `bool_${digest.subarray(0, 16).toString('hex')}`
+  } else {
+    d1 = randomInt(1, 10)
+    d2 = ((d1 + randomInt(0, 8)) % 9) + 1
+    d3 = randomInt(0, 10)
+    challengeId = `bool_${randomUUID()}`
+  }
+  const a = d1 * 100 + d2 * 10 + d3
+  const b = d2 * 100 + d1 * 10 + d3
+  const trueSuffix = breakout
+    ? `${breakout.framing} AND ${a}=${a}${breakout.commentTail}`
+    : style === 'single_quote'
+      ? `' AND '${a}'='${a}'--`
+      : style === 'double_quote'
+        ? `" AND "${a}"="${a}"--`
+        : ` AND ${a}=${a}`
+  const falseSuffix = breakout
+    ? `${breakout.framing} AND ${a}=${b}${breakout.commentTail}`
+    : style === 'single_quote'
+      ? `' AND '${a}'='${b}'--`
+      : style === 'double_quote'
+        ? `" AND "${a}"="${b}"--`
+        : ` AND ${a}=${b}`
+  return {
+    challengeId,
+    baseValue,
+    style,
+    ...(storedBreakout !== undefined ? { sqlBreakout: storedBreakout } : {}),
+    ...(options.param !== undefined ? { param: options.param } : {}),
+    trueSuffix,
+    falseSuffix,
+    trueValue: `${baseValue}${trueSuffix}`,
+    falseValue: `${baseValue}${falseSuffix}`,
+    mintedAtMs,
+  }
+}
+
+export function verifySqlBooleanBreakoutPair(
+  pair: HostMintedBooleanPairLike,
+): { ok: true; normalized: NormalizedSqlBooleanBreakout } | { ok: false; reason: string } {
+  const normalized = resolveSqlBooleanBreakout(pair.style, pair.sqlBreakout)
+  if (!normalized || !pair.baseValue.trim())
+    return { ok: false, reason: 'Invalid host-minted SQL breakout pair.' }
+  if (!hasEqualLengthAndCharMultiset(pair.trueValue, pair.falseValue))
+    return { ok: false, reason: 'Invalid host-minted SQL breakout pair.' }
+  const prefix = `${pair.baseValue}${normalized.framing}`
+  const { commentTail } = normalized
+  const extract = (value: string) =>
+    value.startsWith(prefix) &&
+    value.endsWith(commentTail) &&
+    value.length >= prefix.length + commentTail.length
+      ? value.slice(prefix.length, value.length - commentTail.length)
+      : null
+  const t = extract(pair.trueValue)
+  const f = extract(pair.falseValue)
+  const tm = t ? SQL_BREAKOUT_PRED_RE.exec(t) : null
+  const fm = f ? SQL_BREAKOUT_PRED_RE.exec(f) : null
+  if (
+    !tm ||
+    !fm ||
+    tm[1] !== tm[2] ||
+    fm[1] === fm[2] ||
+    tm[1] !== fm[1] ||
+    tm[2]!.length !== fm[2]!.length
+  ) {
+    return { ok: false, reason: 'Invalid host-minted SQL breakout predicate contrast.' }
+  }
+  return { ok: true, normalized }
 }
 export function stepToBooleanArm(s: ImpactStep): BooleanDifferentialArm {
   const arm: BooleanDifferentialArm = {
@@ -355,16 +518,23 @@ function parseBooleanPredicateCore(
     if (isWord && !ac.stripped && !expr.slice(m.idx).startsWith('(')) return null
     const bc = stripTrailingSeps(ac.rest.slice(0, cm.index))
     let b = bc.rest,
-      hadParen = false
-    for (let i = 0; i < 2 && b.endsWith(')'); i += 1) {
+      hadParen = false,
+      hadCast = false
+    while (b.endsWith(')')) {
       b = b.slice(0, -1)
       hadParen = true
+    }
+    const castMatch = SQL_BREAKOUT_CAST_SUFFIX_RE.exec(b)
+    if (castMatch) {
+      b = b.slice(0, castMatch.index)
+      hadCast = true
     }
     if (b.endsWith("'") || b.endsWith('"')) {
       quote = b.slice(-1) as "'" | '"'
       b = b.slice(0, -1)
     }
-    if (!b.length || (isWord && !bc.stripped && !hadParen && !quote)) return null
+    if (!b.length || (isWord ? !bc.stripped && !hadParen && (hadCast || !quote) : hadCast))
+      return null
     if (allowCompound && parseBooleanPredicateCore(b, false, true)) return null
     base = b
     clause = raw.slice(b.length)
@@ -399,6 +569,10 @@ export function parseBooleanPredicate(raw: string | null): ParsedBooleanPredicat
   const bc = INLINE_CMT_RE.exec(raw)
   if (bc) {
     const p = tryAt(bc.index)
+    if (p) return p
+  }
+  if (raw.endsWith('/*')) {
+    const p = tryAt(raw.length - 2)
     if (p) return p
   }
   for (const mk of ['--', '#'] as const) {
@@ -462,6 +636,10 @@ export function verifyBooleanArmBaseParityCore(input: {
     if (!hp.baseValue.trim()) return bad('host-minted pair has empty base')
     if (!hasEqualLengthAndCharMultiset(hp.trueValue, hp.falseValue))
       return bad('host-minted pair violates length/multiset invariants')
+    if (hp.sqlBreakout !== undefined) {
+      const checked = verifySqlBooleanBreakoutPair(hp)
+      if (!checked.ok) return bad(checked.reason)
+    }
     if (bv !== undefined && bv !== hp.baseValue) return bad('baseline != host-minted base')
     const d = pairDir(hp, cv, vv)
     return d
@@ -895,6 +1073,22 @@ export function verifyBooleanTriangleBinding(input: {
     return fail('base_binding', 'Baseline must be a scalar literal, not a query clause.')
   if (hostPair && (bVal !== hostPair.baseValue || !pairDir(hostPair, vA, vB)))
     return fail('base_binding', `"${param}" != host-minted boolean pair.`)
+  if (hostPair?.sqlBreakout !== undefined) {
+    const checked = verifySqlBooleanBreakoutPair(hostPair)
+    if (!checked.ok) return fail('predicate', checked.reason)
+    return {
+      ok: true,
+      param,
+      baseValue: bVal,
+      trueArm: vA === hostPair.trueValue ? 'armA' : 'armB',
+      code: 'ok',
+      reason: '',
+      pathSegmentIndex: segIdx,
+      skeleton: 'host-minted-sql-breakout',
+      trueArmLength: hostPair.trueValue.length,
+      falseArmLength: hostPair.falseValue.length,
+    }
+  }
   const pA = canonicalPredicateSkeleton(vA),
     pB = canonicalPredicateSkeleton(vB)
   if (!pA || !pB || pA.truth === pB.truth)

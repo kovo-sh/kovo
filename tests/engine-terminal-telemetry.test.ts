@@ -54,6 +54,7 @@ const ZERO_TERMINAL = {
   unprobedSinkLeads: 0,
   tier0Open: 0,
   personaAuthDegradedActive: 0,
+  wireIndexFrames: 0,
 }
 
 describe('counters checkpoint writer', () => {
@@ -144,7 +145,11 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
           multiTenant: false,
         },
       ],
-      swarmRuntime: { factLog: new HostFactLog(), personas: new Map([['victim', {}]]) },
+      swarmRuntime: {
+        persistSwarmLead: () => {},
+        factLog: new HostFactLog(),
+        personas: new Map([['victim', {}]]),
+      },
       transcript: { directory: dir, sessionId: 'session-1' },
     }
     return { events, seam: seam as unknown as V9Option7ExecutionSeam }
@@ -254,6 +259,7 @@ describe('coordinator host summary survives every exit', () => {
       'frontier.unprobed_sink_leads',
       'frontier.tier0_open',
       'persona_auth.degraded_active',
+      'wire_index_frames',
       'workers_stopped',
     ])
       assert.equal(counters[`host_summary.${name}`], 0, name)

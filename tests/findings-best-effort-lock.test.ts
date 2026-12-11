@@ -5,7 +5,8 @@ import test from 'node:test'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 test('findings repository counts best-effort writes dropped under a competing SQLite write lock', async t => {
-  const { storage, dir } = makeStore(t, 'kovo-findings-drop-')
+  // Single-attempt BUSY policy: the drop path is exercised without spending the 5s production retry budget per write.
+  const { storage, dir } = makeStore(t, 'kovo-findings-drop-', { busyDeadlineMs: 0 })
   const origin = 'http://127.0.0.1:9'
   const { runId } = await setupApprovedRun(storage, { seeds: [origin] })
   const input = {

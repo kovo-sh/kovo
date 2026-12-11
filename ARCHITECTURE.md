@@ -23,13 +23,13 @@ The whole design rests on one asymmetry:
 
 Everything below follows from taking that seriously:
 
-| Concern | Lives on the **host** (trusted) | Lives in the **worker container** (untrusted) |
-|---|---|---|
-| Model API keys, persona credentials, derived tokens | `provider.ts`, `persona-vault.ts`, `DerivedCapabilityVault` | never: the worker only sees opaque handles `cap:hop_<id>:<slot>` |
-| Network egress to target | `RequestBroker` (`broker.ts`) + `scope-policy.ts` + `kill-switch.ts` | `--network none`; the only channel out is a UDS RPC |
-| Transcript of what actually happened | HMAC-signed `HostSignedTranscript` (`composite-receipt.ts`, `verify-claims.ts`) | sees exchange IDs (`gx-…`) and redacted views only |
-| Deciding "confirmed" | `verifyScript` dual replay, `verifyCompositeReceipt`, `verifyReceipt`, `oracle-invariants` | may only submit *claims* that point at host exchange IDs |
-| Persistence | SQLite WAL via `store-*.ts`, append-only `tenant_audit_log` | ephemeral tmpfs, read-only rootfs, discarded after the assignment |
+| Concern                                             | Lives on the **host** (trusted)                                                            | Lives in the **worker container** (untrusted)                     |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| Model API keys, persona credentials, derived tokens | `provider.ts`, `persona-vault.ts`, `DerivedCapabilityVault`                                | never: the worker only sees opaque handles `cap:hop_<id>:<slot>`  |
+| Network egress to target                            | `RequestBroker` (`broker.ts`) + `scope-policy.ts` + `kill-switch.ts`                       | `--network none`; the only channel out is a UDS RPC               |
+| Transcript of what actually happened                | HMAC-signed `HostSignedTranscript` (`composite-receipt.ts`, `verify-claims.ts`)            | sees exchange IDs (`gx-…`) and redacted views only                |
+| Deciding "confirmed"                                | coding-prove `settleRound`, `verifyCompositeReceipt`, `verifyReceipt`, `oracle-invariants` | may only submit _claims_ that point at host exchange IDs          |
+| Persistence                                         | SQLite WAL via `store-*.ts`, append-only `tenant_audit_log`                                | ephemeral tmpfs, read-only rootfs, discarded after the assignment |
 
 **Why this shape?**
 
@@ -70,7 +70,7 @@ flowchart LR
     AGT["Agent loop (host side)<br/>agent-session.ts, provider.ts"]
     BRK["RequestBroker<br/>broker.ts, scope-policy, kill-switch"]
     RED["redact.ts"]
-    VRPC["VerifyRpcServer<br/>verify-rpc.ts (UDS)"]
+    VRPC["CodingProveHost<br/>verify/coding-prove/prove-host.ts"]
     VLT["DerivedCapabilityVault<br/>derived-custody.ts"]
     KRN["Proof kernel<br/>verify-claims, composite-receipt,<br/>v8-oracle-*, proof-receipt"]
     DB[("SQLite WAL<br/>store.ts + store-*.ts")]
@@ -102,13 +102,13 @@ flowchart LR
 
 ### Boundary contracts
 
-| Boundary | Transport | What crosses | What never crosses |
-|---|---|---|---|
-| SPA ↔ host | HTTP + SSE (`src/routes/api.runs.$runId.events.ts`, cursor via `last-event-id` / `?since=`) | run/project state, redacted events | secrets, raw bodies |
-| Host agent loop ↔ model | `provider.ts` / `provider-stream.ts` | prompts, redacted tool output (`truncateUtf8Head`, spill files) | persona creds, vault contents |
-| Host ↔ worker (tools) | `WorkerSession.exec` / `runScript` (`worker-backend.ts`) via bind-mounted repos and IPC dir | repo snapshot (read-only), scripts, result files | network, credentials |
-| Worker ↔ host (verification) | HTTP over Unix socket `VERIFY_RPC_CONTAINER_DIR=/kovo-rpc`, `verify.sock`, token file + `x-kovo-rpc-token`, nonce in `x-kovo-verify-nonce` | `VerifyExchangeOp` requests, handles, exchange IDs, redacted responses | raw bytes, cookies, bearer tokens, HMAC keys |
-| Host ↔ target | `RequestBroker.executeHttp` + `transport.ts` | scoped requests with host-injected credentials | anything outside `Grant.canRead`, anything after kill-switch |
+| Boundary                     | Transport                                                                                                                                  | What crosses                                                           | What never crosses                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
+| SPA ↔ host                   | HTTP + SSE (`src/routes/api.runs.$runId.events.ts`, cursor via `last-event-id` / `?since=`)                                                | run/project state, redacted events                                     | secrets, raw bodies                                          |
+| Host agent loop ↔ model      | `provider.ts` / `provider-stream.ts`                                                                                                       | prompts, redacted tool output (`truncateUtf8Head`, spill files)        | persona creds, vault contents                                |
+| Host ↔ worker (tools)        | `WorkerSession.exec` / `runScript` (`worker-backend.ts`) via bind-mounted repos and IPC dir                                                | repo snapshot (read-only), scripts, result files                       | network, credentials                                         |
+| Worker ↔ host (verification) | HTTP over Unix socket `VERIFY_RPC_CONTAINER_DIR=/kovo-rpc`, `verify.sock`, token file + `x-kovo-rpc-token`, nonce in `x-kovo-verify-nonce` | `VerifyExchangeOp` requests, handles, exchange IDs, redacted responses | raw bytes, cookies, bearer tokens, HMAC keys                 |
+| Host ↔ target                | `RequestBroker.executeHttp` + `transport.ts`                                                                                               | scoped requests with host-injected credentials                         | anything outside `Grant.canRead`, anything after kill-switch |
 
 The worker container flags come from a **single** builder,
 `workerContainerCreateArgs()` in `worker-backend.ts`, which is shared by cold and warm-pool containers so the
@@ -131,8 +131,8 @@ flowchart TD
     FW["FrontierWaveController<br/>exec-dispatch.ts + frontier-scheduler.ts"] --> WK["Specialist worker sessions<br/>exec-worker-runner.ts"]
     WK -->|"wall-clock settle → v8.hop_checkpoint.v1"| FW
   end
-  PB --> L3["Layer-3 kovo_verify<br/>Dual clean replay (verifyScript)"]
-  L3 --> CF["Confirmation: verifyCompositeReceipt / verifyReceipt<br/>+ causalFingerprints"]
+  PB --> L3["Layer-3 coding-prove<br/>prove-host round settlement (settleRound)"]
+  L3 --> CF["Confirmation: verifyCompositeReceipt / verifyReceipt"]
   CF --> DD["Dedupe + persist<br/>dedupe.ts, finding-fingerprint.ts, store-findings.ts"]
   DD --> PV["Patch verification<br/>patch-workflow.ts generateAndReviewPatch (composite chain retest pending Q8/Gate-6 wiring)"]
 ```
@@ -145,6 +145,7 @@ patterns, JS request shapes, tRPC procedures, OpenAPI/GraphQL specs and manifest
 **Phase A: code-first + floor.** It runs before any agent dispatch, with its own wall-clock share
 (`PHASE_A_FLOOR_WALL_CLOCK_SHARE`) and a split request budget
 (`resolvePhaseRequestBudgets`; Phase A can't borrow from Phase B).
+
 - `buildStaticWorkspaceSnapshot()` / `getOrBuildStaticWorkspaceSnapshotInWorker()` does one bounded,
   symlink-safe and secret-path-excluding walk, then builds `ProgramGraph` once and shares that
   immutable snapshot with `phase0-recon`, `program-graph`, `invariant-synthesizer` and `semantic-audit`.
@@ -159,6 +160,7 @@ patterns, JS request shapes, tRPC procedures, OpenAPI/GraphQL specs and manifest
 
 **Phase B: dynamic multi-hop scheduler.** `FrontierWaveController` (`exec-dispatch.ts`) drives the
 pure primitives in `frontier-scheduler.ts`:
+
 - a bounded beam (depth 1..6, width 8..16) ranked by `EVI = P(next_hop) × TerminalImpactWeight × SurfaceNovelty / (1 + attempts)`;
 - wave quotas that keep depth ≥2 partial chains from being starved by flat route sweeps, plus a reserved discovery slice;
 - progress-aware termination (`evaluateWaveProgress`) instead of a flat dry-round limit;
@@ -175,18 +177,15 @@ handles only, `nextGoal`, `targetHop`) are being retired: Purge D2 deleted the v
 seeding (`assignmentBriefForStep`) and the frontier dispatcher that consumed them (C17-P3 deleted the brief builder), so these primitives
 are unwired pending Stage-3 deletion.
 
-**Layer-3 verification: dual clean replay.** The worker writes a `kovo_verify.ts` script
-(`defineVerification` / `runVerification`). `verifyScript()` in `verify-runner.ts` runs it **twice
-from scratch** in fresh `VerifyRpcServer` sessions with fresh nonces. Confirmation requires all of:
-(1) both runs returned claims; (2) both transcript oracles passed, and stdout never counts as evidence;
-(3) both transcript signatures verify; (4) `causalFingerprints` agree across runs; (5) the nonces
-differ and each proof document echoes its own nonce. Failures return a **repair contract**
-(`rejectedBy`, `missingEvidence`, a role-labelled `transcriptSummary`) so the agent can fix the script in one turn.
+**Layer-3 verification: coding-prove.** Workers submit proof scripts to the coding-prove host
+(`src/server/verify/coding-prove/prove-host.ts`); every round settles through `settleRound` and the confirmation kernel.
+The legacy `kovo_verify` dual-replay runner (`verifyScript`, `VerifyRpcServer`, `runAgentScriptProof` under
+`src/server/verify/{rpc,script}/`) was deleted in DEL-LEGACY Wave 2A-1.
 
 **Confirmation & dedupe.** Multi-hop chains go through `verifyCompositeReceipt()` (§5). Single findings go through
 `verifyReceipt()` (`proof-receipt.ts`). `dedupe.ts` combines the structural
 `computeFindingFingerprint()` (pure leaf `finding-fingerprint.ts`) with semantic similarity, but only for
-*duplicate* suppression; it never confirms anything. The store refuses to persist a confirmed finding unless its
+_duplicate_ suppression; it never confirms anything. The store refuses to persist a confirmed finding unless its
 own evidence confirms (`invariant.confirmation_evidence` gate + DB trigger, pinned by `worker-gate.sh`).
 
 **Patch verification.** `generateAndReviewPatch()` (author + reviewer + static AST post-check,
@@ -210,18 +209,18 @@ slices only (see `AGENTS.md`).
 
 ### 4.1 Orchestration & scheduling
 
-| File | LOC | Role | Key symbols |
-|---|---:|---|---|
-| `src/server/execution.ts` | 4363 | Run lifecycle, phase sequencing, budgets, finalize | `Execution`, `execution`, `ExecutionCheckpoint`, `resolvePhaseAFloorWallClockMs` |
-| `src/server/exec-dispatch.ts` | 3596 | Scheduling policy, probe selection, frontier wave control | `FrontierWaveController`, `evaluateDispatchStop`, `resolvePhaseRequestBudgets` |
-| `src/server/exec-worker-runner.ts` | 50 | Terminal assignment handoff + persona-clone disposal (v5–v8 worker plumbing deleted in KILL-DEAD-ENGINE Tier A) | `ExecWorkerRunner`, `ExecWorkerHost` |
-| `src/server/exec-verify.ts` | 2769 | Bridges agent submissions to the proof kernel | `ExecVerifier`, `runAgentScriptProof`, `syncVerifyArtifactsToLedger`, `extractAgentProofTarget` |
-| `src/server/exec-recon-planner.ts` | 3730 | Phase 0 recon, origin quarantine, post-confirmation variant sweep (v8 invariant seeding / assignment briefs deleted in Purge D2) | — |
-| `src/server/frontier-scheduler.ts` | 725 | Pure beam/EVI/quotas/termination | `selectNextWaveAssignments`, `evaluateWaveProgress`, `DEAD_END_STRIKE_LIMIT` |
-| `src/server/graph-coordinator.ts` | 762 | Typed chain hops and dispatch-plan validation (`extractChainHops` unwired since Purge D2, being retired) | `extractChainHops`, `ChainHop` |
-| `src/server/world-graph.ts` | 749 | Bounded World Graph snapshot primitives (v8 planner consumer deleted in Kill-v8 Stage 2) | — |
-| `src/server/agent-session.ts` | 317 | Coordinator-chat LLM turn (durable transcript, profile failover); the v5–v8 host worker loop + tool surface was deleted in KILL-DEAD-ENGINE Tier A | `agentTurn` |
-| `src/server/agent-prompts.ts` | 526 | Coordinator scenario prompts, host tiering, det-lead summaries, specialist routing, wall-clock settlement thresholds (`wallClockSettlementMs` unwired since Purge D2, being retired) | `wallClockSettlementMs`, `classifyHostTier`, `coordinatorPrompt` |
+| File                               |  LOC | Role                                                                                                                                                                                 | Key symbols                                                                                     |
+| ---------------------------------- | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `src/server/execution.ts`          | 4363 | Run lifecycle, phase sequencing, budgets, finalize                                                                                                                                   | `Execution`, `execution`, `ExecutionCheckpoint`, `resolvePhaseAFloorWallClockMs`                |
+| `src/server/exec-dispatch.ts`      | 3596 | Scheduling policy, probe selection, frontier wave control                                                                                                                            | `FrontierWaveController`, `evaluateDispatchStop`, `resolvePhaseRequestBudgets`                  |
+| `src/server/exec-worker-runner.ts` |   50 | Terminal assignment handoff + persona-clone disposal (v5–v8 worker plumbing deleted in KILL-DEAD-ENGINE Tier A)                                                                      | `ExecWorkerRunner`, `ExecWorkerHost`                                                            |
+| `src/server/exec-verify.ts`        | 2769 | Bridges agent submissions to the proof kernel                                                                                                                                        | `ExecVerifier`, `runAgentScriptProof`, `syncVerifyArtifactsToLedger`, `extractAgentProofTarget` |
+| `src/server/exec-recon-planner.ts` | 3730 | Phase 0 recon, origin quarantine, post-confirmation variant sweep (v8 invariant seeding / assignment briefs deleted in Purge D2)                                                     | —                                                                                               |
+| `src/server/frontier-scheduler.ts` |  725 | Pure beam/EVI/quotas/termination                                                                                                                                                     | `selectNextWaveAssignments`, `evaluateWaveProgress`, `DEAD_END_STRIKE_LIMIT`                    |
+| `src/server/graph-coordinator.ts`  |  762 | Typed chain hops and dispatch-plan validation (`extractChainHops` unwired since Purge D2, being retired)                                                                             | `extractChainHops`, `ChainHop`                                                                  |
+| `src/server/world-graph.ts`        |  749 | Bounded World Graph snapshot primitives (v8 planner consumer deleted in Kill-v8 Stage 2)                                                                                             | —                                                                                               |
+| `src/server/agent-session.ts`      |  317 | Coordinator-chat LLM turn (durable transcript, profile failover); the v5–v8 host worker loop + tool surface was deleted in KILL-DEAD-ENGINE Tier A                                   | `agentTurn`                                                                                     |
+| `src/server/agent-prompts.ts`      |  526 | Coordinator scenario prompts, host tiering, det-lead summaries, specialist routing, wall-clock settlement thresholds (`wallClockSettlementMs` unwired since Purge D2, being retired) | `wallClockSettlementMs`, `classifyHostTier`, `coordinatorPrompt`                                |
 
 ```mermaid
 flowchart TD
@@ -237,11 +236,10 @@ flowchart TD
   exec-recon-planner --> graph-coordinator
   frontier-scheduler --> capability-ledger
   agent-session --> agent-prompts
-  exec-verify --> verify-rpc
   exec-verify --> composite-receipt
 ```
 
-**Opinion.** `execution.ts` should own *sequencing and budgets* only. The `exec-*` split exists so that
+**Opinion.** `execution.ts` should own _sequencing and budgets_ only. The `exec-*` split exists so that
 policy (`exec-dispatch`), worker plumbing (`exec-worker-runner`) and the proof bridge
 (`exec-verify`) can be tested and owned separately. `frontier-scheduler.ts` is deliberately pure
 (it imports only `capability-ledger` types), so the scheduling math can be unit-tested deterministically.
@@ -252,66 +250,42 @@ The `verify-*` split (target architecture, in place) is a strict 4-module DAG wi
 
 ```mermaid
 flowchart TD
-  verify-rpc["verify-rpc.ts (2299)<br/>VerifyRpcServer: UDS transport, op routing,<br/>credential injection, signing, capability/crypto/async ops"]
-  verify-runner["verify-runner.ts (872)<br/>verifyScript dual replay, runCandidateLocally"]
   verify-prove["verify-prove-handlers.ts (945)<br/>prove.* executors"]
-  verify-claims["verify-claims.ts (2242) LEAF<br/>TranscriptStore, evaluateClaims,<br/>mannWhitneyU, causalFingerprints"]
-  verify-support["verify-support.ts (313)<br/>structuralDiff, canary waits"]
+  verify-claims["verify-claims.ts (2242) LEAF<br/>TranscriptStore, evaluateClaims,<br/>mannWhitneyU"]
   oracle["oracle-invariants.ts (2988)"]
-  verify-rpc --> verify-runner
-  verify-rpc --> verify-prove
-  verify-rpc --> verify-claims
-  verify-runner --> verify-claims
   verify-prove --> verify-claims
-  verify-claims --> verify-support
-  verify-runner --> oracle
   verify-prove --> oracle
   verify-claims --> oracle
-  verify-rpc --> composite-receipt
-  verify-rpc --> derived-custody
 ```
 
-`VerifyRpcServer` op table (`verify-rpc.ts` ~L544–560):
-
-| Op | Purpose |
-|---|---|
-| `http` / `http.send`, `http2`, `browser`, `race` | Brokered exchanges; host injects credentials; response redacted; entry signed |
-| `oob` | Out-of-band canary subscribe/await (`canary-broker.ts`) |
-| `capability.seal` | Seal a value from a **host-held raw response** into the vault; worker gets `cap:hop_<id>:<slot>` |
-| `crypto.hmacSign`, `crypto.jwtSign` | Host-side derivation from a sealed handle (`hostHmacSign`, `hostJwtSign`); emits derivation attestation |
-| `async.awaitResult` | Bounded poll convergence (`ASYNC_CONVERGENCE_PROFILES`) |
-| `composite.verify` | Host-side `verifyCompositeReceipt` against the session's signed transcript |
-| `prove.accessBoundary` / `persistedMutation` / `differential` / `oob` / `race` / `injection` | Authoritative proof executors in `verify-prove-handlers.ts` via the narrow `ProveHandlerHost` seam |
-| `transcript` | Read-back of exchange summaries for the script |
-
-| File | LOC | Key symbols |
-|---|---:|---|
-| `src/server/composite-receipt.ts` | 748 | `compositeProofReceiptSchema`, `hopReceiptSchema`, 4 edge schemas, `verifyCompositeReceipt`, `signHostRecord`, `verifyHostRecordSignature`, `singleReceiptToComposite`, `CompositeFailureStage` |
-| `src/server/derived-custody.ts` | 617 | `DerivedCapabilityVault` (`seal`, `getMeta`), `formatDerivedHandle`, `scrubDerivedSecrets`, `injectCapabilityIntoRequest`, `hostHmacSign`, `hostJwtSign`, `ASYNC_CONVERGENCE_PROFILES` |
-| `src/server/v8-oracle-families.ts` | 745 | `V8OracleFamily` (6), `evaluateV8OracleFamily`, `evaluateDualTenantAbac`, `evaluateTemporalRevocation`, `evaluateEconomicConservation`, `evaluateCryptographicScopeReplay`, `evaluateParserCacheDifferential`, `evaluateCrossSurfacePivot` |
-| `src/server/v8-oracle-hydrate.ts` | 393 | `hydrateV8OracleInput`, `selectStateTransitionPair`, `extractCanonicalEntityTokens` (fail-closed: never forges missing records) |
-| `src/server/finding-fingerprint.ts` | 246 | `computeFindingFingerprint`, `normalizeEndpointTemplate`, `ORIGIN_WIDE_CWES` (zero `src/server` deps, which breaks the `dedupe → model-settings → store` cycle) |
-| `src/server/proof-receipt.ts` | 1759 | `verifyReceipt`, `buildProofReceipt`, `buildAgentScriptReceipt`, `buildOobReceipt` (single-finding path) |
-| `src/server/capability-ledger.ts` | 893 | `CapabilityLedger`, `CAUSAL_EDGE_BINDING_KINDS`, `ALWAYS_QUARANTINED_KINDS`, `finalizeHopCheckpointBrief` |
+| File                                |  LOC | Key symbols                                                                                                                                                                                                                                |
+| ----------------------------------- | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/server/composite-receipt.ts`   |  748 | `compositeProofReceiptSchema`, `hopReceiptSchema`, 4 edge schemas, `verifyCompositeReceipt`, `signHostRecord`, `verifyHostRecordSignature`, `singleReceiptToComposite`, `CompositeFailureStage`                                            |
+| `src/server/derived-custody.ts`     |  617 | `DerivedCapabilityVault` (`seal`, `getMeta`), `formatDerivedHandle`, `scrubDerivedSecrets`, `injectCapabilityIntoRequest`, `hostHmacSign`, `hostJwtSign`, `ASYNC_CONVERGENCE_PROFILES`                                                     |
+| `src/server/v8-oracle-families.ts`  |  745 | `V8OracleFamily` (6), `evaluateV8OracleFamily`, `evaluateDualTenantAbac`, `evaluateTemporalRevocation`, `evaluateEconomicConservation`, `evaluateCryptographicScopeReplay`, `evaluateParserCacheDifferential`, `evaluateCrossSurfacePivot` |
+| `src/server/v8-oracle-hydrate.ts`   |  393 | `hydrateV8OracleInput`, `selectStateTransitionPair`, `extractCanonicalEntityTokens` (fail-closed: never forges missing records)                                                                                                            |
+| `src/server/finding-fingerprint.ts` |  246 | `computeFindingFingerprint`, `normalizeEndpointTemplate`, `ORIGIN_WIDE_CWES` (zero `src/server` deps, which breaks the `dedupe → model-settings → store` cycle)                                                                            |
+| `src/server/proof-receipt.ts`       | 1759 | `verifyReceipt`, `buildProofReceipt`, `buildAgentScriptReceipt`, `buildOobReceipt` (single-finding path)                                                                                                                                   |
+| `src/server/capability-ledger.ts`   |  893 | `CapabilityLedger`, `CAUSAL_EDGE_BINDING_KINDS`, `ALWAYS_QUARANTINED_KINDS`, `finalizeHopCheckpointBrief`                                                                                                                                  |
 
 `verifyCompositeReceipt` fails closed at a named stage, in this order: `schema → dag_topology →
 transcript_integrity → edge_binding → attacker_provenance → replay_mode → terminal_impact`. Every
-rejection carries `failedStage`, `rejectedBy` and `missingEvidence`, which feed the same repair contract as `verifyScript`.
+rejection carries `failedStage`, `rejectedBy` and `missingEvidence`, which feed the coding-prove rejection diagnostics.
 
 ### 4.3 Network, redaction & custody
 
-| File | LOC | Role | Key symbols |
-|---|---:|---|---|
-| `src/server/broker.ts` | 4030 | The only path to the target. Scope, approval, circuit breakers, cookie jars, race bursts, WS | `RequestBroker.executeHttp`, `Grant`, `BrokerHttpRequest.onRawResponse`, `BrokerDenied`, `BrokerApprovalRequired`, `BrokerCircuitOpen`, `isLoopbackOrigin` |
-| `src/server/redact.ts` | 500 | Pure leaf: secret/PII/ZDR redaction | `redact`, `redactHeaders`, `redactJsonValue`, `scanSecrets`, `redactZdr` |
-| `src/server/worker-backend.ts` | 1837 | Docker lifecycle, warm pool, typed job schemas | `WorkerBackend`, `WorkerSession` (`exec`, `runScript`), `WarmWorkerPool`, `workerContainerCreateArgs`, `installLiveExitHooks` |
-| `src/server/lab-runner.ts` | 1726 | Local lab target lifecycle and patching | `LabRunner`, `assertLocalLabAllowed`, `applyUnifiedDiffToDirectory`, `bindLabSignalHooks` |
-| `worker/bridge.ts` | 1772 | In-container tool bridge: SAST/SCA/secret scan, AST verify, call graph, offline scripts | `runSastScan`, `runOfflineScript`, `runVerifyScript`, `maskSecretValue` |
-| `worker/kovo_verify/kovo_verify.ts` | 882 | Zero-dep TS verification SDK (Node builtins only) | `defineVerification`, `runVerification`, `sealCapability`, claim types (`StatusClaim` … `CompositeReceiptClaim`) |
+| File                                |  LOC | Role                                                                                         | Key symbols                                                                                                                                                |
+| ----------------------------------- | ---: | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/server/broker.ts`              | 4030 | The only path to the target. Scope, approval, circuit breakers, cookie jars, race bursts, WS | `RequestBroker.executeHttp`, `Grant`, `BrokerHttpRequest.onRawResponse`, `BrokerDenied`, `BrokerApprovalRequired`, `BrokerCircuitOpen`, `isLoopbackOrigin` |
+| `src/server/redact.ts`              |  500 | Pure leaf: secret/PII/ZDR redaction                                                          | `redact`, `redactHeaders`, `redactJsonValue`, `scanSecrets`, `redactZdr`                                                                                   |
+| `src/server/worker-backend.ts`      | 1837 | Docker lifecycle, warm pool, typed job schemas                                               | `WorkerBackend`, `WorkerSession` (`exec`, `runScript`), `WarmWorkerPool`, `workerContainerCreateArgs`, `installLiveExitHooks`                              |
+| `src/server/lab-runner.ts`          | 1726 | Local lab target lifecycle and patching                                                      | `LabRunner`, `assertLocalLabAllowed`, `applyUnifiedDiffToDirectory`, `bindLabSignalHooks`                                                                  |
+| `worker/bridge.ts`                  | 1772 | In-container tool bridge: SAST/SCA/secret scan, AST verify, call graph, offline scripts      | `runSastScan`, `runOfflineScript`, `runVerifyScript`, `maskSecretValue`                                                                                    |
+| `worker/kovo_verify/kovo_verify.ts` |  882 | Zero-dep TS verification SDK (Node builtins only)                                            | `defineVerification`, `runVerification`, `sealCapability`, claim types (`StatusClaim` … `CompositeReceiptClaim`)                                           |
 
 **Custody flow (the core v8 trick).** `RequestBroker.executeHttp` calls `req.onRawResponse({ body, headers })`
-*inside the host* before redaction (`broker.ts` ~L3464; wrapped in `try` so a host hook can't abort
-the exchange). `VerifyRpcServer` captures that raw response into a per-exchange box. When the script calls
+_inside the host_ before redaction (`broker.ts` ~L3464; wrapped in `try` so a host hook can't abort
+the exchange). The host captures that raw response into a per-exchange box. When the script calls
 `capability.seal`, the vault extracts the value from the **raw** bytes (which the worker never saw) and returns an
 opaque handle plus a `scrubbedPreview`. A later hop names the handle. `injectCapabilityIntoRequest` substitutes
 the real value host-side and records a `CapabilityConsumptionAttestation`. The transcript entry is stamped
@@ -366,29 +340,29 @@ flowchart TD
 
 ### 4.5 Web UI
 
-| File | LOC | Role |
-|---|---:|---|
-| `scripts/serve.ts` | 535 | Production server: static assets, health, kill-switch endpoint, pairing link, session rotation, read-only mode |
-| `src/routes/__root.tsx` | 60 | Shell |
-| `src/routes/index.tsx` | 490 | Workspace / projects |
-| `src/routes/projects.$projectId.tsx` | 375 | Project detail, runs |
-| `src/routes/runs.$runId.tsx` | 32 | Run view entry |
-| `src/routes/settings.tsx` | 1012 | Model profiles, credentials (write-only), settings |
-| `src/routes/api.runs.$runId.events.ts` | 85 | **SSE** event stream with resumable cursor (`last-event-id` / `?since=`), backpressure-aware flush |
-| `src/components/ui/*` | ~430 | shadcn-style primitives (`button`, `card`, `dialog`, `disclosure`, `dropdown-menu`, …), Tailwind v4 |
+| File                                   |  LOC | Role                                                                                                           |
+| -------------------------------------- | ---: | -------------------------------------------------------------------------------------------------------------- |
+| `scripts/serve.ts`                     |  535 | Production server: static assets, health, kill-switch endpoint, pairing link, session rotation, read-only mode |
+| `src/routes/__root.tsx`                |   60 | Shell                                                                                                          |
+| `src/routes/index.tsx`                 |  490 | Workspace / projects                                                                                           |
+| `src/routes/projects.$projectId.tsx`   |  375 | Project detail, runs                                                                                           |
+| `src/routes/runs.$runId.tsx`           |   32 | Run view entry                                                                                                 |
+| `src/routes/settings.tsx`              | 1012 | Model profiles, credentials (write-only), settings                                                             |
+| `src/routes/api.runs.$runId.events.ts` |   85 | **SSE** event stream with resumable cursor (`last-event-id` / `?since=`), backpressure-aware flush             |
+| `src/components/ui/*`                  | ~430 | shadcn-style primitives (`button`, `card`, `dialog`, `disclosure`, `dropdown-menu`, …), Tailwind v4            |
 
 The UI is a read-mostly projection of the store. It has no authority: the kill switch is enforced in
 `kill-switch.ts` / broker, not in the browser.
 
 ### 4.6 Evaluation & certification
 
-| File | LOC | Role |
-|---|---:|---|
-| `benchmarks/oss-multihop/run.ts` | 805 | OSS multi-hop grader; emits the M4 certification-aligned report (sealed recall, patch-retest closure, clean-control and worst-run precision gates). Replaces the retired standalone `certify-v8` scorecard CLI (Benchmarks v2 P2) |
-| `scripts/check-v8-contamination.ts` | 267 | Anti-contamination lint over `src/server/**` and `src/skills/**` |
-| `scripts/worker-gate.sh` | — | Pre-handoff gate: typecheck, contamination lint, dispatch-funnel invariant, confirmation-consistency invariant, … |
+| File                                | LOC | Role                                                                                                                                                                                                                              |
+| ----------------------------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `benchmarks/oss-multihop/run.ts`    | 805 | OSS multi-hop grader; emits the M4 certification-aligned report (sealed recall, patch-retest closure, clean-control and worst-run precision gates). Replaces the retired standalone `certify-v8` scorecard CLI (Benchmarks v2 P2) |
+| `scripts/check-v8-contamination.ts` | 267 | Anti-contamination lint over `src/server/**` and `src/skills/**`                                                                                                                                                                  |
+| `scripts/worker-gate.sh`            |   — | Pre-handoff gate: typecheck, contamination lint, dispatch-funnel invariant, confirmation-consistency invariant, …                                                                                                                 |
 
-- **Two-Side grader.** A TP requires **both** sides: *ChainOracle v2* (the benchmark's own observation of the full
+- **Two-Side grader.** A TP requires **both** sides: _ChainOracle v2_ (the benchmark's own observation of the full
   ordered causal DAG from an attacker-eligible persona, with zero shortcut personas) **and** a host-verified
   `CompositeProofReceipt` (Mode A, fresh clean replay). Neither side alone counts.
 - **Hardened twins.** Every planted chain has a decoy twin with the defect fixed. Any twin confirmation is an FP
@@ -409,39 +383,38 @@ The UI is a read-mostly projection of the store. It has no authority: the kill s
 
 Each row: the invariant, where it is enforced, and the failure it prevents.
 
-| # | Invariant | Enforced in | Prevents |
-|---|---|---|---|
-| I1 | **Dual clean replay + causal agreement.** Two fresh sessions, fresh nonces, both oracles pass, both signatures verify, `causalFingerprints` equal | `verifyScript` (`verify-runner.ts` ~L567), `causalFingerprints` (`verify-claims.ts` ~L2005) | Flaky or one-off observations, stale state, scripts that hard-code a lucky run, replayed transcripts |
-| I2 | **Stdout is never evidence.** Claims reference host exchange IDs. The oracle re-evaluates them against the signed transcript | `evaluateClaims`, `parseVerifyScriptResult` | Fabricated `passed: true`, model-written summaries |
-| I3 | **Raw bytes are host-only.** `onRawResponse` → `DerivedCapabilityVault`. The worker sees redacted views + `cap:hop_<id>:<slot>` | `broker.ts`, `verify-rpc.ts`, `derived-custody.ts`, `redact.ts` | Credential/token exfiltration through prompt injection. Model context poisoning with secrets |
-| I4 | **Monotonic causal DAG.** Hops are topologically ordered with monotonic timestamps. Cycles are rejected. Every edge has one of 4 binding kinds | `CapabilityLedger`, `verifyCompositeReceipt` (`dag_topology`, `edge_binding`) | "Chains" that are really a set of independent findings stitched together after the fact |
-| I5 | **Edge binding semantics.** `value_binding` (hop j consumed a handle sealed from hop i), `derived_crypto_binding` (host HMAC/JWT derivation attested), `state_transition_binding` (same entity on both hops **plus a clean-session ablation control that is denied**: `ablationExchangeIds`, `replayAttempt: "ablation_control"`), `async_pivot_binding` (bounded poll convergence on a host-recorded async job) | `composite-receipt.ts` edge schemas, `v8-oracle-hydrate.selectStateTransitionPair` | Correlation passed off as causation. The ablation shows that the effect disappears without the precondition |
-| I6 | **Attacker provenance.** The chain must trace back to an attacker-eligible persona, with no privileged shortcuts | `traceProvenanceToAttacker` (ledger), `attacker_provenance` stage | Chains that "work" only because an admin persona was used mid-chain |
-| I7 | **Six terminal oracle families.** `dual_tenant_abac`, `temporal_revocation`, `economic_conservation`, `cryptographic_scope_replay`, `parser_cache_differential`, `cross_surface_pivot` | `v8-oracle-families.ts` `evaluateV8OracleFamily` | Terminal impact claimed by assertion instead of by a typed oracle over host records |
-| I8 | **Capability quarantine.** `opaque_object_ref`, `policy_asymmetry`, `write_sink_handle` and intermediate nodes can't be promoted to findings on their own | `ALWAYS_QUARANTINED_KINDS`, `assertPromotable` | Intermediate hops reported as vulns, which inflates counts and hurts precision |
-| I9 | **Append-only, hash-chained `tenant_audit_log`** | `store-runs.ts`, `schema.ts` | Silent history rewrites. Cross-tenant audit confusion |
-| I10 | **Confirmed ⇒ own evidence confirms** | Store gate `invariant.confirmation_evidence` + DB trigger + demotion path | An inconclusive replay persisted as confirmed |
-| I11 | **One container-arg builder, one `LabRunner`** | `workerContainerCreateArgs`, `Execution` ctor | Security-flag drift between warm and cold paths. Racing lab lifecycle owners |
-| I12 | **Anti-contamination.** No benchmark archetype names, chain IDs, lab hostnames or canary prefixes in engine/skill source | `check-v8-contamination.ts` (in `worker-gate.sh`) | Goodharting: capability that only exists for the benchmark |
-| I13 | **Fail-fast on inert runs.** A model profile + `local-jq` verifier refuses to run | `benchmark-realistic.ts` preflight (exit 2) | Burning budget on a run that can't execute worker sessions |
-| I14 | **Hop checkpoints are bounded and opaque.** `v8.hop_checkpoint.v1` ≤2 KB, handles only, text sanitized | `finalizeHopCheckpointBrief`, `sanitizeCheckpointText` | Secret leakage through continuation briefs. Prompt bloat across rotations |
+| #   | Invariant                                                                                                                                                                                                                                                                                                                                                                                                        | Enforced in                                                                        | Prevents                                                                                                    |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| I1  | **Host-settled proof rounds.** Every proof round is executed and settled by the coding-prove host against host-recorded exchanges                                                                                                                                                                                                                                                                                | `settleRound` (`verify/coding-prove/prove-host-settlement.ts`)                     | Flaky or one-off observations, stale state, scripts that hard-code a lucky run, replayed transcripts        |
+| I2  | **Stdout is never evidence.** Claims reference host exchange IDs. The oracle re-evaluates them against the signed transcript                                                                                                                                                                                                                                                                                     | `evaluateClaims`                                                                   | Fabricated `passed: true`, model-written summaries                                                          |
+| I3  | **Raw bytes are host-only.** `onRawResponse` → `DerivedCapabilityVault`. The worker sees redacted views + `cap:hop_<id>:<slot>`                                                                                                                                                                                                                                                                                  | `broker.ts`, `derived-custody.ts`, `redact.ts`                                     | Credential/token exfiltration through prompt injection. Model context poisoning with secrets                |
+| I4  | **Monotonic causal DAG.** Hops are topologically ordered with monotonic timestamps. Cycles are rejected. Every edge has one of 4 binding kinds                                                                                                                                                                                                                                                                   | `CapabilityLedger`, `verifyCompositeReceipt` (`dag_topology`, `edge_binding`)      | "Chains" that are really a set of independent findings stitched together after the fact                     |
+| I5  | **Edge binding semantics.** `value_binding` (hop j consumed a handle sealed from hop i), `derived_crypto_binding` (host HMAC/JWT derivation attested), `state_transition_binding` (same entity on both hops **plus a clean-session ablation control that is denied**: `ablationExchangeIds`, `replayAttempt: "ablation_control"`), `async_pivot_binding` (bounded poll convergence on a host-recorded async job) | `composite-receipt.ts` edge schemas, `v8-oracle-hydrate.selectStateTransitionPair` | Correlation passed off as causation. The ablation shows that the effect disappears without the precondition |
+| I6  | **Attacker provenance.** The chain must trace back to an attacker-eligible persona, with no privileged shortcuts                                                                                                                                                                                                                                                                                                 | `traceProvenanceToAttacker` (ledger), `attacker_provenance` stage                  | Chains that "work" only because an admin persona was used mid-chain                                         |
+| I7  | **Six terminal oracle families.** `dual_tenant_abac`, `temporal_revocation`, `economic_conservation`, `cryptographic_scope_replay`, `parser_cache_differential`, `cross_surface_pivot`                                                                                                                                                                                                                           | `v8-oracle-families.ts` `evaluateV8OracleFamily`                                   | Terminal impact claimed by assertion instead of by a typed oracle over host records                         |
+| I8  | **Capability quarantine.** `opaque_object_ref`, `policy_asymmetry`, `write_sink_handle` and intermediate nodes can't be promoted to findings on their own                                                                                                                                                                                                                                                        | `ALWAYS_QUARANTINED_KINDS`, `assertPromotable`                                     | Intermediate hops reported as vulns, which inflates counts and hurts precision                              |
+| I9  | **Append-only, hash-chained `tenant_audit_log`**                                                                                                                                                                                                                                                                                                                                                                 | `store-runs.ts`, `schema.ts`                                                       | Silent history rewrites. Cross-tenant audit confusion                                                       |
+| I10 | **Confirmed ⇒ own evidence confirms**                                                                                                                                                                                                                                                                                                                                                                            | Store gate `invariant.confirmation_evidence` + DB trigger + demotion path          | An inconclusive replay persisted as confirmed                                                               |
+| I11 | **One container-arg builder, one `LabRunner`**                                                                                                                                                                                                                                                                                                                                                                   | `workerContainerCreateArgs`, `Execution` ctor                                      | Security-flag drift between warm and cold paths. Racing lab lifecycle owners                                |
+| I12 | **Anti-contamination.** No benchmark archetype names, chain IDs, lab hostnames or canary prefixes in engine/skill source                                                                                                                                                                                                                                                                                         | `check-v8-contamination.ts` (in `worker-gate.sh`)                                  | Goodharting: capability that only exists for the benchmark                                                  |
+| I13 | **Fail-fast on inert runs.** A model profile + `local-jq` verifier refuses to run                                                                                                                                                                                                                                                                                                                                | `benchmark-realistic.ts` preflight (exit 2)                                        | Burning budget on a run that can't execute worker sessions                                                  |
+| I14 | **Hop checkpoints are bounded and opaque.** `v8.hop_checkpoint.v1` ≤2 KB, handles only, text sanitized                                                                                                                                                                                                                                                                                                           | `finalizeHopCheckpointBrief`, `sanitizeCheckpointText`                             | Secret leakage through continuation briefs. Prompt bloat across rotations                                   |
 
 ---
 
 ## 6. Honest debt ledger & what's next
 
-| Debt | Current state | Why it matters | Direction |
-|---|---|---|---|
-| **Dual receipt primitives** | `proof-receipt.ts` (1759 LOC, single-finding `ProofReceipt`) sits next to `composite-receipt.ts` (748 LOC). `singleReceiptToComposite` bridges them, and `composite-receipt` imports `proof-receipt` | Two confirmation vocabularies, and two places to get a rule subtly wrong | Make `CompositeProofReceipt` (hop count 1) the only primitive. Keep `verifyReceipt` as a thin adapter, then delete it |
-| **Legacy `DeclarativeReplaySpec` / `proof-tools.ts`** | `src/replay-spec.ts` (900) + `proof-tools.ts` (1319) are still referenced across `exec-*` and `agent-*` (the `deterministic-engine.ts` floor loop was retired in Tier-B PR-N4). `assertNotRecipeWiredLegacyCall` (recipe-wired class guard) is unit-tested only since that retirement | A second, less expressive proof path the model can fall back to | Route all agentic proofs through `kovo_verify` scripts. Keep declarative specs only as a floor-internal format, then retire |
-| **Python SDK** | `kovo_verify.py` (796) still in tree, and the `verify-prove-handlers.ts` header still names it | Parity tax on every new op | Delete it once the TS-only migration lands. No host change is needed |
-| **`verify-rpc.ts` size** | Still 2299 LOC after the 4-way split. It owns transport, injection, capability/crypto/async ops and composite verify | The trust boundary is the code we most want to be small and auditable | Extract capability/crypto/async handlers behind a `ProveHandlerHost`-style seam |
-| **`oracle-invariants` ↔ `v8-oracle-families` cycle** | A barrel re-export at the bottom of `oracle-invariants.ts` (~L2950) plus a value import back from `v8-oracle-families.ts` | ESM tolerates it, but load order becomes significant, and it is the one runtime cycle in the kernel | Move `ROLE_RANK` / `normalizeRole` into a pure `oracle-roles` leaf, or drop the barrel re-export |
-| **Static concurrency** | Worker concurrency is configured, not adaptive. The model gate in `benchmark-agentic-matrix.ts` has 429 AIMD, but the product scheduler doesn't | Under-uses headroom on fast providers, thrashes on slow ones | Dynamic AIMD on provider stall/429 signals inside `exec-dispatch` |
-| **`WarmWorkerPool` reuse** | Exists (`worker-backend.ts` ~L998). Reuse hit rate is reported in Phase B telemetry | Container cold-start is a large share of short assignments | Raise the hit rate (pre-warm per wave width) without sharing state across assignments |
-| **Phase A / Phase B overlap** | Phase A is blocking by design, to protect the floor and budget accounting | Wall-clock is idle for agents during the floor | Start Wave 1 on Phase-A-independent leads while keeping split request budgets |
-| **God-modules** | `execution.ts` 4.4k, `phase0-recon.ts` 5.8k, `broker.ts` 4.0k | Review cost. Merge conflicts across streams | Continue the `exec-*` / `store-*` / `verify-*` decomposition pattern: leaf-first, acyclic, one owner per file |
+| Debt                                                  | Current state                                                                                                                                                                                                                                                                         | Why it matters                                                                                      | Direction                                                                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Dual receipt primitives**                           | `proof-receipt.ts` (1759 LOC, single-finding `ProofReceipt`) sits next to `composite-receipt.ts` (748 LOC). `singleReceiptToComposite` bridges them, and `composite-receipt` imports `proof-receipt`                                                                                  | Two confirmation vocabularies, and two places to get a rule subtly wrong                            | Make `CompositeProofReceipt` (hop count 1) the only primitive. Keep `verifyReceipt` as a thin adapter, then delete it       |
+| **Legacy `DeclarativeReplaySpec` / `proof-tools.ts`** | `src/replay-spec.ts` (900) + `proof-tools.ts` (1319) are still referenced across `exec-*` and `agent-*` (the `deterministic-engine.ts` floor loop was retired in Tier-B PR-N4). `assertNotRecipeWiredLegacyCall` (recipe-wired class guard) is unit-tested only since that retirement | A second, less expressive proof path the model can fall back to                                     | Route all agentic proofs through `kovo_verify` scripts. Keep declarative specs only as a floor-internal format, then retire |
+| **Python SDK**                                        | `kovo_verify.py` (796) still in tree, and the `verify-prove-handlers.ts` header still names it                                                                                                                                                                                        | Parity tax on every new op                                                                          | Delete it once the TS-only migration lands. No host change is needed                                                        |
+| **`oracle-invariants` ↔ `v8-oracle-families` cycle**  | A barrel re-export at the bottom of `oracle-invariants.ts` (~L2950) plus a value import back from `v8-oracle-families.ts`                                                                                                                                                             | ESM tolerates it, but load order becomes significant, and it is the one runtime cycle in the kernel | Move `ROLE_RANK` / `normalizeRole` into a pure `oracle-roles` leaf, or drop the barrel re-export                            |
+| **Static concurrency**                                | Worker concurrency is configured, not adaptive. The model gate in `benchmark-agentic-matrix.ts` has 429 AIMD, but the product scheduler doesn't                                                                                                                                       | Under-uses headroom on fast providers, thrashes on slow ones                                        | Dynamic AIMD on provider stall/429 signals inside `exec-dispatch`                                                           |
+| **`WarmWorkerPool` reuse**                            | Exists (`worker-backend.ts` ~L998). Reuse hit rate is reported in Phase B telemetry                                                                                                                                                                                                   | Container cold-start is a large share of short assignments                                          | Raise the hit rate (pre-warm per wave width) without sharing state across assignments                                       |
+| **Phase A / Phase B overlap**                         | Phase A is blocking by design, to protect the floor and budget accounting                                                                                                                                                                                                             | Wall-clock is idle for agents during the floor                                                      | Start Wave 1 on Phase-A-independent leads while keeping split request budgets                                               |
+| **God-modules**                                       | `execution.ts` 4.4k, `phase0-recon.ts` 5.8k, `broker.ts` 4.0k                                                                                                                                                                                                                         | Review cost. Merge conflicts across streams                                                         | Continue the `exec-*` / `store-*` / `verify-*` decomposition pattern: leaf-first, acyclic, one owner per file               |
 
 **Rule of thumb for new work.** New capability lands in `src/server/` and is scored through the real `Execution` path
-(`--no-llm` floor *and* agentic, dev *and* salted held-out). It confirms only through the host kernel.
+(`--no-llm` floor _and_ agentic, dev _and_ salted held-out). It confirms only through the host kernel.
 It must not add a new path to the target or a new place where secrets live.

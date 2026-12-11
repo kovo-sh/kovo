@@ -208,7 +208,12 @@ describe('ci-auto-heal classification', () => {
           ? { code: args.includes(OLD) ? 0 : 1 }
           : undefined,
     )
-    const res = run(sb, ['--check'], exec)
+    // --check is inspect-only for locks: it reports the stale lock but never removes it.
+    const inspect = run(sb, ['--check', '--json'], exec)
+    assert.equal(inspect.json.staleLock, true)
+    assert.equal(inspect.json.lockCleared, false)
+    assert.equal(existsSync(sb.lockFile), true)
+    const res = run(sb, ['--heal'], exec)
     assert.equal(res.code, 0)
     assert.equal(res.text, '', 'green must be silent without --json')
     assert.equal(existsSync(sb.lockFile), false)
@@ -221,8 +226,50 @@ describe('ci-auto-heal classification', () => {
 
     // A lock for an unrelated (non-ancestor) SHA, or a manual lock without sha=, stays.
     writeFileSync(sb.lockFile, `sha=${'d'.repeat(40)}\nreason=manual\n`)
-    assert.equal(run(sb, ['--check', '--json'], exec).json.lockCleared, false)
+    assert.equal(run(sb, ['--heal', '--json'], exec).json.lockCleared, false)
     assert.equal(existsSync(sb.lockFile), true)
+  })
+
+  it('GREEN never removes a manual --set-red-lock or merge_batch_main_red lock, even on a covered sha', () => {
+    const sb = sandbox()
+    mkdirSync(dirname(sb.lockFile), { recursive: true })
+    const { exec } = fakeExec([greenRun])
+    for (const source of ['manual', 'merge_batch_main_red', '']) {
+      const text = `locked_at=x\nbase=main\nsha=${GREEN_SHA}\nreason=held\n${source ? `source=${source}\n` : ''}`
+      writeFileSync(sb.lockFile, text)
+      const res = run(sb, ['--heal', '--json'], exec)
+      assert.equal(res.json.status, 'GREEN')
+      assert.deepEqual([res.json.staleLock, res.json.lockCleared], [false, false], source)
+      assert.equal(readFileSync(sb.lockFile, 'utf8'), text, source)
+    }
+  })
+
+  it('FAILED superseded by a newer cancelled push that descends from it: no lock, no dossier, no heal', () => {
+    const NEWER = 'e'.repeat(40)
+    const runs = [
+      { ...failedRun(902, NEWER), conclusion: 'cancelled', createdAt: '2026-12-04T11:00:00Z' },
+      failedRun(901, HEAD),
+    ]
+    const descends =
+      (code: number): Responder =>
+      (cmd, args) =>
+        cmd === 'git' && args.includes('merge-base') ? { code } : undefined
+    const sb = sandbox()
+    const { exec, calls } = fakeExec(runs, ghFailure(realJobs, realLog, descends(0)))
+    const res = run(sb, ['--heal', '--json'], exec)
+    assert.equal(res.code, 0)
+    assert.equal(res.json.status, 'NOOP_SUPERSEDED')
+    assert.deepEqual(res.json.supersededBy, { runId: '902', headSha: NEWER })
+    assert.equal(existsSync(sb.lockFile), false)
+    assert.equal(
+      calls.some(c => c.args[1] === 'view' || isMutating(c)),
+      false,
+    )
+    // An unrelated (non-descendant) cancelled run proves nothing: the failure still locks.
+    const other = sandbox()
+    const red = fakeExec(runs, ghFailure(realJobs, realLog, descends(1)))
+    assert.equal(run(other, ['--check', '--json'], red.exec).json.status, 'FAILED')
+    assert.ok(readFileSync(other.lockFile, 'utf8').includes(`sha=${HEAD}`))
   })
 
   it('IN_PROGRESS: a newer queued/in_progress run supersedes an older failure (no false lock)', () => {
@@ -339,6 +386,8 @@ describe('ci-auto-heal healing ladder', () => {
       'auto',
       '--allow-kernel',
       '--hold',
+      '--merge-priority',
+      'critical',
       '--allow-raw-security-terms',
     ])
     assert.deepEqual(a1.json.plan.merge, [
@@ -406,6 +455,10 @@ describe('ci-auto-heal healing ladder', () => {
     for (const d of dispatches) assert.ok(d.args.includes('--allow-kernel'), d.args.join(' '))
     // ci-auto-heal lands kernel branches itself (R3-05 -> merge-stream): never the dispatcher's auto-merge default.
     for (const d of dispatches) assert.ok(d.args.includes('--hold'), d.args.join(' '))
+    for (const d of dispatches) {
+      const at = d.args.indexOf('--merge-priority')
+      assert.equal(d.args[at + 1], 'critical', `heal dispatches fix main: ${d.args.join(' ')}`)
+    }
     assert.equal(dispatches[0].args.includes('--allow-raw-security-terms'), true)
     assert.equal(dispatches[1].args.includes('--allow-raw-security-terms'), false)
     assert.ok(
@@ -440,6 +493,24 @@ describe('ci-auto-heal healing ladder', () => {
     const again = run(sb, ['--heal', '--json'], awaiting.exec)
     assert.equal(again.json.status, 'NOOP_AWAITING_CI')
     assert.equal(awaiting.calls.some(isMutating), false)
+  })
+
+  it('HEALED keeps a lock rewritten while the heal ran (only the observed lock is cleared)', () => {
+    const sb = sandbox()
+    const manual = `locked_at=y\nbase=main\nsha=${HEAD}\nreason=operator hold\nsource=manual\n`
+    const { exec } = fakeExec(
+      [failedRun()],
+      ghFailure(realJobs, realLog, (cmd, args) => {
+        if (cmd === 'bash' && args[0] === 'scripts/merge-stream.sh')
+          writeFileSync(sb.lockFile, manual)
+        return undefined
+      }),
+    )
+    const res = run(sb, ['--heal', '--json'], exec)
+    assert.equal(res.json.status, 'HEALED')
+    assert.equal(readFileSync(sb.lockFile, 'utf8'), manual)
+    const state = JSON.parse(readFileSync(sb.stateFile, 'utf8'))
+    assert.equal(state.runs['900'].attempts[0].lockCleared, false)
   })
 
   it('COORDINATOR_ESCALATE: exits 2 after 2 failed attempts, keeps the lock, never touches main', () => {
@@ -793,5 +864,81 @@ describe('ci-auto-heal verdict-flip classifier', () => {
       `${PASS_LINE.replace('verdict-flip', 'contract')}\nFAILED: verdict-flip & gate-repair guard\n`,
     )
     assert.equal(res.json.reason, 'merge_rejected_verdict_flip')
+  })
+})
+
+describe('ci-auto-heal local re-verify + lock safety (real processes)', () => {
+  it('a checkout whose tracked tree differs from the run head is unverifiable (never re-run)', () => {
+    const sb = sandbox()
+    mkdirSync(join(sb.root, 'tests'), { recursive: true })
+    writeFileSync(join(sb.root, 'tests', 'slow.test.ts'), '')
+    const { exec, calls } = fakeExec([], (cmd, args) =>
+      cmd === 'git' && args.includes('diff') ? { code: 1 } : undefined,
+    )
+    const v = mod.verifyTimedOutFilesLocally({
+      exec,
+      root: sb.root,
+      headSha: HEAD,
+      files: ['tests/slow.test.ts'],
+    })
+    assert.equal(v.verdict, 'unverifiable')
+    assert.equal(v.reason, 'local_checkout_differs_from_run_head')
+    assert.equal(
+      calls.some(c => c.cmd === 'npx'),
+      false,
+    )
+    assert.ok(calls.some(c => c.args.join(' ').endsWith(`diff --quiet ${HEAD} --`)))
+  })
+
+  it('a timed exec reaps the whole process group (no orphaned grandchildren)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ci-heal-pgrp-'))
+    tmpRoots.push(dir)
+    const pidFile = join(dir, 'grandchild.pid')
+    const r = mod.defaultExec('bash', ['-c', `sleep 30 & echo $! > '${pidFile}'; wait`], {
+      timeout: 500,
+    })
+    assert.notEqual(r.code, 0, 'a timeout kill is never exit 0')
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+    const alive = () => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    const deadline = Date.now() + 2_000
+    while (alive() && Date.now() < deadline) spawnSync('sleep', ['0.05'])
+    assert.equal(alive(), false, 'the grandchild must not outlive the exec budget')
+  })
+
+  it('real CLI: --heal on green retires a covered ci_check lock but never a manual one; --check never', () => {
+    const sb = sandbox()
+    const head = initEmptyRepo(sb.root)
+    const gh = join(sb.dir, 'fake-gh')
+    const runs = [{ ...greenRun, headSha: head }]
+    writeFileSync(gh, `#!/usr/bin/env bash\nprintf '%s\\n' '${JSON.stringify(runs)}'\n`, {
+      mode: 0o755,
+    })
+    const env = { ...process.env, ...sb.env, KOVO_GH_BIN: gh }
+    const cli = (mode: string) => {
+      const args = [join(REPO_ROOT, 'scripts/ci-auto-heal.mjs'), mode, '--json', '--root', sb.root]
+      const res = spawnSync(process.execPath, args, { env, encoding: 'utf8', timeout: 4_000 })
+      assert.equal(res.status, 0, res.stderr)
+      return JSON.parse(res.stdout.trim().split('\n').pop()!)
+    }
+    mkdirSync(dirname(sb.lockFile), { recursive: true })
+    const manual = `locked_at=x\nbase=main\nsha=${head}\nreason=operator hold\n`
+    writeFileSync(sb.lockFile, manual)
+    assert.equal(cli('--heal').lockCleared, false)
+    assert.equal(readFileSync(sb.lockFile, 'utf8'), manual)
+    writeFileSync(sb.lockFile, `${manual}source=ci_check\n`)
+    assert.deepEqual(
+      [cli('--check').lockCleared, existsSync(sb.lockFile)],
+      [false, true],
+      '--check is inspect-only for locks',
+    )
+    assert.equal(cli('--heal').lockCleared, true)
+    assert.equal(existsSync(sb.lockFile), false)
   })
 })

@@ -34,6 +34,14 @@ import { createV9DurableTranscriptWriter, type Option7TurnRecord } from '../src/
 import { extractActionsFromContent } from '../src/server/engine/live-turn-driver.ts'
 import { attachAssistantOutput, MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
+import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker, type Grant, type RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import { attachRawCapture } from '../src/server/engine/engine-contracts.ts'
+import { currentWireSecrets, projectExactScrubbedWireView } from '../src/server/engine/live-wire-body.ts'
+import { createSeamTranscript, type SeamBridgeState } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { summarizeExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { redactExactValues } from '../src/server/redact.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -134,6 +142,7 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         routes: [{ routeKey: `${ORIGIN} GET /api/orders`, origin: ORIGIN, method: 'GET', pathTemplate: '/api/orders', authSchemes: [], isMutation: false, isAuthInfra: false, authoritative: true }],
         principals: [{ id: 'alice', tenantId: 't1', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: false }],
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           factLog: new HostFactLog(),
         },
         transcript: { directory: storage.directory, sessionId: assignment.sessionId, secrets: [{ value: NAMED_SECRET, placeholder: '[redacted]' }] },
@@ -396,4 +405,120 @@ test('6: historical kovo-prove / kovo-http rows still parse read-only next to ko
       rmSync(dataDir, { recursive: true, force: true })
     }
   })
+})
+
+// Synthetic benign fixture values only (no real credentials).
+const PCT_COOKIE = 'kovo-fixture-sid%3Da9f3c2e17b40%2Bq'
+const PCT_DECODED = 'kovo-fixture-sid=a9f3c2e17b40+q'
+
+test('redaction: a percent-encoded persona cookie also registers its URL-decoded needle', () => {
+  const builder = createSecretNeedleBuilder()
+  builder.addPersona({
+    id: 'p-alice', handle: 'alice', roleLabel: 'viewer', originAllowlist: [ORIGIN], authKind: 'cookie',
+    headerName: null, secret: `role=viewer; sid=${PCT_COOKIE}`, canaryMarkers: [],
+  }, { refreshFromDisk: false })
+  const secrets = builder.build()
+  const values = secrets.map(s => s.value)
+  assert.ok(values.includes(PCT_COOKIE) && values.includes(PCT_DECODED), `decoded needle registered: ${values.join(' | ')}`)
+  assert.ok(!values.includes('viewer'), 'persona role label stays readable')
+  const echoed = redactExactValues(`{"session":"${PCT_DECODED}","role":"viewer"}`, secrets)
+  assert.ok(!echoed.includes(PCT_DECODED) && echoed.includes('"viewer"'), echoed)
+  assert.equal(redactExactValues(echoed, secrets), echoed, 'second pass is idempotent')
+})
+
+test('redaction: a rotated persona-vault Set-Cookie is scrubbed from the live wire view; target cookies stay readable', async () => {
+  const origin = 'https://app.example.test'
+  const rotated = 'kovo-rotated-sess-7f3a9c2e1b4d'
+  const targetCsrf = 'kovo-target-csrf-55aa'
+  const body = `{"echo":"${rotated}","csrf":"${targetCsrf}"}`
+  const broker = new RequestBroker({
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async (): Promise<RawHttpResponse> => ({
+      status: 200,
+      headers: {
+        'content-type': 'application/json',
+        'set-cookie': [`sid=${rotated}; Path=/; HttpOnly`, `app_csrf=${targetCsrf}; Path=/`],
+      },
+      body,
+      bodyBytes: Buffer.byteLength(body),
+    }),
+  })
+  const alice: ResolvedPersona = {
+    id: 'p-alice', handle: 'alice', roleLabel: 'viewer', originAllowlist: [origin], authKind: 'cookie',
+    headerName: null, secret: 'sid=kovo-original-sess-0b1c2d3e', canaryMarkers: [],
+  }
+  const grant: Grant = {
+    origin, tier: 2, maxRpsPerOrigin: 50, canRead: () => true, audit: () => {},
+    scopePolicy: { runId: 'run-rot', mode: 'staging_isolated', targetOrigins: [origin] },
+    personas: new Map([['alice', alice]]),
+  }
+  let raw: { body: string; headers: Record<string, string> } | null = null
+  const res = await broker.executeHttp({
+    origin, method: 'GET', pathAndQuery: '/rotate', runId: 'run-rot', persona: 'alice',
+    onRawResponse: r => { raw = r },
+  }, grant, AbortSignal.timeout(5_000))
+  assert.ok(raw, 'raw capture recorded')
+  const capture = raw as { body: string; headers: Record<string, string> }
+  assert.deepEqual(res.wireCredentialProvenance?.vaultCookieNames, ['sid'])
+  const response = {
+    status: res.status, exchangeId: 'ex-1', headers: res.respHeaders, bodyText: res.body,
+    bodyTruncated: false, durationMs: 1, stateMutated: false,
+  }
+  const view = (vaultCookieNames: readonly string[]) => {
+    const rotation = { persona: 'alice', rawHeaders: capture.headers, vaultCookieNames }
+    const secrets = currentWireSecrets({ secrets: [], personas: grant.personas, rotation })
+    return projectExactScrubbedWireView(attachRawCapture({ ...response }, { ...capture, secrets }))
+  }
+  assert.ok(JSON.stringify(view([]).headers).includes(rotated), 'control: grant needles alone miss the rotated cookie')
+  const live = view(res.wireCredentialProvenance?.vaultCookieNames ?? [])
+  const wire = `${JSON.stringify(live.headers)} ${live.bodyText ?? ''}`
+  assert.ok(!wire.includes(rotated), `rotated Set-Cookie + echo scrubbed: ${wire}`)
+  assert.match(wire, /\[persona:alice:secret\]/)
+  assert.ok(wire.includes(`app_csrf=${targetCsrf}`) && wire.includes(`"csrf":"${targetCsrf}"`), 'target cookie readable')
+})
+
+test('redaction: explore archives scrub every cookie pair, not only the first Cookie / Set-Cookie entry', () => {
+  const second = 'kovo-second-sess-4c1d9e7a2b'
+  const third = 'kovo-third-auth-8e2f6a0c3d'
+  const summary = summarizeExploreExchange({
+    exchangeId: 'ex-2', actorPersona: 'alice', method: 'GET', pathAndQuery: '/me', status: 200,
+    requestBody: undefined,
+    requestHeaders: { cookie: `theme=dark; sid=${PCT_COOKIE}` },
+    responseHeaders: {
+      'set-cookie': `lang=en; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/, s2=${second}; HttpOnly\nauth=${third}; Path=/`,
+    },
+    responseBody: `${second} ${third} ${PCT_DECODED}`,
+  }, text => text)
+  for (const leaked of [second, third, PCT_DECODED]) assert.ok(!summary.preview.includes(leaked), `${leaked} scrubbed: ${summary.preview}`)
+})
+
+test('redaction: onTurn receives the same sanitized turn record the durable writer persists', async () => {
+  const seen: Option7TurnRecord[] = []
+  const persisted: Option7TurnRecord[] = []
+  const secrets = [{ value: NAMED_SECRET, placeholder: '[persona:alice:secret]' }]
+  const seam = { transcript: { directory: '/unused', sessionId: 's', secrets }, onTurn: (r: Option7TurnRecord) => seen.push(r) }
+  const durability = () => ({ recorded: 0, committed: 0, dropped: 0, error: null })
+  const writer = {
+    sessionPath: '',
+    recordTurn: (r: Option7TurnRecord) => void persisted.push(r),
+    flush: async () => durability(),
+    turnsWritten: () => 0,
+    durability,
+    close: async () => {},
+  }
+  const bridge = { runId: 'run-t', seam, counters: new Map(), refusals: new Map(), visited: new Set(), bump: () => {} }
+  const st = bridge as unknown as SeamBridgeState
+  const binding = createSeamTranscript(st, writer)
+  binding.port.recordTurn({ sessionId: 'w1', turnIndex: 1, role: 'assistant', content: `using ${NAMED_SECRET}`, metadata: {
+    thinking: `trace ${NAMED_SECRET}`,
+    toolCalls: [{ id: 'c1', name: 'bash', arguments: JSON.stringify({ command: `echo ${NAMED_SECRET}` }) }],
+  } })
+  binding.port.recordTurn({
+    sessionId: 'w1', turnIndex: 2, role: 'tool', toolName: 'bash', content: `out ${NAMED_SECRET}`, metadata: { toolCallId: 'c1' },
+  })
+  await binding.port.flush()
+  assert.equal(seen.length, 1)
+  assert.strictEqual(seen[0], persisted[0], 'onTurn and the writer share one sanitized record')
+  assert.ok(!JSON.stringify(seen[0]).includes(NAMED_SECRET), JSON.stringify(seen[0]))
+  assert.match(JSON.stringify(seen[0]), /\[persona:alice:secret\]/)
 })

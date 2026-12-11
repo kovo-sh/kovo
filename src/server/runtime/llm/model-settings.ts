@@ -25,6 +25,7 @@ import {
   pinsEqual,
   readCredentialPinFromDir,
   readPinLedgerFromDir,
+  removeCredentialArtifacts,
   updatePinLedger,
   writeCredentialPin,
 } from './model-settings-credentials.ts'
@@ -134,12 +135,6 @@ function toPublicProfile(row: ModelProfileRow): PublicModelProfile {
 
 export function listModelProfiles(storage: Store = defaultStore()): PublicModelProfile[] {
   return storage.modelProfileRows.list().map(toPublicProfile)
-}
-
-export function publicModelSettings(storage: Store = defaultStore()) {
-  const profiles = listModelProfiles(storage)
-  const head = profiles.find(item => item.enabled) ?? profiles[0]
-  return head ? { ...head, profiles } : null
 }
 
 export interface ModelProfileLoadResult {
@@ -597,6 +592,8 @@ export async function saveModelProfile(
     settings.contextWindow = discovered.contextWindow
   }
 
+  // Validate the credential a key rotation will retire before any write, so cleanup can never target a bad path.
+  const retiredCredentialId = existing && rotatingKey ? assertSafeCredentialId(existing.credentialId) : null
   const directory = ensureCredentialsDir(storage.directory)
 
   let credentialId: string
@@ -657,13 +654,7 @@ export async function saveModelProfile(
     throw new Error('Could not save the workspace model profile.')
   }
 
-  if (existing && newCredentialPath && existing.credentialId !== credentialId) {
-    try { unlinkSync(join(directory, existing.credentialId)) } catch { /* ignore */ }
-    try { unlinkSync(credentialPinPath(storage.directory, existing.credentialId)) } catch { /* ignore */ }
-    try {
-      updatePinLedger(storage.directory, pins => { pins.delete(existing.credentialId) })
-    } catch { /* ignore */ }
-  }
+  if (retiredCredentialId) removeCredentialArtifacts(storage.directory, retiredCredentialId)
   return { ok: true as const, id: profileId }
 }
 
@@ -688,12 +679,10 @@ export function setModelProfileEnabled(
 export function deleteModelProfile(profileId: string, storage: Store = defaultStore()): { ok: true; id: string } {
   const row = storage.modelProfileRows.find(profileId)
   if (!row) throw new Error('Model profile not found.')
+  // Fail closed before any mutation: a tampered credential identifier must never reach an unlink path.
+  const credentialId = assertSafeCredentialId(row.credentialId)
   storage.modelProfileRows.delete(row.id)
   transientFailures.delete(row.id)
-  try { unlinkSync(join(kovoCredentialsDir(storage.directory), row.credentialId)) } catch { /* ignore */ }
-  try { unlinkSync(credentialPinPath(storage.directory, row.credentialId)) } catch { /* ignore */ }
-  try {
-    updatePinLedger(storage.directory, pins => { pins.delete(row.credentialId) })
-  } catch { /* ignore */ }
+  removeCredentialArtifacts(storage.directory, credentialId)
   return { ok: true as const, id: row.id }
 }

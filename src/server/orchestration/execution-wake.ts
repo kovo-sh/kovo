@@ -7,7 +7,11 @@ import { privateModelProfiles, type ResolvedModelProfile } from '../runtime/llm/
 import { deriveRunActorState, type TerminalRunActorState } from '../run-actor.ts'
 import { settleOrReport } from '../run-disposers.ts'
 import type { Run } from '../store.ts'
+import { RunNotFoundError } from '../core/ports/oob-drain.ts'
 import { ExecutionScheduling } from './execution-scheduling.ts'
+
+/** Per-run wake steps whose failure is reported instead of treated as a deleted run. */
+type WakeStep = 'run_lookup' | 'terminal_disposal' | 'actor_reconcile' | 'liveness'
 
 export abstract class ExecutionWake extends ExecutionScheduling {
   /** Phase-1 threat-model / run-session launcher (owned by the `Execution` facade's composition wiring). */
@@ -92,25 +96,31 @@ export abstract class ExecutionWake extends ExecutionScheduling {
     }
 
     // Tear down LabRunner containers and dispose RunActors/RunContexts for runs no longer active
-    const trackedRunIds = new Set<string>([
-      ...this.actors.keys(),
-      ...this.startedLabRuns,
-      ...this.capabilityVaults.keys(),
-    ])
+    const trackedRunIds = new Set<string>([...this.actors.keys(), ...this.capabilityVaults.keys()])
     for (const runId of trackedRunIds) {
+      let current: Run
       try {
-        const current = this.storage.run(runId)
-        if (
-          current.status === 'complete' ||
-          current.status === 'failed' ||
-          current.status === 'stopped' ||
-          current.phase === 'complete'
-        ) {
+        current = this.storage.run(runId)
+      } catch (error) {
+        // Only a typed missing-run lookup means the run is gone; any other read fault leaves the live run untouched.
+        if (error instanceof RunNotFoundError) {
+          this.evictCapabilityVault(runId)
+          this.scheduleRunDisposal(runId, 'canceled', 'run unavailable')
+        } else this.reportWakeStepFailure(runId, 'run_lookup', error)
+        continue
+      }
+      if (
+        current.status === 'complete' ||
+        current.status === 'failed' ||
+        current.status === 'stopped' ||
+        current.phase === 'complete'
+      ) {
+        const settled = this.wakeStep(runId, 'terminal_disposal', () => {
           if (
             (current.status === 'complete' || current.phase === 'complete') &&
             this.hasActiveRetest(runId)
           ) {
-            continue
+            return 'retest_active'
           }
           const terminalState: TerminalRunActorState =
             current.status === 'failed'
@@ -120,20 +130,21 @@ export abstract class ExecutionWake extends ExecutionScheduling {
                 : 'completed'
           this.evictCapabilityVault(runId)
           this.scheduleRunDisposal(runId, terminalState, `run ${current.status}`)
-        } else {
-          const actor = this.actors.get(runId)
-          if (actor && !actor.isTerminal && actor.state !== 'stopping') {
+          return 'disposing'
+        })
+        if (settled === 'retest_active') continue
+      } else {
+        const actor = this.actors.get(runId)
+        if (actor && !actor.isTerminal && actor.state !== 'stopping') {
+          this.wakeStep(runId, 'actor_reconcile', () => {
             const targetState = deriveRunActorState(current)
             actor.reconcileWithPersisted(targetState, `wake:${current.status}:${current.phase}`)
             if (current.status === 'paused' || current.status === 'budget_paused')
               this.trackMaintenance(actor.context.reconcileResourcesForState(current.status))
-          }
+          })
         }
-        this.emitRunLiveness(current)
-      } catch {
-        this.evictCapabilityVault(runId)
-        this.scheduleRunDisposal(runId, 'canceled', 'run unavailable')
       }
+      this.wakeStep(runId, 'liveness', () => this.emitRunLiveness(current))
     }
 
     // 2. Dispatch pending one-click Verify Fix retests (works even on completed runs, Zero-LLM!)
@@ -255,7 +266,7 @@ export abstract class ExecutionWake extends ExecutionScheduling {
       if (this.storage.checkBudgetExceeded(run.id)) continue
       this.routeOperatorBoardMessages(run)
       this.reapOrphanedAssignments(run)
-      this.emitRunLiveness(run)
+      this.wakeStep(run.id, 'liveness', () => this.emitRunLiveness(run))
 
       if (profiles.length) {
         this.reconPlanner.startCoordinator(run, profiles)
@@ -284,5 +295,34 @@ export abstract class ExecutionWake extends ExecutionScheduling {
         continue
       }
     }
+  }
+
+  /**
+   * Run one per-run wake step; a throw is reported as a structured `run.wake_step_failed` event and never disposes
+   * the run, evicts its vault, or aborts the remaining wake pass. Returns `undefined` when the step failed.
+   */
+  private wakeStep<T>(runId: string, step: WakeStep, fn: () => T): T | undefined {
+    try {
+      return fn()
+    } catch (error) {
+      this.reportWakeStepFailure(runId, step, error)
+      return undefined
+    }
+  }
+
+  private reportWakeStepFailure(runId: string, step: WakeStep, error: unknown): void {
+    const errorClass = error instanceof Error ? error.name : typeof error
+    const message = error instanceof Error ? error.message : String(error)
+    this.safeEvent(
+      runId,
+      'run.wake_step_failed',
+      `Wake step ${step} failed (${errorClass}); run left untouched.`,
+      {
+        runId,
+        step,
+        errorClass,
+        error: message,
+      },
+    )
   }
 }

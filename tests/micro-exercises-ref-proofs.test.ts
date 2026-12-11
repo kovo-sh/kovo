@@ -15,13 +15,15 @@
  *
  * All 11 exercises execute concurrently via `Promise.all` with strict `try/finally` teardown and zero open handles.
  * The wall-clock budget is the host OOB drain window (`ex1`'s silent clean twin waits it out by contract) plus a fixed
- * 12s headroom for everything else on the critical path.
+ * 12s headroom for everything else on the critical path. The suite narrows that drain to a test-only 3s window
+ * (production keeps the 15s `PROVE_OOB_DRAIN_MS`; `tests/seam-oob-custody-and-arena-listener.test.ts` stays the
+ * full-window control).
  */
 import assert from 'node:assert/strict'
 import { join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { PROVE_OOB_DRAIN_MS } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { ex1TwoStepOobJson } from './fixtures/micro-exercises/ex1-two-step-oob-json.ts'
 import { ex2QueryBooleanDiff } from './fixtures/micro-exercises/ex2-query-boolean-diff.ts'
 import { ex3CrossOrgWriteAuthTrap } from './fixtures/micro-exercises/ex3-cross-org-write-auth-trap.ts'
@@ -437,9 +439,12 @@ const wiredResults = new Map<string, PairedProofOutcome>()
 const pendingResults = new Map<string, { vuln: PairedRoutingProbe; clean: PairedRoutingProbe }>()
 let ex11ProtocolStateRouting: { listed: boolean; reasonCode: string | null } | null = null
 let parallelWallMs = 0
-/** Non-drain headroom: boot + every other twin's proof, unchanged since the drain was 3s under a 15s budget. */
+/** Test-only clean-twin OOB drain window (loopback callbacks land in milliseconds; a silent twin waits it out). */
+const OOB_DRAIN_MS = 3_000
+const oobDrainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(OOB_DRAIN_MS)
+/** Non-drain headroom: boot + every other twin's proof. */
 const NON_DRAIN_HEADROOM_MS = 12_000
-const PARALLEL_WALL_BUDGET_MS = PROVE_OOB_DRAIN_MS + NON_DRAIN_HEADROOM_MS
+const PARALLEL_WALL_BUDGET_MS = OOB_DRAIN_MS + NON_DRAIN_HEADROOM_MS
 
 async function runPendingTwin(
   spec: PendingTier1Spec,
@@ -502,6 +507,7 @@ before(async () => {
 
 after(async () => {
   await harness?.dispose()
+  oobDrainWindow[Symbol.dispose]()
 })
 
 describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => {

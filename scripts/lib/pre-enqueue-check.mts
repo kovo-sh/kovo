@@ -55,6 +55,16 @@ const TAIL_LINES = 40
 const TSC_BIN = join('node_modules', 'typescript', 'bin', 'tsc')
 const TSC_BUILDINFO = join('.kovo', 'tsc.tsbuildinfo')
 const TSC_ERROR_RE = /error TS\d+:/
+/** `<file>(<line>,<col>): error TS…` (tsc `--pretty false`). */
+const TSC_FILE_RE = /^(.+?)\(\d+,\d+\): error TS\d+:/
+/** run-fast-tests.sh per-file FAIL rows: `  FAIL <file> (`, `  FAIL [<node>] <file> (`, `[affected-first] FAIL <file> at`. */
+const RUNNER_FAIL_RE =
+  /^\s*(?:\[affected-first\] )?FAIL (?:\[[^\]]+\] )?(\S.*?\.test\.[cm]?[jt]s) (?:\(|at \+)/
+/** run-fast-tests.sh failing-case row under a FAIL file row. */
+const RUNNER_CASE_RE = /^\s*- \[unlisted\] /
+/** Files named on one `failed=` field before `,+<n>` (the dispatch log line stays one readable line). */
+const FAILED_FILES_SHOWN = 6
+const FIRST_ERROR_CHARS = 160
 const MAIN_REF = 'refs/heads/main'
 const RUNNER = join('scripts', 'run-fast-tests.sh')
 const SELECTION_FILE = join('.kovo', 'pre-enqueue-tests.txt')
@@ -79,7 +89,15 @@ export interface PreEnqueueStats {
 }
 export type PreEnqueueResult =
   | ({ ok: true; skipped?: string; tsc: string } & PreEnqueueStats)
-  | ({ ok: false; reason: PreEnqueueFailReason; detail: string } & PreEnqueueStats)
+  | ({ ok: false } & PreEnqueueFailure & PreEnqueueStats)
+export interface PreEnqueueFailure {
+  reason: PreEnqueueFailReason
+  detail: string
+  /** Failing files: fast-test files, files with tsc errors, or conflicting paths (may be empty). */
+  failedFiles: string[]
+  /** The first error line of the failing step (a failing test case / tsc error / the conflict). */
+  firstError: string
+}
 export interface PreEnqueueInput {
   /** Checkout owning the refs (the coordinator repo, or any worktree of it). */
   repoRoot: string
@@ -145,6 +163,21 @@ const tailOf = (text: string, n = TAIL_LINES): string =>
     .filter(l => l.trim())
     .slice(-n)
     .join('\n')
+
+const uniq = (xs: ReadonlyArray<string | undefined>): string[] => [
+  ...new Set(xs.filter((x): x is string => Boolean(x))),
+]
+
+/** Failing files + the first failing case (else the first FAIL row / the last output line) of a runner run. */
+function fastTestFailure(output: string): Pick<PreEnqueueFailure, 'failedFiles' | 'firstError'> {
+  const lines = String(output ?? '').split('\n')
+  const failedFiles = uniq(lines.map(l => RUNNER_FAIL_RE.exec(l)?.[1]))
+  const first =
+    lines.find(l => RUNNER_CASE_RE.test(l)) ??
+    lines.find(l => RUNNER_FAIL_RE.test(l)) ??
+    tailOf(output, 1)
+  return { failedFiles, firstError: first.trim() }
+}
 
 const timedOut = (r: SpawnSyncReturns<string>): boolean =>
   (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ||
@@ -249,7 +282,13 @@ function runPrepared(
   if ('conflict' in merged) {
     const files = merged.conflict.join(' ')
     const detail = `merge conflict with main ${main.stdout.slice(0, 12)}: ${files}`
-    return { ok: false, reason: 'conflict', detail, ...stats(0, 0, 'merge-conflict') }
+    const fail = {
+      reason: 'conflict',
+      detail,
+      failedFiles: merged.conflict,
+      firstError: detail,
+    } as const
+    return { ok: false, ...fail, ...stats(0, 0, 'merge-conflict') }
   }
   const prep = { main: main.stdout, tip: tip.stdout, changedFiles, merged: merged.sha }
   return { ...checkPrepared(prep, stats), elapsedMs: now() - started }
@@ -305,8 +344,17 @@ function checkMergedTree(
     })
   mkdirSync(join(wt, '.kovo'), { recursive: true })
   const tsc = typecheck(wt, deps.warmBuildInfo, run)
-  if ('error' in tsc)
-    return { ok: false, reason: 'tsc', detail: tsc.error, ...stats(0, 0, 'typecheck') }
+  if ('error' in tsc) {
+    const lines = tsc.error.split('\n')
+    const failedFiles = uniq(lines.map(l => TSC_FILE_RE.exec(l)?.[1]))
+    const fail = {
+      reason: 'tsc',
+      detail: tsc.error,
+      failedFiles,
+      firstError: lines[0] ?? '',
+    } as const
+    return { ok: false, ...fail, ...stats(0, 0, 'typecheck') }
+  }
   const { tests, deferred, selection } = selectPreEnqueueTests(wt, prep.changedFiles, childEnv)
   if (tests.length === 0)
     return { ok: true, tsc: tsc.state, ...stats(0, deferred.length, selection) }
@@ -316,8 +364,14 @@ function checkMergedTree(
   const t = run('bash', [RUNNER, ...runnerArgs], { KOVO_AFFECTED_BASE: prep.main })
   const done = stats(tests.length, deferred.length, selection)
   if (t.status === 0) return { ok: true, tsc: tsc.state, ...done }
-  const detail = tailOf([t.stdout, t.stderr, t.error?.message].filter(Boolean).join('\n'))
-  return { ok: false, reason: 'fast-test', detail, ...done }
+  const output = [t.stdout, t.stderr, t.error?.message].filter(Boolean).join('\n')
+  return {
+    ok: false,
+    reason: 'fast-test',
+    detail: tailOf(output),
+    ...fastTestFailure(output),
+    ...done,
+  }
 }
 
 /**
@@ -359,7 +413,10 @@ export function runPlacedPreEnqueueCheck(
     repoRoot: input.repoRoot,
     env: deps.env ?? process.env,
     say: place.say,
-    spawnSync: (cmd, args, opts) => spawn(cmd, [...args], { ...opts }),
+    // Forward only an injected spawn: the default must stay unwrapped so placement sees no injected transport.
+    ...(deps.spawnSync
+      ? { spawnSync: (cmd, args, opts) => spawn(cmd, [...args], { ...opts }) }
+      : {}),
   }
   const job = {
     stream: place.stream,
@@ -421,9 +478,11 @@ export function parseTreeResult(text: string): PreEnqueueResult | null {
     const skipped = typeof o.skipped === 'string' ? { skipped: o.skipped } : {}
     return { ok: true, tsc: o.tsc, ...skipped, ...stats }
   }
-  if (o.ok === false && isFailReason(o.reason) && typeof o.detail === 'string')
-    return { ok: false, reason: o.reason, detail: o.detail, ...stats }
-  return null
+  const { reason, detail, failedFiles, firstError } = o
+  if (o.ok !== false || !isFailReason(reason) || typeof detail !== 'string') return null
+  if (!Array.isArray(failedFiles) || !failedFiles.every(f => typeof f === 'string')) return null
+  if (typeof firstError !== 'string') return null
+  return { ok: false, reason, detail, failedFiles, firstError, ...stats }
 }
 
 /**
@@ -483,13 +542,26 @@ function typecheck(
 /** One summary line: `PRE_ENQUEUE_CHECK <who> ok=1 selected=<n> elapsed_ms=<ms> ...` or `PRE_ENQUEUE_FAIL ...`. */
 export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   const counts = `selected=${r.selected} elapsed_ms=${r.elapsedMs}`
-  if (!r.ok) return `PRE_ENQUEUE_FAIL ${who} reason=${r.reason} ${counts}`
+  if (!r.ok) return `PRE_ENQUEUE_FAIL ${who} reason=${r.reason} ${counts}${failureFields(r)}`
   const extra = [
     r.skipped ? ` skipped=${r.skipped}` : ` tsc=${r.tsc}`,
     r.deferredBuild ? ` deferred_build=${r.deferredBuild}` : '',
     r.skipped ? '' : ` selection="${r.selection}"`,
   ].join('')
   return `PRE_ENQUEUE_CHECK ${who} ok=1 ${counts}${extra}`
+}
+
+/** ` failed=<f>[,<f>…][,+<n>] first_error="<line>"`: what failed, readable from the one log line. */
+function failureFields(r: PreEnqueueFailure): string {
+  const shown = r.failedFiles.slice(0, FAILED_FILES_SHOWN)
+  const more = r.failedFiles.length - shown.length
+  const failed = shown.length
+    ? ` failed=${[...shown, ...(more ? [`+${more}`] : [])].join(',')}`
+    : ''
+  const line = r.firstError.replace(/\s+/g, ' ').replaceAll('"', "'").trim()
+  const clipped =
+    line.length > FIRST_ERROR_CHARS ? `${line.slice(0, FIRST_ERROR_CHARS - 1)}…` : line
+  return `${failed}${clipped ? ` first_error="${clipped}"` : ''}`
 }
 
 /**

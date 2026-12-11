@@ -1,6 +1,6 @@
 /**
- * THE request carrier encoder shared by `kovo.http` (`prove-sandbox-api.ts`) and every `ctx.prove.*` arm
- * (`verify-prove-handlers-shared.ts`), so both speak one wire contract:
+ * THE request carrier encoder shared by `kovo.http` (`prove-sandbox-api.ts`) and every host-built prove
+ * arm, so both speak one wire contract:
  *   - exactly one body carrier (`json` | `form` | `multipart` | `body` | `bodyBase64`); a second carrier, a
  *     non-JSON-serializable value, or a nested `form` value is a `RequestCarrierError` (never a silent fallback);
  *   - `query` records URL-encode scalars, repeat scalar arrays, and JSON-encode object / non-scalar-array values (the

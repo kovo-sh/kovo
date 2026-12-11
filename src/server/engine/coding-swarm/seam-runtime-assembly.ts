@@ -11,7 +11,11 @@
  *
  * Every helper takes the bridge's `SeamBridgeState`; the bridge's `close()` releases what they allocate.
  */
-import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker-types.ts'
+import {
+  BrokerCircuitOpen,
+  BrokerDenied,
+  BrokerThrottled,
+} from '../../boundary/transport/broker-types.ts'
 import type {
   KovoScanRuntime,
   RuntimeHttpRequest,
@@ -25,6 +29,7 @@ import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-excha
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
+import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -124,6 +129,9 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
 }
 
 function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null {
+  // A rate-limit deferral is admission pacing (zero wire bytes), never a hard circuit: it propagates as the typed
+  // `BrokerThrottled` fact (`code: 'BROKER_THROTTLED'`, `retryAfterMs`) so callers wait out the cooldown.
+  if (err instanceof BrokerThrottled) return null
   if (err instanceof BrokerCircuitOpen)
     return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
   if (err instanceof HostQuarantinedError)
@@ -243,6 +251,7 @@ export function createSeamSend(
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) refuse(refusal)
+      if (err instanceof BrokerThrottled) st.bump('broker.throttled')
       throw err
     }
     st.visited.add(url.origin.toLowerCase())
@@ -300,6 +309,20 @@ export function createSeamTranscript(
   /** Assistant turns committed to the writer + `onTurn` (the emitted `turnsExecuted` sequence). */
   let turnsCommitted = 0
   let closed = false
+  const secrets = st.seam.transcript?.secrets ?? []
+  const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
+  const clean = (text: string): string => redactWithMatcher(text, matcher)
+  /** Exact + heuristic scrub of every turn string: `onTurn` observers get the same scrubbed record the writer persists. */
+  const sanitize = (record: Option7TurnRecord): Option7TurnRecord => ({
+    ...record,
+    ...(record.text !== undefined ? { text: clean(record.text) } : {}),
+    ...(record.thinking !== undefined ? { thinking: clean(record.thinking) } : {}),
+    entries: record.entries.map(entry => ({
+      ...entry,
+      arguments: redactJsonValue(entry.arguments, secrets),
+      result: clean(entry.result),
+    })),
+  })
   const seal = (calls: TranscriptTurnCalls): Option7TurnEntry[] => {
     const entries = calls.finish()
     for (const d of calls.diagnostics) st.bump(`transcript.${d.defect}`)
@@ -314,8 +337,9 @@ export function createSeamTranscript(
     record.turnsExecuted = ++turnsCommitted
     if (!record.text && !record.thinking && record.entries.length === 0)
       record.text = '(no assistant text)'
-    writer.recordTurn(record)
-    st.seam.onTurn?.(record)
+    const sanitized = sanitize(record)
+    writer.recordTurn(sanitized)
+    st.seam.onTurn?.(sanitized)
   }
   const recordTurn = (turn: RuntimeTranscriptTurn): void => {
     if (closed) return void st.bump('transcript.turn_after_close')
@@ -334,13 +358,15 @@ export function createSeamTranscript(
       if (pending) return
       st.bump('transcript.orphan_tool_result')
       const entries = seal(calls)
-      writer.recordTurn({
-        assetId,
-        branchId: turn.sessionId,
-        turn: turn.turnIndex,
-        turnsExecuted: turnsCommitted,
-        entries,
-      })
+      writer.recordTurn(
+        sanitize({
+          assetId,
+          branchId: turn.sessionId,
+          turn: turn.turnIndex,
+          turnsExecuted: turnsCommitted,
+          entries,
+        }),
+      )
       return
     }
     commit(turn.sessionId)

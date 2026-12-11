@@ -6,10 +6,12 @@
  *   - TS / JS: the TypeScript AST of the exported handler, router registration (`router.post(path, ...mw, fn)`) or
  *     tRPC router procedure (`x: adminProcedure.mutation(...)`) enclosing the anchor line. A guard is an `if` whose
  *     branch DOMINATES a live deny exit and compares a principal value against role constants, or a decorator /
- *     statement-position call / router middleware / procedure-builder root that RESOLVES to a same-file body holding
- *     such a check (role arguments bind to that body's parameters). A guard's name never confers a role: unresolved
- *     (imported) guards, comments, string literals, dead `if (false)` branches, non-dominating exits, authentication-only
- *     checks, per-owner / request entity-ID bindings (`doc.ownerId === user.id`, lookups keyed by `req.params.id`) and
+ *     statement-position call / router middleware / procedure-builder root that RESOLVES to a body holding such a check
+ *     (role arguments bind to that body's parameters): a same-file definition, or an import binding (named, default,
+ *     CommonJS `require`, namespace member) the shared `import-graph.ts` binder walks to an indexed in-repo source file
+ *     the run's shared `ImportGraph` resolves (`tsGuardImporter`, depth-bounded, cycle-safe). A guard's name never confers a role:
+ *     unresolvable (external / missing) imports, comments, string literals, dead `if (false)` branches,
+ *     non-dominating exits, authentication-only checks, per-owner / request entity-ID bindings (`doc.ownerId === user.id`, lookups keyed by `req.params.id`) and
  *     resolved bodies with no live deny exit never count.
  *   - Python / Ruby / Go / Java / PHP: the shared polyglot policy extractor's structural guards (decorators /
  *     `Depends`, `before_action`, middleware, `@PreAuthorize`) bound to the anchor by their enclosing handler, read from
@@ -20,6 +22,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { extname, isAbsolute, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { rankRole } from '../../core/auth/persona-rank.ts'
+import { linkedBinding, linkedExport, type ModuleLinker } from '../route-ir/import-graph.ts'
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
 import {
   polyglotGuardHits,
@@ -32,8 +35,10 @@ import {
   isStatementCall,
   opaqueRole,
   roleAnalyzer,
+  type GuardImportResolver,
   type LocalGuard,
   type Requirement,
+  type RoleAnalyzer,
   type RoleScope,
 } from './cam-guard-role-operands.ts'
 import { canonicalRoleOperationKey } from './policy-schema-premises.ts'
@@ -121,9 +126,30 @@ const fail = (reason: CamGuardAnchorRejectReason): CamGuardAnchorVerification =>
 const lineOf = (sf: ts.SourceFile, pos: number): number =>
   sf.getLineAndCharacterOfPosition(pos).line + 1
 const uniq = <T>(xs: readonly T[]): T[] => [...new Set(xs)]
+const memo = <T>(f: () => T): (() => T) => {
+  let v: { readonly value: T } | undefined
+  return () => (v ??= { value: f() }).value
+}
 /** Least privileged admitted role first: kernel-parity declared rank (undeclared `-1` never dropped), then lexical. */
 const ascending = (roles: readonly string[]): string[] =>
   uniq(roles).sort((a, b) => rankRole(a) - rankRole(b) || a.localeCompare(b))
+/** The entries closest to the anchor line (ties kept, in source order): the anchored guard, not a file-wide pick. */
+const nearest = <T extends { readonly line: number }>(xs: readonly T[], line: number): T[] => {
+  const d = Math.min(...xs.map(x => Math.abs(x.line - line)))
+  return xs.filter(x => Math.abs(x.line - line) === d)
+}
+
+/** A guard site that yielded no role: a vacuous / dead guard, or an entity-bypassable (per-owner / entity-ID) one. */
+interface GuardMiss {
+  readonly line: number
+  readonly reason: 'vacuous_guard' | 'entity_binding_guard'
+}
+/** Reject reason of the guard site nearest the anchor (a dead branch elsewhere never masks an anchored entity guard). */
+const missReason = (misses: readonly GuardMiss[], line: number): CamGuardAnchorRejectReason => {
+  if (misses.length === 0) return 'no_role_guard_ast'
+  const near = nearest(misses, line)
+  return near.some(m => m.reason === 'vacuous_guard') ? 'vacuous_guard' : 'entity_binding_guard'
+}
 
 interface Handler {
   readonly symbol: string
@@ -233,25 +259,106 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
   return out.sort((a, b) => a.span - b.span)[0] ?? null
 }
 
-function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
-  const hits: GuardHit[] = []
-  let sawVacuous = false,
-    sawEntity = false
-  const ra = roleAnalyzer(sf, h.routeParams)
-  const push = (roles: readonly string[], node: ts.Node) => {
+/** Repo-relative path of `p` inside `root`, else null (outside, or the root itself). */
+const insideRoot = (root: string, p: string): string | null => {
+  const rel = relative(root, p).replace(/\\/g, '/')
+  return !rel || rel.startsWith('..') || isAbsolute(rel) ? null : rel
+}
+const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/i
+
+/** {@link GuardImportResolver} over the mounted repo plus the number of cross-file guards it has resolved. */
+interface TsGuardImporter extends GuardImportResolver {
+  readonly resolutions: () => number
+}
+
+/**
+ * Cross-file TS guard resolution (C52 E9): a specifier resolves through the run's SHARED `ImportGraph`
+ * (`RepoPolicyContext.importGraph`, the same resolver policy callee guards attest with: relative / `.js`-mapped
+ * specifiers, `tsconfig` / `jsconfig` `paths` + `baseUrl`, directory `index.*`, in-repo workspace packages), and the
+ * binding itself (import table, default / CommonJS / namespace bindings, barrel re-exports, star exports) follows the
+ * shared `import-graph.ts` binder, so the anchor verifier and the policy model never disagree on an import. The target
+ * is analyzed in its own module scope from the SAME bounded source index. Unresolvable / external specifiers,
+ * declaration files and files the policy walk did not index resolve nothing (fail closed: no role), and a barrel walk
+ * that cycles (`a -> b -> a`) or exceeds the binder's depth bound resolves nothing.
+ */
+// Residual Heuristic (Debt): sunset after 2 consecutive warm-farm waves of 100% wire-witness RBAC settlement
+function tsGuardImporter(policyContext: () => RepoPolicyContext): TsGuardImporter {
+  const analyzers = new Map<string, RoleAnalyzer | null>()
+  let resolutions = 0
+  const moduleFile = (fromRel: string, spec: string): string | null => {
+    const rel = policyContext().importGraph().resolveModule(fromRel, spec)
+    return rel !== null && !DECLARATION_FILE_RE.test(rel) && TS_EXTS.has(extname(rel).toLowerCase())
+      ? rel
+      : null
+  }
+  const analyzerOf = (rel: string): RoleAnalyzer | null => {
+    if (analyzers.has(rel)) return analyzers.get(rel)!
+    const lines = policyContext().linesOf(rel)
+    const kind = rel.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+    const a = lines
+      ? roleAnalyzer(
+          ts.createSourceFile(rel, lines.join('\n'), ts.ScriptTarget.Latest, true, kind),
+          new Set(),
+          importer,
+        )
+      : null
+    analyzers.set(rel, a)
+    return a
+  }
+  // The shared `import-graph.ts` binder (one link table + barrel walk, depth-bounded and cycle-safe) over lazily parsed
+  // in-repo files from the policy walk's bounded source index; module resolution is the run's shared `ImportGraph`.
+  const linker: ModuleLinker = {
+    shapeOf: rel => analyzerOf(rel)?.shape,
+    resolveModule: moduleFile,
+  }
+  const importer: TsGuardImporter = {
+    importedGuard: (fromFile, local, member) => {
+      const bound = linkedBinding(linker, fromFile, local)
+      const target =
+        bound?.name === '*'
+          ? member === null
+            ? null
+            : linkedExport(linker, bound.file, member)
+          : member === null
+            ? bound
+            : null
+      // A name bound in `fromFile` itself is no import (same-file guards resolve locally).
+      if (!target || target.file === fromFile) return undefined
+      const guard = analyzerOf(target.file)?.localGuard(target.name)
+      if (guard) resolutions += 1
+      return guard
+    },
+    resolutions: () => resolutions,
+  }
+  return importer
+}
+
+function findRoleGuardHits(sf: ts.SourceFile, h: Handler, importer: TsGuardImporter) {
+  const hits: GuardHit[] = [],
+    misses: GuardMiss[] = []
+  /** Why the guard site `push` is evaluating yielded no role (composite entity + role conditions are one site). */
+  let seen = new Set<GuardMiss['reason']>()
+  const ra = roleAnalyzer(sf, h.routeParams, importer)
+  /** Records the roles `compute` yields at `node`; `crossFile` when an imported guard definition was resolved for them. */
+  const push = (node: ts.Node, compute: () => readonly string[]) => {
+    const before = importer.resolutions()
+    seen = new Set()
+    const roles = compute()
+    const line = lineOf(sf, node.getStart(sf))
     if (roles.length > 0)
       hits.push({
         roles: ascending(roles),
-        line: lineOf(sf, node.getStart(sf)),
+        line,
         pattern: node.getText(sf).replace(/\s+/g, ' ').trim().slice(0, 120),
-        crossFile: false,
+        crossFile: importer.resolutions() > before,
       })
+    else for (const reason of seen) misses.push({ line, reason })
   }
   /** Roles one branch requirement contributes: an entity-bypassable or role-denying branch contributes none. */
   const rolesOf = (req: Requirement | null): readonly string[] => {
     if (!req) return []
-    if (req.entity) sawEntity = true
-    else if (req.deniesRole && req.roles.length === 0) sawVacuous = true
+    if (req.entity) seen.add('entity_binding_guard')
+    else if (req.deniesRole && req.roles.length === 0) seen.add('vacuous_guard')
     return req.entity ? [] : req.roles
   }
   /**
@@ -263,58 +370,66 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
     guard: LocalGuard,
     args: readonly ts.Expression[],
     caller: RoleScope,
+    at: RoleAnalyzer,
   ): string[] => {
     if (caller.inProgress.has(guard)) return []
     if (!hasAnyDenyExit(guard.node)) {
-      sawVacuous = true
+      seen.add('vacuous_guard')
       return []
     }
-    const sc = ra.scopeOf(guard, args, caller)
+    // Arguments bind in the CALLER's module scope (`at`); the body reads in the definition's own (`guard.home`).
+    const sc = at.scopeOf(guard, args, caller),
+      home = guard.home
     const out: string[] = []
     const walk = (n: ts.Node): void => {
       if (ts.isIfStatement(n) && isFalsy(n.expression))
         return n.elseStatement ? walk(n.elseStatement) : undefined
-      if (ts.isIfStatement(n)) out.push(...rolesOf(ra.branchRequirement(n, sc)))
+      if (ts.isIfStatement(n)) out.push(...rolesOf(home.branchRequirement(n, sc)))
       else if (ts.isCallExpression(n) && isStatementCall(n)) {
-        const inner = ra.resolve(n.expression)
-        if (inner) out.push(...definitionRoles(inner, n.arguments, sc))
+        const inner = home.resolve(n.expression)
+        if (inner) out.push(...definitionRoles(inner, n.arguments, sc, home))
       }
       ts.forEachChild(n, walk)
     }
     walk(guard.node)
     return out
   }
-  /** Roles a guard call / decorator asserts: only through its resolved same-file definition (a name confers nothing). */
+  /** Roles a guard call / decorator asserts: only through its resolved definition (a name confers nothing). */
   const callRoles = (n: ts.CallExpression, caller: RoleScope): string[] => {
     const guard = ra.resolve(n.expression)
-    return guard ? definitionRoles(guard, n.arguments, caller) : []
+    return guard ? definitionRoles(guard, n.arguments, caller, ra) : []
   }
   const top = ra.rootScope(h.node)
-  for (const dec of h.decs)
-    if (ts.isCallExpression(dec.expression)) push(callRoles(dec.expression, top), dec)
+  for (const dec of h.decs) {
+    const call = dec.expression
+    if (ts.isCallExpression(call)) push(dec, () => callRoles(call, top))
+  }
   for (const g of h.gates) {
-    if (ts.isIdentifier(g)) {
-      const guard = ra.resolve(g)
-      if (guard) push(definitionRoles(guard, [], top), g)
-    } else if (ts.isCallExpression(g)) push(callRoles(g, top), g)
+    // A bare middleware reference: an identifier or a namespace-import member (`guards.requireAdmin`).
+    if (ts.isIdentifier(g) || ts.isPropertyAccessExpression(g)) {
+      push(g, () => {
+        const guard = ra.resolve(g)
+        return guard ? definitionRoles(guard, [], top, ra) : []
+      })
+    } else if (ts.isCallExpression(g)) push(g, () => callRoles(g, top))
   }
   const visit = (n: ts.Node): void => {
     if (ts.isIfStatement(n)) {
       if (isFalsy(n.expression)) {
-        sawVacuous = true
+        misses.push({ line: lineOf(sf, n.getStart(sf)), reason: 'vacuous_guard' })
         if (n.elseStatement) visit(n.elseStatement)
         return
       }
-      push(rolesOf(ra.branchRequirement(n, top)), n.expression)
+      push(n.expression, () => rolesOf(ra.branchRequirement(n, top)))
       visit(n.thenStatement)
       if (n.elseStatement) visit(n.elseStatement)
       return
     }
-    if (ts.isCallExpression(n) && isStatementCall(n)) push(callRoles(n, top), n)
+    if (ts.isCallExpression(n) && isStatementCall(n)) push(n, () => callRoles(n, top))
     ts.forEachChild(n, visit)
   }
   visit(h.node)
-  return { hits, sawVacuous, sawEntity }
+  return { hits, misses }
 }
 
 /**
@@ -333,10 +448,7 @@ export function verifyCamGuardAnchor(
     line = Number(m[2]!)
   if (!relRaw || !Number.isInteger(line) || line <= 0 || isAbsolute(relRaw))
     return fail('invalid_anchor')
-  const inside = (root: string, p: string): string | null => {
-    const rel = relative(root, p).replace(/\\/g, '/')
-    return !rel || rel.startsWith('..') || isAbsolute(rel) ? null : rel
-  }
+  const inside = insideRoot
   let realRoot: string, realFile: string
   try {
     realRoot = realpathSync(resolve(repoRoot))
@@ -369,15 +481,10 @@ export function verifyCamGuardAnchor(
     )
     const handler = findHandlerAt(sf, line)
     if (!handler) return fail('no_exported_handler')
-    const found = findRoleGuardHits(sf, handler)
-    if (found.hits.length === 0)
-      return fail(
-        found.sawVacuous
-          ? 'vacuous_guard'
-          : found.sawEntity
-            ? 'entity_binding_guard'
-            : 'no_role_guard_ast',
-      )
+    // The run's whole-repo policy context is extracted lazily, only once a named import needs resolving.
+    const policy = opts.policyContext ?? memo(() => repoPolicyContextOf(realRoot))
+    const found = findRoleGuardHits(sf, handler, tsGuardImporter(policy))
+    if (found.hits.length === 0) return fail(missReason(found.misses, line))
     hits = found.hits
     symbol = handler.symbol
   } else {
@@ -387,15 +494,19 @@ export function verifyCamGuardAnchor(
     hits = poly.hits
     symbol = poly.hits[0]!.symbol
   }
-  // Least privileged opaque role every guard path admits (ascending: index 0), unless the caller names a guarded one.
-  const allRoles = ascending(hits.flatMap(h => h.roles))
+  // The guard nearest the anchor line names the role (least privileged it admits, ascending index 0); a caller-named
+  // role must be one some guard of the enclosing handler admits, bound to the nearest guard that admits it.
   const hint = input.requiredRole ? opaqueRole(input.requiredRole) : undefined
-  const requiredRole = hint ? (allRoles.includes(hint) ? hint : undefined) : allRoles[0]
+  const requiredRole = hint
+    ? hits.some(h => h.roles.includes(hint))
+      ? hint
+      : undefined
+    : ascending(nearest(hits, line).flatMap(h => h.roles))[0]
   if (!requiredRole) return fail('role_not_guarded')
-  const best =
-    hits.find(h => h.roles.includes(requiredRole) && Math.abs(h.line - line) <= 3) ??
-    hits.find(h => h.roles.includes(requiredRole)) ??
-    hits[0]!
+  const best = nearest(
+    hits.filter(h => h.roles.includes(requiredRole)),
+    line,
+  )[0]!
   const scope = input.scope ?? 'target'
   // The kernel binds a role only as a bounded identifier token (`requireAdmin` never names `admin`).
   const guardPattern = best.pattern

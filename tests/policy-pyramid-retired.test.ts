@@ -15,7 +15,6 @@ import { camGuardAnchorPortOf } from '../src/server/discovery/audit/cam-guard-an
 import * as deadCodeMask from '../src/server/discovery/audit/dead-code-mask.ts'
 import * as guardBodyLiveness from '../src/server/discovery/audit/guard-body-liveness.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import * as verifyFindingPremises from '../src/server/engine/tools/verify-finding-premises.ts'
 
 const DELETE_USER = 'DELETE /api/admin/users/:id'
 
@@ -88,10 +87,5 @@ describe('retired policy-pyramid duplicates stay retired (module surfaces)', () 
     const masked = deadCodeMask.maskDeadCode('if (false) { throw new Error() }\nreturn 1')
     assert.equal(masked.split('\n').length, 2, 'line-preserving')
     assert.ok(!masked.includes('throw'), 'constant-false branch blanked')
-  })
-
-  it('no process-global session policy registry is exported for premise resolution', () => {
-    assert.equal('attachSessionPolicySurface' in verifyFindingPremises, false)
-    assert.equal(typeof verifyFindingPremises.autoResolvedRolePremises, 'function')
   })
 })

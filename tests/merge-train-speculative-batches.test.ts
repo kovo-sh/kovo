@@ -26,6 +26,8 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: 'spec@test.local',
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
+  // Spawned `enqueue` CLIs run the pre-enqueue check: pin it local (a loaded host would place it on a pool node).
+  KOVO_POOL_OFF: '1',
 }
 
 interface GateReq {

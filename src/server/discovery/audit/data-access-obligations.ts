@@ -23,7 +23,7 @@ import { join } from 'node:path'
 import { resolveDataAccessObligationScanBudgets, type DataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
 import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
 import ts from 'typescript'
-import { unwrapHandler } from './sink-callgraph-binder.ts'
+import { unwrapHandler } from './privilege-tier-lattice.ts'
 
 /** One ORM data-access site (input to the query-scoping sibling diff, `engine/sibling-guard-diff.ts#diffOrmQueryScoping`). */
 export interface OrmAccessSite {
@@ -117,9 +117,6 @@ export const TENANT_STEMS: ReadonlySet<string> = new Set([
   'organization', 'organisation', 'org', 'team', 'workspace', 'environment', 'tenant', 'account', 'user', 'owner', 'project', 'company',
   'customer', 'member', 'membership', 'creator', 'author',
 ])
-/** Generic stem table read only by `sink-authz-families.ts`; this module's obligations derive FK stems from the schema. */
-export const SECONDARY_FK_STEMS: ReadonlySet<string> = new Set(['project', 'team', 'workspace', 'account', 'organization', 'org', 'folder', 'board',
-  'channel', 'document', 'integration', 'webhook', 'apikey', 'dataset', 'collection', 'space'])
 const RAW_BODY_MARKERS: readonly string[] = [
   'req.body', 'request.body', 'ctx.request.body', 'await req.json()', 'await request.json()', 'request.data', 'request.POST', 'request.json',
   'params.permit!', 'c.Bind(', 'ShouldBind', 'Decode(&', '@RequestBody',

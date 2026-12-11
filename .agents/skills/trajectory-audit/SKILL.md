@@ -6,18 +6,18 @@ description: >-
   automatically when `scripts/next-council-gate.mjs --json` returns
   `action: "RECOMMEND_TRAJECTORY_AUDIT"` (completed councils plateau on `recallPct`, or net
   non-test LOC / `ARCH_DEBT_TRIPWIRE` rises while live recall stays flat or core non-AuthZ classes
-  stay at 0), and on demand when an operator says "run trajectory-audit". Runs a `$0` outside-view
-  snapshot, a read-only 3-family clean-slate consultation (Opus + Carbon + Neon), and ends in ONE
-  human-gated `<pino-action>` card: launch a challenger experiment vs. stay the course.
+  stay at 0), and on demand when an operator says "run trajectory-audit". Runs a `$0` raw-facts
+  brief with `HEAD` and git-history access, a read-only 5-seat, 4-model-family strategic
+  consultation (Opus + Fable + Astra + Carbon + Neon), and ends in ONE data-driven human-gated
+  `<pino-action>` card reflecting the seats' actual convergence or splits vs. stay the course.
 ---
 
 # Trajectory Audit Skill
 
-Breaks local-optimum incrementalism when patching seams stops moving the **north-star**: live warm-farm
-`confirmed` findings on held-out OSS at strict **`0.0%` clean-twin FP** (for both `--no-llm` floor and `agentic`).
-Never proposes another incremental seam patch.
+Breaks local-optimum incrementalism when shipping councils stops moving the **north star**: live warm-farm
+`confirmed` findings on held-out real-world SaaS targets at strict **`0.0%` clean-twin FP** (both `--no-llm` floor and `agentic`).
 
-> Snapshot LOC script, the 4 clean-slate questions, artifact template, ledger commands & card XML: **[`reference.md`](reference.md)**.
+> Raw-facts brief contents, strategic question, 5-seat dispatch, triangulation template & ledger commands: **[`reference.md`](reference.md)**.
 
 ## When It Runs
 
@@ -31,38 +31,40 @@ Never proposes another incremental seam patch.
 - `YIELD` guards (`main_red_lock`, `council_pipeline_full`, `claude_quota_guard`, `recall_target_met`, `low_cluster_headroom`) and `REFRESH_DATA_FIRST` always win.
 - When `RECOMMEND_TRAJECTORY_AUDIT` fires, hold incremental `next-council` candidates until this audit card is answered. A completed audit resets the plateau window.
 
-## Step 1 — `$0` outside-view reality snapshot
+## Step 1 — `$0` raw-facts brief
 
-Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md` using **macro metrics ONLY** (north-star recall/FP
-trend, `$/FINDING` & `WALL_S`, kernel/middle/boundary non-test TS LOC split, recently merged councils; [`reference.md` §2](reference.md#2-step-1--0-outside-view-snapshot-contents)).
-Deliberately exclude granular seam reject counters, per-op funnels, and `top_rejected_attempts` (they pull seats back
-into the local optimum). Zero secrets, raw probes, or logs.
+Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md` with **raw facts and direct repo/history pointers** (never censor real evidence; [`reference.md` §2](reference.md#2-step-1--0-raw-facts-brief-contents)):
 
-## Step 2 — 3-family clean-slate consultation (read-only)
+- Real north-star scoreboard: warm-farm recall & `confirmed` trend, strict `0.0%` clean-twin FP (`--no-llm` and `agentic`), `$/FINDING` & `WALL_S`, Proof-GT ceiling / Gate 0 `PROVABLE_0FP`, and non-test TS LOC split.
+- Direct pointers to recent autopsies, trajectory digests, failure summaries, and `git log` so every seat inspects `HEAD` and git history directly instead of guessing blind or re-proposing already-shipped or retired/rejected ideas.
+- Zero secrets or raw probe strings.
 
-All 3 seats read the **byte-identical** Step 1 snapshot and answer the exact 4 questions in [`reference.md` §3](reference.md#3-step-2--the-4-mandatory-clean-slate-questions-every-seat)
-(local optimum? · 10× simpler challenger over untouched R3-05 Confirmation Kernel + `KovoScanRuntime` · cheapest
-quarantined falsifying experiment under `src/server/experiments/<name>/` gated by `experiment-smoke.ts` +
-`arena-race.ts` · deletion plan):
+## Step 2 — 5-seat, 4-model-family strategic consultation (read-only)
 
-| Seat           | Model                                                 | Dispatch                                                                                                                                                                                                                                      |
-| :------------- | :---------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ta<N>-opus`   | `claude-opus-5-5`                                     | `scripts/kovo-dispatch.mjs --dag … --pool remote` (per-job `"mode": "research"` in manifest, stdout-direct; [`council-plan/reference.md`](../council-plan/reference.md#step-2a--claude-batch-manifest-scratchcouncil-slugjobsjson))           |
-| `ta<N>-carbon` | `gemini-4-carbon-high`                                | read-only `swarm(action="add", workspace="inherit")`, writes ONLY `scratch/trajectory-audit-<slug>-carbon.md` ([`council-plan/reference.md`](../council-plan/reference.md#step-2b--gemini-parallel-spawns-always-seated-regardless-of-quota)) |
-| `ta<N>-neon`   | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`) | same as Carbon, writes ONLY `scratch/trajectory-audit-<slug>-neon.md`                                                                                                                                                                         |
+All 5 seats across 4 model families (`Opus + Fable + Astra + Carbon + Neon`) receive the **byte-identical** Step 1 raw-facts brief, inspect `HEAD` + git history directly, and answer **one open-ended strategic question** ([`reference.md` §3](reference.md#3-step-2--open-strategic-question--5-seat-dispatch)):
 
-- Follow [`council-plan/reference.md` §3](../council-plan/reference.md#3-dual-register-framing-by-model-family) dual-register framing (Claude brief passes `scripts/check-worker-brief.mjs`; see [`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)).
-- Kill each Gemini seat via `swarm(action="kill", ...)` as soon as its file lands. Record any post-retry failure honestly in provenance.
+> _"Given our north star (held-out real-world SaaS TP recall at strict `0.0%` clean-twin FP), our real numbers, and the codebase at `HEAD`: are we on the right trajectory? If you were leading this project from today, what is the single highest-leverage structural bet (deletion, kernel/contract change, architecture pivot, eval fix, or staying the course) and the cheapest way to falsify it? Challenge any assumption; check `HEAD` + git history first so you don't re-propose what already exists or was tried and rejected."_
 
-## Step 3 — Triangulate & ONE human-gated card
+Seats may challenge **any** assumption (including kernel/contract boundaries, eval/benchmark design, architecture, deletions, or staying the course)—never forced into a specific experiment layout or an untouched middle/kernel premise.
 
-Write `<artifactDir>/trajectory-audit-<slug>.md` (provenance, Q1–Q4 triangulation matrix, challenger shortlist, deletion
-map), mark `TA<N>` `"status":"deliberating"` in `next-council-gate.mjs`, and emit **ONE human-only `<pino-action>` card
-(`TRAJECTORY-AUDIT-<N>`, NO `recommended` option)** offering challenger launch vs. stay-the-course + 24h snooze
-([`reference.md` §4](reference.md#4-step-3--artifact-template-ledger-commands--human-gated-card)).
-Enforce [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (no `recommended` option) and the arena fairness gate ([`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md)) before any challenger promotion.
+| Seat           | Model                                                                                                                                                                             | Dispatch                                                                                                                                                                                                                                                                                              |
+| :------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ta<N>-opus`   | `claude-opus-5-5` (Anthropic Opus; proactive `--model opus-cyber` when `~/.config/kovo/anthropic-cyber.env` is provisioned, fallback `--model opus` if absent or `429`/quota)     | ONE `scripts/kovo-dispatch.mjs --dag … --pool remote` call with `ta<N>-fable` + `ta<N>-astra` (per-job `"mode": "research"` in manifest, stdout-direct; eliminates Turn-1 cyber stops on `src/server/kernel/`; [`reference.md` §3](reference.md#5-seat-4-family-dispatch--neutral-attempt-1-framing)) |
+| `ta<N>-fable`  | `claude-fable-5-2` (Anthropic Fable; proactive `--model fable-cyber` when `~/.config/kovo/anthropic-cyber.env` is provisioned, fallback `--model fable` if absent or `429`/quota) | same `--dag --pool remote` manifest (`"model": "fable-cyber"` or fallback `"fable"`, `"mode": "research"`, stdout-direct)                                                                                                                                                                             |
+| `ta<N>-astra`  | `gpt-6.2-astra` (`local`, `priority`; OpenAI)                                                                                                                                     | same `--dag --pool remote` manifest (`"model": "astra"`, `"mode": "research"`, stdout-direct; mixed `--dag --pool remote` automatically splits Astra into a sibling `local` `serviceTier: "priority"` batch while Opus + Fable stay remote)                                                           |
+| `ta<N>-carbon` | `gemini-4-carbon-high` (Google Carbon)                                                                                                                                            | read-only `swarm(action="add", workspace="inherit")` in parallel (always seated regardless of quota); writes ONLY `scratch/trajectory-audit-<slug>-carbon.md` ([`council-plan/reference.md`](../council-plan/reference.md#step-2b--gemini-parallel-spawns-always-seated-regardless-of-quota))         |
+| `ta<N>-neon`   | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`; Google Neon)                                                                                                                | same as Carbon (always seated regardless of quota); writes ONLY `scratch/trajectory-audit-<slug>-neon.md`                                                                                                                                                                                             |
 
-## Anti-spam & Read-Only Lock
+- Use neutral architectural/systems-engineering framing on Attempt 1 for Claude + Astra seats (`ta<N>-opus`, `ta<N>-fable`, `ta<N>-astra`) passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)) so all 5 run cleanly; Gemini seats use security-researcher framing ([`council-plan/reference.md` §3](../council-plan/reference.md#3-dual-register-framing-by-model-family)).
+- All 5 seats (including mandatory Astra, Carbon, and Neon) are always seated regardless of Gemini quota. Kill each Gemini seat via `swarm(action="kill", ...)` as soon as its file lands. Record any post-retry failure honestly in provenance.
 
-- At most one open `TRAJECTORY-AUDIT-*` card (`supersedes` prior tag); open `trajectory-audit` ledger entry suppresses re-triggers (`suppressedBy: "audit_in_progress"`).
-- **100% read-only until answered:** zero branches, commits, or experiment scaffolding before the operator picks an option.
+## Step 3 — Triangulate & ONE data-driven human-gated card
+
+Write `<artifactDir>/trajectory-audit-<slug>.md` (5-seat provenance across `Opus | Fable | Astra | Carbon | Neon`, strategic triangulation matrix verified against `HEAD`, convergence/split summary), mark `TA<N>` `"status":"deliberating"` in `next-council-gate.mjs`, and emit **ONE data-driven human-only `<pino-action>` card (`TRAJECTORY-AUDIT-<N>`, NO `recommended` option)** whose options reflect what the 5 seats actually converged or split on plus `Stay the course / snooze 24h` ([`reference.md` §4](reference.md#4-step-3--triangulation-artifact-ledger-commands--data-driven-card)).
+Enforce [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (no `recommended` option).
+
+## Hard Invariants, Anti-spam & Read-Only Lock
+
+- **Strict `0.0%` clean-twin FP invariant:** every evaluated bet must preserve `0.0%` clean-twin FP on held-out SaaS targets.
+- **100% read-only until answered:** zero branches, commits, or repo edits before the operator answers the card.
+- **Anti-spam:** at most one open `TRAJECTORY-AUDIT-*` card (`supersedes` prior tag); open `trajectory-audit` ledger entry suppresses re-triggers (`suppressedBy: "audit_in_progress"`).

@@ -11,6 +11,7 @@ import { newProject, newRun } from '../src/domain.ts'
 import type { EvidenceSummary, Finding, InlineVerifyFeedback, ReportBody } from '../src/domain.ts'
 import { FSTAT_ORDER, normFStatus, stLabel } from '../src/components/run/meta.ts'
 import { buildVerdict } from '../src/components/run/model.ts'
+import { resolveCompositeRetestMeta } from '../src/shared/composite-retest-meta.ts'
 import type { Detail, FindingRow } from '../src/components/run/model.ts'
 import {
   buildProvenanceReport,
@@ -149,11 +150,10 @@ function staticFeedback(): InlineVerifyFeedback {
 }
 
 function loadInspectorHelpers() {
-  const src = readFileSync(join(REPO_ROOT, 'src/components/run/views/findings-inspector.tsx'), 'utf8')
+  const src = readFileSync(join(REPO_ROOT, 'src/components/run/views/finding-verify-dag.tsx'), 'utf8')
   const start = src.indexOf('/** Unified Verify Fix gate')
-  const end = src.indexOf('const text = (v: unknown) =>')
-  assert.ok(start >= 0 && end > start, 'Expected helper + DAG block in findings-inspector.tsx')
-  const snippet = src.slice(start, end)
+  assert.ok(start >= 0, 'Expected helper + DAG block in finding-verify-dag.tsx')
+  const snippet = src.slice(start)
   const transpiled = ts.transpileModule(snippet, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -173,10 +173,10 @@ function loadInspectorHelpers() {
     try { return new URL(origin).host } catch { return origin }
   }
   const fn = new Function(
-    'exports', 'React', 'normFStatus', 'Tag', 'Icon', 'StatusGlyph', 'cn', 'host',
+    'exports', 'React', 'normFStatus', 'Tag', 'Icon', 'StatusGlyph', 'cn', 'host', 'resolveCompositeRetestMeta',
     transpiled,
   )
-  fn(exportsObj, React, normFStatus, StubTag, StubIcon, StubStatusGlyph, cn, host)
+  fn(exportsObj, React, normFStatus, StubTag, StubIcon, StubStatusGlyph, cn, host, resolveCompositeRetestMeta)
   return exportsObj as {
     canVerifyFix: (f: { status: string; replaySpecId?: string | null }) => boolean
     canGeneratePatch: (f: { status: string; codeLocations?: unknown[] }) => boolean
@@ -704,7 +704,7 @@ test('Q7.4: UI meta, verdict model, canVerifyFix, CompositeProofDagCard, and exp
   assert.equal(runningInterruptedVerdict.dek, 'The application restarted mid-round.')
   assert.equal(runningInterruptedVerdict.dek?.includes('null'), false)
 
-  // findings-inspector.tsx helpers: canVerifyFix + CompositeProofDagCard
+  // finding-verify-dag.tsx helpers (re-exported by findings-inspector.tsx): canVerifyFix + CompositeProofDagCard
   const { canVerifyFix, canGeneratePatch, extractCompositeProofSummary, CompositeProofDagCard } = loadInspectorHelpers()
   assert.equal(canVerifyFix({ status: 'confirmed', replaySpecId: 'spec-1' }), true)
   assert.equal(canVerifyFix({ status: 'static_verified', replaySpecId: 'spec-1' }), false, 'Verify Fix must NEVER enable on static_verified advisories')
@@ -802,6 +802,9 @@ test('Q7.4: UI meta, verdict model, canVerifyFix, CompositeProofDagCard, and exp
     'src/components/run/views/findings.tsx',
     'src/components/run/views/overview.tsx',
     'src/components/run/views/findings-inspector.tsx',
+    'src/components/run/views/finding-verify-dag.tsx',
+    'src/components/run/views/finding-patch-proposals.tsx',
+    'src/components/run/views/finding-footer-actions.tsx',
     'src/components/run/views/report.tsx',
   ]) {
     const content = readFileSync(join(REPO_ROOT, rel), 'utf8')

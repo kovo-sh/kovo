@@ -13,10 +13,8 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import { ALL_VERIFY_FINDING_ORACLES } from '../src/server/engine/tools/verify-finding.ts'
-import { CodingProveHost, resolveOracleRoute } from '../src/server/verify/coding-prove/index.ts'
-import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
+import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 
 const origin = 'http://127.0.0.1:1'
@@ -67,6 +65,7 @@ function harness(
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           ...(opts.factLog === false ? {} : { factLog }),
           persistProveArtifact: findingId => void artifacts.push(findingId),
           ...(opts.bindSink === false
@@ -181,41 +180,6 @@ test('fails closed when the receipt cites no fact-log exchange', async t => {
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'host_receipt_target_unrecorded')
   assert.equal(h.confirms.length, 0)
-})
-
-// BUG-HUNT #42: an advertised v8 family is host-routed (`routesOracle`) but absent from the route table and from
-// `verify_finding`; its 2-round kernel confirmation must persist under the family id, not downgrade.
-const V8_FAMILIES = createProveHostKernel().terminalOracles.listRegisteredV8Families()
-
-test('host-confirmed v8 family receipts persist through the FindingSink under the family id', async t => {
-  assert.ok(V8_FAMILIES.length > 0, 'the prove host kernel registers v8 families')
-  for (const family of V8_FAMILIES) {
-    assert.equal(resolveOracleRoute(family), null, `${family} is not in the route table`)
-    assert.equal(
-      ALL_VERIFY_FINDING_ORACLES.includes(family),
-      false,
-      `${family} has no verify_finding oracle`,
-    )
-    const mock = t.mock.method(
-      CodingProveHost.prototype,
-      'runProofScriptDecisive',
-      async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
-        outcome: confirmed(family),
-        probeExchangeId: 'r2-probe',
-      }),
-    )
-    const h = harness()
-    const out = await h.kernel.runProofScript(proof(family))
-    mock.mock.restore()
-    assert.equal(out.confirmed, true, `${family}: ${out.reasonCode}`)
-    assert.equal(out.receiptId, 'finding-1')
-    assert.equal(h.confirms.length, 1)
-    assert.equal(h.confirms[0]!.vulnClass, family)
-    assert.equal(h.confirms[0]!.receipt.verification.confirmed, true)
-    assert.deepEqual(h.artifacts, ['finding-1'])
-    assert.equal(h.counters.get('kernel.script_host_receipt_persisted'), 1)
-    assert.equal(h.counters.get('kernel.script_sink_rejected.oracle_not_routable'), undefined)
-  }
 })
 
 test('clean twin: an oracle the host cannot route fails closed with oracle_not_routable (0 FP)', async t => {
@@ -428,6 +392,7 @@ test('every final seam verdict emits one structured verify_result event (codes +
       verified: true,
       outcome: 'confirmed',
       mode: 'two_round',
+      source: 'agent_prove',
       oracleId: 'file_boundary',
       findingId: 'finding-1',
     },
@@ -437,10 +402,16 @@ test('every final seam verdict emits one structured verify_result event (codes +
   const rejected = await twin.kernel.prove(singleHop)
   const forged = await twin.kernel.prove({ ...singleHop, evidenceRefs: ['forged'] })
   assert.deepEqual(
-    twin.verdicts.map(v => [v['verified'], v['mode'], v['failedStage'], v['rejectedBy']]),
+    twin.verdicts.map(v => [
+      v['verified'],
+      v['mode'],
+      v['source'],
+      v['failedStage'],
+      v['rejectedBy'],
+    ]),
     [
-      [false, 'single_hop', 'kernel_prove', rejected.reasonCode],
-      [false, 'single_hop', 'kernel_prove', forged.reasonCode],
+      [false, 'single_hop', 'floor', 'kernel_prove', rejected.reasonCode],
+      [false, 'single_hop', 'floor', 'kernel_prove', forged.reasonCode],
     ],
   )
   assert.equal(forged.reasonCode, 'evidence_not_in_fact_log')

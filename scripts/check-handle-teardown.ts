@@ -17,14 +17,16 @@
  * Per-file counts per rule are ratcheted against `scripts/handle-teardown-baseline.json` with the
  * move-ledger-aware conserved-mass rule (`evaluateAliasedCountBaseline`): any file above its baseline
  * fails (a new file's baseline is 0). `--update-baseline` only ever ratchets DOWN (a moved file's budget
- * follows its ledger group); `--init-baseline` writes the current counts wholesale.
+ * follows its ledger group); `--init-baseline` writes the current counts wholesale. With `KOVO_GATE_BASE_REF` set, the
+ * committed baseline may not raise any allowance above the base ref's baseline (same conserved-mass rule;
+ * `scripts/lib/ratchet-base-compare.ts`), so new handles cannot be baselined in the same diff that adds them.
  *
  * Usage:
  *   node scripts/check-handle-teardown.ts [--root <dir>] [--baseline <file>] [--json]
  *                                         [--update-baseline | --init-baseline]
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import {
@@ -33,6 +35,7 @@ import {
   loadRepoMoveLedger,
 } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
+import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
@@ -468,6 +471,15 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     )
     return 2
   }
+  const gate = enforceBaseRatchet({
+    root: args.rootDir,
+    baselineRel: relative(args.rootDir, baselineAbs),
+    candidate: baseline,
+    parse: parseHandleTeardownBaseline,
+    compare: (base, candidate) => raisedCountTables(base, candidate, ledger),
+  })
+  for (const m of gate.messages) console.error(`check-handle-teardown: ${m}`)
+  if (gate.exitCode !== 0) return gate.exitCode
   const result = evaluateHandleTeardown(args.rootDir, baseline, ledger)
   if (args.json) console.log(JSON.stringify(result, null, 2))
   else {

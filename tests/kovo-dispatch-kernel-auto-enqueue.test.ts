@@ -16,6 +16,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const kd = await load('scripts/kovo-dispatch.mjs')
 const rs = await load('scripts/lib/kovo-dispatch-results.mjs')
+const kg = await load('scripts/lib/kovo-dispatch-kernel-guard.mjs')
 
 const GIT_ENV = {
   ...process.env,
@@ -163,16 +164,12 @@ describe('kovo-dispatch kernel lane: auto-merge enqueues only after a passing R3
       assert.match(h.err.join(''), /MERGE_DEFERRED job=feat branch=agents\/feat/)
     })
 
-    test(`${label} -> pre-enqueue check, then the direct merge-stream call (no merge train)`, async t => {
+    test(`${label} -> pre-enqueue check, then fails closed without a merge train (deferMerge=false)`, async t => {
       const h = await jobDone(t, { review: () => review, autoMerge: true, deferMerge: false })
-      assert.equal(await h.run, 0)
-      const result = h.readResult()
-      assert.equal(result.exit, 0, h.err.join(''))
-      assert.equal(result.mergePending, undefined)
-      assert.equal(h.seen.length, 4, h.seen.join('\n'))
-      assert.deepEqual(h.seen.slice(0, 3), ['oxfmt', 'review', 'pre-enqueue'])
-      assert.equal(h.seen[3], `spawn:${rs.buildMergeCommand('agents/feat').join(' ')}`)
-      assert.equal(result.merge.exit, 0)
+      await assert.rejects(h.run, /no merge train/)
+      assert.equal(h.readResult(), null, 'no result file: settles as job-done-hook-failed')
+      assert.deepEqual(h.seen, ['oxfmt', 'review', 'pre-enqueue'])
+      assert.equal(enqueued(h.seen), false)
     })
   }
 
@@ -213,4 +210,40 @@ describe('kovo-dispatch kernel lane: auto-merge enqueues only after a passing R3
       assert.deepEqual(h.seen, ['review'], 'no pre-enqueue check, no merge spawn')
     })
   }
+})
+
+describe('kovo-dispatch kernel lane: --target-branch landings need the R3-05 chain too (B-05)', () => {
+  /** Real kernel guard over the hermetic repo (agents/feat touches KERNEL_FILE); manifest lists it. */
+  function guard(t: TestContext, job: Record<string, unknown>) {
+    const s = setup(t)
+    const said: string[] = []
+    let chainRan = false
+    const deps = {
+      repoRoot: s.repo,
+      say: (l: string) => said.push(l),
+      readFile: () => JSON.stringify({ files: [KERNEL_FILE] }),
+    }
+    const base = { stream: 'feat', mode: 'implement', branch: 'agents/feat', baseSha: s.base }
+    const out = kg.runKernelGuardedPreMerge({ ...base, allowKernel: true, ...job }, deps, () => {
+      chainRan = true
+      return { ok: true }
+    })
+    return { out, said: said.join('\n'), chainRan }
+  }
+
+  test('--allow-kernel without --kernel-review on a target-branch landing -> KERNEL_REVIEW_REQUIRED', t => {
+    const { out, said, chainRan } = guard(t, { autoMerge: false, landsOnTarget: true })
+    assert.equal(out.ok, false)
+    assert.equal(out.detail, `KERNEL_REVIEW_REQUIRED files=${KERNEL_FILE}`)
+    assert.equal(chainRan, false, 'never reaches the pre-merge chain / fast-merge')
+    assert.match(
+      said,
+      /KERNEL_REVIEW_REQUIRED files=\S+ job=feat branch=agents\/feat \(preserved; not enqueued\)/,
+    )
+  })
+
+  test('target-branch landing on the R3-05 lane, or held, proceeds', t => {
+    assert.equal(guard(t, { autoMerge: false, landsOnTarget: true, kernelLane: true }).out.ok, true)
+    assert.equal(guard(t, { autoMerge: false, landsOnTarget: false }).out.ok, true)
+  })
 })

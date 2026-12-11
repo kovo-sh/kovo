@@ -15,11 +15,10 @@
  *  4. `scripts/check-test-shape.ts` AST detection and monotone downward baseline ratchet.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   analyzeTestFileShape,
@@ -36,6 +35,7 @@ import {
   isProviderRedactionTestFile,
   parseStreamBacklog,
 } from '../scripts/test-tiers.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const RUN_FAST_TESTS_SH = join(REPO_ROOT, 'scripts/run-fast-tests.sh')
@@ -46,10 +46,9 @@ function makeTempDir(t: { after: (fn: () => void) => void }, prefix: string): st
   return dir
 }
 
-function runFastCheck(args: string[]) {
-  const res = spawnSync('bash', [RUN_FAST_TESTS_SH, '--check-only', '--json', ...args], {
+async function runFastCheck(t: Pick<TestContext, 'after'>, args: string[]) {
+  const res = await spawnAsync(t, 'bash', [RUN_FAST_TESTS_SH, '--check-only', '--json', ...args], {
     cwd: REPO_ROOT,
-    encoding: 'utf8',
     timeout: 60_000,
   })
   let parsed: Record<string, unknown> | null = null
@@ -59,6 +58,27 @@ function runFastCheck(args: string[]) {
     parsed = null
   }
   return { status: res.status ?? 1, stdout: res.stdout, stderr: res.stderr, parsed }
+}
+
+/** One `reason_only` entry for `tests/sample-oracle.test.ts`; the expiry-ratchet fixtures differ only in `expires`. */
+function writeSampleQuarantine(dir: string, name: string, expires: string): string {
+  const path = join(dir, name)
+  writeFileSync(path, JSON.stringify({
+    version: 2,
+    maxQuarantinedCases: 1,
+    maxKernelVerdictQuarantinedCases: 0,
+    entries: [
+      {
+        file: 'tests/sample-oracle.test.ts',
+        testName: 'prose assertion only',
+        ownerStream: 'triage-kernel-sample',
+        triageClass: 'reason_only',
+        reason: 'reason prose mismatch',
+        expires,
+      },
+    ],
+  }))
+  return path
 }
 
 // ============================================================================
@@ -107,7 +127,7 @@ test('R3-06: parseStreamBacklog and isLiveBacklogOwner accept ready/active rows 
 // 2. Hardened run-fast-tests.sh quarantine enforcement
 // ============================================================================
 
-test('R3-06: run-fast-tests.sh forbids expires extensions while allowing staggered earlier expiries', (t) => {
+test('R3-06: run-fast-tests.sh forbids expires extensions while allowing staggered earlier expiries', async (t) => {
   const dir = makeTempDir(t, 'r306-expiry-')
   const testsDir = join(dir, 'tests')
   mkdirSync(testsDir, { recursive: true })
@@ -119,46 +139,24 @@ test('R3-06: run-fast-tests.sh forbids expires extensions while allowing stagger
     '- [ ] `triage-kernel-sample` — Triage sample | status: ready | lease: `tests/sample-oracle.test.ts` | deps: - | stream: `agents/triage-kernel-sample`\n',
   )
 
-  const prevQ = join(dir, 'QUARANTINE.prev.json')
-  writeFileSync(prevQ, JSON.stringify({
-    version: 2,
-    maxQuarantinedCases: 1,
-    maxKernelVerdictQuarantinedCases: 0,
-    entries: [
-      {
-        file: 'tests/sample-oracle.test.ts',
-        testName: 'prose assertion only',
-        ownerStream: 'triage-kernel-sample',
-        triageClass: 'reason_only',
-        reason: 'reason prose mismatch',
-        expires: '2026-12-06',
-      },
-    ],
-  }))
+  const prevQ = writeSampleQuarantine(dir, 'QUARANTINE.prev.json', '2026-12-06')
 
   // Extended expiry (2026-12-06 -> 2026-12-09) MUST fail!
-  const extendedQ = join(dir, 'QUARANTINE.extended.json')
-  writeFileSync(extendedQ, JSON.stringify({
-    version: 2,
-    maxQuarantinedCases: 1,
-    maxKernelVerdictQuarantinedCases: 0,
-    entries: [
-      {
-        file: 'tests/sample-oracle.test.ts',
-        testName: 'prose assertion only',
-        ownerStream: 'triage-kernel-sample',
-        triageClass: 'reason_only',
-        reason: 'reason prose mismatch',
-        expires: '2026-12-09',
-      },
-    ],
-  }))
-  const extRes = runFastCheck([
+  const extendedQ = writeSampleQuarantine(dir, 'QUARANTINE.extended.json', '2026-12-09')
+  // Staggered earlier expiry (2026-12-06 -> 2026-12-04) MUST pass!
+  const earlierQ = writeSampleQuarantine(dir, 'QUARANTINE.earlier.json', '2026-12-04')
+
+  // Both read-only checks share the fixture dir but write nothing: run them concurrently.
+  const fastCheckArgs = (quarantine: string) => [
     '--tests-dir', testsDir,
-    '--quarantine', extendedQ,
+    '--quarantine', quarantine,
     '--prev-quarantine', prevQ,
     '--backlog', backlogPath,
     '--now', '2026-11-26',
+  ]
+  const [extRes, okRes] = await Promise.all([
+    runFastCheck(t, fastCheckArgs(extendedQ)),
+    runFastCheck(t, fastCheckArgs(earlierQ)),
   ])
   assert.notEqual(extRes.status, 0, 'extending an existing quarantine expiry must fail')
   const extErrors = (extRes.parsed?.errors as string[]) ?? []
@@ -166,36 +164,11 @@ test('R3-06: run-fast-tests.sh forbids expires extensions while allowing stagger
     extErrors.some(e => e.includes('quarantine expiry extended') && e.includes('2026-12-06 -> 2026-12-09')),
     `expected expiry-extension error, got: ${extErrors.join('; ')}`,
   )
-
-  // Staggered earlier expiry (2026-12-06 -> 2026-12-04) MUST pass!
-  const earlierQ = join(dir, 'QUARANTINE.earlier.json')
-  writeFileSync(earlierQ, JSON.stringify({
-    version: 2,
-    maxQuarantinedCases: 1,
-    maxKernelVerdictQuarantinedCases: 0,
-    entries: [
-      {
-        file: 'tests/sample-oracle.test.ts',
-        testName: 'prose assertion only',
-        ownerStream: 'triage-kernel-sample',
-        triageClass: 'reason_only',
-        reason: 'reason prose mismatch',
-        expires: '2026-12-04',
-      },
-    ],
-  }))
-  const okRes = runFastCheck([
-    '--tests-dir', testsDir,
-    '--quarantine', earlierQ,
-    '--prev-quarantine', prevQ,
-    '--backlog', backlogPath,
-    '--now', '2026-11-26',
-  ])
   assert.equal(okRes.status, 0, `staggering expiry earlier should pass: ${okRes.stdout} ${okRes.stderr}`)
   assert.equal(okRes.parsed?.ok, true)
 })
 
-test('R3-06: run-fast-tests.sh rejects invented/completed kernel owners and kernel verdict quarantine entries (including @kernel tagged suites)', (t) => {
+test('R3-06: run-fast-tests.sh rejects invented/completed kernel owners and kernel verdict quarantine entries (including @kernel tagged suites)', async (t) => {
   const dir = makeTempDir(t, 'r306-rules-')
   const testsDir = join(dir, 'tests')
   mkdirSync(testsDir, { recursive: true })
@@ -258,7 +231,7 @@ test('R3-06: run-fast-tests.sh rejects invented/completed kernel owners and kern
     ],
   }))
 
-  const res = runFastCheck([
+  const res = await runFastCheck(t, [
     '--tests-dir', testsDir,
     '--quarantine', badQ,
     '--prev-quarantine', prevQ,
@@ -278,7 +251,7 @@ test('R3-06: run-fast-tests.sh rejects invented/completed kernel owners and kern
 // 3. Real repo QUARANTINE.json verification
 // ============================================================================
 
-test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt and passes fast-check', () => {
+test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt and passes fast-check', async (t) => {
   const qRaw = JSON.parse(readFileSync(join(REPO_ROOT, 'tests/QUARANTINE.json'), 'utf8')) as {
     version: number
     maxQuarantinedCases: number
@@ -294,7 +267,7 @@ test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt an
   assert.deepEqual(providerEntries, [], 'provider-redaction suites must be completely out of quarantine')
 
   // Full fast-test validation passes cleanly.
-  const checkRes = runFastCheck(['--quarantine', 'tests/QUARANTINE.json'])
+  const checkRes = await runFastCheck(t, ['--quarantine', 'tests/QUARANTINE.json'])
   assert.equal(checkRes.status, 0, `checked-in QUARANTINE.json failed fast-check: ${checkRes.stdout} ${checkRes.stderr}`)
   assert.equal(checkRes.parsed?.ok, true)
 })

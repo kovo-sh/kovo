@@ -25,6 +25,7 @@ import { FAILING_TEST, preEnqueueRepo, REPO_ROOT } from './helpers/pre-enqueue-f
 type Rec = Record<string, any>
 const load = async (rel: string) => (await import(pathToFileURL(join(REPO_ROOT, rel)).href)) as Rec
 const pre = await load('scripts/lib/pre-enqueue-check.mts')
+const pjp = await load('scripts/lib/post-job-placement.mts')
 const results = await load('scripts/lib/kovo-dispatch-results.mjs')
 const QUEUE_SCRIPT = join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')
 const NODE = 'kovo-worker-1'
@@ -71,6 +72,8 @@ function setup(t: TestContext) {
   }
   mkdirSync(repo)
   git('init', '-q', '-b', 'main')
+  // Opt in as a pool-served repo (the guard reads POOL_REPO_GENESIS from the object store).
+  git('fetch', '-q', '--no-tags', REPO_ROOT, pjp.POOL_REPO_GENESIS)
   commit({ 'README.md': 'base\n' })
   git('checkout', '-qb', 'agents/feat')
   const tip = commit({
@@ -176,7 +179,12 @@ describe('pre-enqueue check placement', () => {
 
   test('a remote FAIL is the verdict (never rerun locally); a verdict-less remote run throws', t => {
     const s = setup(t)
-    const fail = { ok: false, reason: 'fast-test', detail: 'not ok 1 - a\nboom', ...STATS }
+    const failure = {
+      detail: 'not ok 1 - a\nboom',
+      failedFiles: ['tests/a.test.ts'],
+      firstError: 'boom',
+    }
+    const fail = { ok: false, reason: 'fast-test', ...failure, ...STATS }
     const f = fakeSpawn(s, { status: 1, stdout: '{}\n', stderr: `${verdict(fail)}\n` })
     const r = f.run()
     assert.deepEqual([r.ok, r.reason, r.detail], [false, 'fast-test', 'not ok 1 - a\nboom'])
@@ -235,6 +243,7 @@ describe('real pool-scheduler transport', () => {
   test('job-done: the node runs the check over an ssh shim; its failure is the merge-failed row', async t => {
     const fx = preEnqueueRepo()
     t.after(() => fx.dispose())
+    fx.git('fetch', '-q', '--no-tags', REPO_ROOT, pjp.POOL_REPO_GENESIS) // pool-served opt-in
     fx.git('checkout', '-q', '-b', 'agents/remote', 'main')
     fx.commit({ 'tests/pulled.test.ts': FAILING_TEST })
     fx.git('checkout', '-q', 'main')

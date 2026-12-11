@@ -124,6 +124,8 @@ export function createSeamRepoPort(
       }
       const res = await runUntrustedTask<SearchRepoWorkerResult>('search_repo', req)
       if (res.truncated) bump(`repo.search.truncated.${res.truncationReason ?? 'unknown'}`)
+      bump('repo.search.skipped.oversize', res.skippedFiles.oversize)
+      bump('repo.search.skipped.unreadable', res.skippedFiles.unreadable)
       // The scanner reports container paths (`/repos/<rel>`); the port speaks repo-relative paths.
       const matches = res.matches.map(m => ({
         path: m.path.startsWith(SCANNER_ROOT) ? m.path.slice(SCANNER_ROOT.length) : m.path,

@@ -48,9 +48,9 @@ function withTempStore(fn: (ctx: { dir: string; store: Store }) => Promise<void>
   }
 }
 
-test('listProjectMountedRepos returns empty list when unset and inspects git + non-git repos', withTempDir(dir => {
+test('listProjectMountedRepos returns empty list when unset and inspects git + non-git repos', withTempDir(async dir => {
   const projectId = randomUUID()
-  assert.deepEqual(listProjectMountedRepos(dir, projectId), [])
+  assert.deepEqual(await listProjectMountedRepos(dir, projectId), [])
 
   const reposDir = projectReposDir(dir, projectId)
   const gitRepoDir = join(reposDir, 'acme', 'api-service')
@@ -67,7 +67,7 @@ test('listProjectMountedRepos returns empty list when unset and inspects git + n
   mkdirSync(plainRepoDir, { recursive: true })
   writeFileSync(join(plainRepoDir, 'package.json'), '{"name":"web-app"}\n')
 
-  const listed = listProjectMountedRepos(dir, projectId)
+  const listed = await listProjectMountedRepos(dir, projectId)
   assert.equal(listed.length, 2)
   assert.equal(listed[0].fullName, 'acme/api-service')
   assert.equal(listed[0].mountPath, '/repos/acme/api-service')

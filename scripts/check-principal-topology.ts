@@ -14,8 +14,8 @@
  *   R3 role literal preference — `<x>.role ==/!= '<literal>'` against anything but `anon` (roles are opaque; order comes
  *                                only from the injected ranker).
  *   R4 local victim resolver   — a function/const named `select|resolve|pick|choose` + `VictimTenant` outside the graph.
- *   R5 wiring                  — `matrix-sweep.ts` and `matrix-sweep-confirm.ts` must route through
- *                                `buildMatrixSweepTopology` / `buildPrincipalTopologyGraph`.
+ *   R5 wiring                  — the live victim-owner consumer (`live-bootstrap.ts`) must route through
+ *                                `resolveMatrixSweepActors` / `buildMatrixSweepTopology` / `buildPrincipalTopologyGraph`.
  *
  * Exit 0 clean, 1 on any violation.   node scripts/check-principal-topology.ts [--json]
  */
@@ -29,11 +29,11 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 export const TOPOLOGY_MODULE = 'src/server/engine/principal-topology.ts'
 export const GUARDED_FILES: readonly string[] = Object.freeze([
   TOPOLOGY_MODULE,
-  'src/server/engine/autorize-replay.ts',
+  'src/server/engine/live-bootstrap.ts',
 ])
 /** Files that must consume the graph (R5) and the call names that count as wiring. */
 const WIRING_REQUIRED: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  'src/server/engine/autorize-replay.ts': ['resolveMatrixSweepActors', 'buildPrincipalTopologyGraph', 'buildMatrixSweepTopology'],
+  'src/server/engine/live-bootstrap.ts': ['resolveMatrixSweepActors', 'buildPrincipalTopologyGraph', 'buildMatrixSweepTopology'],
 })
 const FIXTURE_ALLOWANCE = 'SYNTHETIC_FALLBACK_PERSONAS'
 const TENANT_LABEL_RE = /^(?:org|organization|tenant|team|workspace|company|account)[-_ ]?(?:[a-z]|\d{1,2})$/i

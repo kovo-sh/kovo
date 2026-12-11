@@ -1,0 +1,575 @@
+/**
+ * AgY (Gemini) CLI sub-agent backend for the kovo-dispatch CLI, mirroring scripts/lib/dispatch-codex.mjs so
+ * Claude-hosted rooms reach Gemini through the ONE dispatch path (worktree, brief lint, gate, merge train).
+ *
+ *  - `--model neon` (id `gemini-4-neon`, effort `high`), `--model neon-xhigh` (`gemini-4-neon`, effort `xhigh`),
+ *    `--model carbon` (`gemini-4-carbon`, effort `high`); any other `gemini-<ver>-<name>` id passes through (`high`).
+ *  - argv: `agy --model <id> --effort <e> --mode <plan|auto> [--dangerously-skip-permissions]
+ *    --disable-slash-commands --output-format json --print-timeout <n>s --print=<prompt>`. agy's `-p`/`--print`
+ *    TAKES the prompt as its value (`agy -p --model x` exits 2: "-p took "--model" as its prompt"), so every flag
+ *    precedes it and the prompt is attached with `=` as the LAST element (a prompt starting with `-` stays a value).
+ *    An over-long prompt fails closed at spawn (`agy-spawn-error:E2BIG`); dry-run plans show `--print=<prompt>`.
+ *    `--print-timeout` is the job's remaining deadline (`KOVO_DISPATCH_DEADLINE_EPOCH_SEC`), else the dispatcher's
+ *    MAX_JOB_TIMEOUT_SEC ceiling, so agy never undercuts the host job timeout that actually governs the run.
+ *  - `--mode research`: `--mode plan` (read-only); `--mode ops` / `--mode implement`: `--mode auto
+ *    --dangerously-skip-permissions`. `--mode review` is FORBIDDEN (R3-05 reviews stay on a fresh Claude Opus session).
+ *  - GEMINI LADDER GUARDRAIL (geminiDispatchRefusal): `--mode implement` is GEMINI_LADDER_SKIP_REFUSED unless (a) it is
+ *    an agent-docs-only Neon stream (`--allow-gemini-implement` / DAG `"allowGeminiImplement": true` AND a DAG lease
+ *    strictly within AGENTS.md / CLAUDE.md / .agents/**), or (b) the stream worktree holds a valid exit-42
+ *    `.kovo-handoff.json` whose `codexAttempts` record FAILED sol-fast (Tier 2) + sol-6 (Tier 3) runs (written by the
+ *    kovo-dispatch-escalation.mts ladder walk). `--mode research` / `--mode ops` need `--allow-gemini-research` /
+ *    `--allow-gemini-ops` (DAG `"allowGeminiResearch"` / `"allowGeminiOps"`): GEMINI_RESEARCH_OPT_IN_REQUIRED /
+ *    GEMINI_OPS_OPT_IN_REQUIRED otherwise (routine research / ops stay on opus / fable / sol; council seats opt in).
+ *  - AGY-LOCAL-ONLY: like CODEX-LOCAL-ONLY, every agy job runs on the local machine (any `--pool`), and a mixed
+ *    `--pool remote` plan splits its local-CLI (codex + agy) jobs into a sibling local batch.
+ * Implement runs commit the worktree diff on the host after a clean exit (the same checkpoint as codex).
+ */
+
+import { spawn as nodeSpawn } from 'node:child_process'
+import type { ChildProcessByStdio, SpawnOptions } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import type { Readable } from 'node:stream'
+import { isAgentDocPath, isAgentDocsAuthorModel } from '../check-agent-docs-author.mts'
+import { parseHandoffRecord } from './dispatch-outcome.mts'
+import { DEADLINE_ENV } from './dispatch-safeguards.mts'
+
+type Env = Record<string, string | undefined>
+type GitResult = { code: number; stdout: string; stderr?: string }
+type Git = (cwd: string, args: string[]) => GitResult
+type LogSink = { path: string | null; write(chunk: string): unknown; close(): void }
+type PlanJob = { backend?: string; [k: string]: unknown }
+type Plan = { pool: string; jobs: PlanJob[]; [k: string]: unknown }
+type AgyChild = ChildProcessByStdio<null, Readable, Readable>
+type SpawnImpl = (bin: string, argv: string[], opts: SpawnOptions) => AgyChild
+type CodexLib = {
+  CODEX_BACKEND: string
+  isCodexModel(model: unknown): boolean
+  codexLocalPin(model: unknown): string | null
+  codexModeError(mode: string): string | null
+  codexPrompt(mode: string, prompt: string): string
+  commitCodexWorktree(
+    wt: string,
+    o: { subject: string; git: Git; startHead: string | null },
+  ): { committed: boolean; error: string | null }
+}
+type WorkerLib = {
+  HANDOFF_FILENAME: string
+  createLogSink(path: string): LogSink
+  resolveWorkerLogPath(o: { worktree: string; branch: string | null; env: Env }): string
+}
+type ResultsLib = { ABORT_EXIT_CODE: number; defaultGit: Git }
+type OpsLib = { OPS_MODE: string }
+type RunBatchLib = { MAX_JOB_TIMEOUT_SEC: number }
+
+// The .mjs siblings ship no typings (tsconfig has no allowJs): load them through typed dynamic imports. Keep the
+// namespaces and dereference members only at call time: kovo-dispatch-dag.mjs imports this module from inside an
+// import cycle with kovo-dispatch-results.mjs, whose bindings are still in TDZ while this module evaluates.
+const lib = (rel: string) => import(new URL(rel, import.meta.url).href)
+const codex = (await lib('./dispatch-codex.mjs')) as CodexLib
+const worker = (await lib('../dispatch-worker.mjs')) as WorkerLib
+const results = (await lib('./kovo-dispatch-results.mjs')) as ResultsLib
+const ops = (await lib('./dispatch-ops-mode.mjs')) as OpsLib
+const runBatch = (await lib('../run-batch.mjs')) as RunBatchLib
+
+export const AGY_BACKEND = 'agy'
+export const AGY_DONE_PREFIX = '[dispatch-agy] DONE'
+export const AGY_BIN_ENV = 'KOVO_DISPATCH_AGY_BIN'
+export const AGY_MISE_SHIM_REL = '.local/share/mise/shims/agy'
+export const AGY_DEFAULT_EFFORT = 'high'
+export const GEMINI_IMPLEMENT_FLAG = '--allow-gemini-implement'
+export const GEMINI_RESEARCH_FLAG = '--allow-gemini-research'
+export const GEMINI_OPS_FLAG = '--allow-gemini-ops'
+/** CLI opt-in flag -> the job / DAG key it sets on every agy job of the dispatch. */
+export const GEMINI_OPT_IN_KEYS = Object.freeze({
+  [GEMINI_IMPLEMENT_FLAG]: 'allowGeminiImplement',
+  [GEMINI_RESEARCH_FLAG]: 'allowGeminiResearch',
+  [GEMINI_OPS_FLAG]: 'allowGeminiOps',
+} as const)
+export const GEMINI_LADDER_SKIP_REFUSED = 'GEMINI_LADDER_SKIP_REFUSED'
+export const GEMINI_RESEARCH_OPT_IN_REQUIRED = 'GEMINI_RESEARCH_OPT_IN_REQUIRED'
+export const GEMINI_OPS_OPT_IN_REQUIRED = 'GEMINI_OPS_OPT_IN_REQUIRED'
+/** Routing-ladder Codex rungs (Tier 2, Tier 3) that must have run and failed before Gemini may implement. */
+export const GEMINI_PREREQ_CODEX_RUNGS = Object.freeze(['sol-fast', 'sol-6'] as const)
+/** `.kovo-handoff.json` field the escalation walker appends one CodexAttempt to per failed Codex rung. */
+export const CODEX_ATTEMPTS_KEY = 'codexAttempts'
+/** Stand-in for the brief in plan / result argv (the real prompt only ever reaches the spawned process). */
+export const AGY_PROMPT_PLACEHOLDER = '<prompt>'
+
+type AgyEntry = Readonly<{ model: string; effort: string }>
+const entry = (model: string, effort: string): AgyEntry => Object.freeze({ model, effort })
+const NEON = entry('gemini-4-neon', AGY_DEFAULT_EFFORT)
+const NEON_XHIGH = entry('gemini-4-neon', 'xhigh')
+const CARBON = entry('gemini-4-carbon', AGY_DEFAULT_EFFORT)
+
+/** Alias / exact id -> { model, effort }. */
+export const AGY_MODELS: Readonly<Record<string, AgyEntry>> = Object.freeze({
+  neon: NEON,
+  'neon-xhigh': NEON_XHIGH,
+  carbon: CARBON,
+  'gemini-4-neon': NEON,
+  'gemini-4-carbon': CARBON,
+})
+export const AGY_MODEL_ALIASES = Object.freeze(Object.keys(AGY_MODELS))
+const AGY_PASSTHROUGH_RE = /^gemini-\d+(?:\.\d+)?(?:-[a-z0-9]+)+$/
+
+/** agy `--mode` per dispatch mode (research is read-only plan mode; ops / implement run unattended), else null. */
+export function agyModeFor(mode: string): string | null {
+  if (mode === 'research') return 'plan'
+  return mode === 'implement' || mode === ops.OPS_MODE ? 'auto' : null
+}
+
+export const AGY_REVIEW_FORBIDDEN =
+  'agy (Gemini) models cannot run --mode review: R3-05 reviews stay pinned to a fresh Claude Opus session ' +
+  '(claude-opus-5-5, --model opus)'
+
+export function isAgyModel(model: unknown): model is string {
+  return (
+    typeof model === 'string' &&
+    (Object.hasOwn(AGY_MODELS, model) || AGY_PASSTHROUGH_RE.test(model))
+  )
+}
+
+/** Resolve an agy alias / id; null for non-agy models. */
+export function resolveAgyModel(model: unknown): AgyEntry | null {
+  if (!isAgyModel(model)) return null
+  return Object.hasOwn(AGY_MODELS, model) ? AGY_MODELS[model] : entry(model, AGY_DEFAULT_EFFORT)
+}
+
+export function agyModeError(mode: string): string | null {
+  if (mode === 'review') return AGY_REVIEW_FORBIDDEN
+  return agyModeFor(mode) ? null : `invalid --mode ${JSON.stringify(mode)}`
+}
+
+// ---------------------------------------------------------------------------------------------
+// Local-CLI backends (codex + agy): the kovo-dispatch seams that treat every non-Claude CLI alike.
+// ---------------------------------------------------------------------------------------------
+
+export const LOCAL_CLI_BACKENDS = Object.freeze([codex.CODEX_BACKEND, AGY_BACKEND])
+export const AGY_LOCAL_ONLY_REASON =
+  'agy (Gemini) backends run on the local machine only (never remote pool nodes, even under --pool auto|remote)'
+
+/** True for a codex or agy model (no Claude quota, no Claude effort, no Claude brief classifier, local only). */
+export function isLocalCliModel(model: unknown): boolean {
+  return codex.isCodexModel(model) || isAgyModel(model)
+}
+
+/** kovo-dispatch placement: the local pin reason for a codex / agy job (any --pool), null for Claude models. */
+export function localCliPin(model: unknown): string | null {
+  return codex.codexLocalPin(model) ?? (isAgyModel(model) ? AGY_LOCAL_ONLY_REASON : null)
+}
+
+/** Usage-error text when `mode` cannot run on the model's CLI backend, else null (Claude models: null). */
+export function localCliModeError(model: unknown, mode: string): string | null {
+  if (codex.isCodexModel(model)) return codex.codexModeError(mode)
+  return isAgyModel(model) ? agyModeError(mode) : null
+}
+
+/**
+ * run-batch applies ONE pool mode per batch, so a `--pool remote` plan mixing local-CLI (codex / agy) and Claude jobs
+ * splits into a sibling `local` plan for the CLI jobs; the Claude jobs keep their remote placement.
+ */
+export function splitLocalCliPlan(plan: Plan): Plan[] {
+  const isLocal = (j: PlanJob) => LOCAL_CLI_BACKENDS.includes(String(j.backend))
+  const local = plan.jobs.filter(isLocal)
+  if (plan.pool !== 'remote' || local.length === 0 || local.length === plan.jobs.length)
+    return [plan]
+  return [
+    { ...plan, pool: 'local', jobs: local },
+    { ...plan, jobs: plan.jobs.filter(j => !isLocal(j)) },
+  ]
+}
+
+type GeminiOptInKey = (typeof GEMINI_OPT_IN_KEYS)[keyof typeof GEMINI_OPT_IN_KEYS]
+type GeminiJob = { stream: string; mode: string; model: string } & {
+  [K in GeminiOptInKey]?: boolean
+}
+export type CodexAttempt = Readonly<{ model: string; exit: number; reason: string; ts: string }>
+
+/** The defined Gemini opt-in keys of a raw job / DAG entry (normalizeJob passthrough). */
+export function pickGeminiOptIns(
+  raw: Record<string, unknown>,
+): Partial<Record<GeminiOptInKey, unknown>> {
+  return Object.fromEntries(
+    Object.values(GEMINI_OPT_IN_KEYS)
+      .filter(k => raw[k] !== undefined)
+      .map(k => [k, raw[k]]),
+  )
+}
+
+/** Each CLI opt-in flag set on `opts` rides every agy job (the DAG repair redispatch reads it back from the job). */
+export function applyGeminiOptIns(opts: Record<string, unknown> & { jobs: GeminiJob[] }): void {
+  for (const key of Object.values(GEMINI_OPT_IN_KEYS))
+    for (const j of opts[key] === true ? opts.jobs : []) if (isAgyModel(j.model)) j[key] = true
+}
+
+/** A Gemini model allowed to author agent docs (check-agent-docs-author NEON_AUTHORS), by alias or id. */
+export function isGeminiAgentDocsAuthor(model: string): boolean {
+  return isAgentDocsAuthorModel(resolveAgyModel(model)?.model ?? '')
+}
+
+/** Well-formed `codexAttempts` entries of a handoff record (malformed entries are dropped, never trusted). */
+export function parseCodexAttempts(value: unknown): CodexAttempt[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (a): a is CodexAttempt =>
+      Boolean(a) &&
+      typeof a.model === 'string' &&
+      Number.isInteger(a.exit) &&
+      typeof a.reason === 'string' &&
+      typeof a.ts === 'string',
+  )
+}
+
+/** Exit-42 handoff in `worktree` whose codexAttempts show every GEMINI_PREREQ_CODEX_RUNGS rung ran and failed. */
+export function codexLadderProof(worktree: string): { ok: true } | { ok: false; why: string } {
+  const path = join(worktree, worker.HANDOFF_FILENAME)
+  const handoff = parseHandoffRecord(existsSync(path) ? readFileSync(path, 'utf8') : null)
+  if (!handoff.ok) return { ok: false, why: handoff.why }
+  const attempts = parseCodexAttempts(handoff.record[CODEX_ATTEMPTS_KEY])
+  const missing = GEMINI_PREREQ_CODEX_RUNGS.filter(
+    m => !attempts.some(a => a.model === m && a.exit !== 0),
+  )
+  return missing.length
+    ? { ok: false, why: `codex-attempts-missing:${missing.join(',')}` }
+    : { ok: true }
+}
+
+const OPT_IN_GATES: Readonly<Record<string, { key: GeminiOptInKey; flag: string; code: string }>> =
+  Object.freeze({
+    research: {
+      key: GEMINI_OPT_IN_KEYS[GEMINI_RESEARCH_FLAG],
+      flag: GEMINI_RESEARCH_FLAG,
+      code: GEMINI_RESEARCH_OPT_IN_REQUIRED,
+    },
+    [ops.OPS_MODE]: {
+      key: GEMINI_OPT_IN_KEYS[GEMINI_OPS_FLAG],
+      flag: GEMINI_OPS_FLAG,
+      code: GEMINI_OPS_OPT_IN_REQUIRED,
+    },
+  })
+
+/**
+ * GEMINI LADDER GUARDRAIL (routine work stays Opus -> Codex first): the refusal for an agy job, or null. `worktree` is
+ * the stream worktree (implement proof); `lease` is the job's DAG lease (null for a single CLI job).
+ */
+export function geminiDispatchRefusal(
+  job: GeminiJob,
+  worktree: string,
+  lease: readonly string[] | null,
+): string | null {
+  if (!isAgyModel(job.model)) return null
+  const gate = Object.hasOwn(OPT_IN_GATES, job.mode) ? OPT_IN_GATES[job.mode] : null
+  if (gate) {
+    if (job[gate.key] === true) return null
+    return (
+      `${gate.code}: ${job.stream}: --mode ${job.mode} --model ${job.model} needs ${gate.flag} ` +
+      `(DAG: "${gate.key}": true); route routine ${job.mode} to --model opus | fable | sol ` +
+      '(council seats such as council-plan / trajectory-audit pass the explicit opt-in)'
+    )
+  }
+  if (job.mode !== 'implement') return null // review: agyModeError (AGY_REVIEW_FORBIDDEN)
+  const docsOnly = Boolean(lease?.length) && (lease ?? []).every(isAgentDocPath)
+  if (job.allowGeminiImplement === true && docsOnly && isGeminiAgentDocsAuthor(job.model))
+    return null
+  const proof = codexLadderProof(worktree)
+  if (proof.ok) return null
+  return (
+    `${GEMINI_LADDER_SKIP_REFUSED}: ${job.stream}: --mode implement --model ${job.model} needs either ` +
+    `${GEMINI_IMPLEMENT_FLAG} on a Neon stream whose DAG lease stays strictly within AGENTS.md / CLAUDE.md / ` +
+    `.agents/** (lease=${lease?.join(',') || '-'}), or an exit-42 ${worker.HANDOFF_FILENAME} in ${worktree} ` +
+    `recording failed ${GEMINI_PREREQ_CODEX_RUNGS.join(' + ')} ${CODEX_ATTEMPTS_KEY} (${proof.why}); ` +
+    'routine coding walks opus -> sol-fast -> sol-6 before Gemini'
+  )
+}
+
+// ---------------------------------------------------------------------------------------------
+// agy invocation
+// ---------------------------------------------------------------------------------------------
+
+/** Seconds agy may print for: the job's remaining deadline, else the dispatcher's job-timeout ceiling. */
+export function agyPrintTimeoutSec(env: Env, nowMs = Date.now()): number {
+  const deadline = Number(env[DEADLINE_ENV])
+  if (!env[DEADLINE_ENV] || !Number.isInteger(deadline)) return runBatch.MAX_JOB_TIMEOUT_SEC
+  return Math.max(1, deadline - Math.floor(nowMs / 1000))
+}
+
+/** agy print-mode argv: model + effort, per-mode permissions, JSON output, then `--print=<prompt>` LAST. */
+export function buildAgyArgv(o: {
+  mode: string
+  model: string
+  effort: string
+  printTimeoutSec: number
+  prompt: string
+}) {
+  const modeError = agyModeError(o.mode)
+  if (modeError) throw new Error(`agy backend: ${modeError}`)
+  if (!o.model || !o.effort || !(o.printTimeoutSec > 0))
+    throw new Error('agy backend: model, effort and printTimeoutSec are required')
+  if (!o.prompt) throw new Error('agy backend: an empty prompt cannot run in print mode')
+  return [
+    '--model',
+    o.model,
+    '--effort',
+    o.effort,
+    '--mode',
+    String(agyModeFor(o.mode)),
+    ...(o.mode === 'research' ? [] : ['--dangerously-skip-permissions']),
+    '--disable-slash-commands',
+    '--output-format',
+    'json',
+    '--print-timeout',
+    `${o.printTimeoutSec}s`,
+    `--print=${o.prompt}`,
+  ]
+}
+
+/** agy binary: `$KOVO_DISPATCH_AGY_BIN`, else the mise shim, else `agy` on PATH. */
+export function resolveAgyBin(env: Env = process.env, home = homedir()): string {
+  const fromEnv = env[AGY_BIN_ENV]?.trim()
+  if (fromEnv) return fromEnv
+  const shim = join(home, AGY_MISE_SHIM_REL)
+  return existsSync(shim) ? shim : 'agy'
+}
+
+/** Extra kovo-dispatch job-plan fields (`--dry-run`) for an agy job; `{}` for other models. */
+export function agyJobPlanFields(
+  job: { model: string; mode: string },
+  { env = process.env }: { env?: Env } = {},
+) {
+  const a = resolveAgyModel(job.model)
+  if (!a) return {}
+  const printTimeoutSec = agyPrintTimeoutSec(env)
+  const agyArgv = buildAgyArgv({
+    mode: job.mode,
+    ...a,
+    printTimeoutSec,
+    prompt: AGY_PROMPT_PLACEHOLDER,
+  })
+  return {
+    backend: AGY_BACKEND,
+    claudeModel: null,
+    expectedModel: a.model,
+    reasoningEffort: a.effort,
+    agyArgv,
+    worker: {
+      script: 'scripts/lib/dispatch-agy.mts runAgyWorker',
+      bin: resolveAgyBin(env),
+      argv: agyArgv,
+      prompt: 'argv --print=<prompt>',
+      agyMode: agyModeFor(job.mode),
+      ...(job.mode === 'implement' ? { commit: 'host checkpoint commit after a clean exit' } : {}),
+    },
+  }
+}
+
+export type AgyTokens = { in: number | null; out: number | null }
+export type AgyOutput = {
+  text: string | null
+  tokens: AgyTokens
+  error: string | null
+}
+
+const NO_TOKENS: AgyTokens = Object.freeze({ in: null, out: null })
+const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object'
+const count = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 ? Number(v) : null)
+const sum = (xs: Array<number | null>) =>
+  xs.some(x => x !== null) ? xs.reduce<number>((a, x) => a + (x ?? 0), 0) : null
+
+/**
+ * Token counts of one agy result document, from whichever usage block the CLI emitted: `usage` (input_tokens /
+ * output_tokens), Gemini `usageMetadata` (promptTokenCount / candidatesTokenCount), or per-model
+ * `stats.models.<id>.tokens` (prompt / candidates, summed). Absent counts stay null (`-` in the DONE line).
+ */
+export function agyTokenUsage(doc: Record<string, unknown>): AgyTokens {
+  const u = isObj(doc.usage) ? doc.usage : null
+  if (u && (count(u.input_tokens) !== null || count(u.output_tokens) !== null))
+    return { in: count(u.input_tokens), out: count(u.output_tokens) }
+  const m = isObj(doc.usageMetadata) ? doc.usageMetadata : null
+  if (m) return { in: count(m.promptTokenCount), out: count(m.candidatesTokenCount) }
+  const models = isObj(doc.stats) && isObj(doc.stats.models) ? Object.values(doc.stats.models) : []
+  const tokens = models.map(x => (isObj(x) && isObj(x.tokens) ? x.tokens : {}))
+  if (!tokens.length) return NO_TOKENS
+  return {
+    in: sum(tokens.map(t => count(t.prompt))),
+    out: sum(tokens.map(t => count(t.candidates))),
+  }
+}
+
+/**
+ * Parse `agy -p --output-format json` stdout: one JSON result document (`{ result, is_error, usage }`; an event array
+ * folds to its last element). Unparseable output is an error, never an empty success.
+ */
+export function parseAgyJsonOutput(stdout: string): AgyOutput {
+  const raw = String(stdout ?? '').trim()
+  const fail = (error: string): AgyOutput => ({ text: null, tokens: NO_TOKENS, error })
+  if (!raw) return fail('agy-empty-output')
+  let doc: unknown
+  try {
+    doc = JSON.parse(raw)
+  } catch {
+    return fail('agy-unparseable-output')
+  }
+  const last = Array.isArray(doc) ? doc.at(-1) : doc
+  if (!last || typeof last !== 'object') return fail('agy-unparseable-output')
+  const r = last as Record<string, unknown>
+  const text =
+    typeof r.result === 'string' ? r.result : typeof r.response === 'string' ? r.response : null
+  const error =
+    r.is_error === true ? String(text ?? r.error ?? 'agy-turn-failed').split('\n')[0] : null
+  return { text: error ? null : text, tokens: agyTokenUsage(r), error }
+}
+
+type SpawnResult = {
+  code: number | null
+  spawnError: string | null
+  aborted: boolean
+  out: AgyOutput
+}
+
+function spawnAgy(o: {
+  bin: string
+  argv: string[]
+  cwd: string
+  env: Env
+  signal?: AbortSignal
+  spawnImpl: SpawnImpl
+  sink: LogSink
+}): Promise<SpawnResult> {
+  return new Promise(settle => {
+    let stdout = ''
+    let done = false
+    let child: AgyChild | undefined
+    const onAbort = () => child?.kill('SIGTERM')
+    const finish = (code: number | null, spawnError: string | null = null) => {
+      if (done) return
+      done = true
+      o.signal?.removeEventListener('abort', onAbort)
+      const aborted = Boolean(o.signal?.aborted)
+      settle({ code, spawnError, aborted, out: parseAgyJsonOutput(stdout) })
+    }
+    const errCode = (e: unknown, d: string) => String((e as { code?: string })?.code ?? d)
+    try {
+      child = o.spawnImpl(o.bin, o.argv, {
+        cwd: o.cwd,
+        env: o.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (err) {
+      finish(null, errCode(err, 'spawn-throw'))
+      return
+    }
+    const c = child
+    o.signal?.addEventListener('abort', onAbort, { once: true })
+    if (o.signal?.aborted) onAbort()
+    c.stdout.setEncoding('utf8')
+    c.stdout.on('data', (chunk: string) => {
+      o.sink.write(chunk)
+      stdout += chunk
+    })
+    c.stderr.on('data', (chunk: Buffer) => o.sink.write(String(chunk)))
+    c.on('error', err => finish(null, errCode(err, 'spawn-error')))
+    c.on('close', code => finish(code))
+  })
+}
+
+function agyExit(r: SpawnResult): { exitCode: number; reason: string | null } {
+  if (r.aborted) return { exitCode: results.ABORT_EXIT_CODE, reason: 'aborted' }
+  if (r.spawnError) return { exitCode: 1, reason: `agy-spawn-error:${r.spawnError}` }
+  if (r.code !== 0) return { exitCode: r.code || 1, reason: `agy-exit:${r.code}` }
+  if (r.out.error)
+    return { exitCode: 1, reason: r.out.error.startsWith('agy-') ? r.out.error : 'agy-turn-failed' }
+  if (!r.out.text) return { exitCode: 1, reason: 'agy-no-result' }
+  return { exitCode: 0, reason: null }
+}
+
+const headOf = (wt: string, git: Git) => {
+  const r = git(wt, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+  return r.code === 0 ? r.stdout.trim() : null
+}
+
+export type AgyWorkerOpts = {
+  mode: string
+  model: string
+  worktree: string
+  prompt: string
+  stream?: string
+  env?: Env
+  signal?: AbortSignal
+  spawnImpl?: SpawnImpl
+  git?: Git
+}
+
+/** Run one agy worker (any mode). Implement: a clean exit is checkpointed into ONE host commit on the branch. */
+export async function runAgyWorker(o: AgyWorkerOpts) {
+  const env = o.env ?? process.env
+  const git = o.git ?? results.defaultGit
+  const a = resolveAgyModel(o.model)
+  if (!a) throw new Error(`not an agy model: ${JSON.stringify(o.model)}`)
+  const printTimeoutSec = agyPrintTimeoutSec(env)
+  const argvFor = (prompt: string) => buildAgyArgv({ mode: o.mode, ...a, printTimeoutSec, prompt })
+  const argv = argvFor(AGY_PROMPT_PLACEHOLDER)
+  const bin = resolveAgyBin(env)
+  const logPath = worker.resolveWorkerLogPath({
+    worktree: o.worktree,
+    branch: o.stream ?? null,
+    env,
+  })
+  const startHead = o.mode === 'implement' ? headOf(o.worktree, git) : null
+  const sink = worker.createLogSink(logPath)
+  let r: SpawnResult
+  try {
+    r = await spawnAgy({
+      bin,
+      argv: argvFor(codex.codexPrompt(o.mode, o.prompt)),
+      cwd: o.worktree,
+      env,
+      signal: o.signal,
+      spawnImpl: o.spawnImpl ?? (nodeSpawn as SpawnImpl),
+      sink,
+    })
+  } finally {
+    sink.close()
+  }
+  let { exitCode, reason } = agyExit(r)
+  let committed = false
+  if (exitCode === 0 && o.mode === 'implement') {
+    const subject = `chore(${o.stream ?? basename(o.worktree)}): agy ${a.model} implement`
+    const ck = codex.commitCodexWorktree(o.worktree, { subject, git, startHead })
+    if (ck.error) ({ exitCode, reason } = { exitCode: 1, reason: `agy-commit:${ck.error}` })
+    else committed = ck.committed
+  }
+  const { text, tokens, error } = r.out
+  return {
+    exitCode,
+    reason,
+    text,
+    tokens,
+    error,
+    committed,
+    logPath: sink.path,
+    bin,
+    argv,
+    model: a.model,
+    reasoningEffort: a.effort,
+  }
+}
+
+/** One secret-free summary line (no prompt, no result text). */
+export function formatAgyDone(
+  res: Awaited<ReturnType<typeof runAgyWorker>>,
+  { mode }: { mode: string },
+) {
+  const status =
+    res.exitCode === 0 ? 'clean' : res.exitCode === results.ABORT_EXIT_CODE ? 'aborted' : 'error'
+  const tok = (n: number | null) => (n === null ? '-' : String(n))
+  return [
+    `${AGY_DONE_PREFIX} status=${status} exit=${res.exitCode} backend=${AGY_BACKEND} mode=${mode}`,
+    `model=${res.model} effort=${res.reasoningEffort}`,
+    `tokens_in=${tok(res.tokens.in)} tokens_out=${tok(res.tokens.out)}`,
+    ...(mode === 'implement' ? [`committed=${res.committed ? 1 : 0}`] : []),
+    ...(res.reason ? [`reason=${res.reason}`] : []),
+    `log=${res.logPath ?? '-'}`,
+  ].join(' ')
+}

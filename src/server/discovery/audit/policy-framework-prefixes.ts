@@ -10,12 +10,8 @@ import ts from 'typescript'
 import { jsClose, objectProp, topLevelItems } from './policy-nest-permission-flags.ts'
 
 type PrefixSource = { readonly rel: string; readonly text: string }
-type PrefixOf = (rel: string, controller: string, path: string) => string | undefined
 /** Mount prefix (`'rest/admin'`, `''` when none) of one controller class route, or `undefined` when ambiguous / dynamic. */
-export type MountPrefixResolver = PrefixOf & {
-  /** Every static mount prefix the repo declares (global, module, and global + module), for probe-key normalization. */
-  readonly prefixes: readonly string[]
-}
+type MountPrefixResolver = (rel: string, controller: string, path: string) => string | undefined
 
 const GLOBAL_PREFIX_RE = /\.setGlobalPrefix\s*\(/g
 const ROUTER_REGISTER_RE = /\bRouterModule\s*\.\s*register\s*\(/g
@@ -158,11 +154,7 @@ export function buildMountPrefixResolver(files: readonly PrefixSource[]): MountP
     if (f.text.includes('@Module') || /\bModule\s*\(/.test(f.text))
       controllerModules(f, ctrlModules, ambiguous)
   }
-  const mods = [''].concat(...[...modulePaths.values()].map(v => [...v].map(p => p ?? '')))
-  const prefixes = ['', ...globals.map(g => g.prefix ?? '')].flatMap(g =>
-    mods.map(m => joinPath(g, m)),
-  )
-  const resolve: PrefixOf = (rel, controller, path) => {
+  return (rel, controller, path) => {
     const owning = globals.filter(g => !g.root || rel === g.root || rel.startsWith(`${g.root}/`))
     const longest = Math.max(-1, ...owning.map(g => g.root.length))
     const app = owning.filter(g => g.root.length === longest)
@@ -183,5 +175,4 @@ export function buildMountPrefixResolver(files: readonly PrefixSource[]): MountP
     if (own.some(m => m === undefined) || new Set(own).size > 1) return undefined
     return joinPath(global, own[0] ?? '')
   }
-  return Object.assign(resolve, { prefixes: [...new Set(prefixes.filter(Boolean))] })
 }

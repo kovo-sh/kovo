@@ -8,7 +8,6 @@ import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
 import { CapabilityLedger, type CapabilityLedgerOptions } from './capability-ledger.ts'
-import { SqliteNonceLedgerPersistence } from './storage/repos/nonces.ts'
 import { cancelOobDrainForRun } from './core/ports/oob-drain.ts'
 import { listStoredProjectPersonas } from './storage/store-facade-personas.ts'
 import { recordStoreStartupReclaimedContainers } from './core/ports/lifecycle.ts'
@@ -19,7 +18,6 @@ import { RunsRepository } from './storage/repos/runs.ts'
 import { applyAdditiveStoreTables, buildStoreMigrations } from './storage/store-facade-migrations.ts'
 import { assertSqliteJsonSupport, verifyStoreSchema } from './storage/store-facade-schema.ts'
 import { initStoreFts, recordStoreSettings, repairKnownSchemaDrift } from './storage/store-facade-startup.ts'
-import { buildTenantScopedStore } from './storage/store-facade-tenant.ts'
 import { projectDetailWithRollups, workspaceSummaryWithRollups } from './storage/store-facade-rollups.ts'
 import { BoundaryRowsRepository } from './storage/repos/boundary-rows.ts'
 import { ModelProfilesRepository } from './storage/repos/model-profiles.ts'
@@ -236,7 +234,6 @@ export class Store {
   readonly projectsRepo: ProjectsRepository
   readonly findingsRepo: FindingsRepository
   readonly runsRepo: RunsRepository
-  readonly nonceLedgerPersistence: SqliteNonceLedgerPersistence
   /** Persona / canary / project-asset / run-write rows for the boundary layer (`BoundaryRowsPort`). */
   readonly boundaryRows: BoundaryRowsRepository
   readonly modelProfileRows: ModelProfilesRepository
@@ -326,11 +323,11 @@ export class Store {
         emitter: this.emitter, ftsMode: this.ftsMode, ftsMaxBodyBytes: this.ftsMaxBodyBytes,
         maxFullFtsDbBytes: this.maxFullFtsDbBytes, ftsAvailable: this.ftsAvailable, ftsTableExists: this.ftsTableExists,
         listProjectPersonas: projectId => listStoredProjectPersonas(this, projectId),
+        busyDeadlineMs: options.busyDeadlineMs,
       })
       this.projectsRepo = new ProjectsRepository(this.session)
       this.findingsRepo = new FindingsRepository(this.session)
       this.runsRepo = new RunsRepository(this.session, this.projectsRepo, this.findingsRepo)
-      this.nonceLedgerPersistence = new SqliteNonceLedgerPersistence(this.client)
       this.boundaryRows = new BoundaryRowsRepository(this, this.workspace.id)
       this.modelProfileRows = new ModelProfilesRepository(this, this.workspace.id)
       this.runTelemetryRows = new RunTelemetryRowsRepository(this)
@@ -615,23 +612,12 @@ export class Store {
   listBenchmarkRuns(...args: Parameters<FindingsRepository['listBenchmarkRuns']>) { return this.findingsRepo.listBenchmarkRuns(...args) }
   getLatestBenchmarkRun(...args: Parameters<FindingsRepository['getLatestBenchmarkRun']>) { return this.findingsRepo.getLatestBenchmarkRun(...args) }
 
-  /**
-   * Return a tenant-scoped repository boundary enforcing strict tenant isolation on every
-   * project, run, child-entity, and content-addressed blob read/write. Single-tenant CLI/desktop
-   * callers can continue using `Store` directly (defaulting to `'default'`) or call
-   * `store.forTenant('default')`.
-   */
-  forTenant(tenantId: string) {
-    return buildTenantScopedStore(this.session, tenantId)
-  }
-
   /** Deterministically purge expired exchanges, artifacts, and temp files according to `policy`. */
   purgeArtifactsByTtl(policy: ArtifactTtlPurgeRequest): ArtifactTtlPurgeResult {
     return purgeExpiredArtifacts(this, policy)
   }
 }
 
-export type TenantScopedStore = ReturnType<Store['forTenant']>
 export type StoreRunDetail = ReturnType<Store['runDetail']>
 
 const STORE_SINGLETON_SYMBOL = Symbol.for('kovo.storeSingleton')

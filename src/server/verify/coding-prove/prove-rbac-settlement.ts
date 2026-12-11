@@ -36,6 +36,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
+import { rolesInvertedDiagnostic } from './prove-rbac-role-rank.ts'
 import type {
   ProveGuardAnchorPort,
   ProveGuardAnchorVerdict,
@@ -96,6 +97,8 @@ export interface ProveRbacSettlementResult {
 }
 
 const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
+/** A host-recorded live wire denial witness bound the round's role premise (judged by the untouched kernel). */
+const LIVE_DENIAL_WITNESS_RECORDED = 'coding_prove.rbac.live_denial_witness_recorded'
 
 /** Raw facts of the settled probe: `probe=<METHOD> <template> status=<n> typedDenial=<bool>`. */
 const probeFacts = (
@@ -130,7 +133,27 @@ function probeDeniedByTarget(
 
 type GuardAnchorBinding =
   | { readonly kind: 'bound'; readonly premise: IntraTenantRolePremise }
-  | { readonly kind: 'rejected'; readonly reasonCode: string; readonly hint: string }
+  | { readonly kind: 'rejected'; readonly failedStage: string; readonly hint: string }
+
+/**
+ * Every host guard-anchor binding rejection (unverifiable / conflicting / unavailable anchor, including the verifier's
+ * open-ended `reason` suffixes) settles under the reject-lattice-registered malformed whitebox-guard citation code
+ * (`premise_gap`): a bad citation says nothing about the security claim, so it must never fall through the lattice's
+ * unknown-code `refuted` fallback and poison a live lead. The dynamic reason rides `failedStage` and the hint.
+ */
+const GUARD_ANCHOR_REJECT_CODE = 'invalid_whitebox_guard_premise'
+
+const guardAnchorRejection = (
+  failedStage: string,
+  pathTemplate: string,
+  hint: string,
+): ProveRbacSettlementResult => ({
+  confirmed: false,
+  pathTemplate,
+  failedStage,
+  reasonCode: GUARD_ANCHOR_REJECT_CODE,
+  hint: `${hint} (${failedStage})`,
+})
 
 const isParamSeg = (seg: string): boolean => seg.startsWith(':') || seg.startsWith('{')
 const pathSegs = (p: string): string[] => (p.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean)
@@ -149,7 +172,7 @@ function bindProveGuardAnchor(
 ): GuardAnchorBinding {
   const reject = (code: string, hint: string): GuardAnchorBinding => ({
     kind: 'rejected',
-    reasonCode: `guard_anchor_${code}`,
+    failedStage: `guard_anchor_${code}`,
     hint,
   })
   if (port.kind === 'unavailable')
@@ -385,28 +408,22 @@ export async function settleProveIntraTenantRbac(
     scriptAnchor &&
     (cliAnchor.anchor !== scriptAnchor.anchor || cliAnchor.scope !== scriptAnchor.scope)
   ) {
-    return {
-      confirmed: false,
-      pathTemplate: normalizePathTemplate(probe.path),
-      failedStage: 'guard_anchor_unbound',
-      reasonCode: 'guard_anchor_conflict',
-      hint:
-        `--guard-anchor ${cliAnchor.anchor} (${cliAnchor.scope}) and kovo.bind({ guardAnchor: ` +
+    return guardAnchorRejection(
+      'guard_anchor_conflict',
+      normalizePathTemplate(probe.path),
+      `--guard-anchor ${cliAnchor.anchor} (${cliAnchor.scope}) and kovo.bind({ guardAnchor: ` +
         `${JSON.stringify(scriptAnchor.anchor)}, guardScope: '${scriptAnchor.scope}' }) name different guards; keep one.`,
-    }
+    )
   }
   const namedAnchor = cliAnchor ?? scriptAnchor
   if (!premise && namedAnchor) {
     const anchored = bindProveGuardAnchor(deps.guardAnchors, namedAnchor, probe)
-    if (anchored.kind === 'rejected') {
-      return {
-        confirmed: false,
-        pathTemplate: normalizePathTemplate(probe.path),
-        failedStage: 'guard_anchor_unbound',
-        reasonCode: anchored.reasonCode,
-        hint: anchored.hint,
-      }
-    }
+    if (anchored.kind === 'rejected')
+      return guardAnchorRejection(
+        anchored.failedStage,
+        normalizePathTemplate(probe.path),
+        anchored.hint,
+      )
     premise = anchored.premise
   }
   const extraTranscript: IntraTenantRbacExchange[] = []
@@ -443,10 +460,20 @@ export async function settleProveIntraTenantRbac(
       tenant,
     })
     unresolved = resolved.unresolved
+    if (resolved.unresolved !== null && witnesses.length > 0)
+      deps.onCounter(`coding_prove.rbac.live_premise_unresolved.${resolved.unresolved}`)
     if (resolved.premise) {
       premise = resolved.premise
-      // Witnesses are host-recorded BEFORE this round: seqs 0..k-1, the round's own exchanges shift past them.
-      for (const [i, inj] of resolved.injectedExchanges.entries()) {
+      deps.onCounter(LIVE_DENIAL_WITNESS_RECORDED)
+      deps.onCounter(`coding_prove.rbac.live_denial_alive.${resolved.aliveSource}`)
+      // Round hops ride the same broker, so the ledger may have paired them under the SAME fact-log ids: those stay
+      // the round's own exchanges (a duplicate id voids both copies in the kernel's transcript index). The rest were
+      // host-recorded BEFORE this round: seqs 0..k-1, the round's own exchanges shift past them.
+      const roundIds = new Set(exchanges.map(e => e.exchangeId))
+      const earlier = resolved.injectedExchanges.filter(inj => !roundIds.has(inj.exchangeId))
+      if (earlier.length < resolved.injectedExchanges.length)
+        deps.onCounter('coding_prove.rbac.live_denial_witness_in_round')
+      for (const [i, inj] of earlier.entries()) {
         const pInfo = deps.personaInfoOf(inj.persona ?? 'anonymous')
         extraTranscript.push({
           exchangeId: inj.exchangeId,
@@ -512,20 +539,23 @@ export async function settleProveIntraTenantRbac(
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!verdict.confirmed) {
     const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)
+    const inverted = rolesInvertedDiagnostic(privControl, probe)
+    if (inverted) deps.onCounter('coding_prove.rbac.roles_inverted')
     return {
       confirmed: false,
       pathTemplate: resolvedPath,
       failedStage: code,
       reasonCode: code,
       hint:
-        code === MISSING_ROLE_PREMISE_CODE
+        (code === MISSING_ROLE_PREMISE_CODE
           ? missingPremiseHint(
               verdict.reason,
               { method: probe.method, template: resolvedPath, status: probe.status },
               denialWitnessCount,
               unresolved,
             ) + (auto?.kind === 'unbound' && auto.reason ? autoGuardMissNote(auto.reason) : '')
-          : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`,
+          : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`) +
+        (inverted ? ` ${inverted}` : ''),
     }
   }
   return {

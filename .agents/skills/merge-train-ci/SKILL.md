@@ -77,10 +77,15 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
 - **Lever order:**
   1. **Red `main`:** one fix-forward via `merge-batch --clear-red-lock`.
   2. **Critical lane & merge-train fixes:** `merge-queue-daemon.mjs --fast-lane <branches>` — holds the shared consumer
-     flock `merge-queue.lock` (so other consumers return `LOCK_BUSY`), lands each branch solo, then releases. (Note:
-     `merge-train-stall-fast-lane` adds `--fast-lane` and `stall`; until it lands, the scratch equivalent is a held
-     `merge-queue.lock` flock plus solo `merge-batch`.)
-  3. **Oversized consumer batch:** stop by `pid`, killing only its own process session and sparing the detached
+     flock `merge-queue.lock` (so other consumers return `LOCK_BUSY`), lands each branch solo, then releases. Because
+     `--fast-lane` itself returns `LOCK_BUSY` while a consumer is draining, the practical lever while a consumer holds
+     the lock is enqueueing as critical (`node scripts/lib/merge-train-queue.mjs enqueue --priority critical --skip-check --branch <branch>` for already-gated tickets).
+  3. **Host overload from merge work:** if the coordinator's load or D-state count spikes, inspect `systemd-cgtop` and
+     trace the source in the process tree before blaming merge gates (e.g. a test spawning `sync-priorities.mjs`
+     against the real repo and fanning `git status` across hundreds of worktrees). Lower local pre-enqueue checks to
+     background priority (`renice 15` + `ionice -c3`; stopgap helper: `scratch/merge-ops/bin/mo-renice-preenq.sh`) and
+     kill runaway test children by `pid`, never by pattern.
+  4. **Oversized consumer batch:** stop by `pid`, killing only its own process session and sparing the detached
      post-merge review child.
 - **Diagnosis rule:** confirm the lock holder's process tree and gate stage before naming a cause — the post-merge
   review runs detached and is **not** a lock holder.

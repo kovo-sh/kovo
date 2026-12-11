@@ -2,7 +2,7 @@
  * `CodingProveHost` support leaves decoupled from the legacy trace-proof compiler and the coverage source-map
  * frontier: `src/server/verify/coding-prove/**` imports nothing (value or type) from `src/server/verify/compiler/**`,
  * and `discovery/repo-topology.ts` no longer imports `core/coverage/source-map-frontier.ts`. The moved leaves keep
- * their behavior, and the compiler-side compatibility re-exports resolve to the SAME bindings (one implementation).
+ * their behavior.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,17 +15,12 @@ import { hasDuplicateJsonKey } from '../src/server/core/ports/recorded-exchange.
 import { buildRepoTopologyDigest } from '../src/server/discovery/repo-topology.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../src/server/run-safety-budgets.ts'
-import { hasDuplicateJsonKey as facadeHasDuplicateJsonKey } from '../src/server/trace-proof-compiler.ts'
-import * as legacyOobAssembly from '../src/server/verify/compiler/oob-custody-trace-assembly.ts'
-import * as legacyPrimitives from '../src/server/verify/compiler/non-authz-choreo-primitives.ts'
-import { tryParseJson as legacyTryParseJson } from '../src/server/verify/compiler/trace-proof-compiler-constants.ts'
 import { createProveHostFactLog } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
   tryParseJson,
 } from '../src/server/verify/coding-prove/support/json-leaves.ts'
-import * as oobAssembly from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const config = loadResolverConfig(root)
@@ -81,8 +76,7 @@ describe('coding-prove decoupled support leaves', () => {
     }
   })
 
-  test('duplicate-JSON-key scanner is one binding behind the compiler facade', () => {
-    assert.equal(facadeHasDuplicateJsonKey, hasDuplicateJsonKey)
+  test('duplicate-JSON-key scanner (core recorded-exchange port)', () => {
     assert.equal(hasDuplicateJsonKey('{"role":"a","role":"b"}'), true)
     assert.equal(hasDuplicateJsonKey('{"a":{"k":1},"b":{"k":2}}'), false)
     assert.equal(hasDuplicateJsonKey('{"s":"\\"x\\":1","x":1}'), false)
@@ -101,10 +95,7 @@ describe('coding-prove decoupled support leaves', () => {
     assert.equal(hasDuplicateJsonKey('role=a&role=b'), false)
   })
 
-  test('JSON leaf primitives keep their contract and back the compiler re-exports', () => {
-    assert.equal(legacyTryParseJson, tryParseJson)
-    assert.equal(legacyPrimitives.scalarLeaves, scalarLeaves)
-    assert.equal(legacyPrimitives.NonAuthzLeafDepthExceededError, NonAuthzLeafDepthExceededError)
+  test('JSON leaf primitives keep their contract', () => {
     assert.deepEqual(tryParseJson('\uFEFF {"a":[1,true]} '), { a: [1, true] })
     assert.equal(tryParseJson('"bare string"'), undefined)
     assert.equal(tryParseJson('{broken'), undefined)
@@ -116,19 +107,6 @@ describe('coding-prove decoupled support leaves', () => {
     let deep: unknown = 'leaf'
     for (let i = 0; i <= VERIFY_PAYLOAD_MAX_LEAF_DEPTH; i += 1) deep = { n: deep }
     assert.throws(() => scalarLeaves(deep), NonAuthzLeafDepthExceededError)
-  })
-
-  test('OOB custody assembly compiler path is a pure re-export of the coding-prove leaf', () => {
-    assert.deepEqual(Object.keys(legacyOobAssembly).sort(), Object.keys(oobAssembly).sort())
-    assert.equal(
-      legacyOobAssembly.assembleOobCustodyFromTrace,
-      oobAssembly.assembleOobCustodyFromTrace,
-    )
-    assert.equal(
-      legacyOobAssembly.hostOobCollectorFromBroker,
-      oobAssembly.hostOobCollectorFromBroker,
-    )
-    assert.equal(legacyOobAssembly.liveExchangeWallClock, oobAssembly.liveExchangeWallClock)
   })
 
   test('prove host mints a fresh, independent recording fact log', () => {

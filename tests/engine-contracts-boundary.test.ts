@@ -11,8 +11,6 @@ import { describe, it } from 'node:test'
 const ROOT = resolve(import.meta.dirname, '..')
 
 const DECOUPLED_MODULES = [
-  'src/server/orchestration/run-session-pre-swarm.ts',
-  'src/server/orchestration/run-session-plane1-verify.ts',
   'src/server/app/compose/compose-run.ts',
   'src/server/engine/live-egress.ts',
   'src/server/engine/engine-contracts.ts',

@@ -53,7 +53,8 @@ export function buildRemoteCmdSignalScript(remoteTmp) {
     `i=0; while [ ! -s "${pidFile}" ] && [ "$i" -lt ${PID_WAIT_TRIES} ]; do sleep 0.5; i=$((i + 1)); done`,
     `P=$(cat "${pidFile}" 2>/dev/null || true)`,
     'if [ -z "$P" ]; then echo "kovo-rescue: no remote CMD_PID" >&2; exit 3; fi',
-    'kill -TERM -- "-$P" 2>/dev/null || kill -TERM "$P"',
+    // `kill -s SIG --` (not `kill -SIG --`): dash's builtin rejects `--` after a `-SIG` operand (Illegal number).
+    'kill -s TERM -- "-$P" 2>/dev/null || kill -s TERM -- "$P"',
   ].join('\n')
 }
 

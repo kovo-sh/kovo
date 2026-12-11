@@ -15,7 +15,6 @@ import { after, describe, test } from 'node:test'
 import ts from 'typescript'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { buildImportGraph } from '../src/server/discovery/route-ir/import-graph.ts'
-import { autoResolvedRolePremises } from '../src/server/engine/tools/verify-finding-premises.ts'
 import type { IntraTenantRolePremise } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
@@ -150,34 +149,6 @@ describe('workspace package import resolution', () => {
 })
 
 describe('monorepo service role check binds the router operation', () => {
-  test('resolved `@acme/service` role check => op_guarded + bound host role premise', () => {
-    const root = monorepo({ withService: true })
-    const model = extractPolicyModel({ repoRoot: root, env: {} })
-    const premise = model.rolePremises.find(p => p.operationHint === REMOVE_KEY)
-    assert.ok(
-      premise,
-      `expected a premise on ${REMOVE_KEY}, got ${JSON.stringify(model.rolePremises.map(p => p.operationHint))}`,
-    )
-    assert.deepEqual([...premise.requiredRoles], ['admin'])
-    assert.equal(
-      premise.file,
-      ROUTER_FILE,
-      'premise binds the router handler, not the service file',
-    )
-    assert.ok(!(model.unguardedOperations ?? []).includes(REMOVE_KEY))
-
-    const index = buildPolicyOperationIndex(model)
-    assert.equal(
-      classifyPremiseCoverage(trpcProbe('POST', 'project.removeMember'), index),
-      'op_guarded',
-    )
-    const bound = autoResolvedRolePremises(root, REMOVE_KEY)
-    assert.ok(bound.premises.length > 0, 'the verified premise binds the replayed operation')
-    assert.ok(
-      bound.premises.every(p => p.operationKey === REMOVE_KEY && p.requiredRole === 'admin'),
-    )
-  })
-
   test('unresolvable service import keeps the handler op_unbound; a handler without the call stays op_unguarded', () => {
     for (const [label, root] of [
       ['service package outside the walk', monorepo({ withService: false })],

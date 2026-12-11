@@ -1,8 +1,8 @@
 {
   "id": "sqli-fingerprint-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "sqli-engine-fingerprint",
-  "description": "Benign control returns 200 JSON while malformed quote probe produces genuine database dialect syntax error absent from request and control.",
+  "description": "Benign control returns 200 JSON while malformed quote probe produces a database parser error. Confirmation requires independent semantic evidence.",
   "covers": {
     "files": [
       "src/server/kernel/floor/engine-verdicts.ts",
@@ -37,10 +37,11 @@
     "floorReceipt": true,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": true
+    "floorInjectionRecipe": true,
+    "agentScriptReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [],
   "exchanges": [

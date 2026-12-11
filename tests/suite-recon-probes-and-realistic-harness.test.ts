@@ -59,7 +59,7 @@ import {
 import type { Finding } from '../src/domain.ts'
 import { CREDENTIALS_DIR_ENV, privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { responseSimilarity } from '../src/server/surface-engine.ts'
+import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import { withEnv } from './helpers/with-env.ts'
 // Consolidated from tests/v5-m0-realistic-harness.test.ts.
 describe('realistic-bench Execution harness', () => {

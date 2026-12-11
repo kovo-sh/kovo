@@ -5,7 +5,7 @@
  * `RunGraph` (`app/compose/compose-run.ts:composeRun`): worker assignment + live claim, persona sessions/clones +
  * principal custody, grid principals + arm scope, grant, prior-quarantine breaker seeding, persona ledger + wire
  * catalog world state, coverage ledger, the run's ONE `FindingSink`, Phase-0 runtime catalogs/routes, SDL operations
- * and the ONE `SessionStaticSurface` (`session-static-surface.ts`: workspace scope, route IR, Server Actions, policy
+ * and the ONE `SessionStaticSurface` (`session-static-surface.ts`: workspace scope, route IR, policy
  * model, disk SDL operations, sink hypotheses). The mode is ONLY the `TurnSource`: `createLlmTurnSource` (live Option 7
  * engine) or `createNullTurnSource` (`$0`-LLM matrix sweep + host confirmation kernel). `RunSession.close` settles
  * the worker, coverage, seeded steps and run status for both, and `runRunSession` always drains `graph.scope`.
@@ -55,12 +55,14 @@ import {
   hydratePersonaLedgerFromStorage,
   type PersonaObjectLedger,
 } from '../engine/persona-object-ledger.ts'
-import type { AutorizeAnomalyDossier } from '../engine/autorize-dossier.ts'
 import {
   LiveRoleDenialLedger,
   personaCustodyIdentifiers,
 } from '../engine/live-role-denial-ledger.ts'
-import { loadRuntimeServerActionsFromStorage } from '../engine/probing-helpers.ts'
+import {
+  loadRuntimeServerActionsFromStorage,
+  type RuntimeServerAction,
+} from '../engine/probing-helpers.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { closeRunSession } from './run-session-close.ts'
 import { createRunSessionLeadEscrow, observeLeadConfirmed } from './run-session-leads.ts'
@@ -90,9 +92,7 @@ interface RunSessionDigest {
   readonly routes: readonly string[]
   readonly sdlOperations: number
   readonly policyLeads: number
-  readonly sinkHypotheses: number
   readonly routeIrRecords: number
-  readonly sourceOnlyServerActions: number
   readonly secrets: number
   readonly findingSinkBound: boolean
   readonly exchangeRecorder: boolean
@@ -107,8 +107,6 @@ export interface RunSession extends LiveRunSession {
   dispose(): Promise<RunScopeDrainReport>
   /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source; empty on black-box runs). */
   readonly staticSurface: SessionStaticSurface
-  /** C21 white-box route-bound sink hypotheses (`staticSurface.sinkHypotheses`: kernel leads, never findings). */
-  readonly sinkHypotheses: SessionStaticSurface['sinkHypotheses']
 }
 
 interface SessionPersonas {
@@ -231,7 +229,6 @@ export function openRunSession(
     storage,
     approvedOrigins,
     secrets,
-    personaLedger,
   })
   hydratePersonaLedgerFromStorage(personaLedger, storage, run.id, secrets)
   // Phase 0 is over once the session opens: its captures stay pinned (Tier 0) against later probe churn.
@@ -242,7 +239,6 @@ export function openRunSession(
   }
   const emitTenantHeaders = createTenantHeaderEmitter(graph, run.id, assignment.id, personaLedger)
   emitTenantHeaders()
-  const autorizeDossiers: AutorizeAnomalyDossier[] = []
   const liveRoleDenialLedger = new LiveRoleDenialLedger({
     count: name => trace.count(name),
     // C50: the run's vault personas are the one custody source for every ledger recording path.
@@ -269,7 +265,7 @@ export function openRunSession(
     runtimeCatalogs,
     approvedOrigins,
   )
-  // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, Server Actions, policy, disk SDL, sinks).
+  // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL, sinks).
   const statics = buildSessionStaticSurface({
     graph,
     run,
@@ -282,7 +278,7 @@ export function openRunSession(
     ledger: personaLedger,
     transport: createSessionSetupTransport(graph, run.id, assignment.id, grant, secrets, metrics),
     allowedOrigins: approvedOrigins,
-    actionExports: serverActionExportNames(statics),
+    actionExports: serverActionExportNames(runtimeServerActions),
   })
   const sdlOperations = mergeGraphqlSdlOperations(
     statics.diskSdlOperations,
@@ -351,9 +347,7 @@ export function openRunSession(
     policyLeads: statics.policyLeads,
     hostRolePremises: statics.hostRolePremises,
     staticSurface: statics,
-    sinkHypotheses: statics.sinkHypotheses,
     reviewLeadEscrow,
-    autorizeDossiers,
     liveRoleDenialLedger,
     sdlOperations,
     turnSource: source.kind,
@@ -379,13 +373,11 @@ export function openRunSession(
 }
 
 /** Lower-case Server Action id -> export name (`createSurveyAction`), for the factory's action entity kinds. */
-function serverActionExportNames(
-  surface: Pick<SessionStaticSurface, 'serverActions'>,
-): Map<string, string> {
+function serverActionExportNames(actions: readonly RuntimeServerAction[]): Map<string, string> {
   const out = new Map<string, string>()
-  for (const live of surface.serverActions.live) {
-    const id = live.action.actionId?.trim().toLowerCase()
-    const name = live.action.exportName?.trim()
+  for (const action of actions) {
+    const id = action.actionId?.trim().toLowerCase()
+    const name = action.exportName?.trim()
     if (id && name && !out.has(id)) out.set(id, name)
   }
   return out
@@ -408,9 +400,7 @@ function digestSession(session: RunSession): RunSessionDigest {
     routes: session.routes.map(r => r.routeKey).sort(),
     sdlOperations: session.sdlOperations.length,
     policyLeads: session.policyLeads.length,
-    sinkHypotheses: session.sinkHypotheses.length,
     routeIrRecords: session.staticSurface.routeIr.length,
-    sourceOnlyServerActions: session.staticSurface.serverActions.sourceOnly.length,
     secrets: session.secrets.length,
     findingSinkBound: session.graph.findingSink.bound === session.findingSink,
     exchangeRecorder: typeof session.graph.exchangeRecorder.record === 'function',

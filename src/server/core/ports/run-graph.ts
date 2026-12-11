@@ -95,20 +95,6 @@ const SEAM_COUNTER_SET: ReadonlySet<string> = new Set(SEAM_COUNTERS)
 export const isSeamCounter = (name: string): name is SeamCounter => SEAM_COUNTER_SET.has(name)
 type SeamTraceSnapshot = Readonly<Record<SeamCounter, number>>
 
-/**
- * Record a string-typed seam counter (verify / kernel callbacks name counters as `string`) on the run trace. Only a
- * registered `SEAM_COUNTERS` name lands; an unregistered one returns `false` so the caller's event stream stays the record.
- */
-export function countSeamCounter(
-  trace: Pick<SeamTrace, 'count'>,
-  counter: string,
-  by = 1,
-): boolean {
-  if (!isSeamCounter(counter)) return false
-  trace.count(counter, by)
-  return true
-}
-
 export interface SeamTrace {
   count(counter: SeamCounter, by?: number): void
   get(counter: SeamCounter): number
@@ -253,21 +239,12 @@ export interface CapturedWireFilter {
   readonly limit?: number
 }
 
-/** `M -> R` causal link: a successful readback `R` observed after mutation `M` (shared entity id or route family). */
-export interface CausalReadbackLink {
-  readonly mutationId: string
-  readonly readbackId: string
-  readonly via: 'entity_id' | 'route_family'
-  readonly sharedEntityIds: readonly string[]
-}
-
 export interface CapturedWireVaultCounters {
   readonly 'autorize.vault.bound': number
   readonly 'autorize.harvest.wire_frames_captured': number
   readonly 'autorize.vault.frames_retained': number
   readonly 'autorize.vault.frames_evicted': number
   readonly 'autorize.vault.frames_rejected': number
-  readonly 'autorize.vault.causal_links': number
   readonly 'autorize.vault.bytes_retained': number
 }
 
@@ -279,7 +256,6 @@ export interface CapturedWireVaultPort {
   getById(captureId: string): CapturedWireFrame | undefined
   listReplayable(filter?: CapturedWireFilter): readonly CapturedWireFrame[]
   listTemplates(filter?: CapturedWireFilter): readonly CapturedWireFrame[]
-  causalReadbacks(captureId: string): readonly CausalReadbackLink[]
   snapshotCounters(): CapturedWireVaultCounters
 }
 

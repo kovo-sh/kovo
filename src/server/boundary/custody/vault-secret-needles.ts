@@ -1,7 +1,7 @@
 import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import { shannonEntropyBitsPerChar } from '../../core/text/entropy.ts'
 import { isStructuralCookieValue } from '../identity/cookie-ablation.ts'
-import type { NamedSecret } from '../../redact.ts'
+import { buildSecretEncodingVariants, type NamedSecret } from '../../redact.ts'
 import {
   type BrowserStorageBundle,
   isBrowserSessionConfig,
@@ -246,6 +246,9 @@ export interface SecretNeedleBuilder {
 export function createSecretNeedleBuilder(): SecretNeedleBuilder {
   const out: NamedSecret[] = []
   const seen = new Set<string>()
+  // Operator-declared persona identity (handle, role label, tenant ref) is published to the model and UI by design;
+  // it is never secret material, so an exact needle equal to one would only corrupt RBAC reasoning text.
+  const personaIdentityLabels = new Set<string>()
 
   const pushVerified = (placeholder: string, value: string): boolean => {
     if (!value) return false
@@ -284,13 +287,15 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     if (!name.trim()) return false
     const cleaned = value.trim().replace(/^["']|["']$/g, '')
     if (!cleaned) return false
-    if (provenance === 'primary_credential') {
-      if (!isAcceptablePrimarySecretNeedle(cleaned)) return false
-      pushVerified(placeholder, cleaned)
-      return true
-    }
-    if (!isScrubbableDerivedValue(cleaned)) return false
+    const accept =
+      provenance === 'primary_credential'
+        ? isAcceptablePrimarySecretNeedle
+        : isScrubbableDerivedValue
+    if (!accept(cleaned)) return false
     pushVerified(placeholder, cleaned)
+    // A percent-encoded cookie value also leaks decoded (JSON echoes, rendered pages): register it under the same gate.
+    const decoded = urlDecodedCookieValue(cleaned)
+    if (decoded !== null && accept(decoded)) pushVerified(placeholder, decoded)
     return true
   }
 
@@ -313,7 +318,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     const trimmedHeader = (rawCookieHeader ?? '').trim()
     if (!trimmedHeader) return false
     const isSetCookie = Boolean(options.isSetCookie)
-    const pairs = isSetCookie ? [trimmedHeader.split(';')[0] ?? ''] : trimmedHeader.split(';')
+    const pairs = cookieHeaderPairs(trimmedHeader, isSetCookie)
     let matchedAny = false
     for (const pair of pairs) {
       const eq = pair.indexOf('=')
@@ -430,6 +435,10 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
       }
     }
 
+    for (const label of [persona.handle, persona.roleLabel, persona.tenantRef]) {
+      const trimmed = label?.trim()
+      if (trimmed) personaIdentityLabels.add(trimmed)
+    }
     const placeholder = options.placeholder ?? `[persona:${persona.handle}:secret]`
     const isBrowserSession =
       persona.authKind === 'login' &&
@@ -504,6 +513,9 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     )
   }
 
+  const finalize = (): NamedSecret[] =>
+    disjointFromPlaceholders(out.filter(entry => !personaIdentityLabels.has(entry.value.trim())))
+
   return {
     addRaw,
     addCookiePair,
@@ -512,9 +524,70 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     addBundle,
     addBrowserBundle,
     addPersona,
-    build: () => [...out],
-    values: () => [...new Set(out.map(entry => entry.value))],
+    build: finalize,
+    values: () => [...new Set(finalize().map(entry => entry.value))],
   }
+}
+
+/**
+ * `name=value` pairs of one `Cookie` / `Set-Cookie` header value. A `Cookie` value carries `;`-separated pairs. A
+ * `Set-Cookie` value carries one leading pair per cookie, and several cookies arrive newline- or comma-joined when a
+ * header map flattens them: a comma only starts a new cookie when the next segment opens a `token=` pair, so an
+ * attribute such as `Expires=Wed, 21 Oct 2026 07:28:00 GMT` stays inside its cookie.
+ */
+export function cookieHeaderPairs(raw: string, isSetCookie: boolean): string[] {
+  if (!isSetCookie) return raw.split(';')
+  return raw.split(/\r?\n|,(?=\s*[^\s;,=]+=)/).map(cookie => cookie.split(';')[0] ?? '')
+}
+
+/** URL-decoded form of a percent-encoded cookie value; `null` when nothing decodes or the escapes are malformed. */
+export function urlDecodedCookieValue(value: string): string | null {
+  if (!/%[0-9A-Fa-f]{2}/.test(value)) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(value)
+  } catch (err) {
+    if (err instanceof URIError) return null
+    throw err
+  }
+  return decoded !== value && decoded.length > 0 ? decoded : null
+}
+
+/** Opaque fallback for a persona whose `[persona:<handle>:secret]` placeholder embeds a registered needle. */
+const COLLISION_FALLBACK_PLACEHOLDER = '[persona:redacted]'
+/** Last-resort fallback when a needle also occurs inside `COLLISION_FALLBACK_PLACEHOLDER` (e.g. `persona`). */
+const COLLISION_TERMINAL_PLACEHOLDER = '[redacted]'
+
+/**
+ * Idempotency guard: an emitted placeholder must never contain a registered needle (or any of its encoded forms),
+ * otherwise a second redaction pass re-wraps it (`[persona:[persona:a:secret]:secret]`) and a handle equal to the
+ * secret discloses it. Colliding placeholders are swapped for the first opaque fallback that embeds no needle; the
+ * needle itself is always kept (fail closed).
+ */
+function disjointFromPlaceholders(entries: readonly NamedSecret[]): NamedSecret[] {
+  const forms = new Set<string>()
+  for (const { value } of entries) {
+    for (const form of buildSecretEncodingVariants(value)) forms.add(form)
+  }
+  const embedsNeedle = (placeholder: string): boolean => {
+    for (const form of forms) if (placeholder.includes(form)) return true
+    return false
+  }
+  const resolved = new Map<string, string>()
+  const placeholderFor = (placeholder: string): string => {
+    let next = resolved.get(placeholder)
+    if (next === undefined) {
+      if (!embedsNeedle(placeholder)) next = placeholder
+      else if (!embedsNeedle(COLLISION_FALLBACK_PLACEHOLDER)) next = COLLISION_FALLBACK_PLACEHOLDER
+      else next = COLLISION_TERMINAL_PLACEHOLDER
+      resolved.set(placeholder, next)
+    }
+    return next
+  }
+  return entries.map(entry => {
+    const placeholder = placeholderFor(entry.placeholder)
+    return placeholder === entry.placeholder ? entry : { value: entry.value, placeholder }
+  })
 }
 
 /**

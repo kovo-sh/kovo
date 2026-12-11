@@ -152,10 +152,15 @@ describe('kovo-dispatch job-done: pre-enqueue check gates the merge train', () =
       JOB_NODE: 'kovo-worker-1',
       KOVO_TMPDIR: scratch,
     })
-    assert.match(stderr, /PRE_ENQUEUE_FAIL job=remote-broken reason=fast-test selected=\d+/)
+    assert.match(
+      stderr,
+      /PRE_ENQUEUE_FAIL job=remote-broken reason=fast-test selected=\d+ elapsed_ms=\d+ failed=tests\/pulled back\.test\.ts first_error="/,
+    )
     assert.doesNotMatch(stderr, /MERGE_DEFERRED|MERGE_START/)
     assert.deepEqual([res.exit, res.detail, res.mergePending], [1, 'merge-failed', undefined])
     assert.match(res.merge.summary, /remote touched test failed/)
+    assert.match(res.merge.summary.split('\n')[0], /PRE_ENQUEUE_FAIL .* failed=tests\/pulled/)
+    assert.equal(res.merge.preEnqueueReason, 'fast-test')
     assert.deepEqual(
       readdirSync(scratch).filter(d => d.startsWith('kovo-pre-enqueue-')),
       [],
@@ -168,7 +173,7 @@ describe('kovo-dispatch job-done: pre-enqueue check gates the merge train', () =
     const { res, stderr } = runHook(fx, 'bad')
     assert.match(
       stderr,
-      /\[kovo-dispatch\] PRE_ENQUEUE_FAIL job=bad reason=tsc selected=0 elapsed_ms=\d+/,
+      /PRE_ENQUEUE_FAIL job=bad reason=tsc selected=0 elapsed_ms=\d+ failed=src\/b\.ts first_error="src\/b\.ts\(1,14\)/,
     )
     assert.doesNotMatch(stderr, /MERGE_DEFERRED|MERGE_START/)
     assert.equal(res.exit, 1)

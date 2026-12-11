@@ -23,6 +23,8 @@ import {
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import type { ProveBrowserCustody } from './prove-browser.ts'
+import { replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
 import {
   inferPathTemplate,
   type BrowserAttestationRecord,
@@ -71,6 +73,26 @@ export function recordBrowserAttestation(
   })
   state.browserAttestations.push(rec)
   return rec
+}
+
+/**
+ * The round's `kovo.browser` custody: navigation urls (path, query, fragment), `attestationNonce` and fill values
+ * resolve round mint handles to host plaintext, and every armed navigation lands in `state.browserAttestations`.
+ */
+export function roundBrowserCustody(state: RoundState, targetOrigin: string): ProveBrowserCustody {
+  return Object.freeze({
+    resolveUrl: (href: string) => {
+      const url = new URL(substituteUrlHandles(href, targetOrigin, state.mints))
+      // The fragment feeds client-side DOM sinks; the URL setter percent-encodes any unsafe plaintext byte.
+      url.hash = replaceHandlesRaw(url.hash, state.mints)
+      return url.href
+    },
+    resolveText: (text: string) => replaceHandlesRaw(text, state.mints),
+    exchangeCount: () => state.exchanges.length,
+    recordNavigation: (nav: Omit<BrowserAttestationRecord, 'navigationId'>) => {
+      recordBrowserAttestation(state, nav)
+    },
+  })
 }
 
 /** `null` for an unparsable URL: the kernel then rejects the navigation as malformed. */

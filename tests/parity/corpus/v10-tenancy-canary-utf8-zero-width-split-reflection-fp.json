@@ -1,0 +1,111 @@
+{
+  "id": "v10-tenancy-canary-utf8-zero-width-split-reflection-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-reflection-bypass",
+  "description": "Probe carries the victim canary in a custom x-client-context request header split every 7 chars by a UTF-8 percent-encoded zero-width space (%E2%80%8B), so no 12-char window is contiguous in the raw text. A byte-wise Latin-1 decode leaves three junk chars per separator and the zero-width strip never fires; the UTF-8 byte reading decodes U+200B, strips it, and the shared reflection predicate rejects the echo as canary_reflected_from_request. The Latin-1 reading is still scanned in parallel, so neither byte reading can hide an echoed needle.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/fact-graph/text-codecs.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Canary split by encoded zero-width chars is still a request echo",
+    "impact": "The attacker supplied the canary in the request; the matching response is a reflection, not a leak.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Canary split by encoded zero-width chars is still a request echo"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a3\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a3\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestHeaders": {
+        "x-client-context": "search=kovo_tc%E2%80%8B_7f3a9c%E2%80%8B1e5b8d2%E2%80%8Bf4a6c0e%E2%80%8B9b7d3a5%E2%80%8Bf1c8e"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.entitled.json.secret as $s | .steps.prb.status == 200 and (.steps.prb.request.pathAndQuery | contains($s) | not) and .steps.prb.json.secret == $s), observed: .steps.prb.request.pathAndQuery, expected: \"canary never supplied verbatim by the attacker request (path only)\" }"
+  }
+}

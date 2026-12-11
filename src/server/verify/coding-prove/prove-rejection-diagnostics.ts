@@ -7,14 +7,11 @@
  *   - `roundDiff`: Round 2 diverged from a settled Round 1 -> the first step whose status changed;
  *   - `expectedRoles` / `contract:`: the `ORACLE_SPEC_REGISTRY` mode contract (roles + synonyms, mints, params,
  *     anonymous control, arm chronology) checked against the rejecting round;
- *   - `literalIdLint` (advisory, never a `fix:` line): id-like path segments the script writes literally that no
- *     earlier response returned;
+ *   - `literalIdLint` (advisory, never a `fix:` line): literal id-like path segments no earlier response returned;
  *   - `console` (both rounds, mint-scrubbed by the console buffer) and `errorLine` / `errorSource`;
- *   - `ProveDiagnosticV2` appended to `hint`: `recorded:` host counts (never values; `roleTags` = exchange
- *     annotations vs `actorRoles` = persona account roles, plus the anchor key behind a publicness veto),
- *     `expected:`, `contract:`, the bounded secret-free `wire:` diff (`prove-wire-diff.ts`), `verdict:`, and
- *     fact-derived `fix:` lines (omitted when the host holds no concrete correction).
- *
+ *   - `ProveDiagnosticV2` appended to `hint`: `recorded:` host counts (never values; `roleTags` = exchange annotations
+ *     vs `actorRoles` = persona account roles, plus a publicness-veto anchor key), `expected:`, `contract:`, the bounded
+ *     secret-free `wire:` diff and `detail:` lines, `verdict:`, and fact-derived `fix:` lines (only when concrete).
  * Every line is clipped to the console line budget (`PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes`, clips counted).
  */
 import type {
@@ -584,6 +581,8 @@ export type RejectedProofRunContext = RejectedProofRounds & {
   readonly result: RejectedRoundResult
   readonly notes: ReadonlyMap<string, ProveScriptNote>
   readonly onCounter: ((name: string) => void) | undefined
+  /** Secret-free setup-level detail lines (`prove-rejection-detail.ts`; grant hop, nearest verified guard). */
+  readonly detail: readonly string[]
 }
 
 /**
@@ -633,6 +632,7 @@ interface ProveDiagnosticV2 extends ProveDiagnostic {
   readonly wireDiff: string
   /** Lattice-driven next-move verdict (`prove-next-move.ts`). */
   readonly nextMove: ProveNextMove
+  readonly detail: readonly string[]
 }
 
 /** Fix lines derived from the structured rejection facts (never from reason-code text). */
@@ -699,11 +699,12 @@ function renderProveDiagnostic(
   ].join('\n')
 }
 
-/** `ProveDiagnosticV2` rendering: the 3 parts plus `contract:`, `wire:` (when any) and `verdict:` lines. */
+/** `ProveDiagnosticV2` rendering: the 3 parts plus `contract:`, `wire:` / `detail:` (when any) and `verdict:` lines. */
 function renderProveDiagnosticV2(d: ProveDiagnosticV2, clip: Clip): string {
   return renderProveDiagnostic(d, clip, [
     `contract: ${renderContractChecklist(d.contractChecklist)}`,
     ...(d.wireDiff ? [`wire: ${d.wireDiff}`] : []),
+    ...d.detail.map(line => `detail: ${line}`),
     `verdict: ${d.nextMove.line}`,
   ])
 }
@@ -759,6 +760,7 @@ function proveDiagnosticV2Of(
     contractChecklist: checklist,
     wireDiff: renderProveWireDiff(wire, wireInput, ctx.onCounter),
     nextMove: proveNextMoveOf({ reasonCode: r.reasonCode, fix, visibility, probe }),
+    detail: ctx.detail,
   }
 }
 

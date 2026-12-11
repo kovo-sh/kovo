@@ -31,12 +31,10 @@ import {
 } from '../src/server/kernel/receipts/composite-host.ts'
 import {
   evaluateScriptReplayVerdict,
-  findUnhandledServerError5xx,
   type ScriptReplayAttemptOutcome,
   type ScriptReplayVerdictPorts,
   type VerifyAttemptReport,
 } from '../src/server/kernel/receipts/script-replay.ts'
-import * as verifyRunner from '../src/server/verify/script/verify-runner.ts'
 import { evaluateParityGate } from '../scripts/check-contract-change.ts'
 import { classifyKernelFile, scanKernelFilePurity } from '../scripts/check-kernel-purity.ts'
 import {
@@ -45,7 +43,6 @@ import {
   loadKernelManifestStrict,
   scanSourceForVerdictTripwires,
 } from '../scripts/gen-kernel-manifest.ts'
-import { computeDeclarationsAstFingerprint, inspectReexportShim, loadRepoMoveLedger } from '../scripts/lib/path-aliases.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const COMPOSITE_HOST = 'src/server/kernel/receipts/composite-host.ts'
@@ -296,22 +293,6 @@ test('W4-A2.2: host redaction is applied to every worker-influenced verdict stri
   assert.ok(text.includes('[redacted]'), text)
 })
 
-test('W4-A2.2: unhandled 5xx fails closed unless an injection-class claim cites that exact exchange', () => {
-  const transcript = {
-    list: () => [
-      { exchangeId: 'ex_ok', op: 'http', response: { status: 200 } },
-      { exchangeId: 'ex_err', op: 'http', response: { status: 502 } },
-    ],
-  } as unknown as Parameters<typeof findUnhandledServerError5xx>[0]
-  type Claims = Parameters<typeof findUnhandledServerError5xx>[1]
-  assert.equal(findUnhandledServerError5xx(transcript, [] as Claims)?.exchangeId, 'ex_err')
-  const injection = [{ kind: 'impact', impactClass: 'injection', exchangeId: 'ex_err' }] as unknown as Claims
-  assert.equal(findUnhandledServerError5xx(transcript, injection), null)
-  const otherCitation = [{ kind: 'impact', impactClass: 'authorization', exchangeId: 'ex_err' }] as unknown as Claims
-  assert.equal(findUnhandledServerError5xx(transcript, otherCitation)?.exchangeId, 'ex_err', 'only injection-class citations exempt a 5xx')
-  assert.equal(verifyRunner.findUnhandledServerError5xx, findUnhandledServerError5xx, 'verify-runner relays the kernel helper')
-})
-
 // ---------------------------------------------------------------------------
 // 3. Manifest membership, purity, tripwires
 // ---------------------------------------------------------------------------
@@ -339,29 +320,6 @@ test('W4-A2.3: kernel/receipts modules are R3-05 entry roots; the demoted shell 
   }
   assert.equal(existsSync(join(REPO_ROOT, EXEC_VERIFY_SHIM)), false, `${EXEC_VERIFY_SHIM}: D3=A shim must be deleted after W4-D`)
   assert.deepEqual(scanSourceForVerdictTripwires(EXEC_VERIFY_SHELL, readFileSync(join(REPO_ROOT, EXEC_VERIFY_SHELL), 'utf8')), [], `${EXEC_VERIFY_SHELL} must not produce verdicts`)
-})
-
-// ---------------------------------------------------------------------------
-// 4. Move ledger + D3=A shim retirement (W4-D)
-// ---------------------------------------------------------------------------
-
-test('W4-A2.4: W4 verify-shell moves are fingerprinted D3=A moves whose shims are retired (W4-D)', async () => {
-  const moves = loadRepoMoveLedger(REPO_ROOT).moves.filter(
-    m => m.wave === 'W4' && (m.to.startsWith('src/server/verify/inline/') || m.to.startsWith('src/server/verify/rpc/') || m.to.startsWith('src/server/verify/script/')),
-  )
-  assert.ok(moves.some(m => m.from === EXEC_VERIFY_SHIM && m.to === EXEC_VERIFY_SHELL), 'exec-verify move must be recorded')
-  for (const m of moves) {
-    assert.equal(m.kind, 'move')
-    assert.equal(m.shimExpiresWave, 'W4-D')
-    assert.equal(m.astFingerprint, computeDeclarationsAstFingerprint(join(REPO_ROOT, m.to)), `${m.to} fingerprint`)
-    assert.equal(existsSync(join(REPO_ROOT, m.from)), false, `${m.from}: D3=A shim must be deleted after W4-D`)
-    assert.equal(inspectReexportShim(join(REPO_ROOT, m.to)).ok, false, `${m.to} must be the real module`)
-    const targetModule = await import(join(REPO_ROOT, m.to)) as Record<string, unknown>
-    assert.ok(Object.keys(targetModule).length > 0, `${m.to} export surface`)
-  }
-  const shell = await import(join(REPO_ROOT, EXEC_VERIFY_SHELL)) as Record<string, unknown>
-  assert.equal(shell.inspectCompositeHostOrigin, inspectCompositeHostOrigin, 'shell relays the kernel host-origin verdict')
-  assert.equal(shell.resolveAgentProofPersistenceGate, resolveAgentProofPersistenceGate, 'shell relays the kernel persistence gate')
 })
 
 // ---------------------------------------------------------------------------

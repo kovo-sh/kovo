@@ -152,6 +152,7 @@ describe('container-supervisor module split', () => {
         startedAt: 1,
         updatedAt: 1,
         pid: 999_999,
+        pidNs: 'pid:[1]',
       })
       assert.equal(facade.readLabRunRecord(stateDir, runId)?.networkName, 'kovo-net-split')
 
@@ -160,6 +161,7 @@ describe('container-supervisor module split', () => {
         docker: fake.docker,
         stateDir,
         env: {},
+        ownerPidNs: 'pid:[1]',
         isPidAlive: () => false,
       })
       const results = await supervisor.recoverAll()

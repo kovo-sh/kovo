@@ -106,7 +106,6 @@ export type {
 } from './store-session-types.ts'
 export {
   TenantIsolationError,
-  TenantScopedSession,
   computeTenantAuditHash,
   normalizeTenantId,
 } from './store-session-tenant.ts'
@@ -302,6 +301,8 @@ export interface StoreOptions {
   maxFullFtsDbBytes?: number
   /** Explicit operator override for the `full` size guard. */
   forceFullFts?: boolean
+  /** Store-wide SQLite BUSY retry deadline for writes (default `SQLITE_BUSY_RETRY_DEADLINE_MS`; tests inject `0`). */
+  busyDeadlineMs?: number
 }
 
 /** Thrown when `ftsMode: 'full'` is refused by the DB size guard. */

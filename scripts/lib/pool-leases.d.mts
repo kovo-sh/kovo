@@ -25,6 +25,7 @@ export interface PlacementLeaseSpec {
   readonly containers: number
 }
 export declare function createMemoryLeaseStore(): MemoryLeaseStore
+export declare function underTestRunner(env?: Env, execArgv?: readonly string[]): boolean
 export declare function leasesDisabled(env?: Env, execArgv?: readonly string[]): boolean
 export declare function transactPlacement(opts: {
   readonly select: () => PlacementDecision

@@ -3,7 +3,7 @@
  * CRLF-preserving unified-diff application on the sanitized lab repo.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -300,6 +300,22 @@ describe('unified diff application preserves line endings', () => {
         /failed to apply cleanly/,
       )
       assert.equal(readFileSync(join(root, 'win.txt'), 'utf8'), 'one\r\nother\r\nthree\r\n')
+    })
+  })
+
+  test('top-level a/ and b/ repo dirs are stripped once (diff prefix only), never twice', () => {
+    withRepo({}, root => {
+      mkdirSync(join(root, 'a'))
+      mkdirSync(join(root, 'b'))
+      writeFileSync(join(root, 'a', 'x.txt'), 'one\ntwo\nthree\n')
+      writeFileSync(join(root, 'b', 'y.txt'), 'one\ntwo\nthree\n')
+      const { filesModified } = applyUnifiedDiffToDirectory(root, diff('a/x.txt') + diff('b/y.txt'))
+      assert.deepEqual(filesModified, ['a/x.txt', 'b/y.txt'])
+      for (const rel of ['a/x.txt', 'b/y.txt']) {
+        assert.equal(readFileSync(join(root, rel), 'utf8'), 'one\nTWO\ntwo-and-a-half\nthree\n')
+      }
+      assert.equal(existsSync(join(root, 'x.txt')), false)
+      assert.equal(existsSync(join(root, 'y.txt')), false)
     })
   })
 })

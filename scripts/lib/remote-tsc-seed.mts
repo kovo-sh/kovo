@@ -12,8 +12,14 @@
  * buildinfo plus a POSIX-sh `.paths` file (realpaths of the remote `.kovo`, checkout, node_modules, worker/node_modules)
  * is pulled back and promoted to the local main seed (tsc-seed promoteMainSeed). Best-effort for the gate (a missing /
  * corrupt seed = a colder typecheck, never a failed gate); every skip is a reason string.
+ *
+ * Exactness stamp: the main seed ships with `<seed>.sha` = `<commit>\nlock=<hash>\n` (stampText), where `<hash>` is
+ * seedLockHash of the node_modules that typechecked it (the pulled-back `.paths` `lock=` line, else the origin's
+ * node_modules on this host). worker-gate (gate-tsc-tree-seed.sh) ranks a shipped seed as exact / ancestor only when
+ * the stamp's commit is on its base history AND the lock hash matches its own node_modules; otherwise it is unranked.
  */
 
+import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -27,7 +33,7 @@ import {
 
 type Env = Record<string, string | undefined>
 type SeedSlot = { slot: 'main' | 'strict'; stagedName: string; gateEnv: string }
-type StagedSeed = SeedSlot & { path: string }
+type StagedSeed = SeedSlot & { path: string; stamped: boolean }
 type SkippedSeed = { slot: SeedSlot['slot']; file: string; reason: string }
 type ExecResult = { code: number | null }
 type Exec = (cmd: string, args: string[], opts: { env: Env }) => Promise<ExecResult>
@@ -48,6 +54,55 @@ export const REMOTE_TSC_OUT_NAME = 'out-tsc.tsbuildinfo'
 export const REMOTE_TSC_OUT_MARKER = '__KOVO_REMOTE_TSC_OUT__='
 /** Suffix of the pulled-back realpath file (`key=value` lines, see remoteSeedPullBackLines). */
 const PATHS_SUFFIX = '.paths'
+/** Commit stamp beside a seed (tsc-seed publishRaw; line 1 = commit, optional `lock=` line). */
+const STAMP_SUFFIX = '.sha'
+const HIDDEN_LOCKFILE = '.package-lock.json'
+const SHA_RE = /^[0-9a-f]{40,64}$/
+
+const readOrNull = (file: string): Buffer | null => {
+  try {
+    return readFileSync(file)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * sha256 over the installed hidden lockfiles (`<nm>/.package-lock.json`, then `<wnm>/.package-lock.json` when
+ * present) -- byte-identical to gate-tsc-tree-seed.sh tsc_seed_lock_hash. null when node_modules has none.
+ */
+function seedLockHash(nmDir: string | null, wnmDir: string | null): string | null {
+  const nm = nmDir === null ? null : readOrNull(join(nmDir, HIDDEN_LOCKFILE))
+  if (nm === null) return null
+  const wnm = wnmDir === null ? null : readOrNull(join(wnmDir, HIDDEN_LOCKFILE))
+  return createHash('sha256')
+    .update(nm)
+    .update(wnm ?? Buffer.alloc(0))
+    .digest('hex')
+}
+
+/** `key=value` line lookup (the `.sha` stamp / `.paths` formats). */
+const lineValue = (text: string, key: string): string | null => {
+  const line = text.split('\n').find(l => l.startsWith(`${key}=`))
+  return line === undefined ? null : line.slice(key.length + 1)
+}
+
+/** Stamp text: commit line + `lock=` line (empty = unknown node_modules, never ranked exact). */
+const stampText = (sha: string, lock: string | null): string => `${sha}\nlock=${lock ?? ''}\n`
+
+/**
+ * The exactness stamp for host seed `file` (origin JSON `origin`): null when it has no commit stamp. A recorded
+ * `lock=` line wins (pull-back); otherwise the origin's node_modules on this host are hashed.
+ */
+function seedStamp(file: string, origin: string): string | null {
+  const text = readOrNull(`${file}${STAMP_SUFFIX}`)?.toString('utf8') ?? ''
+  const sha = text.split('\n')[0]?.trim() ?? ''
+  if (!SHA_RE.test(sha)) return null
+  const recorded = lineValue(text, 'lock')
+  if (recorded !== null) return stampText(sha, SHA_RE.test(recorded) ? recorded : null)
+  const o = JSON.parse(origin) as { nmReal: string | null; wnmReal: string | null }
+  return stampText(sha, seedLockHash(o.nmReal, o.wnmReal))
+}
 
 /** Validate the host seed pairs (buildinfo + `.origin.json`) and copy the usable ones into `stageDir`. */
 export function stageTscSeeds(
@@ -65,10 +120,12 @@ export function stageTscSeeds(
       continue
     }
     const path = join(stageDir, stagedName)
+    const stamp = slot === 'main' ? seedStamp(file, pair.value.origin) : null
     try {
       writeFileSync(path, pair.value.raw, { mode: 0o600 })
       writeFileSync(`${path}${ORIGIN_SUFFIX}`, pair.value.origin, { mode: 0o600 })
-      staged.push({ slot, path, stagedName, gateEnv })
+      if (stamp !== null) writeFileSync(`${path}${STAMP_SUFFIX}`, stamp, { mode: 0o600 })
+      staged.push({ slot, path, stagedName, gateEnv, stamped: stamp !== null })
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code ?? 'error'
       skipped.push({ slot, file, reason: `stage_failed:${code}` })
@@ -103,6 +160,10 @@ export function remoteSeedPullBackLines(): string[] {
     '    printf \'dir=%s\\n\' "$(cd "$WT/.kovo" && pwd -P)"; printf \'rootReal=%s\\n\' "$(cd "$WT" && pwd -P)"',
     '    printf \'nmReal=%s\\n\' "$(cd "$WT/node_modules" 2>/dev/null && pwd -P)"',
     '    printf \'wnmReal=%s\\n\' "$(cd "$WT/worker/node_modules" 2>/dev/null && pwd -P)"',
+    // seedLockHash of the node_modules that typechecked this buildinfo (empty = unknown).
+    `    NM_LOCK="$WT/node_modules/${HIDDEN_LOCKFILE}"; WNM_LOCK="$WT/worker/node_modules/${HIDDEN_LOCKFILE}"`,
+    '    if [ -r "$NM_LOCK" ]; then if [ -r "$WNM_LOCK" ]; then cat "$NM_LOCK" "$WNM_LOCK"; else cat "$NM_LOCK"; fi \\',
+    "      | sha256sum | sed 's/ .*//;s/^/lock=/'; else echo lock=; fi",
     `  } > "$REMOTE_TMP/${REMOTE_TSC_OUT_NAME}${PATHS_SUFFIX}"; then`,
     '    KEEP_TMP=1',
     `    printf '\\n%s%s\\n' '${REMOTE_TSC_OUT_MARKER}' "$SHA" >&2`,
@@ -136,7 +197,18 @@ export function promotePulledTscSeed(
   }
   const paths = parseOriginPathLines(pathsText)
   if (!paths.ok) return { promoted: false, reason: paths.reason, file }
-  return promoteMainSeed({ raw, paths: paths.value }, tipSha, baseRef, env)
+  const promoted = promoteMainSeed({ raw, paths: paths.value }, tipSha, baseRef, env)
+  if (!promoted.promoted) return promoted
+  const lock = lineValue(pathsText, 'lock') ?? ''
+  try {
+    writeFileSync(`${file}${STAMP_SUFFIX}`, stampText(tipSha, SHA_RE.test(lock) ? lock : null))
+  } catch (err) {
+    return {
+      ...promoted,
+      reason: `stamp_lock_failed:${(err as NodeJS.ErrnoException)?.code ?? 'error'}`,
+    }
+  }
+  return promoted
 }
 
 /** One batch-mode scp through the caller's exec port: { host, connectSec, scpBin, execCmd, env } + src/dst. */
@@ -154,6 +226,11 @@ export async function shipTscSeeds(io: SeedIo): Promise<{ shipped: string[]; not
   for (const s of staged) {
     const dst = `${io.host}:${io.remoteTmp}/${s.stagedName}`
     const sidecar = await scp(io, `${s.path}${ORIGIN_SUFFIX}`, `${dst}${ORIGIN_SUFFIX}`)
+    // The stamp travels before the buildinfo; a failed stamp copy only makes the seed unranked (unknown exactness).
+    if (sidecar.code === 0 && s.stamped) {
+      const stamp = await scp(io, `${s.path}${STAMP_SUFFIX}`, `${dst}${STAMP_SUFFIX}`)
+      if (stamp.code !== 0) notes.push(`${s.slot}:stamp_scp_failed`)
+    } else if (sidecar.code === 0 && s.slot === 'main') notes.push(`${s.slot}:unstamped`)
     const res = sidecar.code === 0 ? await scp(io, s.path, dst) : sidecar
     if (res.code === 0) shipped.push(s.stagedName)
     else notes.push(`${s.slot}:scp_failed`)

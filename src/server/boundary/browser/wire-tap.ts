@@ -148,6 +148,39 @@ export interface WireTapBrokerScope {
   readonly jarIsolation?: 'isolated' | 'run_scoped'
 }
 
+/** A held broker quiesce lease: the barrier worker that opened it + its explicit token (never ambient state). */
+export interface BrowserQuiesceHold {
+  readonly workerId: string
+  readonly leaseToken: string
+}
+
+/**
+ * Origin quiesce admission of one browser subrequest (`kovo.http` / `kovo.ws` parity): `round_lease` re-enters the held
+ * `EXCLUSIVE_PROVE` lease of the proof round the visit runs for (its worker + token), so the round's own page never
+ * waits out the round's hold; `hop_lease` enters on the broker's own per-hop lease (yielding to every foreign hold).
+ */
+export type BrowserHopQuiesce =
+  | { readonly kind: 'hop_lease' }
+  | { readonly kind: 'round_lease'; readonly hold: BrowserQuiesceHold }
+
+/** Resolves the admission of a subrequest to `origin` (a proof round's lease there, else a broker hop lease). */
+export type BrowserQuiesceOf = (origin: string) => Promise<BrowserHopQuiesce>
+
+/** The admission of a visit made on behalf of no proof round: every subrequest enters on a broker hop lease. */
+export const HOP_LEASE_ONLY: BrowserQuiesceOf = () => Promise.resolve({ kind: 'hop_lease' })
+
+/** Broker request fields of an admission: a round lease rides its worker (the barrier refuses any other) and token. */
+function brokerLeaseOf(quiesce: BrowserHopQuiesce): { readonly assignmentId?: string; readonly leaseToken?: string } {
+  switch (quiesce.kind) {
+    case 'hop_lease':
+      return {}
+    case 'round_lease':
+      return { assignmentId: quiesce.hold.workerId, leaseToken: quiesce.hold.leaseToken }
+    default:
+      return assertNever(quiesce, 'BrowserHopQuiesce')
+  }
+}
+
 /** {@link WireTapBrokerScope} after its `undefined` entries are stripped (the broker request shape). */
 type DefinedBrokerScope = { readonly [K in keyof WireTapBrokerScope]?: Exclude<WireTapBrokerScope[K], undefined> }
 
@@ -162,6 +195,8 @@ export interface WireTapSite {
   readonly persona: string | undefined
   readonly validatedFetch?: { origin: string; credentials: 'include' | 'same-origin' | 'omit' } | null
   readonly brokerScope: WireTapBrokerScope
+  /** Every subrequest's origin quiesce admission: a proof round's held lease ({@link HOP_LEASE_ONLY} outside a round). */
+  readonly quiesceOf: BrowserQuiesceOf
   /** Redaction set for records, ledger rows, and the broker request. */
   readonly secrets: NamedSecret[]
   /** Collector for mirrored jar-cookie values (defaults to `secrets`). */
@@ -556,6 +591,8 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
   try {
+    // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
+    const lease = brokerLeaseOf(await site.quiesceOf(url.origin))
     const exchange = await site.broker.executeHttp({
       origin: url.origin,
       method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -564,6 +601,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       ...(req.body !== null ? { body: req.body } : {}),
       ...(persona ? { persona } : {}),
       ...scope,
+      ...lease,
       // Documents keep their 3xx so Chromium follows natively and SPA routers hydrate at the real URL.
       followRedirects: resourceType !== 'document',
       secrets: site.secrets,

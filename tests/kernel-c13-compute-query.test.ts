@@ -55,7 +55,7 @@ const run = (p: Pin) =>
     : evaluateQueryDifferentialOracle(p.input as QueryDiffInput)
 
 describe('c13 compute/query corpus pins (@kernel)', () => {
-  it('ships >= 6 rejecting FP corpus cases, each with FP variants and a confirming twin', () => {
+  it('pins rejecting cases and confirms twins for evidence types that can stand alone', () => {
     assert.ok(cases.length >= 6, `expected >= 6 c13-fp-compute-query cases, found ${cases.length}`)
     for (const c of cases) {
       assert.equal(c.side, 'fp', c.id)
@@ -65,9 +65,13 @@ describe('c13 compute/query corpus pins (@kernel)', () => {
         c.c13Pins.some(p => p.side === 'fp'),
         `${c.id}: needs an FP pin`,
       )
-      assert.ok(
-        c.c13Pins.some(p => p.side === 'tp'),
-        `${c.id}: needs a vulnerable twin`,
+      const errorOnly = c.c13Pins.every(
+        pin => pin.oracle === 'query_differential' && pin.input.vulnClass === 'sqli_error',
+      )
+      assert.equal(
+        c.c13Pins.some(pin => pin.side === 'tp'),
+        !errorOnly,
+        `${c.id}: only independently confirming evidence types can have a positive twin`,
       )
     }
     const ids = cases.flatMap(c => c.c13Pins.map(p => p.id))
@@ -82,6 +86,7 @@ describe('c13 compute/query corpus pins (@kernel)', () => {
       'volatile_only_divergence',
       'non_repeatable_pair',
       'identical_error_envelopes',
+      'error_only_evidence',
     ]) {
       assert.ok(codes.has(need), `missing required FP class ${need}`)
     }

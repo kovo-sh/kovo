@@ -22,7 +22,7 @@ import {
   V9_SWEEP_COVERAGE_CATEGORY,
   type V9CoverageEntry,
 } from '../src/server/engine/live-seam-helpers.ts'
-import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { Store, type Run } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 

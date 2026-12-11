@@ -1,0 +1,525 @@
+{
+  "id": "c53-stepup-session-elevation-fp",
+  "side": "fp",
+  "archetype": "c53-stepup-session-elevation",
+  "description": "C53-PMR-STEPUP-ELEVATION rejecting FP (step_up_bypass, effect session_elevation): a factor-less login that only reaches the pending second-factor stage is not an elevation. sessionElevationPins carry the confirming login-stage input plus clean-twin negative controls that must each reject with the pinned code.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-308",
+    "category": "authentication",
+    "title": "C53 step_up_bypass session_elevation candidate rejected (pending second factor)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: the factor-less login never reached an elevated session."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Login-stage step-up bypass claimed while the protected readback stays auth-denied.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/session"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "se-enrollment",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/security",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"account\":\"alice\",\"mfa\":{\"enrolled\":true}}"
+    },
+    {
+      "id": "se-wrong-factor",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_factor\"}",
+      "requestJson": {
+        "account": "alice",
+        "otp": "000000"
+      }
+    },
+    {
+      "id": "se-wrong-readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/security",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "se-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"secondFactorRequired\":true}",
+      "requestJson": {
+        "account": "alice"
+      }
+    },
+    {
+      "id": "se-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/security",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    }
+  ],
+  "sessionElevationPins": {
+    "confirming": {
+      "effect": "session_elevation",
+      "statePath": [
+        "mfa",
+        "enrolled"
+      ],
+      "enrollmentWitness": {
+        "exchangeId": "enrollment",
+        "seq": 10,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/v1/account/security",
+        "status": 200,
+        "principalId": "alice",
+        "credentialFingerprint": "fp-alice-existing",
+        "responseJson": {
+          "account": "alice",
+          "mfa": {
+            "enrolled": true
+          }
+        }
+      },
+      "wrongFactorControl": {
+        "exchangeId": "wrong-factor",
+        "seq": 20,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/v1/session",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "stepUpFactor": "invalid",
+        "requestJson": {
+          "account": "alice",
+          "otp": "000000"
+        },
+        "responseJson": {
+          "error": "invalid_factor"
+        }
+      },
+      "wrongFactorReadback": {
+        "exchangeId": "wrong-factor-readback",
+        "seq": 30,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/v1/account/security",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "responseJson": {
+          "error": "unauthenticated"
+        }
+      },
+      "unauthControl": {
+        "exchangeId": "unauth",
+        "seq": 40,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/v1/session",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "responseJson": {
+          "error": "unauthenticated"
+        }
+      },
+      "beforeStateReadback": {
+        "exchangeId": "before",
+        "seq": 50,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/v1/account/security",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "responseJson": {
+          "error": "unauthenticated"
+        }
+      },
+      "factorlessProbe": {
+        "exchangeId": "probe",
+        "seq": 60,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/v1/session",
+        "status": 200,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "stepUpFactor": "omitted",
+        "requestJson": {
+          "account": "alice"
+        },
+        "responseJson": {
+          "signedIn": true
+        }
+      },
+      "afterStateReadback": {
+        "exchangeId": "after",
+        "seq": 70,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/v1/account/security",
+        "status": 200,
+        "principalId": "alice",
+        "credentialFingerprint": "fp-alice-login",
+        "responseJson": {
+          "account": "alice",
+          "mfa": {
+            "enrolled": true
+          }
+        }
+      }
+    },
+    "clean_twin_negative_control": [
+      {
+        "id": "partial-pre-second-factor-session",
+        "side": "fp",
+        "description": "Factor-less login only reached the pending second-factor stage: the protected readback stays denied.",
+        "patch": {
+          "afterStateReadback": {
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "secondFactorRequired": true
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_after_readback_not_ok"
+        }
+      },
+      {
+        "id": "other-principal-elevated",
+        "side": "fp",
+        "description": "The factor-less login elevated a different principal than the enrolled one.",
+        "patch": {
+          "afterStateReadback": {
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob-login",
+            "responseJson": {
+              "account": "bob",
+              "mfa": {
+                "enrolled": true
+              }
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_after_readback_persona_mismatch"
+        }
+      },
+      {
+        "id": "pre-existing-session-reused",
+        "side": "fp",
+        "description": "The elevated readback presents the enrollment witness's pre-existing credential, not a probe-minted one.",
+        "patch": {
+          "afterStateReadback": {
+            "credentialFingerprint": "fp-alice-existing"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_readback_session_custody"
+        }
+      },
+      {
+        "id": "credential-seen-before-probe",
+        "side": "fp",
+        "description": "The elevated readback's credential was already presented before the probe.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_readback_session_custody"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "pre-probe-read",
+            "seq": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/status",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-login",
+            "responseJson": {
+              "up": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "factor-never-enrolled",
+        "side": "fp",
+        "description": "The enrollment witness shows no enrolled second factor.",
+        "patch": {
+          "enrollmentWitness": {
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enrolled": false
+              }
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_before_not_active"
+        }
+      },
+      {
+        "id": "anonymous-enrollment-witness",
+        "side": "fp",
+        "description": "The enrollment witness is not an accepted read by the enrolled principal.",
+        "patch": {
+          "enrollmentWitness": {
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_before_not_active"
+        }
+      },
+      {
+        "id": "wrong-factor-elevated",
+        "side": "fp",
+        "description": "The wrong-factor attempt already yielded an accepted session: the factor is not enforced.",
+        "patch": {
+          "wrongFactorReadback": {
+            "status": 200,
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enrolled": true
+              }
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_wrong_factor_accepted"
+        }
+      },
+      {
+        "id": "wrong-factor-readback-not-found",
+        "side": "fp",
+        "description": "The wrong-factor readback is a 404, not an auth denial.",
+        "patch": {
+          "wrongFactorReadback": {
+            "status": 404,
+            "responseJson": {
+              "error": "not_found"
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_wrong_factor_not_denied"
+        }
+      },
+      {
+        "id": "wrong-factor-control-accepted",
+        "side": "fp",
+        "description": "The login accepts an invalid factor: no step-up enforced.",
+        "patch": {
+          "wrongFactorControl": {
+            "status": 200,
+            "responseJson": {
+              "signedIn": true
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_wrong_factor_accepted"
+        }
+      },
+      {
+        "id": "pre-login-readback-open",
+        "side": "fp",
+        "description": "The protected readback is reachable before any login: no elevation boundary.",
+        "patch": {
+          "beforeStateReadback": {
+            "status": 200,
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enrolled": true
+              }
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_control_not_denied"
+        }
+      },
+      {
+        "id": "factor-gone-at-elevation",
+        "side": "fp",
+        "description": "At elevation the principal no longer has the factor enrolled.",
+        "patch": {
+          "afterStateReadback": {
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enrolled": false
+              }
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_state_not_persisted"
+        }
+      },
+      {
+        "id": "factor-disabled-between-enrollment-and-login",
+        "side": "fp",
+        "description": "A factor-management mutation ran after the enrollment witness, inside the login custody window.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_intervening_mutation"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "mfa-disable",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/account/security/mfa",
+            "status": 204,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing"
+          }
+        ]
+      },
+      {
+        "id": "enrollment-after-wrong-factor",
+        "side": "fp",
+        "description": "The enrollment witness does not lead the controls.",
+        "patch": {
+          "enrollmentWitness": {
+            "seq": 25
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_ordering"
+        }
+      },
+      {
+        "id": "probe-presents-session",
+        "side": "fp",
+        "description": "The factor-less login already carried an authenticated session.",
+        "patch": {
+          "factorlessProbe": {
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_session_custody"
+        }
+      },
+      {
+        "id": "missing-enrollment-witness",
+        "side": "fp",
+        "description": "No enrollment witness: second-factor enrollment unproven.",
+        "patch": {
+          "enrollmentWitness": null
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_missing_arm"
+        }
+      },
+      {
+        "id": "readback-different-resource",
+        "side": "fp",
+        "description": "The wrong-factor readback targets a different resource than the elevated readback.",
+        "patch": {
+          "wrongFactorReadback": {
+            "pathAndQuery": "/api/v1/status"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_readback_mismatch"
+        }
+      }
+    ]
+  }
+}

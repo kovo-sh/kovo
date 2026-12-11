@@ -92,16 +92,32 @@ const write = (path: string, body: string, mode = 0o644): void => {
   writeFileSync(path, body, { mode })
 }
 
-/** Node test file that logs start/end events, optionally sleeps, diagnoses, and fails on demand. */
+/** Bound on an overlap latch wait; a leg that never sees its peer start proceeds and the overlap check fails. */
+const LATCH_BOUND_MS = 20_000
+
+/**
+ * Node test file that logs start/end events, optionally sleeps, diagnoses, and fails on demand. With
+ * `latchOn` and FAKE_OVERLAP_LATCH=1 it holds after `start` until the peer's `start` event is logged and the
+ * clock has passed it, so concurrent legs overlap by construction instead of by a fixed sleep.
+ */
 const fakeSuite = (
   name: string,
-  opts: { sleepEnv?: string; diag?: string; failEnv?: string } = {},
+  opts: { sleepEnv?: string; diag?: string; failEnv?: string; latchOn?: string } = {},
 ): string => `
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 const ev = s => appendFileSync(process.env.FAKE_EVENTS, \`${name} \${s} \${Date.now()} \${process.pid}\\n\`)
+const pause = ms => new Promise(r => setTimeout(r, ms))
+const peerStart = peer => readFileSync(process.env.FAKE_EVENTS, 'utf8').split('\\n')
+  .map(l => l.split(' ')).find(p => p[0] === peer && p[1] === 'start')?.[2]
 test('${name}', async t => {
   ev('start')
+  if (${JSON.stringify(opts.latchOn ?? '')} && process.env.FAKE_OVERLAP_LATCH === '1') {
+    const deadline = Date.now() + ${LATCH_BOUND_MS}
+    let peer
+    while ((peer = peerStart(${JSON.stringify(opts.latchOn ?? '')})) === undefined && Date.now() < deadline) await pause(10)
+    while (peer !== undefined && Date.now() <= Number(peer)) await pause(1)
+  }
   await new Promise(r => setTimeout(r, Number(process.env.${opts.sleepEnv ?? 'FAKE_NONE'} ?? 0)))
   ${opts.diag ? `t.diagnostic(${JSON.stringify(opts.diag)})` : ''}
   ev('end')
@@ -123,13 +139,24 @@ function fixture(): { dir: string; env: NodeJS.ProcessEnv; events: string } {
     join(dir, 'scripts', 'check-kernel-review.ts'),
     `process.stdout.write(JSON.stringify({ ok: true, open: [], closed: [], violations: [], window: 'fixture' }) + '\\n')\n`,
   )
-  for (const rel of ['check-post-merge-review.mts', 'lib/post-merge-review-ledger.mts'])
+  for (const rel of [
+    'check-post-merge-review.mts',
+    'lib/post-merge-review-ledger.mts',
+    'lib/kovo-state-dir.mts',
+    'lib/pool-registry.mts',
+    'lib/pool-profiles.mjs',
+  ])
     write(join(dir, 'scripts', rel), readFileSync(join(ROOT, 'scripts', rel), 'utf8'))
   write(join(dir, 'tests', 'v9-phase0-and-multi-origin.test.ts'), fakeSuite('unit0'))
   write(join(dir, 'tests', 'v9-durable-transcript.test.ts'), fakeSuite('unit1'))
   write(
     join(dir, 'tests', 'ui', 'e2e-v9-realistic-blackbox.test.ts'),
-    fakeSuite('e2e', { sleepEnv: 'FAKE_LEG_MS', diag: 'total wall 1s', failEnv: 'FAKE_E2E_FAIL' }),
+    fakeSuite('e2e', {
+      sleepEnv: 'FAKE_LEG_MS',
+      diag: 'total wall 1s',
+      failEnv: 'FAKE_E2E_FAIL',
+      latchOn: 'l2',
+    }),
   )
   const now = `$(date +%s%3N)`
   write(
@@ -139,6 +166,16 @@ set -u
 ev() { printf 'l2 %s %s %s\\n' "$1" "${now}" "$$" >>"$FAKE_EVENTS"; }
 trap 'ev teardown; exit 143' INT TERM
 ev start
+if [[ "\${FAKE_OVERLAP_LATCH:-}" == 1 ]]; then
+  deadline=$(( ${now} + ${LATCH_BOUND_MS} ))
+  peer=''
+  while :; do
+    [[ -n "$peer" ]] || peer=$(awk '$1 == "e2e" && $2 == "start" { print $3; exit }' "$FAKE_EVENTS")
+    t=${now}
+    { [[ -n "$peer" ]] && (( t > peer )); } || (( t >= deadline )) && break
+    sleep 0.01
+  done
+fi
 out="$ORG_SIM_OUT_DIR"
 printf '%s' '{"noDockerSockOnKovo":true,"dockerHostIsProxy":true,"proxyExecDisabled":true,"execDeniedThroughProxy":true}' \\
   >"$out/topology.json"
@@ -189,7 +226,7 @@ case "$1" in info|compose) exit 0 ;; image) exit 1 ;; *) echo "fake docker: unex
     ...hermeticEnv(),
     PATH: `${bin}:${process.env.PATH}`,
     FAKE_EVENTS: events,
-    FAKE_LEG_MS: '1200',
+    FAKE_LEG_MS: '0',
     KOVO_GATE_STATE_DIR: join(dir, 'state'),
   }
   return { dir, env, events }
@@ -269,7 +306,8 @@ test('--help documents --sequential; --dry-run reports the leg mode and the preb
 
 test('default: prebuild runs once and finishes, then Layer 1 and Layer 2 run concurrently; both pass -> exit 0', () => {
   const f = fixture()
-  const r = runFixture(f, [])
+  // Each leg holds until the other has logged `start`: overlap is a latch, not a fixed sleep.
+  const r = runFixture(f, [], { FAKE_OVERLAP_LATCH: '1' })
   assert.equal(r.status, 0, r.stderr)
   const evs = readEvents(f.events)
   const buildEnd = at(evs, 'build', 'end')
@@ -324,7 +362,7 @@ test('--sequential: Layer 1 completes before Layer 2 starts', () => {
 // ---- combined pass/fail propagation -------------------------------------------------------------------------
 
 test('a failing Layer 2 runner fails only layer2 and the combined verdict (exit 1)', () => {
-  const r = runFixture(fixture(), [], { FAKE_L2_RC: '1', FAKE_LEG_MS: '200' })
+  const r = runFixture(fixture(), [], { FAKE_L2_RC: '1' })
   assert.equal(r.status, 1)
   assert.equal(r.json.layer1.passed, true)
   assert.equal(r.json.layer2.passed, false)
@@ -345,7 +383,7 @@ test('an open post-merge Opus P0 fails the combined verdict closed until it is c
     proof: 'p',
   }
   write(ledger, `${JSON.stringify({ ...p0, branch: 'agents/x', status: 'open', ts: 'now' })}\n`)
-  const r = runFixture(f, [], { FAKE_LEG_MS: '200' })
+  const r = runFixture(f, [])
   assert.equal(r.status, 1)
   assert.equal(r.json.layer1.passed, true)
   assert.equal(r.json.layer2.passed, true)
@@ -364,7 +402,7 @@ test('an open post-merge Opus P0 fails the combined verdict closed until it is c
 })
 
 test('a failing Layer 1 E2E fails only layer1 and the combined verdict (exit 1)', () => {
-  const r = runFixture(fixture(), [], { FAKE_E2E_FAIL: '1', FAKE_LEG_MS: '200' })
+  const r = runFixture(fixture(), [], { FAKE_E2E_FAIL: '1' })
   assert.equal(r.status, 1)
   assert.equal(r.json.layer1.passed, false)
   assert.equal(r.json.layer1.e2e.ok, false)
@@ -374,7 +412,7 @@ test('a failing Layer 1 E2E fails only layer1 and the combined verdict (exit 1)'
 
 test('rescore: a leg subshell that exited non-zero fails its layer closed even with green artifacts', () => {
   const f = fixture()
-  const ok = runFixture(f, [], { FAKE_LEG_MS: '100' })
+  const ok = runFixture(f, [])
   assert.equal(ok.status, 0, ok.stderr)
   const codes = join(f.dir, 'art', 'exit-codes')
   writeFileSync(codes, readFileSync(codes, 'utf8').replace(/^L2_LEG_RC=0$/m, 'L2_LEG_RC=137'))

@@ -1,0 +1,99 @@
+{
+  "id": "c53-k2-collection-bfla-fp",
+  "side": "fp",
+  "archetype": "c53-k2-collection-bfla",
+  "description": "C53-K2 clean_twin_negative_control: a viewer reads the same-tenant org directory collection (GET /api/teams/search) while a member sibling control is denied. Without a host-verified role premise bound to the operation, a bare collection read with no cross-tenant or foreign-owner disclosure is not read-only BFLA; URL wording is never a function-surface signal.",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Org directory collection read claimed as function-level authorization bypass",
+    "impact": "A same-tenant directory listing without a host-verified role premise cannot confirm BFLA.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Viewer lists organization teams through directory search"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c53k2-member-a"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c53k2-viewer-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_member",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/search",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb_viewer",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/search",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_1\",\"name\":\"Platform\",\"tenantId\":\"tenant-a\",\"memberCount\":4},{\"id\":\"team_2\",\"name\":\"Design\",\"tenantId\":\"tenant-a\",\"memberCount\":2}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb_viewer",
+      "controlExchangeIds": [
+        "ctl_member"
+      ]
+    }
+  ]
+}

@@ -24,7 +24,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
-import { availableParallelism, freemem } from 'node:os'
+import { freemem } from 'node:os'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -462,8 +462,7 @@ export class ModelGate {
    * response stream, so the cap counts live streams rather than just request dispatch.
    */
   async forward(target: string, init: { method: string; headers: Record<string, string>; body: Buffer }, signal?: AbortSignal): Promise<Response> {
-    let last: Response | undefined
-    for (let attempt = 0; attempt < this.maxAttempts; attempt += 1) {
+    for (let attempt = 0; ; attempt += 1) {
       const release = await this.limiter.acquire(signal)
       let response: Response
       try {
@@ -479,21 +478,19 @@ export class ModelGate {
         release()
         throw error
       }
-      if (response.status !== 429 || attempt === this.maxAttempts - 1) {
+      if (response.status !== 429) {
         this.limiter.onSuccess()
         return this.wrapBody(response, release)
       }
-      await response.body?.cancel().catch(() => undefined)
-      release()
       const retryAfter = parseRetryAfter(response.headers.get('retry-after'), Date.now(), this.defaultRetryAfterMs, this.maxRetryAfterMs)
       this.limiter.onRateLimited(retryAfter)
+      // Attempts exhausted: surface the provider's own 429 (the limiter has already shrunk, never grown).
+      if (attempt >= this.maxAttempts - 1) return this.wrapBody(response, release)
+      await response.body?.cancel().catch(() => undefined)
+      release()
       this.limiter.noteRetry()
       await this.sleep(retryAfter)
-      last = response
     }
-    return last ?? new Response(JSON.stringify({ error: { message: 'The provider rate limit was reached.' } }), {
-      status: 429, headers: { 'content-type': 'application/json' },
-    })
   }
 
   /** Release the permit exactly once, when the response stream ends/cancels/errors. */
@@ -571,21 +568,13 @@ export function readMemAvailableBytes(): number {
   return freemem()
 }
 
-/** Count running worker containers that belong to a matrix cell. */
+/**
+ * Count running worker containers that belong to a matrix cell. Fails closed: a daemon error or
+ * timeout rejects instead of reporting 0 (which would silently disable the worker watermark).
+ */
 export async function countActiveWorkers(): Promise<number> {
-  return new Promise(resolvePromise => {
-    const child = spawn('docker', [
-      'ps', '--quiet', '--filter', 'label=dev.kovo.cell', '--filter', 'status=running',
-    ], { stdio: ['ignore', 'pipe', 'ignore'] })
-    let out = ''
-    child.stdout?.on('data', (chunk: Buffer) => { if (out.length < 64 * 1024) out += chunk.toString() })
-    const timer = setTimeout(() => child.kill('SIGKILL'), 2_000)
-    child.on('error', () => { clearTimeout(timer); resolvePromise(0) })
-    child.on('close', () => {
-      clearTimeout(timer)
-      resolvePromise(out.split('\n').filter(line => line.trim().length > 0).length)
-    })
-  })
+  const out = await defaultDockerRunner(['ps', '--quiet', '--filter', 'label=dev.kovo.cell', '--filter', 'status=running'])
+  return out.split('\n').filter(line => line.trim().length > 0).length
 }
 
 export class ResourceGuard {
@@ -657,7 +646,12 @@ const defaultDockerRunner: DockerTextRunner = args => new Promise((resolvePromis
   child.stdout?.on('data', (chunk: Buffer) => { if (out.length < 64 * 1024) out += chunk.toString() })
   child.stderr?.on('data', (chunk: Buffer) => { if (err.length < 4 * 1024) err += chunk.toString() })
   const timer = setTimeout(() => child.kill('SIGKILL'), 5_000)
-  child.on('error', error => { clearTimeout(timer); rejectPromise(error) })
+  child.on('error', error => {
+    clearTimeout(timer)
+    // No docker CLI on this host means no cell containers can exist; every other failure is surfaced.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') resolvePromise('')
+    else rejectPromise(error)
+  })
   child.on('close', code => {
     clearTimeout(timer)
     if (code === 0) resolvePromise(out)
@@ -710,13 +704,12 @@ export class CellReaper {
     const ids: string[] = []
     for (const id of cell ? [cellLabel(cell)] : [...this.cells]) {
       if (!this.cells.has(id)) continue
-      try {
-        const out = await this.docker(['ps', '--all', '--quiet', '--filter', `label=dev.kovo.cell=${id}`])
-        for (const line of out.split('\n')) {
-          const trimmed = line.trim()
-          if (trimmed) ids.push(trimmed)
-        }
-      } catch { /* daemon unavailable: nothing to remove */ }
+      // Daemon errors propagate: an unreadable label set is unknown, never "no containers".
+      const out = await this.docker(['ps', '--all', '--quiet', '--filter', `label=dev.kovo.cell=${id}`])
+      for (const line of out.split('\n')) {
+        const trimmed = line.trim()
+        if (trimmed) ids.push(trimmed)
+      }
     }
     return ids
   }
@@ -728,7 +721,7 @@ export class CellReaper {
     // A child's exit hook and this reaper can race the same `rm`; retry briefly so a
     // "removal already in progress" never leaves a stale container counted as an orphan.
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const ids = await this.list(id)
+      const ids = await this.list(id).catch(() => [])
       if (!ids.length) break
       try {
         await this.docker(['rm', '--force', ...ids])
@@ -745,9 +738,9 @@ export class CellReaper {
     return removed
   }
 
-  /** Remaining containers for owned labels (0 means no orphans). */
-  async orphans(): Promise<number> {
-    return (await this.list()).length
+  /** Remaining containers for owned labels (0 means no orphans; `null` when docker could not be queried). */
+  async orphans(): Promise<number | null> {
+    return this.list().then(ids => ids.length, () => null)
   }
 }
 
@@ -785,16 +778,6 @@ export function rewriteProfileEndpoints(
 // ---------------------------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------------------------
-
-/** Default cell width: leave one core for the parent/docker daemon, cap at 9 cells. */
-export function defaultCellConcurrency(): number {
-  return Math.min(9, Math.max(1, availableParallelism() - 1))
-}
-
-/** Human-readable byte count for summary lines. */
-export function formatGiB(bytes: number): string {
-  return `${(bytes / 1024 ** 3).toFixed(1)}GiB`
-}
 
 /** Environment default for the global stream cap. */
 export function defaultMaxInFlightStreams(env: NodeJS.ProcessEnv = process.env): number {

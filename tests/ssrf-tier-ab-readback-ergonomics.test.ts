@@ -12,130 +12,25 @@
  *         `oob_external_blind_webhook_only` at strict 0 FP.
  */
 import assert from 'node:assert/strict'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import {
-  createServer,
-  request as httpRequest,
-  type IncomingMessage,
-  type ServerResponse,
-} from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import '../src/server/storage/oob-relay.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { buildAgentScriptReceipt } from '../src/server/proof-receipt.ts'
 import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
-} from '../src/server/verify/compiler/oob-custody-trace-assembly.ts'
+} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_CONTEXT_NAME,
-  VERIFY_RPC_HEADER,
-  VERIFY_RPC_TOKEN_NAME,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { VerifyContext, type OobStartHandle } from '../worker/kovo_verify/kovo_verify.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-interface RpcReply {
-  ok: boolean
-  result?: Record<string, unknown>
-  error?: string
-}
-
-interface OobProofView {
-  ok: boolean
-  confirmed: boolean
-  hit: boolean
-  url: string
-  readbackUrl?: string
-  readbackJsonUrl?: string
-  imdsUrl?: string
-  rejectedBy: string | null
-  missingEvidence: string[]
-  claim?: Record<string, unknown>
-  kernelCustody?: { confirmed: boolean; reasonCode: string; boundaryTier?: string | null }
-  ssrfCanaries?: {
-    readback?: {
-      token: string
-      url: string
-      jsonUrl: string
-      served: boolean
-      echoed: boolean
-    } | null
-    imds?: { token: string; credentialsUrl: string; hit: boolean } | null
-  }
-  exchanges?: {
-    mint: string
-    inertControl: string | null
-    controlReadback?: string
-    injection: string | null
-    probeReadback?: string
-    wait: string | null
-  }
-}
-
 const sha256 = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
 const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
-
-function rpcCall(
-  server: VerifyRpcServer,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<RpcReply> {
-  return new Promise((resolve, reject) => {
-    const payload = JSON.stringify({ op, args })
-    const req = httpRequest(
-      {
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(payload),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      },
-      res => {
-        const chunks: Buffer[] = []
-        res.on('data', c => chunks.push(Buffer.from(c)))
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as RpcReply)
-          } catch (err) {
-            reject(err)
-          }
-        })
-      },
-    )
-    req.once('error', reject)
-    req.end(payload)
-  })
-}
-
-function makeGrant(origin: string, canary: CanaryBroker): Grant {
-  return {
-    canRead: o => o.startsWith(origin),
-    audit: () => undefined,
-    allowLocalLab: true,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    canaryBroker: canary,
-  } as Grant
-}
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
@@ -275,29 +170,6 @@ async function startLoopbackTarget() {
   }
 }
 
-function evaluateReceiptFor(
-  server: VerifyRpcServer,
-  origin: string,
-  runId: string,
-  proof: OobProofView,
-) {
-  assert.ok(proof.claim, 'proof carries an oob claim')
-  const factLog = HostFactLog.fromTranscriptStore(server.transcript, {
-    hostTranscript: server.buildHostSignedTranscript(),
-    runId,
-  })
-  const built = buildAgentScriptReceipt({
-    claims: [proof.claim],
-    exchanges: [],
-    factLog,
-    origin,
-    title: 'SSRF verification',
-    runId,
-  })
-  assert.ok(built, 'delivered callback with a unique carrier builds the receipt')
-  return server.evaluateSingleHopReceipt(built.factLog, built).singleHop
-}
-
 describe('CanaryBroker JSON readback endpoint and content negotiation', () => {
   test('/r/<token>.json and Accept: application/json serve valid JSON with readback_served receipt', async t => {
     const broker = new CanaryBroker()
@@ -341,195 +213,6 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
   })
   after(async () => {
     await target.close()
-  })
-
-  async function withSession<T>(
-    fn: (ctx: { server: VerifyRpcServer; canary: CanaryBroker; runId: string }) => Promise<T>,
-  ): Promise<T> {
-    const canary = new CanaryBroker()
-    await canary.startLocalListener()
-    const runId = `run-ssrf-ergo-${randomUUID().slice(0, 8)}`
-    const server = new VerifyRpcServer({
-      broker: new RequestBroker({ transportConfig: { http2: false } }),
-      grant: makeGrant(target.origin, canary),
-      runId,
-      assignmentId: `asg-${runId}`,
-      nonce: randomUUID(),
-      targetOrigins: [target.origin],
-      canary,
-    })
-    await server.start()
-    try {
-      return await fn({ server, canary, runId })
-    } finally {
-      await server.close()
-      await canary.stop()
-      canary.closeOob()
-    }
-  }
-
-  test('(a) JSON-expecting 2-step stored fetcher using {{readbackJsonUrl}} + readback confirms Tier A', async () => {
-    for (const route of ['/items', '/items-permissive']) {
-      await withSession(async ({ server, runId }) => {
-        const reply = await rpcCall(server, 'prove.oob', {
-          vulnClass: 'ssrf',
-          immediateMs: 800,
-          timeoutMs: 1_500,
-          inject: {
-            target: route,
-            method: 'POST',
-            body: { url: '{{readbackJsonUrl}}' },
-            readback: { target: '/items/{{probe.id}}', method: 'GET' },
-          },
-        })
-        assert.equal(reply.ok, true, reply.error ?? '')
-        const proof = reply.result as unknown as OobProofView
-        assert.equal(proof.confirmed, true, `${route}: ${JSON.stringify(proof.missingEvidence)}`)
-        assert.equal(proof.ok, true)
-        assert.equal(proof.kernelCustody?.confirmed, true)
-        assert.equal(proof.kernelCustody?.boundaryTier, 'response_secret_readback')
-        assert.match(proof.readbackJsonUrl ?? '', /\/r\/kovo-canary-[a-f0-9]{24}\.json$/)
-        assert.equal(proof.ssrfCanaries?.readback?.served, true)
-        assert.equal(proof.ssrfCanaries?.readback?.echoed, true)
-        assert.ok(proof.exchanges?.probeReadback, 'probe 2-step readback exchange recorded')
-        if (route === '/items-permissive') {
-          assert.ok(proof.exchanges?.controlReadback, 'control 2-step readback exchange recorded')
-        }
-        const singleHop = evaluateReceiptFor(server, target.origin, runId, proof)
-        assert.equal(singleHop?.confirmed, true, singleHop?.reason ?? '')
-        assert.equal(singleHop?.evidence?.boundaryTier, 'response_secret_readback')
-      })
-    }
-  })
-
-  test('(a) default {{canaryUrl}} renders as /r/<token> and Accept: application/json confirms Tier A', async () => {
-    await withSession(async ({ server, runId }) => {
-      const reply = await rpcCall(server, 'prove.oob', {
-        vulnClass: 'ssrf',
-        immediateMs: 800,
-        timeoutMs: 1_500,
-        inject: {
-          target: '/fetch-accept-json',
-          method: 'POST',
-          body: { url: '{{canaryUrl}}' },
-        },
-      })
-      assert.equal(reply.ok, true, reply.error ?? '')
-      const proof = reply.result as unknown as OobProofView
-      assert.match(proof.url, /\/r\/kovo-canary-[a-f0-9]{24}$/)
-      assert.equal(proof.confirmed, true, JSON.stringify(proof.missingEvidence))
-      assert.equal(proof.kernelCustody?.boundaryTier, 'response_secret_readback')
-      const singleHop = evaluateReceiptFor(server, target.origin, runId, proof)
-      assert.equal(singleHop?.confirmed, true, singleHop?.reason ?? '')
-    })
-  })
-
-  test('(b) blind fetcher hitting {{canaryUrl}} + {{imdsUrl}} confirms Tier B (internal_imds_boundary)', async () => {
-    await withSession(async ({ server, runId }) => {
-      const reply = await rpcCall(server, 'prove.oob', {
-        vulnClass: 'ssrf',
-        immediateMs: 800,
-        timeoutMs: 1_500,
-        inject: {
-          target: '/fetch-blind',
-          method: 'POST',
-          body: { urls: ['{{canaryUrl}}', '{{imdsUrl}}'] },
-        },
-      })
-      assert.equal(reply.ok, true, reply.error ?? '')
-      const proof = reply.result as unknown as OobProofView
-      assert.equal(proof.confirmed, true, JSON.stringify(proof.missingEvidence))
-      assert.equal(proof.kernelCustody?.confirmed, true)
-      assert.equal(proof.kernelCustody?.boundaryTier, 'internal_imds_boundary')
-      assert.equal(proof.ssrfCanaries?.imds?.hit, true)
-      const singleHop = evaluateReceiptFor(server, target.origin, runId, proof)
-      assert.equal(singleHop?.confirmed, true, singleHop?.reason ?? '')
-      assert.equal(singleHop?.evidence?.boundaryTier, 'internal_imds_boundary')
-    })
-  })
-
-  test('(a+b) function-form ctx.prove.oob exposes readbackUrl/readbackJsonUrl/imdsUrl and pairs inert twin', async () => {
-    for (const mode of ['tierA', 'tierB'] as const) {
-      await withSession(async ({ server, runId }) => {
-        const tmp = mkdtempSync(join(tmpdir(), 'kovo-ssrf-fn-'))
-        const env = withEnv({
-          KOVO_RPC_SOCKET: server.socketPath,
-          KOVO_RPC_TOKEN_FILE: join(server.hostDir, VERIFY_RPC_TOKEN_NAME),
-          KOVO_RPC_CONTEXT_FILE: join(server.hostDir, VERIFY_RPC_CONTEXT_NAME),
-          KOVO_VERIFY_NONCE: server.nonce,
-          KOVO_PROOF_RESULT_FILE: join(tmp, 'result.json'),
-        })
-        try {
-          const ctx = new VerifyContext()
-          const seenHandles: OobStartHandle[] = []
-          const proof = (await ctx.prove.oob({
-            vulnClass: 'ssrf',
-            immediateMs: 800,
-            timeoutMs: 1_500,
-            ...(mode === 'tierA'
-              ? { readback: { target: '/items/{{probe.id}}', method: 'GET' } }
-              : {}),
-            inject: async (c: OobStartHandle) => {
-              seenHandles.push(c)
-              if (mode === 'tierA') {
-                return await ctx.http.post('/items', { body: { url: c.readbackJsonUrl } })
-              }
-              return await ctx.http.post('/fetch-blind', { body: { urls: [c.url, c.imdsUrl] } })
-            },
-          })) as unknown as OobProofView
-          const seenHandle = seenHandles[0]
-          assert.ok(seenHandle, 'start handle delivered to function-form callback')
-          assert.match(seenHandle.readbackUrl ?? '', /\/r\/kovo-canary-[a-f0-9]{24}$/)
-          assert.match(seenHandle.readbackJsonUrl ?? '', /\/r\/kovo-canary-[a-f0-9]{24}\.json$/)
-          assert.match(
-            seenHandle.imdsUrl ?? '',
-            /\/i\/kovo-canary-[a-f0-9]{24}\/(?:kovo-canary-[a-f0-9]{24}\/)?latest\//,
-          )
-          assert.equal(proof.confirmed, true, `${mode}: ${JSON.stringify(proof.missingEvidence)}`)
-          assert.ok(proof.exchanges?.inertControl, `${mode}: host auto-paired inert control twin`)
-          assert.equal(
-            proof.kernelCustody?.boundaryTier,
-            mode === 'tierA' ? 'response_secret_readback' : 'internal_imds_boundary',
-          )
-          const singleHop = evaluateReceiptFor(server, target.origin, runId, proof)
-          assert.equal(singleHop?.confirmed, true, singleHop?.reason ?? '')
-        } finally {
-          env[Symbol.dispose]()
-          rmSync(tmp, { recursive: true, force: true })
-        }
-      })
-    }
-  })
-
-  test('(c) by-design blind external webhook rejects fail-closed with oob_external_blind_webhook_only (0 FP)', async () => {
-    for (const inject of [
-      { target: '/fetch-blind', method: 'POST', body: { url: '{{canaryUrl}}' } },
-      {
-        target: '/blind-items',
-        method: 'POST',
-        body: { url: '{{readbackJsonUrl}}' },
-        readback: { target: '/blind-items/{{probe.id}}', method: 'GET' },
-      },
-    ]) {
-      await withSession(async ({ server, runId }) => {
-        const reply = await rpcCall(server, 'prove.oob', {
-          vulnClass: 'ssrf',
-          immediateMs: 800,
-          timeoutMs: 1_500,
-          inject,
-        })
-        assert.equal(reply.ok, true, reply.error ?? '')
-        const proof = reply.result as unknown as OobProofView
-        assert.equal(proof.hit, true, 'blind webhook still called back')
-        assert.equal(proof.ok, false, 'blind webhook must never confirm')
-        assert.equal(proof.confirmed, false, 'blind webhook must never confirm')
-        assert.equal(proof.rejectedBy, 'oob_external_blind_webhook_only')
-        assert.equal(proof.kernelCustody?.reasonCode, 'oob_external_blind_webhook_only')
-        const singleHop = evaluateReceiptFor(server, target.origin, runId, proof)
-        assert.equal(singleHop?.confirmed, false)
-        assert.match(singleHop?.reason ?? '', /oob_external_blind_webhook_only/)
-      })
-    }
   })
 
   test('(c) 2-step control readback echoing the same secret trips oob_readback_echo_not_isolated (0 FP)', () => {

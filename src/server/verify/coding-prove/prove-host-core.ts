@@ -20,6 +20,7 @@ import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
   type ProveDialectsCatalog,
 } from './prove-dialects-catalog.ts'
+import { rankRole } from '../../core/auth/persona-rank.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type {
   CodingProveRejection,
@@ -35,6 +36,7 @@ import {
 } from './prove-host-ports.ts'
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
+import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import { resolveKernelVulnClass, type ProveOracleRoute } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
@@ -89,9 +91,16 @@ export type ProveGuardAnchorPort =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. */
+/**
+ * The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. A round opens it
+ * `forRound` on the round's own quiesce admission (required), so no page subrequest of a round enters the broker on a
+ * foreign per-hop lease and parks behind the round's exclusive origin hold.
+ */
 export type ProveBrowserBinding =
-  | { readonly kind: 'bound'; readonly port: ProveBrowserPort }
+  | {
+      readonly kind: 'bound'
+      readonly forRound: (quiesceOf: ProveRoundQuiesceOf) => ProveBrowserPort
+    }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /** The run's brokered WebSocket port (`kovo.ws`); `unavailable` => every call fails closed. */
@@ -293,6 +302,46 @@ export function priorRunGrantsOf(
   })
 }
 
+/** URL syntax (absolute URL, origin-relative `/path`, or the `'METHOD /path'` verb form) in a persona slot. */
+function isUrlShaped(value: string): boolean {
+  const v = value.trim()
+  const target = v.split(/\s+/).at(-1) ?? v
+  return target.startsWith('/') || /^(?:https?|wss?):\/\//i.test(target)
+}
+
+/** One `kovo.personas` entry: configured metadata plus the declared-role rank (`null` when undeclared / anonymous). */
+export interface SandboxPersonaView {
+  readonly id: string
+  readonly tenant: string | null
+  readonly role: string | null
+  readonly authenticated: boolean
+  /** Kernel-parity declared role rank (`rankRole`, higher outranks); the RBAC recipes pair personas by it. */
+  readonly rank: number | null
+}
+
+/**
+ * The `kovo.personas` view: every configured persona with its declared role rank, then the unauthenticated
+ * `anonymous` entry LAST (so `kovo.personas[0..1]` stay the configured pair and `.find(p => p.authenticated)`
+ * loops never pick it). A run that configures `anonymous` itself keeps its own entry.
+ */
+export function sandboxPersonasOf(core: ProveHostCore): readonly SandboxPersonaView[] {
+  const configured = [...core.personaMap.values()].map(p => {
+    const rank = p.authenticated ? rankRole(p.role) : -1
+    return {
+      id: p.id,
+      tenant: p.tenant,
+      role: p.role,
+      authenticated: p.authenticated,
+      rank: rank >= 0 ? rank : null,
+    }
+  })
+  if (core.personaMap.has(ANONYMOUS_PERSONA)) return configured
+  return [
+    ...configured,
+    { id: ANONYMOUS_PERSONA, tenant: null, role: null, authenticated: false, rank: null },
+  ]
+}
+
 /** Fail closed before dispatch: only configured personas or unauthenticated aliases go on the wire. */
 export function dispatchPersonaOf(core: ProveHostCore, persona: string): string {
   if (core.personaMap.has(persona)) return persona
@@ -300,6 +349,16 @@ export function dispatchPersonaOf(core: ProveHostCore, persona: string): string 
   if (canonical === ANONYMOUS_PERSONA || core.personaMap.has(canonical)) return canonical
   core.onCounter?.('coding_prove.unknown_persona_refused')
   const valid = [...new Set([...core.personaMap.keys(), ANONYMOUS_PERSONA])].sort()
+  if (isUrlShaped(persona)) {
+    // `kovo.get(url, persona)`: the url sits in the persona slot — name the swap, not just the unknown id.
+    core.onCounter?.('coding_prove.persona_url_swapped')
+    throw new ProveSandboxApiMisuseError(
+      `unknown_persona: "${persona}" is a url, not a persona — (url, persona) arguments are swapped; the persona ` +
+        `comes FIRST (valid: ${valid.join(', ')})`,
+      `kovo.get(persona, url, opts?) | kovo.http(persona, { url, method }) with persona in [${valid.join(', ')}]`,
+      'unknown_persona',
+    )
+  }
   throw new ProveSandboxApiMisuseError(
     `unknown_persona: "${persona}" is not a configured run persona (valid: ${valid.join(', ')})`,
     `kovo.http(persona, req) with persona in [${valid.join(', ')}]`,

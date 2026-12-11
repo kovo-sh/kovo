@@ -6,9 +6,8 @@
  *        [--ground-truth <ledger.jsonl>] [--corpus-manifest <path>] [--json]
  *
  * Opens every `kovo.sqlite` READ-ONLY (node:sqlite) and projects ONLY structured, secret-free funnel
- * counters per target: confirmed findings, harvested 2xx operations, paired vs source-only server
- * actions, observed tenant headers, agentic 2xx rate, turn spend by tool, and the top rejection reason
- * codes. It never selects request/response bodies, headers, cookies, paths, or event `message` text;
+ * counters per target: confirmed findings, harvested 2xx operations, observed tenant headers,
+ * agentic 2xx rate, turn spend by tool, and the top rejection reason codes. It never selects request/response bodies, headers, cookies, paths, or event `message` text;
  * every emitted string is a sanitized code (`[A-Za-z0-9_.:-]`, <= 64 chars) or `redacted`.
  * All SQLite access goes through the shared read-only `scripts/lib/sqlite-funnel-reader.mjs`. Rejections are a
  * `(stage, oracle, reasonCode)` histogram (`rejectionHistogram`): `events` verify verdicts, kernel-input snapshots
@@ -22,9 +21,16 @@
  * `--corpus-manifest` (`scripts/lib/oss-corpus-manifest.mjs`) tags each target's cohort; held-out targets
  * are firewalled (score counters only, never triggers / rejection detail / RANKED_BOTTLENECK).
  *
+ * Pair roles (`scripts/lib/arena-pair-eligibility.mts`): only `target` cells carry triggers and RANKED_BOTTLENECK
+ * candidacy; `clean_twin` cells are negative controls reported in `fp_safety` (`control_cells`), `unknown` cells are
+ * counted and excluded. A DB whose `findings` table is missing / unreadable reports `confirmed: null` and increments
+ * `findings_unavailable` (never a silent 0): such a twin makes `fp_safety.status` `unavailable`, never `pass`.
+ * `toolCallsByTool` counts tool CALLS (event `tool` fields + coding-swarm `*.tool.*` counters); `turnsTotal` counts
+ * turns only (`null` when no turn source exists) — the two units are never substituted for each other.
+ *
  * Objective Recall-Council triggers (see `.agents/skills/council-plan/SKILL.md`):
- *   FUNNEL_CLIFF      confirmed === 0 AND (agentic2xxRate < 0.25 OR pairedActionRatio < 0.5 OR any
- *                     single rejection reason count >= 10)
+ *   FUNNEL_CLIFF      confirmed === 0 AND (agentic2xxRate < 0.25 OR any single rejection reason
+ *                     count >= 10)
  *   LOW_CONVERSION    max(ubCeiling, groundTruthCeiling) > confirmed (needs --ub-json from
  *                     scripts/oracle-upper-bound.ts and/or --ground-truth)
  *   RANKED_BOTTLENECK the #1 highest-leverage funnel cliff across all scanned targets
@@ -34,6 +40,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { groundTruthCeilingsByLabel, loadGroundTruthLedger } from './lib/ground-truth-schema.mjs'
+import { classifyPairMember, PAIR_ROLES } from './lib/arena-pair-eligibility.mts'
 import { cohortForLabel, isHeldOut, loadManifest } from './lib/oss-corpus-manifest.mjs'
 import {
   readAgentSessions,
@@ -47,7 +54,6 @@ export { sanitizeCode } from './lib/sqlite-funnel-reader.mjs'
 export const SCHEMA = 'kovo.recall-death-map/v1'
 export const SQLITE_NAME = 'kovo.sqlite'
 export const LOW_2XX_RATE = 0.25
-export const LOW_PAIRED_RATIO = 0.5
 export const REJECTION_CLIFF_COUNT = 10
 export const TOP_N = 3
 export const MAX_MARKDOWN_LINES = 45
@@ -101,23 +107,23 @@ export async function extractTarget(target, path) {
   const transcripts = await readAgentSessions(dirname(path))
   const ex = f.exchanges
   const toolCalls = [...f.tools.values()].reduce((a, b) => a + b, 0)
-  const actions = (f.paired ?? 0) + (f.sourceOnly ?? 0)
   return {
     target: sanitizeLabel(target),
     confirmed: f.confirmed,
+    findingsStatus: f.findings.status,
+    findingsUnavailableReason: f.findings.status === 'ok' ? null : f.findings.reason,
     harvested2xxOps: ex?.ops ?? f.harvestEvent ?? f.lifecycle.distinct2xxOps ?? 0,
-    pairedActions: f.paired,
-    sourceOnlyActions: f.sourceOnly,
-    pairedActionRatio: actions > 0 ? round3((f.paired ?? 0) / actions) : null,
     tenantHeadersObserved: f.tenantHeaders,
     http2xx: ex?.ok ?? null,
     httpTotal: ex?.total ?? null,
     agentic2xxRate: ex && ex.total > 0 ? round3(ex.ok / ex.total) : null,
-    turnsTotal: f.turns ?? f.lifecycle.turnsExecuted ?? (toolCalls > 0 ? toolCalls : 0),
+    turnsTotal: f.turns ?? f.lifecycle.turnsExecuted ?? null,
+    toolCallsTotal: toolCalls,
+    firstProve: f.firstProve,
     durableTranscriptTurns: transcripts.turns,
     transcriptSessions: transcripts.sessions,
     stageRows: f.stageRows,
-    turnSpendByTool: topEntries(f.tools, 'tool'),
+    toolCallsByTool: topEntries(f.tools, 'tool'),
     top3Rejections: verifyStageTop(f.rejections),
     rejectionHistogram: f.rejections,
     topRejectsByOracle: topRejectsByOracle(f.rejections),
@@ -125,6 +131,7 @@ export async function extractTarget(target, path) {
     ubCeiling: null,
     groundTruthCeiling: null,
     cohort: null,
+    pairRole: PAIR_ROLES.unknown,
   }
 }
 
@@ -173,7 +180,7 @@ function firewallHeldOut(t) {
     kisPersistFailures: [],
   }
   const withheld = {
-    turnSpendByTool: [],
+    toolCallsByTool: [],
     top3Rejections: [],
     rejectionHistogram: [],
     topRejectsByOracle: [],
@@ -189,16 +196,15 @@ function firewallHeldOut(t) {
  * `top3Rejections` = the verify stage only (kernel-input / lead rows of the same attempts never inflate it).
  */
 export function evaluateTriggers(m) {
+  // Only a pair's target with a KNOWN confirmed count is a recall cell; twins / unknown / unreadable DBs never trigger.
+  if (m.pairRole !== PAIR_ROLES.target || m.confirmed === null)
+    return { triggers: [], cliffReasons: [], cliffScore: 0 }
   const reasons = []
   let cliffScore = 0
   if (m.confirmed === 0) {
     if (m.agentic2xxRate !== null && m.agentic2xxRate < LOW_2XX_RATE) {
       reasons.push('low_2xx_rate')
       cliffScore += (LOW_2XX_RATE - m.agentic2xxRate) / LOW_2XX_RATE
-    }
-    if (m.pairedActionRatio !== null && m.pairedActionRatio < LOW_PAIRED_RATIO) {
-      reasons.push('low_paired_action_ratio')
-      cliffScore += (LOW_PAIRED_RATIO - m.pairedActionRatio) / LOW_PAIRED_RATIO
     }
     const topRej = m.top3Rejections[0]
     if (topRej && topRej.count >= REJECTION_CLIFF_COUNT) {
@@ -215,7 +221,9 @@ export function evaluateTriggers(m) {
 
 /** The single highest-leverage cliff: largest cliffScore, then widest UB gap, then most 2xx-starved. */
 export function rankBottleneck(targets) {
-  const cliffs = targets.filter(t => t.triggers.includes('FUNNEL_CLIFF'))
+  const cliffs = targets.filter(
+    t => t.pairRole === PAIR_ROLES.target && t.triggers.includes('FUNNEL_CLIFF'),
+  )
   if (!cliffs.length) return null
   const gap = t => (ceilingOf(t) ?? 0) - t.confirmed
   const sorted = [...cliffs].sort(
@@ -287,23 +295,25 @@ export function discoverSqlite(root) {
 }
 
 const fmt = v => (v === null || v === undefined ? '-' : String(v))
+const roleTag = t =>
+  t.pairRole === PAIR_ROLES.cleanTwin ? '(twin) ' : t.pairRole === PAIR_ROLES.unknown ? '(?) ' : ''
 const gtCell = t => (t.groundTruthCeiling === null ? '' : ` gt:${t.groundTruthCeiling}`)
 
 export function renderMarkdown(report) {
   const lines = [
     `### Recall death-map (${report.targets.length} targets, $0 LLM)`,
     '',
-    '| target | conf | ub | 2xx ops | 2xx rate | paired/src-only | tenant hdrs | turns | top tools | top rejections | triggers |',
-    '|---|---|---|---|---|---|---|---|---|---|---|',
+    '| target | conf | ub | 2xx ops | 2xx rate | tenant hdrs | turns | top tools | top rejections | triggers |',
+    '|---|---|---|---|---|---|---|---|---|---|',
   ]
   for (const t of report.targets) {
-    const tools = t.turnSpendByTool.map(x => `${x.tool}:${x.count}`).join(' ') || '-'
+    const tools = t.toolCallsByTool.map(x => `${x.tool}:${x.count}`).join(' ') || '-'
     const rej = t.top3Rejections.map(x => `${x.reasonCode}:${x.count}`).join(' ') || '-'
     const rate =
       t.agentic2xxRate === null ? '-' : `${t.agentic2xxRate} (${t.http2xx}/${t.httpTotal})`
     lines.push(
-      `| ${t.target} | ${t.confirmed} | ${fmt(t.ubCeiling)}${gtCell(t)} | ${t.harvested2xxOps} | ${rate} | ` +
-        `${fmt(t.pairedActions)}/${fmt(t.sourceOnlyActions)} | ${fmt(t.tenantHeadersObserved)} | ${t.turnsTotal} | ` +
+      `| ${roleTag(t)}${t.target} | ${fmt(t.confirmed)} | ${fmt(t.ubCeiling)}${gtCell(t)} | ${t.harvested2xxOps} | ${rate} | ` +
+        `${fmt(t.tenantHeadersObserved)} | ${fmt(t.turnsTotal)} | ` +
         `${tools} | ${rej} | ${t.triggers.join(' ') || '-'} |`,
     )
   }
@@ -324,6 +334,13 @@ export function renderMarkdown(report) {
       ? `- RANKED_BOTTLENECK #1: ${b.target} — ${b.cliff} (score=${b.cliffScore})`
       : '- RANKED_BOTTLENECK: none',
   )
+  const fp = report.fp_safety
+  lines.push(
+    `- FP_SAFETY: ${fp.status} (controls=${fp.control_cells} fp=${fp.fp_cells.join(',') || 0} ` +
+      `unavailable=${fp.unavailable_cells.join(',') || 0})`,
+  )
+  if (report.findings_unavailable)
+    lines.push(`- note: findings unavailable in ${report.findings_unavailable} DB(s) (conf = -)`)
   const oracleLines = report.targets.flatMap(t =>
     t.topRejectsByOracle.length
       ? [
@@ -390,9 +407,43 @@ export async function buildReport({
     m.ubCeiling = exactJoin(m.target, ub)
     m.groundTruthCeiling = exactJoin(m.target, gt)
     if (manifest) m.cohort = cohortForLabel(manifest, m.target)
+    m.pairRole = classifyPairMember({ target: m.target, cohort: m.cohort })
     targets.push(firewallHeldOut({ ...m, ...evaluateTriggers(m) }))
   }
-  return { schema: SCHEMA, truncated, targets, rankedBottleneck: rankBottleneck(targets) }
+  const fpSafety = fpSafetyOf(targets)
+  return {
+    schema: SCHEMA,
+    truncated,
+    targets,
+    rankedBottleneck: rankBottleneck(targets),
+    control_cells: fpSafety.control_cells,
+    unknown_pair_cells: targets.filter(t => t.pairRole === PAIR_ROLES.unknown).length,
+    findings_unavailable: targets.filter(t => t.confirmed === null).length,
+    fp_safety: fpSafety,
+  }
+}
+
+/**
+ * 0-FP safety gate over the clean-twin controls: `fail` when any twin confirmed, `unavailable` when any twin's
+ * findings could not be read (fail closed: an unreadable twin is never a pass), `no_controls` without twins.
+ */
+export function fpSafetyOf(targets) {
+  const twins = targets.filter(t => t.pairRole === PAIR_ROLES.cleanTwin)
+  const fpCells = twins.filter(t => t.confirmed !== null && t.confirmed > 0).map(t => t.target)
+  const unavailableCells = twins.filter(t => t.confirmed === null).map(t => t.target)
+  const status = !twins.length
+    ? 'no_controls'
+    : fpCells.length
+      ? 'fail'
+      : unavailableCells.length
+        ? 'unavailable'
+        : 'pass'
+  return {
+    status,
+    control_cells: twins.length,
+    fp_cells: fpCells,
+    unavailable_cells: unavailableCells,
+  }
 }
 
 export async function main(argv = process.argv.slice(2), write = s => process.stdout.write(s)) {

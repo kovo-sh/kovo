@@ -4,8 +4,7 @@
  * Tracks bounded, secret-free per-run economics in memory:
  *  - Input / cached / uncached / output / reasoning token counts and prompt-cache hit rate
  *  - Total USD spend vs. retry / stall / truncated-tool-call waste USD
- *  - Provider stall, retry, truncated-tool-call, and wall-clock rotation counts
- *  - Per-tool result byte & spill volume ranked to surface context-bloat drivers
+ *  - Provider stall, retry, and truncated-tool-call counts
  *
  * Never stores raw prompts, payloads, headers, tool arguments, tool bodies, or secrets.
  */
@@ -17,7 +16,7 @@ export const MAX_TRACKED_RUN_TELEMETRY = 512
 const MAX_RUN_ID_CHARS = 128
 const MAX_PROVIDER_KEY_CHARS = 96
 const MAX_PROVIDERS_PER_RUN_TELEMETRY = 64
-const OVERFLOW_TOOL_BUCKET = '__other__'
+const OVERFLOW_PROVIDER_BUCKET = '__other__'
 /** Turns of workers past the per-run bucket ceiling fold here, so `workerBuckets` cardinality stays bounded. */
 const WORKER_TELEMETRY_OVERFLOW_BUCKET = '_overflow'
 const CONTROL_OR_SPACE_RE = /[\s\0-\x1f\x7f]+/g
@@ -57,8 +56,6 @@ export interface ProviderUsageTelemetryInput {
   retryCount?: number
   /** Truncated/malformed tool calls observed on this attempt (`boolean` or count). */
   truncatedToolCalls?: number | boolean
-  /** Optional wall-clock rotation increment associated with this telemetry update. */
-  wallClockRotation?: boolean
   /** Set false when attributing a retry/failover marker onto an already-counted stalled attempt. */
   countCall?: boolean
   /** Optional wall-clock duration of the attempt (ms); feeds per-turn latency buckets. */
@@ -73,6 +70,8 @@ export interface ProviderUsageTelemetryInput {
   http429?: number | boolean
   /** Backoff (`Retry-After` / exponential) ms slept before the retry this attempt triggered. */
   retryWaitMs?: number
+  /** `responses` request bodies whose grouped tool replay was interleaved (`responses-grouped-tool-replay.ts`). */
+  groupedToolReplayInterleaved?: number
 }
 
 export interface ProviderTelemetryBreakdownEntry {
@@ -95,23 +94,6 @@ interface ProviderBreakdownAccumulator {
   uncachedInputTokens: number
   outputTokens: number
   costUsd: number
-}
-
-export interface ToolResultSizeTelemetryInput {
-  runId: string
-  toolName: string
-  bytes: number
-  spilled?: boolean
-}
-
-export interface ToolResultBytesStats {
-  calls: number
-  bytes: number
-  spilledCount: number
-}
-
-export interface ToolResultByteDriver extends ToolResultBytesStats {
-  toolName: string
 }
 
 /** Per-turn prompt-size quartile buckets (prompt tokens). */
@@ -209,7 +191,6 @@ export interface RunTokenTelemetrySummary {
   providerRetries: number
   providerStalls: number
   truncatedToolCalls: number
-  wallClockRotations: number
   /** HTTP 429 responses observed across every provider attempt. */
   http429: number
   /** Total retry backoff ms slept on provider back-pressure. */
@@ -221,11 +202,6 @@ export interface RunTokenTelemetrySummary {
   emptyResponses: number
   /** Responses cut off by the output-token limit. */
   lengthFinishes: number
-  totalToolResultBytes: number
-  toolResultSpills: number
-  toolResultBytesByTool: Record<string, ToolResultBytesStats>
-  /** Top tool-result byte drivers ranked descending by total `bytes`, then `calls`, then `toolName`. */
-  topToolResultDrivers: ToolResultByteDriver[]
   /** Per-provider token, cost, cache, retry, and stall breakdown keyed by provider name / profile ID / model. */
   providerBreakdown: Record<string, ProviderTelemetryBreakdownEntry>
   /** Per-turn prompt-size quartile latency / cache stats from `recordTurnContext`. */
@@ -250,16 +226,12 @@ interface RunTokenTelemetryState {
   providerRetries: number
   providerStalls: number
   truncatedToolCalls: number
-  wallClockRotations: number
   http429: number
   retryWaitMs: number
   refusals: number
   contentFilterFinishes: number
   emptyResponses: number
   lengthFinishes: number
-  totalToolResultBytes: number
-  toolResultSpills: number
-  toolResultBytesByTool: Map<string, ToolResultBytesStats>
   providerBreakdown: Map<string, ProviderBreakdownAccumulator>
   turnBuckets: TurnContextBucketAccumulator[]
   maxTurnInputTokens: number
@@ -326,11 +298,7 @@ function createEmptyState(): RunTokenTelemetryState {
     providerRetries: 0,
     providerStalls: 0,
     truncatedToolCalls: 0,
-    wallClockRotations: 0,
     ...emptySignalCounts(),
-    totalToolResultBytes: 0,
-    toolResultSpills: 0,
-    toolResultBytesByTool: new Map(),
     providerBreakdown: new Map(),
     turnBuckets: TURN_CONTEXT_BUCKETS.map(() => createEmptyTurnBucket()),
     maxTurnInputTokens: 0,
@@ -378,30 +346,6 @@ function getOrCreateRunState(runId: string): RunTokenTelemetryState {
   const created = createEmptyState()
   runTelemetryStore.set(runId, created)
   return created
-}
-
-/**
- * Rank tool-result byte drivers descending by total `bytes`, then `calls`, then `toolName`.
- */
-export function rankToolResultByteDrivers(
-  byTool: Readonly<Record<string, ToolResultBytesStats>>,
-  limit?: number,
-): ToolResultByteDriver[] {
-  const ranked: ToolResultByteDriver[] = Object.entries(byTool).map(([toolName, stats]) => ({
-    toolName,
-    calls: stats.calls,
-    bytes: stats.bytes,
-    spilledCount: stats.spilledCount,
-  }))
-  ranked.sort((a, b) =>
-    b.bytes - a.bytes
-    || b.calls - a.calls
-    || a.toolName.localeCompare(b.toolName),
-  )
-  if (limit !== undefined && Number.isFinite(limit) && limit >= 0) {
-    return ranked.slice(0, Math.floor(limit))
-  }
-  return ranked
 }
 
 /**
@@ -469,16 +413,13 @@ export function recordProviderUsageTelemetry(input: ProviderUsageTelemetryInput)
   }
   state.providerRetries += addRetries
   state.truncatedToolCalls += addTruncated
-  if (input.wallClockRotation) {
-    state.wallClockRotations += 1
-  }
   recordSignalCounts(state, input)
 
   const rawProviderKey = sanitizeProviderKey(input)
   if (rawProviderKey) {
     const providerKey = state.providerBreakdown.has(rawProviderKey) || state.providerBreakdown.size < MAX_PROVIDERS_PER_RUN_TELEMETRY
       ? rawProviderKey
-      : OVERFLOW_TOOL_BUCKET
+      : OVERFLOW_PROVIDER_BUCKET
     let entry = state.providerBreakdown.get(providerKey)
     if (!entry) {
       entry = {
@@ -625,33 +566,10 @@ export function getRunTokenTelemetrySummary(runId: string): RunTokenTelemetrySum
       providerRetries: 0,
       providerStalls: 0,
       truncatedToolCalls: 0,
-      wallClockRotations: 0,
       ...emptySignalCounts(),
-      totalToolResultBytes: 0,
-      toolResultSpills: 0,
-      toolResultBytesByTool: {},
-      topToolResultDrivers: [],
       providerBreakdown: {},
       turnContext: summarizeTurnContext(undefined),
       workerBuckets: {},
-    }
-  }
-
-  const rawByTool: Record<string, ToolResultBytesStats> = {}
-  for (const [toolName, stats] of state.toolResultBytesByTool.entries()) {
-    rawByTool[toolName] = {
-      calls: stats.calls,
-      bytes: stats.bytes,
-      spilledCount: stats.spilledCount,
-    }
-  }
-  const topToolResultDrivers = rankToolResultByteDrivers(rawByTool)
-  const toolResultBytesByTool: Record<string, ToolResultBytesStats> = {}
-  for (const driver of topToolResultDrivers) {
-    toolResultBytesByTool[driver.toolName] = {
-      calls: driver.calls,
-      bytes: driver.bytes,
-      spilledCount: driver.spilledCount,
     }
   }
 
@@ -688,17 +606,12 @@ export function getRunTokenTelemetrySummary(runId: string): RunTokenTelemetrySum
     providerRetries: state.providerRetries,
     providerStalls: state.providerStalls,
     truncatedToolCalls: state.truncatedToolCalls,
-    wallClockRotations: state.wallClockRotations,
     http429: state.http429,
     retryWaitMs: state.retryWaitMs,
     refusals: state.refusals,
     contentFilterFinishes: state.contentFilterFinishes,
     emptyResponses: state.emptyResponses,
     lengthFinishes: state.lengthFinishes,
-    totalToolResultBytes: state.totalToolResultBytes,
-    toolResultSpills: state.toolResultSpills,
-    toolResultBytesByTool,
-    topToolResultDrivers,
     providerBreakdown,
     turnContext: summarizeTurnContext(state),
     workerBuckets: summarizeWorkerBuckets(state),

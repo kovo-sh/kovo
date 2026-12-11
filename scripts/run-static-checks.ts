@@ -22,6 +22,12 @@
  *   3. Subprocess fallback. A script without an exported `main` (or whose source cannot be read)
  *      runs as `node <script> <args>` with identical exit-code/output semantics.
  *
+ *   4. Hard per-check wall clock (bls-15 D-F5, `--check-timeout-ms`, default DEFAULT_CHECK_TIMEOUT_MS). A timed-out
+ *      subprocess check gets SIGTERM (SIGKILL after CHECK_KILL_GRACE_MS), reports exit 124 with a diagnostic, and the
+ *      run continues. An in-process check cannot be pre-empted: on timeout it reports exit 124, the run stops (the
+ *      abandoned check still owns process-wide state), lists the checks that did not run, and the CLI exits hard. A
+ *      CPU-bound synchronous hang never yields to the timer; `--subprocess` bounds every check unconditionally.
+ *
  * The authoritative check list lives in `scripts/worker-gate.sh` (`static_check "label" node
  * scripts/check-*.ts ...`); the gate writes it as TSV and passes `--specs`. Standalone runs fetch
  * the same list via `bash scripts/worker-gate.sh --print-static-checks` (`--from-gate`, default).
@@ -33,6 +39,7 @@
  *        # <dir>/static-firstfail (label of the first failing check, for fail-fast)
  *   node scripts/run-static-checks.ts --only check-clones,check-test-shape [--json] [--stats]
  *   node scripts/run-static-checks.ts --subprocess         # force one process per check (A/B timing)
+ *   node scripts/run-static-checks.ts --check-timeout-ms 60000  # per-check hard wall clock (exit 124 on timeout)
  *   node scripts/run-static-checks.ts --resolve-ci-base <sha|''> >> "$GITHUB_ENV"
  *        # CI: print `KOVO_GATE_BASE_REF=<sha>` (PR base / push `before`, else HEAD~1; exit 2 if neither
  *        # resolves) so `.github/workflows/verify.yml` runs this exact registry with an explicit base.
@@ -65,6 +72,8 @@ export interface StaticCheckResult {
   code: number
   output: string
   durationMs: number
+  /** The check hit its wall clock (`code` is CHECK_TIMEOUT_EXIT_CODE). */
+  timedOut: boolean
 }
 
 export interface ParseCacheStats {
@@ -89,6 +98,19 @@ export interface ParseCacheOptions {
 
 /** ~16 MiB of source: all of src/server (~13.5M) shared by the server-side ratchets, ~0.5 GB heap. */
 export const DEFAULT_PARSE_CACHE_MAX_CHARS = 16 * 1024 * 1024
+
+/** Operator wall clock per static check (each finishes in seconds; check-kernel-review walks git history). */
+export const DEFAULT_CHECK_TIMEOUT_MS = 10 * 60_000
+/** Upper bound for `--check-timeout-ms`: one CI job's wall clock. */
+export const CHECK_TIMEOUT_CEILING_MS = 6 * 60 * 60_000
+/** SIGTERM -> SIGKILL escalation grace for a timed-out subprocess check. */
+export const CHECK_KILL_GRACE_MS = 3_000
+/** `worker-gate.sh --print-static-checks` only declares the registry (no checks run). */
+export const GATE_SPECS_TIMEOUT_MS = 60_000
+/** One local `git rev-parse --verify` for the CI base. */
+export const GIT_VERIFY_TIMEOUT_MS = 30_000
+/** `timeout(1)` convention for a check killed by its wall clock. */
+export const CHECK_TIMEOUT_EXIT_CODE = 124
 
 type CreateSourceFile = typeof ts.createSourceFile
 
@@ -267,16 +289,27 @@ function normalizeExitCode(code: unknown): number {
 
 type WriteFn = typeof process.stdout.write
 
-async function runInProcess(abs: string, spec: StaticCheckSpec): Promise<{ code: number; output: string }> {
+interface CheckRun {
+  code: number
+  output: string
+  timedOut: boolean
+}
+
+const WALL_CLOCK_EXPIRED: unique symbol = Symbol('run-static-checks.wall-clock-expired')
+
+const timeoutNote = (spec: StaticCheckSpec, timeoutMs: number, how: string): string =>
+  `\nrun-static-checks: TIMEOUT ${spec.script} exceeded ${timeoutMs}ms (${how}); raise --check-timeout-ms only if it is legitimately slow\n`
+
+async function runInProcess(abs: string, spec: StaticCheckSpec, timeoutMs: number): Promise<CheckRun> {
   // Import BEFORE rewriting process.argv: each check's `isMain` guard compares argv[1] at module
   // evaluation and must see the runner, never itself (else its top-level CLI would run on import).
   let mod: { main?: (argv: string[]) => unknown }
   try {
     mod = (await import(pathToFileURL(abs).href)) as typeof mod
   } catch (err) {
-    return { code: 1, output: `${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n` }
+    return { code: 1, output: `${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`, timedOut: false }
   }
-  if (typeof mod.main !== 'function') return { code: 1, output: `${spec.script} does not export main()\n` }
+  if (typeof mod.main !== 'function') return { code: 1, output: `${spec.script} does not export main()\n`, timedOut: false }
   const chunks: string[] = []
   let exited: number | null = null
   const capture = ((chunk: unknown, encodingOrCb?: unknown, cb?: unknown): boolean => {
@@ -303,9 +336,19 @@ async function runInProcess(abs: string, spec: StaticCheckSpec): Promise<{ code:
   process.stdout.write = capture
   process.stderr.write = capture
   let code: number
+  let timedOut = false
+  let wallTimer: NodeJS.Timeout | undefined
+  const wallClock = new Promise<typeof WALL_CLOCK_EXPIRED>(resolveTimeout => {
+    wallTimer = setTimeout(() => resolveTimeout(WALL_CLOCK_EXPIRED), timeoutMs)
+  })
   try {
-    const ret = await mod.main([...spec.args])
-    code = exited ?? (typeof ret === 'number' ? normalizeExitCode(ret) : normalizeExitCode(process.exitCode))
+    const ret = await Promise.race([Promise.resolve(mod.main([...spec.args])), wallClock])
+    if (ret === WALL_CLOCK_EXPIRED && exited === null) {
+      timedOut = true
+      code = CHECK_TIMEOUT_EXIT_CODE
+    } else {
+      code = exited ?? (typeof ret === 'number' ? normalizeExitCode(ret) : normalizeExitCode(process.exitCode))
+    }
   } catch (err) {
     if (exited !== null) {
       code = exited
@@ -314,28 +357,50 @@ async function runInProcess(abs: string, spec: StaticCheckSpec): Promise<{ code:
       chunks.push(`${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`)
     }
   } finally {
+    clearTimeout(wallTimer)
+    if (timedOut) chunks.push(timeoutNote(spec, timeoutMs, 'in-process; abandoned, remaining checks not run'))
     process.argv = saved.argv
     process.exit = saved.exit
     process.exitCode = saved.exitCode
     process.stdout.write = saved.stdout
     process.stderr.write = saved.stderr
   }
-  return { code, output: chunks.join('') }
+  return { code, output: chunks.join(''), timedOut }
 }
 
-function runSubprocess(abs: string, spec: StaticCheckSpec, rootDir: string): Promise<{ code: number; output: string }> {
+function runSubprocess(abs: string, spec: StaticCheckSpec, rootDir: string, timeoutMs: number): Promise<CheckRun> {
   return new Promise(resolvePromise => {
     const chunks: string[] = []
+    let timedOut = false
+    let settled = false
+    let killTimer: NodeJS.Timeout | undefined
     const child = spawn(process.execPath, [abs, ...spec.args], { cwd: rootDir, stdio: ['ignore', 'pipe', 'pipe'] })
+    const settle = (code: number): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(wallTimer)
+      clearTimeout(killTimer)
+      if (timedOut) chunks.push(timeoutNote(spec, timeoutMs, `subprocess; SIGTERM, SIGKILL after ${CHECK_KILL_GRACE_MS}ms`))
+      resolvePromise({ code: timedOut ? CHECK_TIMEOUT_EXIT_CODE : code, output: chunks.join(''), timedOut })
+    }
+    const wallTimer = setTimeout(() => {
+      timedOut = true
+      child.kill('SIGTERM')
+      // Settle at SIGKILL even if a grandchild still holds the pipes ('close' would wait for it).
+      killTimer = setTimeout(() => {
+        child.kill('SIGKILL')
+        child.stdout.destroy()
+        child.stderr.destroy()
+        settle(CHECK_TIMEOUT_EXIT_CODE)
+      }, CHECK_KILL_GRACE_MS)
+    }, timeoutMs)
     child.stdout.setEncoding('utf8').on('data', (d: string) => chunks.push(d))
     child.stderr.setEncoding('utf8').on('data', (d: string) => chunks.push(d))
     child.on('error', err => {
       chunks.push(`${err.message}\n`)
-      resolvePromise({ code: 127, output: chunks.join('') })
+      settle(127)
     })
-    child.on('close', (status, signal) => {
-      resolvePromise({ code: status ?? (signal ? 128 + 15 : 1), output: chunks.join('') })
-    })
+    child.on('close', (status, signal) => settle(status ?? (signal ? 128 + 15 : 1)))
   })
 }
 
@@ -343,12 +408,18 @@ export interface RunStaticChecksOptions {
   rootDir?: string
   /** Force `node <script>` per check (no shared parse cache). */
   subprocess?: boolean
+  /** Hard wall clock per check (default DEFAULT_CHECK_TIMEOUT_MS). */
+  checkTimeoutMs?: number
   onResult?: (result: StaticCheckResult) => void
 }
 
-/** Run every spec sequentially (one process, shared parse cache), in declaration order. */
+/**
+ * Run every spec sequentially (one process, shared parse cache), in declaration order. Stops after an in-process
+ * timeout (the abandoned check still owns process-wide state), so `results.length < specs.length` means checks did not run.
+ */
 export async function runStaticChecks(specs: readonly StaticCheckSpec[], options: RunStaticChecksOptions = {}): Promise<StaticCheckResult[]> {
   const rootDir = resolve(options.rootDir ?? process.cwd())
+  const timeoutMs = options.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS
   const results: StaticCheckResult[] = []
   for (let index = 0; index < specs.length; index += 1) {
     const spec = specs[index]!
@@ -361,7 +432,8 @@ export async function runStaticChecks(specs: readonly StaticCheckSpec[], options
     }
     const mode: StaticCheckMode = !options.subprocess && source !== null && supportsInProcess(source) ? 'in-process' : 'subprocess'
     const t0 = performance.now()
-    const { code, output } = mode === 'in-process' ? await runInProcess(abs, spec) : await runSubprocess(abs, spec, rootDir)
+    const { code, output, timedOut } =
+      mode === 'in-process' ? await runInProcess(abs, spec, timeoutMs) : await runSubprocess(abs, spec, rootDir, timeoutMs)
     const result: StaticCheckResult = {
       index,
       label: spec.label,
@@ -371,9 +443,11 @@ export async function runStaticChecks(specs: readonly StaticCheckSpec[], options
       code,
       output,
       durationMs: Math.round(performance.now() - t0),
+      timedOut,
     }
     results.push(result)
     options.onResult?.(result)
+    if (timedOut && mode === 'in-process') break
   }
   return results
 }
@@ -399,7 +473,11 @@ export function resolveCiBase(eventBase: string, rootDir: string): CiBase {
       cwd: rootDir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: GIT_VERIFY_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
     })
+    // A hung / unspawnable git is not "ref absent": never fall through to HEAD~1 on it.
+    if (r.error) throw new Error(`git rev-parse --verify ${ref} failed: ${r.error.message} (timeout ${GIT_VERIFY_TIMEOUT_MS}ms)`)
     return r.status === 0 ? r.stdout.trim() : ''
   }
   const candidate = eventBase.trim()
@@ -417,6 +495,7 @@ export function resolveCiBase(eventBase: string, rootDir: string): CiBase {
 // ---------------------------------------------------------------------------------------------
 
 interface CliOptions {
+  checkTimeoutMs: number
   parseCacheMb?: number
   /** `--require <command prefix>` (repeatable): each must match a declared check or the run fails closed. */
   require: string[]
@@ -430,7 +509,7 @@ interface CliOptions {
 }
 
 function parseCli(argv: readonly string[]): CliOptions {
-  const opts: CliOptions = { json: false, require: [], stats: false, subprocess: false }
+  const opts: CliOptions = { checkTimeoutMs: DEFAULT_CHECK_TIMEOUT_MS, json: false, require: [], stats: false, subprocess: false }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
     const value = (): string => {
@@ -447,6 +526,13 @@ function parseCli(argv: readonly string[]): CliOptions {
       if (!Number.isFinite(n) || n < 0) throw new Error('--parse-cache-mb must be a non-negative number')
       opts.parseCacheMb = n
     }
+    else if (arg === '--check-timeout-ms') {
+      const n = Number(value())
+      if (!Number.isInteger(n) || n < 1 || n > CHECK_TIMEOUT_CEILING_MS) {
+        throw new Error(`--check-timeout-ms must be an integer in 1..${CHECK_TIMEOUT_CEILING_MS}`)
+      }
+      opts.checkTimeoutMs = n
+    }
     else if (arg === '--from-gate') opts.specsPath = undefined
     else if (arg === '--log-dir') opts.logDir = value()
     else if (arg === '--only') opts.only = new Set(value().split(',').map(s => s.trim()).filter(Boolean))
@@ -456,7 +542,7 @@ function parseCli(argv: readonly string[]): CliOptions {
     else if (arg === '-h' || arg === '--help') {
       process.stdout.write(
         'Usage: node scripts/run-static-checks.ts [--specs <tsv> | --from-gate] [--log-dir <dir>] [--only id,id]' +
-          ' [--require <cmd prefix>]... [--parse-cache-mb N] [--json] [--stats] [--subprocess]' +
+          ' [--require <cmd prefix>]... [--parse-cache-mb N] [--check-timeout-ms N] [--json] [--stats] [--subprocess]' +
           ' | --resolve-ci-base <sha|\'\'>\n',
       )
       process.exit(0)
@@ -470,14 +556,20 @@ function loadGateSpecs(rootDir: string): string {
     cwd: rootDir,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: GATE_SPECS_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
   })
+  if (res.error) {
+    throw new Error(`worker-gate.sh --print-static-checks failed: ${res.error.message} (timeout ${GATE_SPECS_TIMEOUT_MS}ms)`)
+  }
   if (res.status !== 0) {
     throw new Error(`worker-gate.sh --print-static-checks failed (exit ${res.status}): ${(res.stderr || '').trim()}`)
   }
   return res.stdout
 }
 
-async function main(argv: readonly string[]): Promise<number> {
+/** `abandoned`: an in-process check timed out and still holds the event loop, so the CLI must exit hard. */
+async function main(argv: readonly string[]): Promise<{ code: number; abandoned: boolean }> {
   let opts: CliOptions
   let specs: StaticCheckSpec[]
   try {
@@ -486,7 +578,7 @@ async function main(argv: readonly string[]): Promise<number> {
       const base = resolveCiBase(opts.resolveCiBase, process.cwd())
       process.stderr.write(`run-static-checks: static-check base ${base.sha} (${base.source})\n`)
       process.stdout.write(`KOVO_GATE_BASE_REF=${base.sha}\n`)
-      return 0
+      return { code: 0, abandoned: false }
     }
     specs = parseStaticCheckSpecs(opts.specsPath ? readFileSync(resolve(opts.specsPath), 'utf8') : loadGateSpecs(REPO_ROOT))
     const missing = missingRequiredChecks(specs, opts.require)
@@ -500,14 +592,14 @@ async function main(argv: readonly string[]): Promise<number> {
     if (specs.length === 0) throw new Error('no static checks declared')
   } catch (err) {
     process.stderr.write(`run-static-checks: FAIL [config] ${(err as Error).message}\n`)
-    return 2
+    return { code: 2, abandoned: false }
   }
 
   const envMb = process.env.KOVO_STATIC_PARSE_CACHE_MB?.trim()
   const cacheMb = opts.parseCacheMb ?? (envMb ? Number(envMb) : undefined)
   if (cacheMb !== undefined && !(Number.isFinite(cacheMb) && cacheMb >= 0)) {
     process.stderr.write(`run-static-checks: FAIL [config] KOVO_STATIC_PARSE_CACHE_MB must be a non-negative number (got ${envMb})\n`)
-    return 2
+    return { code: 2, abandoned: false }
   }
   const cache = createSourceFileCache(ts.createSourceFile, process.cwd(), {
     ...(cacheMb !== undefined ? { maxRetainedChars: Math.round(cacheMb * 1024 * 1024) } : {}),
@@ -523,6 +615,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const results = await runStaticChecks(specs, {
     rootDir: process.cwd(),
     subprocess: opts.subprocess,
+    checkTimeoutMs: opts.checkTimeoutMs,
     onResult: r => {
       if (r.code !== 0) failed += 1
       if (logDir) {
@@ -539,6 +632,9 @@ async function main(argv: readonly string[]): Promise<number> {
   })
   const wallMs = Math.round(performance.now() - t0)
   const inProcess = results.filter(r => r.mode === 'in-process').length
+  const timedOut = results.filter(r => r.timedOut).map(r => r.label)
+  const notRun = specs.slice(results.length).map(s => s.label)
+  if (notRun.length > 0) failed += notRun.length
   const summary = {
     ok: failed === 0,
     checks: results.length,
@@ -546,6 +642,8 @@ async function main(argv: readonly string[]): Promise<number> {
     inProcess,
     subprocess: results.length - inProcess,
     wallMs,
+    timedOut,
+    notRun,
     parse: { ...cache.stats },
     rssMb: Math.round(process.memoryUsage().rss / 1e6),
   }
@@ -557,12 +655,17 @@ async function main(argv: readonly string[]): Promise<number> {
       : `parsed ${cache.stats.parses}/${cache.stats.requests} source-file requests (${cache.stats.hits} shared, ${cache.stats.retainedFiles} trees retained)`
     process.stdout.write(
       `run-static-checks: ${summary.ok ? 'PASS' : 'FAIL'} — ${results.length} checks (${inProcess} in-process) in ${wallMs}ms, ${parseNote}` +
-        `${opts.stats ? `, rss=${summary.rssMb}MB` : ''}${failed > 0 ? `; ${failed} failed` : ''}\n`,
+        `${opts.stats ? `, rss=${summary.rssMb}MB` : ''}${failed > 0 ? `; ${failed} failed` : ''}` +
+        `${timedOut.length > 0 ? `; timed out (>${opts.checkTimeoutMs}ms): ${timedOut.join(' | ')}` : ''}` +
+        `${notRun.length > 0 ? `; NOT RUN after in-process timeout: ${notRun.join(' | ')}` : ''}\n`,
     )
   }
-  return failed === 0 ? 0 : 1
+  return { code: failed === 0 ? 0 : 1, abandoned: notRun.length > 0 || results.some(r => r.timedOut && r.mode === 'in-process') }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  process.exitCode = await main(process.argv.slice(2))
+  const { code, abandoned } = await main(process.argv.slice(2))
+  process.exitCode = code
+  // The abandoned in-process check still holds the event loop: flush the report, then exit hard.
+  if (abandoned) process.stdout.write('', () => process.exit(code))
 }

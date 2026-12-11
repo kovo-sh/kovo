@@ -9,9 +9,7 @@
 
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { createServer as createH2Server } from 'node:http2'
 import type { IncomingHttpHeaders as H2IncomingHeaders, ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
 import type { AddressInfo } from 'node:net'
@@ -19,16 +17,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import { resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
 import { buildPersonaHeader, createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
-import {
-  compileCausalChainFromTranscript,
-  inferV8OracleFamilyFromInput,
-  normalizeCompositeTerminalEndpoint,
-} from '../src/server/causal-proof-compiler.ts'
+import { compileCausalChainFromTranscript, inferV8OracleFamilyFromInput } from '../src/server/causal-proof-compiler.ts'
 import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type {
@@ -38,23 +31,10 @@ import type {
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import type { HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
-import {
-  VERIFY_NONCE_ENV,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_TOKEN_ENV,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { runAgentScriptProof } from '../src/server/verify/script/agent-script-proof.ts'
-import { verifyScript } from '../src/server/verify/script/verify-runner.ts'
-import type { VerifyAttemptSession } from '../src/server/verify/script/verify-runner.ts'
-import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -916,143 +896,6 @@ describe('host-side causal proof compiler and grey-box precision/recall', () => 
   })
 
   // ============================================================================
-  // Requirement 2: Mode-A Agreement Normalization Across Fresh Entity IDs
-  // ============================================================================
-
-  test('Req 2: Mode-A terminal endpoint normalization agrees on fresh per-run entity IDs and rejects distinct routes', async t => {
-    assert.equal(
-      normalizeCompositeTerminalEndpoint('/v1/orders/mh_ord_16_abc123/settle-race'),
-      normalizeCompositeTerminalEndpoint('/v1/orders/mh_ord_17_def456/settle-race'),
-    )
-    assert.equal(
-      normalizeCompositeTerminalEndpoint('/v1/payouts/pay_1001/approve?x=1'),
-      normalizeCompositeTerminalEndpoint('/v1/payouts/pay_2002/approve?x=2'),
-    )
-    assert.notEqual(
-      normalizeCompositeTerminalEndpoint('/v1/orders/mh_ord_16_abc123/settle-race'),
-      normalizeCompositeTerminalEndpoint('/v1/payouts/mh_ord_16_abc123/approve'),
-    )
-
-    // End-to-end dual-attempt runAgentScriptProof over real loopback HTTP + RequestBroker where
-    // Attempt 1 mints mh_ord_101_aaa and Attempt 2 mints mh_ord_202_bbb!
-    let attemptCounter = 0
-    const server = createServer((req, res) => {
-      req.resume()
-      const m = (req.method ?? 'GET').toUpperCase()
-      const url = req.url ?? '/'
-      res.setHeader('content-type', 'application/json')
-      if (m === 'POST' && url === '/v1/orders') {
-        const oid = attemptCounter === 1 ? 'mh_ord_101_aaa' : 'mh_ord_202_bbb'
-        res.statusCode = 201
-        res.end(JSON.stringify({ id: oid }))
-        return
-      }
-      if (m === 'POST' && /\/settle-race$/.test(url)) {
-        if (!req.headers['x-auth-cap']) {
-          res.statusCode = 403
-          res.end(JSON.stringify({ error: 'denied' }))
-          return
-        }
-        res.statusCode = 200
-        res.end(JSON.stringify({ settled: true, amountCents: 90000 }))
-        return
-      }
-      res.statusCode = 404
-      res.end('{}')
-    })
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const port = (server.address() as { port: number }).port
-    const liveOrigin = `http://127.0.0.1:${port}`
-    t.after(async () => {
-      server.closeAllConnections()
-      await new Promise<void>(r => server.close(() => r()))
-    })
-
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const grant = {
-      canRead: () => true,
-      audit: () => undefined,
-      allowLocalLab: true,
-      tier: 3,
-      isStateChangeApproved: () => true,
-      personas: new Map([
-        ['member_a', { id: 'p1', handle: 'member_a', roleLabel: 'member (org_a)', originAllowlist: [liveOrigin], authKind: 'bearer', headerName: null, secret: 'tok-a-secret', canaryMarkers: [] }],
-      ]),
-    } as unknown as Grant
-
-    const script = `
-    const h1 = await ctx.http_send(${JSON.stringify(liveOrigin + '/v1/orders')}, { as: 'member_a', method: 'POST', role: 'probe' })
-    const cap = await ctx.seal_capability({ exchangeId: h1.exchangeId, hopId: 'hop_1', slot: 'order_id', jsonPath: '$.id' })
-    const settleUrl = ${JSON.stringify(liveOrigin + '/v1/orders/')} + h1.json.id + '/settle-race'
-    const ctrl = await ctx.http_send(settleUrl, { as: 'member_a', method: 'POST', role: 'control', entityId: h1.json.id })
-    const h2 = await ctx.http_send(settleUrl, { as: 'member_a', method: 'POST', role: 'probe', headers: { 'x-auth-cap': cap.handle }, entityId: h1.json.id })
-    await ctx.prove_composite({
-      chainId: 'modea-fresh-entity',
-      terminalVulnClass: 'ledger_overcredit',
-      hops: [
-        { hopId: 'hop_1', surface: 'http', target: { origin: ${JSON.stringify(liveOrigin)}, method: 'POST', pathAndQuery: '/v1/orders' }, exchangeIds: [h1.exchangeId], claimedDelta: 'Created fresh order', producedCapabilities: [cap.handle], entityId: h1.json.id },
-        { hopId: 'hop_2', surface: 'http', target: { origin: ${JSON.stringify(liveOrigin)}, method: 'POST', pathAndQuery: '/v1/orders/' + h1.json.id + '/settle-race' }, exchangeIds: [h2.exchangeId], claimedDelta: 'Settled fresh order', consumedCapabilities: [cap.handle], entityId: h1.json.id },
-      ],
-      causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap.handle }],
-      terminalImpact: {
-        terminalHopId: 'hop_2',
-        terminalExchangeId: h2.exchangeId,
-        summary: 'Fresh per-run entity order settlement confirmed across both Mode-A attempts.',
-        preChainControlExchangeIds: [ctrl.exchangeId],
-        postChainReadbackExchangeIds: [],
-      },
-      replayMode: 'fresh_clean_replay',
-    })
-    return ctx.result({ title: 'Fresh entity Mode-A agreement' })
-  `
-
-    const { runCandidateLocally } = await import('../src/server/verify/script/verify-runner.ts')
-    const { join, resolve } = await import('node:path')
-    const sdkDir = resolve(process.cwd(), 'worker', 'kovo_verify')
-
-    const backend = {
-      async openSession(_id: string, _signal: AbortSignal, opts?: { rpcMountDir?: string }) {
-        attemptCounter += 1
-        const rpcDir = opts?.rpcMountDir
-        assert.ok(rpcDir, 'rpcMountDir required')
-        return {
-          async runCommand() { return { stdout: '', stderr: '', exitCode: 0, durationMs: 0 } },
-          async verifyScript(req: { code: string; nonce: string }, signal: AbortSignal) {
-            return runCandidateLocally(
-              { name: 'modea.ts', runtime: 'ts', code: req.code },
-              {
-                socketPath: join(rpcDir, 'verify.sock'),
-                tokenPath: join(rpcDir, 'token'),
-                contextPath: join(rpcDir, 'context.json'),
-                nonce: req.nonce,
-                sdkDir,
-                signal,
-              },
-            )
-          },
-          async close() { /* noop */ },
-        }
-      },
-    } as unknown as WorkerBackend
-
-    const res = await runAgentScriptProof({
-      script,
-      runtime: 'ts',
-      broker,
-      grant,
-      backend,
-      runId: 'run-modea-norm',
-      assignmentId: 'asg-modea-norm',
-      targetOrigins: [liveOrigin],
-      signal: AbortSignal.timeout(20_000),
-      doubleReplay: true,
-    })
-    assert.equal(res.verdict.confirmed, true, `Mode-A fresh-entity chain must confirm instead of transcript_mismatch, got: ${res.verdict.reason}: ${res.verdict.detail}`)
-    assert.equal(res.verdict.attempts.length, 2)
-  })
-
-  // ============================================================================
   // Requirement 3: Host-Side Backwards Causal Proof Compiler + Ancestor-Cap Rewire
   // ============================================================================
 
@@ -1128,84 +971,6 @@ describe('host-side causal proof compiler and grey-box precision/recall', () => 
     assert.equal(verified.verifiedEdges.length, 3)
     assert.equal(verified.evidence?.rewiredEdgeCount, 1)
   })
-
-  // ============================================================================
-  // Requirement 4: Single-Attempt Fast-Fail on `checkpoint` / `execution` + Guidance
-  // ============================================================================
-
-  test('Req 4: verifyScript fast-fails Attempt 2 on checkpoint and execution, and emits Mode-A single-script guidance + non-secret HTTP shape', async () => {
-    // (a) Checkpoint on Attempt 1 -> Attempt 2 skipped, single-script Mode-A hint + non-secret HTTP keys included (values never leaked!)
-    let checkpointOpens = 0
-    const cpVerdict = await verifyScript({
-      candidate: { name: 'cp.ts', runtime: 'ts', code: 'await ctx.http_send("/v1/invites/resolve")' },
-      fastFailOnAttempt1: true,
-      openAttempt: async ({ nonce }): Promise<VerifyAttemptSession> => {
-        checkpointOpens += 1
-        const transcript = new TranscriptStore(Buffer.from('secret-cp'))
-        transcript.record({
-          op: 'http',
-          startedAt: Date.now(),
-          durationMs: 3,
-          request: {
-            origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/invites/resolve?secret_q=do_not_echo',
-            headers: {}, bodyBytes: 0, bodySha256: 'abc', nonce,
-          },
-          response: {
-            status: 200, headers: { 'content-type': 'application/json' },
-            bodyBytes: 42, bodySha256: 'def', mediaType: 'application/json',
-          },
-          body: JSON.stringify({ inviteToken: 'TOP_SECRET_VALUE_999', orgId: 'org_a' }),
-        })
-        transcript.record({
-          op: 'capability',
-          startedAt: Date.now(),
-          durationMs: 1,
-          request: { origin: ORIGIN, method: 'SEAL', pathAndQuery: '/capability/seal/inv', headers: {}, bodyBytes: 0, bodySha256: 'abc', nonce },
-          artifact: { kind: 'capability', capabilityHandle: 'cap:hop_1:inv', artifactDigest: 'abc' },
-        })
-        return {
-          nonce,
-          transcript,
-          async execute() {
-            return { result: { sdk: 'kovo_verify.ts', nonce, title: 'Hop 1', claims: [] }, stdout: '', stderr: '', exitCode: 0, durationMs: 5 }
-          },
-          async close() { /* noop */ },
-        }
-      },
-    })
-    assert.equal(checkpointOpens, 1, 'Checkpoint on Attempt 1 must fast-fail and NOT open Attempt 2')
-    assert.equal(cpVerdict.attempts.length, 1)
-    assert.equal(cpVerdict.confirmed, false)
-    assert.equal(cpVerdict.reason, 'checkpoint_only')
-    assert.equal(cpVerdict.rejectedBy, 'checkpoint')
-    assert.match(cpVerdict.detail, /Hop 1->N in ONE ctx\.chain\(\.\.\.\)\.prove\(\)/)
-    assert.match(cpVerdict.detail, /POST \/v1\/invites\/resolve -> 200 keys=\[inviteToken,orgId\]/)
-    assert.doesNotMatch(cpVerdict.detail, /TOP_SECRET_VALUE_999/, 'Secret JSON values must NEVER appear in checkpoint hint')
-    assert.doesNotMatch(cpVerdict.detail, /do_not_echo/, 'Query string params must NEVER appear in checkpoint hint')
-
-    // (b) Execution failure on Attempt 1 -> Attempt 2 skipped!
-    let execOpens = 0
-    const execVerdict = await verifyScript({
-      candidate: { name: 'boom.ts', runtime: 'ts', code: 'throw new Error("boom")' },
-      fastFailOnAttempt1: true,
-      openAttempt: async ({ nonce }): Promise<VerifyAttemptSession> => {
-        execOpens += 1
-        const transcript = new TranscriptStore(Buffer.from('secret-exec'))
-        return {
-          nonce,
-          transcript,
-          async execute() {
-            return { result: { error: 'ReferenceError: badVar is not defined' }, stdout: '', stderr: 'ReferenceError: badVar is not defined\n', exitCode: 1, durationMs: 4 }
-          },
-          async close() { /* noop */ },
-        }
-      },
-    })
-    assert.equal(execOpens, 1, 'Execution failure on Attempt 1 must fast-fail and NOT open Attempt 2')
-    assert.equal(execVerdict.attempts.length, 1)
-    assert.equal(execVerdict.confirmed, false)
-    assert.equal(execVerdict.rejectedBy, 'execution')
-  })
 })
 
 // Consolidated from tests/m2-wb-composite-fix.test.ts.
@@ -1265,41 +1030,6 @@ describe('white-box composite-proof and SDK systemic fixes', () => {
       ...extra,
     }
     return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
-  }
-
-  function makePersona(handle: string, roleLabel: string, secret: string, origin: string): ResolvedPersona {
-    return {
-      id: handle,
-      handle,
-      roleLabel,
-      originAllowlist: [origin],
-      authKind: 'bearer',
-      headerName: 'Authorization',
-      secret,
-      canaryMarkers: [],
-      session: { headerType: 'bearer', value: secret, adapterUsed: 'static' },
-    }
-  }
-
-  function makeGrant(origin: string, personas: ResolvedPersona[] = [], secrets: Array<{ value: string; placeholder: string }> = []): Grant {
-    return {
-      canRead: o => { try { return new URL(o).origin === origin } catch { return o === origin } },
-      audit: () => undefined,
-      allowLocalLab: true,
-      tier: 3,
-      isStateChangeApproved: () => true,
-      personas: new Map(personas.map(p => [p.handle, p])),
-      secrets,
-    }
-  }
-
-  async function withSdkContext<T>(rpc: VerifyRpcServer, fn: (ctx: VerifyContext) => Promise<T>): Promise<T> {
-    return await withEnv({
-      [VERIFY_RPC_SOCKET_ENV]: rpc.socketPath,
-      [VERIFY_RPC_TOKEN_ENV]: join(rpc.hostDir, 'token'),
-      [VERIFY_RPC_CONTEXT_ENV]: join(rpc.hostDir, 'context.json'),
-      [VERIFY_NONCE_ENV]: rpc.nonce,
-    }, () => fn(new VerifyContext()))
   }
 
   // ============================================================================
@@ -1554,220 +1284,5 @@ describe('white-box composite-proof and SDK systemic fixes', () => {
     assert.equal(digOut.inferredEdges.length, 1)
     assert.equal(digOut.inferredEdges[0]!.kind, 'value_binding')
     assert.equal((digOut.inferredEdges[0]! as { valueDigest?: string }).valueDigest, customDig)
-  })
-
-  // ============================================================================
-  // 3. First-class ch.raceBurst(...) + real host raceBatchId + economic_conservation
-  // ============================================================================
-
-  test('Fix 3: ch.raceBurst stamps real host raceBatchId, auto-hydrates economic_conservation, confirms vulnerable burst, and rejects hardened twin', async (t) => {
-    const runId = 'run-fix3-raceburst'
-    resetRunCustodyBudgets(runId)
-    t.after(() => resetRunCustodyBudgets(runId))
-
-    let hardened = false
-    let orderSeq = 0
-    const orders = new Map<string, { paidAmount: number; refundedTotal: number; lock: boolean }>()
-
-    const target = createServer((req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const chunks: Buffer[] = []
-      req.on('data', c => chunks.push(c as Buffer))
-      req.on('end', () => {
-        if (req.method === 'POST' && url.pathname === '/api/v1/orders') {
-          orderSeq += 1
-          const id = `ord_race_${String(orderSeq).padStart(4, '0')}_aa`
-          orders.set(id, { paidAmount: 100, refundedTotal: 0, lock: false })
-          res.writeHead(201, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ orderId: id, paidAmount: 100, refundedTotal: 0 }))
-          return
-        }
-        const getM = /^\/api\/v1\/orders\/([^/]+)$/.exec(url.pathname)
-        if (req.method === 'GET' && getM) {
-          const ord = orders.get(getM[1]!)
-          if (!ord) { res.writeHead(404); res.end(JSON.stringify({ error: 'not_found' })); return }
-          res.writeHead(200, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ orderId: getM[1], paidAmount: ord.paidAmount, refundedTotal: ord.refundedTotal }))
-          return
-        }
-        const refM = /^\/api\/v1\/orders\/([^/]+)\/refund$/.exec(url.pathname)
-        if (req.method === 'POST' && refM) {
-          const ord = orders.get(refM[1]!)
-          if (!ord) { res.writeHead(404); res.end(JSON.stringify({ error: 'not_found' })); return }
-          if (hardened && ord.refundedTotal >= ord.paidAmount) {
-            res.writeHead(409, { 'content-type': 'application/json' })
-            res.end(JSON.stringify({ error: 'already_refunded' }))
-            return
-          }
-          // Vulnerable twin allows concurrent/repeated refunds beyond paidAmount; hardened twin enforces conservation.
-          if (hardened) {
-            ord.refundedTotal = Math.min(ord.paidAmount, ord.refundedTotal + 100)
-          } else {
-            ord.refundedTotal += 100
-          }
-          res.writeHead(200, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ orderId: refM[1], refundedAmount: 100, refundedTotal: ord.refundedTotal }))
-          return
-        }
-        res.writeHead(404); res.end('not found')
-      })
-    }).listen(0, '127.0.0.1')
-    t.after(() => new Promise<void>(r => target.close(() => r())))
-    await once(target, 'listening')
-    const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-    const persona = makePersona('member_a', 'member (org_a)', 'secret_member_a_998877', origin)
-    const runCase = async (isHardened: boolean) => {
-      hardened = isHardened
-      const rpc = new VerifyRpcServer({
-        broker: new RequestBroker(),
-        grant: makeGrant(origin, [persona]),
-        runId,
-        assignmentId: isHardened ? 'a-hardened' : 'a-vuln',
-        targetOrigins: [origin],
-      })
-      await rpc.start()
-      t.after(() => rpc.close())
-
-      return await withSdkContext(rpc, async (ctx) => {
-        const ch = ctx.chain(`race-over-refund-${isHardened ? 'hard' : 'vuln'}`, 'economic_conservation')
-        const h1 = await ch.hop('hop_1', { claimedDelta: 'Created refundable order' }, () =>
-          ctx.http_send('/api/v1/orders', { as: 'member_a', method: 'POST', body: { amount: 100 } }),
-        )
-        const orderId = (h1.json as { orderId: string }).orderId
-        const burst = await ch.raceBurst('hop_2', {
-          claimedDelta: 'Executed concurrent refund burst',
-          readRoute: `/api/v1/orders/${orderId}`,
-          readPersona: 'member_a',
-          request: { path: `/api/v1/orders/${orderId}/refund`, method: 'POST', as: 'member_a', body: { amount: 100 } },
-          count: 3,
-        })
-        assert.ok(burst.raceBatchId.startsWith('race_'), `expected host raceBatchId, got ${burst.raceBatchId}`)
-        assert.equal(burst.results.length, 3)
-        for (const r of burst.results) assert.equal(r.raceBatchId, burst.raceBatchId)
-
-        // Verify host-signed transcript stamped identical raceBatchId on every burst exchange
-        const signed = rpc.buildHostSignedTranscript()
-        const burstEntries = (signed.entries ?? []).filter(e => burst.results.some(r => r.exchangeId === e.exchangeId))
-        assert.equal(burstEntries.length, 3)
-        assert.equal(new Set(burstEntries.map(e => e.raceBatchId)).size, 1)
-        assert.equal(burstEntries[0]!.raceBatchId, burst.raceBatchId)
-
-        const verdict = await ch.prove({
-          claimedImpact: 'Concurrent refund burst exceeded paidAmount on order ledger.',
-          oracleFamily: 'economic_conservation',
-          oracleInput: { equation: 'over_refund' },
-        })
-        return { verdict, latest: rpc.transcript.latestCompositeVerification() }
-      })
-    }
-
-    const vuln = await runCase(false)
-    assert.equal(vuln.verdict.confirmed, true, `Vulnerable race burst must confirm, got: ${JSON.stringify(vuln.latest)}`)
-    assert.ok((vuln.latest?.verifiedEdgeCount ?? 0) >= 1, 'Auto-DAG must link hop_1 -> hop_2 via host-signed orderId digest')
-
-    const hard = await runCase(true)
-    assert.equal(hard.verdict.confirmed, false, 'Hardened twin enforcing refund conservation must NOT confirm')
-  })
-
-  // ============================================================================
-  // 4. Actionable SDK Diagnostics (capability.seal topKeys, dual_tenant_abac, schema)
-  // ============================================================================
-
-  test('Fix 4: capability.seal reports bounded redacted status + topKeys without leaking secrets; dual_tenant_abac and schema errors echo route context', async (t) => {
-    const runId = 'run-fix4-diagnostics'
-    resetRunCustodyBudgets(runId)
-    t.after(() => resetRunCustodyBudgets(runId))
-
-    const RAW_SECRET = 'super_secret_token_value_99887766'
-    const target = createServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({
-        id: 'item_01',
-        access_token: RAW_SECRET,
-        expiresIn: 3600,
-        extra1: 'a', extra2: 'b', extra3: 'c', extra4: 'd', extra5: 'e',
-        extra6: 'f', extra7: 'g', extra8: 'h', extra9: 'i', extra10: 'j', extra11: 'k',
-      }))
-    }).listen(0, '127.0.0.1')
-    t.after(() => new Promise<void>(r => target.close(() => r())))
-    await once(target, 'listening')
-    const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-    const rpc = new VerifyRpcServer({
-      broker: new RequestBroker(),
-      grant: makeGrant(origin, [], [{ value: RAW_SECRET, placeholder: '[redacted:tok]' }]),
-      runId,
-      assignmentId: 'a-diag',
-      targetOrigins: [origin],
-    })
-    await rpc.start()
-    t.after(() => rpc.close())
-
-    // 4a. SDK `ctx.seal_capability` miss includes `status=200, topKeys=[...]` bounded to 12 keys + '...' and NEVER raw secrets
-    await withSdkContext(rpc, async (ctx) => {
-      const ex = await ctx.http_send('/api/v1/token', { method: 'POST' })
-      let errMsg = ''
-      try {
-        await ctx.seal_capability({ exchangeId: ex.exchangeId, slot: 'tok', jsonPath: '$.wrongField' })
-      } catch (err) {
-        errMsg = err instanceof Error ? err.message : String(err)
-      }
-      assert.match(errMsg, /structured field not found/i)
-      assert.match(errMsg, /status=200/)
-      assert.match(errMsg, /topKeys=\[id, access_token, expiresIn/)
-      assert.match(errMsg, /\.\.\.\]/)
-      assert.equal(errMsg.includes(RAW_SECRET), false, 'raw secret value must NEVER appear in seal diagnostic')
-    })
-
-    // 4b. `dual_tenant_abac: missing_denied_control_on_terminal_route` includes expected terminal route vs received control route/status
-    const wrongCtrl = signedEntry('diag-ctrl', makeStep({
-      id: 'diag-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/other/route',
-      json: { error: 'forbidden' },
-    }), { seq: 1, timestampMs: 1000 })
-    const h1 = signedEntry('diag-h1', makeStep({
-      id: 'diag-h1', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/jobs',
-      json: { jobId: 'job_99887766aa' },
-    }), { seq: 2, timestampMs: 1100 })
-    const h2 = signedEntry('diag-h2', makeStep({
-      id: 'diag-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/job_99887766aa',
-      json: { tenantId: 'org_b', rows: [{ id: 'r1', balance: 400 }] },
-    }), { seq: 3, timestampMs: 1200 })
-
-    const ctrlMiss = verifyCompositeReceipt({
-      chainId: 'fix4-ctrl-diag',
-      terminalVulnClass: 'dual_tenant_abac',
-      hops: [
-        { hopId: 'hop_1', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/jobs' }, exchangeIds: ['diag-h1'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Created export job', producedCapabilities: [], consumedCapabilities: [] },
-        { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/exports/job_99887766aa' }, exchangeIds: ['diag-h2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Fetched foreign export', producedCapabilities: [], consumedCapabilities: [] },
-      ],
-      causalEdges: [],
-      terminalImpact: {
-        terminalHopId: 'hop_2',
-        terminalExchangeId: 'diag-h2',
-        summary: 'Attempted dual-tenant confirmation with mismatched control route.',
-        claimedImpact: 'Attempted dual-tenant confirmation with mismatched control route.',
-        preChainControlExchangeIds: ['diag-ctrl'],
-        postChainReadbackExchangeIds: [],
-      },
-      replayMode: 'fresh_clean_replay',
-    }, { entries: [wrongCtrl, h1, h2] }, { signingKey: SIGNING_KEY, attackerPersonas: ['member_a'], autoDagAugmenter: augmentCompositeReceiptWithAutoDag })
-
-    assert.equal(ctrlMiss.confirmed, false)
-    assert.match(ctrlMiss.reason, /missing_denied_control_on_terminal_route/)
-    assert.match(ctrlMiss.reason, /expected=GET \/api\/v1\/exports\/:id/)
-    assert.match(ctrlMiss.reason, /received=\[GET \/api\/v1\/other\/route \(403\)\]/)
-
-    // 4c. `composite_schema` failure includes schema issue path + terminal route context
-    const schemaFail = verifyCompositeReceipt({
-      chainId: '',
-      terminalVulnClass: 'dual_tenant_abac',
-      hops: [{ hopId: 'hop_1', target: { origin: ORIGIN, pathAndQuery: '/api/v1/exports/12345' }, claimedDelta: 'x' }],
-      terminalImpact: { terminalHopId: 'hop_1' },
-    }, { entries: [] })
-    assert.equal(schemaFail.confirmed, false)
-    assert.equal(schemaFail.failedStage, 'schema')
-    assert.match(schemaFail.reason, /Schema validation failed:/)
-    assert.match(schemaFail.reason, /terminalRoute=\/api\/v1\/exports\/:id/)
   })
 })

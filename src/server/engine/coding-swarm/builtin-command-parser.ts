@@ -6,8 +6,20 @@
  *   - Heredocs (`<<'EOF'`, `<<"EOF"`, `<<EOF`, `<<-EOF`) are extracted BEFORE argv splitting, so apostrophes and
  *     quotes inside a heredoc body (e.g. JS comments in a verification script) never surface as `unbalanced quotes`.
  *     The body is taken literally (no `$var` expansion: there is no shell on the host side).
- *   - A single `|` may send builtin output to a read-only sandbox filter. Chaining, redirections and shell
- *     substitutions are refused with `exit=2`.
+ *   - A single `|` may send builtin output to one stdin-only sandbox filter (`jq`, `rg`, `head`, `tail`, `sed -n`
+ *     line ranges). Chaining, redirections and shell substitutions are refused with `exit=2`, except the inert forms
+ *     a host builtin never needs a shell for: a `2>&1` word, leading `cd <dir> &&` segments, and markdown backticks
+ *     inside double-quoted `kovo-board` text (literal: no shell ever expands them).
+ *   - A sequential `&&` / `;` list whose every command is a host builtin
+ *     (`kovo-board note "..." ; kovo-run --prove ...`) is a `builtin_chain`: the host runs its steps in order and
+ *     stops at the first non-zero exit (fail-fast for `;` too). No shell is involved, so one non-builtin command
+ *     anywhere in the list refuses the whole call. Leading inert `cd <dir>` / `set <options>` segments are peeled.
+ *   - Board text is literal prose: after `kovo-board note|fact` (or `kovo-board lead <targetArea>`) every word up to
+ *     the next `&&`, `||`, `;`, `|` or newline is text, so parentheses, `->`, `<`, `>`, `&`, `#`, `$(`, backticks and
+ *     a lone apostrophe (`it's`) are characters, never subshells, redirections or quote errors. No shell ever reads
+ *     board text (the board is host-side), so nothing in it can execute.
+ *   - `kovo-run --prove ... --compact` (standalone call, no explicit pipe) renders the verdict as one compact JSON
+ *     line through the builtin pipe (`COMPACT_PROVE_PIPE`); non-JSON output passes through unchanged.
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
  *
  * Non-builtin commands are classified `shell` and passed through untouched (the real shell parses them).
@@ -26,6 +38,15 @@ type BuiltinPipe =
   | { readonly pipeTail?: undefined }
   | { readonly pipeTail: string; readonly pipeArgv: readonly [string, ...string[]] }
 
+/** One host builtin invocation of a `builtin_chain`. */
+export interface BuiltinChainStep {
+  readonly builtin: string
+  /** Arguments after the builtin name (quote-removed). */
+  readonly argv: readonly string[]
+  /** This step's own heredoc body; a chain never takes the `stdin` argument. */
+  readonly stdin: string | undefined
+}
+
 export type ParsedCodingSwarmCommand =
   | ({
       readonly kind: 'builtin'
@@ -35,6 +56,11 @@ export type ParsedCodingSwarmCommand =
       /** Heredoc body when present, otherwise the `stdin` argument. */
       readonly stdin: string | undefined
     } & BuiltinPipe)
+  | {
+      readonly kind: 'builtin_chain'
+      /** `&&` / `;`-joined host builtins in execution order: step N+1 runs only when step N exited 0 (fail-fast). */
+      readonly steps: readonly [BuiltinChainStep, BuiltinChainStep, ...BuiltinChainStep[]]
+    }
   | { readonly kind: 'shell'; readonly command: string }
   | { readonly kind: 'error'; readonly exit: 2; readonly message: string }
 
@@ -46,6 +72,10 @@ interface Segment {
   start: number
   end: number
   unsafeSyntax: boolean
+  /** A backtick inside double quotes: literal for `kovo-board` text, refused for every other builtin. */
+  quotedBacktick: boolean
+  /** Past `kovo-board note|fact` / `kovo-board lead <targetArea>`: the rest of the segment is literal board prose. */
+  prose: boolean
 }
 
 interface PendingHeredoc {
@@ -58,12 +88,16 @@ const usage = (message: string): ParsedCodingSwarmCommand => ({ kind: 'error', e
 
 const chainRefusal = (builtin: string): ParsedCodingSwarmCommand =>
   usage(
-    `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq or rg filter. ` +
-      'Chaining, redirection and shell substitution are unsupported. Emit each command as a separate bash call.',
+    `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq, rg, head, tail or ` +
+      "sed -n '<N>,<M>p' filter. " +
+      'Only `&&` / `;` chains of host builtins (kovo-run, kovo-board) are supported; chaining with any other command, ' +
+      'redirection and shell substitution are unsupported. Emit each other command as a separate bash call.',
   )
 
 const isOpChar = (ch: string): boolean => ch === '|' || ch === '&' || ch === ';' || ch === '\n'
 const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r'
+const isWordEnd = (s: string, at: number): boolean =>
+  at >= s.length || isBlank(s[at]!) || isOpChar(s[at]!)
 
 /**
  * Lex `command` into command segments separated by shell list/pipeline operators, collecting heredoc bodies per
@@ -81,6 +115,8 @@ function lex(
     start,
     end: command.length,
     unsafeSyntax: false,
+    quotedBacktick: false,
+    prose: false,
   })
   const segments = [segment(0)]
   const operators: Operator[] = []
@@ -91,10 +127,18 @@ function lex(
   let has = false
   let i = 0
   const seg = (): Segment => segments[segments.length - 1]!
+  const boardProse = builtins.has('kovo-board')
   const flush = (): void => {
     if (has) seg().words.push(cur)
+    if (has && boardProse && !seg().prose) seg().prose = isBoardProseHead(seg().words)
     cur = ''
     has = false
+  }
+  /** One literal character of board prose. */
+  const literal = (width = 1): void => {
+    cur += command.slice(i, i + width)
+    has = true
+    i += width
   }
   const markUnsafe = (): void => {
     // A redirection or substitution immediately after a builtin name still belongs to that invocation.
@@ -175,9 +219,15 @@ function lex(
     const ch = command[i]!
     if (ch === "'" || ch === '"') {
       const end = ch === "'" ? command.indexOf("'", i + 1) : closingDoubleQuote(command, i + 1)
+      if (end < 0 && seg().prose) {
+        literal() // a lone apostrophe / quote in board prose (`it's`) is a character
+        continue
+      }
       if (end < 0) return { error: 'bash: unbalanced quotes' }
       const inner = command.slice(i + 1, end)
-      if (ch === '"' && /[`]|\$\(/.test(inner.replace(/\\[\s\S]/g, ''))) markUnsafe()
+      const unescaped = ch === '"' ? inner.replace(/\\[\s\S]/g, '') : ''
+      if (unescaped.includes('$(') && !seg().prose) markUnsafe()
+      if (unescaped.includes('`')) seg().quotedBacktick = true
       cur += ch === "'" ? inner : inner.replace(/\\(["\\$`])/g, '$1')
       has = true
       i = end + 1
@@ -185,7 +235,7 @@ function lex(
       if (command[i + 1] !== '\n') cur += command[i + 1] // backslash-newline is a line continuation
       has = has || command[i + 1] !== '\n'
       i += 2
-    } else if (ch === '#' && !has) {
+    } else if (ch === '#' && !has && !seg().prose) {
       while (i < command.length && command[i] !== '\n') i += 1 // comment to end of line
     } else if (ch === '<' && command.startsWith('<<', i) && !command.startsWith('<<<', i)) {
       flush()
@@ -197,6 +247,18 @@ function lex(
       if (delimiter === null)
         return { error: "bash: malformed heredoc operator (expected <<'EOF')" }
       pending.push({ delimiter, stripTabs, segment: seg() })
+    } else if (
+      cur === '2' &&
+      command[i - 1] === '2' &&
+      command.startsWith('>&1', i) &&
+      isWordEnd(command, i + 3)
+    ) {
+      // `2>&1` merges stderr into stdout: a host builtin has one output stream, so the word is inert.
+      cur = ''
+      has = false
+      i += 3
+    } else if (seg().prose && (ch === '<' || ch === '>')) {
+      literal()
     } else if (ch === '<' || ch === '>' || command.startsWith('&>', i)) {
       markUnsafe()
       const next = command[i + 1]
@@ -224,6 +286,8 @@ function lex(
       if (command[i + 1] === '&') {
         pushOp('&&')
         i += 2
+      } else if (seg().prose) {
+        literal() // `R&D` / `&>` in board prose: a literal ampersand
       } else {
         pushOp('&')
         i += 1
@@ -235,7 +299,8 @@ function lex(
       flush()
       i += 1
     } else {
-      if ('()`'.includes(ch) || ch === '\0' || command.startsWith('$(', i)) markUnsafe()
+      if (ch === '\0' || (!seg().prose && ('()`'.includes(ch) || command.startsWith('$(', i))))
+        markUnsafe()
       cur += ch
       has = true
       i += 1
@@ -244,11 +309,11 @@ function lex(
   flush()
   if (pending.length)
     return { error: `bash: unterminated heredoc (missing closing ${pending[0]!.delimiter} line)` }
-  // Trailing blank lines / separators leave empty segments: they are not extra commands.
+  // Trailing blank lines / `;` terminators leave empty segments: they are not extra commands.
   while (
     segments.length > 1 &&
     isEmpty(segments[segments.length - 1]!) &&
-    operators[operators.length - 1] === '\n'
+    (operators[operators.length - 1] === '\n' || operators[operators.length - 1] === ';')
   ) {
     segments.pop()
     operators.pop()
@@ -277,6 +342,16 @@ export function stripHeredocBodies(command: string): string {
 const NO_BUILTINS: ReadonlySet<string> = new Set()
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
+
+/** `kovo-board note|fact` or `kovo-board lead <targetArea>` (after wrapper prefixes): board prose follows. */
+function isBoardProseHead(words: readonly string[]): boolean {
+  const [head, verb, ...rest] = unwrapCommandPrefix(words)
+  if (head !== 'kovo-board') return false
+  return (
+    ((verb === 'note' || verb === 'fact') && rest.length === 0) ||
+    (verb === 'lead' && rest.length === 1)
+  )
+}
 
 /** These option forms take no operands and leave one filter or pattern reading stdin. */
 const PIPE_FILTER_OPTIONS = {
@@ -313,8 +388,49 @@ const PIPE_FILTER_OPTIONS = {
   },
 } as const
 
+/** `head` / `tail` count operands: `N` (tail also `+N`, counting from the start). */
+const LINE_COUNT = /^\d+$/
+const TAIL_COUNT = /^\+?\d+$/
+const COUNT_FLAGS: ReadonlyMap<string, '-n' | '-c'> = new Map([
+  ['-n', '-n'],
+  ['--lines', '-n'],
+  ['-c', '-c'],
+  ['--bytes', '-c'],
+])
+
+/** `head` / `tail` with at most one count option and no file operand, normalized to `[head, -n|-c, N]`. */
+function lineWindowPipeArgv(
+  head: 'head' | 'tail',
+  options: readonly string[],
+): readonly [string, ...string[]] | undefined {
+  const count = head === 'tail' ? TAIL_COUNT : LINE_COUNT
+  if (options.length === 0) return [head]
+  const [flag, value, ...rest] = options as [string, ...string[]]
+  if (/^-\d+$/.test(flag) && options.length === 1) return [head, '-n', flag.slice(1)]
+  const inline = /^(-[nc])(\+?\d+)$/.exec(flag) ?? /^(--lines|--bytes)=(\+?\d+)$/.exec(flag)
+  const [name, n] = inline ? [inline[1]!, inline[2]!] : [flag, value]
+  if (inline ? options.length !== 1 : rest.length !== 0) return undefined
+  const canonical = COUNT_FLAGS.get(name)
+  if (canonical === undefined || n === undefined || !count.test(n)) return undefined
+  return [head, canonical, n]
+}
+
+/** One `sed -n` print script: `;`-joined `N[,M|$]p` line-range prints and `Nq` quits (never `w`, `e`, `r`, ...). */
+const SED_PRINT_COMMAND = /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?p|\d+q)$/
+
+function sedPrintPipeArgv(options: readonly string[]): readonly [string, ...string[]] | undefined {
+  if (options.length !== 2 || options[0] !== '-n') return undefined
+  const script = options[1]!.trim()
+  const commands = script.split(';').map(c => c.trim())
+  return commands.every(c => SED_PRINT_COMMAND.test(c))
+    ? ['sed', '-n', commands.join(';')]
+    : undefined
+}
+
 function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string[]] | undefined {
   const [head, ...options] = words
+  if (head === 'head' || head === 'tail') return lineWindowPipeArgv(head, options)
+  if (head === 'sed') return sedPrintPipeArgv(options)
   if (head !== 'jq' && head !== 'rg') return undefined
   const filter = options.pop()
   const hasSeparator = options.at(-1) === '--'
@@ -355,9 +471,12 @@ function afterTimeoutPrefix(words: readonly string[]): readonly string[] | null 
   return duration !== undefined && TIMEOUT_DURATION.test(duration) ? words.slice(i + 1) : null
 }
 
+/** Operand-free exec wrappers (`time [-p]`, `command`, `nohup`): inert in front of a host-side builtin. */
+const BARE_WRAPPERS: ReadonlySet<string> = new Set(['time', 'command', 'nohup'])
+
 /**
  * Peel shell wrapper prefixes (`timeout [-k D] [-s SIG] D`, `env [KEY=VAL ...]`, bare `KEY=VAL ...` assignments,
- * stacked in any order) off a command
+ * `time [-p]`, `command`, `nohup`, stacked in any order) off a command
  * segment's words. A host builtin is served host-side under the host's own deadline and environment, so a wrapper
  * in front of it is inert there; without peeling, `timeout 120 kovo-run ...` reaches the sandbox shell (`exit=127`).
  * Words that are not a well-formed wrapper prefix are returned unchanged.
@@ -373,11 +492,41 @@ function unwrapCommandPrefix(words: readonly string[]): readonly string[] {
       let i = cur[0] === 'env' ? 1 : 0
       while (i < cur.length && ENV_ASSIGNMENT.test(cur[i]!)) i += 1
       cur = cur.slice(i)
+    } else if (BARE_WRAPPERS.has(cur[0] ?? '')) {
+      // `command -v X` / `time -f F` query or reformat instead of running X: only `time -p` is peeled.
+      cur = cur.slice(cur[0] === 'time' && cur[1] === '-p' ? 2 : 1)
     } else {
       return cur
     }
   }
 }
+
+/**
+ * Drop leading `cd <dir> &&|;` and `set <options> &&|;` segments: a host builtin runs host-side, never in the sandbox
+ * cwd or shell, so both are inert. Only a plain two-word `cd` or an option-only `set` (no substitution, redirection
+ * or heredoc) is peeled.
+ */
+function peelLeadingInert(
+  segments: readonly Segment[],
+  operators: readonly Operator[],
+): { segments: readonly Segment[]; operators: readonly Operator[] } {
+  let n = 0
+  while (n < operators.length && isChainOp(operators[n]!) && isInertPrefix(segments[n]!)) n += 1
+  return { segments: segments.slice(n), operators: operators.slice(n) }
+}
+
+const isChainOp = (op: Operator): boolean => op === '&&' || op === ';'
+
+const SET_OPTION_WORD = /^(?:[-+][A-Za-z]+|[a-z]+)$/
+
+const isInertPrefix = (s: Segment): boolean =>
+  !s.unsafeSyntax &&
+  !s.quotedBacktick &&
+  s.heredocs.length === 0 &&
+  ((s.words.length === 2 && s.words[0] === 'cd') ||
+    (s.words.length >= 2 &&
+      s.words[0] === 'set' &&
+      s.words.slice(1).every(w => SET_OPTION_WORD.test(w))))
 
 /** Index of the closing `"` (honouring backslash escapes), or -1. */
 function closingDoubleQuote(s: string, from: number): number {
@@ -410,13 +559,16 @@ export function parseCodingSwarmCommand(
     const head = unwrapCommandPrefix(trimmed.split(/[\s|&;<>]+/))[0] ?? ''
     return builtins.has(head) ? usage(lexed.error) : { kind: 'shell', command }
   }
-  const { segments, operators } = lexed
-  const builtin = builtinHeads(segments)
+  const builtin = builtinHeads(lexed.segments)
   if (builtin === undefined) return { kind: 'shell', command }
+  const { segments, operators } = peelLeadingInert(lexed.segments, lexed.operators)
+  if (operators.length > 0 && operators.every(isChainOp))
+    return builtinChain(segments, builtins, stdin) ?? chainRefusal(builtin)
   const only = segments[0]!
   const onlyWords = unwrapCommandPrefix(only.words)
   const tail = segments[1]
   if (onlyWords[0] !== builtin || only.unsafeSyntax) return chainRefusal(builtin)
+  if (only.quotedBacktick && builtin !== 'kovo-board') return chainRefusal(builtin)
   let pipe: BuiltinPipe = {}
   if (tail !== undefined) {
     if (
@@ -424,6 +576,7 @@ export function parseCodingSwarmCommand(
       operators.length !== 1 ||
       operators[0] !== '|' ||
       tail.unsafeSyntax ||
+      tail.quotedBacktick ||
       tail.heredocs.length > 0
     ) {
       return chainRefusal(builtin)
@@ -440,11 +593,98 @@ export function parseCodingSwarmCommand(
       `bash: ${builtin} received both a heredoc and the "stdin" argument; pass the script through exactly one of them`,
     )
   }
+  const argv = onlyWords.slice(1)
+  if (!isCompactProve(builtin, argv))
+    return { kind: 'builtin', builtin, argv, stdin: heredoc ?? stdinArg, ...pipe }
+  // `--compact` selects the compact pipe; an explicit filter already decides the output shape and wins.
+  const compactPipe = pipe.pipeTail === undefined ? COMPACT_PROVE_PIPE : pipe
   return {
     kind: 'builtin',
     builtin,
-    argv: onlyWords.slice(1),
+    argv: withoutCompact(argv),
     stdin: heredoc ?? stdinArg,
-    ...pipe,
+    ...compactPipe,
+  }
+}
+
+const COMPACT_FLAG = '--compact'
+
+/** `kovo-run --prove ... --compact`: the verdict is requested as one compact JSON line. */
+const isCompactProve = (builtin: string, argv: readonly string[]): boolean =>
+  builtin === 'kovo-run' && isProveArgv(argv) && argv.includes(COMPACT_FLAG)
+
+const withoutCompact = (argv: readonly string[]): readonly string[] =>
+  argv.filter(a => a !== COMPACT_FLAG)
+
+/**
+ * The `--compact` prove filter: the whole output re-serialized as one compact JSON line when it parses as JSON (every
+ * verdict, rejection and prove usage error does), otherwise passed through verbatim (host error text is never lost).
+ */
+const COMPACT_PROVE_FILTER = '. as $raw | try (fromjson | tojson) catch $raw'
+const COMPACT_PROVE_PIPE = {
+  pipeTail: `jq -Rsr '${COMPACT_PROVE_FILTER}'`,
+  pipeArgv: ['jq', '-Rsr', COMPACT_PROVE_FILTER],
+} as const satisfies BuiltinPipe
+
+/**
+ * A sequential `&&` / `;` list of host builtins only, or `undefined` when any step is not a plain host builtin invocation
+ * (non-builtin head, substitution / redirection, a backtick outside `kovo-board` text, or a second heredoc).
+ * The `stdin` argument is ambiguous across steps (which one reads it?), so a chain refuses it.
+ */
+function builtinChain(
+  segments: readonly Segment[],
+  builtins: ReadonlySet<string>,
+  stdin: string | undefined,
+): ParsedCodingSwarmCommand | undefined {
+  const steps: BuiltinChainStep[] = []
+  for (const s of segments) {
+    const [head, ...argv] = unwrapCommandPrefix(s.words)
+    if (head === undefined || !builtins.has(head) || s.unsafeSyntax) return undefined
+    if (s.quotedBacktick && head !== 'kovo-board') return undefined
+    if (s.heredocs.length > 1) return usage(`bash: ${head} accepts at most one heredoc`)
+    if (isCompactProve(head, argv)) {
+      return usage(
+        `bash: ${COMPACT_FLAG} applies to a standalone kovo-run --prove call only (a chain step's output is ` +
+          'not filtered); run the prove as its own bash call',
+      )
+    }
+    steps.push({ builtin: head, argv, stdin: s.heredocs[0] })
+  }
+  const [first, second, ...rest] = steps
+  if (first === undefined || second === undefined) return undefined
+  if (stdin !== undefined && stdin !== '') {
+    return usage(
+      'bash: a chain of host builtins cannot take the "stdin" argument (which step reads it is ambiguous); ' +
+        "give the step that needs a script its own <<'EOF' heredoc",
+    )
+  }
+  return { kind: 'builtin_chain', steps: [first, second, ...rest] }
+}
+
+/** `--prove` / `--prove=<oracle>` in a `kovo-run` argv: the run settles through the confirmation kernel. */
+export const isProveArgv = (argv: readonly string[]): boolean =>
+  argv.some(a => a === '--prove' || a.startsWith('--prove='))
+
+/** A kernel-settled builtin step: `kovo-run --prove` (and historical `kovo-prove` rows read from transcripts). */
+const isProveStep = (builtin: string, argv: readonly string[]): boolean =>
+  builtin === 'kovo-prove' || (builtin === 'kovo-run' && isProveArgv(argv))
+
+/**
+ * True when any step of a parsed call is settled by the confirmation kernel. The ONE prove classifier for the
+ * scheduler and the transcript reader; exhaustive, so a new parse variant fails typecheck instead of being dropped.
+ */
+export function hasProveStep(parsed: ParsedCodingSwarmCommand): boolean {
+  switch (parsed.kind) {
+    case 'builtin':
+      return isProveStep(parsed.builtin, parsed.argv)
+    case 'builtin_chain':
+      return parsed.steps.some(s => isProveStep(s.builtin, s.argv))
+    case 'shell':
+    case 'error':
+      return false
+    default: {
+      const unhandled: never = parsed
+      throw new Error(`unhandled coding swarm parse variant: ${JSON.stringify(unhandled)}`)
+    }
   }
 }

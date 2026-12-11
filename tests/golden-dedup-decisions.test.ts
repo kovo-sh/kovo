@@ -81,15 +81,15 @@ describe('golden: endpoint and origin primitives', () => {
     const table: Array<[string, boolean]> = [
       ['', false],
       ['   ', false],
-      // Exact shared auth/session/health endpoints only: root, status/metrics, other `/oauth/*` steps, and
-      // well-known/static/public trees stay distinct dedup keys (narrower than `isSharedUtilityRoute`).
-      ['/', false],
-      ['/api/status', false],
-      ['/metrics', false],
-      ['/auth/callback', true],
+      // Exact-endpoint layer of the one shared vocabulary: open subtrees and resource instances are never generic.
+      ['/', true],
+      ['/api/status', true],
+      ['/metrics', true],
+      ['/auth/callback', false],
       ['/oauth/authorize', false],
       ['/.well-known/jwks.json', false],
       ['/api/public/invoices/:id', false],
+      ['/static/reports/:id', false],
       ['/auth/callback/extra', false],
       ['/login', true],
       ['/login/', true],
@@ -101,8 +101,10 @@ describe('golden: endpoint and origin primitives', () => {
       ['/healthz', true],
       ['/oauth/token', true],
       ['/auth', true],
-      ['/auth/refresh', true],
+      ['/auth/refresh', false],
       ['/api/session', true],
+      ['/auth/session', true],
+      ['/api/public/invoices', false],
       ['/api/login/history', false],
       ['/api/users/me', false],
       ['/api/orders/:id', false],

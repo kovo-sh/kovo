@@ -11,6 +11,7 @@ import { main as arenaMain } from '../scripts/arena-race.ts'
 import { validateExperimentsDir } from '../scripts/check-experiments.ts'
 import {
   evaluateSmokeLiveness,
+  main as smokeMain,
   parseSmokeArgs,
   parseSmokeTelemetry,
   runLiveSmoke,
@@ -18,6 +19,7 @@ import {
 } from '../scripts/experiment-smoke.ts'
 import type { ExperimentSmokeTelemetry } from '../scripts/experiment-smoke.ts'
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
+import { runCliMain } from './helpers/run-cli-main.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
@@ -409,9 +411,15 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     assert.deepEqual(seenAuth.get(new URL(twinBase()).origin), ['Bearer twin-only'])
   })
 
-  it('auto-discovers the twin personas.json by origin beside a warm-farm --personas-json', async () => {
+  it('auto-discovers the twin personas.json by origin beside a warm-farm --personas-json', async t => {
     const state = mkdtempSync(join(tmpdir(), 'kovo-smoke-state-'))
     tmpRoots.push(state)
+    // The env override outranks the beside-the-file fallback; the gate's suite sandbox sets it (GATE-HOST-ISOLATION).
+    const warmFarmEnv = process.env.KOVO_WARM_FARM_STATE_DIR
+    delete process.env.KOVO_WARM_FARM_STATE_DIR
+    t.after(() => {
+      if (warmFarmEnv !== undefined) process.env.KOVO_WARM_FARM_STATE_DIR = warmFarmEnv
+    })
     const write = (name: string, doc: unknown): string => {
       mkdirSync(join(state, name))
       writeFileSync(join(state, name, 'personas.json'), JSON.stringify(doc))
@@ -508,11 +516,14 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
 })
 
 describe('experiment-smoke CLI', () => {
+  // One real-process spawn keeps the CLI entrypoint (argv + process.exit) covered end to end;
+  // the remaining exit-code contracts run main() in-process.
   const cli = (args: string[]) =>
     spawnSync(process.execPath, ['scripts/experiment-smoke.ts', ...args], {
       cwd: ROOT,
       encoding: 'utf8',
     })
+  const inProc = (args: string[]) => runCliMain(smokeMain, args)
 
   it('--engine coding-swarm-coordinator --dry-run --json exits 0 with the smoke plan', () => {
     const res = cli(['--engine', 'coding-swarm-coordinator', '--dry-run', '--json'])
@@ -527,29 +538,28 @@ describe('experiment-smoke CLI', () => {
     )
   })
 
-  it('fails an unknown engine as a usage error', () => {
-    assert.equal(cli(['--engine', 'not-registered', '--dry-run']).status, 2)
+  it('fails an unknown engine as a usage error', async () => {
+    assert.equal((await inProc(['--engine', 'not-registered', '--dry-run'])).status, 2)
   })
 
-  it('--telemetry-json exits 0 when alive and 1 with the failed check id otherwise', () => {
+  it('--telemetry-json exits 0 when alive and 1 with the failed check id otherwise', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-smoke-tel-'))
     tmpRoots.push(dir)
     const ok = join(dir, 'ok.json')
     const dead = join(dir, 'dead.json')
     writeFileSync(ok, JSON.stringify(alive))
     writeFileSync(dead, JSON.stringify({ ...alive, toolArgParseErrors: 2 }))
-    assert.equal(cli(['--engine', 'default', '--telemetry-json', ok]).status, 0)
-    const res = cli(['--engine', 'default', '--telemetry-json', dead, '--json'])
+    assert.equal((await inProc(['--engine', 'default', '--telemetry-json', ok])).status, 0)
+    const res = await inProc(['--engine', 'default', '--telemetry-json', dead, '--json'])
     assert.equal(res.status, 1)
     assert.deepEqual(JSON.parse(res.stdout).failedChecks, ['tool_arg_single_encode'])
   })
 })
 
 describe('arena-race First-Contact Liveness preflight', () => {
-  const arenaCli = (args: string[]) =>
-    spawnSync(process.execPath, ['scripts/arena-race.ts', ...args], { cwd: ROOT, encoding: 'utf8' })
-  const dryPlan = (extra: string[]) => {
-    const res = arenaCli([
+  // arena-race's real-process spawn lives in experiment-harness-arch.test.ts (--dry-run placement).
+  const dryPlan = async (extra: string[]) => {
+    const res = await runCliMain(arenaMain, [
       ...['--engines', 'default,coding-swarm-coordinator', '--apps', 'app1,app2', '--dry-run'],
       ...extra,
     ])
@@ -560,8 +570,8 @@ describe('arena-race First-Contact Liveness preflight', () => {
     }
   }
 
-  it('--dry-run plans the preflight on the first app by default', () => {
-    const plan = dryPlan([])
+  it('--dry-run plans the preflight on the first app by default', async () => {
+    const plan = await dryPlan([])
     assert.deepEqual(plan.smokePreflight, {
       enabled: true,
       firstTarget: 'app1',
@@ -570,8 +580,8 @@ describe('arena-race First-Contact Liveness preflight', () => {
     assert.equal(plan.steps.length, 4)
   })
 
-  it('--dry-run --skip-smoke disables the preflight', () => {
-    assert.equal(dryPlan(['--skip-smoke']).smokePreflight.enabled, false)
+  it('--dry-run --skip-smoke disables the preflight', async () => {
+    assert.equal((await dryPlan(['--skip-smoke'])).smokePreflight.enabled, false)
   })
 
   const runs = { alive: 0, dead: 0 }

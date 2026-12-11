@@ -28,5 +28,13 @@ refused only for its entity references (undeclared named entity, bare `&`) decod
 non-truncated `opaque` here, re-opening the same header_contract CORS confirmation. Fixed: `extractWireLeafSet` also
 truncates when `xmlRefusedForEntities` (the same `tokenizeXml` accepts the body once every `&` is escaped);
 structurally malformed markup (HTML5 shells) stays leaf-less as on `main`, so no TP flips. Pinned by
-`tests/parity/corpus/c23-fp-cors-sniffed-xml-anon-control-entity-refused.json`. Open: sniffed bodies refused for
-non-entity constructs (DTD internal subset, duplicate / unseparated attributes) are still non-truncated `opaque`.
+`tests/parity/corpus/c23-fp-cors-sniffed-xml-anon-control-entity-refused.json`.
+
+Post-merge review `pmr-e2d17447c96b` (R6): the entity-only check left the rest of the failure class open. Sniffed
+bodies refused for a non-entity strictness rule (DTD internal subset, duplicate / unseparated attributes, lowercase or
+in-body markup declarations, non-name characters) still decoded as XML leaves on `main` but came back non-truncated
+`opaque`. Fixed at the source: `xmlRefusedForEntities` is replaced by `xmlRefusedForStrictness`, which runs the same
+`tokenizeXml` walk in a structure-only mode that tolerates every strictness rule but still needs one tag-balanced root.
+Any sniffed body the strict walk refuses but the structure-only walk accepts reports `truncated`. HTML5 shells with void
+elements still fail the structure-only walk and stay leaf-less. Pinned by
+`tests/parity/corpus/c23-fp-cors-sniffed-xml-anon-control-strictness-refused.json`.
