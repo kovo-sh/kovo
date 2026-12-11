@@ -249,6 +249,10 @@ describe('c) victim_object_binding_missing reports anchor + publicness facts (ke
       )
       assert.match(
         hint,
+        /anchorRootIds=\[id:string\(36\):self\] probeSegMatch=\[key@seg2 after "items" idKeyed=false\]/,
+      )
+      assert.match(
+        hint,
         anonStatus === 403
           ? /adoptShadowedByMint=true \(1 kovo\.adopt call\(s\) ignored/
           : /adoptShadowedByMint=false/,
