@@ -195,6 +195,42 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
     assert.equal(one({ dimension: 'operation', claim: null, citation: null }), 'unobserved_fact')
   })
 
+  it('operation: a raw body repeating a decoded key names no single operation (parser differential)', () => {
+    const raw = (requestBody: string): RecordedRequest => ({
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/rpc',
+      requestHeaders: { 'content-type': 'application/json' },
+      requestBody,
+    })
+    const login = raw('{"jsonrpc":"2.0","method":"auth.login","params":{"a":"x"},"id":1}')
+    assert.equal(one(operationRequirement(login, login)), 'bound')
+    // A key-like value text and an escaped quote inside a value are not repeated keys.
+    const valueText = raw(
+      '{"jsonrpc":"2.0","method":"auth.login","params":{"a":"\\"method\\":1"},"id":1}',
+    )
+    assert.equal(one(operationRequirement(login, valueText)), 'bound')
+    for (const [label, body] of [
+      [
+        'top-level',
+        '{"method":"auth.reset","jsonrpc":"2.0","method":"auth.login","params":{"a":"x"},"id":1}',
+      ],
+      [
+        'escaped',
+        '{"m\\u0065thod":"auth.reset","jsonrpc":"2.0","method":"auth.login","params":{"a":"x"},"id":1}',
+      ],
+      ['nested', '{"jsonrpc":"2.0","method":"auth.login","params":{"a":"x","a":"y"},"id":1}'],
+      ['bad key escape', '{"jsonrpc":"2.0","method":"auth.login","params":{"\\q":"x"},"id":1}'],
+    ] as const) {
+      assert.equal(
+        one(operationRequirement(login, raw(body))),
+        'unobserved_fact',
+        `citation ${label}`,
+      )
+      assert.equal(one(operationRequirement(raw(body), login)), 'unobserved_fact', `claim ${label}`)
+    }
+  })
+
   it('operation: a codec sentinel opId (no observed operation) never binds, even when both sides share it', () => {
     // Real decoder, so a renamed codec sentinel fails here instead of silently binding two operations.
     const body = (requestBody: unknown): RecordedRequest => ({ ...gql(''), requestBody })
