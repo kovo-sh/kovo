@@ -84,6 +84,7 @@ describe('session static surface', () => {
       assignmentId: 'asg_1',
       repoDir: root,
       runtimeServerActions: [],
+      deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.deepEqual(
       surface.routeIr.map(r => r.sourceFile.split('/')[1]).sort(),
@@ -123,6 +124,7 @@ describe('session static surface', () => {
       assignmentId: 'asg_3',
       repoDir: null,
       runtimeServerActions: [],
+      deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(empty.routeIr.length + empty.diskSdlOperations.length, 0)
     assert.equal(blackBox.events.length, 0)
@@ -135,6 +137,7 @@ describe('session static surface', () => {
       assignmentId: 'asg_4',
       repoDir: fixture(MONOREPO),
       runtimeServerActions: [],
+      deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(none.routeIr.length, 0)
     assert.equal(aborted.events.length, 0)

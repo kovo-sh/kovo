@@ -27,6 +27,7 @@ import { ancestorDirs, readWorkspaceManifests } from '../route-ir/workspace-pack
 import { staticFlagOf, topLevelItems, type FlagGrantIndex } from './policy-nest-permission-flags.ts'
 import { unresolvedCallCandidates, unresolvedCallersOf } from './policy-unresolved-callers.ts'
 import { isVacuousGuardLabel, type GuardVerdictIndex } from './guard-body-liveness.ts'
+import { replaceQuotedLiterals } from './source-string-mask.ts'
 
 /** Per-handler ceiling on resolved callee guards (scan stays linear; hitting it marks the policy model `truncated`). */
 export const MAX_CALLEE_GUARDS_PER_UNIT = 8
@@ -638,7 +639,7 @@ export { buildPolicyGuardIndex, collectMixinFactoryVerdicts, withMixinFactoryVer
 
 // ---- source block grammar (shared by the extractor and its schema parser) ----------------------------------------
 
-export const stripStrings = (l: string): string => l.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""').replace(/\/\/.*$/, '')
+export const stripStrings = (l: string): string => replaceQuotedLiterals(l, () => '""').replace(/\/\/.*$/, '')
 export const indentOf = (l: string): number => l.length - l.trimStart().length
 /** Last line (0-based) of the block opened at `start`: brace balance, or indentation for Python / Ruby. */
 export function blockEnd(lines: readonly string[], start: number, brace: boolean): number {

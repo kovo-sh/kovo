@@ -59,6 +59,7 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     assignmentId: 'asg_org',
     repoDir: root,
     runtimeServerActions: [],
+    deadlineMs: Number.POSITIVE_INFINITY,
   })
   const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
   assert.ok(built, 'session.static_surface.built emitted')
@@ -106,6 +107,7 @@ test('a single (non-org) repo mount reports one detected repo', () => {
     assignmentId: 'asg_single',
     repoDir: root,
     runtimeServerActions: [],
+    deadlineMs: Number.POSITIVE_INFINITY,
   })
   const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
   assert.equal(built?.reposDetected, 1)

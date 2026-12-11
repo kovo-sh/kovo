@@ -13,6 +13,7 @@
  */
 import { POLICY_ROLE_KEY_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { stripStrings } from './policy-callee-guards.ts'
+import { replaceQuotedLiterals } from './source-string-mask.ts'
 
 /** Role vocabulary of the extractor (injected so this module carries no word list of its own). */
 export interface RoleSetTools {
@@ -29,7 +30,6 @@ const SCALAR_LITERAL_RE =
   /^(?:'[^']*'|"[^"]*"|[A-Z]\w*(?:\.\w+)+|[\w$]+(?:\.[\w$]+)*\.[A-Z]\w*|:\w+|[A-Z][A-Z0-9_]+)$/
 const IDENT_RE = /^[A-Za-z_$][\w$.]*$/
 const OBJECT_KEY_RE = /^[A-Za-z_$][\w$]*\s*:\s*(?!:)/
-const STRING_RE = /(["'`])(?:\\.|(?!\1).)*\1/g
 const ROLE_KEY_LINE_RE = /\broles?\s*:/
 
 /** Every token of an allow-set literal resolves to a privileged role, else `[]`. */
@@ -51,7 +51,7 @@ const listRoles = (list: string, tools: RoleSetTools): string[] =>
 
 /** Top-level comma-separated arguments (string-masked bracket depth; an unbalanced tail stays one argument). */
 function topLevelArgs(text: string): string[] {
-  const mk = text.replace(STRING_RE, q => '_'.repeat(q.length)) // length-preserving string mask
+  const mk = replaceQuotedLiterals(text, q => '_'.repeat(q.length)) // length-preserving string mask
   const out: string[] = []
   let depth = 0,
     from = 0
