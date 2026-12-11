@@ -308,7 +308,11 @@ export function isCrossTenantOwnerPair(
 ): boolean {
   const oh = (owner.handle ?? '').trim(),
     ah = (attacker.handle ?? '').trim()
-  if (isUnauthenticatedPersonaId(oh) || isUnauthenticatedPersonaId(ah) || oh.toLowerCase() === ah.toLowerCase())
+  if (
+    isUnauthenticatedPersonaId(oh) ||
+    isUnauthenticatedPersonaId(ah) ||
+    oh.toLowerCase() === ah.toLowerCase()
+  )
     return false
   if (owner.multiTenant || attacker.multiTenant) return false
   if (MULTI_TENANT_ALIAS_RE.test(oh) || MULTI_TENANT_ALIAS_RE.test(ah)) return false

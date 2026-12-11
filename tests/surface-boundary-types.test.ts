@@ -44,13 +44,30 @@ describe('AuthenticatedPersona boundary (fail-closed)', () => {
   })
 
   test('isUnauthenticatedPersonaId is the normalized view of the one alias table (guest stays a persona)', () => {
-    for (const id of ['', '  ', null, undefined, ' Anon ', 'anonymous', 'ANONYMOUS', 'unauthenticated']) {
+    for (const id of [
+      '',
+      '  ',
+      null,
+      undefined,
+      ' Anon ',
+      'anonymous',
+      'ANONYMOUS',
+      'unauthenticated',
+    ]) {
       assert.equal(isUnauthenticatedPersonaId(id), true, String(id))
     }
     for (const id of ['guest', 'public', 'org_a_owner', 'anon_user']) {
       assert.equal(isUnauthenticatedPersonaId(id), false, id)
     }
-    for (const id of ['anon', 'anonymous', 'unauthenticated', 'guest', 'public', 'org_a_owner', ' Anon ']) {
+    for (const id of [
+      'anon',
+      'anonymous',
+      'unauthenticated',
+      'guest',
+      'public',
+      'org_a_owner',
+      ' Anon ',
+    ]) {
       const viaTable = canonicalPersonaId(id.trim().toLowerCase()) === ANONYMOUS_PERSONA
       assert.equal(isUnauthenticatedPersonaId(id), viaTable, id)
     }
