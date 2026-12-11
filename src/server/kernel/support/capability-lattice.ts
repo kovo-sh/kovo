@@ -344,9 +344,20 @@ const pctDecode = (s: string): string =>
   s.replace(/(?:%[0-9a-f]{2})+/gi, m =>
     new TextDecoder().decode(Uint8Array.from(m.slice(1).split('%'), h => parseInt(h, 16))),
   )
+/** Lenient JSON `\uXXXX` / `\"` and XML numeric char-ref decode (out-of-range refs stay raw). */
+const unescapeText = (s: string): string =>
+  s.replace(
+    /\\u([0-9a-f]{4})|\\(["\\/])|&#x([0-9a-f]{1,6});|&#([0-9]{1,7});/gi,
+    (m, u?: string, c?: string, hx?: string, dec?: string) => {
+      if (c) return c
+      const cp = u ? parseInt(u, 16) : hx ? parseInt(hx, 16) : parseInt(dec ?? '', 10)
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m
+    },
+  )
 /**
  * Delimited, case-folded mention of `subject` anywhere in the request body text (keys, structured part bodies, list
- * values, raw or percent-decoded): a body mentioning it without an exact leaf match is never proven absent.
+ * values; raw, percent-decoded, or JSON/XML-unescaped): a body mentioning it without an exact leaf match is never
+ * proven absent.
  */
 function mentionsSubject(f: CapabilityFact, subject: string): boolean {
   let text = typeof f.requestBody === 'string' ? f.requestBody : ''
@@ -358,7 +369,8 @@ function mentionsSubject(f: CapabilityFact, subject: string): boolean {
       return true
     }
   }
-  text = `${text}${SEP}${pctDecode(text.replaceAll('+', ' '))}`.toLowerCase()
+  const pct = pctDecode(text.replaceAll('+', ' '))
+  text = [text, pct, unescapeText(text), unescapeText(pct)].join(SEP).toLowerCase()
   for (const needle of new Set([subject, norm(encodeURIComponent(subject))]))
     for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1))
       if (!isWordChar(text[i - 1]) && !isWordChar(text[i + needle.length])) return true

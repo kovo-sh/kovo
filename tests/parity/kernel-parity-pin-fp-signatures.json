@@ -603,6 +603,7 @@
     "r305-c32-causal-t3a-workspace-switch-fp",
     "r305-c32-causal-t3b-owner-only-edit-view-fp",
     "r305-c32-causal-t3b-team-readable-announcement-fp",
+    "r305-bh60-escaped-handle-json-part-epoch-fp",
     "r305-bh60-multipart-json-part-epoch-fp",
     "r305-k3-lattice-deep-body-epoch-counter-drop-fp",
     "r305-k3-stepup-readback-reflection-fp",

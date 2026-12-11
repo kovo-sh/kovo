@@ -40,3 +40,10 @@
   `CapabilityFact` carries no body-size field.
 - A form-encoded mutation that names the target in its body now binds (`mutation_not_target_bound` used to reject
   it), matching the JSON-body behavior that was already there.
+- Second R3-05 review (`r305-bh60-escaped-handle-json-part-epoch-fp`): `mentionsSubject` scanned only raw and
+  percent-decoded text, so a structured part produced by an ASCII-safe serializer (JSON `\uXXXX`, XML numeric char
+  refs, e.g. a non-ASCII handle under Python `ensure_ascii`) still proved the principal absent and the stale witness
+  confirmed. The mention scan now also reads a lenient JSON/XML-unescaped copy (strictly more fail-closed). Pinned
+  with multipart JSON, form-held JSON and multipart XML variants, each with an escaped third-member twin that still
+  confirms. The `kernel-manifest.json` delta only records the new `intra-tenant-rbac` reachability through
+  `wire-leaves.ts`.

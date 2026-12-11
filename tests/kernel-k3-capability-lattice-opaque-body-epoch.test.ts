@@ -254,3 +254,45 @@ test('BH60 review FP: a principal mentioned inside an undecoded structure fails 
     )
   }
 })
+
+// Second R3-05 review (r305-bh60-escaped-handle-json-part-epoch-fp): an ASCII-safe serializer spells the principal with
+// JSON `\uXXXX` escapes or XML numeric char refs inside a structured part, which a raw / percent-decoded mention scan
+// never sees. Escapes are decoded before a principal is proven absent; escaped third-member twins still confirm.
+test('BH60 review FP: a principal spelled with JSON / XML escapes inside a structured part fails closed', () => {
+  const MP = 'multipart/form-data; boundary=b1'
+  const esc = (who: string) =>
+    [...who].map(c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
+  const ref = (who: string) => [...who].map(c => `&#x${c.charCodeAt(0).toString(16)};`).join('')
+  const variants: ReadonlyArray<readonly [string, (who: string) => RawFactExchangeInput]> = [
+    [
+      'multipart JSON part, \\u-escaped handle',
+      who =>
+        rawWrite(
+          `--b1\r\nContent-Disposition: form-data; name="operations"\r\nContent-Type: application/json\r\n\r\n` +
+            `{"members":[{"handle":"${esc(who)}","level":"x2"}]}\r\n--b1--\r\n`,
+          MP,
+        ),
+    ],
+    [
+      'form value holding JSON with a \\u-escaped handle',
+      who => rawWrite(`payload=${encodeURIComponent(`{"member":"${esc(who)}"}`)}`, FORM),
+    ],
+    [
+      'multipart XML part, char-ref handle',
+      who =>
+        rawWrite(
+          `--b1\r\nContent-Disposition: form-data; name="doc"\r\nContent-Type: application/xml\r\n\r\n` +
+            `<m handle="${ref(who)}" level="x2"/>\r\n--b1--\r\n`,
+          MP,
+        ),
+    ],
+  ]
+  for (const [label, write] of variants) {
+    assert.deepEqual(verdict(write('p')), UNSEEN, label)
+    assert.deepEqual(
+      verdict(write('zz')),
+      CONFIRMED,
+      `${label}: escaped third-member twin keeps evidence`,
+    )
+  }
+})
