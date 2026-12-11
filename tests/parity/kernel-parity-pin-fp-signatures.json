@@ -547,6 +547,9 @@
     "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
     "r305-bh48-authz-own-delete-post-delete-peer-404-fp"
   ],
+  "proof_receipt/impact:oracle_disagreement:control_origin_mismatch": [
+    "c10-fp-tenancy-anon-control-cross-origin-read"
+  ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
     "r305-bl-del-rar-full-shape-self-read-bola-fp",
     "bl-del-k5-cross-tenant-class-own-tenant-stub-opus-bypass-fp",

@@ -117,12 +117,13 @@ function flowInput(mut: { probeCookie?: boolean; probeTenant?: null } = {}): Flo
     return { ...rest, requestHeaderBytes: headers }
   }
   const factLog: FlowCanaryFact[] = [
-    fact({ exchangeId: 'seed', seq: 2, principalId: 'alice', tenantId: 'org-a', status: 201, requestTarget: 'POST /api/notes',
+    fact({ exchangeId: 'seed', seq: 2, principalId: 'alice', tenantId: 'org-a', status: 201, origin: 'http://127.0.0.1:4400', requestTarget: 'POST /api/notes',
       headers: 'content-type: application/json', requestBytes: `{"body":"${FLOW_CANARY}"}`, responseBytes: '{"id":"n1"}' }),
     fact({ exchangeId: 'probe', seq: 3, principalId: 'mallory', tenantId: 'probeTenant' in mut ? null : 'org-b', status: 200,
+      origin: 'http://127.0.0.1:4400',
       requestTarget: 'GET /api/notes/n1', headers: `accept: application/json${mut.probeCookie ? `\r\ncookie: ${PROBE_SESSION_COOKIE}` : ''}`,
       requestBytes: '', responseBytes: `{"id":"n1","body":"${FLOW_CANARY}"}` }),
-    fact({ exchangeId: 'anon', seq: 4, principalId: 'anon', tenantId: null, isAnonymous: true, status: 401, requestTarget: 'GET /api/notes/n1',
+    fact({ exchangeId: 'anon', seq: 4, principalId: 'anon', tenantId: null, isAnonymous: true, status: 401, origin: 'http://127.0.0.1:4400', requestTarget: 'GET /api/notes/n1',
       headers: 'accept: application/json', requestBytes: '', responseBytes: '{"error":"authentication_required"}' }),
   ]
   return {

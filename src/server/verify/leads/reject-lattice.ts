@@ -178,6 +178,12 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // is missing evidence the host re-supplies, like `missing_valid_control`, never a refutation (a retest stays
   // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
   anti_abuse_operation_unobserved: F,
+  // C-BIND-2D: the same mapper's missing-evidence spelling for each migrated oracle (unparseable origin / opaque decode).
+  anon_origin_unobserved: F,
+  auth_state_machine_control_operation_unobserved: F,
+  auth_state_machine_readback_operation_unobserved: F,
+  control_operation_unobserved: F,
+  xss_clean_twin_origin_unobserved: F,
   // C23 W0: malformed / mis-shaped conservation or temporal-revocation evidence (never a lead).
   missing_input: I,
   invalid_leaf_path: I,

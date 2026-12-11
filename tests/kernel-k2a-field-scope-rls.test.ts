@@ -226,6 +226,14 @@ test('FP: persona alias (p_low reuses p_priv credentials) and a bypass under a f
 
 /* ───────────── R3-05 independent post-merge review (v11-m4b-k2a) hardening regressions ───────────── */
 
+test('FP: masks replayed only on another origin do not bracket the bypass (bindEvidence operation); clean twin confirms', () => {
+  const other = { origin: 'https://gateway.test' }
+  const v = run([mintEx(), privRead(), gql(3, 'bob', CANON_Q, 200, { data: { employee: empNode(null) }, errors: [forbidden] }, other),
+    lowNestedBypass(4), gql(5, 'bob', CANON_Q, 200, { data: { employee: empNode(null) }, errors: [forbidden] }, other)])
+  assertRejected(v, 'witness_session_unbound')
+  assert.equal(run(gqlBase()).confirmed, true)
+})
+
 const b64 = (s: string): string => Buffer.from(s).toString('base64')
 const anonRead = (seq: number, persona: string | null, extra: Partial<Ex>): Ex => gql(seq, persona, CANON_Q, 200, { data: { employee: empNode(C) } }, extra)
 

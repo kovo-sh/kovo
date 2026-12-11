@@ -170,6 +170,41 @@ test('FP: missing / non-failing / unpaired negative control', () => {
     'control_not_paired',
   )
 })
+test('FP: negative control on another decoded operation of a multiplexed route is unbound (bindEvidence); twin confirms', () => {
+  const rpc = (
+    id: string,
+    seq: number,
+    status: number,
+    method: string,
+    params: Record<string, string>,
+    res: unknown,
+  ): Ex =>
+    ex(id, seq, 'mallory', 'POST', '/rpc', status, { jsonrpc: '2.0', id: 1, method, params }, res, {
+      requestHeaders: { authorization: ATT, 'content-type': 'application/json' },
+    })
+  const denied = { jsonrpc: '2.0', id: 1, error: { code: -32003, message: 'forbidden' } }
+  const stepRpc = rpc(
+    'step',
+    3,
+    200,
+    'invitation.accept',
+    { code: 'inv-code-1', role: 'admin' },
+    { jsonrpc: '2.0', id: 1, result: { ok: true } },
+  )
+  const other = rpc('ctl', 2, 403, 'invitation.preview', { code: 'inv-code-1' }, denied)
+  expectReject(
+    run([base(), other, stepRpc, read()]),
+    'auth_state_machine_control_operation_unbound',
+  )
+  const twin = run([
+    base(),
+    rpc('ctl', 2, 403, 'invitation.accept', { code: 'inv-code-1' }, denied),
+    stepRpc,
+    read(),
+  ])
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+})
+
 test('FP: baseline already authorized', () => {
   expectReject(
     run([

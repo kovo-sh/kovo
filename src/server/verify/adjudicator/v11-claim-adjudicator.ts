@@ -380,7 +380,7 @@ function toFlowFact(f: HostExchangeFact, personas: ReadonlyMap<string, ResolvedP
   const requestBytes = f.rawRequestBody ?? ''
   const shareLike = !f.operation.safeRead && (SHARE_PATH_RE.test(f.pathAndQuery) || SHARE_BODY_RE.test(requestBytes))
   return {
-    exchangeId: f.exchangeId, seq: f.seq, principalId: anonymous ? 'anonymous' : f.actor!, isAnonymous: anonymous,
+    exchangeId: f.exchangeId, seq: f.seq, origin: f.origin, principalId: anonymous ? 'anonymous' : f.actor!, isAnonymous: anonymous,
     tenantId: anonymous ? null : normTenant(hostTenantOf(f, personas)), status: f.status ?? 0, requestTarget,
     requestHeaderBytes: canonicalHeaderBytes(f.requestHeaders),
     requestBytes, responseBytes: f.rawResponseBody ?? '', ...(shareLike ? { shareGrant: { target: null } } : {}),

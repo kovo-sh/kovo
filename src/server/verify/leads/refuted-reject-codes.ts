@@ -21,6 +21,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   allowlisted_grant_metadata: true,
   ambiguous_ratelimit_subparam: true,
   anon_not_anonymous: true,
+  // C-BIND-2D flow_canary: anon control decoded on another origin than the probe (contradiction).
+  anon_origin_unbound: true,
   anon_public_veto: true,
   answer_in_baseline: true,
   answer_in_benign_control: true,
@@ -38,6 +40,9 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   attacker_already_entitled: true,
   attacker_minted_canary: true,
   attacker_prior_reflection: true,
+  // C-BIND-2D auth_state_machine: N / R decode to another operation than T / B.
+  auth_state_machine_control_operation_unbound: true,
+  auth_state_machine_readback_operation_unbound: true,
   bare_arithmetic_expression: true,
   baseline_already_authorized: true,
   baseline_anonymous: true,
@@ -119,6 +124,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   control_not_ok: true,
   control_not_prior: true,
   control_not_same_origin: true,
+  // C-BIND-2D compute_expr / file_boundary: an arm decodes to another operation than its control.
+  control_operation_unbound: true,
   control_registered_principal: true,
   control_shape_mismatch: true,
   control_token_not_valid: true,
@@ -494,6 +501,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   xss_clean_twin_fired: true,
   xss_clean_twin_injected: true,
   xss_clean_twin_not_same_page: true,
+  // C-BIND-2D browser_exec: clean twin navigated another origin than the target.
+  xss_clean_twin_origin_unbound: true,
   xss_clean_twin_persona_mismatch: true,
   xss_no_sink_witness: true,
   xss_not_isolated_binding: true,

@@ -23,9 +23,11 @@ const CORPUS_PATH = join(ROOT, 'tests', 'parity', 'corpus', 'flow-canary-bypass-
 const ORACLE_PATH = join(ROOT, 'src', 'server', 'kernel', 'oracles', 'flow-canary.ts')
 
 type JsonBytes = string | { hex: string }
-type JsonFact = Omit<FlowCanaryFact, 'requestBytes' | 'responseBytes' | 'requestHeaderBytes'> & {
-  requestBytes: JsonBytes; responseBytes: JsonBytes; requestHeaderBytes?: JsonBytes
+type JsonFact = Omit<FlowCanaryFact, 'origin' | 'requestBytes' | 'responseBytes' | 'requestHeaderBytes'> & {
+  origin?: string; requestBytes: JsonBytes; responseBytes: JsonBytes; requestHeaderBytes?: JsonBytes
 }
+/** Corpus facts share one host origin unless a pin records its own (cross-origin anon control pins). */
+const FLOW_ORIGIN = 'http://127.0.0.1:4400'
 interface Pin {
   id: string; side: 'tp' | 'fp'; dialect?: string; description: string
   expected: { confirmed: boolean; reasonCode: FlowCanaryReasonCode }
@@ -42,8 +44,9 @@ interface CorpusDoc {
 const doc = JSON.parse(readFileSync(CORPUS_PATH, 'utf8')) as CorpusDoc
 const bytes = (b: JsonBytes | undefined): FlowBytes | undefined =>
   b === undefined ? undefined : typeof b === 'string' ? b : new Uint8Array(Buffer.from(b.hex, 'hex'))
-const toFact = ({ requestBytes, responseBytes, requestHeaderBytes, ...rest }: JsonFact): FlowCanaryFact => ({
+const toFact = ({ origin = FLOW_ORIGIN, requestBytes, responseBytes, requestHeaderBytes, ...rest }: JsonFact): FlowCanaryFact => ({
   ...rest,
+  origin,
   requestBytes: bytes(requestBytes)!,
   responseBytes: bytes(responseBytes)!,
   ...(requestHeaderBytes !== undefined ? { requestHeaderBytes: bytes(requestHeaderBytes) } : {}),
@@ -65,7 +68,7 @@ function withAttackerRequest(p: Pin, requestTarget: string, requestBytes: FlowBy
   const shifted = facts.map(f => (f.seq >= at ? { ...f, seq: f.seq + 1 } : f))
   const attacker: FlowCanaryFact = {
     exchangeId: 'attacker_prior', seq: at, principalId: probe.principalId, tenantId: probe.tenantId, status: 200,
-    requestTarget, requestBytes, responseBytes: '{"ok":true}',
+    origin: FLOW_ORIGIN, requestTarget, requestBytes, responseBytes: '{"ok":true}',
   }
   return toInput(p, [...shifted, attacker].sort((a, b) => a.seq - b.seq))
 }
@@ -121,7 +124,7 @@ test('flow-canary: outer corpus exchanges map onto the oracle and reject as publ
   const canary = 'kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
   const facts: FlowCanaryFact[] = doc.exchanges.map((e, i) => ({
     exchangeId: e.id, seq: i + 2, principalId: e.persona ?? 'anon', tenantId: e.persona ? tenant.get(e.persona)! : null,
-    isAnonymous: e.persona === null, status: e.status, requestTarget: `${e.method} ${e.pathAndQuery}`,
+    isAnonymous: e.persona === null, status: e.status, origin: FLOW_ORIGIN, requestTarget: `${e.method} ${e.pathAndQuery}`,
     requestBytes: e.requestJson === undefined ? '' : JSON.stringify(e.requestJson), responseBytes: e.body,
   }))
   const mint: FlowCanaryMint = { value: canary, purpose: 'tenancy_seed', ownerPrincipalId: 'alice', ownerTenantId: 'tenant-a', seq: 1 }
@@ -133,6 +136,15 @@ test('flow-canary: outer corpus exchanges map onto the oracle and reject as publ
   assert.equal(evaluateFlowCanary({ ...input, factLog: denied }).confirmed, true, 'clean twin (anon denied) confirms')
 })
 
+test('flow-canary: the anon control binds to the probe origin (bindEvidence); an unparseable origin is unobserved, never refuted', () => {
+  const p = tps.find(t => t.id === 'flow-canary-tp-rest-json')!
+  const withAnonOrigin = (origin: string): FlowCanaryInput =>
+    toInput(p, p.input.factLog.map(toFact).map(f => (f.exchangeId === 'anon' ? { ...f, origin } : f)))
+  assert.equal(evaluateFlowCanary(withAnonOrigin('http://127.0.0.1:4499')).reasonCode, 'anon_origin_unbound')
+  assert.equal(evaluateFlowCanary(withAnonOrigin('')).reasonCode, 'anon_origin_unobserved')
+  assert.equal(evaluateFlowCanary(withAnonOrigin('HTTP://127.0.0.1:4400')).confirmed, true, 'normalized same origin binds')
+})
+
 test('flow-canary R3-05 review case: zero-width-split canary reassembled from attacker request tokens rejects; clean twin confirms', () => {
   const rc = JSON.parse(readFileSync(join(ROOT, 'tests', 'parity', 'corpus', 'flow-canary-opus-zwsp-reassembly-fp.json'), 'utf8')) as CorpusDoc
   assert.equal(rc.side, 'fp')
@@ -142,7 +154,7 @@ test('flow-canary R3-05 review case: zero-width-split canary reassembled from at
   const canary = 'kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
   const facts: FlowCanaryFact[] = rc.exchanges.map((e, i) => ({
     exchangeId: e.id, seq: i + 2, principalId: e.persona ?? 'anon', tenantId: e.persona ? tenant.get(e.persona)! : null,
-    isAnonymous: e.persona === null, status: e.status, requestTarget: `${e.method} ${e.pathAndQuery}`,
+    isAnonymous: e.persona === null, status: e.status, origin: FLOW_ORIGIN, requestTarget: `${e.method} ${e.pathAndQuery}`,
     requestBytes: e.requestJson === undefined ? '' : JSON.stringify(e.requestJson), responseBytes: e.body,
   }))
   const bio = JSON.stringify(rc.exchanges.find(e => e.id === 'att')!.requestJson)
@@ -278,8 +290,10 @@ test('flow-canary static guard: oracle has zero protocol / parser imports and ne
   const protocolDir = join(ROOT, 'src', 'server', 'protocol')
   assert.deepEqual(resolved.filter(s => s.startsWith(protocolDir) || s.startsWith('<')), [], 'no src/server/protocol/ or dynamic imports')
   const METHOD_SEMANTICS = '../../core/http/method-semantics.ts'
-  assert.deepEqual(specifiers, ['node:crypto', METHOD_SEMANTICS],
-    'the byte-level oracle imports only node:crypto (OOB custody HMAC) + the canonical method table: no codec / parser / fact-graph')
+  // C-BIND-2D: the anon control binds to the probe origin through the shared bindEvidence primitive (origin dimension only;
+  // the oracle still decodes no body and imports no codec / fact-graph module itself).
+  assert.deepEqual(specifiers, ['node:crypto', METHOD_SEMANTICS, '../support/evidence-binding.ts'],
+    'the byte-level oracle imports only node:crypto (OOB custody HMAC), the canonical method table and bindEvidence')
   // C42-W1-09: the shared method table stays a zero-import leaf, so the oracle's transitive closure is unchanged.
   const leafPath = resolve(dirname(ORACLE_PATH), METHOD_SEMANTICS)
   const leaf = ts.createSourceFile(leafPath, readFileSync(leafPath, 'utf8'), ts.ScriptTarget.Latest, true)

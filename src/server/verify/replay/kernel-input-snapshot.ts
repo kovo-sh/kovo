@@ -223,7 +223,7 @@ function flowFactsOf(factLog: FlowCanaryInput['factLog']): KisFact[] {
   return (Array.isArray(factLog) ? factLog : []).map((f: FlowCanaryFact) => {
     const sp = f.requestTarget.indexOf(' ')
     return {
-      exchangeId: f.exchangeId, seq: f.seq, origin: '', method: sp > 0 ? f.requestTarget.slice(0, sp) : f.requestTarget,
+      exchangeId: f.exchangeId, seq: f.seq, origin: f.origin, method: sp > 0 ? f.requestTarget.slice(0, sp) : f.requestTarget,
       path: sp > 0 ? f.requestTarget.slice(sp + 1) : '', requestHeaders: headerLinesToMap(latin1(f.requestHeaderBytes)),
       requestBody: latin1(f.requestBytes) ?? '', status: f.status, responseBody: latin1(f.responseBytes) ?? '',
       actorPersona: f.principalId, actorTenant: f.tenantId, ...(f.isAnonymous !== undefined ? { isAnonymous: f.isAnonymous } : {}),
@@ -344,7 +344,7 @@ function exchangeResolver(s: KernelInputSnapshotV1) {
 
 export function hydrateFlowCanaryInput(s: KernelInputSnapshotV1): FlowCanaryInput {
   const factLog: FlowCanaryFact[] = s.facts.map(f => ({
-    exchangeId: f.exchangeId, seq: f.seq ?? -1, principalId: f.actorPersona ?? '', tenantId: f.actorTenant,
+    exchangeId: f.exchangeId, seq: f.seq ?? -1, origin: f.origin, principalId: f.actorPersona ?? '', tenantId: f.actorTenant,
     ...(f.isAnonymous !== undefined ? { isAnonymous: f.isAnonymous } : {}), status: f.status,
     requestTarget: f.path ? `${f.method} ${f.path}` : f.method,
     ...(f.requestHeaders !== undefined ? { requestHeaderBytes: headerMapToLines(f.requestHeaders)! } : {}),

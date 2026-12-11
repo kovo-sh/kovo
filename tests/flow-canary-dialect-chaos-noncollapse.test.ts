@@ -123,6 +123,7 @@ const kernelFact = (f: HostExchangeFact): FlowCanaryFact => {
     isAnonymous: anonymous,
     tenantId: anonymous ? null : f.actorTenant,
     status: f.status ?? 0,
+    origin: f.origin,
     requestTarget: `${f.method.toUpperCase()} ${f.pathAndQuery}`,
     requestHeaderBytes: Object.entries(f.requestHeaders)
       .map(([k, v]) => `${k}: ${v}`)

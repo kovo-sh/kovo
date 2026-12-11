@@ -1,13 +1,6 @@
 {
   "description": "C-BIND-1 down-only ratchet: kernel oracle evaluators (evaluate* exports in scripts/kernel-manifest.json) that do not yet bind evidence via bindEvidence (src/server/kernel/support/evidence-binding.ts). Enforced by tests/kernel-evidence-binding-coverage.test.ts: must equal the unbound set exactly and may only shrink. Slice 2 (after BH47-BH56) migrates these and empties the list.",
   "unbound": [
-    "src/server/kernel/oracles/auth-state-machine.ts::evaluateAuthStateMachineOracle",
-    "src/server/kernel/oracles/browser-exec.ts::evaluateBrowserExec",
-    "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
-    "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-    "src/server/kernel/oracles/file-boundary.ts::evaluateFileBoundaryOracle",
-    "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-    "src/server/kernel/oracles/identity-binding.ts::evaluateIdentityBindingOracle",
     "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
     "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
     "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
