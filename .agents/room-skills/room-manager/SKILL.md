@@ -63,7 +63,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - **Read-only audit fan-out:** 8–16 parallel read-only Opus lenses across the cluster, orchestrated by a fresh ephemeral Gemini subagent (0 context, killed immediately after writing blueprint) → [`rules/audit-fanout.md`](rules/audit-fanout.md)
 - **Proactive reflexes (`requiredRead`):** auto-trigger autopsies, 2-strike diagnosis, pool checks, next-council, trajectory audit, and `run-babysitter.mjs` → [`rules/proactive-reflexes.md`](rules/proactive-reflexes.md)
 - **Compression & flush laws:** 4-rung `<20s/$0` compression ladder before 20m live runs, whole-class 12–16 lens flush on repeat/structural hits, `t=0` v1 + parallel council, delete dual paths before patching bridges, off-`local` cheap-tier sweeps first → [`rules/compression-and-flush.md`](rules/compression-and-flush.md)
-- **Quiet turns & memory (`requiredRead`):** idle → `swarm_wait(since=<last_seq>)` only; speak only on change; `DECISION:`, recall before re-asking, `HANDOFF-READY` → [`rules/quiet-turns-and-memory.md`](rules/quiet-turns-and-memory.md)
+- **Quiet turns & memory (`requiredRead`):** idle → `swarm_wait(since=<last_seq>)` only; speak only on change; no sub-hourly crons (trigger waits, `[Loop killer]` one-line reply); `DECISION:`, recall before re-asking, `HANDOFF-READY`, `[Switch handoff]` block → [`rules/quiet-turns-and-memory.md`](rules/quiet-turns-and-memory.md)
 - **Pulse & autonomous lease:** ~30m `parallel-pulse.sh` on active batches, post-compaction backfill, never park idle with `0` workers on an active autonomous lease → [`rules/pulse-and-autonomous-lease.md`](rules/pulse-and-autonomous-lease.md)
 - **Plan tracking:** chat + `--dag` + `next-council-ledger.json` (Pino retired Priorities UI; no routine `plans.json`/`priorities.md` upkeep) → [`rules/plan-tracking.md`](rules/plan-tracking.md)
 
@@ -101,5 +101,5 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 4. Hard call → one-shot `consult-neon`, then kill.
 5. Verified branch → `scripts/merge-stream.sh --push` / merge train (always `git push origin main` after verified merges to `main`); cutover → flip gate + 4-lens seam audit.
 6. Batch running → ~30m pulse, hourly consult, Proactive Reflexes, `run-babysitter.mjs` on long runs.
-7. Nothing actionable → backfill check, then `swarm_wait(since=<last_seq>)` only (forbidden while an autonomous lease has `0` workers); speak only on change; write `DECISION:` lines.
+7. Nothing actionable → backfill check, then `swarm_wait(since=<last_seq>)` only (forbidden while an autonomous lease has `0` workers); speak only on change; write `DECISION:` lines; never arm a sub-hourly polling cron (wait on a trigger; on `[Loop killer]`, switch and reply in one line).
 8. Neutral/diagnostic question → answer factually and stop; card any direction change (omitting `recommended` on [`rules/human-only-decisions.md`](rules/human-only-decisions.md)).
