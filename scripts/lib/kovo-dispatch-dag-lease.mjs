@@ -10,11 +10,15 @@
  * target's pre-merge head. Unreadable history fails closed.
  *
  * Auto-maintained ledgers (`DAG_LEASE_LEDGER_FILES`) are allowed outside the lease by default (reported as
- * `ledgers`); pass `allowLedgers: false` for strict mode. Source/test edits outside the lease always fail.
+ * `ledgers`); pass `allowLedgers: false` for strict mode. Other out-of-lease edits fail, except a main merge-train
+ * landing whose PRE_ENQUEUE_CHECK passed and whose overrun is zero-kernel, agent-doc-free and collides with no
+ * sibling DAG node (dispatch-lease-overrun.mts): that one logs DAG_LEASE_OVERRUN_AUTO_ENQUEUED and lands.
  */
 
 import { BranchChangesError, branchOwnChanges } from './dispatch-branch-changes.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
+import { kernelLaneFilesTouched, loadKernelManifest } from './kovo-dispatch-kernel-review.mjs'
+import { classifyLeaseOverrun } from './dispatch-lease-overrun.mts'
 
 export const DAG_LEASE_DEFAULT_TARGET = 'main'
 /** Auto-refreshed ledgers a job may rewrite outside its lease (allowed unless `allowLedgers: false`). */
@@ -85,32 +89,79 @@ export function preLandingLeaseVerdict(planJob, plan, branch, touchedFiles = bra
  * Post-run lease audit of one finished implement node (lease declared). Defense in depth behind
  * `preLandingLeaseVerdict`: also covers held nodes and repair landings that bypass the pre-landing gate.
  */
-export function auditNodeLease(node, plan, touchedFiles = branchTouchedFiles) {
+export function auditNodeLease(node, plan, touchedFiles = branchTouchedFiles, ledger = null) {
   if (!node.lease || node.job?.mode !== 'implement') return null
   const branch = plan?.jobs?.[0]?.branch
   const targetRef = plan?.targetBranch?.ref ?? DAG_LEASE_DEFAULT_TARGET
   const lease = { lease: node.lease, allowLedgers: node.allowLedgers !== false }
-  return branchLeaseVerdict(
+  const verdict = branchLeaseVerdict(
     lease,
     { repoRoot: plan?.repoRoot, baseSha: plan?.baseSha, branch, targetRef },
     touchedFiles,
   )
+  // An overrun the pre-landing gate auto-enqueued (exactly these files) is not re-failed after landing.
+  if (!verdict.ok && ledger?.covers(node.job.stream, verdict.outOfLease))
+    return { ...verdict, ok: true, note: null }
+  return verdict
+}
+
+/**
+ * Zero-kernel overrun check for a pre-landing verdict (see dispatch-lease-overrun.mts). `overrun`:
+ * `{ dag, ledger }` from a `--dag` run whose PRE_ENQUEUE_CHECK passed; absent -> no overrun is accepted.
+ */
+function overrunClass(row, planJob, plan, verdict, overrun) {
+  if (!overrun?.ledger || !Array.isArray(overrun.dag) || verdict.outOfLease.length === 0)
+    return null
+  let kernelFiles
+  try {
+    kernelFiles = kernelLaneFilesTouched(verdict.outOfLease, loadKernelManifest(plan.repoRoot))
+  } catch {
+    kernelFiles = null // unreadable manifest: classifyLeaseOverrun fails closed (kernel_manifest_unreadable)
+  }
+  const siblings = overrun.dag
+    .filter(n => n.job && Array.isArray(n.lease))
+    .map(n => ({ stream: n.job.stream, lease: n.lease }))
+  return classifyLeaseOverrun({
+    stream: row.stream,
+    outOfLease: verdict.outOfLease,
+    siblings,
+    ledger: overrun.ledger,
+    kernelFiles,
+    kernelCleared: Boolean(planJob.allowKernel && planJob.kernelReview),
+    inLease: fileInLease,
+  })
 }
 
 /**
  * Landing-site wrapper: null when `row` may land, else the refused row (exit 1, the verdict note as detail)
  * after logging `DAG_LEASE_VIOLATION ... (preserved; not landed)`. The branch and worktree stay untouched.
+ * With `overrun` (main merge train, PRE_ENQUEUE_CHECK passed) a zero-kernel, agent-doc-free, non-colliding
+ * overrun lands (DAG_LEASE_OVERRUN_AUTO_ENQUEUED); a failed invariant is named as `reason=` on the violation.
  */
 export function refuseOutOfLeaseLanding(
   row,
   planJob,
   plan,
-  { say, touchedFiles = branchTouchedFiles },
+  { say, touchedFiles = branchTouchedFiles, overrun = null },
 ) {
-  const verdict = preLandingLeaseVerdict(planJob, plan, row.branch, touchedFiles)
-  if (!verdict || verdict.ok) return null
+  let touched = null
+  const capture = q => (touched = touchedFiles(q))
+  const verdict = preLandingLeaseVerdict(planJob, plan, row.branch, capture)
+  if (!verdict) return null
+  if (touched) overrun?.ledger?.observe(row.stream, touched)
+  if (verdict.ok) return null
+  const cls = overrunClass(row, planJob, plan, verdict, overrun)
+  if (cls?.ok) {
+    overrun.ledger.accept(row.stream, cls.files)
+    const files = cls.files.join(',')
+    say(
+      `[kovo-dispatch] DAG_LEASE_OVERRUN_AUTO_ENQUEUED job=${row.stream} extra=${cls.files.length} files=${files}`,
+    )
+    return null
+  }
+  const reason = cls ? ` reason=${cls.reasons.join(',')}` : ''
   say(
-    `[kovo-dispatch] DAG_LEASE_VIOLATION job=${row.stream} branch=${row.branch} (preserved; not landed) ${verdict.note}`,
+    `[kovo-dispatch] DAG_LEASE_VIOLATION job=${row.stream} branch=${row.branch} (preserved; not landed)${reason} ${verdict.note}`,
   )
-  return { ...row, exit: 1, detail: verdict.note }
+  return { ...row, exit: 1, detail: cls ? `${verdict.note}${reason}` : verdict.note }
 }

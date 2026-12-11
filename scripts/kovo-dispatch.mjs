@@ -74,6 +74,7 @@ import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch
 import { HOLD_FLAG, MERGE_PRIORITY_FLAG, parseMergePriority, planIsHeld, resolveCliAutoMerge } from './lib/kovo-dispatch-auto-merge.mts'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
 import { refuseOutOfLeaseLanding } from './lib/kovo-dispatch-dag-lease.mjs'
+import { createDagLeaseLedger } from './lib/dispatch-lease-overrun.mts'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
 import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from './lib/kovo-dispatch-results.mjs'
 import { createDagMergeTrain } from './lib/merge-train-queue.mjs'
@@ -1262,7 +1263,8 @@ async function executePlan(plan, opts, deps) {
         stderr.write(`[kovo-dispatch] MERGE_REFUSED_DIRTY job=${row.stream} paths=${paths}\n`)
         return { ...row, exit: 1, detail: 'dirty-worktree' }
       }
-      const outOfLease = refuseOutOfLeaseLanding(row, p, plan, { say, touchedFiles: deps.leaseTouchedFiles })
+      const overrun = job.noPreEnqueueCheck ? null : { dag: opts.dag, ledger: deps.dagLeaseLedger } // PRE_ENQUEUE_CHECK ok=1
+      const outOfLease = refuseOutOfLeaseLanding(row, p, plan, { say, touchedFiles: deps.leaseTouchedFiles, overrun })
       if (outOfLease) return outOfLease // S-P1-01: never enqueue out-of-lease commits onto main
       const ticket = { stream: row.stream, preflightVerified: job.preflightReview, priority: job.mergePriority ?? undefined }
       const merge = await deps.mergeTrain.enqueue(row.branch, ticket)
@@ -1530,9 +1532,11 @@ export async function runKovoDispatch(argv, deps = {}) {
   if (opts.dag) {
     // BH7-03: every eager DAG node shares ONE inflight ledger (cross-node load + a single POOL_FLOOR token).
     const dagDeps = { ...deps, inflightLedger: deps.inflightLedger ?? createInflightLedger({ env, stderr }) }
+    dagDeps.dagLeaseLedger = createDagLeaseLedger() // run-scoped: dropped when this dispatch returns
     const executor = (p, o, nodeDeps) => executeRecorded(p, o, { ...dagDeps, ...nodeDeps })
     const poolOk = () => poolConfigOk(env, deps, stderr)
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
+    host.dagLeaseLedger = dagDeps.dagLeaseLedger // the post-run audit honors auto-enqueued overruns
     if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
     for (const k of ['signalTarget', 'redLockFile', 'redLockPollMs', 'sleep', 'now', 'exists', 'leaseTouchedFiles']) if (deps[k] !== undefined) host[k] = deps[k]
     if (opts.dryRun) {

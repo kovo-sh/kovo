@@ -831,7 +831,10 @@ export async function runDagDispatch(opts, host) {
     }
     stdout.write(formatSummary(rows, exitCode))
     const detail = rows[0]?.detail ?? null
-    const audit = exitCode === 0 ? auditNodeLease(node, plan, host.leaseTouchedFiles) : null
+    const audit =
+      exitCode === 0
+        ? auditNodeLease(node, plan, host.leaseTouchedFiles, host.dagLeaseLedger)
+        : null
     if (audit && !audit.ok) say(`[kovo-dispatch] DAG_LEASE_VIOLATION id=${node.id} ${audit.note}`)
     if (audit && !audit.ok) return { exit: 1, repaired: rows[0]?.repaired ?? 0, detail: audit.note }
     return { exit: exitCode, repaired: rows[0]?.repaired ?? 0, detail }
