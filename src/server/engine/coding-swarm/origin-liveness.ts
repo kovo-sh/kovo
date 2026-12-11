@@ -54,7 +54,10 @@ export function renderOriginLivenessLoss(loss: OriginLivenessLoss): string {
 }
 
 /** Probe a suspect origin until it answers again or its restart grace runs out (`signal`: the run ended). */
-export type OriginRecoveryWatch = (origin: string, signal: AbortSignal) => Promise<OriginRecoveryOutcome>
+export type OriginRecoveryWatch = (
+  origin: string,
+  signal: AbortSignal,
+) => Promise<OriginRecoveryOutcome>
 
 export interface OriginLivenessMonitorDeps {
   readonly target: string
@@ -85,12 +88,18 @@ export class OriginLivenessMonitor {
     if (event.statusClass !== 'origin_down' || event.origin !== this.origin) return
     const opens = event.consecutiveOpens ?? 0
     if (opens <= 1) return // the first open may be a blip: the half-open probe decides
-    const suspect = { origin: event.origin, consecutiveOpens: opens, status: event.status ?? null, reason: event.reason }
+    const suspect = {
+      origin: event.origin,
+      consecutiveOpens: opens,
+      status: event.status ?? null,
+      reason: event.reason,
+    }
     this.suspect = suspect
     this.deps.counter('origin.restart_suspected')
     this.deps.awaitRecovery(this.origin, this.disposal.signal).then(
       outcome => this.settle(suspect, outcome),
-      (err: unknown) => this.settle(suspect, { kind: 'unrecovered', lastError: String(err), attempts: 0 }),
+      (err: unknown) =>
+        this.settle(suspect, { kind: 'unrecovered', lastError: String(err), attempts: 0 }),
     )
   }
 
@@ -116,7 +125,10 @@ export class OriginLivenessMonitor {
     const loss = this.loss ?? this.suspect
     if (loss === null || outcome.confirmed || outcome.preflightRefused === true) return outcome
     const was = outcome.reasonCode ?? outcome.failedStage ?? 'rejected'
-    const state = this.loss !== null ? ORIGIN_LIVENESS_LOST_STOP_REASON : 'origin_restart_suspected (retry once it answers)'
+    const state =
+      this.loss !== null
+        ? ORIGIN_LIVENESS_LOST_STOP_REASON
+        : 'origin_restart_suspected (retry once it answers)'
     const hint = `${state}: ${renderOriginLivenessLoss(loss)}; was ${was}`
     return { ...outcome, reasonCode: INFRA_UNAVAILABLE_REASON_CODE, hint }
   }
@@ -159,8 +171,14 @@ export function bindOriginLiveness(s: OriginLivenessSinks): OriginLivenessBindin
     s.fail(new OriginLivenessLostError(loss))
     s.stop(ORIGIN_LIVENESS_LOST_STOP_REASON)
   }
-  const awaitRecovery: OriginRecoveryWatch = (origin, signal) => awaitOriginRecovery(`${origin}/`, graceMs, signal)
-  const monitor = new OriginLivenessMonitor({ target: s.target, onLost, awaitRecovery, counter: (n, d) => s.counter(n, d) })
+  const awaitRecovery: OriginRecoveryWatch = (origin, signal) =>
+    awaitOriginRecovery(`${origin}/`, graceMs, signal)
+  const monitor = new OriginLivenessMonitor({
+    target: s.target,
+    onLost,
+    awaitRecovery,
+    counter: (n, d) => s.counter(n, d),
+  })
   if (s.runId === undefined) {
     s.counter('origin.liveness_unbound')
     return { monitor, unbind: () => monitor.dispose() }

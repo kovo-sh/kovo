@@ -45,12 +45,15 @@ export async function awaitOriginRecovery(
     const wait = Math.min(pollIntervalMs, deadline - Date.now())
     if (wait > 0) await delay(wait, undefined, signal ? { signal } : {}).catch(() => undefined)
   }
-  return signal?.aborted ? { kind: 'aborted', attempts } : { kind: 'unrecovered', lastError, attempts }
+  return signal?.aborted
+    ? { kind: 'aborted', attempts }
+    : { kind: 'unrecovered', lastError, attempts }
 }
 
 /** `fetch failed` alone hides the transport cause (refused / reset / DNS): surface its code when there is one. */
 function describeProbeError(err: unknown): string {
   if (!(err instanceof Error)) return String(err)
-  const cause = err.cause instanceof Error ? (err.cause as Error & { code?: unknown }).code : undefined
+  const cause =
+    err.cause instanceof Error ? (err.cause as Error & { code?: unknown }).code : undefined
   return typeof cause === 'string' ? `${err.message} (${cause})` : err.message
 }

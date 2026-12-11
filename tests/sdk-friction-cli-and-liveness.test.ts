@@ -435,7 +435,10 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
     const out = m.classifyProve(rejected)
     assert.equal(out.reasonCode, 'infra_unavailable')
     assert.equal(out.confirmed, false)
-    assert.match(out.hint!, /^origin_liveness_lost: .*HTTP 502.*restart grace.*ECONNREFUSED.*was transport_error/)
+    assert.match(
+      out.hint!,
+      /^origin_liveness_lost: .*HTTP 502.*restart grace.*ECONNREFUSED.*was transport_error/,
+    )
     const confirmed = { ...rejected, confirmed: true, round: 2 as const, reasonCode: undefined }
     assert.equal(m.classifyProve(confirmed), confirmed)
     const preflight = { ...rejected, preflightRefused: true as const }
@@ -471,7 +474,8 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
       async () => {
         ;[1, 2].forEach(n => brokerLoadEventFeed.publish(runId, dead(n)))
         assert.equal(counters.get('coding_swarm.origin.restart_suspected'), 1)
-        for (let i = 0; i < 200 && !counters.has('coding_swarm.origin.liveness_lost'); i++) await sleep(10)
+        for (let i = 0; i < 200 && !counters.has('coding_swarm.origin.liveness_lost'); i++)
+          await sleep(10)
       },
       runId,
     )

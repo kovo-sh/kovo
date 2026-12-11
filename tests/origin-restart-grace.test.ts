@@ -42,6 +42,7 @@ async function restartingOrigin(status: number) {
   const reserve = createServer()
   await new Promise<void>(r => reserve.listen(0, '127.0.0.1', r))
   const port = (reserve.address() as AddressInfo).port
+  reserve.closeAllConnections()
   await new Promise<void>(r => reserve.close(() => r()))
   let server: Server | null = null
   return {
@@ -74,7 +75,12 @@ const reopen = (runId: string, origin: string, consecutiveOpens: number): Broker
   timestamp: 0,
 })
 
-const rejected = { confirmed: false, oracle: 'bola', round: 1 as const, reasonCode: 'transport_error' }
+const rejected = {
+  confirmed: false,
+  oracle: 'bola',
+  round: 1 as const,
+  reasonCode: 'transport_error',
+}
 
 function boundRun(runId: string, target: string) {
   const counters = new Map<string, number>()
@@ -102,7 +108,11 @@ describe('origin liveness rides out a transient target container restart', () =>
     brokerLoadEventFeed.publish(runId, reopen(runId, o.origin, 1))
     brokerLoadEventFeed.publish(runId, reopen(runId, o.origin, 2))
     assert.equal(run.counters.get('origin.restart_suspected'), 1)
-    assert.equal(run.binding.monitor.classifyProve(rejected).reasonCode, 'infra_unavailable', 'blip prove is infra')
+    assert.equal(
+      run.binding.monitor.classifyProve(rejected).reasonCode,
+      'infra_unavailable',
+      'blip prove is infra',
+    )
     await sleep(400) // the container restarts: every probe so far is refused
     assert.equal(run.counters.get('origin.liveness_recovered'), undefined)
     await o.up()
@@ -110,7 +120,11 @@ describe('origin liveness rides out a transient target container restart', () =>
     assert.equal(run.counters.get('origin.liveness_lost'), undefined)
     assert.deepEqual(run.stops, [])
     assert.deepEqual(run.failures, [])
-    assert.deepEqual(run.binding.monitor.classifyProve(rejected), rejected, 'live again: verdicts untouched')
+    assert.deepEqual(
+      run.binding.monitor.classifyProve(rejected),
+      rejected,
+      'live again: verdicts untouched',
+    )
     // A later re-open (the breaker's own sequence) is a fresh suspect episode, probed again and cleared again.
     brokerLoadEventFeed.publish(runId, reopen(runId, o.origin, 3))
     assert.equal(run.counters.get('origin.restart_suspected'), 2)
@@ -178,7 +192,10 @@ describe('the anonymous recovery probe is the lab health check primitive', () =>
     const down = await awaitOriginRecovery(`${o.origin}/`, 300)
     assert.equal(down.kind, 'unrecovered')
     assert.ok(down.kind === 'unrecovered' && down.attempts >= 1)
-    await assert.rejects(waitForHealthCheck(o.origin, 'health', 200), /health check timed out after 200ms/)
+    await assert.rejects(
+      waitForHealthCheck(o.origin, 'health', 200),
+      /health check timed out after 200ms/,
+    )
     await o.up()
     const up = await awaitOriginRecovery(`${o.origin}/`, 1_000)
     assert.deepEqual(up.kind === 'recovered' && up.status, 404)
