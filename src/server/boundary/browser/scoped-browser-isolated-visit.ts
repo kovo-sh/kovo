@@ -4,6 +4,7 @@
  * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation) and the
  * loopback-proxy factory reach this module through {@link IsolatedBrowserHost}.
  */
+import { randomInt } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
@@ -53,6 +54,28 @@ import type {
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
 
+/**
+ * Short-binding alphabet: head `[a-z$]` (never `_`, so legacy `_x` / UMD underscore globals are out of range), tail
+ * `[a-z0-9]`.
+ */
+const SHORT_BINDING_HEAD = 'abcdefghijklmnopqrstuvwxyz$'
+const SHORT_BINDING_TAIL = 'abcdefghijklmnopqrstuvwxyz0123456789'
+
+/** Mint a random 2-char `[a-z$][a-z0-9]` C-8 alias binding name (host CSPRNG, unbiased). */
+export function mintShortExecutionBindingName(): string {
+  return (
+    SHORT_BINDING_HEAD[randomInt(SHORT_BINDING_HEAD.length)]! +
+    SHORT_BINDING_TAIL[randomInt(SHORT_BINDING_TAIL.length)]!
+  )
+}
+
+/**
+ * Host-minted short C-8 alias of `KOVO_EXECUTION_ATTESTATION_BINDING` for length-limited sinks: one random name
+ * per host process, shared by the isolated visit (which registers it) and the prove settlement (which names it). It
+ * accepts only an exact 1-element ES6 tagged template (`xy\`<nonce>\``) and feeds the SAME nonce-gated attestor.
+ */
+export const KOVO_SHORT_EXECUTION_ATTESTATION_BINDING = mintShortExecutionBindingName()
+
 /** Per-visit loopback proxy policy inputs (`ScopedBrowser.createVisitLoopbackProxy`). */
 export interface VisitLoopbackProxyParams {
   grant: Grant
@@ -63,6 +86,23 @@ export interface VisitLoopbackProxyParams {
   getBlockedOrigins: () => Set<string>
 }
 
+/**
+ * C-8 short-alias state: `pending` until the post-navigation window check; alias callbacks queued meanwhile apply only
+ * once it reads `intact`; a `collided` (or unreadable) check rejects them all.
+ */
+export type ShortBindingStatus = 'unattached' | 'pending' | 'intact' | 'collided'
+
+/** {@link HostExecutionAttestor} plus the collision-checked short alias binding. */
+export interface ShortAliasHostExecutionAttestor extends HostExecutionAttestor {
+  /** The registered short alias, `null` when the attestor was created without one. */
+  readonly shortBindingName: string | null
+  /**
+   * Run the collision check on the navigated page and settle queued alias callbacks (idempotent after the first read).
+   * Must run after navigation settles and before `HostExecutionAttestor.snapshot`; unsettled callbacks never count.
+   */
+  settleShortBinding(page: Pick<PlaywrightPage, 'evaluate'>): Promise<ShortBindingStatus>
+}
+
 /** Helpers that stay physically in the `scoped-browser.ts` facade (path-pinned) and are handed to the sub-modules. */
 export interface ScopedBrowserVisitHelpers {
   hasDestructiveInput: DestructiveInputCheck
@@ -70,7 +110,8 @@ export interface ScopedBrowserVisitHelpers {
   createHostExecutionAttestor(options: {
     nonce?: string | undefined
     expectedOrigin?: string | null
-  }): HostExecutionAttestor
+    shortBindingName?: string | undefined
+  }): ShortAliasHostExecutionAttestor
   buildVerifiedTraceSinks: VerifiedTraceSinkBuilder
   /** `KOVO_EXECUTION_ATTESTATION_BINDING`: the host `exposeBinding` name for C-8 attestation callbacks. */
   readonly executionAttestationBinding: string
@@ -231,6 +272,7 @@ export async function runIsolatedVisit(
   const attestor = host.helpers.createHostExecutionAttestor({
     nonce: req.attestationNonce,
     expectedOrigin: initialOrigin,
+    shortBindingName: KOVO_SHORT_EXECUTION_ATTESTATION_BINDING,
   })
   const loopbackProxy = await host.createVisitLoopbackProxy({
     grant,
@@ -365,6 +407,8 @@ export async function runIsolatedVisit(
       await page.waitForTimeout(settleMs)
     }
     deadline.throwIfAborted()
+    // C-8 alias: settled against the navigated page's own globals; a shadowed alias never attests.
+    await attestor.settleShortBinding(page)
 
     const canaryToken = req.canaryToken ?? null
     const snapshot = await captureProbeSnapshot(page, {

@@ -30,7 +30,13 @@ import type {
 import { isBrowserConnectPortAllowed } from './scoped-browser-launch-guards.ts'
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
-import type { IsolatedBrowserHost, ScopedBrowserVisitHelpers, VisitLoopbackProxyParams } from './scoped-browser-isolated-visit.ts'
+import type {
+  IsolatedBrowserHost,
+  ScopedBrowserVisitHelpers,
+  ShortAliasHostExecutionAttestor,
+  ShortBindingStatus,
+  VisitLoopbackProxyParams,
+} from './scoped-browser-isolated-visit.ts'
 
 export type {
   BrowserSameSiteFetchRequest,
@@ -98,6 +104,30 @@ export interface BrowserSeedCookie {
 export const KOVO_EXECUTION_ATTESTATION_BINDING = '__kovoAttestExecution'
 
 const ATTESTATION_SINK_TAG_RE = /^[A-Za-z0-9_.:-]{1,64}$/
+
+/** Alias names `mintShortExecutionBindingName` can mint: `[a-z$]` head, `[a-z0-9]` tail. */
+const SHORT_BINDING_RE = /^[a-z$][a-z0-9]$/
+
+/**
+ * A 1-element tagged-template strings array (`xy\`<nonce>\``, serialized by `exposeBinding` as `[nonce]`) yields its
+ * one string; any other shape (plain string call, interpolated template, empty) yields `undefined` (rejected).
+ */
+function taggedTemplateNonce(raw: unknown): string | undefined {
+  return Array.isArray(raw) && raw.length === 1 && typeof raw[0] === 'string' ? raw[0] : undefined
+}
+
+/**
+ * In-page (main world) collision check, serialized by `page.evaluate`: the alias is still the host binding iff it is a
+ * function distinct from, yet source-identical to, the long binding (both are the same `exposeBinding` wrapper). A page
+ * global of that name (UMD / legacy script, a wrapper forwarding to a captured binding) fails it.
+ */
+function shortBindingIntactInPage(names: readonly [string, string]): boolean {
+  const alias: unknown = Reflect.get(globalThis, names[0])
+  const long: unknown = Reflect.get(globalThis, names[1])
+  if (typeof alias !== 'function' || typeof long !== 'function' || alias === long) return false
+  return Function.prototype.toString.call(alias) === Function.prototype.toString.call(long)
+}
+
 
 /** `url()` of a Playwright frame / page handle, or `''` when the handle exposes none. */
 function handleUrl(handle: unknown): string {
@@ -212,6 +242,20 @@ function callbackOrigin(
   return { kind: 'accepted', origin, runtimeOrigin }
 }
 
+/** One binding call judged at arrival (clock + frame URL captured then, so a queued alias call commits unchanged). */
+type JudgedBindingCall =
+  | { readonly kind: 'rejected' }
+  | {
+      readonly kind: 'accepted'
+      readonly origin: string | null
+      readonly runtimeOrigin: string | null
+      readonly frameUrl: string
+      readonly at: number
+      readonly sinkTag: string
+    }
+
+const REJECTED_CALL: JudgedBindingCall = { kind: 'rejected' }
+
 /** Mint a cryptographically random per-probe nonce on the host (never deterministic). */
 export function mintExecutionAttestationNonce(): string {
   return `kovo_att_${randomBytes(16).toString('hex')}`
@@ -226,7 +270,9 @@ export function createHostExecutionAttestor(options: {
   nonce?: string | undefined
   bindingName?: string
   expectedOrigin?: string | null
-} = {}): HostExecutionAttestor {
+  /** Register a 2-char tagged-template alias (`KOVO_SHORT_EXECUTION_ATTESTATION_BINDING`) on attach. */
+  shortBindingName?: string | undefined
+} = {}): ShortAliasHostExecutionAttestor {
   const providedNonce = typeof options.nonce === 'string' && options.nonce.trim().length >= 16
     ? options.nonce.trim()
     : null
@@ -234,6 +280,11 @@ export function createHostExecutionAttestor(options: {
   const bindingName = options.bindingName && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(options.bindingName)
     ? options.bindingName
     : KOVO_EXECUTION_ATTESTATION_BINDING
+  const shortBindingName =
+    options.shortBindingName !== undefined && SHORT_BINDING_RE.test(options.shortBindingName) &&
+    options.shortBindingName !== bindingName
+      ? options.shortBindingName
+      : null
   let expectedOrigin: string | null = null
   if (options.expectedOrigin) {
     try {
@@ -251,46 +302,80 @@ export function createHostExecutionAttestor(options: {
   const attestedSinks: string[] = []
   let sinkTagsOmitted = 0
   const callbacks: BrowserAttestedCallback[] = []
+  let shortStatus: ShortBindingStatus = 'unattached'
+  /** Alias calls judged at arrival, awaiting the collision check (bounded by the registered callback-tuple ceiling). */
+  const pendingShort: JudgedBindingCall[] = []
 
   const nonceMatches = (rawNonce: unknown): boolean =>
     typeof rawNonce === 'string' && rawNonce.length > 0 && constantTimeStringEqual(rawNonce, nonce)
+
+  /** Judge one binding call at arrival time: nonce, then frame / runtime origin, host clock and frame URL. */
+  const judgeBindingCall = (
+    source: PlaywrightBindingSource | undefined,
+    rawNonce: unknown,
+    rawSink?: unknown,
+    runtime?: BindingRuntimeOrigin,
+  ): JudgedBindingCall => {
+    if (!nonceMatches(rawNonce)) return REJECTED_CALL
+    // Opaque (sandboxed `"null"`, `data:`, `blob:null`), unreadable, disagreeing, or foreign execution never attests.
+    const origin = callbackOrigin(source, runtime, expectedOrigin)
+    if (origin.kind === 'rejected') return REJECTED_CALL
+    const sinkTag = typeof rawSink === 'string' && ATTESTATION_SINK_TAG_RE.test(rawSink)
+      ? rawSink
+      : 'binding:attested'
+    return {
+      kind: 'accepted',
+      origin: origin.origin,
+      runtimeOrigin: origin.runtimeOrigin,
+      frameUrl: handleUrl(source?.frame),
+      at: Date.now(),
+      sinkTag,
+    }
+  }
+
+  const commitBindingCall = (call: JudgedBindingCall): { attested: boolean } => {
+    if (call.kind === 'rejected') {
+      rejectedAttempts += 1
+      return { attested: false }
+    }
+    const at = call.at
+    verified = true
+    callbackCount += 1
+    // `frameOrigin` and `attestedAt` always name the SAME callback (no first-timestamp / last-origin drift).
+    if (frameOrigin === null && call.origin !== null) {
+      frameOrigin = call.origin
+      attestedAt = at
+    }
+    attestedAt ??= at
+    if (callbacks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples) {
+      callbacks.push({ frameUrl: call.frameUrl, runtimeOrigin: call.runtimeOrigin, attestedAt: at })
+    }
+    if (!attestedSinks.includes(call.sinkTag)) {
+      if (attestedSinks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags) attestedSinks.push(call.sinkTag)
+      else sinkTagsOmitted += 1
+    }
+    return { attested: true }
+  }
 
   const handleBindingCall = (
     source: PlaywrightBindingSource | undefined,
     rawNonce: unknown,
     rawSink?: unknown,
     runtime?: BindingRuntimeOrigin,
-  ): { attested: boolean } => {
-    if (!nonceMatches(rawNonce)) {
-      rejectedAttempts += 1
+  ): { attested: boolean } => commitBindingCall(judgeBindingCall(source, rawNonce, rawSink, runtime))
+
+  /**
+   * Route one alias call (judged at arrival) by the collision state: `intact` commits it, `pending` queues it, and a
+   * `collided` page or a full queue (the registered callback-tuple ceiling) fails it closed as a rejection.
+   */
+  const routeShortCall = (call: JudgedBindingCall): { attested: boolean } => {
+    if (shortStatus === 'intact') return commitBindingCall(call)
+    if (shortStatus === 'pending' && pendingShort.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples) {
+      pendingShort.push(call)
       return { attested: false }
     }
-    // Opaque (sandboxed `"null"`, `data:`, `blob:null`), unreadable, disagreeing, or foreign execution never attests.
-    const origin = callbackOrigin(source, runtime, expectedOrigin)
-    if (origin.kind === 'rejected') {
-      rejectedAttempts += 1
-      return { attested: false }
-    }
-    const at = Date.now()
-    verified = true
-    callbackCount += 1
-    // `frameOrigin` and `attestedAt` always name the SAME callback (no first-timestamp / last-origin drift).
-    if (frameOrigin === null && origin.origin !== null) {
-      frameOrigin = origin.origin
-      attestedAt = at
-    }
-    attestedAt ??= at
-    if (callbacks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples) {
-      callbacks.push({ frameUrl: handleUrl(source?.frame), runtimeOrigin: origin.runtimeOrigin, attestedAt: at })
-    }
-    const sinkTag = typeof rawSink === 'string' && ATTESTATION_SINK_TAG_RE.test(rawSink)
-      ? rawSink
-      : 'binding:attested'
-    if (!attestedSinks.includes(sinkTag)) {
-      if (attestedSinks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags) attestedSinks.push(sinkTag)
-      else sinkTagsOmitted += 1
-    }
-    return { attested: true }
+    rejectedAttempts += 1
+    return { attested: false }
   }
 
   const snapshot = (): BrowserExecutionAttestation => ({
@@ -309,6 +394,7 @@ export function createHostExecutionAttestor(options: {
   return {
     nonce,
     bindingName,
+    shortBindingName,
     handleBindingCall,
     async attachToPage(page: PlaywrightPage): Promise<boolean> {
       if (typeof page.exposeBinding !== 'function') return false
@@ -322,7 +408,38 @@ export function createHostExecutionAttestor(options: {
         return readRuntimeOrigin({ evaluate }).then(runtime =>
           handleBindingCall(source, rawNonce, rawSink, runtime))
       })
+      if (shortBindingName !== null) {
+        await page.exposeBinding(shortBindingName, (source, rawStrings) => {
+          const aliasNonce = taggedTemplateNonce(rawStrings)
+          const frame = source?.frame
+          if (!nonceMatches(aliasNonce) || typeof frame?.evaluate !== 'function') {
+            return routeShortCall(judgeBindingCall(source, aliasNonce))
+          }
+          const evaluate = frame.evaluate.bind(frame)
+          return readRuntimeOrigin({ evaluate }).then(runtime =>
+            routeShortCall(judgeBindingCall(source, aliasNonce, undefined, runtime)))
+        })
+        shortStatus = 'pending'
+      }
       return true
+    },
+    async settleShortBinding(page: Pick<PlaywrightPage, 'evaluate'>): Promise<ShortBindingStatus> {
+      if (shortStatus !== 'pending' || shortBindingName === null) return shortStatus
+      let intact: unknown = false
+      try {
+        intact = await page.evaluate(shortBindingIntactInPage, [shortBindingName, bindingName] as const)
+      } catch (err) {
+        // A detached / navigated-away page cannot prove the alias unshadowed: its queued callbacks fail closed.
+        console.warn(`C-8 short binding collision check unreadable: ${err instanceof Error ? err.message : String(err)}`)
+        intact = false
+      }
+      shortStatus = intact === true ? 'intact' : 'collided'
+      const queued = pendingShort.splice(0)
+      for (const call of queued) {
+        if (shortStatus === 'intact') commitBindingCall(call)
+        else rejectedAttempts += 1
+      }
+      return shortStatus
     },
     snapshot,
     verifySinks(input = {}): string[] {

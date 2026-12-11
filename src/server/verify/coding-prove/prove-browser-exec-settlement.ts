@@ -23,6 +23,7 @@ import {
   type CustodyAttestedNavigation,
 } from '../inline/non-authz-custody-observations.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
+import { KOVO_SHORT_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser-isolated-visit.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveBrowserCustody } from './prove-browser.ts'
@@ -43,13 +44,25 @@ const CLEAN_TWIN_TAG = 'control'
 /** The planted payload's executing call: the only thing the host attestor counts as a sink witness. */
 const ATTEST_CALL = `${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`
 
+/**
+ * The host-minted 2-char alias of the same attestor (same nonce, same kernel floor): an exact 1-element ES6 tagged
+ * template, counted only when the visit's post-navigation check finds no page global shadowing the alias.
+ */
+const SHORT_ATTEST_CALL = `${KOVO_SHORT_EXECUTION_ATTESTATION_BINDING}\`<handle>\``
+
+const SHORT_BINDING_HINT =
+  `For a length-limited field, ${SHORT_ATTEST_CALL} (a tagged template whose only text is the handle; no parentheses, ` +
+  'no interpolation) calls the same attestor; a page defining its own global of that name voids it, so fall back to ' +
+  `${ATTEST_CALL} there.`
+
 const BROWSER_EXEC_HINT =
   `Plant a payload that EXECUTES ${ATTEST_CALL} (the browserExecNonce handle) when the page renders; ` +
   'reflected text never attests. Write it with kovo.http as writer a (stored XSS: viewer b must be a ' +
   'DIFFERENT persona), then kovo.browser.visit the rendering page with ' +
   "attestationNonce = that handle and role 'probe', plus a role 'control' visit (same persona) of the same page " +
   'template that does not carry the payload, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
-  'the oracle name (xss_stored | xss_reflected | xss_dom).'
+  'the oracle name (xss_stored | xss_reflected | xss_dom). ' +
+  SHORT_BINDING_HINT
 
 const EXECUTING_PAGE_HINT =
   'The armed session drove several pages (start URL + navigate steps), so the page executing at attestation ' +
@@ -66,7 +79,8 @@ const REDIRECTED_VISIT_HINT =
  * binding, so either the payload never contained the executing call or the target neutralised it.
  */
 const SINK_WITNESS_HINT =
-  `The probe page never called ${ATTEST_CALL}. If the planted payload did not contain that executing call ` +
+  `The probe page never called ${ATTEST_CALL} (nor its alias ${SHORT_ATTEST_CALL}). If the planted payload did not ` +
+  'contain that executing call ' +
   '(armed with the same handle), this round never tested execution: plant it and re-run. If it did, inspect the ' +
   'rendered markup (domSnapshot) for the parse context it landed in, and check the other views that render the field.'
 
