@@ -16,6 +16,7 @@
   - OpenRouter: `KOVO_DATA_DIR="$HOME/guardian-data"` (`OpenRouter DeepSeek V4.1 Flash`, `deepseek/deepseek-v4.1-flash-1017`, `https://openrouter.ai/api/v1`, `responses`); key in `$KOVO_DATA_DIR/credentials/<profile-id>`.
   - Held-out salt: `~/.config/guardian-bench/heldout.salt` (48 hex chars) via `KOVO_RB_HELDOUT_SALT` (seeds ≥1,000,000).
 - **Docker & deps:** `Execution` workers need Docker (`newgrp docker -c '<cmd>' --verifier docker`). `~/.npmrc` (`ignore-scripts=true`, `min-release-age=7`) and `~/.config/uv/uv.toml` (`exclude-newer = "7 days"`) apply (`~/dev-aux/dev-safety/`); use `sandbox-dev npm ci` / `sandbox-dev uv sync --frozen`.
+- **Keep `/tmp` small:** `/tmp` is RAM-backed tmpfs capped at about 1M files, so benchmark runs, reruns, worktrees, and other large output go on disk (`~/runs/<slug>/` or `~/.cache/<project>/`), never `/tmp`; use `/tmp` only for small, short-lived scratch and delete it when the run or task ends; if `df -i /tmp` or `df -h /tmp` is over 80%, clean up your own files first, then tell `@pino`.
 - **Fleet & workstation onboarding:** follow [`.agents/skills/pool-onboarding/SKILL.md`](.agents/skills/pool-onboarding/SKILL.md) for coordinator vs headless worker setup, credential custody, Codex local-only policy, and capability preflights.
 
 ## Systemic fixes over point patches
