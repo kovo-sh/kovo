@@ -263,7 +263,6 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    browser: { navigate: async () => ({ status: 200 }) },
     repo: null,
     telemetry: {
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),

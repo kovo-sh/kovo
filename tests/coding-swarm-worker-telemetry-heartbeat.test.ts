@@ -131,7 +131,6 @@ test(
       },
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      browser: { navigate: async () => ({ status: 200 }) },
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
     } as unknown as MinimalSwarmRuntime

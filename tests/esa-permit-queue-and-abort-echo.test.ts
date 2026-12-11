@@ -186,7 +186,6 @@ function swarmRuntime(
       listOracles: () => ['bola'],
     }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-    browser: { navigate: async () => ({ status: 200 }) },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordCounter: (name, delta = 1) =>

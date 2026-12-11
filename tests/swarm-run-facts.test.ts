@@ -227,7 +227,6 @@ describe('production coding swarm emits the passive host summary', () => {
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
       repo: {
         rootDir: '/repo',
         readSlice: async () => '',

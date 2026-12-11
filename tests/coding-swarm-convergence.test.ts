@@ -138,7 +138,6 @@ function fakeRuntime(llm: SwarmLlmPort) {
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    browser: { navigate: async () => ({ status: 200 }) },
     repo: null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {

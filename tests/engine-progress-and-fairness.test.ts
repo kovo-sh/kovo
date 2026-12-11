@@ -87,10 +87,10 @@ describe('shared turn gate', () => {
     assert.equal(reserveTurn(st, undefined), true)
   })
 
-  test('isRunRefusal: seam + hosted refusals are graceful; any other error is a failure', () => {
+  test('isRunRefusal: only the typed seam refusal is graceful; any other error is a failure', () => {
     assert.equal(isRunRefusal(new SwarmTurnRefusedError('refused')), true)
-    const hosted = Object.assign(new Error('spent'), { name: 'LlmBudgetExceededError' })
-    assert.equal(isRunRefusal(hosted), true)
+    const renamed = Object.assign(new Error('spent'), { name: 'SwarmTurnRefusedError' })
+    assert.equal(isRunRefusal(renamed), false, 'never matched by err.name')
     assert.equal(isRunRefusal(new Error('provider exploded')), false)
     assert.equal(isRunRefusal({ name: 'SwarmTurnRefusedError' }), false, 'non-Error never matches')
   })
@@ -173,7 +173,6 @@ function workerRuntime(llm: SwarmLlmPort) {
       }),
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-    browser: { navigate: async () => ({ status: 200 }) },
     surface: { read: () => null },
     repo: null,
     sandbox: {
