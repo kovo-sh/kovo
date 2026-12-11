@@ -9,20 +9,34 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { preemptSilentSiblings, type InFlightAttempt } from '../src/server/engine/live-turn-driver.ts'
+import {
+  preemptSilentSiblings,
+  type InFlightAttempt,
+} from '../src/server/engine/live-turn-driver.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/engine/provider-circuit-breaker.ts'
 
 const TRIP_AT_MS = 10_000
 
 function router() {
   const clock = { t: TRIP_AT_MS }
-  return new ProviderCircuitBreakerRouter({ ...ProviderCircuitBreakerRouter.RUN_SHARED_COOLDOWN_POLICY, now: () => clock.t })
+  return new ProviderCircuitBreakerRouter({
+    ...ProviderCircuitBreakerRouter.RUN_SHARED_COOLDOWN_POLICY,
+    now: () => clock.t,
+  })
 }
 
-function attempt(failoverProfileIds: readonly string[], overrides: Partial<InFlightAttempt> = {}): InFlightAttempt {
+function attempt(
+  failoverProfileIds: readonly string[],
+  overrides: Partial<InFlightAttempt> = {},
+): InFlightAttempt {
   return {
-    controller: new AbortController(), startedAtMs: TRIP_AT_MS - 3_833, preemptible: true, failoverProfileIds,
-    live: false, preempted: false, ...overrides,
+    controller: new AbortController(),
+    startedAtMs: TRIP_AT_MS - 3_833,
+    preemptible: true,
+    failoverProfileIds,
+    live: false,
+    preempted: false,
+    ...overrides,
   }
 }
 
@@ -31,14 +45,21 @@ function tripStall(circuit: ProviderCircuitBreakerRouter, profileId: string): vo
   assert.equal(circuit.getProviderState(profileId), 'OPEN')
 }
 
-const routableVia = (circuit: ProviderCircuitBreakerRouter, hardFailed: ReadonlySet<string> = new Set()) =>
-  (id: string): boolean => circuit.getProviderState(id) !== 'OPEN' && !hardFailed.has(id)
+const routableVia =
+  (circuit: ProviderCircuitBreakerRouter, hardFailed: ReadonlySet<string> = new Set()) =>
+  (id: string): boolean =>
+    circuit.getProviderState(id) !== 'OPEN' && !hardFailed.has(id)
 
 test('with a healthy alternate profile, a sibling stall preempts the silent attempt so it fails over early', () => {
   const circuit = router()
   tripStall(circuit, 'stalled')
   const sibling = attempt(['backup'])
-  const count = preemptSilentSiblings(new Map([['stalled', new Set([sibling])]]), 'stalled', TRIP_AT_MS, routableVia(circuit))
+  const count = preemptSilentSiblings(
+    new Map([['stalled', new Set([sibling])]]),
+    'stalled',
+    TRIP_AT_MS,
+    routableVia(circuit),
+  )
   assert.equal(count, 1)
   assert.equal(sibling.preempted, true)
   assert.equal(sibling.controller.signal.aborted, true)
@@ -49,10 +70,19 @@ test('on the last routed profile (no failover hops left), a sibling stall never 
   const circuit = router()
   tripStall(circuit, 'stalled')
   const lastHop = attempt([])
-  const count = preemptSilentSiblings(new Map([['stalled', new Set([lastHop])]]), 'stalled', TRIP_AT_MS, routableVia(circuit))
+  const count = preemptSilentSiblings(
+    new Map([['stalled', new Set([lastHop])]]),
+    'stalled',
+    TRIP_AT_MS,
+    routableVia(circuit),
+  )
   assert.equal(count, 0)
   assert.equal(lastHop.preempted, false)
-  assert.equal(lastHop.controller.signal.aborted, false, 'the attempt runs on to its own completion / timeout')
+  assert.equal(
+    lastHop.controller.signal.aborted,
+    false,
+    'the attempt runs on to its own completion / timeout',
+  )
 })
 
 test('remaining failover hops that are all cooling or hard-failed are not a healthy alternate: no preemption', () => {
@@ -61,13 +91,25 @@ test('remaining failover hops that are all cooling or hard-failed are not a heal
   tripStall(circuit, 'cooling')
   const sibling = attempt(['cooling', 'quota-dead', 'stalled'])
   const inFlight = new Map([['stalled', new Set([sibling])]])
-  assert.equal(preemptSilentSiblings(inFlight, 'stalled', TRIP_AT_MS, routableVia(circuit, new Set(['quota-dead']))), 0)
+  assert.equal(
+    preemptSilentSiblings(
+      inFlight,
+      'stalled',
+      TRIP_AT_MS,
+      routableVia(circuit, new Set(['quota-dead'])),
+    ),
+    0,
+  )
   assert.equal(sibling.controller.signal.aborted, false)
 
   // One healthy hop among the dead ones re-enables early failover.
   const withHealthy = attempt(['cooling', 'quota-dead', 'healthy'])
-  const count = preemptSilentSiblings(new Map([['stalled', new Set([withHealthy])]]), 'stalled', TRIP_AT_MS,
-    routableVia(circuit, new Set(['quota-dead'])))
+  const count = preemptSilentSiblings(
+    new Map([['stalled', new Set([withHealthy])]]),
+    'stalled',
+    TRIP_AT_MS,
+    routableVia(circuit, new Set(['quota-dead'])),
+  )
   assert.equal(count, 1)
   assert.equal(withHealthy.controller.signal.aborted, true)
 })
@@ -81,7 +123,12 @@ test('existing exclusions still hold: live, non-preemptible, already-preempted, 
     attempt(['backup'], { preempted: true }),
     attempt(['backup'], { startedAtMs: TRIP_AT_MS }),
   ]
-  const count = preemptSilentSiblings(new Map([['stalled', new Set(exempt)]]), 'stalled', TRIP_AT_MS, routableVia(circuit))
+  const count = preemptSilentSiblings(
+    new Map([['stalled', new Set(exempt)]]),
+    'stalled',
+    TRIP_AT_MS,
+    routableVia(circuit),
+  )
   assert.equal(count, 0)
   assert.ok(exempt.every(a => !a.controller.signal.aborted))
 })
