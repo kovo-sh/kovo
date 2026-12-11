@@ -32,6 +32,7 @@ import {
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { jsonRootKeys } from './prove-explicit-bindings.ts'
 import { ambiguousProbeTagOf, type AmbiguousProbeTag } from './prove-probe-tag.ts'
+import { redirectCreatedSetupOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   decodedRequestOf,
@@ -122,7 +123,8 @@ export function attributeCanaryMints(
 
 /**
  * Select an owner mint the target accepted (a 2xx owner exchange carried it), preferring an explicit setup/read role
- * over an untagged send. A 4xx-rejected setup write never binds (`missingVictimCanaryDiagnostic` names it).
+ * over an untagged send, else a PRG 302 / 303 owner create a later owner readback proves ({@link redirectCreatedSetupOf}).
+ * A 4xx-rejected setup write never binds (`missingVictimCanaryDiagnostic` names it).
  */
 export function bindVictimCanary(
   canaries: readonly ProveCanaryMint[],
@@ -139,6 +141,13 @@ export function bindVictimCanary(
     )
     if (!mint) continue
     bindMintToExchange(mint, ex)
+    return mint
+  }
+  // PRG create (owner 302 / 303): binds only when a later owner readback attests the created canary.
+  for (const mint of canaries.filter(c => c.kind === 'victimCanary' && !c.format)) {
+    const setup = redirectCreatedSetupOf(exchanges, mint)
+    if (!setup) continue
+    bindMintToExchange(mint, setup)
     return mint
   }
   return undefined
