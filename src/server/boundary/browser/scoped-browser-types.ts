@@ -1,5 +1,8 @@
 import type { BrowserBuiltinCheck, CsrfBind } from '../../../replay-spec.ts'
-import type { RuntimeBrowserShortAlias } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeBrowserShortAlias,
+  RuntimeBrowserSubresources,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -319,6 +322,8 @@ export interface BrowserVisitResult {
   exchangeIds: string[]
   exchanges: BrokerExchangeResult[]
   durationMs: number
+  /** Isolated-visit passive subresource gate facts; absent on hand-built results without the gate. */
+  subresources?: RuntimeBrowserSubresources
 }
 
 interface PlaywrightRoute {
