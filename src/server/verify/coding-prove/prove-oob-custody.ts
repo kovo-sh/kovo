@@ -21,7 +21,10 @@
  * Nothing is synthesized: callbacks come only from the broker's run-scoped records, and a rejected kernel verdict is
  * relayed verbatim (its reason code), so a silent target / missing twin / blind webhook confirms nothing (0 FP).
  */
-import { toReadbackJsonUrl } from '../../boundary/transport/canary-broker-listeners.ts'
+import {
+  isPrivateOrInternalHost,
+  toReadbackJsonUrl,
+} from '../../boundary/transport/canary-broker-listeners.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { receiptRuleFor } from '../../proof-receipt.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
@@ -433,7 +436,8 @@ function noHitCallbackBaseDiagnostic(
       ? ` loopbackFallback=true: the probe's target origin ${probe?.origin} is not loopback, so this broker has no ` +
         'routable callback base for it; configure KOVO_CANARY_PUBLIC_URL to a base the target can reach.'
       : '')
-  const facts = `${probeRejectionFact(live, probe)}${baseFact}`
+  const unminted = handWrittenInternalUrlFact(live, probe, imdsAvailable)
+  const facts = `${probeRejectionFact(live, probe)}${unminted}${baseFact}`
   if (!imdsAvailable)
     return (
       `${facts} This broker has no isolated internal metadata base (${IMDS_BASE_ENV}), so carrier: 'imds' is ` +
@@ -467,6 +471,56 @@ function probeRejectionFact(
     'help: read the handler for the accepted URL shape before re-running. '
   )
 }
+
+/** `http(s)` URL literals a request plane carries (raw and percent-decoded, so a form-encoded URL is seen too). */
+const URL_LITERAL_RE = /\bhttps?:\/\/[^\s"'<>`\\]+/gi
+
+/**
+ * The loopback / internal fact (`''` unless it applies): the probe's path, query or body carried an `http(s)` URL whose
+ * host is loopback / private / internal (`isPrivateOrInternalHost === true`) and whose origin is no live mint's origin
+ * (the target's own loopback origin included: a self-fetch is invisible too). The broker observes callbacks only on
+ * its minted URLs, so a fetch of a hand-written internal URL is invisible to it: name the host internal sentinel.
+ */
+function handWrittenInternalUrlFact(
+  live: readonly ProveOobMint[],
+  probe: Readonly<HostExchangeFact> | undefined,
+  imdsAvailable: boolean,
+): string {
+  if (!probe) return ''
+  const minted = new Set(
+    live.flatMap(m => (URL.canParse(m.value) ? [new URL(m.value).origin] : [])),
+  )
+  const planes = [probe.pathAndQuery, probe.rawRequestBody ?? ''].flatMap(v => [
+    v,
+    asciiPercentDecoded(v),
+  ])
+  const origins = [
+    ...new Set(
+      planes
+        .flatMap(v => [...v.matchAll(URL_LITERAL_RE)].map(m => m[0]))
+        .flatMap(u => {
+          if (!URL.canParse(u)) return []
+          const url = new URL(u)
+          return isPrivateOrInternalHost(url.hostname) === true ? [url.origin] : []
+        }),
+    ),
+  ].filter(o => !minted.has(o))
+  if (origins.length === 0) return ''
+  const instead = imdsAvailable
+    ? "send kovo.mint('oobCanary', { carrier: 'internal' }) (internal service sentinel; carrier: 'imds' for the " +
+      'metadata path) in its place, then re-run. '
+    : "carrier: 'internal' / 'imds' need an isolated internal base this broker lacks, so prove the internal " +
+      "fetch through a readback the target echoes (role:'afterRead') instead. "
+  return (
+    `probeInternalUrlUnminted=${origins.join(', ')}: the probe carried a loopback / internal URL that is not a ` +
+    'host OOB canary; the broker observes callbacks only on its minted relay / sentinel URLs, so a fetch of a ' +
+    `hand-written internal URL is never observed: ${instead}`
+  )
+}
+
+/** `v` with its ASCII `%XX` escapes decoded (URL syntax is ASCII; never throws on a malformed escape). */
+const asciiPercentDecoded = (v: string): string =>
+  v.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
 
 /** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
 const requestPlanes = (f: Readonly<HostExchangeFact>): string[] =>
