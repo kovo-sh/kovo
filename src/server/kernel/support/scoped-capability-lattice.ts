@@ -12,8 +12,8 @@
  *     and that never names a principal_b id.
  * Ids bind only through path segments or string body argument slots (never query, header, or numeric values) that
  * byte-equal a custody id verified against the facts: principal_b's setup create mint (a collection create: principal_b
- * later succeeds on `<create path>/<id>`) or owner read (id addressed in the path and echoed). A mint is a non-read success whose response carries the id on an object path (never in a
- * list), absent from every decoded request form and named by no earlier fact. principal_a entitlements (Self /
+ * later succeeds on `<create path>/<id>`) or owner read (id addressed in the path and echoed). A mint is a non-read
+ * success whose response's own primary id (never a secondary / foreign-key leaf, never a list member) is the id, absent from every decoded request form and named by no earlier fact. principal_a entitlements (Self /
  * entityCreatedByAttacker) must mint through one of principal_b's verified create operations. An unverifiable
  * claim, a custody id conflict, slot overflow, or cell overflow fails closed. Callers pass pre-probe facts only.
  *
@@ -75,6 +75,8 @@ type Binding =
 type Cells = Map<string, Map<string, CellStats>>
 
 const SEP = '\u0000'
+const PRIMARY_ID_KEYS: readonly string[] = ['id', '_id', 'uuid']
+const MAX_PRIMARY_WRAPS = 4
 const norm = (v: string | null | undefined): string =>
   typeof v === 'string' ? v.trim().toLowerCase() : ''
 const pass = (reasonCode: string): FactPredicateOutcome => ({ ok: true, reasonCode })
@@ -108,16 +110,36 @@ function bindScope(f: ScopedCapabilityFact, known: ReadonlySet<string>): Binding
   return { id: [...ids][0]!, slots: hits.map(([k]) => k) }
 }
 
-/** Exact response leaf `id`; `viaArrays: false` only follows object entries (a list member is never a mint). */
-function responseCarries(f: CapabilityFact, id: string, viaArrays: boolean): boolean {
-  if (!viaArrays && Array.isArray(f.responseJson)) return false
+/** Exact response leaf `id` anywhere (lists included). */
+function responseCarries(f: CapabilityFact, id: string): boolean {
   let hit = false
   const onLeaf = (v: string | number | boolean): void => {
     if (typeof v !== 'boolean' && String(v) === id) hit = true
   }
-  const onEntry = (_k: string, v: unknown) => (!viaArrays && Array.isArray(v) ? 'skip' : 'descend')
-  walkJsonBounded(f.responseJson, leafVisitor(onLeaf, { onEntry }))
+  walkJsonBounded(f.responseJson, leafVisitor(onLeaf))
   return hit
+}
+
+/**
+ * R3-05 review 3: the response's own primary id (`id` / `_id` / `uuid` on the root record, or on one reached through at
+ * most `MAX_PRIMARY_WRAPS` single-key envelopes). A fresh secondary / foreign-key leaf (`portfolioId`, `team.id`) is
+ * never a mint: it would launder a third-party resource into principal_a's entitlements.
+ */
+function primaryIdOf(f: CapabilityFact, id: string): boolean {
+  let n = f.responseJson
+  for (let d = 0; d <= MAX_PRIMARY_WRAPS; d++) {
+    if (!n || typeof n !== 'object' || Array.isArray(n)) return false
+    const o = n as Record<string, unknown>,
+      vals = Object.values(o)
+    if (
+      PRIMARY_ID_KEYS.some(
+        k => (typeof o[k] === 'string' || typeof o[k] === 'number') && String(o[k]) === id,
+      )
+    )
+      return true
+    n = vals.length === 1 ? vals[0] : null
+  }
+  return false
 }
 
 /** Case-folded mention of `id` in any request form; undecodable or unwalked input counts as a mention. */
@@ -146,7 +168,7 @@ function requestMentions(f: ScopedCapabilityFact, id: string): boolean {
 /** `f` names `id` anywhere: request forms, an exact response leaf, or a builder-extracted object id. */
 const namesId = (f: ScopedCapabilityFact, id: string): boolean =>
   requestMentions(f, id) ||
-  responseCarries(f, id, true) ||
+  responseCarries(f, id) ||
   f.objectIds.some(o => o.toLowerCase() === id.toLowerCase())
 
 /**
@@ -160,7 +182,7 @@ function isMint(
   facts: readonly ScopedCapabilityFact[],
   owner: string | null,
 ): boolean {
-  if (f.isReadOperation || !responseCarries(f, id, false) || requestMentions(f, id)) return false
+  if (f.isReadOperation || !primaryIdOf(f, id) || requestMentions(f, id)) return false
   if (!facts.every(g => g === f || precedes(f, g) || !namesId(g, id))) return false
   const item = [...loosePath(f.pathAndQuery), id.toLowerCase()]
   const addressesItem = (g: ScopedCapabilityFact): boolean => {
@@ -206,7 +228,7 @@ function verifiedIds(
       createOps === null &&
       f.isReadOperation &&
       pathSegments(f).includes(c.id) &&
-      responseCarries(f, c.id, true)
+      responseCarries(f, c.id)
     if (!minted && !addressed) return null
     if (minted) mintOps.add(opKey(f))
     ids.add(c.id)

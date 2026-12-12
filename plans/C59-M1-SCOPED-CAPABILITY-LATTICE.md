@@ -8,7 +8,7 @@ Council `c59` Move M1 (`C59-HIGH-STAR-RBAC-EXEC: a`), kernel lane (R3-05). Strea
 
 ## What landed
 
-- `src/server/kernel/support/scoped-capability-lattice.ts` (new, pure sync, zero `RegExp` / wordlists):
+- `src/server/kernel/support/scoped-capability-lattice.ts` (new, pure sync, zero `RegExp`):
   `assessScopedCapabilityDominance`.
   - `tenant_global` scope delegates to the K3 lattice (`capability-lattice.ts`), so there is one global solver.
   - `resource` scope R: witness cells are byte-identical requests whose only custody-known slot value is R, with
@@ -58,6 +58,16 @@ Reviewer bypass cases: `r305-c59-review-mutation-echo-entitlement-fp` (a confirm
 Reviewer bypass cases: `r305-c59-review2-resolve-echo-create-op-fp` (`custody_claim_unverified`) and
 `r305-c59-review2-renamed-variable-scope-purity-fp` (`not_dominated_on_scope`; custody comes from a REST owner read
 so that the case pins purity).
+
+## R3-05 review round 3 (1 confirmed bypass, fixed in-review)
+
+1. A mint accepted ANY fresh object-path response leaf, so a principal_a create response carrying a fresh secondary
+   foreign-key leaf (a parent / portfolio id colliding with the project id space) laundered a third-party resource into
+   principal_a's entitlements and dropped a genuine unentitled counter cell (scoped dominance confirmed). Now a mint
+   must be the response's own primary id (`id` / `_id` / `uuid` on the root record or through at most 4 single-key
+   envelopes, the `intra-tenant-rbac-twin` primary-id rule).
+
+Reviewer bypass case: `r305-c59-review3-secondary-fk-entitlement-fp` (`custody_claim_unverified`).
 
 ## Pins
 

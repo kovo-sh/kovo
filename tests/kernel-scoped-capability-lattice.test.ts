@@ -215,6 +215,7 @@ const CORPUS_PINS: ReadonlyArray<readonly [string, string]> = [
   ['r305-c59-review-list-read-entitlement-fp', 'custody_claim_unverified'],
   ['r305-c59-review2-resolve-echo-create-op-fp', 'custody_claim_unverified'],
   ['r305-c59-review2-renamed-variable-scope-purity-fp', 'not_dominated_on_scope'],
+  ['r305-c59-review3-secondary-fk-entitlement-fp', 'custody_claim_unverified'],
 ]
 test('C59 FP corpus pins: unentitled counters veto; echoed ids never attest principal_a entitlement', () => {
   for (const [id, want] of CORPUS_PINS) {
@@ -238,6 +239,12 @@ test('C59 FP corpus pins: unentitled counters veto; echoed ids never attest prin
   assert.equal(rejectedBy(corpusQuery(resolve, [], resolvePin).q), 'counter_cell_veto')
   const purity = 'r305-c59-review2-renamed-variable-scope-purity-fp'
   assert.equal(rejectedBy(corpusQuery(purity, ['a_r2_alt']).q), null)
+  // Round 3: the fresh secondary FK leaf IS what the custody check rejects; unclaimed, the 5550 counter vetoes.
+  const fk = 'r305-c59-review3-secondary-fk-entitlement-fp'
+  assert.equal(rejectedBy(corpusQuery(fk, [], { inferiorEntitledIds: [] }).q), 'counter_cell_veto')
+  const fkPrimary = { inferiorEntitledIds: [{ exchangeId: 'a_create', id: R1 }] }
+  assert.equal(rejectedBy(corpusQuery(fk, [], fkPrimary).q), 'counter_cell_veto')
+  assert.equal(rejectedBy(corpusQuery(fk, ['a_r3', 'b_r3']).q), 'custody_claim_unverified')
 })
 
 test('C59 FP (R3-05 review 2): a principal_a success on R2 that no slot binds still breaks scope purity', () => {
