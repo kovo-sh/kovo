@@ -107,6 +107,7 @@ test('conserved_balance rejects every BH82 rejecting pin, including R3-05 review
     'r305-bh82-dotted-literal-key-path-collision-fp',
     'r305b-bh82-backslash-key-escape-collision-fp',
     'r305c-bh82-serial-case-variant-field-fp',
+    'r305d-bh82-serial-flat-alias-shape-swap-fp',
   ]) {
     const v = verdict(exchangesOf(`tests/parity/corpus/${id}.json`))
     assert.equal(v.confirmed, false, `${id}: ${v.reason}`)
@@ -118,6 +119,14 @@ test('conserved_balance rejects every BH82 rejecting pin, including R3-05 review
   )
   assert.match(
     caseVariant.reason,
+    /Serial control readback is missing numeric field "wallet\.balance"/,
+  )
+  // Nor does a flat top-level member of the same leaf name when the serial readback changes object shape.
+  const flatAlias = verdict(
+    exchangesOf('tests/parity/corpus/r305d-bh82-serial-flat-alias-shape-swap-fp.json'),
+  )
+  assert.match(
+    flatAlias.reason,
     /Serial control readback is missing numeric field "wallet\.balance"/,
   )
 })
