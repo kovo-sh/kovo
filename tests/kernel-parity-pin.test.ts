@@ -602,6 +602,9 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-bh91-peer-baseline-laravel-next-page-url-fp': {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
+  'r305-review-bh91-peer-baseline-odata-self-path-nextlink-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
   'v10-tenancy-canary-opus-bypass-r3-negated-private-visible-to-authenticated-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
   },
