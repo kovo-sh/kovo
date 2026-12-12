@@ -1,7 +1,9 @@
 /**
  * FLAKY-TESTS (rules a/c) in merge-batch: red confirmation reruns each failing test 3x on base.
- *   >= 2/3 fails -> MAIN_RED + main-red.lock;  1/3 -> FLAKY: the batch lands with an auto-quarantine commit and a
- *   flaky ledger row;  kernel / critical suites lock red on any reproduction (never FLAKY / quarantined).
+ *   >= 2/3 fails -> MAIN_RED + main-red.lock;  1/3 on the SAME cases -> FLAKY: one re-gate, and only a passing
+ *   re-gate lands (with an auto-quarantine commit and a flaky ledger row);  kernel / critical suites lock red on any
+ *   reproduction (never FLAKY / quarantined). A failed gate never lands, and a branch-failing case base never
+ *   failed is blamed even when its file is flaky on base (pmr-d0977a38683f / pmr-d57944930564).
  * Plus the remote base re-run adapter (sentinel parsing, unreachable -> local fallback) and the flaky fix dispatch
  * dedupe: one fix worker per test, repeats `owned`, a repeat after the fix lands -> ONE structural ticket line
  * (merge-queue-daemon --status lines come from the flaky ledger).
@@ -89,11 +91,14 @@ function setup(t: TestContext) {
     commit({ [`${name}.txt`]: name }, `work on ${name}`)
     git('checkout', '-q', 'main')
   }
-  const gateLog = (file: string) => {
+  const gateLog = (file: string, cases = [CASE], tail = '') => {
     const p = join(stateDir, `gate-${Math.random().toString(36).slice(2)}.log`)
+    const listed = cases
+      .map(c => `    - [unlisted] ${c} (${file}:9:3)\n      expected 1\n`)
+      .join('')
     writeFileSync(
       p,
-      `  FAIL ${file} (1 unlisted / 3 cases, 12ms) — boom\n    - [unlisted] ${CASE} (${file}:9:3)\n      expected 1\nFAILED: fast suites\n`,
+      `  FAIL ${file} (${cases.length} unlisted / 3 cases, 12ms) — boom\n${listed}FAILED: fast suites\n${tail}`,
     )
     return p
   }
@@ -101,13 +106,30 @@ function setup(t: TestContext) {
 }
 type Env = ReturnType<typeof setup>
 
-/** Base re-run stub: file fails on the listed 1-based run numbers only. */
-function rerunFailingOn(file: string, failRuns: number[]) {
+/** Base re-run stub: file fails (naming `cases`) on the listed 1-based run numbers only; `runs()` counts calls. */
+function rerunFailingOn(file: string, failRuns: number[], cases = [CASE]) {
   let run = 0
-  return async () => {
-    run += 1
-    return { ok: true, failed: failRuns.includes(run) ? [file] : [], error: '' }
-  }
+  return Object.assign(
+    async () => {
+      run += 1
+      return { ok: true, failedCases: failRuns.includes(run) ? { [file]: cases } : {}, error: '' }
+    },
+    { runs: () => run },
+  )
+}
+
+/** Gate stub: fails with `logPath()` on the listed 1-based calls only; `calls()` counts gates. */
+function gateFailingOn(failCalls: number[], logPath: () => string) {
+  let n = 0
+  return Object.assign(
+    async () => {
+      n += 1
+      return failCalls.includes(n)
+        ? { ok: false, host: 'stub', logPath: logPath() }
+        : { ok: true, host: 'stub' }
+    },
+    { calls: () => n },
+  )
 }
 
 function fakeDispatcher() {
@@ -160,19 +182,19 @@ test('2/3 base fails: red confirmed -> MAIN_RED, main-red.lock, no landing', asy
   assert.equal(d.spawned.length, 0)
 })
 
-test('1/3 base fails: FLAKY -> batch lands with a 24h auto-quarantine commit, ledger row, one fix worker', async t => {
+test('1/3 base fails: FLAKY -> passing re-gate lands with a 24h auto-quarantine commit, ledger row, one fix worker', async t => {
   const env = setup(t)
   env.branch('b1')
   const base = env.git('rev-parse', 'main')
   const d = fakeDispatcher()
-  const r = await runQueued(
-    env,
-    ['b1'],
-    async () => ({ ok: false, host: 'stub', logPath: env.gateLog(X) }),
-    rerunFailingOn(X, [2]),
-    d.deps,
-  )
+  const gate = gateFailingOn([1], () => env.gateLog(X))
+  const r = await runQueued(env, ['b1'], gate, rerunFailingOn(X, [2]), d.deps)
   assert.equal(r.status('b1'), 'MERGED')
+  assert.equal(
+    gate.calls(),
+    2,
+    'the FLAKY-only failure re-gates once; only the passing re-gate lands',
+  )
   assert.equal(existsSync(env.lockFile), false, 'FLAKY never locks main')
   const head = env.git('rev-parse', 'main')
   assert.notEqual(head, base)
@@ -232,17 +254,89 @@ test('kernel suite reproducing 1/3 on base locks red (never FLAKY, never auto-qu
   assert.deepEqual(plain.redOn('a'.repeat(40)), [])
 })
 
-test('gate log case parser names only real unlisted cases per FAIL block', () => {
+test('gate log case parser names only real unlisted cases per FAIL block; placeholders are incomplete', () => {
   const log =
     `  FAIL ${X} (2 unlisted / 3 cases, 1ms) — x\n    - [unlisted] a case (x.ts:1:1)\n      diag\n` +
     `    - [unlisted] <timeout>\n  FAIL ${K} (1 unlisted) — y\n    - [unlisted] (paren) name\nother\n    - [unlisted] stray\n`
   assert.deepEqual(
     [...failingCasesFromGateLog(log)],
     [
-      [X, ['a case']],
-      [K, ['(paren) name']],
+      [X, { cases: ['a case'], complete: false }],
+      [K, { cases: ['(paren) name'], complete: true }],
     ],
   )
+})
+
+test('FLAKY-only failure beside a non-test phase failure never lands: the re-gate fails too -> GATE_FAILED', async t => {
+  const env = setup(t)
+  env.branch('b1')
+  const base = env.git('rev-parse', 'main')
+  const d = fakeDispatcher()
+  const tsc = 'FAILED: typecheck (tsc --noEmit --incremental)\nworker-gate: FAIL (9s)\n'
+  const gate = gateFailingOn([1, 2], () => env.gateLog(X, [CASE], tsc))
+  const rerun = rerunFailingOn(X, [2])
+  const r = await runQueued(env, ['b1'], gate, rerun, d.deps)
+  assert.equal(r.status('b1'), 'GATE_FAILED')
+  assert.equal(gate.calls(), 2, 'one re-gate, then the normal blame path')
+  assert.equal(rerun.runs(), 3, 'the re-gate reuses the per-base memo')
+  assert.equal(env.git('rev-parse', 'main'), base, 'a failed gate never moves main')
+  assert.equal(existsSync(env.lockFile), false)
+})
+
+test('case-level FLAKY: a branch case base never failed is blamed even though its file is flaky on base', async t => {
+  const env = setup(t)
+  const sha = 'c'.repeat(40)
+  const rerun = rerunFailingOn(X, [2], ['flaky case A'])
+  const c = createMainRedClassifier({
+    repo: env.repo,
+    say: () => {},
+    isKernelTest: () => false,
+    rerunOnBase: rerun,
+  })
+  const broken = await c.classify({ baseSha: sha, logPath: env.gateLog(X, ['branch case B']) })
+  assert.deepEqual([broken.mainRed, broken.flakyOnly, broken.inconclusive], [false, false, false])
+  assert.deepEqual(
+    broken.flaky.map(h => [h.test, h.cases]),
+    [[X, ['flaky case A']]],
+    'the hit (and its quarantine) carries the BASE-observed case, never the branch case',
+  )
+  const mixed = await c.classify({
+    baseSha: sha,
+    logPath: env.gateLog(X, ['flaky case A', 'branch case B']),
+  })
+  assert.equal(mixed.flakyOnly, false, 'the memoized base tally needs every branch case')
+  const same = await c.classify({ baseSha: sha, logPath: env.gateLog(X, ['flaky case A']) })
+  assert.equal(same.flakyOnly, true)
+  assert.equal(rerun.runs(), 3, 'memo: one 3-run confirmation per base')
+  const truncated = join(env.stateDir, 'truncated.log')
+  writeFileSync(
+    truncated,
+    `  FAIL ${X} (2 unlisted / 3 cases, 1ms) — x\n    - [unlisted] flaky case A\n`,
+  )
+  assert.equal(
+    (await c.classify({ baseSha: sha, logPath: truncated })).flakyOnly,
+    false,
+    'unlisted case: fail closed',
+  )
+})
+
+test('case-level FLAKY end to end: branch breaking case B beside base-flaky case A is GATE_FAILED, no re-gate', async t => {
+  const env = setup(t)
+  env.branch('b1')
+  const base = env.git('rev-parse', 'main')
+  const gate = gateFailingOn([1, 2], () => env.gateLog(X, ['branch case B']))
+  const r = await runQueued(
+    env,
+    ['b1'],
+    gate,
+    rerunFailingOn(X, [2], ['flaky case A']),
+    fakeDispatcher().deps,
+  )
+  assert.equal(r.status('b1'), 'GATE_FAILED')
+  assert.equal(gate.calls(), 1)
+  assert.equal(env.git('rev-parse', 'main'), base)
+  const q = JSON.parse(env.git('show', 'main:tests/QUARANTINE.json'))
+  assert.deepEqual(q.entries, [], 'the branch regression is never quarantined')
 })
 
 test('remote base re-run: sentinel parse, killed run inconclusive, unreachable -> local fallback', async () => {
@@ -251,7 +345,10 @@ test('remote base re-run: sentinel parse, killed run inconclusive, unreachable -
     /run-fast-tests\.sh --files 'tests\/sometimes-red\.test\.ts' 2>&1; echo "KOVO_BASE_RERUN_EXIT=\$\?"; exit 0$/,
   )
   const replies: Array<{ out: string; exitCode: number }> = [
-    { out: `TEST_FAIL ${X}: 1 of 2 test(s) failed\n${BASE_RERUN_SENTINEL}1\n`, exitCode: 0 },
+    {
+      out: `TEST_FAIL ${X}: 1 of 2 test(s) failed: ${CASE}\n${BASE_RERUN_SENTINEL}1\n`,
+      exitCode: 0,
+    },
     { out: `${BASE_RERUN_SENTINEL}137\n`, exitCode: 0 },
     { out: '', exitCode: 75 },
   ]
@@ -262,7 +359,7 @@ test('remote base re-run: sentinel parse, killed run inconclusive, unreachable -
     say: () => {},
     local: async () => {
       local += 1
-      return { ok: true, failed: [], error: 'local' }
+      return { ok: true, failedCases: {}, error: 'local' }
     },
     runRemoteJob: async req => {
       assert.equal(req.host, 'worker-1')
@@ -272,9 +369,9 @@ test('remote base re-run: sentinel parse, killed run inconclusive, unreachable -
     },
   })
   const req = { repo: '/r', baseSha: 'b'.repeat(40), files: [X] }
-  assert.deepEqual(await rerun(req), { ok: true, failed: [X], error: '' })
+  assert.deepEqual(await rerun(req), { ok: true, failedCases: { [X]: [CASE] }, error: '' })
   assert.equal((await rerun(req)).ok, false)
-  assert.deepEqual(await rerun(req), { ok: true, failed: [], error: 'local' })
+  assert.deepEqual(await rerun(req), { ok: true, failedCases: {}, error: 'local' })
   assert.equal(local, 1)
 })
 
