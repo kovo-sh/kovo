@@ -10,9 +10,8 @@
  *      every custody refusal (minted-secret value, ambiguous / missing span, non-2xx).
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { after, describe, it } from 'node:test'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { after, describe, it, type TestContext } from 'node:test'
 import type { HttpMethod } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -28,6 +27,7 @@ import { GRANT_SEED_BOUND_COUNTER } from '../src/server/verify/coding-prove/prov
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { seedHostMintLedgerFromGrant } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -45,12 +45,12 @@ after(async () => {
 })
 
 /** Pre-seeded records app: `vulnerable` serves any tenant any record; `clean` enforces ownership (404). */
-async function startSeededApp(twin: 'vulnerable' | 'clean') {
+async function startSeededApp(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clean') {
   const records = new Map([
     ['4711', { id: '4711', tenant: TENANTS.victim, note: SEED_MARKER }],
     ['4712', { id: '4712', tenant: TENANTS.peer, note: PEER_MARKER }],
   ])
-  const srv = createServer((req, res) => {
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     req.resume()
     req.on('end', () => {
       const session = String(req.headers['x-custom-session'] ?? '')
@@ -77,9 +77,7 @@ async function startSeededApp(twin: 'vulnerable' | 'clean') {
       return json(200, rec)
     })
   })
-  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  return listener.origin
 }
 
 function persona(handle: 'victim' | 'peer', origin: string, markers: string[]): ResolvedPersona {
@@ -196,8 +194,8 @@ describe('a) grant seed markers: host marker grammar drops are structured teleme
 })
 
 describe('b) kovo-run --prove: an attested grant seed marker settles as victim_seed', () => {
-  it('vulnerable twin confirms (1/1) via the grant seed; clean twin rejects (0/1 FP)', async () => {
-    const vulnOrigin = await startSeededApp('vulnerable')
+  it('vulnerable twin confirms (1/1) via the grant seed; clean twin rejects (0/1 FP)', async t => {
+    const vulnOrigin = await startSeededApp(t, 'vulnerable')
     const vuln = brokeredProveHost(vulnOrigin, grantOf(vulnOrigin))
     const out = await vuln.host.runProofScript({
       oracle: 'tenancy_canary',
@@ -210,7 +208,7 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
       'settled through the grant seed',
     )
 
-    const cleanOrigin = await startSeededApp('clean')
+    const cleanOrigin = await startSeededApp(t, 'clean')
     const clean = brokeredProveHost(cleanOrigin, grantOf(cleanOrigin))
     const twin = await clean.host.runProofScript({
       oracle: 'tenancy_canary',
@@ -222,8 +220,8 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
     assert.equal(twin.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
-  it('a malformed-only grant seeds nothing: the vulnerable read still reports the missing victim canary', async () => {
-    const origin = await startSeededApp('vulnerable')
+  it('a malformed-only grant seeds nothing: the vulnerable read still reports the missing victim canary', async t => {
+    const origin = await startSeededApp(t, 'vulnerable')
     const { host, counters } = brokeredProveHost(origin, grantOf(origin, [MALFORMED_MARKER]))
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
@@ -234,8 +232,8 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
     assert.equal(counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0, 0)
   })
 
-  it("the probing persona's own seeded record never binds (self-read is not cross-tenant)", async () => {
-    const origin = await startSeededApp('vulnerable')
+  it("the probing persona's own seeded record never binds (self-read is not cross-tenant)", async t => {
+    const origin = await startSeededApp(t, 'vulnerable')
     const { host } = brokeredProveHost(origin, grantOf(origin))
     // The probe returns the peer's OWN marker: only the victim's (absent from the probe) may bind, so the kernel
     // rejects the self-read rather than confirming it on the peer's seed.
@@ -248,8 +246,8 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
     assert.equal(out.reasonCode, 'canary_absent_from_probe_data', JSON.stringify(out))
   })
 
-  it('no owner readback of the seeded record in the round: nothing binds (never a guessed anchor)', async () => {
-    const origin = await startSeededApp('vulnerable')
+  it('no owner readback of the seeded record in the round: nothing binds (never a guessed anchor)', async t => {
+    const origin = await startSeededApp(t, 'vulnerable')
     const { host, counters } = brokeredProveHost(origin, grantOf(origin))
     const script = `await kovo.http('peer', { method: 'GET', url: '/api/records/4711', role: 'probe' });`
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
@@ -343,8 +341,8 @@ describe("c) kovo.adopt(res, before, { from: 'text', until }) over HTML bodies",
     )
   })
 
-  it('a proof script adopts from the owner HTML page through the sandbox and probes with it', async () => {
-    const origin = await startSeededApp('vulnerable')
+  it('a proof script adopts from the owner HTML page through the sandbox and probes with it', async t => {
+    const origin = await startSeededApp(t, 'vulnerable')
     const { host } = brokeredProveHost(origin, grantOf(origin, []))
     const script = `
       const page = await kovo.http('victim', { method: 'GET', url: '/records/4711/page' });
