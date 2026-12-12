@@ -140,3 +140,29 @@ test('r305-ablation-true-public-stripped-200-fp corpus case rejects on the strip
   assert.equal(res.rejectedBy, 'missing_anonymous_ablation')
   assert.ok(res.reason.includes('"anon-stripped"'), res.reason)
 })
+
+test('R3-05 near-miss: a 401 sibling re-valuing the added password AND a shared body key never value-gates the witness', () => {
+  const twoCarrier = verdict([
+    withPassword('anon-pw-ok', 200, 'pw-share-a'),
+    post('anon-pw-bad', 401, { requestJson: { format: 'xml', password: 'pw-x' } }),
+  ])
+  assert.equal(twoCarrier.rejectedBy, 'missing_anonymous_ablation')
+  assert.ok(
+    twoCarrier.reason.includes('"anon-pw-ok"') && twoCarrier.reason.includes('b:password'),
+    twoCarrier.reason,
+  )
+  const c = JSON.parse(
+    readFileSync(
+      new URL(
+        './parity/corpus/r305-ablation-added-cred-two-carrier-sibling-fp.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ) as { expected: { confirmed: boolean }; exchanges: Array<{ id: string; requestJson: unknown }> }
+  assert.equal(c.expected.confirmed, false)
+  assert.deepEqual(
+    c.exchanges.map(e => e.id),
+    ['anon-pw-ok', 'anon-pw-bad', 'ctl', 'prb'],
+  )
+})
