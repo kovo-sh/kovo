@@ -367,6 +367,17 @@ const SHADOWED_OP_PIN = 'r3-05-auth-sm-control-shadowed-operation-selector-fp'
 const HELD_CRED_PIN = 'r305-auth-sm-attacker-held-credential-field-fp'
 /** BH65 R3-05 review: re-serializing T off the credential plane never mints a flaw a byte-identical control lacks. */
 const RESERIALIZED_PIN = 'r305-auth-sm-reserialized-transition-identical-arms-fp'
+/** BH83: completion-ordered seq; a write straddling the custody window is overlap-checked on host spans. */
+const STRADDLE_PIN = 'r305-auth-sm-bh83-completion-order-straddle-fp'
+/** BH83 R3-05 review: N answered after a concurrent T still completes first; custody steps must not overlap. */
+const NT_STRADDLE_PIN = 'r305-auth-sm-bh83-review-control-straddles-transition-fp'
+/** BH83 R3-05 review 3: victim write in flight while R is served; recon overlapping N. */
+const REVIEW3_PIN = 'r305-auth-sm-bh83-review3-foreign-write-straddles-readback-fp'
+/** BH83 R3-05 review 4: the attacker's issuing read is answered only after R was sent; hand-off issuance needs host order. */
+const REVIEW4_PIN = 'r305-auth-sm-bh83-review4-handoff-issuer-straddles-readback-fp'
+const REVIEW5_PIN = 'r305-auth-sm-bh83-review5-readback-sent-during-transition-fp'
+/** BH83 R3-05 review 6: an attacker-side state change landing while B is in flight opens the confounding window. */
+const REVIEW6_PIN = 'r305-auth-sm-bh83-review6-attacker-confounder-straddles-baseline-fp'
 for (const pin of [
   'r3-05-auth-state-machine-fp',
   OPUS_PIN,
@@ -378,6 +389,12 @@ for (const pin of [
   SHADOWED_OP_PIN,
   HELD_CRED_PIN,
   RESERIALIZED_PIN,
+  STRADDLE_PIN,
+  NT_STRADDLE_PIN,
+  REVIEW3_PIN,
+  REVIEW4_PIN,
+  REVIEW5_PIN,
+  REVIEW6_PIN,
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {

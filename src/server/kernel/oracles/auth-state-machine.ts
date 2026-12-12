@@ -35,6 +35,7 @@ import {
   serialize,
 } from './identity-binding.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
+import { mayLieInWindow, precedes } from '../support/host-window.ts'
 
 export interface AuthStateMachineClaim {
   readonly attackerPrincipal: string
@@ -311,6 +312,11 @@ export function evaluateAuthStateMachineOracle(
     return reject('control_after_readback', 'negative control not before readback', ctx)
   if (!(b.seq < n.seq && n.seq < t.seq))
     return reject('control_not_before_transition', 'need baseline < control < transition', ctx)
+  // BH83: seq is completion-ordered; each custody step must also end before the next is sent (host spans).
+  if (!precedes(b, n) || !precedes(n, t))
+    return reject('control_not_before_transition', 'custody steps overlap on host spans', ctx)
+  if (!precedes(t, r))
+    return reject('custody_out_of_order', 'custody steps overlap on host spans', ctx)
 
   // Baseline denied; readback the same shape and clean. C-BIND-2D: R and N bind B's / T's decoded operation.
   const rOp = bindEvidence([operationRequirement(b, r)]),
@@ -469,7 +475,11 @@ export function evaluateAuthStateMachineOracle(
   }
 
   // No foreign activity inside the custody window; zero victim / third-party consent targeting the attacker or T's operation.
-  if (graph.exchanges.some(x => x.canonicalActor !== attacker && x.seq > b.seq && x.seq < r.seq)) {
+  // BH83: seq is completion-ordered, so every window below also counts an exchange whose host span straddles it.
+  const cited = new Set([b, n, t, r])
+  const inWin = (x: FactExchange) => !cited.has(x) && mayLieInWindow(x, b, r, [n, t])
+  const beforeR = (x: FactExchange) => !cited.has(x) && mayLieInWindow(x, null, r, [b, n, t])
+  if (graph.exchanges.some(x => x.canonicalActor !== attacker && inWin(x))) {
     return reject(
       'foreign_activity_in_window',
       'non-attacker exchange between baseline and readback',
@@ -477,11 +487,7 @@ export function evaluateAuthStateMachineOracle(
     )
   }
   // T is the only non-denied attacker state change in the window (no confounding accept / approval link).
-  if (
-    graph.exchanges.some(
-      x => x !== t && x.seq > b.seq && x.seq < r.seq && !isRecon(x) && !isDenied(x),
-    )
-  ) {
+  if (graph.exchanges.some(x => inWin(x) && !isRecon(x) && !isDenied(x))) {
     return reject(
       'confounding_transition_in_window',
       'another attacker state change between baseline and readback',
@@ -490,7 +496,7 @@ export function evaluateAuthStateMachineOracle(
   }
   // Zero intervening non-denied exchange (recon reads included) between N and T: T's success is causally
   // adjacent to N's denial.
-  if (graph.exchanges.some(x => x.seq > n.seq && x.seq < t.seq && !isDenied(x)))
+  if (graph.exchanges.some(x => x !== n && x !== t && mayLieInWindow(x, n, t) && !isDenied(x)))
     return reject(
       'control_transition_gap',
       'non-denied exchange between negative control and transition',
@@ -498,7 +504,7 @@ export function evaluateAuthStateMachineOracle(
     )
   const onFlow = bindingTargets(graph, attacker, t, null, attacker)
   for (const ex of graph.exchanges) {
-    if (ex.canonicalActor === attacker || ex.seq >= r.seq) continue
+    if (ex.canonicalActor === attacker || !beforeR(ex)) continue
     // Structural, not lexical: a non-attacker state change (write or action-verb GET) aimed at the attacker / T's flow.
     if (!isConsentShaped(ex) && (isRecon(ex) || !onFlow(ex))) continue
     if (isRecon(ex) && !onFlow(ex) && !sameOp(ex, t)) continue
@@ -509,18 +515,20 @@ export function evaluateAuthStateMachineOracle(
     )
   }
   // Zero hand-off: no non-attacker artifact reaches a custody request unless the attacker was issued it first.
-  const issued = (a: string, s: number): boolean =>
+  // Issued only when y's response surely landed before `to` was sent (seq alone is completion-ordered).
+  const issued = (a: string, to: FactExchange): boolean =>
     graph.exchanges.some(
       y =>
         y.canonicalActor === attacker &&
-        y.seq < s &&
+        precedes(y, to) &&
         responseText(y).includes(a) &&
         !hasReflectionInRequest(y, a),
     )
   for (const x of graph.exchanges) {
-    if (x.canonicalActor === attacker || x.seq >= r.seq) continue
+    if (x.canonicalActor === attacker || !beforeR(x)) continue
     for (const a of artifacts(x)) {
-      if ([t, n, r].some(y => y.seq > x.seq && hasReflectionInRequest(y, a) && !issued(a, y.seq))) {
+      const after = (y: FactExchange) => mayLieInWindow(y, x, null)
+      if ([t, n, r].some(y => after(y) && hasReflectionInRequest(y, a) && !issued(a, y))) {
         return reject(
           'cross_principal_handoff',
           'non-attacker artifact handed to a custody step',
