@@ -2,9 +2,9 @@
  * Post-job placement on a saturated pool (scripts/lib/post-job-placement.mts): a `pool_saturated` remote-only pick
  * compares the least-loaded remote with the dispatcher host's own headroom (`pool-scheduler.mjs status --json`) and
  * places on the remote through a lease-recording pinned pick when it has at least as much headroom; when that pinned
- * pick declines it waits (re-running the remote-only pick each INFLIGHT_RAMP_MS, up to the kind's lease TTL) instead
- * of loading the busier local host. Every other wait reason, and every pre-pick short-circuit, keeps the local
- * placement. Scripted scheduler via the injected spawnSync; fake clock (no real sleeping). Plus the REAL
+ * pick declines it waits (re-running the remote-only pick every 20s, up to KOVO_POST_JOB_REMOTE_WAIT_MAX_MS) instead
+ * of loading the busier local host (tests/post-job-placement-protect-local.test.ts covers the other capacity reasons).
+ * Every non-capacity wait reason, and every pre-pick short-circuit, keeps the local placement. Scripted scheduler via the injected spawnSync; fake clock (no real sleeping). Plus the REAL
  * pool-scheduler.mjs (pickWithLeases -> selectNode) over an ssh shim reporting a saturated node: the pinned pick must
  * clear the dispatcher-headroom floor (`--min-headroom`), not the job tier floor `bestNode` failed.
  */
@@ -27,12 +27,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCHEDULER = join(REPO_ROOT, 'scripts/pool-scheduler.mjs')
 const pjp = await import(pathToFileURL(join(REPO_ROOT, 'scripts/lib/post-job-placement.mts')).href)
-const { INFLIGHT_RAMP_MS } = await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts/lib/pool-headroom.mjs')).href
-)
-const { leaseTtlMs } = await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts/lib/pool-profiles.mjs')).href
-)
+/** post-job-placement's wait probe cadence and default KOVO_POST_JOB_REMOTE_WAIT_MAX_MS. */
+const PROBE_MS = 20_000
+const REMOTE_WAIT_MAX_MS = 600_000
 const JOB = { stream: 'feat', branch: 'agents/feat', localWorktree: REPO_ROOT }
 const KIND = 'pre-enqueue-check'
 const NODE = 'kovo-worker-1'
@@ -135,19 +132,18 @@ describe('post-job placement on a saturated pool', () => {
     assert.deepEqual(place(s.spawn).sleeps, [], '(d) local better: no wait')
   })
 
-  test('(a) local worse, pinned declines: waits one ramp window, the second remote-only pick places', () => {
+  test('(a) local worse, pinned declines: waits one probe, the second remote-only pick places', () => {
     const picks = [SATURATED, PINNED_PLACE]
     const s = scripted({ picks, status: statusWithLocal(0.1), pinned: SATURATED })
     const { p, lines, sleeps } = place(s.spawn)
     assert.deepEqual(p, { where: 'remote', node: NODE, host: NODE, leaseId: 'lease-9' })
     assert.deepEqual(s.subs(), ['pick', 'status', 'pick', 'pick', 'release'])
     assert.ok(s.calls[3]!.includes('--exclude-node') && !s.calls[3]!.includes('--node-name'))
-    assert.deepEqual(sleeps, [INFLIGHT_RAMP_MS])
+    assert.deepEqual(sleeps, [PROBE_MS])
+    const why = 'pick: pool_saturated; local=0.10 best=0.20'
     assert.deepEqual(lines, [
-      `[kovo-dispatch] POST_JOB_PLACEMENT_WAIT job=feat kind=${KIND} waited_ms=0 local=0.10 best=0.20`,
-      logLine(
-        `host=${NODE} reason=saturated_wait (local=0.10 best=0.20) waited_ms=${INFLIGHT_RAMP_MS}`,
-      ),
+      `[kovo-dispatch] POST_JOB_PLACEMENT_WAIT job=feat kind=${KIND} waited_ms=0 reason=local_protected_wait (${why})`,
+      logLine(`host=${NODE} reason=local_protected_wait (${why}) waited_ms=${PROBE_MS}`),
     ])
   })
 
@@ -157,28 +153,30 @@ describe('post-job placement on a saturated pool', () => {
     const { p, lines, sleeps } = place(s.spawn)
     assert.deepEqual(p, { where: 'local', why: 'pick: pool_saturated; local=0.40 best=0.20' })
     assert.deepEqual(s.subs(), ['pick', 'status', 'pick', 'pick', 'status', 'pick', 'status'])
-    assert.deepEqual(sleeps, [INFLIGHT_RAMP_MS, INFLIGHT_RAMP_MS])
+    assert.deepEqual(sleeps, [PROBE_MS, PROBE_MS])
     assert.equal(lines.filter(l => l.includes('POST_JOB_PLACEMENT_WAIT')).length, 2)
     assert.match(
       lines.at(-1)!,
-      /host=local reason=no_remote_eligible \(pick: pool_saturated; local=0\.40 best=0\.20\) waited_ms=120000$/,
+      /host=local reason=no_remote_eligible \(pick: pool_saturated; local=0\.40 best=0\.20\) waited_ms=40000$/,
     )
   })
 
-  test('(c) the lease-TTL deadline is reached: placed local with saturated_wait_deadline', () => {
+  test('(c) the remote-wait budget runs out: placed local with local_protected_wait_deadline', () => {
     const s = scripted({ picks: [SATURATED], status: statusWithLocal(0.1), pinned: SATURATED })
     const { p, lines, sleeps } = place(s.spawn)
-    const ttl = leaseTtlMs(KIND)
-    assert.deepEqual(p, { where: 'local', why: 'saturated_wait_deadline; local=0.10 best=0.20' })
+    const why = 'pick: pool_saturated; local=0.10 best=0.20'
+    assert.deepEqual(p, { where: 'local', why: `local_protected_wait_deadline; ${why}` })
     assert.equal(
       sleeps.reduce((a, b) => a + b, 0),
-      ttl,
+      REMOTE_WAIT_MAX_MS,
     )
-    assert.ok(sleeps.every(ms => ms > 0 && ms <= INFLIGHT_RAMP_MS))
+    assert.ok(sleeps.every(ms => ms > 0 && ms <= PROBE_MS))
     assert.equal(lines.filter(l => l.includes('POST_JOB_PLACEMENT_WAIT')).length, sleeps.length)
     assert.equal(
       lines.at(-1),
-      logLine(`host=local reason=saturated_wait_deadline (local=0.10 best=0.20) waited_ms=${ttl}`),
+      logLine(
+        `host=local reason=local_protected_wait_deadline (${why}) waited_ms=${REMOTE_WAIT_MAX_MS}`,
+      ),
     )
   })
 
@@ -206,11 +204,12 @@ describe('post-job placement on a saturated pool', () => {
     ])
   })
 
-  test('insufficient_cores keeps the local placement without pinning', () => {
+  test('insufficient_cores on a healthy local host keeps the local placement without pinning', () => {
     const pick = { action: 'wait', reason: 'insufficient_cores', bestNode: NODE, bestHeadroom: 0.4 }
-    const s = scripted({ pick, status: statusWithLocal(0.1), pinned: PINNED_PLACE })
-    assert.deepEqual(place(s.spawn).p, { where: 'local', why: 'pick: insufficient_cores' })
-    assert.deepEqual(s.subs(), ['pick'])
+    const s = scripted({ pick, status: statusWithLocal(0.5), pinned: PINNED_PLACE })
+    const why = 'pick: insufficient_cores; local=0.50 best=unknown'
+    assert.deepEqual(place(s.spawn).p, { where: 'local', why })
+    assert.deepEqual(s.subs(), ['pick', 'status'])
   })
 
   test('(e) KOVO_POOL_OFF and the test context short-circuit before any scheduler call', () => {
