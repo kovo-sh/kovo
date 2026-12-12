@@ -96,11 +96,32 @@ export interface RouteIRDiagnostics {
   readonly parseFailures: number
 }
 
+/**
+ * Why a walk retained zero files (`null` when it retained any). Kind-generic and value-free, so an empty route IR is
+ * distinguishable from a repo whose files of the requested kind declared nothing:
+ * - `no_eligible_files`: the walk reached no file of the requested kind (e.g. a repo written in another language, or
+ *   one with no JSON / YAML documents); `ineligibleFiles` counts the other files it did reach.
+ * - `no_retained_files`: files of the kind were read, but none passed the kind's content test (no spec version marker).
+ * - `truncated`: files of the kind were found, but every one was dropped by a ceiling or an unreadable entry.
+ */
+export type RouteIRWalkEmptyReason = 'no_eligible_files' | 'no_retained_files' | 'truncated'
+
+/** Counts-only coverage of one walk (never paths or content). */
+export interface RouteIRWalkCoverage {
+  /** Files of the requested kind the walk reached (before budget and content filters). */
+  readonly eligibleFiles: number
+  /** Non-ignored files outside pruned / noise directories that are not of the requested kind. */
+  readonly ineligibleFiles: number
+  readonly emptyReason: RouteIRWalkEmptyReason | null
+}
+
 export interface RouteIRResult {
   readonly records: readonly RouteGuardIRRecord[]
   readonly filesScanned: number
   readonly truncated: readonly RouteIRTruncation[]
   readonly diagnostics: RouteIRDiagnostics
+  /** Counts-only walk coverage, so an empty IR says why it is empty (read by the surface counters + session event). */
+  readonly coverage: RouteIRWalkCoverage
 }
 
 /** In-memory source file (repo-relative POSIX path + UTF-8 text). */

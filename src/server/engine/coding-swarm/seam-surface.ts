@@ -118,6 +118,11 @@ export function bumpSurfaceTopology(
   if (dropped > 0) bump('surface.openapi_routes.truncated', dropped)
   const { parseFailures } = t.openapiRoutes.diagnostics
   if (parseFailures > 0) bump('surface.openapi_routes.parse_failures', parseFailures)
+  // Why an empty declared-spec walk is empty (counts-only): no spec-kind file vs non-spec JSON/YAML vs ceiling drops.
+  const { eligibleFiles, ineligibleFiles, emptyReason } = t.openapiRoutes.coverage
+  bump('surface.openapi_routes.eligible_files', eligibleFiles)
+  bump('surface.openapi_routes.ineligible_files', ineligibleFiles)
+  if (emptyReason !== null) bump(`surface.openapi_routes.empty.${emptyReason}`)
 }
 
 export interface SeamSurfaceDeps {

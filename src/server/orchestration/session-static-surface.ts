@@ -169,6 +169,8 @@ export function buildSessionStaticSurface(
     ...repoCoverage(repoDir, routeIr, walkedRels),
     routeIrRecords: routeIr.length,
     routeIrTruncated: (routeIrStage.value?.truncated.length ?? 0) > 0,
+    // Counts-only walk coverage (`emptyReason` tells a no-spec-file repo from a degraded walk); null when degraded.
+    routeIrCoverage: routeIrStage.value?.coverage ?? null,
     obligations: dataStage.value?.obligations.length ?? 0,
     // Obligation-stage truncation and adapter faults (counts + adapter stage ids only, never fault text / repo paths).
     obligationsTruncated: dataStage.value?.truncated ?? false,
