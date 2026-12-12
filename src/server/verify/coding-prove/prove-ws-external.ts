@@ -12,6 +12,7 @@
 import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
+  WsOutboundMessage,
 } from '../../boundary/transport/broker-ws.ts'
 import {
   graphqlWsAdmissionFrames,
@@ -43,8 +44,13 @@ export interface CodingProveWsInput {
   readonly initMessage?: unknown
   /** Second frame (text / JSON value), e.g. a script-composed GraphQL `subscribe` / `start` message. */
   readonly subscribeMessage?: unknown
-  /** Extra ordered frames sent after `initMessage` / `subscribeMessage` (multi-frame flows). */
+  /**
+   * Extra ordered frames sent after `initMessage` / `subscribeMessage` (multi-frame flows). A frame given as exactly
+   * `{ binaryBase64 }` is sent as one binary (opcode `0x2`) frame carrying the decoded bytes verbatim.
+   */
   readonly messages?: readonly unknown[]
+  /** Connect query parameters appended (URL-encoded, mint handles resolved) to the same-origin upgrade URL. */
+  readonly query?: Readonly<Record<string, string>>
   /** Upgrade request headers (scope, `Origin` and persona auth stay host-owned). */
   readonly headers?: Readonly<Record<string, string>>
   /** Script-declared differential role label (`anon` / `control` / `probe`), recorded with the exchange. */
@@ -62,7 +68,12 @@ export interface CodingProveWsOutcome {
   readonly connected: boolean
   readonly upgradeStatus: number | null
   readonly subprotocol: string | null
-  readonly frames: readonly { readonly direction: 'sent' | 'received'; readonly data: string }[]
+  /** `opcode: 'binary'` frames carry their bytes base64-encoded in `data`. */
+  readonly frames: readonly {
+    readonly direction: 'sent' | 'received'
+    readonly opcode: 'text' | 'binary'
+    readonly data: string
+  }[]
   readonly closeCode: number | null
   readonly error: string | null
   readonly graphqlWs: GraphqlWsConversationSummary | null
@@ -79,7 +90,8 @@ export class ProveWsRequestError extends Error {
 }
 
 const KOVO_WS_FIELDS =
-  'url, protocol?, headers?, initMessage?, subscribeMessage?, messages?: unknown[], role?, untilFirstNext?, timeoutMs?'
+  'url, query?: Record<string, string>, protocol?, headers?, initMessage?, subscribeMessage?, ' +
+  'messages?: (unknown | { binaryBase64 })[], role?, untilFirstNext?, timeoutMs?'
 export const KOVO_WS_USAGE =
   `kovo.ws(persona, url, { ${KOVO_WS_FIELDS.slice('url, '.length)} }?) | kovo.ws(persona, { ${KOVO_WS_FIELDS} }) | ` +
   `kovo.ws({ persona?, ${KOVO_WS_FIELDS} })`
@@ -96,6 +108,7 @@ const KOVO_WS_KEYS: ReadonlySet<string> = new Set([
   'initMessage',
   'subscribeMessage',
   'messages',
+  'query',
   'headers',
   'role',
   'untilFirstNext',
@@ -166,6 +179,9 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
   const rawHeaders = raw['headers']
   if (rawHeaders !== undefined && !isPlainRecord(rawHeaders))
     throw wsMisuse('"headers" must be a plain object')
+  const query = queryOf(raw['query'])
+  const extra: readonly unknown[] = Array.isArray(raw['messages']) ? raw['messages'] : []
+  for (const frame of [raw['initMessage'], raw['subscribeMessage'], ...extra]) binaryFrameOf(frame)
   const headers = rawHeaders
     ? Object.freeze(Object.fromEntries(Object.entries(rawHeaders).map(([k, v]) => [k, String(v)])))
     : undefined
@@ -183,12 +199,43 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
       : {}),
     ...(typeof raw['timeoutMs'] === 'number' ? { timeoutMs: raw['timeoutMs'] } : {}),
     ...(headers !== undefined ? { headers } : {}),
+    ...(query !== undefined ? { query } : {}),
     ...(Array.isArray(raw['messages']) ? { messages: Object.freeze([...raw['messages']]) } : {}),
   })
 }
 
-function frameText(value: unknown): string {
-  return typeof value === 'string' ? value : JSON.stringify(value)
+/** `query` must be a plain object of string values (an array / nested value is never silently stringified). */
+function queryOf(raw: unknown): Readonly<Record<string, string>> | undefined {
+  if (raw === undefined) return undefined
+  if (!isPlainRecord(raw)) throw wsMisuse('"query" must be a plain object of string values')
+  const bad = Object.entries(raw).filter(([, v]) => typeof v !== 'string')
+  if (bad.length > 0)
+    throw wsMisuse(`"query" values must be strings (${bad.map(([k]) => k).join(', ')})`)
+  return Object.freeze({ ...(raw as Record<string, string>) })
+}
+
+const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+
+/**
+ * A frame given as exactly `{ binaryBase64: string }` is one binary frame; any other value is a text frame. Malformed
+ * base64 (or a `binaryBase64` key beside other keys) fails closed instead of being sent as JSON text.
+ */
+function binaryFrameOf(value: unknown): { readonly binaryBase64: string } | null {
+  if (!isPlainRecord(value) || !Object.hasOwn(value, 'binaryBase64')) return null
+  const b64 = value['binaryBase64']
+  if (Object.keys(value).length !== 1 || typeof b64 !== 'string' || !BASE64_RE.test(b64)) {
+    throw wsMisuse(
+      'a binary frame must be exactly { binaryBase64: <standard padded base64 string> }',
+    )
+  }
+  return { binaryBase64: b64 }
+}
+
+/** Text frames resolve mint handles; binary frame bytes are sent verbatim. */
+function outboundMessageOf(value: unknown, resolve: (text: string) => string): WsOutboundMessage {
+  const binary = binaryFrameOf(value)
+  if (binary !== null) return binary
+  return resolve(typeof value === 'string' ? value : JSON.stringify(value))
 }
 
 const GRAPHQL_WS_DIALECTS: readonly GraphqlWsDialect[] = [
@@ -313,6 +360,9 @@ export function planProveWebsocket(
 ): BrokerWebsocketRequest {
   const input = normalizeProveWsCall(call)
   const url = new URL(resolve(input.url), scope.targetOrigin)
+  for (const [key, value] of Object.entries(input.query ?? {})) {
+    url.searchParams.append(key, resolve(value))
+  }
   if (url.protocol === 'ws:') url.protocol = 'http:'
   else if (url.protocol === 'wss:') url.protocol = 'https:'
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
@@ -342,7 +392,7 @@ export function planProveWebsocket(
   }
   const sendMessages = [input.initMessage, input.subscribeMessage, ...(input.messages ?? [])]
     .filter(m => m !== undefined)
-    .map(m => resolve(frameText(m)))
+    .map(m => outboundMessageOf(m, resolve))
   return {
     ...base,
     ...(typeof input.protocol === 'string' && input.protocol.trim().length > 0
@@ -362,7 +412,9 @@ export function projectProveWebsocket(
     upgradeStatus: res.upgradeStatus,
     subprotocol: res.subprotocol,
     frames: Object.freeze(
-      res.frames.map(f => Object.freeze({ direction: f.direction, data: scrub(f.data) })),
+      res.frames.map(f =>
+        Object.freeze({ direction: f.direction, opcode: f.opcode, data: scrub(f.data) }),
+      ),
     ),
     closeCode: res.closeCode,
     error: res.error === null ? null : scrub(res.error),

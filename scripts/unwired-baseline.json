@@ -78,6 +78,7 @@
     "src/server/runtime/lab/lab-seed-orchestrator.ts::rebuildLabWithPatch",
     "src/server/runtime/lab/lab-seed-orchestrator.ts::runLabSeedGeneration",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
+    "src/server/runtime/lab/seed-synthesizer.ts::synthesizeSeedRecipe",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -391,6 +392,12 @@
       "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::runLabSeedGeneration",
       "owner": "c57-w1-applier-verifier",
       "ticket": "C57-W1-SEED-APPLY-CLI-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/seed-synthesizer.ts::synthesizeSeedRecipe",
+      "owner": "c57-w1-synthesizer",
+      "ticket": "C57-E1-SEED-SYNTHESIZE-CLI-WIRING",
       "expires": "2026-12-25"
     }
   ]

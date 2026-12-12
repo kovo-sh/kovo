@@ -7,7 +7,7 @@
   "files": {
     "src/server/composite-receipt.ts": 3920,
     "src/server/oracle-invariants.ts": 5118,
-    "src/server/proof-receipt.ts": 5294,
+    "src/server/proof-receipt.ts": 5247,
     "src/server/public-suffix-list.ts": 9049,
     "src/server/v8-oracle-families.ts": 3352,
     "src/server/v8-oracle-hydrate.ts": 3772

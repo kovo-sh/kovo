@@ -361,6 +361,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['me', 'seat', 'peek'],
     seq: { before: 1, me: 2, seat: 3, peek: 4, prb: 5, after: 6, denied: 7 },
   },
+  // Gate-2 #3a: a third-party-addressed invite the prober side redeemed (tokenless container join) still vetoes.
+  'r305-tenancy-prior-grant-redeemed-invite-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['me', 'invite', 'redeem'],
+    seq: { entitled: 1, me: 2, invite: 3, redeem: 4, prb: 5, denied: 6 },
+  },
+  // R3-05 review: the same invite redeemed by a GET accept link presenting the minted numeric id (3xx) still vetoes.
+  'r305-review-tenancy-third-party-invite-get-link-redeem-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['me', 'invite', 'redeem'],
+    seq: { entitled: 1, me: 2, invite: 3, redeem: 4, prb: 5, denied: 6 },
+  },
   'r305-review-run-wide-grant-proof-id-collision-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], priorRunGrantIds: { invite: 'entitled' },
     seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
@@ -428,6 +438,18 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'r3-05-tenancy-created-id-foreign-parent-id-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'r305-drf-pk-mismatch-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // R3-05 review: create FK scalar `org: 7` coincides with the probed parent; canary only in its child array.
+  'r305-drf-pk-fk-coincident-parent-array-canary-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // R3-05 review: a 303 create with a JSON canary-echoing body binds through neither PRG (JSON create) nor echoedCreateBinding.
+  'r305-tenancy-prg-echoed-create-composition-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
+  // R3-05 review: echoed-create write; mutation canary only in an after-read array element (`holds` ownCanary).
+  'r305-drf-pk-write-after-read-activity-array-mutation-fp': {
+    mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
+  },
   'r3-05-tenancy-subresource-parent-create-after-write-fp': {
     mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
     victimCanary: 'kovo_tc_6d2a9f4e1c7b83a5d0e9f2b4c8a1e735',

@@ -1,9 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { COMPOSE_PARSER_LIMITS, synthesizeComposeEnv } from './compose-parse.ts'
-import type { ParsedComposeDocument } from './compose-parse.ts'
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import type { Server as TcpServer } from 'node:net'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import {
   ContainerSupervisor,
   LAB_OWNER_PID_LABEL,
@@ -50,12 +48,12 @@ import {
   safeRemoveLabTempDir,
   validateLabRunId,
   waitForContainerPort,
-  waitForHealthCheck,
   waitForLabProxySocket,
   writeLabProxyTarget,
 } from './lab-proxy.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from './lab-proxy.ts'
-import { parseComposeInWorker } from './runtime/sandbox/untrusted-compute-pool.ts'
+import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
+import { labRunEvent, parseLabCompose, proveLabRuntime, resolveLabBootEnv } from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import { LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
@@ -66,11 +64,8 @@ import {
   LAB_PORT_ENV_DEFAULT,
   buildLabFsSentinelMountArgs,
   buildLabImageBuildArgs,
-  discoverLabHttpEndpoint,
   labFsSentinelHostView,
-  readImageExposedTcpPorts,
 } from './runtime/lab/oss-onboarder.ts'
-import type { LabHttpEndpoint } from './runtime/lab/oss-onboarder.ts'
 import type {
   LabFsSentinelHostView,
   LabFsSentinelMount,
@@ -216,98 +211,16 @@ export function resolveLabServiceResourceLimits(
   return { memoryLimit, cpus, pidsLimit }
 }
 
-/** Run event on the lab store; lab callers may hand a container-registry-only store (`LabContainerStore`). */
-function labRunEvent(
-  storage: StartLabTargetParams['storage'],
-  runId: string,
-  kind: string,
-  message: string,
-  detail: Record<string, unknown>,
-): void {
-  if (typeof storage?.event === 'function') storage.event(runId, kind, message, detail)
-}
-
-/** Read + parse the Compose file; required `${VAR}`s with no value get `.env.example` values or synthesized secrets. */
-async function parseLabCompose(
-  params: StartLabTargetParams,
-  labConfig: LabConfig,
-  safeComposeEnv: Record<string, string | undefined>,
-): Promise<ParsedComposeDocument | undefined> {
-  const composeFile = labConfig.dockerComposeFile?.trim()
-  if (!composeFile) return undefined
-  const composePath = safeResolveUnderRoot(params.repoDir, composeFile)
-  if (!existsSync(composePath)) {
-    throw new Error(`Docker Compose file not found: ${labConfig.dockerComposeFile}`)
-  }
-  const composeYaml = readFileSync(composePath, 'utf8')
-  const examplePath = safeResolveUnderRoot(params.repoDir, join(dirname(composeFile), '.env.example'))
-  const envExample = existsSync(examplePath) && statSync(examplePath).size <= COMPOSE_PARSER_LIMITS.maxBytes
-    ? readFileSync(examplePath, 'utf8')
-    : undefined
-  // Per-run 256-bit seed: synthesized secrets are fresh per run and deterministic within it.
-  const synthesis = synthesizeComposeEnv({
-    composeYaml,
-    env: safeComposeEnv,
-    ...(envExample !== undefined ? { envExample } : {}),
-    seed: randomBytes(32).toString('hex'),
-  })
-  if (synthesis.fromExample.length + synthesis.synthesized.length > 0) {
-    labRunEvent(params.storage, params.runId, 'lab.compose_env.synthesized', 'Synthesized missing compose env vars', {
-      fromExample: synthesis.fromExample.length,
-      synthesized: synthesis.synthesized.length,
-    })
-  }
-  // Isolate untrusted compose YAML parsing inside bounded worker_threads pool (H-38).
-  return parseComposeInWorker(composeYaml, { env: synthesis.env, signal: params.signal })
-}
-
-/**
- * Pre-seed image-agnostic endpoint discovery: configured port/path win, otherwise the `PORT` env default + image
- * `EXPOSE` ports x the path set.
- */
-async function proveLabRuntime(
-  docker: DockerRunner,
-  params: StartLabTargetParams,
-  input: {
-    proxyDir: string
-    primary: LaunchedLabService
-    origin: string
-    portCandidate: number
-    explicitPort: number | undefined
-    explicitHealthPath: string | undefined
-    healthTimeoutMs: number
-  },
-): Promise<LabHttpEndpoint> {
-  const exposed = input.explicitPort === undefined
-    ? await readImageExposedTcpPorts(docker, input.primary.imageName, params.signal)
-    : { ports: [], inspectFailed: false }
-  const endpoint = await discoverLabHttpEndpoint({
-    ports: [...new Set([input.portCandidate, ...exposed.ports])],
-    paths: input.explicitHealthPath ? [input.explicitHealthPath] : LAB_HEALTH_PATH_CANDIDATES,
-    retarget: port => writeLabProxyTarget(input.proxyDir, input.primary.containerName, port),
-    probe: (path, timeoutMs, startedAtMs) =>
-      waitForHealthCheck(input.origin, path, timeoutMs, startedAtMs, params.signal),
-    timeoutMs: input.healthTimeoutMs,
-    signal: params.signal,
-  })
-  labRunEvent(params.storage, params.runId, 'lab.http_endpoint.discovered', 'Lab HTTP endpoint discovered', {
-    attempts: endpoint.attempts,
-    exposedPorts: exposed.ports.length,
-    imageInspectFailed: exposed.inspectFailed,
-    portFromConfig: input.explicitPort !== undefined,
-    healthPathFromConfig: input.explicitHealthPath !== undefined,
-    port: endpoint.port,
-  })
-  return endpoint
-}
-
 // ===========================================================================
 // LabRunner lifecycle orchestrator (service launch + target start; shared state lives in LabRunnerBase)
 // ===========================================================================
 
 export class LabRunner extends LabRunnerBase {
-  /** Per-run launch profile (FS sentinels on every service); reused by patch rebuilds. */
-  private readonly launchProfiles = new Map<string, { fsSentinelMount?: LabFsSentinelMount }>()
+  /** Per-run launch profile (FS sentinels + `t=0` boot origins on every service); reused by patch rebuilds. */
+  private readonly launchProfiles = new Map<
+    string,
+    { fsSentinelMount?: LabFsSentinelMount; bootOrigins: ReadonlyMap<string, string> }
+  >()
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
   fsSentinelFor(runId: string): LabFsSentinelHostView | undefined {
@@ -320,7 +233,7 @@ export class LabRunner extends LabRunnerBase {
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
-    if (!this.launchProfiles.has(runId)) this.launchProfiles.set(runId, { fsSentinelMount })
+    if (!this.launchProfiles.has(runId)) this.launchProfiles.set(runId, { fsSentinelMount, bootOrigins: new Map() })
   }
 
   override async stopLabTarget(runId: string): Promise<void> {
@@ -419,7 +332,10 @@ export class LabRunner extends LabRunnerBase {
       cmd = [...rawEntrypoint.slice(1), ...cmd]
     }
 
-    const mergedEnv: Record<string, string> = { ...(isPrimary ? labConfig.env : undefined), ...(service.env ?? {}) }
+    const mergedEnv = resolveLabBootEnv(
+      { ...(isPrimary ? labConfig.env : undefined), ...(service.env ?? {}) },
+      profile?.bootOrigins ?? new Map(),
+    )
     const dbKind = detectLabDatabaseKind({ image: imageName, env: mergedEnv })
     if (dbKind === 'sqlite' && mergedEnv.DATABASE_URL) {
       mergedEnv.DATABASE_URL = rewriteSqliteDatabaseUrl(mergedEnv.DATABASE_URL)
@@ -560,17 +476,22 @@ export class LabRunner extends LabRunnerBase {
       proxyDir = createLabProxyDir(params.runId, containerUser)
       proxyContainerName = `kovo-lab-proxy-${shortRand}`
       const socketMode = labProxySocketMode(containerUser)
+      // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
+      const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE))
+      forwarder = proxy.server
+      trackForwarderSockets(proxy.server)
+      const origin = `http://127.0.0.1:${proxy.port}`
+      const baseUrls: Record<string, string> = { [primaryService.name]: origin, primary: origin }
 
       this.launchProfiles.set(params.runId, {
         ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),
+        bootOrigins: new Map(Object.entries(baseUrls)),
       })
       const subnetSlot = await createLabNetworkOnSubnetSlot({
         docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length, signal: params.signal,
       })
       networkCreated = true
       labRunEvent(params.storage, params.runId, 'lab.network.subnet_allocated', `Lab bridge on ${subnetSlot.subnet}`, { ...subnetSlot })
-
-      const baseUrls: Record<string, string> = {}
 
       for (const sidecar of sidecarServices) {
         const launched = await this.launchServiceContainer({
@@ -634,9 +555,8 @@ export class LabRunner extends LabRunnerBase {
       }), params.signal)
       proxyStarted = true
       this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')
-      let socketPath: string
       try {
-        socketPath = await waitForLabProxySocket(proxyDir, 15_000, params.signal)
+        await waitForLabProxySocket(proxyDir, 15_000, params.signal)
       } catch (err) {
         const status = await this.docker(
           ['inspect', '-f', '{{.State.Status}} exit={{.State.ExitCode}}', proxyContainerName],
@@ -644,12 +564,6 @@ export class LabRunner extends LabRunnerBase {
         ).catch(() => 'unavailable')
         throw new Error(`${err instanceof Error ? err.message : String(err)} (proxy container: ${status.trim()}).`)
       }
-      const proxy = await createLoopbackSocketForwarder(socketPath)
-      forwarder = proxy.server
-      trackForwarderSockets(proxy.server)
-      const origin = `http://127.0.0.1:${proxy.port}`
-      baseUrls[primaryService.name] = origin
-      baseUrls.primary = origin
 
       const endpoint = await proveLabRuntime(this.docker, params, {
         proxyDir,

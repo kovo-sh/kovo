@@ -115,11 +115,11 @@ test('bundle login persona: 24 canaries intact, capture slot resolved, needles r
     parsed.headers,
   )
 
-  // Before any login: slot-free extras resolve, the capture slot is deferred (never a literal `$ref` on the wire).
+  // Before any login: the persona carries templates, the capture slot is deferred (no session frame, no wire).
   const before = resolveRunPersonas(storage, projectId, [created.id]).get('org_a_owner')!
   assert.deepEqual(before.canaryMarkers, [...CANARIES, 'owner@org-a.example'])
   assert.equal(before.extraHeaders?.['X-Workspace-Id'], WORKSPACE_ID)
-  assert.ok(!JSON.stringify(before.extraHeaders).includes('$ref('))
+  assert.equal(buildPersonaHeader(before, ORIGIN), null)
   const deferred = events.filter(([kind]) => kind === 'vault.login_extra_headers.attached').at(-1)
   assert.equal(deferred?.[1].deferredCaptureHeaders, 1)
 
@@ -129,9 +129,6 @@ test('bundle login persona: 24 canaries intact, capture slot resolved, needles r
   )
   const grant = resolveRunPersonas(storage, projectId, [created.id])
   const persona = grant.get('org_a_owner')!
-  assert.equal(persona.extraHeaders?.['X-CSRF-Token'], CSRF)
-  assert.equal(persona.extraHeaders?.Cookie, undefined, 'session Cookie shadows the extra Cookie')
-  assert.equal(persona.extraHeaders?.Authorization, undefined, 'extras never supply Authorization')
   const attached = events.filter(([kind]) => kind === 'vault.login_extra_headers.attached').at(-1)
   assert.deepEqual(
     { attached: attached?.[1].attached, deferred: attached?.[1].deferredCaptureHeaders },
@@ -175,6 +172,46 @@ test('bundle login persona: 24 canaries intact, capture slot resolved, needles r
     () => resolveRunPersonas(storage, projectId, [created.id]),
     (err: unknown) => err instanceof LoginHeaderRefError && err.code === 'unresolved_capture_ref',
   )
+})
+
+test('capture-slot extras bind to the live session: late login, rotation, and worker clones', t => {
+  const [parsed] = loadPersonaSpecs(`@${writeBundle(t, [loginPersona()])}`, [], false)
+  assert.ok(parsed && parsed.authKind === 'login')
+  const { storage, projectId } = project(t)
+  const created = createProjectPersona(
+    storage,
+    cliPersonaCreateInput(parsed, projectId),
+    parsed.headers,
+  )
+  const wireHeader = (wire: Record<string, string> | null, name: string) =>
+    Object.entries(wire ?? {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
+
+  // Resolved before any login (the auth-probe order), then the SAME object gains a session.
+  const grant = resolveRunPersonas(storage, projectId, [created.id])
+  const persona = grant.get('org_a_owner')!
+  const sessionPath = `${persona.secretPath}.session`
+  writePersonaSessionFile(sessionPath, session(`sid=${SESSION_SID}; csrftoken=${CSRF}`))
+  const first = buildPersonaHeader(persona, ORIGIN)
+  assert.equal(wireHeader(first, 'X-CSRF-Token'), CSRF, 'slotted extra rides the late session')
+  assert.equal(wireHeader(first, 'X-Workspace-Id'), WORKSPACE_ID)
+
+  // Rotation: the next session's capture replaces the old value on the wire and in the needles.
+  const rotated = 'csrf_rotated_9e8d7c6b5a4f'
+  writePersonaSessionFile(sessionPath, session(`sid=sess_rotated_1a2b3c4d; csrftoken=${rotated}`))
+  const second = buildPersonaHeader(persona, ORIGIN)
+  assert.equal(wireHeader(second, 'X-CSRF-Token'), rotated, 'no stale capture after rotation')
+  assert.ok(new Set(personaSecrets(grant).map(entry => entry.value)).has(rotated))
+
+  // Worker clone with a live pool session: extras follow the clone's session, not the bootstrap one.
+  const pooled = 'csrf_pool_lane_3c2b1a0f9e8d'
+  const clone = {
+    ...persona,
+    sessionPath: undefined,
+    sessionMtimeMs: undefined,
+    sessionIno: undefined,
+    session: session(`sid=sess_pool_5e6f7a8b; csrftoken=${pooled}`),
+  }
+  assert.equal(wireHeader(buildPersonaHeader(clone, ORIGIN), 'X-CSRF-Token'), pooled)
 })
 
 test('login email counts toward the physical canary byte ceiling with truncation telemetry', t => {

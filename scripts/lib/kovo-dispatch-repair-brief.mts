@@ -9,9 +9,20 @@
  * Opus at effort `high`; a Claude model below effort `high` -> the same model at `high`) and its brief
  * carries the previous attempt's diff summary plus the unchanged failure lines. The ladder tops out at
  * Claude effort `high`: no further escalation. No new budget: attempts stay bounded by `--auto-repair`.
+ *
+ * Agent-docs-only leases (AGENTS.md / CLAUDE.md / .agents/**, the Neon-only gate's `isAgentDocPath`) never climb:
+ * only a Gemini agent-docs author may land those files, so an Opus/Codex tier could never pass
+ * check-agent-docs-author (REPAIR_ESCALATE_HELD). Such a job whose every failing file lies outside its lease (and
+ * whose own files never appear in the failure) spends no attempt: the row settles `repair-skipped-out-of-lease`.
  */
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { isAgentDocPath } from '../check-agent-docs-author.mts'
+import type { BranchFiles } from './kovo-dispatch-unrelated-flake.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
+
+const { fileInLease }: { fileInLease: (file: string, lease: readonly string[]) => boolean } =
+  createRequire(import.meta.url)('./kovo-dispatch-greening.mjs')
 
 /** Base ref every auto-repair rebases `agents/<stream>` onto. */
 export const REPAIR_BASE_REF = 'main'
@@ -160,9 +171,18 @@ export function nextRepairTier(args: {
   readonly current: FailureFingerprint
   readonly attemptDiff: string | null
   readonly isCodexModel: (model: string) => boolean
+  /** The job's lease is agent-docs-only: the tier stays on its Gemini agent-docs author model. */
+  readonly agentDocsOnly: boolean
 }): { tier: RepairTier; escalation: RepairEscalation | null; log: string | null } {
-  const { stream, tier, previous, current, attemptDiff, isCodexModel } = args
-  const to = current.hash === previous.hash ? escalateRepairTier(tier, isCodexModel) : null
+  const { stream, tier, previous, current, attemptDiff, isCodexModel, agentDocsOnly } = args
+  if (current.hash !== previous.hash) return { tier, escalation: null, log: null }
+  if (agentDocsOnly) {
+    const log =
+      `[kovo-dispatch] REPAIR_ESCALATE_HELD stream=${stream} tier=${formatRepairTier(tier)} ` +
+      `reason=agent-docs-lease fingerprint=${current.hash}`
+    return { tier, escalation: null, log }
+  }
+  const to = escalateRepairTier(tier, isCodexModel)
   if (!to) return { tier, escalation: null, log: null }
   const log =
     `[kovo-dispatch] REPAIR_ESCALATE stream=${stream} from=${formatRepairTier(tier)} ` +
@@ -195,4 +215,57 @@ export function buildEscalationBrief(e: RepairEscalation): string {
     e.attemptDiff?.trim() || '(previous attempt diff unavailable: no recorded pre-attempt tip)',
     '```',
   ].join('\n')
+}
+
+/** Row detail of an agent-docs job whose bounce lies wholly outside its lease (no repair attempt spent). */
+export const REPAIR_SKIPPED_OUT_OF_LEASE = 'repair-skipped-out-of-lease'
+
+/** True for a non-empty lease strictly within the agent docs (the Neon-only gate's `isAgentDocPath`). */
+export function agentDocsOnlyLease(lease: readonly string[] | null): boolean {
+  return lease !== null && lease.length > 0 && lease.every(isAgentDocPath)
+}
+
+const PRE_ENQUEUE_FAILED_RE = /\bPRE_ENQUEUE_FAIL\b[^\n]*?\bfailed=(\S+)/g
+
+/**
+ * Failing files of an agent-docs-only job's bounce when ALL of them lie outside its lease and none of the
+ * branch's own files appears in the failure text; else null (normal repair path). Unknown branch files, no
+ * failing file, a non-docs lease or any in-lease failing file keep the repair (fail closed to today's path).
+ */
+function outOfLeaseFailureFiles(args: {
+  readonly lease: readonly string[] | null
+  readonly row: BouncedRow
+  readonly branchFiles: () => BranchFiles
+}): readonly string[] | null {
+  const { lease, row, branchFiles } = args
+  if (lease === null || !agentDocsOnlyLease(lease)) return null
+  const text = `${row.merge?.line ?? ''}\n${row.merge?.summary ?? ''}`
+  const f = repairFailureFingerprint(row)
+  const preEnqueue = [...text.matchAll(PRE_ENQUEUE_FAILED_RE)].flatMap(m => m[1].split(','))
+  const failing = sortedUnique([...f.tests, ...f.conflicts, ...preEnqueue]).filter(
+    x => !x.startsWith('+'),
+  )
+  if (failing.length === 0 || failing.some(x => fileInLease(x, lease))) return null
+  const own = branchFiles()
+  if (own.kind !== 'known' || own.files.some(x => text.includes(x))) return null
+  return failing
+}
+
+/** The `repair-skipped-out-of-lease` row (AUTO_REPAIR_STOP logged) for an out-of-lease docs bounce, else null. */
+export function outOfLeaseRepairSkip<R extends BouncedRow>(
+  row: R,
+  deps: {
+    readonly stream: string
+    readonly lease: readonly string[] | null
+    readonly branchFiles: () => BranchFiles
+    readonly say: (line: string) => void
+  },
+): (R & { detail: typeof REPAIR_SKIPPED_OUT_OF_LEASE }) | null {
+  const files = outOfLeaseFailureFiles({ lease: deps.lease, row, branchFiles: deps.branchFiles })
+  if (!files) return null
+  const skip = REPAIR_SKIPPED_OUT_OF_LEASE
+  deps.say(
+    `[kovo-dispatch] AUTO_REPAIR_STOP job=${deps.stream} reason=${skip} files=${files.join(',')}`,
+  )
+  return { ...row, detail: skip }
 }

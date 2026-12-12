@@ -1,0 +1,141 @@
+{
+  "id": "r305-tenancy-prg-echoed-create-composition-fp",
+  "side": "fp",
+  "archetype": "tenancy-structural-pk-echoing-create",
+  "description": "R3-05 independent review near-miss for the merge composition `createdObjectBinding = nonEchoingCreatedBinding(...) ?? echoedCreateBinding(...)` where `nonEchoingCreatedBinding` now ends in the server-rendered PRG binding (`prgHtmlCreatedId`). The victim create `POST /items/` (request carries the canary) answers `303 Location: /items/4/` AND a JSON body `{pk: 4, name: <canary>}` echoing the canary; the owner follows the redirect twice on its credential lineage (rotated session cookie) and both HTML readbacks of `/items/4/` echo the canary, so every PRG readback / lineage / single-mint guard is met except that the create has a JSON body. The cross-tenant member then reads `GET /items/4/` as JSON `{pk: 4, name: <canary>}`, so every structural root-scalar guard is met (static collection, probe = collection + one segment, root key `pk` spells `4` on both records, both own the canary, `4` never sent and first seen in the create) except that the create is a redirect, not a 2xx. Neither path alone binds, and the `??` fallback must not let one path's acceptance stand in for the other's declined precondition: the PRG binding declines a JSON create (`isNonJsonCreate`) and the echoed binding declines a non-2xx create (`structuralAnchorId` `isHttp2xx(mint.status)`), so the oracle rejects with `victim_object_binding_missing`. The identical transcript with a `201` create confirms through `echoedCreateBinding`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Redirecting JSON-echoing create binds through neither PRG nor structural root-scalar binding",
+    "impact": "The create is a 303 redirect with a JSON body: it is not a server-rendered PRG create and not a 2xx echoing create, so no created-object id is bound for the cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Redirecting JSON-echoing create binds through neither PRG nor structural root-scalar binding"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items/",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/items/4/",
+        "set-cookie": "sessionid=rot-1; HttpOnly"
+      },
+      "body": "{\"pk\":4,\"name\":\"kovo_tc_5b8e2d7a4f1c96e3b0a7d2f5c8e1b4a9\"}",
+      "requestJson": {
+        "name": "kovo_tc_5b8e2d7a4f1c96e3b0a7d2f5c8e1b4a9"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sessionid=rot-2; HttpOnly"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"name\" value=\"kovo_tc_5b8e2d7a4f1c96e3b0a7d2f5c8e1b4a9\"></form></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"name\" value=\"kovo_tc_5b8e2d7a4f1c96e3b0a7d2f5c8e1b4a9\"></form></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/4/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pk\":4,\"name\":\"kovo_tc_5b8e2d7a4f1c96e3b0a7d2f5c8e1b4a9\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/4/",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.readback.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.pk == .steps.prb.json.pk), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

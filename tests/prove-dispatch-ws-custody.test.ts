@@ -45,7 +45,7 @@ function wsResult(
   received: readonly string[],
   connected = true,
 ): BrokerWebsocketResult {
-  const sent = req.sendMessages ?? []
+  const sent = (req.sendMessages ?? []).map(m => (typeof m === 'string' ? m : m.binaryBase64))
   return {
     origin: req.origin,
     pathAndQuery: req.pathAndQuery,
@@ -122,7 +122,8 @@ describe('kovo.ws custody parity', () => {
       ['alice', { url: '/socket', messages: [{ op: 'save', note: handle }], role: 'victimSetup' }],
       h.state,
     )
-    assert.ok(h.wsCalls[0]?.req.sendMessages?.[0]?.includes(plaintext), 'plaintext on the wire')
+    const first = h.wsCalls[0]?.req.sendMessages?.[0]
+    assert.ok(typeof first === 'string' && first.includes(plaintext), 'plaintext on the wire')
     const ex = h.state.exchanges.at(-1)!
     assert.equal(ex.method, 'WS')
     assert.deepEqual(ex.usedHandles, [handle])
@@ -202,7 +203,7 @@ describe('kovo.ws custody parity', () => {
     assert.equal(anon.req.pathAndQuery, h.wsCalls[0]!.req.pathAndQuery)
     assert.ok(anon.req.pathAndQuery.includes(plaintext))
     assert.equal(
-      anon.req.sendMessages?.some(m => m.includes(plaintext)),
+      anon.req.sendMessages?.some(m => typeof m !== 'string' || m.includes(plaintext)),
       false,
     )
     const control = h.state.exchanges.at(-1)!

@@ -82,6 +82,7 @@ async function settle(
       scriptGuardAnchor: script,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: () => undefined,
+      hostOrder: () => ({ sentOrder: null, doneOrder: null }),
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     [team('c', 'owner', 1, 'privilegedControl'), team('p', 'member', 2, 'probe')],

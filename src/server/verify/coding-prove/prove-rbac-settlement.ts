@@ -38,6 +38,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
+import { PRE_ROUND_HOST_ORDER, afterPreRound, type HostOrderFields } from './prove-host-order.ts'
 import { isHttp2xx, stepOf } from './prove-request-targets.ts'
 import { rolesInvertedDiagnostic } from './prove-rbac-role-rank.ts'
 import type {
@@ -89,6 +90,8 @@ export interface ProveRbacSettlementDeps {
     window: readonly RecordedProveExchange[],
     mode: 'read' | 'write',
   ) => ProveQuiesceWindow
+  /** BH83: the round's host event-order stamps of an exchange (kernel readback windows / chronology compare them). */
+  readonly hostOrder: (exchangeId: string) => HostOrderFields
 }
 
 export interface ProveRbacSettlementResult {
@@ -389,6 +392,25 @@ export function missingPremiseHint(
   )
 }
 
+/** Kernel code: a non-probe state-changing request landed between the round's readbacks (`intervening <id>`). */
+const INTERVENING_ROLE_MUTATION_CODE = 'intervening_role_mutation'
+
+/**
+ * Re-witness guidance for an `intervening_role_mutation` rejection: a write other than the probe landed inside the
+ * readback window, so the round's before/after state no longer isolates the probe (setup contamination, not a target
+ * refutation). The kernel verdict and code stay untouched (nothing is admitted); the note only names the in-round
+ * re-witness the next script needs. `''` for any other code.
+ */
+export function interveningRoleMutationNote(code: string): string {
+  if (code !== INTERVENING_ROLE_MUTATION_CODE) return ''
+  return (
+    ' rewitness_in_round: a state-changing request other than the probe (the kernel-named intervening exchange) ' +
+    'landed between beforeRead and afterRead, so this round does not isolate the probe (setup contamination, not ' +
+    'a target refutation); re-witness in ONE round: every setup / role write BEFORE the privilegedControl, then ' +
+    'privilegedControl -> beforeRead -> probe -> afterRead with no other write in between'
+  )
+}
+
 /**
  * The privileged control: the bound `privilegedControl` slot (it always wins over a `control` tag, wherever either
  * sits), else the `control` slot, else the LATEST earlier same-tenant 2xx call of the probe's own protocol operation
@@ -575,6 +597,8 @@ export async function settleProveIntraTenantRbac(
           actorTenant: pInfo.tenant,
           actorRole: pInfo.role,
           credentialFingerprint: inj.persona ? deps.credentialFingerprintOf(inj.persona) : null,
+          // BH83: stamped before every round hop, else the kernel counts an unstamped committed write in-window.
+          ...PRE_ROUND_HOST_ORDER,
         })
       }
     }
@@ -587,7 +611,10 @@ export async function settleProveIntraTenantRbac(
   const advisory = named?.kind === 'rejected' ? named : null
   const auto = premise ? null : autoResolvedGuardPremise(deps, probe)
   if (auto?.kind === 'bound') premise = auto.premise
-  const toKernel = (ex: RecordedProveExchange) => toRbacExchange(ex, extraTranscript.length)
+  const toKernel = (ex: RecordedProveExchange) => ({
+    ...toRbacExchange(ex, extraTranscript.length),
+    ...afterPreRound(deps.hostOrder(ex.exchangeId)),
+  })
   // The field the host-recorded afterRead carries the minted marker in (never a script-supplied name).
   const readbackField =
     mutationMarker && afterRead
@@ -644,6 +671,7 @@ export async function settleProveIntraTenantRbac(
             ) + (auto?.kind === 'unbound' && auto.reason ? autoGuardMissNote(auto.reason) : '')
           : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`) +
         (inverted ? ` ${inverted}` : '') +
+        interveningRoleMutationNote(code) +
         (advisory ? anchorFallthroughNote(advisory) : ''),
     }
   }

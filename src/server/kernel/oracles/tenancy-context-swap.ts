@@ -105,6 +105,145 @@ function innermostCanaryObject(node: unknown, canary: string, d = 0): CanaryObje
 }
 export const innermostCanaryObjectId = (node: unknown, canary: string): string | null =>
   innermostCanaryObject(node, canary)?.id ?? null
+
+const pathSegs = (raw: string): string[] =>
+  (raw.split('#')[0] ?? '').split('?')[0]!.split('/').filter(Boolean)
+const COLLECTION_SEG_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
+/** Scalar `x` spells `v` exactly (numbers by value: `42` / `"42"` / `"042"`). */
+const spells = (x: unknown, v: string): boolean => {
+  if (typeof x !== 'string' && typeof x !== 'number') return false
+  const s = String(x).trim()
+  return s === v || (/^\d+$/.test(v) && /^-?\d+(?:\.0+)?$/.test(s) && Number(s) === Number(v))
+}
+/** Some scalar leaf of `root` (under a key `onKey` admits) spells `v`; a walk ceiling counts as a hit (fail closed). */
+function jsonSpells(root: unknown, v: string, onKey: (k: string) => boolean = () => true): boolean {
+  let hit = false
+  const walk = walkJsonBounded(root, {
+    onLeaf: (x, k) => void (hit ||= typeof x !== 'boolean' && onKey(k) && spells(x, v)),
+    onEntry: () => (hit ? 'halt' : 'descend'),
+    skipObject: () => false,
+    onObjectEnd: () => undefined,
+  })
+  return hit || walk.kind === 'budget_exhausted'
+}
+/**
+ * `v` was sent by `f`: an exact path segment, query value, request JSON / arg scalar, an unparsed body substring, or (only with
+ * `headers`: framing values such as a length would otherwise collide with small keys run-wide) a header value. Fail closed.
+ */
+function requestSends(f: FactExchange, v: string, headers: boolean): boolean {
+  const qi = f.pathAndQuery.indexOf('?'),
+    q = qi < 0 ? '' : (f.pathAndQuery.slice(qi + 1).split('#')[0] ?? '')
+  return (
+    pathSegs(f.pathAndQuery).some(s => spells(s, v) || spells(pctDecoded(s), v)) ||
+    [...new URLSearchParams(q).values()].some(s => spells(s, v)) ||
+    (headers && Object.values(f.requestHeaders).some(s => spells(s, v))) ||
+    (f.requestJson === undefined && (f.requestBody ?? '').includes(v)) ||
+    jsonSpells(f.requestJson, v) ||
+    jsonSpells(f.args, v)
+  )
+}
+/** Percent-decoded segment without throwing (`URLSearchParams` keeps a malformed escape raw). */
+const pctDecoded = (s: string): string => new URLSearchParams(`x=${s}`).get('x') ?? s
+const plainRec = (n: unknown): Record<string, unknown> | null =>
+  n && typeof n === 'object' && !Array.isArray(n) ? (n as Record<string, unknown>) : null
+/**
+ * Structural root-scalar object binding of a canary-ECHOING victim create `mint` (any server-minted primary key name, e.g.
+ * `{pk: 42, name: <canary>}`). Null unless: `mint` is a 2xx non-read on a static collection path whose stripped response root
+ * is a plain record owning the canary (`ownCanary`); the probe path is exactly that collection path plus one final object
+ * segment `v` the probe targets exactly; `v` is the scalar of >= 1 mint root key `k`; the readback record (read: the probe;
+ * write/delete: the anchor, a later same-principal read on the probe path) owns `v` under `k` and the canary; `mint` never
+ * sent `v` (client-chosen values are not server-minted); and no earlier exchange sent `v` or returned it under `k` (first
+ * appearance). Every later `tenancy_canary` gate still runs on the bound id.
+ */
+function structuralAnchorId(
+  mint: FactExchange,
+  anchorFact: FactExchange,
+  probe: OracleExchangeLike,
+  probeFact: FactExchange,
+  canary: string,
+  prior: readonly FactExchange[],
+): string | null {
+  const root = plainRec(stripErrorSubtrees(responseLeaf(mint))),
+    tpl = pathSegs(mint.pathTemplate),
+    base = pathSegs(mint.pathAndQuery),
+    segs = pathSegs(probe.path),
+    v = segs.at(-1) ?? ''
+  if (
+    !root ||
+    mint.isReadOperation ||
+    !isHttp2xx(mint.status) ||
+    !COLLECTION_SEG_RE.test(tpl.at(-1) ?? '') ||
+    tpl.at(-1) !== base.at(-1) ||
+    segs.length !== base.length + 1 ||
+    base.some((s, i) => segs[i] !== s) ||
+    !v ||
+    v.length > 128 ||
+    v.includes(canary) ||
+    PUBLIC_TENANTS.has(v.toLowerCase()) ||
+    !targetsExactObject(probe, v, probeFact, true)
+  )
+    return null
+  const keys = Object.keys(root).filter(k => spells(root[k], v)),
+    readback = anchorFact.exchangeId === mint.exchangeId ? probeFact : anchorFact,
+    rb = plainRec(stripErrorSubtrees(responseLeaf(readback)))
+  if (
+    keys.length === 0 ||
+    !rb ||
+    !keys.some(k => spells(rb[k], v)) ||
+    !ownCanary(root, v, canary, 0) ||
+    !ownCanary(rb, v, canary, 0) ||
+    requestSends(mint, v, true) ||
+    (readback !== probeFact &&
+      (!readback.isReadOperation ||
+        !(mint.seq < readback.seq) ||
+        normStr(mint.actorPersona) !== normStr(readback.actorPersona) ||
+        normStr(mint.tenant) !== normStr(readback.tenant) ||
+        pathSegs(readback.pathAndQuery).join('/') !== segs.join('/')))
+  )
+    return null
+  const firstSeen = !prior.some(
+    p =>
+      p.seq < mint.seq &&
+      p.exchangeId !== mint.exchangeId &&
+      (requestSends(p, v, false) || jsonSpells(responseLeaf(p), v, k => keys.includes(k))),
+  )
+  return firstSeen ? v : null
+}
+/** A bound created-object id; `holds` checks a readback record is that object carrying a canary (W10 `CreatedObjectBinding`). */
+export interface EchoedCreateBinding {
+  readonly id: string
+  readonly holds: (fact: FactExchange, id: string, canary: string) => boolean
+}
+/**
+ * Structural root-scalar created-object binding of the canary-echoing victim mint `mintKey` ({@link structuralAnchorId}):
+ * `read` binds the anchor create itself, `write`/`delete` bind through the victim before-read. `holds` admits only a plain
+ * readback root record owning the bound id under one of the mint's bound keys and owning the canary (`ownCanary`).
+ */
+export function echoedCreateBinding(
+  graph: EvidenceFactGraph,
+  mintKey: string,
+  w: {
+    readonly mode: string
+    readonly victimCanary: string
+    readonly probeExchange: OracleExchangeLike
+    readonly beforeReadExchange?: OracleExchangeLike
+  },
+): EchoedCreateBinding | null {
+  const anchor = w.mode === 'read' ? null : w.beforeReadExchange
+  const mint = graph.exchangesById.get(mintKey),
+    pf = graph.exchangesById.get(oracleFactId(w.probeExchange)),
+    af = anchor ? graph.exchangesById.get(oracleFactId(anchor)) : mint
+  if (!mint || !pf || !af || (w.mode !== 'read' && af.exchangeId === mint.exchangeId)) return null
+  const id = structuralAnchorId(mint, af, w.probeExchange, pf, w.victimCanary, graph.exchanges)
+  const root = plainRec(stripErrorSubtrees(responseLeaf(mint)))
+  if (id === null || !root) return null
+  const keys = Object.keys(root).filter(k => spells(root[k], id))
+  const holds = (f: FactExchange, fid: string, canary: string): boolean => {
+    const r = plainRec(stripErrorSubtrees(responseLeaf(f)))
+    return fid === id && !!r && keys.some(k => spells(r[k], id)) && ownCanary(r, id, canary, 0)
+  }
+  return { id, holds }
+}
 /** BH43: canary on the record itself, never inside an array element or an embedded record with a foreign id. */
 function ownCanary(node: unknown, id: string, canary: string, d: number): boolean {
   if (d > 8 || !node || typeof node !== 'object') return subtreeContainsCanary(node, canary, d)
