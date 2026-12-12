@@ -191,6 +191,7 @@ const PINNED_CALL_SITES: Counts = {
   'src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle::foldOutcome': 1,
   'src/server/kernel/oracles/compute-expr.ts::failed::foldOutcome': 1,
   'src/server/kernel/oracles/compute-expr.ts::notOk::foldOutcome': 1,
+  'src/server/kernel/oracles/compute-expr.ts::privilegedOnlyWitness::foldOutcome': 1,
   'src/server/kernel/oracles/intra-tenant-rbac-premises.ts::aliveSelfIds::foldOutcome': 1,
   'src/server/kernel/oracles/intra-tenant-rbac-premises.ts::hasContradictingMemberSuccess::foldOutcome': 1,
   'src/server/kernel/oracles/intra-tenant-rbac-premises.ts::isStrictAuthzDenial::foldOutcome': 1,

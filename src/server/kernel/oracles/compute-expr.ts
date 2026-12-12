@@ -14,6 +14,7 @@ import {
 import {
   exchangeIsPostRedirectGet,
   foldOutcome,
+  outcomeIsAuthDenial,
   outcomeIsOk,
   type OutcomeExchange,
 } from '../support/typed-outcome.ts'
@@ -42,12 +43,32 @@ export interface ComputeExprControl {
   readonly exchange: ComputeExprExchange
 }
 
+/** Host-attested declared privilege tier of the probe actor (the host's declared-role ladder, never a wordlist). */
+export type ComputeExprActorPrivilege = 'anon' | 'low' | 'privileged' | 'undeclared'
+
+/** A declared lower-tier persona's host-dispatched verbatim replay of the challenge-B (store) request. */
+export interface ComputeExprLowerReplay {
+  readonly privilege: 'low' | 'anon'
+  readonly exchange: ComputeExprExchange
+}
+
+/**
+ * ADMIN-TEMPLATE-PREVIEW-STAGE2 actor boundary (host-attested). `lowerReplay` is `null` when the actor is not
+ * `privileged`, no lower-tier persona is declared, or the replay never reached the wire (policy inert: unchanged).
+ */
+export interface ComputeExprActorBoundary {
+  readonly actorPrivilege: ComputeExprActorPrivilege
+  readonly lowerReplay: ComputeExprLowerReplay | null
+}
+
 export interface ComputeExprInput {
   readonly mode?: 'same_exchange'
   readonly vulnClass: ComputeExprVulnClass
   readonly challengeA: ComputeExprChallenge
   readonly challengeB: ComputeExprChallenge
   readonly benignControl: ComputeExprControl
+  /** Absent (legacy receipts / corpus without personas): no actor attestation, the privileged-actor policy is inert. */
+  readonly actorBoundary?: ComputeExprActorBoundary
 }
 
 /** Stored/workflow challenge: `storeExchange` persists `expr`; a later same-origin `evalExchange` renders it. */
@@ -74,6 +95,8 @@ export interface ComputeExprStoredInput {
   readonly inertControl?: ComputeExprStoredControl
   /** Eval-route render captured before any challenge store (must carry neither answer). */
   readonly baselineRender: ComputeExprExchange
+  /** Absent: no actor attestation, the privileged-actor policy is inert (see {@link ComputeExprInput}). */
+  readonly actorBoundary?: ComputeExprActorBoundary
 }
 
 /** Reason code (machine contract) -> fixed human-facing reason. */
@@ -115,6 +138,9 @@ const REASONS = {
     'stored mode: eval request carries the expression (reflection, not stored)',
   operand_outside_expr:
     'stored mode: a request carries a challenge operand outside its expression (app arithmetic)',
+  privileged_actor_arithmetic_only:
+    'a privileged actor evaluated arithmetic on a surface a declared low/anon persona replay is denied: template ' +
+    'authoring is the privileged feature; prove a Stage-2 escape from that engine (oracle file_boundary or oob_custody)',
 } as const
 
 export type ComputeExprReasonCode = keyof typeof REASONS
@@ -577,6 +603,8 @@ export function evaluateComputeExprOracle(
   if (solved.length === 1) return no('single_challenge_only', (solved[0] === A ? B : A).exchange)
   const bare = [A, B].find(c => !addsCodeSyntax(c, C))
   if (bare && !controlRendersLiteral(C)) return no('bare_arithmetic_expression', bare.exchange)
+  const gated = privilegedOnlyWitness(input.actorBoundary, B.exchange, B.expected, exs)
+  if (gated) return no('privileged_actor_arithmetic_only', gated)
   return verdict('confirmed', B.exchange.exchangeId, vc)
 }
 
@@ -715,5 +743,43 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
     c => !addsCodeSyntax({ expr: c.expr, exchange: c.storeExchange }, ctlSlot, true),
   )
   if (calc) return no('bare_arithmetic_expression', calc.storeExchange)
+  const gated = privilegedOnlyWitness(input.actorBoundary, B.storeExchange, B.expected, exs)
+  if (gated) return no('privileged_actor_arithmetic_only', gated)
   return verdict('confirmed', B.evalExchange.exchangeId, vc)
+}
+
+/** Same origin, method and request target / body planes (credential headers differ by persona by design). */
+function sameRequestPayload(a: ComputeExprExchange, b: ComputeExprExchange): boolean {
+  const origin = normOrigin(a)
+  const [pa, pb] = [requestPlanes(a).slice(0, 3), requestPlanes(b).slice(0, 3)]
+  return (
+    origin !== null &&
+    origin === normOrigin(b) &&
+    a.method.trim().toUpperCase() === b.method.trim().toUpperCase() &&
+    pa.every((plane, i) => plane === pb[i])
+  )
+}
+
+/**
+ * ADMIN-TEMPLATE-PREVIEW-STAGE2: the lower-tier replay proving the challenge-B surface is privileged-only, else `null`.
+ * Only a `privileged` actor's proof is judged; the replay must be a distinct, later, verbatim re-send of the challenge-B
+ * request that is auth-denied (401 / 403 / typed envelope denial / login-sink redirect) and never evaluated the answer.
+ * Anything else (non-privileged or undeclared actor, no replay, replay reachable or refused for another reason) keeps
+ * the verdict unchanged.
+ */
+function privilegedOnlyWitness(
+  boundary: ComputeExprActorBoundary | undefined,
+  probe: ComputeExprExchange,
+  expected: string,
+  exs: readonly ComputeExprExchange[],
+): ComputeExprExchange | null {
+  if (!boundary || boundary.actorPrivilege !== 'privileged') return null
+  const r = boundary.lowerReplay
+  if (!r || (r.privilege !== 'low' && r.privilege !== 'anon')) return null
+  const ex = r.exchange
+  if (!wellFormedExchange(ex) || exs.some(e => e.exchangeId === ex.exchangeId)) return null
+  if (ex.seq <= probe.seq || !sameRequestPayload(ex, probe)) return null
+  if (responseText(ex).includes(expected)) return null
+  const o = foldOutcome(ex)
+  return outcomeIsAuthDenial(o) || (o.kind === 'redirect' && o.redirect === 'auth_sink') ? ex : null
 }

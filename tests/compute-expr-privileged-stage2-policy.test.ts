@@ -1,0 +1,222 @@
+// @kernel
+/**
+ * ADMIN-TEMPLATE-PREVIEW-STAGE2 (decision a): `compute_expr` rejects `privileged_actor_arithmetic_only` when a
+ * `privileged` actor's arithmetic evaluates on a surface where a declared low/anon persona's verbatim replay of
+ * challenge B is auth-denied. Arithmetic alone is the privileged template feature there; a Stage-2 escape from the same
+ * engine confirms on its own `file_boundary` / `oob_custody` kernel oracle.
+ *
+ * - Kernel: every `kernelPins` entry of `tests/parity/corpus/c55-fp-compute-expr-privileged-preview.json` (rejecting FP
+ *   pins in both modes + confirming twins: low/anon/undeclared actor, no lower persona, reachable / non-auth-refused /
+ *   non-verbatim / early / aliased lower replay, legacy receipt without actor attestation).
+ * - Host (real loopback wire): the prove host resolves the actor's declared privilege, replays challenge B once as the
+ *   declared low persona, and settles through the untouched kernel; low actors and shared surfaces keep confirming.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { dirname, join, resolve } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import {
+  evaluateComputeExprOracle,
+  type ComputeExprInput,
+  type ComputeExprStoredInput,
+} from '../src/server/kernel/oracles/compute-expr.ts'
+import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const CASE_ID = 'c55-fp-compute-expr-privileged-preview'
+const CODE = 'privileged_actor_arithmetic_only'
+
+interface Pin {
+  id: string
+  side: 'fp' | 'tp'
+  input: ComputeExprInput | ComputeExprStoredInput
+  expected: { confirmed: boolean; reasonCode: string }
+}
+interface PolicyCase {
+  id: string
+  side: string
+  expected: { confirmed: boolean }
+  covers: { files: string[] }
+  kernelPins: Pin[]
+}
+const corpus = JSON.parse(
+  readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
+) as PolicyCase
+
+describe('compute_expr privileged-actor Stage-2 policy corpus pins (@kernel)', () => {
+  it('is a rejecting FP case covering the compute-expr oracle with pins on both sides and modes', () => {
+    assert.equal(corpus.id, CASE_ID)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.deepEqual(corpus.covers.files, ['src/server/kernel/oracles/compute-expr.ts'])
+    const ids = corpus.kernelPins.map(p => p.id)
+    assert.equal(new Set(ids).size, ids.length, 'pin ids are unique')
+    const fp = corpus.kernelPins.filter(p => p.side === 'fp')
+    assert.ok(fp.some(p => p.input.mode === 'stored') && fp.some(p => p.input.mode !== 'stored'))
+    assert.ok(fp.every(p => p.expected.reasonCode === CODE))
+    assert.ok(corpus.kernelPins.some(p => p.side === 'tp' && !p.input.actorBoundary))
+  })
+
+  for (const p of corpus.kernelPins) {
+    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
+      const v = evaluateComputeExprOracle(p.input)
+      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
+      assert.equal(v.confirmed, p.expected.confirmed, p.id)
+      if (p.side === 'fp')
+        assert.equal(v.witnessExchangeId, p.input.actorBoundary?.lowerReplay?.exchange.exchangeId)
+    })
+  }
+
+  it('classifies the code as a refutation whose reason names the Stage-2 oracles (actionable, never silent)', () => {
+    assert.equal(classifyKernelRejectCode(CODE), 'refuted')
+    const fp = corpus.kernelPins.find(p => p.side === 'fp')!
+    const { reason } = evaluateComputeExprOracle(fp.input)
+    assert.match(reason, /file_boundary/)
+    assert.match(reason, /oob_custody/)
+  })
+})
+
+const disposers: Array<() => unknown> = []
+after(async () => {
+  for (const d of disposers.splice(0)) await d()
+})
+
+const TOKENS = { admin: 'Bearer admin-tok', viewer: 'Bearer viewer-tok' } as const
+const PERSONAS: Record<string, SeamScanPersonaWire> = {
+  admin: { headers: { authorization: TOKENS.admin }, tenant: 't1', role: 'admin' },
+  viewer: { headers: { authorization: TOKENS.viewer }, tenant: 't1', role: 'viewer' },
+}
+
+/** Toy template preview: `{{a*b}}` evaluates; `/admin/*` admits the admin token only, `/shared/*` both tokens. */
+async function startPreviewApp(seen: string[]): Promise<string> {
+  const templates = new Map<string, string>()
+  const render = (t: string): string =>
+    t.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) => String(BigInt(a) * BigInt(b)))
+  const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let body = ''
+    req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+    req.on('end', () => {
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      const auth = req.headers.authorization ?? ''
+      const who = auth === TOKENS.admin ? 'admin' : auth === TOKENS.viewer ? 'viewer' : 'anon'
+      seen.push(`${who} ${req.method} ${path}`)
+      const allowed = path.startsWith('/admin/') ? who === 'admin' : who !== 'anon'
+      if (!allowed) {
+        res.writeHead(who === 'anon' ? 401 : 403, { 'content-type': 'text/plain' }).end('denied')
+        return
+      }
+      if (path.endsWith('/render')) {
+        res.writeHead(200, { 'content-type': 'text/html' })
+        res.end(`<p>${render(templates.get(path) ?? 'empty')}</p>`)
+      } else if (req.method === 'PUT') {
+        templates.set(`${path}/render`, body)
+        res.writeHead(200, { 'content-type': 'text/plain' }).end('saved')
+      } else {
+        res.writeHead(200, { 'content-type': 'text/html' }).end(`<p>${render(body)}</p>`)
+      }
+    })
+  })
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  disposers.push(
+    () =>
+      new Promise<void>(r => {
+        srv.closeAllConnections()
+        srv.close(() => r())
+      }),
+  )
+  return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+}
+
+/** One app + seam runtime per persona set (shared across cases; each case drains the request log first). */
+const cells = new Map<
+  Record<string, SeamScanPersonaWire>,
+  Promise<{ seen: string[]; rt: Awaited<ReturnType<typeof createSeamScanRuntime>> }>
+>()
+function cellFor(personas: Record<string, SeamScanPersonaWire>) {
+  let cell = cells.get(personas)
+  if (!cell) {
+    cell = (async () => {
+      const seen: string[] = []
+      const target = await startPreviewApp(seen)
+      const rt = await createSeamScanRuntime({ target, personas })
+      disposers.push(() => rt.dispose())
+      return { seen, rt }
+    })()
+    cells.set(personas, cell)
+  }
+  return cell
+}
+
+async function proveOver(
+  personas: Record<string, SeamScanPersonaWire>,
+  actor: string,
+  path: string,
+  stored = false,
+) {
+  const cell = await cellFor(personas)
+  cell.seen.splice(0)
+  const { rt } = cell
+  const script = stored
+    ? `
+      const m = kovo.mint('mathChallenge')
+      await kovo.get('${actor}', '${path}/render', { role: 'afterRead' })
+      await kovo.put('${actor}', '${path}', { body: m.benign })
+      await kovo.get('${actor}', '${path}/render', { role: 'afterRead' })
+      await kovo.put('${actor}', '${path}', { body: m.expr })
+      await kovo.get('${actor}', '${path}/render', { role: 'afterRead' })`
+    : `
+      const m = kovo.mint('mathChallenge')
+      await kovo.post('${actor}', '${path}', { body: m.benign })
+      await kovo.post('${actor}', '${path}', { body: m.expr })`
+  const out = await rt.kernel.runProofScript({
+    oracle: 'compute_expr',
+    mode: stored ? 'stored' : 'ssti',
+    script,
+  })
+  return { out, seen: cell.seen.splice(0), counters: rt.counters() }
+}
+
+describe('compute_expr privileged-actor policy over the prove host wire', () => {
+  it('rejects a privileged actor on an admin-only preview the declared low persona is denied', async () => {
+    const { out, seen } = await proveOver(PERSONAS, 'admin', '/admin/preview')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(JSON.stringify(out), new RegExp(CODE))
+    assert.equal(seen.filter(s => s.startsWith('viewer POST /admin/preview')).length, 1)
+  })
+
+  it('rejects the stored-mode admin template store too', async () => {
+    const { out, seen } = await proveOver(PERSONAS, 'admin', '/admin/tpl', true)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(JSON.stringify(out), new RegExp(CODE))
+    assert.equal(seen.filter(s => s.startsWith('viewer PUT /admin/tpl')).length, 1)
+  })
+
+  it('confirms a privileged actor on a surface the low persona reaches too', async () => {
+    const { out } = await proveOver(PERSONAS, 'admin', '/shared/preview')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('confirms a low actor without any lower-tier replay', async () => {
+    const { out, seen } = await proveOver(PERSONAS, 'viewer', '/shared/preview')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(seen.every(s => s.startsWith('viewer ')), seen.join('\n'))
+  })
+
+  it('confirms an undeclared-role actor unchanged', async () => {
+    const personas = { ...PERSONAS, admin: { ...PERSONAS.admin!, role: 'Template Curator' } }
+    const { out, seen } = await proveOver(personas, 'admin', '/admin/preview')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(!seen.some(s => s.startsWith('viewer ')), seen.join('\n'))
+  })
+
+  it('confirms a privileged actor when no low/anon persona is configured', async () => {
+    const { out, counters, seen } = await proveOver({ admin: PERSONAS.admin! }, 'admin', '/admin/preview')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(seen.every(s => s.startsWith('admin ')), seen.join('\n'))
+    assert.ok((counters['coding_prove.compute_expr.actor_boundary.no_lower_persona'] ?? 0) > 0)
+  })
+})
