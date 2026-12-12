@@ -13,7 +13,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
@@ -54,6 +54,7 @@ import {
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   constantTimeStringEqual,
@@ -67,8 +68,22 @@ import {
   resolveExternalApexRpsCap,
 } from '../src/server/target-load-policy.ts'
 
+type ProcResult = SpawnAsyncResult
+/**
+ * Async `spawnSync` twin (`spawnAsync`: same `status`/`stdout`/`stderr` shape, torn down by `t.after`) so the
+ * real-process CLI cases of one `describe` overlap instead of blocking the event loop one after another.
+ */
+function runProc(
+  t: Pick<test.TestContext, 'after'>,
+  cmd: string,
+  args: readonly string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {},
+): Promise<ProcResult> {
+  return spawnAsync(t, cmd, args, { cwd: opts.cwd ?? process.cwd(), env: opts.env, timeout: opts.timeout ?? 120_000 })
+}
+
 // Consolidated from tests/r3-05-kernel-lane.test.ts.
-describe('R3-05 independent kernel review lane (verdict-flip, kernel review, merge-stream)', () => {
+describe('R3-05 independent kernel review lane (verdict-flip, kernel review, merge-stream)', { concurrency: true }, () => {
   /**
    * R3-05 fast hermetic guard tests (`plans/claude_quality_3.md` §5):
    *  1. `scripts/check-verdict-flip.ts`:
@@ -235,7 +250,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(corpusHits[0]!.kind, 'corpus_verdict_flip')
   })
 
-  test('R3-05.2: check-verdict-flip blocks fix(worker-gate)/test(worker-gate)/fix(gate) editing src/server/oracle-invariants.ts unless Kernel-change + Reviewed-by trailers exist', (t) => {
+  test('R3-05.2: check-verdict-flip blocks fix(worker-gate)/test(worker-gate)/fix(gate) editing src/server/oracle-invariants.ts unless Kernel-change + Reviewed-by trailers exist', async (t) => {
     assert.equal(isGateRepairSubject('fix(worker-gate): repair oracle'), true)
     assert.equal(isGateRepairSubject('test(worker-gate): adjust flake'), true)
     assert.equal(isGateRepairSubject('fix(gate): unblock merge'), true)
@@ -254,11 +269,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     git('add', 'src/server/oracle-invariants.ts')
     git('commit', '-m', 'fix(worker-gate): loosen oracle check to pass suite')
 
-    const failCli = spawnSync(
-      process.execPath,
-      [CHECK_VERDICT_FLIP_TS, '--root', repo, '--base', 'HEAD~1'],
-      { encoding: 'utf8' },
-    )
+    const failCli = await runProc(t, process.execPath, [CHECK_VERDICT_FLIP_TS, '--root', repo, '--base', 'HEAD~1'])
     assert.equal(failCli.status, 1, 'fix(worker-gate) editing src/ without trailers must FAIL')
     assert.match(failCli.stderr, /Kernel-change/)
     assert.match(failCli.stderr, /Reviewed-by/)
@@ -281,11 +292,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
         'Reviewed-by: claude-opus-4 r3-05-bypass-fp',
       ].join('\n'),
     )
-    const passBoth = spawnSync(
-      process.execPath,
-      [CHECK_VERDICT_FLIP_TS, '--root', repo, '--base', 'HEAD~1', '--json'],
-      { encoding: 'utf8' },
-    )
+    const passBoth = await runProc(t, process.execPath, [CHECK_VERDICT_FLIP_TS, '--root', repo, '--base', 'HEAD~1', '--json'])
     assert.equal(passBoth.status, 0, `expected PASS with both trailers: ${passBoth.stderr}`)
     assert.equal((JSON.parse(passBoth.stdout) as { ok: boolean }).ok, true)
 
@@ -501,7 +508,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(manifestProtected.manifestSource, 'scripts/kernel-manifest.json')
   })
 
-  test('R3-05.4: check-kernel-review CLI reads corpus bytes at HEAD (never the working tree) and rejects --allow-case-id', (t) => {
+  test('R3-05.4: check-kernel-review CLI reads corpus bytes at HEAD (never the working tree) and rejects --allow-case-id', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r305-kr-cli-')
     mkdirSync(join(repo, 'src/server'), { recursive: true })
     mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
@@ -515,21 +522,25 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     git('add', '.')
     git('commit', '-m', 'fix(oracle): tighten guard\n\nAuthor-model: gemini-2.5-pro\nReviewed-by: opencode-glm-5 unit-test-bypass-fp')
     const cli = (base: string, ...args: string[]) =>
-      spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', base, ...args], { encoding: 'utf8' })
+      runProc(t, process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', base, ...args])
 
     // Committed TP case + an uncommitted rejecting rewrite in the working tree -> FAIL: HEAD bytes are authoritative.
     writeFileSync(join(repo, casePath), makeBypassCorpusJson('unit-test-bypass-fp', false, 'fp'))
-    const dirty = cli('HEAD~1', '--json')
+    // Both reads inspect the same HEAD (no repo mutation between them), so they run concurrently.
+    const [dirty, allowCaseId] = await Promise.all([
+      cli('HEAD~1', '--json'),
+      cli('HEAD~1', '--allow-case-id', 'unit-test-bypass-fp', '--json'),
+    ])
     assert.equal(dirty.status, 1, dirty.stderr)
     const dirtyJson = JSON.parse(dirty.stdout) as { ok: boolean; bypassCase: { side: string | null; expectedConfirmed: boolean | null } }
     assert.equal(dirtyJson.ok, false)
     assert.deepEqual([dirtyJson.bypassCase.side, dirtyJson.bypassCase.expectedConfirmed], ['tp', true])
     // A caller can no longer assert its own skip case.
-    assert.equal(cli('HEAD~1', '--allow-case-id', 'unit-test-bypass-fp', '--json').status, 2)
+    assert.equal(allowCaseId.status, 2)
 
     // Committing the rejecting FP case -> PASS.
     git('commit', '-am', 'test(parity): rejecting bypass case\n\nReviewed-by: opencode-glm-5 unit-test-bypass-fp')
-    const pass = cli('HEAD~2', '--json')
+    const pass = await cli('HEAD~2', '--json')
     assert.equal(pass.status, 0, pass.stderr)
     const passJson = JSON.parse(pass.stdout) as { ok: boolean; bypassCase: { corpusFile: string; side: string } }
     assert.equal(passJson.ok, true)
@@ -673,15 +684,9 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
       git('worktree', 'add', '--detach', '-q', dir, 'HEAD')
       return dir
     }
-    type CliResult = { status: number | null; stdout: string; stderr: string }
-    const cli = (root: string, ...args: string[]): Promise<CliResult> =>
-      new Promise(resolveCli => {
-        execFile(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', root, ...args], { encoding: 'utf8' }, (err, stdout, stderr) => {
-          const code = (err as { code?: unknown } | null)?.code
-          resolveCli({ status: err ? (typeof code === 'number' ? code : null) : 0, stdout, stderr })
-        })
-      })
-    const expectOpen = (label: string, r: CliResult) => {
+    const cli = (root: string, ...args: string[]): Promise<ProcResult> =>
+      runProc(t, process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', root, ...args])
+    const expectOpen = (label: string, r: ProcResult) => {
       assert.equal(r.status, 1, `${label}: --fail-on-pending must exit 1 (${r.stderr})`)
       const j = JSON.parse(r.stdout) as { ok: boolean; open: Array<{ reviewId: string; commit: string; ageHours: number; closeFailures: string[] }> }
       assert.equal(j.ok, false)
@@ -747,21 +752,21 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(scanPostReviews({ rootDir: repo, since: 'no-such-ref' }).ok, false)
   })
 
-  test('R3-05.9b: an Expedited-kernel-fix git trailer registers expedited-<sha12> in --fail-on-pending until independently closed', (t) => {
+  test('R3-05.9b: an Expedited-kernel-fix git trailer registers expedited-<sha12> in --fail-on-pending until independently closed', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r305-expedited-')
     mkdirSync(join(repo, 'src/server'), { recursive: true })
     mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
     writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 1\n')
     git('add', '.')
     git('commit', '-m', 'init')
-    const cli = (...args: string[]) => spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, ...args], { encoding: 'utf8' })
+    const cli = (...args: string[]) => runProc(t, process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, ...args])
     type Scan = { ok: boolean; open: Array<{ reviewId: string; commit: string }>; closed: Array<{ reviewId: string; closedBy: string }> }
 
     // An indented body mention is prose: it neither skips review nor registers an obligation.
     writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 2\n')
     git('commit', '-am', 'fix(oracle): guard\n\nNotes:\n  Expedited-kernel-fix: only operators may use this')
     assert.equal(checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' }).ok, false)
-    assert.equal(cli('--fail-on-pending', '--json').status, 0)
+    assert.equal((await cli('--fail-on-pending', '--json')).status, 0)
 
     writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 3\n')
     git('commit', '-am', 'fix(oracle): hotfix\n\nExpedited-kernel-fix: operator:secops critical production bypass hotfix')
@@ -772,7 +777,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     const merge = checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' })
     assert.equal(merge.ok, false)
     assert.equal(merge.expeditedOverride, null)
-    const open = cli('--fail-on-pending', '--json')
+    const open = await cli('--fail-on-pending', '--json')
     assert.equal(open.status, 1, 'the 24h independent-review obligation blocks flips and releases')
     assert.deepEqual((JSON.parse(open.stdout) as Scan).open.map(e => [e.reviewId, e.commit]), [[reviewId, sha]])
 
@@ -781,14 +786,14 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     git('add', '.')
     git('commit', '-m', `test(parity): close expedited\n\nCloses-post-review: ${reviewId}\nReviewed-by: claude-opus-5-5 expedited-fp`)
     const closedSha = git('rev-parse', 'HEAD')
-    const closed = cli('--fail-on-pending', '--json')
+    const closed = await cli('--fail-on-pending', '--json')
     assert.equal(closed.status, 0, closed.stderr)
     const closedScan = JSON.parse(closed.stdout) as Scan
     assert.deepEqual(closedScan.closed.map(e => [e.reviewId, e.closedBy]), [[reviewId, closedSha]])
     assert.equal(closedScan.open.length, 0)
   })
 
-  test('R3-05.9d: range mode fails when the range deletes a corpus case cited by an accepted post-review closure', (t) => {
+  test('R3-05.9d: range mode fails when the range deletes a corpus case cited by an accepted post-review closure', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r305-closure-pin-')
     mkdirSync(join(repo, 'src/server'), { recursive: true })
     mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
@@ -822,7 +827,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     for (const needle of ['"k3-cited-fp"', '"k3-pin-guard"', closerSha.slice(0, 12)]) {
       assert.ok(cited.violations[0]!.includes(needle), needle)
     }
-    const cli = spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', base], { encoding: 'utf8' })
+    const cli = await runProc(t, process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', base])
     assert.equal(cli.status, 1, cli.stdout)
     assert.match(cli.stderr, /FAIL[\s\S]*"k3-cited-fp"[\s\S]*"k3-pin-guard"/)
 
@@ -839,18 +844,18 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(reclosed.ok, true, reclosed.violations.join('; '))
   })
 
-  test('R3-05.10: verify-flip-gates.sh fails a default-ON flip verdict closed while a kernel post-review is open', (t) => {
+  test('R3-05.10: verify-flip-gates.sh fails a default-ON flip verdict closed while a kernel post-review is open', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r305-flip-backstop-')
     // Re-root the runner on a temp checkout that reuses the real scripts/ tree.
     symlinkSync(join(REPO_ROOT, 'scripts'), join(repo, 'scripts'))
     writeFileSync(join(repo, 'README.md'), 'x\n')
     git('add', 'README.md')
     git('commit', '-m', 'fix(oracle): optimistic merge\n\nPost-review: pending flip-backstop-r1')
-    const flip = (...args: string[]) => {
-      const r = spawnSync('bash', [join(repo, 'scripts/verify-flip-gates.sh'), ...args], { cwd: repo, encoding: 'utf8', timeout: 60_000 })
+    const flip = async (...args: string[]) => {
+      const r = await runProc(t, 'bash', [join(repo, 'scripts/verify-flip-gates.sh'), ...args], { cwd: repo, timeout: 60_000 })
       return { status: r.status, json: JSON.parse(r.stdout.trim()) as { passed: boolean | null; kernelPostReview: { checked: boolean; passed: boolean; openCount: number; open: Array<{ reviewId: string }> } } }
     }
-    const dry = flip('--dry-run', '--layer1')
+    const dry = await flip('--dry-run', '--layer1')
     assert.equal(dry.status, 0)
     assert.equal(dry.json.kernelPostReview.checked, true)
     assert.equal(dry.json.kernelPostReview.passed, false)
@@ -864,7 +869,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     writeFileSync(join(art, 'layer1', 'unit1.tap'), tap([]))
     writeFileSync(join(art, 'layer1', 'e2e.tap'), tap(['engine phase done in 1ms', 'total wall 2ms']))
     writeFileSync(join(art, 'exit-codes'), 'L1_RCS=build=0 unit0=0 unit1=0 e2e=0\nL2_RC=\nL2_PREREQ=\n')
-    const blocked = flip('--rescore', art, '--layer1')
+    const blocked = await flip('--rescore', art, '--layer1')
     assert.equal(blocked.status, 1, 'open post-review must fail the flip verdict')
     assert.equal(blocked.json.passed, false)
     assert.equal(blocked.json.kernelPostReview.openCount, 1)
@@ -874,7 +879,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
   // 3. scripts/merge-stream.sh kernel-review hook & AGENTS.md policy guard
   // ============================================================================
 
-  test('R3-05.5: merge-stream.sh blocks unreviewed confirmation-kernel branch, passes reviewed kernel branch, and respects --skip-kernel-review', (t) => {
+  test('R3-05.5: merge-stream.sh blocks unreviewed confirmation-kernel branch, passes reviewed kernel branch, and respects --skip-kernel-review', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r305-merge-hook-')
     const stateDir = makeTempDir(t, 'r305-merge-state-')
 
@@ -913,14 +918,10 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     git('checkout', 'main')
 
     const runMerge = (args: string[]) =>
-      spawnSync('bash', [MERGE_STREAM_SH, ...args], {
-        cwd: repo,
-        env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
-        encoding: 'utf8',
-      })
+      runProc(t, 'bash', [MERGE_STREAM_SH, ...args], { cwd: repo, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir } })
 
     // 5a. Unreviewed kernel branch is blocked before fast-forwarding main!
-    const blockedRes = runMerge(['feat/unreviewed-kernel', '--base', 'main', '--skip-ci-check', '--gate-cmd', 'true', '--json'])
+    const blockedRes = await runMerge(['feat/unreviewed-kernel', '--base', 'main', '--skip-ci-check', '--gate-cmd', 'true', '--json'])
     assert.notEqual(blockedRes.status, 0, 'unreviewed kernel branch must fail merge-stream.sh')
     const blockedJson = JSON.parse(blockedRes.stdout) as { ok: boolean; status: string }
     assert.equal(blockedJson.ok, false)
@@ -928,7 +929,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(git('rev-parse', 'main'), baseSha, 'main MUST stay untouched when kernel review fails')
 
     // 5b. --skip-kernel-review escape hatch (for unit tests) allows dry-run to pass cleanly.
-    const skippedDryRes = runMerge([
+    const skippedDryRes = await runMerge([
       'feat/unreviewed-kernel',
       '--base', 'main',
       '--dry-run',
@@ -941,7 +942,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(git('rev-parse', 'main'), baseSha)
 
     // 5c. Properly reviewed kernel branch with concrete Reviewed-by + rejecting FP bypass case PASSES and fast-forwards main!
-    const passRes = runMerge(['feat/reviewed-kernel', '--base', 'main', '--skip-ci-check', '--gate-cmd', 'true', '--json'])
+    const passRes = await runMerge(['feat/reviewed-kernel', '--base', 'main', '--skip-ci-check', '--gate-cmd', 'true', '--json'])
     assert.equal(passRes.status, 0, `reviewed kernel branch should pass merge-stream.sh: ${passRes.stderr}`)
     const passJson = JSON.parse(passRes.stdout) as { ok: boolean; status: string; newSha: string }
     assert.equal(passJson.ok, true)
@@ -964,7 +965,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
 })
 
 // Consolidated from tests/r3-10-size-clones.test.ts.
-describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
+describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', { concurrency: true }, () => {
   // @fixes R3-10
   /**
    * R3-10 Stream A class-level guard suite:
@@ -998,26 +999,14 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     git(dir, ['config', 'user.name', 'QA Bot'])
   }
 
-  function runNodeScript(
+  async function runNodeScript(
+    t: Pick<test.TestContext, 'after'>,
     scriptRelPath: string,
     args: string[],
     cwd = REPO_ROOT,
-  ): { status: number; stdout: string; stderr: string } {
-    try {
-      const stdout = execFileSync(process.execPath, [join(REPO_ROOT, scriptRelPath), ...args], {
-        cwd,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      return { status: 0, stdout, stderr: '' }
-    } catch (err) {
-      const e = err as { status?: number; stdout?: string; stderr?: string }
-      return {
-        status: e.status ?? 1,
-        stdout: typeof e.stdout === 'string' ? e.stdout : '',
-        stderr: typeof e.stderr === 'string' ? e.stderr : '',
-      }
-    }
+  ): Promise<{ status: number; stdout: string; stderr: string }> {
+    const r = await runProc(t, process.execPath, [join(REPO_ROOT, scriptRelPath), ...args], { cwd })
+    return { ...r, status: r.status ?? 1 }
   }
 
   // The live-HEAD (src/server) function-growth `--baseline` and check-clones scans are NOT repeated
@@ -1034,7 +1023,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // 1. Monotone Size Ratchet (check-function-growth.ts --baseline)
   // ---------------------------------------------------------------------------
 
-  test('R3-10 Step 1: rejects unticketed over-limit growth, accepts Split-ticket:, and enforces shrink-only baseline pruning', t => {
+  test('R3-10 Step 1: rejects unticketed over-limit growth, accepts Split-ticket:, and enforces shrink-only baseline pruning', async t => {
     const repo = makeTempDir(t, 'kovo-r3-10-size-')
     initTempGitRepo(repo)
     mkdirSync(join(repo, 'src', 'server'), { recursive: true })
@@ -1074,8 +1063,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     git(repo, ['add', '-A'])
     git(repo, ['commit', '-m', 'fix: unticketed growth in bigHandler'])
 
-    const failUnticketed = runNodeScript(
-      'scripts/check-function-growth.ts',
+    const failUnticketed = await runNodeScript(t, 'scripts/check-function-growth.ts',
       ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline', '--base', 'HEAD~1'],
     )
     assert.equal(failUnticketed.status, 1, 'unticketed over-limit growth must fail')
@@ -1099,8 +1087,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     ])
     assert.deepEqual(extractSplitTicketScopes(['msg\n\nSplit-ticket:   ']), [])
 
-    const passTicketed = runNodeScript(
-      'scripts/check-function-growth.ts',
+    const passTicketed = await runNodeScript(t, 'scripts/check-function-growth.ts',
       ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline', '--base', 'HEAD~1'],
     )
     assert.equal(passTicketed.status, 0, `expected Split-ticket growth to pass, got:\n${passTicketed.stdout}\n${passTicketed.stderr}`)
@@ -1147,7 +1134,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // 2. Fix Provenance Guard (check-fix-provenance.ts)
   // ---------------------------------------------------------------------------
 
-  test('R3-10 Step 2: check-fix-provenance enforces resolvable Fixes: on kernel & audit commits and supports kernel-manifest.json', t => {
+  test('R3-10 Step 2: check-fix-provenance enforces resolvable Fixes: on kernel & audit commits and supports kernel-manifest.json', async t => {
     const repo = makeTempDir(t, 'kovo-r3-10-prov-')
     initTempGitRepo(repo)
     mkdirSync(join(repo, 'src', 'server'), { recursive: true })
@@ -1174,19 +1161,19 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     writeFileSync(join(repo, 'src', 'server', 'oracle-invariants.ts'), 'export const v = 2\n')
     git(repo, ['add', '-A'])
     git(repo, ['commit', '-m', 'fix: tweak oracle invariant'])
-    const missingCli = runNodeScript('scripts/check-fix-provenance.ts', ['--root', repo, '--base', 'HEAD~1'])
+    const missingCli = await runNodeScript(t, 'scripts/check-fix-provenance.ts', ['--root', repo, '--base', 'HEAD~1'])
     assert.equal(missingCli.status, 1)
     assert.match(missingCli.stderr, /missing_fixes_trailer/)
 
     // 2. Kernel commit with UNRESOLVABLE Fixes: R9-999 -> FAIL.
     git(repo, ['commit', '--amend', '-m', 'fix: tweak oracle invariant\n\nFixes: R9-999'])
-    const unresolvableCli = runNodeScript('scripts/check-fix-provenance.ts', ['--root', repo, '--base', 'HEAD~1'])
+    const unresolvableCli = await runNodeScript(t, 'scripts/check-fix-provenance.ts', ['--root', repo, '--base', 'HEAD~1'])
     assert.equal(unresolvableCli.status, 1)
     assert.match(unresolvableCli.stderr, /unresolvable_fixes_id/)
 
     // 3. Kernel commit with RESOLVABLE Fixes: R3-10 -> PASS.
     git(repo, ['commit', '--amend', '-m', 'fix: tweak oracle invariant\n\nFixes: R3-10'])
-    const validCli = runNodeScript('scripts/check-fix-provenance.ts', ['--root', repo, '--base', 'HEAD~1'])
+    const validCli = await runNodeScript(t, 'scripts/check-fix-provenance.ts', ['--root', repo, '--base', 'HEAD~1'])
     assert.equal(validCli.status, 0, `expected valid Fixes: R3-10 to pass:\n${validCli.stdout}\n${validCli.stderr}`)
     assert.match(validCli.stdout, /check-fix-provenance \[HEAD~1\.\.HEAD\] PASS/)
 
@@ -1216,7 +1203,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // 3. AST Clone Guard (check-clones.ts)
   // ---------------------------------------------------------------------------
 
-  test('R3-10 Step 3: check-clones detects injected cross-file clone (even with renamed locals) and enforces removal-only baseline', t => {
+  test('R3-10 Step 3: check-clones detects injected cross-file clone (even with renamed locals) and enforces removal-only baseline', async t => {
     const root = makeTempDir(t, 'kovo-r3-10-clones-')
     mkdirSync(join(root, 'src', 'server'), { recursive: true })
     mkdirSync(join(root, 'scripts'), { recursive: true })
@@ -1244,7 +1231,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     assert.equal(boot.cloneGroups.length, 0)
 
     // Human-readable CLI contract on the clean baseline: exit 0 + `check-clones PASS` status line.
-    const cliPass = runNodeScript('scripts/check-clones.ts', ['--root', root])
+    const cliPass = await runNodeScript(t, 'scripts/check-clones.ts', ['--root', root])
     assert.equal(cliPass.status, 0, `CLI check-clones failed:\n${cliPass.stdout}\n${cliPass.stderr}`)
     assert.match(cliPass.stdout, /check-clones PASS/)
 
@@ -1368,7 +1355,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
 })
 
 // Consolidated from tests/r3-10b-tripwire.test.ts.
-describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load policy', () => {
+describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load policy', { concurrency: true }, () => {
   // @fixes R3-10
   /**
    * R3-10 Stream B/C behavioral guard suite:
@@ -1661,20 +1648,19 @@ describe('R3-10b repeat-patch tripwire, deletion-debt audit and broker load poli
     assert.equal(fullText.status, 0, fullText.stderr)
     assert.equal(fullText.stdout.match(/^ESCALATE ARCHITECTURE MOVE: /gm)?.length, moduleCount)
 
-    const shallowClone = (depth: number): string => {
+    const shallowClone = async (depth: number): Promise<string> => {
       const dir = join(makeTempDir(t, `kovo-r3-10b-depth${depth}-`), 'clone')
-      execFileSync('git', ['clone', '-q', '--depth', String(depth), '--branch', 'main', `file://${repo}`, dir], {
-        stdio: 'ignore',
-      })
+      const r = await runProc(t, 'git', ['clone', '-q', '--depth', String(depth), '--branch', 'main', `file://${repo}`, dir])
+      assert.equal(r.status, 0, r.stderr)
       return dir
     }
 
     // Depth 1: HEAD is the grafted boundary -> no patch history to attribute, nothing escalates.
-    const depth1 = shallowClone(1)
+    const [depth1, depth2] = await Promise.all([shallowClone(1), shallowClone(2)])
     const [d1, d1Text, d2] = await Promise.all([
       runPulseAsync(t, depth1, ['--json']),
       runPulseAsync(t, depth1, []),
-      runPulseAsync(t, shallowClone(2), ['--json']),
+      runPulseAsync(t, depth2, ['--json']),
     ])
     assert.equal(d1.status, 0, d1.stderr)
     const d1Parsed = JSON.parse(d1.stdout) as PulseJsonOutput & {

@@ -315,10 +315,15 @@ export const FP_RULE_BACKFILL_RATCHET: ReadonlyArray<FpCorpusBackfillRatchetEntr
 // temporal_revocation retired by tests/parity/corpus/r305-34-temporal-uuid-same-template-fp.json (R3-05 Review #34); every registered V8 family now has an FP case.
 export const V8_FP_FAMILY_BACKFILL_RATCHET: ReadonlyArray<FpCorpusBackfillRatchetEntry> = []
 
+/** Parsed once per file: a dozen tests read the same ~1.6k corpus JSON files (callers never mutate the cases). */
+let corpusCache: readonly ParityCase[] | undefined
 function loadCorpus(): ParityCase[] {
-  const files = readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
-  assert.ok(files.length >= 14, `expected >= 14 parity corpus files, found ${files.length}`)
-  return files.map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as ParityCase)
+  corpusCache ??= (() => {
+    const files = readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
+    assert.ok(files.length >= 14, `expected >= 14 parity corpus files, found ${files.length}`)
+    return files.map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as ParityCase)
+  })()
+  return [...corpusCache]
 }
 
 function permuteLabel(c: ParityCase, perm: PermutationKind): ParityLabel {
@@ -1502,121 +1507,125 @@ test('static hygiene guards: thin verifier LOC and zero unstripped matchInjectio
 // 8. Modern-SaaS Kernel Parity (`paths.modernSaas`): broker custody -> HostFactLog -> modern_saas terminal oracle
 // ============================================================================
 
-test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + modern_saas terminal oracle', async () => {
+test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + modern_saas terminal oracle', async t => {
   const cases = loadCorpus().filter(c => c.paths.modernSaas)
   assert.ok(cases.length >= 3, `expected >= 3 modernSaas parity cases, found ${cases.length}`)
   const ids = new Set(cases.map(c => c.id))
   assert.ok(ids.has('cc-wire-xff-persona-swap-fp'), 'missing R3-05 Opus bypass case cc-wire-xff-persona-swap-fp')
 
+  // One Store for every case: each case still gets its own project, run, assignment and broker (store ids are
+  // globally unique and custody/idMap are per case), so only the per-case SQLite open/migrate/fsync cost is shared.
+  const workDir = mkdtempSync(join(tmpdir(), 'kovo-parity-ms-'))
+  const store = new Store(join(workDir, 'data'))
+  t.after(() => {
+    store.close()
+    rmSync(workDir, { recursive: true, force: true })
+  })
   const runModernSaasCase = async (c: ParityCase, egressIpOverride?: string | null) => {
     const ms = c.modernSaas!
-    const workDir = mkdtempSync(join(tmpdir(), `kovo-parity-ms-${c.id}-`))
-    const dataDir = join(workDir, 'data')
-    const store = new Store(dataDir)
     const origin = 'http://parity-modern-saas.test:8080'
-    try {
-      const project = store.createProject({ requestId: randomUUID(), name: `parity-${c.id}`, seeds: [origin], environment: 'local-lab' })
-      const created = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: c.description, capabilityTier: 2 }))
-      const run = store.run(created.id)
-      const assignment = store.makeWorker(run, 'investigation', run.candidates[0], `parity-${c.id}`, 'test')
-      const personaMap = new Map<string, ResolvedPersona>()
-      for (const p of c.personas) {
-        const authKind = p.auth === 'bearer' ? 'bearer' : p.auth === 'cookie' ? 'cookie' : 'header'
-        personaMap.set(p.handle, {
-          id: `parity-p-${p.handle}`, handle: p.handle, roleLabel: p.roleLabel ?? p.role,
-          originAllowlist: [origin], authKind, headerName: authKind === 'header' ? p.headerName : null,
-          secret: p.headerValue, canaryMarkers: [],
-        })
-      }
-
-      let cursor = 0
-      const effectiveEgressIp = egressIpOverride !== undefined ? egressIpOverride : (ms.brokerEgressIp ?? null)
-      const broker = new RequestBroker({
-        resolve: async () => [{ address: '127.0.0.1', family: 4 }],
-        storage: store,
-        transport: async () => {
-          const ex = c.exchanges[cursor++]!
-          return {
-            status: ex.status,
-            headers: { ...(ex.mediaType ? { 'content-type': ex.mediaType } : {}), ...(ex.responseHeaders ?? {}) },
-            body: ex.body ?? '',
-            bodyBytes: Buffer.byteLength(ex.body ?? ''),
-            bodyTruncated: false,
-            ...(effectiveEgressIp ? { egressIp: effectiveEgressIp } : {}),
-          }
-        },
+    const project = store.createProject({ requestId: randomUUID(), name: `parity-${c.id}`, seeds: [origin], environment: 'local-lab' })
+    const created = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: c.description, capabilityTier: 2 }))
+    const run = store.run(created.id)
+    const assignment = store.makeWorker(run, 'investigation', run.candidates[0], `parity-${c.id}`, 'test')
+    const personaMap = new Map<string, ResolvedPersona>()
+    for (const p of c.personas) {
+      const authKind = p.auth === 'bearer' ? 'bearer' : p.auth === 'cookie' ? 'cookie' : 'header'
+      personaMap.set(p.handle, {
+        id: `parity-p-${p.handle}`, handle: p.handle, roleLabel: p.roleLabel ?? p.role,
+        originAllowlist: [origin], authKind, headerName: authKind === 'header' ? p.headerName : null,
+        secret: p.headerValue, canaryMarkers: [],
       })
-      const grant: Grant = {
-        origin, tier: 2, maxRpsPerOrigin: 100, allowLocalLab: true,
-        canRead: o => o === origin, audit: () => {}, storage: store, personas: personaMap,
-      }
-
-      const custody = new Map<string, CustodyExchange>()
-      const idMap = new Map<string, string>()
-
-      for (const ex of c.exchanges) {
-        const usePersona = Boolean(ex.persona && personaMap.has(ex.persona))
-        let rawBody = ex.body ?? ''
-        let rawHeaders: Record<string, string> = { ...(ex.responseHeaders ?? {}) }
-        const res = await broker.executeHttp(
-          {
-            origin, method: ex.method as HttpMethod, pathAndQuery: ex.pathAndQuery,
-            headers: { ...(ex.requestHeaders ?? {}) },
-            ...(usePersona && ex.persona ? { persona: ex.persona } : {}),
-            runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision, secrets: [],
-            onRawResponse: raw => { rawBody = raw.body; rawHeaders = raw.headers },
-          },
-          grant,
-          AbortSignal.timeout(10_000),
-        )
-        const saved = store.recordExchange({
-          runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision,
-          origin: res.origin, finalOrigin: res.finalOrigin, redirectOrigins: res.redirectOrigins,
-          method: res.method, pathAndQuery: res.pathAndQuery, personaHandle: res.personaHandle ?? ex.persona ?? null,
-          status: res.status, mediaType: res.mediaType, reqHeaders: res.reqHeaders, respHeaders: res.respHeaders,
-          body: res.body, durationMs: res.durationMs, secrets: [],
-        })
-        let respJson: unknown
-        if (rawBody.trim().startsWith('{')) { try { respJson = JSON.parse(rawBody) } catch { /* ignore */ } }
-        const { recorded, meta } = captureV9ExchangeCustody({
-          exchangeId: saved.id, usePersona, principalId: ex.persona ?? null, principalTier: usePersona ? 'low' : null,
-          responseBody: rawBody, responseJson: respJson, responseHeaders: rawHeaders,
-          timestampMs: ex.timestampMs ?? 1_796_169_600_000, brokerResult: res,
-        })
-        custody.set(saved.id, { recorded, meta })
-        idMap.set(ex.id, saved.id)
-      }
-
-      const mapId = (id: string): string => idMap.get(id) ?? id
-      const req: ModernSaasParityRequest = ms.request.kind === 'xff_ratelimit_bypass'
-        ? {
-            kind: 'xff_ratelimit_bypass',
-            baselineExchangeIds: ms.request.baselineExchangeIds.map(mapId),
-            spoofedExchangeId: mapId(ms.request.spoofedExchangeId),
-            spoofedFollowUpExchangeId: mapId(ms.request.spoofedFollowUpExchangeId),
-            postSpoofControlExchangeId: mapId(ms.request.postSpoofControlExchangeId),
-          }
-        : ms.request.kind === 'sca_corroborated_cve'
-          ? {
-              ...ms.request,
-              liveExchangeId: mapId(ms.request.liveExchangeId),
-              negativeControlExchangeId: mapId(ms.request.negativeControlExchangeId),
-            }
-          : { ...ms.request, liveExchangeId: mapId(ms.request.liveExchangeId) }
-
-      const v = evaluateModernSaasKernelCase({
-        request: req, exchanges: custody, inScopeOrigins: [origin], nowMs: ms.nowMs ?? Date.now(),
-        ...(ms.precomputedScaResults ? { precomputedScaResults: ms.precomputedScaResults } : {}),
-        ...(ms.repoFiles ? { repoFiles: ms.repoFiles } : {}),
-        ...(ms.pointerOverrides
-          ? { pointerOverrides: Object.fromEntries(Object.entries(ms.pointerOverrides).map(([id, o]) => [mapId(id), o])) }
-          : {}),
-      })
-      return { verified: v.confirmed, rejectedBy: v.rejectedBy ?? null, reason: v.reason }
-    } finally {
-      store.close()
-      rmSync(workDir, { recursive: true, force: true })
     }
+
+    let cursor = 0
+    const effectiveEgressIp = egressIpOverride !== undefined ? egressIpOverride : (ms.brokerEgressIp ?? null)
+    const broker = new RequestBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+      storage: store,
+      // A reset-less 429 arms a route cooldown (default 1s real sleep before the next exchange); verdicts come
+      // from the recorded custody + corpus clocks, never from the broker's wait, so the test pins it to 1ms.
+      circuitBackoffBaseMs: 1,
+      circuitBackoffMaxMs: 1,
+      transport: async () => {
+        const ex = c.exchanges[cursor++]!
+        return {
+          status: ex.status,
+          headers: { ...(ex.mediaType ? { 'content-type': ex.mediaType } : {}), ...(ex.responseHeaders ?? {}) },
+          body: ex.body ?? '',
+          bodyBytes: Buffer.byteLength(ex.body ?? ''),
+          bodyTruncated: false,
+          ...(effectiveEgressIp ? { egressIp: effectiveEgressIp } : {}),
+        }
+      },
+    })
+    const grant: Grant = {
+      origin, tier: 2, maxRpsPerOrigin: 100, allowLocalLab: true,
+      canRead: o => o === origin, audit: () => {}, storage: store, personas: personaMap,
+    }
+
+    const custody = new Map<string, CustodyExchange>()
+    const idMap = new Map<string, string>()
+
+    for (const ex of c.exchanges) {
+      const usePersona = Boolean(ex.persona && personaMap.has(ex.persona))
+      let rawBody = ex.body ?? ''
+      let rawHeaders: Record<string, string> = { ...(ex.responseHeaders ?? {}) }
+      const res = await broker.executeHttp(
+        {
+          origin, method: ex.method as HttpMethod, pathAndQuery: ex.pathAndQuery,
+          headers: { ...(ex.requestHeaders ?? {}) },
+          ...(usePersona && ex.persona ? { persona: ex.persona } : {}),
+          runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision, secrets: [],
+          onRawResponse: raw => { rawBody = raw.body; rawHeaders = raw.headers },
+        },
+        grant,
+        AbortSignal.timeout(10_000),
+      )
+      const saved = store.recordExchange({
+        runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision,
+        origin: res.origin, finalOrigin: res.finalOrigin, redirectOrigins: res.redirectOrigins,
+        method: res.method, pathAndQuery: res.pathAndQuery, personaHandle: res.personaHandle ?? ex.persona ?? null,
+        status: res.status, mediaType: res.mediaType, reqHeaders: res.reqHeaders, respHeaders: res.respHeaders,
+        body: res.body, durationMs: res.durationMs, secrets: [],
+      })
+      let respJson: unknown
+      if (rawBody.trim().startsWith('{')) { try { respJson = JSON.parse(rawBody) } catch { /* ignore */ } }
+      const { recorded, meta } = captureV9ExchangeCustody({
+        exchangeId: saved.id, usePersona, principalId: ex.persona ?? null, principalTier: usePersona ? 'low' : null,
+        responseBody: rawBody, responseJson: respJson, responseHeaders: rawHeaders,
+        timestampMs: ex.timestampMs ?? 1_796_169_600_000, brokerResult: res,
+      })
+      custody.set(saved.id, { recorded, meta })
+      idMap.set(ex.id, saved.id)
+    }
+
+    const mapId = (id: string): string => idMap.get(id) ?? id
+    const req: ModernSaasParityRequest = ms.request.kind === 'xff_ratelimit_bypass'
+      ? {
+          kind: 'xff_ratelimit_bypass',
+          baselineExchangeIds: ms.request.baselineExchangeIds.map(mapId),
+          spoofedExchangeId: mapId(ms.request.spoofedExchangeId),
+          spoofedFollowUpExchangeId: mapId(ms.request.spoofedFollowUpExchangeId),
+          postSpoofControlExchangeId: mapId(ms.request.postSpoofControlExchangeId),
+        }
+      : ms.request.kind === 'sca_corroborated_cve'
+        ? {
+            ...ms.request,
+            liveExchangeId: mapId(ms.request.liveExchangeId),
+            negativeControlExchangeId: mapId(ms.request.negativeControlExchangeId),
+          }
+        : { ...ms.request, liveExchangeId: mapId(ms.request.liveExchangeId) }
+
+    const v = evaluateModernSaasKernelCase({
+      request: req, exchanges: custody, inScopeOrigins: [origin], nowMs: ms.nowMs ?? Date.now(),
+      ...(ms.precomputedScaResults ? { precomputedScaResults: ms.precomputedScaResults } : {}),
+      ...(ms.repoFiles ? { repoFiles: ms.repoFiles } : {}),
+      ...(ms.pointerOverrides
+        ? { pointerOverrides: Object.fromEntries(Object.entries(ms.pointerOverrides).map(([id, o]) => [mapId(id), o])) }
+        : {}),
+    })
+    return { verified: v.confirmed, rejectedBy: v.rejectedBy ?? null, reason: v.reason }
   }
 
   for (const c of cases) {
