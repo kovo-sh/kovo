@@ -100,7 +100,7 @@ export interface LabBridgeDaemon {
 }
 
 /** `$KOVO_DATA_DIR/lab-bridge`: the owner-only parent of every lab's control dir and descriptor. */
-export function labBridgeBaseDir(env: ConfigEnv): string {
+function labBridgeBaseDir(env: ConfigEnv): string {
   return join(resolveKovoPaths(env).dataDir, LAB_BRIDGE_DIR)
 }
 

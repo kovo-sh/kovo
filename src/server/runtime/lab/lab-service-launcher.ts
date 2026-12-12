@@ -342,7 +342,7 @@ function labelArgs(input: LabServiceLaunchInput, service: string): string[] {
 }
 
 /** Pure `docker run` argv for one plan service; env rides only on `--env-file`. */
-export function buildLabServiceLaunchArgs(input: {
+function buildLabServiceLaunchArgs(input: {
   readonly launch: LabServiceLaunchInput
   readonly service: LabServiceSpec
   readonly containerName: string
