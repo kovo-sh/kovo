@@ -8,7 +8,6 @@ import {
   releaseLabNetworkSubnet,
 } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import {
-  LAB_NETWORK_LOCK_HELD,
   acquireLabNetworkLivenessLock,
   createLabSocketDir,
   probeAndCleanupStaleUnixSocket,
@@ -169,7 +168,7 @@ test('the kernel-held liveness lock blocks a second holder and releases cleanly'
   await assert.rejects(
     acquireLabNetworkLivenessLock(lockPath, host),
     (err: Error & { code?: string }) => {
-      assert.equal(err.code, LAB_NETWORK_LOCK_HELD)
+      assert.equal(err.code, 'LAB_NETWORK_LOCK_HELD')
       return true
     },
   )

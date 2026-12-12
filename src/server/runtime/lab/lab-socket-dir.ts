@@ -142,9 +142,9 @@ export async function probeAndCleanupStaleUnixSocket(
   return { kind: 'stale_removed', inode: Number(before.ino) }
 }
 
-export const LAB_NETWORK_LOCK_HELD = 'LAB_NETWORK_LOCK_HELD'
+const LAB_NETWORK_LOCK_HELD = 'LAB_NETWORK_LOCK_HELD'
 
-export class LabNetworkLockHeldError extends Error {
+class LabNetworkLockHeldError extends Error {
   readonly code = LAB_NETWORK_LOCK_HELD
   readonly lockSocketPath: string
   constructor(lockSocketPath: string) {
