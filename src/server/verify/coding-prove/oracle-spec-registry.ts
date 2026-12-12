@@ -12,6 +12,7 @@
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
 import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import { personaPreamble, type PersonaPairing } from './oracle-spec-persona-preamble.ts'
+import { PRG_SEED_RECIPE, STORED_COMPUTE_EXPR_MODE } from './oracle-spec-recipe-copy.ts'
 import {
   V8_MODE_ROWS,
   V8_PERSONAS,
@@ -296,6 +297,7 @@ const ROUTE_ROWS: readonly RouteRow[] = [
     aliases: ['tenancy_canary', 'bola', 'idor'],
     summary: "An attacker reads a victim-tenant object carrying the victim's minted canary.",
     defaultMode: 'read',
+    note: PRG_SEED_RECIPE,
     modes: [
       {
         spec: 'tenancy_read read | victimCanary +anon | victimSetup > probe ? attackerBaseline control',
@@ -311,7 +313,8 @@ const ROUTE_ROWS: readonly RouteRow[] = [
     defaultMode: 'write',
     note:
       'singleton_subresource_write settles as mode write: an id-less /<collection>/<id>/<sub> sub-resource ' +
-      'binds through its victim-created parent (created before the beforeRead).',
+      'binds through its victim-created parent (created before the beforeRead). ' +
+      PRG_SEED_RECIPE,
     modes: [
       {
         spec: `tenancy_write write | victimCanary mutationCanary +anon | ${TENANCY_ROLES}`,
@@ -417,15 +420,16 @@ for (const [who, role] of [[b, 'victimRead'], [a, 'probe']]) await kovo.get(who.
         ['compute_expr_template', 'ssti', '{{', '}}'],
         ['compute_expr_eval', 'code_eval', '${', '}'],
         ['compute_expr_cmdi', 'cmdi', '{{', '}}'],
-        ['compute_expr_stored', 'stored', '{{', '}}'],
       ] as const
-    ).map(([id, mode, openDelim, closeDelim]) => ({
-      spec: `${id} ${mode} | mathChallenge | benignControl > probe`,
-      ex: `const m = kovo.mint('mathChallenge', { openDelim: '${openDelim}', closeDelim: '${closeDelim}' })
+    )
+      .map(([id, mode, openDelim, closeDelim]): ModeRow => ({
+        spec: `${id} ${mode} | mathChallenge | benignControl > probe`,
+        ex: `const m = kovo.mint('mathChallenge', { openDelim: '${openDelim}', closeDelim: '${closeDelim}' })
 await kovo.get(a.id, '/fixture-b/render', { query: { q: m.benign }, role: 'benignControl' })
 await kovo.get(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' })`,
-      syntax: { kind: 'delimiters', openDelim, closeDelim } as const,
-    })),
+        syntax: { kind: 'delimiters', openDelim, closeDelim } as const,
+      }))
+      .concat(STORED_COMPUTE_EXPR_MODE),
   },
   {
     personas: 'any',
