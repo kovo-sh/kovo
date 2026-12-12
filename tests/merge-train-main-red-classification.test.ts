@@ -139,7 +139,7 @@ test('(i) batch fails on T and base fails T: MAIN_RED, no attempt spent, red loc
   assert.equal(r.status('b1'), 'MAIN_RED')
   assert.equal(r.status('b2'), 'MAIN_RED')
   assert.equal(gates, 1, 'no bisect when every failing test is main-red')
-  assert.deepEqual(reruns, [{ baseSha: base, files: [X] }])
+  assert.deepEqual(reruns, Array(3).fill({ baseSha: base, files: [X] }), '3 base confirmation runs')
   assert.deepEqual(r.s.failed, [])
   for (const e of r.entries) assert.deepEqual([e.state, e.attempts], ['queued', 0], e.branch)
   assert.deepEqual(r.s.queue.settled.requeued.sort(), ['b1', 'b2'])
@@ -195,8 +195,8 @@ test('(iv) partial: base-red T is noise during bisect, the branch breaking U is 
   assert.equal(r.status('b2'), 'MAIN_RED')
   assert.deepEqual(
     rerunFiles.sort(),
-    [Y, X].sort(),
-    'each file re-run on base once (memoized across bisect)',
+    [Y, Y, Y, X, X, X].sort(),
+    'each file confirmed on base 3x once (memoized across bisect)',
   )
   assert.match(readFileSync(env.lockFile, 'utf8'), new RegExp(`^failed_tests=${X}$`, 'm'))
 })
