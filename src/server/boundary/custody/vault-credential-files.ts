@@ -1,5 +1,6 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs'
-import { loginPersonaFrame, staticPersonaFrame } from './persona-extra-headers.ts'
+import { staticPersonaFrame } from './persona-extra-headers.ts'
+import { loginPersonaFrame } from './vault-login-headers.ts'
 import type { LoginCredentialFilePayload, ResolvedPersona } from './vault-types.ts'
 import {
   frameForSessionOrigin,
