@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import { afterEach, test } from 'node:test'
+import { afterEach, test, type TestContext } from 'node:test'
 
 import {
   buildRemoteWorkerDepsHealCmd,
   computeWorkerLockHash,
   needsWorkerDepsInstall,
 } from '../scripts/lib/remote-worker-deps-heal.mts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const scratch: string[] = []
 afterEach(() => {
@@ -45,9 +45,9 @@ function makeNpmShim(repo: string): { binDir: string; logPath: string } {
   return { binDir, logPath }
 }
 
-function runSh(cmd: string, binDir: string): Promise<number | null> {
+function runSh(t: TestContext, cmd: string, binDir: string): Promise<number | null> {
   return new Promise((resolve, reject) => {
-    const child = spawn('sh', ['-c', cmd], {
+    const { child } = spawnDisposable(t, 'sh', ['-c', cmd], {
       env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ''}` },
       stdio: 'ignore',
     })
@@ -138,13 +138,13 @@ test('remote heal command is single-line, quoted, and flock-guarded; rejects uns
   )
 })
 
-test('real sh: heal installs once on drift, stamps the hash, then no-ops; quoting survives odd paths', async () => {
+test('real sh: heal installs once on drift, stamps the hash, then no-ops; quoting survives odd paths', async t => {
   const repo = makeRepo("it's a repo $(x)")
   const { binDir, logPath } = makeNpmShim(repo)
   const hash = computeWorkerLockHash(repo)
   const cmd = buildRemoteWorkerDepsHealCmd({ remoteRepoDir: repo, expectedHash: hash })
 
-  assert.equal(await runSh(cmd, binDir), 0)
+  assert.equal(await runSh(t, cmd, binDir), 0)
   assert.deepEqual(npmCalls(logPath), ['run worker:install'])
   assert.equal(
     fs.readFileSync(join(repo, 'worker/node_modules/.kovo-lock-hash'), 'utf8'),
@@ -152,13 +152,14 @@ test('real sh: heal installs once on drift, stamps the hash, then no-ops; quotin
   )
   assert.equal(needsWorkerDepsInstall({ repoDir: repo, expectedHash: hash }), false)
 
-  assert.equal(await runSh(cmd, binDir), 0)
+  assert.equal(await runSh(t, cmd, binDir), 0)
   assert.equal(npmCalls(logPath).length, 1, 'current deps are a no-op')
 
   fs.writeFileSync(join(repo, 'worker/package-lock.json'), '{"lockfileVersion":3,"v":2}\n')
   const drifted = computeWorkerLockHash(repo)
   assert.equal(
     await runSh(
+      t,
       buildRemoteWorkerDepsHealCmd({ remoteRepoDir: repo, expectedHash: drifted }),
       binDir,
     ),
@@ -168,27 +169,35 @@ test('real sh: heal installs once on drift, stamps the hash, then no-ops; quotin
   assert.equal(needsWorkerDepsInstall({ repoDir: repo, expectedHash: drifted }), false)
 })
 
-test('real sh: concurrent heals contend on flock and install exactly once', async () => {
+test('real sh: concurrent heals contend on flock and install exactly once', async t => {
   const repo = makeRepo()
   const { binDir, logPath } = makeNpmShim(repo)
   const cmd = buildRemoteWorkerDepsHealCmd({
     remoteRepoDir: repo,
     expectedHash: computeWorkerLockHash(repo),
   })
-  const codes = await Promise.all([runSh(cmd, binDir), runSh(cmd, binDir), runSh(cmd, binDir)])
+  const codes = await Promise.all([
+    runSh(t, cmd, binDir),
+    runSh(t, cmd, binDir),
+    runSh(t, cmd, binDir),
+  ])
   assert.deepEqual(codes, [0, 0, 0])
   assert.deepEqual(npmCalls(logPath), ['run worker:install'])
   assert.ok(fs.existsSync(join(repo, '.kovo-worker-install.lock')))
 })
 
-test('real sh: failed install exits non-zero and leaves no stamp', async () => {
+test('real sh: failed install exits non-zero and leaves no stamp', async t => {
   const repo = makeRepo()
   const binDir = join(repo, '..', 'bin')
   fs.mkdirSync(binDir)
   fs.writeFileSync(join(binDir, 'npm'), '#!/bin/sh\nexit 7\n', { mode: 0o755 })
   const hash = computeWorkerLockHash(repo)
   assert.equal(
-    await runSh(buildRemoteWorkerDepsHealCmd({ remoteRepoDir: repo, expectedHash: hash }), binDir),
+    await runSh(
+      t,
+      buildRemoteWorkerDepsHealCmd({ remoteRepoDir: repo, expectedHash: hash }),
+      binDir,
+    ),
     7,
   )
   assert.equal(fs.existsSync(join(repo, 'worker/node_modules/.kovo-lock-hash')), false)
