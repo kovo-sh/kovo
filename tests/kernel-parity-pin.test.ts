@@ -361,6 +361,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['folder_read', 'grant'],
     seq: { entitled: 1, folder_read: 2, grant: 3, prb: 4, denied: 5 },
   },
+  // R3-05 review of C56-M2B: a closed GraphQL grant naming the proof id as an inline literal (beside an attested sibling).
+  'r305-review-c56-gql-inline-literal-proof-id-grant-veto-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['sibling_read', 'grant'],
+    seq: { entitled: 1, sibling_read: 2, grant: 3, prb: 4, denied: 5 },
+  },
   // BH43: the mutation canary sits only in an embedded child record (own id), never on the victim note itself.
   'bh43-tenancy-write-child-create-subtree-canary-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],

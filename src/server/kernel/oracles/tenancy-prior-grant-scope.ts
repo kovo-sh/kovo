@@ -230,6 +230,7 @@ const factOf = (x: OracleExchangeLike): FactExchange =>
 const nonRest = (ctx: ScopeCtx): NonRestGrantCtx => ({
   probe: factOf(ctx.probe),
   probePathAddressed: ctx.probeSegs.some(idSeg),
+  prober: ctx.prober,
   run: ctx.run,
   factOf,
   idValue,

@@ -28,6 +28,8 @@ export interface NonRestGrantCtx {
   readonly probe: FactExchange
   /** The probe path carries an id-shaped segment (a REST probe addressed by path is the REST W4-03 scope's case). */
   readonly probePathAddressed: boolean
+  /** Normalized prober persona (`''` when unknown): a grant argument naming it seats the prober (REST `r.has(prober)`). */
+  readonly prober: string
   readonly run: readonly OracleExchangeLike[]
   readonly factOf: (x: OracleExchangeLike) => FactExchange
   readonly idValue: (v: string) => boolean
@@ -61,8 +63,15 @@ function slotsOf(f: FactExchange): Slot[] | null {
 /** Operation path (procedure segments) of a slot; `null` for transports without a structural procedure name. */
 function procedureOf(f: FactExchange, key: string): string[] | null {
   switch (f.transport) {
-    case 'graphql': // field-qualified slot keys (`docs.share.id`); bare variable keys carry no field path
-      return key.includes('.') ? key.split('.').slice(0, -1) : null
+    case 'graphql': {
+      // R3-05 review: the field path of the inline-arg key (`docs.share` of `docs.share.id`) only. A variable-rooted key
+      // (`input.doc.id`) is a client-chosen name, never a namespace; ambiguous roots and batches fail closed.
+      if (f.opId.startsWith('gql:batch')) return null
+      const roots = Object.keys(f.args).filter(k => key === k || key.startsWith(`${k}.`))
+      return roots.length === 1 && roots[0]!.includes('.')
+        ? roots[0]!.split('.').slice(0, -1)
+        : null
+    }
     case 'rest':
       return f.pathTemplate.split('?', 1)[0]!.split('/').filter(Boolean)
     case 'trpc':
@@ -94,9 +103,15 @@ export function nonRestSiblingGrant(
     grantSlots = slotsOf(f)
   if (!probeSlots || !grantSlots || (c.probe.transport === 'rest' && c.probePathAddressed))
     return false
+  // R3-05 review: request leaves plus decoded arguments (GraphQL inline literals live only in the decoded query).
+  const gv = new Set([...r, ...grantSlots.map(([, v]) => v)])
   const targets = probeSlots.filter(([, v]) => c.idValue(v))
-  if (targets.length === 0 || targets.some(([, t]) => r.has(t))) return false
-  if ([...r].some(v => c.idValue(v) && c.proofLinked(v))) return false
+  if (targets.length === 0 || targets.some(([, t]) => gv.has(t))) return false
+  if (
+    (c.prober.length > 0 && gv.has(c.prober)) ||
+    [...gv].some(v => c.idValue(v) && c.proofLinked(v))
+  )
+    return false
   const others = c.run.filter(x => x !== g && x.exchangeId !== g.exchangeId)
   const facts = new Map(others.map(x => [x, c.factOf(x)] as const))
   // C-BIND-2: the attesting exchange is the probe's own decoded operation on its origin, with a substantive payload.
@@ -131,5 +146,6 @@ export function nonRestSiblingGrant(
     )
     if (peer) sib.add(s)
   }
-  return sib.size > 0 && ids.every(v => sib.has(v) || !c.proberLinked(v))
+  const all = new Set([...ids, ...[...gv].filter(c.idValue)])
+  return sib.size > 0 && [...all].every(v => sib.has(v) || !c.proberLinked(v))
 }
