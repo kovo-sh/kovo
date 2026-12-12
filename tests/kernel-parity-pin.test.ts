@@ -771,6 +771,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'bh111-r305d-fp-tenancy-server-default-pre-probe-control-alias-archive-restore': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
   },
+  // R3-05 independent review: an archive job straddling the probe (lower completion seq) still voids the later control.
+  'bh111-r305e-fp-tenancy-server-default-completion-order-straddle-archive': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+    hostOrder: { setup: [1, 2], prb: [3, 6], owner_archive_job: [4, 5], outsider_same_object: [7, 8], anon_same_object: [9, 10] },
+  },
   // C26 caller-relation role default (`link_role`): live-control-gated bypass; each pin drops one gate conjunct.
   'c26-fp-link-role-default-reach-public': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-link-role-default-reach-authenticated': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
