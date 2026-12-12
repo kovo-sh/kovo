@@ -120,7 +120,6 @@
     "src/server/engine/probing-helpers.ts": { "UNPAGED-STORE-READ": 1 },
     "src/server/engine/run-provider-circuit.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/engine/run-world-state.ts": { "UNPAGED-STORE-READ": 1 },
-    "src/server/engine/seed-surface.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },
     "src/server/engine/sibling-guard-diff.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 2 },
     "src/server/github-auth.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 2 },
     "src/server/host-fact-log.ts": { "ARBITRARY-SLICE": 1 },

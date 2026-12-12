@@ -40,7 +40,6 @@
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
-    "src/server/engine/seed-surface.ts::armedRunSeedSurface",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
@@ -144,12 +143,6 @@
       "owner": "coding-swarm",
       "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
       "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/engine/seed-surface.ts::armedRunSeedSurface",
-      "owner": "dlv-w0b-unify-no-llm-turn-source",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
-      "expires": "2027-01-10"
     },
     {
       "key": "src/server/host-fact-log.ts::deriveRecordAuthMeta",

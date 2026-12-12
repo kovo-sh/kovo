@@ -4,9 +4,11 @@
  * `engine/engine-contracts.ts` / `engine/live-graph-types.ts`.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it } from 'node:test'
+
+import { parseCliArgs } from '../scripts/lib/cli-args.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -36,9 +38,31 @@ describe('engine-contracts boundary (C38 W3-S0)', () => {
     })
   }
 
-  it('scripts/cli.ts imports seed-surface directly, not through the engine barrel', () => {
+  it('retired seed-surface ablation stays deleted (superseded by --report <path>)', () => {
+    assert.equal(existsSync(resolve(ROOT, 'src/server/engine/seed-surface.ts')), false)
     const specs = importSpecifiers(readFileSync(resolve(ROOT, 'scripts/cli.ts'), 'utf8'))
-    assert.ok(specs.includes('../src/server/engine/seed-surface.ts'))
-    assert.ok(!specs.includes('../src/server/engine/index.ts'))
+    assert.ok(
+      !specs.some(s => s.endsWith('/seed-surface.ts')),
+      'scripts/cli.ts must not import seed-surface',
+    )
+    assert.ok(
+      !specs.includes('../src/server/engine/index.ts'),
+      'scripts/cli.ts must not import the engine barrel',
+    )
+    for (const flag of ['--seed-surface', '--seed-surface-only']) {
+      assert.throws(
+        () => parseCliArgs(['scan', '--origin', 'http://127.0.0.1:4733', flag, 'seeds.json']),
+        /Unknown CLI flag/,
+      )
+    }
+    assert.ok(
+      parseCliArgs([
+        'scan',
+        '--origin',
+        'http://127.0.0.1:4733',
+        '--report',
+        'r.sarif',
+      ]).reportPath?.endsWith('r.sarif'),
+    )
   })
 })
