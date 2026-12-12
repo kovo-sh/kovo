@@ -425,6 +425,7 @@ const CONTAINER_LIST = grammar(
   [
     ['--all', BOOL, 'a'],
     ['--quiet', BOOL, 'q'],
+    ['--no-trunc', BOOL],
     ['--filter', ANY, 'f'],
   ],
   true,
