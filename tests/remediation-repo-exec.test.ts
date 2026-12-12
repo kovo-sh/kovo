@@ -1,7 +1,7 @@
 /**
  * `kovo.repoExec` (`execInPatchedRepo`) locked 3-tier policy (`REPOEXEC-NETWORK-POLICY: a+`), hermetic (<5s):
  * Tier-1 offline args, Phase-1 lockfile-only staging (no app source, no secrets), Tier-3 opt-out never passing,
- * lockfile-hash cache keying, the Phase-1 CONNECT allowlist proxy, and the real Docker-CLI spawn via a PATH shim.
+ * lockfile-hash cache keying, the Phase-1 shared public-egress proxy wiring, and the real Docker-CLI spawn via a PATH shim.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import {
+  createRepoExecEgress,
   defaultRepoExecDocker,
   execInPatchedRepo,
   REPO_EXEC_ABORTED_REASON,
@@ -33,7 +34,6 @@ import {
   selectRepoExecToolchain,
   stageLockfilesOnly,
 } from '../src/server/remediation/repo-exec-policy.ts'
-import { startRegistryEgressProxy } from '../src/server/remediation/repo-exec-egress-proxy.ts'
 
 const cleanup: string[] = []
 afterEach(() => {
@@ -365,38 +365,41 @@ async function connectThrough(socketPath: string, target: string): Promise<strin
   return text
 }
 
-test('Phase-1 egress proxy: exact-host allowlist, :443 only, public pinned IPs only', async () => {
+test('Phase-1 egress rides the shared public-egress proxy: registry allowlist, public pinned IPs only', async () => {
   const upstream: Server = createServer(s => s.pipe(s))
   await new Promise<void>(r => upstream.listen(0, '127.0.0.1', r))
   const upstreamPort = (upstream.address() as { port: number }).port
   const dialed: string[] = []
-  const socketPath = join(tempDir('repo-exec-sock-'), 'proxy.sock')
-  const proxy = await startRegistryEgressProxy({
-    socketPath,
-    allowedHosts: ['registry.npmjs.org', 'pypi.org'],
+  const socketDir = tempDir('repo-exec-sock-')
+  const session = await createRepoExecEgress({
+    kind: 'injected',
     resolveHost: async host => (host === 'pypi.org' ? ['10.0.0.5'] : ['104.16.0.34']),
     dial: (address, port) => {
       dialed.push(`${address}:${port}`)
       return connect(upstreamPort, '127.0.0.1')
     },
-  })
+    localAddresses: () => [],
+  })(socketDir)
+  const socketPath = join(socketDir, 'proxy.sock')
   try {
+    assert.equal(session.socketDir, socketDir)
     assert.match(
       await connectThrough(socketPath, 'registry.npmjs.org:443'),
       /^HTTP\/1\.1 200[\s\S]*ping$/,
     )
     assert.match(await connectThrough(socketPath, 'evil.example:443'), /^HTTP\/1\.1 403/)
-    assert.match(await connectThrough(socketPath, 'registry.npmjs.org:80'), /^HTTP\/1\.1 403/)
+    assert.match(await connectThrough(socketPath, 'registry.npmjs.org:22'), /^HTTP\/1\.1 403/)
     assert.match(
       await connectThrough(socketPath, 'pypi.org:443'),
       /^HTTP\/1\.1 403/,
       'RFC1918 resolution refused',
     )
     assert.deepEqual(dialed, ['104.16.0.34:443'])
-    assert.ok(proxy.denials.some(d => d.includes('evil.example:443')))
-    assert.ok(proxy.denials.some(d => d.includes('non-public address 10.0.0.5')))
+    assert.ok(session.denials.some(d => d.startsWith('evil.example:443: host_not_allowlisted')))
+    assert.ok(session.denials.some(d => d.startsWith('registry.npmjs.org:22: port_not_allowed')))
+    assert.ok(session.denials.some(d => d === 'pypi.org:443: non_public_address (10.0.0.5)'))
   } finally {
-    await proxy.close()
+    await session.close()
     upstream.close()
   }
 })

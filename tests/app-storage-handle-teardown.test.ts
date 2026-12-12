@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { startRegistryEgressProxy } from '../src/server/remediation/repo-exec-egress-proxy.ts'
 import { createLoopbackSocketForwarder } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import {
   closeForwarderBounded,
   trackForwarderSockets,
 } from '../src/server/runtime/sandbox/container-supervisor-reaper.ts'
+import { startPublicEgressProxy } from '../src/server/runtime/sandbox/public-egress-proxy.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 
 function tempDir(t: TestContext, prefix: string): string {
@@ -69,17 +69,22 @@ test('registry egress proxy close() releases idle connections and never dials af
   let dnsStarted!: () => void
   const dnsPending = new Promise<void>(res => (dnsStarted = res))
   let dials = 0
-  const proxy = await startRegistryEgressProxy({
-    socketPath,
-    allowedHosts: ['registry.example'],
-    resolveHost: () => {
-      dnsStarted()
-      return new Promise<string[]>(res => (releaseDns = res))
+  const proxy = await startPublicEgressProxy({
+    listen: { kind: 'unix_socket', socketPath },
+    hostPolicy: { kind: 'allowlist', hosts: ['registry.example'] },
+    network: {
+      kind: 'injected',
+      resolveHost: () => {
+        dnsStarted()
+        return new Promise<string[]>(res => (releaseDns = res))
+      },
+      dial: () => {
+        dials += 1
+        throw new Error('dial must not run after close()')
+      },
+      localAddresses: () => [],
     },
-    dial: () => {
-      dials += 1
-      throw new Error('dial must not run after close()')
-    },
+    onEgress: () => undefined,
   })
   // An idle client that never sends a request would otherwise pin server.close() forever.
   const idle = await connectUnix(socketPath)
