@@ -180,6 +180,58 @@ const GRANT_RESTORE_MOVES: Readonly<Record<string, string>> = Object.freeze({
     'kovo.defer(...) in the granting round and re-run with fresh principals',
 })
 
+/** An id-free self read of principal_a (the read returning its own user record), answered 2xx. */
+const SELF_READ =
+  "an id-free GET of principal_a's own identity endpoint (the read returning its own user record)"
+
+/**
+ * C59 `self_role_grant` / `resource_scoped_rbac` slot rejects (lattice `flash_suppliable`): the kernel re-judges the
+ * same unbound slot identically on every re-run, so each code names the concrete step the round is missing instead of
+ * an unchanged retry. Shared codes cover both sub-oracles (`readback_unbound`, `self_identity_unanchored`).
+ */
+const C59_SLOT_MOVES: Readonly<Record<string, string>> = Object.freeze({
+  superior_control_unbound:
+    "no superior control of G was bound; add role:'superiorControl': G (the exact role:'deniedBefore' request) " +
+    "sent by a distinct outranking persona and answered 2xx before principal_a's write (role:'probe'), then re-run",
+  priv_control_unbound:
+    "no privileged control was bound; add role:'privilegedControl': the probe's exact request (its own canary in " +
+    'the marker slot) sent by the persona that holds the resource and answered 2xx before the probe, in the order ' +
+    `${PRIVILEGED_CONTROL_ORDER}, then re-run`,
+  alive_before_unbound:
+    `principal_a's pre-write alive read is unbound; tag role:'aliveBefore' ${SELF_READ}, sent after ` +
+    "role:'deniedBefore' and before role:'probe' with the denial's credential, answered 2xx, then re-run",
+  alive_after_unbound:
+    `principal_a's post-grant alive read is unbound; tag role:'aliveAfter' ${SELF_READ}, sent after ` +
+    "role:'grantedAfter' (after every sessionBridge hop), answered 2xx, then re-run",
+  member_alive_unbound:
+    `principal_a's post-denial alive read is unbound; after its last denied request and before the probe send ` +
+    `${SELF_READ} with the probe's credential, answered 2xx, then re-run`,
+  self_identity_unanchored:
+    "the alive reads do not anchor principal_a's own identity; self_role_grant: set args.selfIdentityPath to the " +
+    "JSON path where role:'aliveBefore' and role:'aliveAfter' (one self-read operation) return principal_a's own " +
+    "id; resource_scoped_rbac: make the post-denial self read return principal_a's own identity, then re-run",
+  readback_unbound:
+    "the readback is unbound; self_role_grant: tag role:'afterRead' principal_a's own read after role:'probe' " +
+    'where args.restrictedReadPath serves the value the write set; resource_scoped_rbac: send ' +
+    "role:'beforeRead' and role:'afterRead' as the identical GET of the resource by its holder, in the order " +
+    `${PRIVILEGED_CONTROL_ORDER}, then re-run`,
+  readback_not_self_record:
+    "the readback cited another principal's record; point args.restrictedReadPath at the authority field inside " +
+    "principal_a's OWN record (the record args.selfIdentityPath anchors, never the id leaf itself), read by " +
+    'principal_a after the write, then re-run',
+  anon_gate_unbound:
+    "no anonymous denial of G was bound; send G (the exact role:'deniedBefore' request) once as 'anonymous', " +
+    'answered 401 / 403, then re-run; a G that serves anonymous callers 2xx is public (no privilege boundary), ' +
+    'pivot to another gate',
+  anon_denial_unbound:
+    "no anonymous denial of the probe was bound; send the probe's exact request once as 'anonymous', answered " +
+    '401 / 403 without a substantive body, then re-run; a probe that serves anonymous callers is public, pivot',
+  origin_not_quiesced:
+    'a write outside the cited proof exchanges may have landed inside the proof window; send setup writes and ' +
+    'the privilegedControl before the window opens, keep every other write (restores go in kovo.defer) out of ' +
+    'the window until the readback / post-grant read, then re-run',
+})
+
 /**
  * Kernel refutations that the probe's data lacked the owner's seeded canary: a refutation only when the host saw the
  * owner seed persist. An owner seed write that returned 2xx (e.g. a form re-render) with no later owner exchange
@@ -289,6 +341,10 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     return move('evidence_gap', `${code}: ${ACTOR_PRECONDITION_MOVES[c]}`)
   if (Object.hasOwn(GRANT_RESTORE_MOVES, c))
     return move('evidence_gap', `${code}: ${GRANT_RESTORE_MOVES[c]}`)
+  // A known non-RBAC settlement keeps its own coaching for a code another kernel shares (e.g. `readback_unbound`).
+  const rbacFamily = facts.settlement === undefined || facts.settlement === 'intra_tenant_rbac'
+  if (rbacFamily && Object.hasOwn(C59_SLOT_MOVES, c))
+    return deniedOr(facts, move('evidence_gap', `${code}: ${C59_SLOT_MOVES[c]}`))
   if (c === MISSING_ROLE_PREMISE_CODE) return deniedOr(facts, rolePremiseMoveOf(code, facts.hint))
   if (c === RBAC_STATE_READBACK_CODE && facts.settlement === 'intra_tenant_rbac')
     return deniedOr(facts, rbacStateReadbackMoveOf(code, facts.round))

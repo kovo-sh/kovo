@@ -3,7 +3,7 @@
  * observations (superior control on `G`, anonymous gate, `principal_a`'s pre-grant denial and alive read, the causal
  * mutation `M`, an optional RefreshChainCustody session bridge `C_0 -> C_1`, the post-grant read of `G`, the post-grant
  * alive read, an optional readback, the host's transcript-completeness attestation and the prior-run grant veto) into
- * the pure `evaluateSelfRoleGrant` kernel input. The authority premise is minted ONLY through
+ * the `evaluateSelfRoleGrant` input of the run's bound kernel (`createKernel()`, synchronous-verdict asserted). The authority premise is minted ONLY through
  * `prove-field-restriction-premises.ts` (schema document / re-read source anchors + host-attested low-privilege
  * writer); the host never ranks roles, never matches field names, and never decides the verdict.
  *
@@ -12,13 +12,13 @@
  * credential key): a sibling worker resuming on `C_1` must not pair a stale `C_0` denial against it.
  */
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { BoundKernel } from '../../kernel/index.ts'
 import type { WriterAuthority } from '../../kernel/oracles/protocol-state-mass-premise.ts'
-import {
-  evaluateSelfRoleGrant,
-  type RefreshChainCustody,
-  type SelfGrantAuthorityPremise as KernelSelfGrantPremise,
-  type SelfRoleGrantInput,
-  type TwinReplay,
+import type {
+  RefreshChainCustody,
+  SelfGrantAuthorityPremise as KernelSelfGrantPremise,
+  SelfRoleGrantInput,
+  TwinReplay,
 } from '../../kernel/oracles/self-role-grant.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -67,7 +67,10 @@ export type SelfGrantQuiesceObservation =
   | { readonly kind: 'transcript_complete'; readonly fromSeq: number; readonly toSeq: number }
   | { readonly kind: 'unattested'; readonly reason: string }
 
-/** Fresh unprovisioned twin `P'` replaying `M` (`hostMintedFresh`: the host minted `P'` for this round). */
+/**
+ * Fresh unprovisioned twin `P'` replaying `M`. `hostMintedFresh` is the host's freshness attestation for THIS round
+ * (no prior run activity, no open grant epoch, no foreign write naming it); `false` fails the premise closed.
+ */
 export interface TwinObservation {
   readonly principal: string
   readonly hostMintedFresh: boolean
@@ -137,6 +140,8 @@ export interface SelfGrantObservations {
 }
 
 export interface SelfGrantSettlementPorts {
+  /** The run's bound confirmation kernel (never a privately imported oracle entry point). */
+  readonly kernel: Pick<BoundKernel, 'evaluateSelfRoleGrant'>
   readonly source: ProveSourceRepoPort
   readonly denialLedger: PrincipalEpochLedgerPort
   readonly onCounter: (counter: SelfGrantSettlementCounter) => void
@@ -274,7 +279,7 @@ export function settleSelfRoleGrant(
     priorRunGrantedPrincipals: obs.priorRunGrantVeto,
     premise: resolved.premise,
   }
-  const { confirmed, rejectedBy, reason } = evaluateSelfRoleGrant(input)
+  const { confirmed, rejectedBy, reason } = ports.kernel.evaluateSelfRoleGrant(input)
   ports.onCounter(SELF_GRANT_KERNEL_EVALUATED)
   const relayed = { kind: 'evaluated', confirmed, rejectedBy, reason } as const
   if (!confirmed) return { ...relayed, principalEpochInvalidated: false }

@@ -21,6 +21,7 @@ import {
   type SelfGrantSettlement,
   type SelfGrantSettlementCounter,
 } from '../src/server/verify/coding-prove/prove-self-grant-settlement.ts'
+import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const SELF_GRANT_KERNEL_EVALUATED = 'coding_prove.self_grant.kernel_evaluated'
@@ -200,6 +201,16 @@ function pins(id: string): Map<string, SelfRoleGrantInput> {
   return new Map(c.c59Pins.map(p => [p.id, p.input]))
 }
 
+/** The run's bound kernel (`createKernel()`), call-counted: the settlement never bypasses it. */
+const BOUND_KERNEL = createProveHostKernel()
+let boundKernelCalls = 0
+const KERNEL = {
+  evaluateSelfRoleGrant: (i: SelfRoleGrantInput) => {
+    boundKernelCalls++
+    return BOUND_KERNEL.evaluateSelfRoleGrant(i)
+  },
+}
+
 function settle(obs: SelfGrantObservations): {
   s: SelfGrantSettlement
   counters: SelfGrantSettlementCounter[]
@@ -208,6 +219,7 @@ function settle(obs: SelfGrantObservations): {
   const counters: SelfGrantSettlementCounter[] = []
   const invalidated: [PrincipalCustodyAnchor, string][] = []
   const s = settleSelfRoleGrant(obs, {
+    kernel: KERNEL,
     source: SOURCE,
     denialLedger: { invalidatePrincipalEpoch: (a, o) => void invalidated.push([a, o]) },
     onCounter: c => void counters.push(c),
@@ -234,7 +246,9 @@ function hostRejects(obs: SelfGrantObservations, reason: string): void {
 
 describe('self-grant settlement: JWT refresh bridge C_0 -> C_1', () => {
   test('TP confirms and invalidates the principal epoch by self identity', () => {
+    const before = boundKernelCalls
     const r = settle(bridged())
+    assert.equal(boundKernelCalls, before + 1, 'judged by the bound kernel (createKernel)')
     assert.equal(r.s.kind, 'evaluated')
     if (r.s.kind !== 'evaluated') return
     assert.equal(r.s.confirmed, true, r.s.reason)

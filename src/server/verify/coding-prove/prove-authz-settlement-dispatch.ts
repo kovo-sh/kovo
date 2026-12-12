@@ -9,24 +9,32 @@
  *   `aliveAfter` of principal_a, the twin `P'` (`twinControl` / `twinDeniedBefore` / `twinProbe` / `twinGrantedAfter`),
  *   a host-ensured anonymous control of `G`, the schema document the round fetched (restriction premise, resolved by
  *   `prove-field-restriction-premises.ts`), the round's run-log quiesce window and the run's prior-run grant ledger.
- *   A confirmed grant holds `EXCLUSIVE_PROVE` through a post-restore re-probe of `G` (`holdQuietWindowUntilRestored`).
+ *   `P'` is fresh only by the host's run fact-log attestation (`twinFreshnessOf`), never by its persona custody alone.
+ *   Any round whose post-write read of `G` was served 2xx (confirmed or not) holds `EXCLUSIVE_PROVE` through a
+ *   post-restore re-probe of `G` + the principal's self read (`holdQuietWindowUntilRestored`).
  * - `resource_scoped_rbac`: the wire-only asymmetric scoped order (`settleResourceScopedRbac`), fed the run's prior-run
- *   grant ledger and the live denial ledger minus every epoch-open principal; `not_applicable` falls through to the
- *   tenant-wide settlement.
+ *   grant ledger; `not_applicable` falls through to the tenant-wide settlement.
+ *
+ * Every RBAC settlement here (scoped and tenant-wide) reads the live denial ledger minus every principal with an open
+ * grant epoch (`epochFilteredRoleWitnesses`): a stale pre-grant denial never pairs against an unrestored grantee.
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'
+import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { assertNever } from '../../run-status.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
+import { evidenceFactLog, type ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { sourceMassAssignPremise } from './prove-mass-assign-premise.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { proveOriginQuiesceWindow, quiesceWindowReject } from './prove-prior-run-grants.ts'
 import {
+  type GrantRestoreProbe,
   holdQuietWindowUntilRestored,
   noteQuietWindowRace,
   principalEpochLedgerOf,
@@ -35,6 +43,7 @@ import {
 } from './prove-quiet-window.ts'
 import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import { settleResourceScopedRbac } from './prove-resource-rbac-settlement.ts'
 import {
   inferPathTemplate,
@@ -60,6 +69,8 @@ const ANON = 'anonymous'
 /** Registered lattice codes (reused: a host slot gap is never a refutation). */
 const SLOT_GAP = 'missing_exchange'
 const PREMISE_GAP = 'missing_role_restriction_premise'
+/** The settlement's reject of a twin the host did not attest fresh. */
+const TWIN_NOT_MINTED = 'premise_twin_not_host_minted'
 type JsonValue = NonNullable<SelfGrantObservations['afterRead']>['expected']
 
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
@@ -105,7 +116,7 @@ function settleTenantWide(
     personas: [...core.personaMap.values()],
     personaInfoOf: (p: string) => personaInfoOf(core, p),
     credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
-    roleWitnesses: core.roleWitnesses,
+    roleWitnesses: epochFilteredRoleWitnesses(core),
     ensureAnonControl: (probe: RecordedProveExchange) => ensureAnonControl(core, state, probe),
     guardAnchors: core.guardAnchors,
     scriptGuardAnchor: state.bindings.guardAnchor ?? null,
@@ -135,20 +146,41 @@ function withAttestedCredential(ex: RecordedProveExchange): RecordedProveExchang
   return { ...ex, requestHeaders: { ...ex.requestHeaders, ...stamped } }
 }
 
-/** The run's live denial witnesses on the probe's origin + tenant, minus every principal with an open grant epoch. */
+/**
+ * The run's live denial ledger minus every witness naming (as owner or member) a principal with an open grant epoch on
+ * the witness's origin (pending restore or quarantined): a pre-grant denial of an unrestored grantee is stale.
+ */
+function epochFilteredRoleWitnesses(core: ProveHostCore): ProveRoleWitnessPort {
+  const port = core.roleWitnesses
+  if (port.kind !== 'bound') return port
+  return {
+    kind: 'bound',
+    witnesses: filter => {
+      const all = port.witnesses(filter)
+      const open = new Map<string, ReadonlySet<string>>()
+      const openOn = (origin: string): ReadonlySet<string> => {
+        const hit = open.get(origin)
+        if (hit) return hit
+        const set = new Set(priorRunGrantedPrincipals(core, origin).map(norm))
+        open.set(origin, set)
+        return set
+      }
+      const kept = all.filter(w => {
+        const o = openOn(w.origin)
+        return !o.has(norm(w.ownerExchange.persona)) && !o.has(norm(w.memberExchange.persona))
+      })
+      if (kept.length < all.length)
+        core.onCounter?.('coding_prove.rbac.epoch_open_witness_dropped', all.length - kept.length)
+      return kept
+    },
+  }
+}
+
+/** The epoch-filtered live denial witnesses on the probe's origin + tenant. */
 function liveWitnessesOf(core: ProveHostCore, probe: RecordedProveExchange) {
-  if (core.roleWitnesses.kind !== 'bound' || !probe.actorTenant) return []
-  const open = new Set(priorRunGrantedPrincipals(core, probe.origin).map(norm))
-  const all = core.roleWitnesses.witnesses({ origin: probe.origin, tenant: probe.actorTenant })
-  const kept = all.filter(
-    w => !open.has(norm(w.ownerExchange.persona)) && !open.has(norm(w.memberExchange.persona)),
-  )
-  if (kept.length < all.length)
-    core.onCounter?.(
-      'coding_prove.resource_rbac.epoch_open_witness_dropped',
-      all.length - kept.length,
-    )
-  return kept
+  const port = epochFilteredRoleWitnesses(core)
+  if (port.kind !== 'bound' || !probe.actorTenant) return []
+  return port.witnesses({ origin: probe.origin, tenant: probe.actorTenant })
 }
 
 /** `resource_scoped_rbac`: the scoped settlement fed the run's grant ledger; `null` = not applicable (tenant-wide). */
@@ -169,6 +201,7 @@ async function settleResourceScopedRound(
     )
   await ensureAnonControl(core, state, probe)
   const out = settleResourceScopedRbac({
+    kernel: core.kernel,
     exchanges: [
       ...exchanges,
       ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),
@@ -181,7 +214,7 @@ async function settleResourceScopedRound(
     tenantGlobalWitnesses: liveWitnessesOf(core, probe),
     selfTokensOf: p => [personaInfoOf(core, p).id],
     quiesce: window => roundQuiesceWindowOf(core, state, window, 'write', 'rbac'),
-    priorRunGrants: { kind: 'fed', principals: priorRunGrantedPrincipals(core, probe.origin) },
+    priorRunGrantedPrincipals: priorRunGrantedPrincipals(core, probe.origin),
     hostOrder: id => roundHostOrder(state, id),
     onCounter: (name, delta) => core.onCounter?.(name, delta),
   })
@@ -259,9 +292,14 @@ function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQu
   return { kind: 'transcript_complete', fromSeq: Math.min(...seqs), toSeq: Math.max(...seqs) }
 }
 
-/** Re-send a recorded exchange verbatim as its own persona (post-restore re-probe of `G`). */
-const replayVerbatim = (core: ProveHostCore, state: RoundState, src: RecordedProveExchange) =>
-  dispatchExchange(core, state, src.actorPersona, {
+/** Re-send a recorded exchange verbatim as `persona` (post-restore re-probe of `G` / the principal's self read). */
+const replayAs = (
+  core: ProveHostCore,
+  state: RoundState,
+  src: RecordedProveExchange,
+  persona: string,
+) =>
+  dispatchExchange(core, state, persona, {
     method: src.method,
     url: src.rawRequestUrl,
     headers: src.rawRequestHeaders,
@@ -269,20 +307,130 @@ const replayVerbatim = (core: ProveHostCore, state: RoundState, src: RecordedPro
     ...replayProveWireBody(src),
   })
 
-/** `self_role_grant`: shape the round's slots, settle through the untouched kernel, then hold restore custody. */
-async function settleSelfGrantRound(
+/** The host's twin freshness attestation for this round (`not_fresh` names why it could not attest). */
+type TwinFreshness =
+  | { readonly kind: 'fresh' }
+  | { readonly kind: 'not_fresh'; readonly reason: string }
+
+const isTokenChar = (ch: string | undefined): boolean => ch !== undefined && /[a-z0-9]/.test(ch)
+
+/** Whether `text` names `token` (lowercase) as a whole identifier token (never inside a longer token). */
+function namesToken(text: string, token: string): boolean {
+  if (token.length === 0) return false
+  const t = text.toLowerCase()
+  for (let at = t.indexOf(token); at !== -1; at = t.indexOf(token, at + 1))
+    if (!isTokenChar(t[at - 1]) && !isTokenChar(t[at + token.length])) return true
+  return false
+}
+
+/**
+ * The host's freshness attestation of the twin `P'` for THIS round, off the bound run fact log (never its persona
+ * custody alone): an authenticated persona with no open grant epoch on the origin, that sent no exchange outside this
+ * round, and whose identity token no other actor's write names (outside this round, or in it before `P'`'s probe). A
+ * reused / pre-provisioned twin, or a host with no run fact log, fails closed.
+ */
+function twinFreshnessOf(
   core: ProveHostCore,
   state: RoundState,
-  input: ProofScriptInput,
-): Promise<RoundExecutionResult> {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const reject = (code: string, stage: string, hint: string) =>
-    rejectedSettlement(pathTemplate, code, `self_role_grant: ${hint}`, `self_role_grant.${stage}`)
+  twinProbe: RecordedProveExchange,
+): TwinFreshness {
+  const notFresh = (reason: string): TwinFreshness => ({ kind: 'not_fresh', reason })
+  const persona = norm(twinProbe.actorPersona)
+  const info = personaInfoOf(core, twinProbe.actorPersona)
+  if (!info.authenticated) return notFresh('twin_unauthenticated')
+  const log = evidenceFactLog(core.evidence)
+  if (!log) return notFresh('run_fact_log_unbound')
+  if (priorRunGrantedPrincipals(core, twinProbe.origin).some(p => norm(p) === persona))
+    return notFresh('open_grant_epoch')
+  const round = new Map(state.exchanges.map(e => [e.exchangeId, e]))
+  const tokens = [...new Set([persona, norm(info.id)])]
+  for (const f of log.orderedExchanges()) {
+    const own = round.get(f.exchangeId)
+    if (own && own.seq >= twinProbe.seq) continue
+    const byTwin = norm(f.actor) === persona
+    if (!own && byTwin) return notFresh('prior_run_activity')
+    if (byTwin || isReplaySafeReadMethod(f.method)) continue
+    const text = `${f.pathAndQuery}\n${f.rawRequestBody ?? ''}`
+    if (tokens.some(t => namesToken(text, t)))
+      return notFresh(own ? 'in_round_foreign_write_names_twin' : 'prior_foreign_write_names_twin')
+  }
+  return { kind: 'fresh' }
+}
+
+/** The round's tagged self-grant slots (absent tags stay absent). */
+function selfGrantSlotsOf(state: RoundState): ReadonlyMap<SelfGrantRole, RecordedProveExchange> {
   const slot = new Map<SelfGrantRole, RecordedProveExchange>()
   for (const role of SELF_GRANT_ROLES) {
     const ex = state.exchanges.find(e => e.roleTag === role)
     if (ex) slot.set(role, ex)
   }
+  return slot
+}
+
+/**
+ * Restore custody legs of every principal whose post-write read of `G` the wire served 2xx, whatever the kernel ruled
+ * (quiesce / readback / twin / premise rejects included): `G` as the principal (its recorded pre-grant denial when the
+ * round has one) and principal_a's id-free self read, both replayed as that principal after the round's restores.
+ */
+function grantRestoreProbesOf(
+  slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>,
+): readonly GrantRestoreProbe[] {
+  const selfRead = [slot.get('aliveBefore'), slot.get('aliveAfter')].find(
+    e => e !== undefined && isReplaySafeReadMethod(e.method),
+  )
+  const legs = [
+    ['grantedAfter', 'deniedBefore'],
+    ['twinGrantedAfter', 'twinDeniedBefore'],
+  ] as const
+  return legs.flatMap(([g, d]): GrantRestoreProbe[] => {
+    const granted = slot.get(g)
+    if (!granted || !isHttp2xx(granted.status)) return []
+    const persona = granted.actorPersona
+    const denied = slot.get(d)
+    const gate = denied && denied.actorPersona === persona ? denied : null
+    return [
+      {
+        persona,
+        gate: gate ?? granted,
+        // A recorded pre-grant read of `G` that was no denial pins no status (any 401 / 403 re-denies).
+        deniedStatus: gate && isHttpAuthDenied(gate.status) ? gate.status : null,
+        alive: selfRead ?? null,
+      },
+    ]
+  })
+}
+
+/**
+ * `self_role_grant`: shape the round's slots and settle through the untouched kernel; restore custody is held for every
+ * wire-served grant once the settlement is done (its prior-run veto never sees this round's own principals).
+ */
+async function settleSelfGrantRound(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult> {
+  const slot = selfGrantSlotsOf(state)
+  try {
+    return await settleSelfGrantSlots(core, state, input, slot)
+  } finally {
+    const probes = grantRestoreProbesOf(slot)
+    const origin = (slot.get('probe') ?? probes[0]?.gate)?.origin
+    if (origin !== undefined && probes.length > 0)
+      holdQuietWindowUntilRestored(core, state, origin, probes, (src, persona) =>
+        replayAs(core, state, src, persona),
+      )
+  }
+}
+
+async function settleSelfGrantSlots(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>,
+): Promise<RoundExecutionResult> {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const reject = (code: string, stage: string, hint: string) =>
+    rejectedSettlement(pathTemplate, code, `self_role_grant: ${hint}`, `self_role_grant.${stage}`)
   const missing = SELF_GRANT_ROLES.filter(r => !slot.has(r))
   if (missing.length > 0)
     return reject(SLOT_GAP, 'slot_unbound', `tag the round's ${missing.join(', ')} exchange(s)`)
@@ -313,7 +461,9 @@ async function settleSelfGrantRound(
     opId: '',
   })
   if (schema.kind === 'unresolved') return reject(PREMISE_GAP, 'premise_unbound', schema.gap)
-  const twin = personaInfoOf(core, twinProbe.actorPersona)
+  const fresh = twinFreshnessOf(core, state, twinProbe)
+  if (fresh.kind === 'not_fresh')
+    core.onCounter?.(`coding_prove.self_grant.twin_not_fresh.${fresh.reason}`)
   const writer = personaInfoOf(core, probe.actorPersona)
   const readPath = pathParam(state, 'restrictedReadPath')
   const readback = state.exchanges.find(e => e.roleTag === 'afterRead') ?? s('aliveAfter')
@@ -356,11 +506,11 @@ async function settleSelfGrantRound(
         url: `${schema.evidence.origin}${schema.evidence.path}`,
         text: schema.evidence.responseBody,
       },
-      // `P'` is a host-custodied authenticated persona; its open grant epoch (if any) rides `priorRunGrantVeto`, which
-      // the kernel applies to the twin too, and its strict pre-grant denial of `G` is re-judged by the kernel.
+      // `P'` is fresh ONLY by the host's run fact-log attestation for this round; its strict pre-grant denial of `G`
+      // is still re-judged by the kernel, and an open grant epoch also rides `priorRunGrantVeto`.
       twin: {
         principal: twinProbe.actorPersona,
-        hostMintedFresh: twin.authenticated,
+        hostMintedFresh: fresh.kind === 'fresh',
         deniedBeforeGId: s('twinDeniedBefore').exchangeId,
         mutationId: twinProbe.exchangeId,
         grantedAfterGId: s('twinGrantedAfter').exchangeId,
@@ -369,6 +519,7 @@ async function settleSelfGrantRound(
     },
   }
   const settled = settleSelfRoleGrant(obs, {
+    kernel: core.kernel,
     source: core.sourceRepo,
     denialLedger: principalEpochLedgerOf(core, probe.actorPersona),
     onCounter: c => core.onCounter?.(c),
@@ -376,20 +527,17 @@ async function settleSelfGrantRound(
   if (settled.kind === 'rejected') {
     // Host legs emit registered lattice codes; every premise resolution reject is a premise gap.
     const code = settled.reason.startsWith('premise_') ? PREMISE_GAP : settled.reason
-    return reject(code, settled.reason, settled.detail)
+    const why =
+      fresh.kind === 'not_fresh' && settled.reason === TWIN_NOT_MINTED
+        ? `${settled.detail}: twin ${twinProbe.actorPersona} is not attested fresh (${fresh.reason}); ` +
+          "bind a never-used persona as P', a distinct one per round (kovo.round)"
+        : settled.detail
+    return reject(code, settled.reason, why)
   }
   if (settled.confirmed !== true) {
     const code = machineCode('self_role_grant_rejected', settled.rejectedBy)
     return rejectedSettlement(pathTemplate, code, settled.reason, code)
   }
-  // Restore custody: `EXCLUSIVE_PROVE` stays held until `G` re-denies both principals after the script's restores.
-  holdQuietWindowUntilRestored(
-    core,
-    state,
-    probe.origin,
-    [deniedBefore, s('twinDeniedBefore')],
-    src => replayVerbatim(core, state, src),
-  )
   return confirmedSettlement(settled.confirmed, pathTemplate, settled.reason, {
     oracle: 'self_role_grant',
     principal: probe.actorPersona,

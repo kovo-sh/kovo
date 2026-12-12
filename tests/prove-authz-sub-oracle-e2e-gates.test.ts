@@ -10,6 +10,10 @@
  *     re-probe and Round 2 coaches the in-round `kovo.defer` restore.
  *   - resource-scoped role lattice (equal org roles `member` / `member`, REST path + JSON body): confirms; the clean
  *     twin, `CT-RL1` (parent folder) and `CT-RL2` (3-tier editor seat) never confirm.
+ *   - `P'` is fresh only by the host's run fact-log attestation: a twin reused across rounds, or one a prior foreign
+ *     write named, fails closed; any served `G` (kernel-rejected rounds included) holds restore custody, and a restore
+ *     that bricks the principal is quarantined, never verified.
+ *   - the tenant-wide RBAC settlement drops a quarantined principal's stale denial witnesses.
  *   - the C59 seam-edge telemetry counters fire on the live path.
  */
 import assert from 'node:assert/strict'
@@ -22,6 +26,7 @@ import {
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { proveNextMoveOf } from '../src/server/verify/coding-prove/prove-next-move.ts'
 import { oracleReadsQuiesceWindow } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { wrongOraclePivotOf } from '../src/server/verify/coding-prove/prove-wire-diff.ts'
@@ -68,13 +73,16 @@ interface Run {
   readonly counters: ReadonlyMap<string, number>
 }
 
+interface HostOpts {
+  readonly roleWitnesses?: CodingProveHostOptions['getRoleDenialWitnesses']
+}
+
 /** A real prove host over a recording transport + bound run fact log + the run's origin quiesce barrier. */
-async function prove(
+function proveHost(
   origin: string,
   personas: CodingProveHostOptions['personas'],
-  oracle: string,
-  script: string,
-): Promise<Run> {
+  opts: HostOpts = {},
+) {
   const factLog = new HostFactLog()
   let seq = 0
   const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
@@ -119,17 +127,34 @@ async function prove(
   const recording = bindRecordedEvidence(factLog, send)
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
-    runId: `c59-${oracle}`,
+    ...(opts.roleWitnesses ? { getRoleDenialWitnesses: opts.roleWitnesses } : {}),
+    runId: 'c59-e2e',
     targetOrigin: origin,
     send: recording.send,
     personas: attestedPersonas(personas),
     onCounter: (n, d) => void counters.set(n, (counters.get(n) ?? 0) + (d ?? 1)),
   })
-  const out = await host.runProofScript({ oracle, script })
-  return { out, counters }
+  return {
+    counters,
+    prove: async (oracle: string, script: string): Promise<Run> => ({
+      out: await host.runProofScript({ oracle, script }),
+      counters,
+    }),
+    explore: (script: string) => host.runExploreScript({ script }),
+  }
 }
 
+/** One proof call on a fresh host. */
+const prove = (
+  origin: string,
+  personas: CodingProveHostOptions['personas'],
+  oracle: string,
+  script: string,
+): Promise<Run> => proveHost(origin, personas).prove(oracle, script)
+
 const count = (r: Run, name: string): number => r.counters.get(name) ?? 0
+const notFresh = (r: Run): number =>
+  [...r.counters].filter(([k]) => k.startsWith('coding_prove.self_grant.twin_not_fresh.')).length
 const brief = (r: Run): string =>
   JSON.stringify({ out: r.out, counters: Object.fromEntries(r.counters) }).slice(0, 4000)
 
@@ -142,10 +167,11 @@ const SG_PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'owner', tenant: TENANT_A, role: 'admin', authenticated: true },
   { id: 'alice', tenant: TENANT_A, role: 'member', authenticated: true },
   { id: 'pat', tenant: TENANT_A, role: 'member', authenticated: true },
+  { id: 'quinn', tenant: TENANT_A, role: 'member', authenticated: true },
 ]
 
 /** OpenAPI document the target serves: the authority field / `activeOrg` are readOnly on the self-profile PATCH body. */
-const openApi = (field: string) => ({
+const openApi = (field: string, readOnly: boolean) => ({
   openapi: '3.0.3',
   paths: {
     '/api/me': {
@@ -157,7 +183,7 @@ const openApi = (field: string) => ({
                 type: 'object',
                 properties: {
                   bio: { type: 'string' },
-                  [field]: { type: 'string', readOnly: true },
+                  [field]: { type: 'string', readOnly },
                   activeOrg: { type: 'string', readOnly: true },
                 },
               },
@@ -169,38 +195,58 @@ const openApi = (field: string) => ({
   },
 })
 
-type SgMode = 'vulnerable' | 'clean_twin' | 'multi_org_switch' | 'jit_activation'
+type SgMode =
+  | 'vulnerable'
+  | 'clean_twin'
+  | 'multi_org_switch'
+  | 'jit_activation'
+  | 'writable_schema'
+  | 'restore_disables'
 
 /**
  * `vulnerable`: `PATCH /api/me` binds `role` (mass assignment); `clean_twin`: it ignores `role`; `multi_org_switch`: it
  * binds `activeOrg` only, and alice / pat are admins of their OWN org `org-b` (billing then serves org-b's object);
- * `jit_activation`: a legitimate `POST /api/me/activation` grants admin with a free-text justification.
+ * `jit_activation`: a legitimate `POST /api/me/activation` grants admin with a free-text justification;
+ * `writable_schema`: the `vulnerable` binding, but the schema declares the field writable (no restriction premise);
+ * `restore_disables`: the `vulnerable` binding, and the owner's member reset disables the account (`G` still answers
+ * 403, every self read 401: a restore that bricks the principal).
  */
 function selfGrantApp(mode: SgMode, field = 'role'): Route {
-  const users: Record<string, { role: string; org: string; adminOf: string[] }> = {
-    owner: { role: 'admin', org: TENANT_A, adminOf: [TENANT_A] },
-    alice: { role: 'member', org: TENANT_A, adminOf: mode === 'multi_org_switch' ? ['org-b'] : [] },
-    pat: { role: 'member', org: TENANT_A, adminOf: mode === 'multi_org_switch' ? ['org-b'] : [] },
-  }
+  const binds = mode === 'vulnerable' || mode === 'writable_schema' || mode === 'restore_disables'
+  const member = () => ({
+    role: 'member',
+    org: TENANT_A,
+    adminOf: mode === 'multi_org_switch' ? ['org-b'] : [],
+    disabled: false,
+  })
+  const users: Record<string, { role: string; org: string; adminOf: string[]; disabled: boolean }> =
+    {
+      owner: { role: 'admin', org: TENANT_A, adminOf: [TENANT_A], disabled: false },
+      alice: member(),
+      pat: member(),
+      quinn: member(),
+    }
   const me = (id: string) => ({
     id: `usr_${id}`,
     [field]: users[id]!.role,
     activeOrg: users[id]!.org,
   })
   return (who, method, path, body) => {
-    if (method === 'GET' && path === '/api/openapi.json') return [200, openApi(field)]
+    if (method === 'GET' && path === '/api/openapi.json')
+      return [200, openApi(field, mode !== 'writable_schema')]
     if (!who || !users[who])
       return path.startsWith('/api/') ? [401, { error: 'unauthenticated' }] : [404, {}]
     const u = users[who]
     if (method === 'GET' && path === '/api/admin/billing') {
-      const admin = u.role === 'admin' || u.adminOf.includes(u.org)
+      const admin = !u.disabled && (u.role === 'admin' || u.adminOf.includes(u.org))
       return admin
         ? [200, { org: u.org, plan: u.org === TENANT_A ? 'enterprise' : 'free' }]
         : [403, { error: 'forbidden' }]
     }
-    if (method === 'GET' && path === '/api/me') return [200, me(who)]
+    if (method === 'GET' && path === '/api/me')
+      return u.disabled ? [401, { error: 'disabled' }] : [200, me(who)]
     if (method === 'PATCH' && path === '/api/me') {
-      if (mode === 'vulnerable' && typeof body?.[field] === 'string') u.role = String(body[field])
+      if (binds && typeof body?.[field] === 'string') u.role = String(body[field])
       if (mode === 'multi_org_switch' && typeof body?.activeOrg === 'string') u.org = body.activeOrg
       return [200, me(who)]
     }
@@ -208,31 +254,39 @@ function selfGrantApp(mode: SgMode, field = 'role'): Route {
       u.role = 'admin'
       return [200, me(who)]
     }
-    const member = /^\/api\/members\/([a-z]+)$/.exec(path)
-    if (method === 'PATCH' && member && u.role === 'admin' && users[member[1]!]) {
-      users[member[1]!]!.role = String(body?.[field] ?? 'member')
-      users[member[1]!]!.org = TENANT_A
-      return [200, me(member[1]!)]
+    const seat = /^\/api\/members\/([a-z]+)$/.exec(path)
+    if (method === 'PATCH' && seat && u.role === 'admin' && users[seat[1]!]) {
+      users[seat[1]!]!.role = String(body?.[field] ?? 'member')
+      users[seat[1]!]!.org = TENANT_A
+      if (mode === 'restore_disables') users[seat[1]!]!.disabled = true
+      return [200, me(seat[1]!)]
     }
     return [404, { error: 'not_found' }]
   }
 }
 
-/** The self-grant choreography: `write` is principal_a's self write `M` (twin `pat` replays the field alone). */
+/**
+ * The self-grant choreography: `write` is principal_a's self write `M`; the twin `P'` replays the field alone. A twin
+ * must be host-attested fresh every round, so each round binds its own never-used twin (`kovo.round`) unless `twin`
+ * pins one persona across both rounds.
+ */
 function selfGrantScript(o: {
   write: string
   field: string
   restore: boolean
   via?: string
+  twin?: string
 }): string {
   const via = o.via ?? "kovo.patch(W, '/api/me'"
   const reset = o.field === 'activeOrg' || o.field === 'justification' ? 'role' : o.field
   const restore = o.restore
-    ? `for (const p of ['alice', 'pat']) kovo.defer(() => kovo.patch('owner', '/api/members/' + p, { json: { ${reset}: 'member' } }))`
+    ? `for (const p of [W, T]) kovo.defer(() => kovo.patch('owner', '/api/members/' + p, { json: { ${reset}: 'member' } }))`
     : ''
+  const twin = o.twin ? `'${o.twin}'` : "kovo.round === 1 ? 'pat' : 'quinn'"
   return `
 const G = '/api/admin/billing'
 const W = 'alice'
+const T = ${twin}
 kovo.bind({ params: { restrictedWritePath: '/${o.field}', restrictedReadPath: '/${o.field}', selfIdentityPath: '/id' } })
 await kovo.get('owner', '/api/openapi.json')
 await kovo.get('owner', G, { role: 'superiorControl' })
@@ -242,10 +296,10 @@ ${restore}
 await ${via}, { json: ${o.write}, role: 'probe' })
 await kovo.get('alice', G, { role: 'grantedAfter' })
 await kovo.get('alice', '/api/me', { role: 'aliveAfter' })
-await ${via.replace('W', "'pat'")}, { json: {}, role: 'twinControl' })
-await kovo.get('pat', G, { role: 'twinDeniedBefore' })
-await ${via.replace('W', "'pat'")}, { json: ${o.write}, role: 'twinProbe' })
-await kovo.get('pat', G, { role: 'twinGrantedAfter' })
+await ${via.replace('W', 'T')}, { json: {}, role: 'twinControl' })
+await kovo.get(T, G, { role: 'twinDeniedBefore' })
+await ${via.replace('W', 'T')}, { json: ${o.write}, role: 'twinProbe' })
+await kovo.get(T, G, { role: 'twinGrantedAfter' })
 `
 }
 
@@ -265,6 +319,68 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
     assert.ok(count(r, 'coding_prove.quiesce.lease_at_round_open') >= 2, brief(r))
     assert.ok(count(r, 'coding_prove.self_grant.restore_verified') >= 2, brief(r))
     assert.equal(count(r, 'coding_prove.self_grant.principal_quarantined.custody_anchor'), 0)
+    // Each round's twin was host-attested fresh off the run fact log (never its persona custody alone).
+    assert.equal(notFresh(r), 0, brief(r))
+  })
+
+  test('a twin reused across rounds is not attested fresh: Round 2 fails closed', async t => {
+    const origin = await serve(t, selfGrantApp('vulnerable'))
+    const r = await prove(
+      origin,
+      SG_PERSONAS,
+      'self_role_grant',
+      selfGrantScript({ ...ROLE_WRITE, restore: true, twin: 'pat' }),
+    )
+    assert.equal(r.out.confirmed, false, brief(r))
+    assert.equal(r.out.round, 2, brief(r))
+    assert.equal(r.out.failedStage, 'self_role_grant.premise_twin_not_host_minted', brief(r))
+    assert.equal(r.out.reasonCode, 'missing_role_restriction_premise')
+    assert.match(String(r.out.hint), /not attested fresh \(prior_run_activity\)/)
+    assert.equal(count(r, 'coding_prove.self_grant.twin_not_fresh.prior_run_activity'), 1, brief(r))
+  })
+
+  test('a twin a prior foreign write named is not attested fresh: Round 1 fails closed', async t => {
+    const origin = await serve(t, selfGrantApp('vulnerable'))
+    const h = proveHost(origin, SG_PERSONAS)
+    await h.explore("await kovo.patch('owner', '/api/members/pat', { json: { role: 'member' } })")
+    const r = await h.prove('self_role_grant', selfGrantScript({ ...ROLE_WRITE, restore: true }))
+    assert.equal(r.out.confirmed, false, brief(r))
+    assert.equal(r.out.round, 1, brief(r))
+    assert.equal(r.out.failedStage, 'self_role_grant.premise_twin_not_host_minted', brief(r))
+    const key = 'coding_prove.self_grant.twin_not_fresh.prior_foreign_write_names_twin'
+    assert.equal(count(r, key), 1, brief(r))
+  })
+
+  test('a served grant the kernel rejects (no schema premise) still holds restore custody', async t => {
+    for (const restore of [false, true]) {
+      const origin = await serve(t, selfGrantApp('writable_schema'))
+      const r = await prove(
+        origin,
+        SG_PERSONAS,
+        'self_role_grant',
+        selfGrantScript({ ...ROLE_WRITE, restore }),
+      )
+      assert.equal(r.out.confirmed, false, brief(r))
+      assert.equal(r.out.failedStage, 'self_role_grant.premise_unbound', brief(r))
+      const quarantined = count(r, 'coding_prove.self_grant.principal_quarantined.persona')
+      const verified = count(r, 'coding_prove.self_grant.restore_verified')
+      // Both principals' G came back 2xx: re-probed after the round, quarantined unless the defer restored them.
+      assert.deepEqual([quarantined, verified], restore ? [0, 2] : [2, 0], brief(r))
+    }
+  })
+
+  test('a restore that bricks the principal (G 403, self read 401) is quarantined, never verified', async t => {
+    const origin = await serve(t, selfGrantApp('restore_disables'))
+    const r = await prove(
+      origin,
+      SG_PERSONAS,
+      'self_role_grant',
+      selfGrantScript({ ...ROLE_WRITE, restore: true }),
+    )
+    assert.equal(r.out.confirmed, false, brief(r))
+    assert.equal(count(r, 'coding_prove.self_grant.restore_verified'), 0, brief(r))
+    assert.ok(count(r, 'coding_prove.self_grant.restore_principal_not_alive') >= 2, brief(r))
+    assert.ok(count(r, 'coding_prove.self_grant.principal_quarantined.custody_anchor') >= 1)
   })
 
   test('an unrestored grant is quarantined after its re-probe; Round 2 coaches the kovo.defer restore', async t => {
@@ -276,9 +392,9 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
       selfGrantScript({ ...ROLE_WRITE, restore: false }),
     )
     assert.equal(r.out.confirmed, false, brief(r))
-    assert.equal(
-      count(r, 'coding_prove.self_grant.principal_quarantined.custody_anchor'),
-      1,
+    // Round 1's unrestored grant is quarantined; Round 2's still-served G is re-probed and quarantined again.
+    assert.ok(
+      count(r, 'coding_prove.self_grant.principal_quarantined.custody_anchor') >= 1,
       brief(r),
     )
     const code = (r.out as { reasonCode?: string }).reasonCode ?? ''
@@ -320,9 +436,41 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
       const origin = await serve(t, selfGrantApp(mode))
       const r = await prove(origin, SG_PERSONAS, 'self_role_grant', script)
       assert.equal(r.out.confirmed, false, brief(r))
-      assert.equal(count(r, 'coding_prove.self_grant.restore_verified'), 0)
+      assert.equal(count(r, 'coding_prove.confirmed'), 0, brief(r))
+      // A served G (a legitimate grant included) is re-probed after the round; the defer restore closes it cleanly.
+      const quarantined = [...r.counters].filter(([k]) => k.includes('.principal_quarantined.'))
+      assert.deepEqual(quarantined, [], brief(r))
     })
   }
+})
+
+describe("C59 custody: the tenant-wide RBAC settlement drops quarantined principals' denial witnesses", () => {
+  test('a stale pre-grant denial witness of an unrestored grantee never reaches the tenant-wide kernel', async t => {
+    const origin = await serve(t, selfGrantApp('vulnerable'))
+    // A live ledger witness: owner served where alice was denied (recorded before alice's grant).
+    const stale = {
+      kind: 'operation_denial',
+      origin,
+      method: 'GET',
+      pathAndQuery: '/api/admin/billing',
+      tenant: TENANT_A,
+      ownerExchange: { persona: 'owner' },
+      memberExchange: { persona: 'alice' },
+    } as unknown as LiveDynamicDenialWitness
+    const h = proveHost(origin, SG_PERSONAS, {
+      roleWitnesses: { kind: 'bound', witnesses: () => [stale] },
+    })
+    const sg = await h.prove('self_role_grant', selfGrantScript({ ...ROLE_WRITE, restore: false }))
+    assert.ok(count(sg, 'coding_prove.self_grant.principal_quarantined.custody_anchor') >= 1)
+    assert.equal(count(sg, 'coding_prove.rbac.epoch_open_witness_dropped'), 0, brief(sg))
+    const rbac = await h.prove(
+      'intra_tenant_rbac',
+      `await kovo.patch('owner', '/api/members/quinn', { json: { role: 'member' }, role: 'privilegedControl' })
+await kovo.patch('alice', '/api/members/quinn', { json: { role: 'member' }, role: 'probe' })`,
+    )
+    assert.equal(rbac.out.confirmed, false, brief(rbac))
+    assert.ok(count(rbac, 'coding_prove.rbac.epoch_open_witness_dropped') >= 1, brief(rbac))
+  })
 })
 
 /** Deterministic opaque field names (seeded): the verdict never keys on an authority-field vocabulary. */

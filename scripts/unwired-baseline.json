@@ -120,8 +120,7 @@
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
-    "src/server/verify/inline/live-resource-scoped-witnesses.ts::scopedPersonaRankFromFactLog"
+    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow"
   ],
   "ticketedAdditions": [
     {
@@ -411,12 +410,6 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/verify/inline/live-resource-scoped-witnesses.ts::scopedPersonaRankFromFactLog",
-      "owner": "c59-w0-h1-scoped-rank-witnesses",
-      "ticket": "c59-cutover",
-      "expires": "2027-01-12"
     },
     {
       "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",

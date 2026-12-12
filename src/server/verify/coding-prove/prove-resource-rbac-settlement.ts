@@ -8,23 +8,25 @@
  * resource. No declared role string or rank table is consulted: two personas holding the same org role may each
  * dominate the other on a different resource. The host only names slots (custody `R2`, principal_a entitlements, alive
  * read, anonymous denial, durable readback, restriction premise, quiesce proof, prior-run grant veto); every soundness
- * leg is re-judged by `evaluateResourceScopedRbac`. A slot the round does not carry fails closed with a classified code.
+ * leg is re-judged by the run's bound kernel (`evaluateResourceScopedRbac`). A slot the round does not carry fails closed with a classified code.
  */
-import { createScopedPersonaRankPort } from '../../core/auth/scoped-persona-rank.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
-import {
-  evaluateResourceScopedRbac,
-  type DurableEffect,
-  type OriginQuiesceProof,
-  type ResourceRestrictionPremise,
-  type ResourceScopedRbacInput,
+import type { BoundKernel } from '../../kernel/index.ts'
+import type {
+  DurableEffect,
+  OriginQuiesceProof,
+  ResourceRestrictionPremise,
+  ResourceScopedRbacInput,
 } from '../../kernel/oracles/resource-scoped-rbac.ts'
 import type { CustodyIdClaim } from '../../kernel/support/scoped-capability-lattice.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
-import { extractResourceScopedWitnesses } from '../inline/live-resource-scoped-witnesses.ts'
+import {
+  extractResourceScopedWitnesses,
+  scopedPersonaRankFromFactLog,
+} from '../inline/live-resource-scoped-witnesses.ts'
 import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
@@ -40,12 +42,9 @@ export const RESOURCE_RBAC_PREMISE_BOUND = 'coding_prove.resource_rbac.premise_b
 /** The untouched `resource_scoped_rbac` kernel judged the shaped input. */
 export const RESOURCE_RBAC_KERNEL_EVALUATED = 'coding_prove.resource_rbac.kernel_evaluated'
 
-/** Run-wide prior-run grant principals: `unfed` when the settling host has no run fact-log feed (fails closed). */
-export type PriorRunGrantFeed =
-  | { readonly kind: 'fed'; readonly principals: readonly string[] }
-  | { readonly kind: 'unfed'; readonly reason: string }
-
 export interface ResourceRbacSettlementInput {
+  /** The run's bound confirmation kernel (never a privately imported oracle entry point). */
+  readonly kernel: Pick<BoundKernel, 'evaluateResourceScopedRbac'>
   readonly exchanges: readonly RecordedProveExchange[]
   readonly probe: RecordedProveExchange
   readonly privControl: RecordedProveExchange | undefined
@@ -58,7 +57,8 @@ export interface ResourceRbacSettlementInput {
   readonly selfTokensOf: (persona: string) => readonly string[]
   /** Origin quiescence over the whole round transcript (the kernel's quiesce window covers every fact). */
   readonly quiesce: (window: readonly RecordedProveExchange[]) => ProveQuiesceWindow
-  readonly priorRunGrants: PriorRunGrantFeed
+  /** The run's prior-run grant principals on the probe origin (the host's grant-epoch ledger; kernel veto). */
+  readonly priorRunGrantedPrincipals: readonly string[]
   readonly hostOrder: (exchangeId: string) => HostOrderFields
   readonly onCounter: (name: string, delta?: number) => void
 }
@@ -113,8 +113,9 @@ function asymmetricScopes(
   sup: string,
   tenant: string,
 ): { readonly ids: readonly string[]; readonly multiId: boolean } {
-  const witnesses = extractResourceScopedWitnesses(roundFactLog(exchanges))
-  const rank = createScopedPersonaRankPort({ witnesses })
+  const log = roundFactLog(exchanges)
+  const witnesses = extractResourceScopedWitnesses(log)
+  const rank = scopedPersonaRankFromFactLog(log)
   const own = new Set(segments(probe.pathAndQuery))
   const ids = new Set<string>()
   let multiId = false
@@ -340,8 +341,6 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   i.onCounter(`${RESOURCE_RBAC_PREMISE_BOUND}.${premise.kind}`)
   const quiesce = quiesceProofOf(i)
   if (!quiesce) return reject('origin_quiesce_unproven', 'origin_not_quiesced')
-  if (i.priorRunGrants.kind === 'unfed')
-    return reject(`prior_run_grants_unfed.${i.priorRunGrants.reason}`)
   const input: ResourceScopedRbacInput = {
     transcript: i.exchanges.map(ex => toFact(i, ex)),
     tenant,
@@ -356,10 +355,10 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
     aliveAfterDenialId: slots.alive.exchangeId,
     durable: slots.durable,
     quiesce,
-    priorRunGrantedPrincipals: i.priorRunGrants.principals,
+    priorRunGrantedPrincipals: i.priorRunGrantedPrincipals,
     premise,
   }
-  const verdict = evaluateResourceScopedRbac(input)
+  const verdict = i.kernel.evaluateResourceScopedRbac(input)
   i.onCounter(RESOURCE_RBAC_KERNEL_EVALUATED)
   if (!verdict.confirmed) {
     const code = machineCode('resource_scoped_rbac_rejected', verdict.rejectedBy)

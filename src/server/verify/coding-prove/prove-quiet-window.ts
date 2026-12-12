@@ -11,11 +11,13 @@
  *   boundary) marks the round session; the prove host replays that round ONCE inside a freshly acquired quiet window
  *   before the reject surfaces. The replay is judged by the same untouched kernel: a replay never confirms anything the
  *   kernel would not confirm on its own window.
- * - Restore custody (C59): a confirmed self grant leaves its principal's privilege epoch open until the round's own
- *   `kovo.defer` restore ran. The host re-probes the gate `G` as the principal LAST in the cleanup phase, still under the
- *   round's exclusive lease; a principal `G` no longer denies is quarantined on the origin (the run's prior-run grant
- *   veto every later C59 settlement is fed), keyed by its C50 custody anchor.
+ * - Restore custody (C59): a self-grant round whose post-write read of `G` was served (confirmed or not) leaves the
+ *   principal's privilege epoch open until the round's own `kovo.defer` restore ran. The host re-probes `G` and the
+ *   principal's self read LAST in the cleanup phase, still under the round's exclusive lease; a principal `G` no longer
+ *   denies, or whose session the restore killed, is quarantined on the origin (the run's prior-run grant veto every
+ *   later C59 settlement is fed, and the denial witnesses every RBAC settlement drops), keyed by its C50 anchor.
  */
+import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveSettlementKind } from './oracle-spec-registry.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -26,6 +28,7 @@ import {
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type {
@@ -198,43 +201,75 @@ export function principalEpochLedgerOf(
   }
 }
 
+/** One principal's restore custody leg: `G` replayed as the principal, then an id-free self read as the principal. */
+export interface GrantRestoreProbe {
+  readonly persona: string
+  /** `G` as the principal: its recorded pre-grant denial, else its served post-write read of `G` (replayed verbatim). */
+  readonly gate: RecordedProveExchange
+  /** The pre-grant denial status `G` must answer again (`null`: none recorded, any 401 / 403 re-denies). */
+  readonly deniedStatus: number | null
+  /** The round's id-free self read, replayed as the principal (`null`: none recorded, liveness unverifiable). */
+  readonly alive: RecordedProveExchange | null
+}
+
+/** Host replay of a recorded exchange as `persona` (the restore re-probe transport). */
+export type GrantRestoreReprobe = (
+  src: RecordedProveExchange,
+  persona: string,
+) => Promise<RecordedProveExchange>
+
 /**
- * Restore custody of a confirmed grant: keep each principal's epoch open (the main principal's anchor stays), then
- * re-probe `G` (the principal's own strict denial, replayed verbatim) as the LAST cleanup of the round, after the
- * script's `kovo.defer` restores and before the exclusive lease releases (`EXCLUSIVE_PROVE` is held through the
- * re-probe). The epoch closes only when `G` denies the principal again with its original status; anything else
- * (served, another status, a failed send) quarantines the principal on the origin by its custody anchor.
+ * Restore custody of a wire-served grant (a confirmed round, or ANY round whose post-write read of `G` came back 2xx,
+ * whatever the kernel ruled): keep each principal's epoch open (an anchor already recorded stays), then re-probe as the
+ * LAST cleanup of the round, after the script's `kovo.defer` restores and before the exclusive lease releases
+ * (`EXCLUSIVE_PROVE` is held through the re-probe). The epoch closes only when `G` denies the principal again (its
+ * recorded pre-grant denial status) AND the principal's id-free self read is still served 2xx afterwards (a restore
+ * that bricked / revoked the principal proves nothing about its role). Anything else (served, another status, a dead
+ * session, no self read, a failed send) quarantines the principal on the origin by its custody anchor.
  */
 export function holdQuietWindowUntilRestored(
   core: ProveHostCore,
   state: Pick<RoundState, 'deferred'>,
   origin: string,
-  deniedBeforeG: readonly RecordedProveExchange[],
-  reprobe: (denied: RecordedProveExchange) => Promise<RecordedProveExchange>,
+  probes: readonly GrantRestoreProbe[],
+  reprobe: GrantRestoreReprobe,
 ): void {
+  if (probes.length === 0) return
   const ledger = grantLedgerOf(core, origin)
-  for (const d of deniedBeforeG)
-    ledger.set(d.actorPersona, {
+  for (const p of probes)
+    ledger.set(p.persona, {
       epoch: 'pending_restore',
-      anchor: ledger.get(d.actorPersona)?.anchor ?? null,
+      anchor: ledger.get(p.persona)?.anchor ?? null,
     })
+  const failed = (leg: string) => (err: unknown) => {
+    core.onCounter?.(`coding_prove.self_grant.restore_${leg}_failed.${errorCodeOf(err)}`)
+    return false
+  }
   // `kovo.defer` cleanups run LIFO: the first entry runs last, after every script restore.
   state.deferred.unshift(async () => {
-    for (const d of deniedBeforeG) {
-      const restored = await reprobe(d).then(
-        re => re.actorPersona === d.actorPersona && re.status === d.status,
-        (err: unknown) => {
-          core.onCounter?.(`coding_prove.self_grant.restore_reprobe_failed.${errorCodeOf(err)}`)
-          return false
-        },
+    for (const p of probes) {
+      const denied = await reprobe(p.gate, p.persona).then(
+        re =>
+          re.actorPersona === p.persona &&
+          isHttpAuthDenied(re.status) &&
+          (p.deniedStatus === null || re.status === p.deniedStatus),
+        failed('reprobe'),
       )
-      const anchor = ledger.get(d.actorPersona)?.anchor ?? null
-      if (restored) {
-        ledger.delete(d.actorPersona)
+      const alive =
+        denied &&
+        p.alive !== null &&
+        (await reprobe(p.alive, p.persona).then(
+          re => re.actorPersona === p.persona && isHttp2xx(re.status),
+          failed('alive'),
+        ))
+      const anchor = ledger.get(p.persona)?.anchor ?? null
+      if (denied && alive) {
+        ledger.delete(p.persona)
         core.onCounter?.('coding_prove.self_grant.restore_verified')
         continue
       }
-      ledger.set(d.actorPersona, { epoch: 'quarantined', anchor })
+      if (denied) core.onCounter?.('coding_prove.self_grant.restore_principal_not_alive')
+      ledger.set(p.persona, { epoch: 'quarantined', anchor })
       const by = anchor ? 'custody_anchor' : 'persona'
       core.onCounter?.(`coding_prove.self_grant.principal_quarantined.${by}`)
     }

@@ -4,8 +4,8 @@
  *       REST path-bound resource with a JSON body (flat and nested write shapes);
  *   (b) CT-RL1: `R2` created inside principal_a's own `R1` (parent-folder inheritance) rejects;
  *   (c) CT-RL2: principal_a holds an editor seat on `R2` and edited it before owning `R1`: no restriction premise;
- *   (d) the RBAC settlement pivots wire-only to `resource_scoped_rbac` (no `peer_pivot=` note), and a round with no
- *       scoped asymmetry never pivots;
+ *   (d) plain `intra_tenant_rbac` never runs a hollow scoped pivot (its `unresolved=` / `denialWitnessCount=` guidance
+ *       stays intact); only the named `resource_scoped_rbac` sub-oracle settles the scoped order;
  *   (e) the host persona directory ranks on `core/auth/persona-rank.ts` in parity with the kernel ladder after the
  *       retired `verify/inline/persona-role-order.ts`.
  */
@@ -24,7 +24,6 @@ import {
   RESOURCE_RBAC_KERNEL_EVALUATED,
   RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND,
   settleResourceScopedRbac,
-  type PriorRunGrantFeed,
 } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { buildPersonaDirectory } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
 
@@ -166,14 +165,27 @@ const QUIESCED = {
   },
 } as const
 
+/** The run's bound kernel (`createKernel()`), call-counted: the settlement never bypasses it. */
+const BOUND_KERNEL = createProveHostKernel()
+let boundKernelCalls = 0
+const KERNEL = {
+  evaluateResourceScopedRbac: (
+    ...a: Parameters<typeof BOUND_KERNEL.evaluateResourceScopedRbac>
+  ) => {
+    boundKernelCalls++
+    return BOUND_KERNEL.evaluateResourceScopedRbac(...a)
+  },
+}
+
 function settleDirect(
   xs: RecordedProveExchange[],
-  prior: PriorRunGrantFeed = { kind: 'fed', principals: [] },
+  prior: readonly string[] = [],
   tenantGlobalWitnesses: readonly LiveDynamicDenialWitness[] = [],
 ) {
   const counters: string[] = []
   const tag = (t: string) => xs.find(e => e.roleTag === t)
   const out = settleResourceScopedRbac({
+    kernel: KERNEL,
     exchanges: xs,
     probe: tag('probe')!,
     privControl: tag('privilegedControl'),
@@ -183,7 +195,7 @@ function settleDirect(
     tenantGlobalWitnesses,
     selfTokensOf: p => [p],
     quiesce: () => QUIESCED,
-    priorRunGrants: prior,
+    priorRunGrantedPrincipals: prior,
     hostOrder: () => ({ sentOrder: null, doneOrder: null }),
     onCounter: n => void counters.push(n),
   })
@@ -222,7 +234,9 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
       (v: string) => ({ title: v }),
       (v: string) => ({ patch: { title: v }, op: 'set' }),
     ]) {
+      const before = boundKernelCalls
       const { out, counters } = settleDirect(round({ wrap }))
+      assert.equal(boundKernelCalls, before + 1, 'judged by the bound kernel (createKernel)')
       assert.equal(out.kind, 'settled')
       if (out.kind !== 'settled') return
       assert.equal(out.result.confirmed, true, `${out.result.reasonCode}: ${out.result.hint}`)
@@ -263,13 +277,8 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
     assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
   })
 
-  test('fail-closed slots: an unfed prior-run grant feed and a prior-run grantee', () => {
-    const unfed = settleDirect(round(), { kind: 'unfed', reason: 'no_feed' }).out
-    assert.equal(
-      unfed.kind === 'settled' && unfed.result.failedStage,
-      'resource_scoped_rbac.prior_run_grants_unfed.no_feed',
-    )
-    const vetoed = settleDirect(round(), { kind: 'fed', principals: ['alice'] }).out
+  test('fail-closed slots: a prior-run grantee and the tenant_global asymmetry', () => {
+    const vetoed = settleDirect(round(), ['alice']).out
     assert.equal(vetoed.kind === 'settled' && vetoed.result.reasonCode, 'prior_run_grant_veto')
     // A tenant_global denial witness ordering bob over alice OFF R2 leaves the round to the tenant-wide oracle; one ON
     // R2 is the scoped asymmetry itself and never blocks the pivot.
@@ -285,23 +294,18 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
     assert.equal(onR2.kind === 'settled' && onR2.result.confirmed, true)
   })
 
-  test('(d) the RBAC settlement pivots wire-only to resource_scoped_rbac, never the peer-write ping-pong', async () => {
+  test('(d) plain intra_tenant_rbac never runs a hollow scoped pivot: its premise-gap guidance stays intact', async () => {
     const { out, counters } = await settleRound(round())
     assert.equal(out.confirmed, false)
-    assert.equal(
-      out.failedStage,
-      'resource_scoped_rbac.prior_run_grants_unfed.rbac_deps_carry_no_run_fact_log',
-    )
-    assert.doesNotMatch(String(out.hint), /peer_pivot=/)
-    assert.ok(counters.includes(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND))
-    assert.ok(!counters.includes('coding_prove.rbac.peer_write_pivot'))
-    // Clean twin: alice is never denied anything on R2 (no scoped asymmetry): the tenant-wide settlement keeps it.
-    const flat = round().filter(e => e.exchangeId !== 'a_share' && e.exchangeId !== 'a_pre')
-    const twin = await settleRound(flat)
-    assert.equal(twin.out.confirmed, false)
-    assert.equal(twin.out.reasonCode, 'missing_role_restriction_premise')
-    assert.doesNotMatch(String(twin.out.failedStage), /^resource_scoped_rbac/)
-    assert.ok(!twin.counters.includes(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND))
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.doesNotMatch(String(out.failedStage), /^resource_scoped_rbac/)
+    assert.match(String(out.hint), /denialWitnessCount=0/)
+    assert.match(String(out.hint), /unresolved=no_denial_witnesses/)
+    assert.ok(!counters.includes(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND))
+    assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
+    // The same wire through the named sub-oracle settlement (the host dispatch's `resource_scoped_rbac` path) confirms.
+    const named = settleDirect(round()).out
+    assert.equal(named.kind === 'settled' && named.result.confirmed, true)
   })
 })
 
