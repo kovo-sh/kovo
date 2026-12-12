@@ -171,7 +171,9 @@ describe('container-supervisor module split', () => {
       assert.equal(results[0]?.containersRemoved, 1)
       assert.equal(results[0]?.networksRemoved, 1)
       assert.equal(results[0]?.volumesRemoved, 1)
-      assert.ok(fake.calls.some(args => args.join(' ') === 'container rm --force kovo-app-split'))
+      assert.ok(
+        fake.calls.some(args => args.join(' ') === 'container rm --force --volumes kovo-app-split'),
+      )
       assert.equal(facade.readLabRunRecord(stateDir, runId), null)
     }),
   )

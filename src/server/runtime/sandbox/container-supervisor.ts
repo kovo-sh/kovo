@@ -38,11 +38,16 @@ import type {
   LabRunRecord,
   PersistedLabContainerRef,
 } from './container-supervisor-contract.ts'
-import { ContainerSupervisorReaper, dockerArgvBatches, isMissingContainerError } from './container-supervisor-reaper.ts'
-import { errorText } from './container-supervisor-registry.ts'
-import { isDockerProxyDeniedError, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
+import {
+  ContainerSupervisorReaper,
+  dockerArgvBatches,
+  isMissingContainerError,
+  labContainerRmArgs,
+} from './container-supervisor-reaper.ts'
+import type { LabLabelKind } from './container-supervisor-reaper.ts'
+import { errorText, readLabRunRecord } from './container-supervisor-registry.ts'
+import { removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { parseLabExternalSidecarRecord } from '../lab/lab-external-sidecar.ts'
 import { classifyOwnerLiveness, currentPidNamespace, readProcStartTicks } from './worker-backend-owner.ts'
 import {
   labRunRecordPath,
@@ -58,6 +63,7 @@ export {
 } from './container-supervisor-contract.ts'
 export type {
   ContainerSupervisorOptions,
+  LabArtifactCleanup,
   LabContainerStatus,
   LabContainerStore,
   LabReclaimResult,
@@ -68,6 +74,7 @@ export type {
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
 export { labRunRecordPath, removeLabRunRecord, writeLabRunRecord } from './container-supervisor-records.ts'
+export { readLabRunRecord } from './container-supervisor-registry.ts'
 export { bindLabSignalHooks } from './container-supervisor-signals.ts'
 export type { LabSignalHookOptions, LabSignalHookTarget } from './container-supervisor-signals.ts'
 
@@ -82,65 +89,7 @@ export function labStateDir(env: NodeJS.ProcessEnv = process.env): string {
   return resolveKovoPaths(env).labStateDir
 }
 
-/**
- * Parse a crash-recovery record WITHOUT truncating its owned-resource arrays: the only ceiling is the
- * physical record-byte guard in `-records`, which refuses oversize files fail-closed (`null`).
- */
-export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord | null {
-  const read = readTrustedLabRunRecordText(labRunRecordPath(stateDir, runId))
-  if (!read.ok) return null
-  let parsed: Partial<LabRunRecord>
-  try {
-    parsed = JSON.parse(read.text) as Partial<LabRunRecord>
-  } catch {
-    return null
-  }
-  if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return null
-  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
-  const strings = (raw: unknown): string[] =>
-    Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
-  const externalSidecar = parseLabExternalSidecarRecord(parsed.externalSidecar)
-  return {
-    version: 1,
-    runId,
-    networkName: typeof parsed.networkName === 'string' ? parsed.networkName : '',
-    containerNames: strings(parsed.containerNames),
-    containerIds: strings(parsed.containerIds),
-    ...(typeof parsed.proxyContainerName === 'string' ? { proxyContainerName: parsed.proxyContainerName } : {}),
-    volumes: strings(parsed.volumes),
-    ...(typeof parsed.sanitizedRepoDir === 'string' ? { sanitizedRepoDir: parsed.sanitizedRepoDir } : {}),
-    ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
-    ...(externalSidecar ? { externalSidecar } : {}),
-    startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
-    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-    pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
-  }
-}
-
 const DOCKER_OBJECT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
-
-type LabelKind = 'container' | 'network' | 'volume'
-
-/**
- * Full label listing for one run: callers drain every owned object in argv-bounded batches (never
- * truncated here). `failure` makes an unknown listing distinct from an empty one.
- */
-async function labelListing(
-  docker: DockerRunner,
-  kind: LabelKind,
-  runId: string,
-): Promise<{ ids: string[]; failure: 'denied' | 'error' | null }> {
-  const filter = `label=${LAB_LABELS.run}=${runId}`
-  const args = kind === 'container' ? ['ps', '-aq', '--filter', filter] : [kind, 'ls', '-q', '--filter', filter]
-  try {
-    const out = await docker(args, AbortSignal.timeout(10_000))
-    return { ids: out.trim().split(/\s+/).filter(Boolean), failure: null }
-  } catch (err) {
-    if (isDockerProxyDeniedError(err)) return { ids: [], failure: 'denied' }
-    console.warn(`[container-supervisor] ${kind} ls for lab run ${runId} failed: ${errorText(err)}`)
-    return { ids: [], failure: 'error' }
-  }
-}
 
 const LAB_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 
@@ -222,15 +171,12 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
    * Label scan. A docker-proxy 403 (verb outside the compose allowlist) is recorded in `denied`
    * when supplied, so recovery reports it instead of silently looking like "nothing to reap".
    */
-  async listByLabel(
-    kind: 'container' | 'network' | 'volume',
-    runId: string,
-    denied?: Set<string>,
-  ): Promise<string[]> {
-    const listing = await labelListing(this.docker, kind, runId)
+  async listByLabel(kind: LabLabelKind, runId: string, denied?: Set<string>): Promise<string[]> {
+    const listing = await this.labelListing(kind, runId)
     if (listing.failure === 'denied') denied?.add(`${kind} ls`)
     return listing.ids
   }
+
 
   deleteContainerRow(
     storage: LabContainerStore | undefined,
@@ -287,7 +233,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         result.mismatched += 1
         continue
       }
-      const removed = await this.tryDocker(['container', 'rm', '--force', ref.containerName], AbortSignal.timeout(10_000))
+      const removed = await this.tryDocker(labContainerRmArgs(ref.containerName), AbortSignal.timeout(10_000))
       if (removed) {
         result.removed += 1
         this.deleteContainerRow(storage, ref.runId, ref.containerName)
@@ -335,8 +281,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     }
     const denied = new Set<string>()
     let listingIncomplete = false
-    const listOwned = async (kind: LabelKind): Promise<string[]> => {
-      const listing = await labelListing(this.docker, kind, runId)
+    const listOwned = async (kind: LabLabelKind): Promise<string[]> => {
+      const listing = await this.labelListing(kind, runId)
       if (listing.failure === 'denied') denied.add(`${kind} ls`)
       if (listing.failure !== null) listingIncomplete = true
       return listing.ids
@@ -405,12 +351,15 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const volumeTargets = new Set<string>([...(record?.volumes ?? []), ...(await listOwned('volume'))])
     const drained = await this.drainVolumes(runId, [...volumeTargets].filter(v => DOCKER_OBJECT_NAME_RE.test(v)), denied)
     result.volumesRemoved = drained.removed
+    // Ephemeral run images (record + `dev.kovo.run` labels); `dev.kovo.cache=1` images are spared.
+    const images = await this.drainImages(runId, [...(record?.images ?? []), ...(await listOwned('image'))], denied)
+    if (images.spared > 0) console.warn(`[container-supervisor] lab run ${runId}: spared ${images.spared} cache image(s)`)
     if (denied.size > 0) {
       result.proxyDenied = [...denied].sort()
       // Distinct from "0 removed": the Docker endpoint refused these verbs, so resources may remain.
       console.warn(
         `[container-supervisor] docker-proxy denied ${result.proxyDenied.join(', ')} for lab run ${runId}; ` +
-          'lab networks/volumes were not reaped (local lab requires a host Docker daemon).',
+          'lab networks/volumes/images were not reaped (local lab requires a host Docker daemon).',
       )
     }
 
@@ -426,7 +375,13 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const { externalSidecar: _sidecar, ...recordBase } = record ?? { startedAt: Date.now() }
     const residual = this.settleRunRecord(
       runId,
-      { containerNames: residualContainers, networkName: residualNetwork, volumes: drained.remaining, listingIncomplete },
+      {
+        containerNames: residualContainers,
+        networkName: residualNetwork,
+        volumes: drained.remaining,
+        images: images.remaining,
+        listingIncomplete,
+      },
       { ...recordBase, ...(sidecar && sidecarResidual ? { externalSidecar: sidecar } : {}) },
     )
     if (residual) result.residual = residual
@@ -595,7 +550,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
           }
         } else if (batch[i] && DOCKER_OBJECT_NAME_RE.test(batch[i])) {
           // Unlabelled-run container carrying `dev.kovo.lab=1` with dead/no owner PID: reap directly.
-          await this.tryDocker(['container', 'rm', '--force', batch[i]], AbortSignal.timeout(10_000))
+          await this.tryDocker(labContainerRmArgs(batch[i]), AbortSignal.timeout(10_000))
         }
       }
     }
