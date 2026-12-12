@@ -46,6 +46,8 @@ export interface LabConfig {
   services?: LabServiceSpec[]
   iastEnabled?: boolean
   iastRuntime?: 'node' | 'python' | 'jvm' | 'generic'
+  /** Repo-relative seed recipe bound to the lab; a seed-bound primary keeps its DB on a volume across patch rebuilds. */
+  seedRecipe?: string
 }
 
 export type DockerRunner = (args: string[], signal?: AbortSignal) => Promise<string>

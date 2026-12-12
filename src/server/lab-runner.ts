@@ -218,6 +218,22 @@ export function resolveLabServiceResourceLimits(
   return { memoryLimit, cpus, pidsLimit }
 }
 
+/**
+ * DB backing of a lab service's writable data overlay. A seed-bound lab (`labConfig.seedRecipe`) puts its primary DB on
+ * a named volume by default, so seeded object ids survive every `rebuildWithPatch` baseline clone; a patch swap keeps
+ * the carried volume; `KOVO_LAB_DB_VOLUMES=1` opts an unseeded lab in; everything else stays on tmpfs.
+ */
+function primaryDataBacking(input: {
+  carried: boolean
+  isPrimary: boolean
+  labConfig: Pick<LabConfig, 'seedRecipe'>
+  env: NodeJS.ProcessEnv
+}): 'volume' | 'tmpfs' {
+  if (input.carried) return 'volume'
+  if (input.isPrimary && input.labConfig.seedRecipe !== undefined) return 'volume'
+  return input.env[LAB_DB_VOLUMES_ENV] === '1' ? 'volume' : 'tmpfs'
+}
+
 // ===========================================================================
 // LabRunner lifecycle orchestrator (service launch + target start; shared state lives in LabRunnerBase)
 // ===========================================================================
@@ -400,7 +416,7 @@ export class LabRunner extends LabRunnerBase {
         serviceName: service.name,
         runId,
         containerUser,
-        backing: carried || this.env[LAB_DB_VOLUMES_ENV] === '1' ? 'volume' : 'tmpfs',
+        backing: primaryDataBacking({ carried: Boolean(carried), isPrimary, labConfig, env: this.env }),
         nonce: volumeNonce,
       })
       mountArgs.push(...overlay.mountArgs)

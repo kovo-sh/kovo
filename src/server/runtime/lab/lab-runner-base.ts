@@ -263,20 +263,12 @@ function reportPatchRebuild(
         storage,
         runId,
         'lab.patch_rebuild.state_reset',
-        'Primary DB state is tmpfs-backed and resets on the patch swap',
-        {
-          dataDir: data.kind === 'tmpfs' ? data.dataDir : null,
-          fallback: 'recipe_reapply',
-        },
+        'Unseeded primary DB state is tmpfs-backed and resets on the patch swap',
+        { dataDir: data.kind === 'tmpfs' ? data.dataDir : null },
       )
       return
     case 'stateless':
       return
-    case 'volume_restored':
-    case 'recipe_reapplied':
-      throw new Error(
-        `Lab patch rebuild: unexpected ${outcome.kind} outcome for a runner-built plan.`,
-      )
     default:
       assertNever(outcome, 'Unhandled lab patch rebuild outcome')
   }
@@ -335,11 +327,11 @@ export abstract class LabRunnerBase {
    * retest can replay mid-swap. Reentrant: a Gate-6 trial already holding the lease (apply → retest → rollback)
    * rebuilds without re-queueing, and Verify-Fix retests stay blocked until its rollback completes.
    *
-   * Seeded state goes through the one {@link rebuildLabWithPatch} path: a `volume`-backed primary is quiesced and
-   * the patched container boots on a fresh clone of the run's frozen pre-patch baseline volume (seeded object ids
-   * survive; a previous trial's writes never leak into a rollback); a failed swap discards the clone and restarts the
-   * previous container. `tmpfs` data cannot outlive its container: the reset is reported
-   * (`lab.patch_rebuild.state_reset`) so the seed owner re-applies the recipe with its `applyKey`.
+   * Seeded state goes through the one {@link rebuildLabWithPatch} path: a seed-bound primary is `volume`-backed by
+   * default, is quiesced, and the patched container boots on a fresh clone of the run's frozen pre-patch baseline
+   * volume (seeded object ids survive; a previous trial's writes never leak into a rollback); a failed swap discards
+   * the clone and restarts the previous container. An unseeded `tmpfs` primary resets with its container (reported as
+   * `lab.patch_rebuild.state_reset`).
    */
   async rebuildWithPatch(
     runId: string,

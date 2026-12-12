@@ -349,7 +349,13 @@ function fakeLabDocker(t: TestContext, faults: FakeDockerFaults = {}) {
   return { docker, calls, dataOf, volumeOf, volumes }
 }
 
-async function bootSqliteLab(t: TestContext, docker: DockerRunner, env: NodeJS.ProcessEnv) {
+/** Lab data binding: a bound seed recipe (the default volume path) or an unseeded lab under `env`. */
+type LabSeedBinding = { readonly seedRecipe: string } | { readonly env: NodeJS.ProcessEnv }
+
+const SEEDED: LabSeedBinding = { seedRecipe: 'seed-recipe.json' }
+
+async function bootSqliteLab(t: TestContext, docker: DockerRunner, binding: LabSeedBinding) {
+  const env = 'env' in binding ? binding.env : {}
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cutover-lab-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repoDir = join(dir, 'repo')
@@ -387,6 +393,7 @@ async function bootSqliteLab(t: TestContext, docker: DockerRunner, env: NodeJS.P
     storage,
     labConfig: {
       healthTimeoutMs: 3_000,
+      ...('seedRecipe' in binding ? { seedRecipe: binding.seedRecipe } : {}),
       services: [
         {
           name: 'app',
@@ -416,7 +423,7 @@ const PATCH = [
 test('rebuildWithPatch boots the patched primary on a baseline clone: recorded object ids survive the swap', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
   const fake = fakeLabDocker(t)
-  const lab = await bootSqliteLab(t, fake.docker, { KOVO_LAB_DB_VOLUMES: '1' })
+  const lab = await bootSqliteLab(t, fake.docker, SEEDED)
   const baseline = fake.volumeOf(lab.handle.containerName)
   assert.ok(baseline, 'primary mounts a per-run data volume')
   fake.dataOf(lab.handle.containerName)?.set('objects/doc_a', 'obj-7f3a') // the seed recipe recorded this id
@@ -447,7 +454,7 @@ test('rebuildWithPatch boots the patched primary on a baseline clone: recorded o
 test("a Gate-6 rollback boots on the baseline clone, never on the trial's dirty writes", async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
   const fake = fakeLabDocker(t)
-  const lab = await bootSqliteLab(t, fake.docker, { KOVO_LAB_DB_VOLUMES: '1' })
+  const lab = await bootSqliteLab(t, fake.docker, SEEDED)
   const baseline = fake.volumeOf(lab.handle.containerName) ?? ''
   fake.dataOf(lab.handle.containerName)?.set('objects/doc_a', 'obj-7f3a')
 
@@ -487,7 +494,7 @@ test("a Gate-6 rollback boots on the baseline clone, never on the trial's dirty 
 test('a failed patch swap discards the clone and resumes the previous container on its own volume', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
   const fake = fakeLabDocker(t, { failPrimaryRun: 2 })
-  const lab = await bootSqliteLab(t, fake.docker, { KOVO_LAB_DB_VOLUMES: '1' })
+  const lab = await bootSqliteLab(t, fake.docker, SEEDED)
   const baseline = fake.volumeOf(lab.handle.containerName) ?? ''
   fake.dataOf(lab.handle.containerName)?.set('objects/doc_a', 'obj-7f3a')
   await assert.rejects(
@@ -510,7 +517,7 @@ test('a failed patch swap discards the clone and resumes the previous container 
 test('a rejected quiesce (docker stop) still resumes the previous container', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
   const fake = fakeLabDocker(t, { failStop: true })
-  const lab = await bootSqliteLab(t, fake.docker, { KOVO_LAB_DB_VOLUMES: '1' })
+  const lab = await bootSqliteLab(t, fake.docker, SEEDED)
   await assert.rejects(
     lab.runner.rebuildWithPatch(lab.runId, PATCH, AbortSignal.timeout(4_000)),
     /docker stop aborted/,
@@ -524,10 +531,10 @@ test('a rejected quiesce (docker stop) still resumes the previous container', as
   )
 })
 
-test('a tmpfs-backed primary reports the seeded-state reset on patch swap (typed re-apply fallback)', async t => {
+test('an unseeded tmpfs-backed primary reports the state reset on patch swap', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
   const fake = fakeLabDocker(t)
-  const lab = await bootSqliteLab(t, fake.docker, {})
+  const lab = await bootSqliteLab(t, fake.docker, { env: {} })
   assert.equal(fake.dataOf(lab.handle.containerName), undefined, 'tmpfs data dir, no volume')
   await lab.runner.rebuildWithPatch(lab.runId, PATCH, AbortSignal.timeout(4_000))
   assert.equal(
@@ -537,4 +544,31 @@ test('a tmpfs-backed primary reports the seeded-state reset on patch swap (typed
   )
   const reset = lab.events().find(e => e.kind === 'lab.patch_rebuild.state_reset')
   assert.ok(reset, 'state reset is surfaced on the run event stream')
+})
+
+test('a seed-bound lab puts its primary DB on a volume by default; KOVO_LAB_DB_VOLUMES=1 still opts an unseeded lab in', async t => {
+  using _env = withEnv({
+    KOVO_ALLOW_LOCAL_LAB: '1',
+    DOCKER_HOST: undefined,
+    KOVO_LAB_DB_VOLUMES: undefined,
+  })
+  const seeded = fakeLabDocker(t)
+  const lab = await bootSqliteLab(t, seeded.docker, SEEDED)
+  assert.ok(
+    seeded.volumeOf(lab.handle.containerName),
+    'seeded primary mounts a data volume with no env opt-in',
+  )
+  const optedIn = fakeLabDocker(t)
+  const unseeded = await bootSqliteLab(t, optedIn.docker, { env: { KOVO_LAB_DB_VOLUMES: '1' } })
+  assert.ok(
+    optedIn.volumeOf(unseeded.handle.containerName),
+    'operator opt-in keeps the volume path',
+  )
+})
+
+test('rebuildLabWithPatch has exactly one volume arm: the dead snapshot / recipe re-apply plans stay deleted', () => {
+  const source = readFileSync(join(ROOT, 'src/server/runtime/lab/lab-seed-orchestrator.ts'), 'utf8')
+  for (const dead of ['volume_snapshot', 'recipe_reapply', 'recipe_reapplied', 'volume_restored'])
+    assert.equal(source.includes(`'${dead}'`), false, `${dead} plan/outcome arm is gone`)
+  assert.equal(existsSync(join(ROOT, 'src/server/runtime/lab/lab-seed-reset.ts')), false)
 })

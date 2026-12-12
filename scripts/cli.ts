@@ -1,6 +1,8 @@
 #!/usr/bin/env -S node --disable-proto=delete --enable-experimental-regexp-engine-on-excessive-backtracks --regexp-backtracks-before-fallback=10000
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import {
+  closeSync, constants as fsConstants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync,
+} from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -15,6 +17,10 @@ import {
   createSeedCliDeps, createSeedDockerCli, createSeedLabPort, observeSeedOriginBootGeneration, type SeedDockerCli,
 } from '../src/server/app/cli/seed-cli-ports.ts'
 import { readSeedManifest } from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
+import {
+  projectSeedManifestIntake, stampSeedManifestIntake,
+} from '../src/server/engine/coding-swarm/seed-manifest-intake.ts'
+import type { SeedManifest } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from '../src/server/runtime/lab/lab-persona-provisioner.ts'
 import type { SeededPersonaSummary } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { loadKnownAdvisoriesFile, type KnownAdvisoryRecord } from '../src/server/app/export/advisory-export.ts'
@@ -119,6 +125,27 @@ export type CliSeedBootObserver = (origin: string) => Promise<string>
 export interface CliSeedGeneration {
   readonly bootGenerationId: string
   readonly personas: ReadonlyArray<{ readonly config: ParsedStaticPersonaConfig; readonly summary: SeededPersonaSummary }>
+  /** The verified manifest's canary-free plane projection; stamped on the run, published as `/kovo-shared/seed-manifest.json`. */
+  readonly manifest: SeedManifest
+}
+
+/** `personas.json` custody bytes: opened `O_NOFOLLOW` (a symlink fails), then a regular file of exactly mode 0600. */
+function readSeedCustodyFile(custodyPath: string): string {
+  let fd: number
+  try {
+    fd = openSync(custodyPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'open failed'
+    throw new Error(`--seed-manifest: ${custodyPath} must be a regular file with mode 0600 (${code}).`)
+  }
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile() || (stat.mode & 0o7777) !== 0o600)
+      throw new Error(`--seed-manifest: ${custodyPath} must be a regular file with mode 0600.`)
+    return readFileSync(fd, 'utf8')
+  } finally {
+    closeSync(fd)
+  }
 }
 
 const seedCustodySchema = z.object({
@@ -158,10 +185,7 @@ export async function loadCliSeedGeneration(input: {
   localLab: boolean
 }): Promise<CliSeedGeneration> {
   const custodyPath = join(input.dir, 'personas.json')
-  const stat = lstatSync(custodyPath)
-  if (!stat.isFile() || (stat.mode & 0o077) !== 0)
-    throw new Error(`--seed-manifest: ${custodyPath} must be a regular file with mode 0600.`)
-  const custody = seedCustodySchema.parse(JSON.parse(readFileSync(custodyPath, 'utf8')) as unknown)
+  const custody = seedCustodySchema.parse(JSON.parse(readSeedCustodyFile(custodyPath)) as unknown)
   const originOf = new Map(custody.personas.map(p => {
     const origin = validateOriginForCli(p.origin, input.localLab)
     if (!input.origins.includes(origin))
@@ -197,7 +221,7 @@ export async function loadCliSeedGeneration(input: {
     }
     return { config, summary }
   })
-  return { bootGenerationId: manifest.bootGenerationId, personas }
+  return { bootGenerationId: manifest.bootGenerationId, personas, manifest: projectSeedManifestIntake(manifest) }
 }
 
 /** Vault every seeded persona into the project; the returned summaries carry the vault ids for the run scope. */
@@ -465,6 +489,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
         ...(scanSentinel.mount ? { fsSentinel: scanSentinel.mount } : {}),
         emit: (kind, message, detail) => storage.event(runId, kind, message, detail),
       })
+      stampSeedManifestIntake(storage, runId, seedGeneration.manifest) // durable: /kovo-shared/seed-manifest.json
     }
     if (externalReport) stampExternalReportIntake(storage, runId, externalReport) // durable: never benchmark-eligible
     if (resume) console.error(`[kovo] --resume-run ${resume.priorRunId}: ${JSON.stringify(hydrateCliResumeRun(storage, runId, resume))}`)

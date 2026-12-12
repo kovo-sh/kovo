@@ -8,19 +8,13 @@
  * {@link readSeedManifest} rejects a manifest whose `bootGenerationId` is not the lab's current boot (stale seeds
  * fail closed). {@link rebuildLabWithPatch} is the one patch-rebuild path; it keeps seeded object ids valid across it.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { personaAuthKinds, personaPrivileges } from '../../../domain/persona.ts'
 import { collectRecipeRefs, containsHostMarkerLiteral } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import {
-  type LabVolumeRestore,
-  type LabVolumeSwap,
-  remapSeedCaptureIds,
-  snapshotAndRestoreLabVolume,
-} from './lab-seed-reset.ts'
 import {
   applySeedRecipe,
   interpolate,
@@ -86,10 +80,8 @@ export interface LabSeedGeneration {
   readonly manifest: SeedManifest
   /** Apply + verify counters (also published in the manifest). */
   readonly counters: Readonly<Record<string, number>>
-  /** In-memory only: live captures (object ids, principals) for the re-apply id remap. */
+  /** In-memory only: live captures (object ids, principals). */
   readonly captures: ReadonlyMap<string, string>
-  /** In-memory only: sha256 fingerprint of the apply key, so a re-apply can prove it reused the same key. */
-  readonly applyKeyFingerprint: string
   /** Host-only telemetry; never written to the published generation. */
   readonly hostTelemetry: { readonly foreignReadAtSeed: readonly ForeignReadAtSeed[] }
 }
@@ -99,10 +91,6 @@ async function pathExists(path: string): Promise<boolean> {
     () => true,
     (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? false : Promise.reject(err)),
   )
-}
-
-function applyKeyFingerprint(applyKey: string): string {
-  return createHash('sha256').update(`kovo-seed-apply-key/v1\0${applyKey}`).digest('hex')
 }
 
 function principalOf(report: SeedVerifyReport, handle: string): string {
@@ -280,7 +268,6 @@ export async function runLabSeedGeneration(
     manifest: await readSeedManifest(generationDir, input.bootGenerationId),
     counters: manifest.counters,
     captures: new Map(state.captures),
-    applyKeyFingerprint: applyKeyFingerprint(input.applyKey),
     hostTelemetry: { foreignReadAtSeed: report.hostOnly.foreignReadAtSeed },
   }
 }
@@ -311,24 +298,15 @@ export interface LabVolumeCloneSwap {
 }
 
 export type LabPatchRebuildPlan =
-  | { readonly kind: 'volume_snapshot'; readonly swap: LabVolumeSwap }
   | { readonly kind: 'volume_clone'; readonly swap: LabVolumeCloneSwap }
   | {
-      readonly kind: 'recipe_reapply'
-      readonly previous: LabSeedGeneration
-      /** Re-seed of the patched lab; must reuse the previous apply key. */
-      readonly next: LabSeedGenerationInput
-      rebuild(): Promise<void>
-    }
-  | {
-      /** No re-appliable seed generation is bound: `tmpfs` state resets with its container, `none` holds no state. */
+      /** Unseeded lab primary: `tmpfs` state resets with its container, `none` holds no state. */
       readonly kind: 'container_swap'
       readonly data: 'tmpfs' | 'none'
       rebuild(): Promise<void>
     }
 
 export type LabPatchRebuildOutcome =
-  | { readonly kind: 'volume_restored'; readonly restore: LabVolumeRestore }
   | {
       readonly kind: 'volume_cloned'
       readonly baselineVolume: string
@@ -336,12 +314,6 @@ export type LabPatchRebuildOutcome =
       readonly volume: string
       /** Previous trial volume removed by this swap (`null` when the previous volume is the baseline). */
       readonly discardedVolume: string | null
-    }
-  | {
-      readonly kind: 'recipe_reapplied'
-      readonly generation: LabSeedGeneration
-      /** `old captured value -> new captured value` for Verify-Fix exchange rewriting. */
-      readonly idRemap: ReadonlyMap<string, string>
     }
   | { readonly kind: 'state_reset' }
   | { readonly kind: 'stateless' }
@@ -377,28 +349,15 @@ async function swapOnBaselineClone(
 }
 
 /**
- * The one patch-rebuild path (`LabRunner.rebuildWithPatch` and seed re-apply callers): host-directory volume
- * snapshot/restore, docker named-volume baseline clone, explicit typed recipe re-apply, or a bare container swap.
+ * The one patch-rebuild path (`LabRunner.rebuildWithPatch`): a seed-bound (volume-backed) primary boots on a docker
+ * named-volume baseline clone, so seeded object ids survive; an unseeded primary is a bare container swap.
  */
 export async function rebuildLabWithPatch(
   plan: LabPatchRebuildPlan,
 ): Promise<LabPatchRebuildOutcome> {
   switch (plan.kind) {
-    case 'volume_snapshot':
-      return { kind: 'volume_restored', restore: await snapshotAndRestoreLabVolume(plan.swap) }
     case 'volume_clone':
       return swapOnBaselineClone(plan.swap)
-    case 'recipe_reapply': {
-      if (applyKeyFingerprint(plan.next.applyKey) !== plan.previous.applyKeyFingerprint)
-        throw new Error('lab seed: recipe re-apply must reuse the previous apply key')
-      await plan.rebuild()
-      const generation = await runLabSeedGeneration(plan.next)
-      return {
-        kind: 'recipe_reapplied',
-        generation,
-        idRemap: remapSeedCaptureIds(plan.previous.captures, generation.captures),
-      }
-    }
     case 'container_swap':
       await plan.rebuild()
       return { kind: plan.data === 'tmpfs' ? 'state_reset' : 'stateless' }

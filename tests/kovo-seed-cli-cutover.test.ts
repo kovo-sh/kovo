@@ -13,7 +13,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -37,6 +47,13 @@ import {
   forgetLabProvisioning,
 } from '../src/server/runtime/lab/lab-persona-provisioner.ts'
 import { Store } from '../src/server/store.ts'
+import { HOST_MARKER_RE } from '../src/domain/seed-recipe.ts'
+import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
+import {
+  readSeedManifestIntake,
+  stampSeedManifestIntake,
+} from '../src/server/engine/coding-swarm/seed-manifest-intake.ts'
+import { countHostMarkers } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -97,7 +114,12 @@ const liveBoot =
   }
 
 /** A generation as `kovo seed apply` publishes it (custody `personas.json` 0600 + canary-free manifest). */
-function publishGeneration(name: string, bootGenerationId: string, origin = ORIGIN): string {
+function publishGeneration(
+  name: string,
+  bootGenerationId: string,
+  origin = ORIGIN,
+  notePath = '/notes/n-1001',
+): string {
   const gen = join(dir, name)
   bootOf.set(gen, bootGenerationId)
   mkdirSync(gen, { mode: 0o700 })
@@ -114,7 +136,16 @@ function publishGeneration(name: string, bootGenerationId: string, origin = ORIG
       privilege: 'member',
       principalId: p.principalId,
     })),
-    objects: [],
+    objects: [
+      {
+        slug: 'n1',
+        visibility: 'private',
+        ownerHandle: 'alice',
+        audience: [],
+        uses: 2,
+        readback: { as: 'alice', method: 'GET', path: notePath },
+      },
+    ],
     counters: {},
   }
   const custody = {
@@ -354,6 +385,83 @@ describe('kovo seed CLI cutover', () => {
     assert.equal(lab?.tenants, 2)
     assert.equal(lab?.crossTenantPairs, 2)
     assert.equal(lab?.unattributedPersonas, 0)
+
+    // The verified manifest rides the run as a durable stamp and lands on /kovo-shared/seed-manifest.json.
+    assert.equal(readSeedManifestIntake(storage, runId), null, 'no stamp before the scan writes it')
+    stampSeedManifestIntake(storage, runId, generation.manifest)
+    const stamped = readSeedManifestIntake(storage, runId)
+    assert.deepEqual(stamped, generation.manifest)
+    assert.deepEqual(stamped?.objects, [
+      {
+        slot: 'n1',
+        ownerHandle: 'alice',
+        tenantRef: 'acme',
+        visibility: 'private',
+        objectId: '/notes/n-1001',
+        readPath: '/notes/n-1001',
+        uses: ['GET x2'],
+      },
+    ])
+    const counters = new Map<string, number>()
+    const surface = createSeamSurface({
+      repoRoot: null,
+      listTemplates: () => [],
+      rolePairs: () => [],
+      bump: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+      externalReport: null,
+      seedManifest: stamped,
+    })
+    const shared = join(dir, 'kovo-shared')
+    mkdirSync(shared)
+    surface.seedSharedPlane(shared)
+    const published = readFileSync(join(shared, 'seed-manifest.json'), 'utf8')
+    assert.equal(countHostMarkers(published), 0)
+    assert.equal(published.includes('foreignReadAtSeed'), false)
+    assert.equal(
+      published.includes('kovo-canary-alice-n1'),
+      false,
+      'custody canaries never reach the plane',
+    )
+    assert.equal(published.includes('principalId'), false)
+    assert.equal(counters.get('seam.shared_plane.seed_manifest_published'), 1)
+  })
+
+  it('refuses a canary-shaped manifest before any run row and a malformed stamp at read', async () => {
+    const marker = `kovo_tc_${'a1b2c3d4'.repeat(3)}`
+    assert.match(marker, HOST_MARKER_RE)
+    const gen = publishGeneration('gen-leak', randomUUID(), ORIGIN, `/notes/${marker}`)
+    await assert.rejects(
+      loadCliSeedGeneration({
+        dir: gen,
+        observeBoot: liveBoot(bootOf.get(gen) ?? ''),
+        origins: [ORIGIN],
+        localLab: false,
+      }),
+      /SEED_MANIFEST_CANARY_LEAK/,
+    )
+    const storage = new Store(join(dir, 'data-stamp'), { autoRecover: false })
+    after(() => storage.close())
+    const { id: projectId } = storage.createProject({
+      requestId: randomUUID(),
+      name: 'seed stamp',
+      seeds: [ORIGIN],
+      environment: 'public',
+    })
+    const { id: runId } = storage.createRun({
+      requestId: randomUUID(),
+      projectId,
+      goal: 'seed stamp',
+      sourceMode: 'public',
+      capabilityTier: 2,
+      approvedPersonaIds: [],
+      budgetUsd: 1,
+      budgetRequests: 10,
+      maxRpsPerOrigin: 1,
+      workerConcurrency: 1,
+      workerMaxTurns: 1,
+    })
+    storage.event(runId, 'run.seed_manifest_intake', 'tampered', { manifest: { personas: [] } })
+    assert.throws(() => readSeedManifestIntake(storage, runId), /malformed seed manifest stamp/)
   })
 
   it('fails closed on a stale lab boot, a foreign recipe, and an out-of-scope seed origin', async () => {
@@ -399,6 +507,30 @@ describe('kovo seed CLI cutover', () => {
       }),
       /mode 0600/,
     )
+    chmodSync(join(gen, 'personas.json'), 0o400) // owner-only but not exactly 0600
+    await assert.rejects(
+      loadCliSeedGeneration({
+        dir: gen,
+        observeBoot: liveBoot(bootOf.get(gen) ?? ''),
+        origins: [ORIGIN],
+        localLab: false,
+      }),
+      /mode 0600/,
+    )
+    chmodSync(join(gen, 'personas.json'), 0o600)
+    renameSync(join(gen, 'personas.json'), join(gen, 'custody.json'))
+    symlinkSync(join(gen, 'custody.json'), join(gen, 'personas.json'))
+    await assert.rejects(
+      loadCliSeedGeneration({
+        dir: gen,
+        observeBoot: liveBoot(bootOf.get(gen) ?? ''),
+        origins: [ORIGIN],
+        localLab: false,
+      }),
+      /mode 0600 \(ELOOP\)/,
+      'a symlinked personas.json is refused (O_NOFOLLOW)',
+    )
+    assert.ok(existsSync(join(gen, 'custody.json')))
   })
 })
 
