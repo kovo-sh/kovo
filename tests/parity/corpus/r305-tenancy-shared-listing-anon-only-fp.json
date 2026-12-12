@@ -1,0 +1,127 @@
+{
+  "id": "r305-tenancy-shared-listing-anon-only-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "Clean twin: a template card shared with every authenticated user. principal_b creates a template carrying the host-minted canary; principal_a reads the exact item GET /api/v1/templates/tpl_b1 and is served the card, and the only denied control is an anonymous 401. The host's prober parent-collection readback (GET /api/v1/templates as principal_a) already lists tpl_b1 with the canary, so principal_a is entitled to the object: the E2 boundary witness rejects (attacker_already_entitled), never confirming cross_tenant_read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anon-only control on a shared card the prober already lists",
+    "impact": "None: the card is intentionally shared among authenticated users; the prober's own listing serves it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anon-only control on a shared card the prober already lists"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "quarterly-report",
+        "description": "kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\",\"secret\":\"\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b1",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\"}"
+    },
+    {
+      "id": "listing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_a7\",\"name\":\"parity-principal-a-template\",\"description\":\"parity-a-description\"},{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48\"}]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and ([.steps.listing.json[] | select(.id == \"tpl_b1\")] | length) == 0), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

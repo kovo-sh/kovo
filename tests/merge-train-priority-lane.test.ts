@@ -6,7 +6,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -145,4 +145,29 @@ test('CLI --priority critical round-trips through enqueue and status', t => {
     [['agents/hot', 'critical']],
   )
   assert.match(st.stderr, /^agents\/hot state=queued sha=aaaaaaaaaaaa priority=critical$/m)
+})
+
+test('a held ticket is never claimed until the branch it waits on lands (or the hold is released)', t => {
+  const { file, enqueue, dequeue } = queueFile(t)
+  enqueue('agents/held', 0, 'critical')
+  enqueue('agents/other', 1)
+  q.setHold('agents/held', 'agents/p0-fix', 'race fix first', file)
+  assert.deepEqual(dequeue(), ['agents/other'], 'the held ticket is skipped even as a critical')
+  assert.deepEqual(dequeue(), [])
+  assert.equal(q.claimableCount(file), 0, 'a held ticket does not count as claimable work')
+  enqueue('agents/p0-fix', 2, 'critical')
+  assert.deepEqual(
+    dequeue(),
+    ['agents/p0-fix'],
+    'still held while the awaited branch is only in flight',
+  )
+  const doc = q.readQueue(file)
+  doc.entries.find((e: Claim & { state: string }) => e.branch === 'agents/p0-fix').state = 'landed'
+  writeFileSync(file, `${JSON.stringify(doc)}\n`)
+  assert.deepEqual(dequeue(), ['agents/held'], 'auto-released once the awaited branch landed')
+  enqueue('agents/held2', 3)
+  q.setHold('agents/held2', 'agents/never', '', file)
+  assert.deepEqual(dequeue(), [])
+  q.setHold('agents/held2', null, '', file)
+  assert.deepEqual(dequeue(), ['agents/held2'], 'release frees it')
 })

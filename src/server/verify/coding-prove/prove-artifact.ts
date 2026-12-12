@@ -7,7 +7,9 @@
  * every round. `roleBindings` pins the persona identities (id / tenant / role, never credentials) the confirmation
  * ran under; a retest whose personas drifted is inconclusive, never `fixed`.
  *
- * `scriptSha256` seals `scriptSource`: a stored artifact whose source no longer hashes to it fails validation.
+ * `scriptSha256` always seals the ORIGINAL (pre-redaction) script. A `sealed` artifact replays `scriptSource`, which must
+ * hash to it; a `redacted_display_only` artifact had a replay input (script, args, target path or role bindings) changed
+ * by persistence custody, so its `scriptSource` is display text only and a retest refuses it (`inconclusive`).
  */
 import { createHash } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -17,6 +19,9 @@ import type { CodingProvePersonaInfo } from './prove-host.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 
 export const PROVE_ARTIFACT_VERSION = 1
+
+/** Replay custody of a stored artifact: replay the sealed script verbatim, or never (redacted display copy). */
+export type ProveArtifactReplay = 'sealed' | 'redacted_display_only'
 
 /** One host dialect the confirming settlement routes through, with the mint kinds it consumes. */
 export interface ProveArtifactMintSpec {
@@ -42,8 +47,11 @@ export interface PersistedProveArtifact {
   readonly version: typeof PROVE_ARTIFACT_VERSION
   readonly oracle: string
   readonly mode: string | null
+  /** The replay source when `replay` is `sealed`; display-only redacted text when `redacted_display_only`. */
   readonly scriptSource: string
+  /** SHA-256 of the original, pre-redaction script (never re-minted over a redacted copy). */
   readonly scriptSha256: string
+  readonly replay: ProveArtifactReplay
   /** Read-only `kovo.args` of the confirming input, re-injected verbatim at retest. */
   readonly args: Readonly<Record<string, unknown>> | null
   readonly mintSpecs: readonly ProveArtifactMintSpec[]
@@ -93,6 +101,7 @@ export function buildPersistedProveArtifact(input: {
     mode,
     scriptSource: proof.script,
     scriptSha256: sha256Hex(proof.script),
+    replay: 'sealed',
     args: proof.args ? { ...proof.args } : null,
     mintSpecs: proveArtifactMintSpecs(proof.oracle, mode),
     targetOrigin: input.targetOrigin,
@@ -116,6 +125,7 @@ const ARTIFACT_KEYS: ReadonlySet<string> = new Set([
   'mode',
   'scriptSource',
   'scriptSha256',
+  'replay',
   'args',
   'mintSpecs',
   'targetOrigin',
@@ -183,6 +193,13 @@ function parseRoleBindings(v: unknown): ProveArtifactRoleBindings {
   return { rolePremise: nullableRecord(v['rolePremise'], 'roleBindings.rolePremise'), personas }
 }
 
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/
+
+function parseReplay(v: unknown): ProveArtifactReplay {
+  if (v === 'sealed' || v === 'redacted_display_only') return v
+  return fail('prove_artifact_field_invalid', 'replay must be "sealed" or "redacted_display_only"')
+}
+
 /** Fail-closed structural validation (unknown version / key / field shape, or a tampered script seal). */
 export function validatePersistedProveArtifact(raw: unknown): PersistedProveArtifact {
   if (!isPlainObject(raw)) fail('prove_artifact_not_object', 'artifact must be a JSON object')
@@ -198,7 +215,12 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
   if (typeof scriptSource !== 'string' || !scriptSource.trim()) {
     fail('prove_artifact_field_invalid', 'scriptSource must be a non-empty string')
   }
-  if (typeof scriptSha256 !== 'string' || scriptSha256 !== sha256Hex(scriptSource)) {
+  const replay = parseReplay(raw['replay'])
+  if (typeof scriptSha256 !== 'string' || !SHA256_HEX_RE.test(scriptSha256)) {
+    fail('prove_artifact_field_invalid', 'scriptSha256 must be a lowercase SHA-256 hex digest')
+  }
+  // A redacted display copy cannot match the original's seal by construction; only a `sealed` source is replayed.
+  if (replay === 'sealed' && scriptSha256 !== sha256Hex(scriptSource)) {
     fail('prove_artifact_script_seal_mismatch', 'scriptSha256 does not match scriptSource')
   }
   if (typeof targetOrigin !== 'string' || !URL.canParse(targetOrigin)) {
@@ -213,6 +235,7 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
     mode: nullableString(raw['mode'], 'mode'),
     scriptSource,
     scriptSha256,
+    replay,
     args: nullableRecord(raw['args'], 'args'),
     mintSpecs: parseMintSpecs(raw['mintSpecs']),
     targetOrigin,
@@ -225,19 +248,25 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
 /**
  * Persistence custody: every free-form field (script source, `kovo.args`, target path, role premise, persona
  * bindings) passes the canonical structural redaction before it can reach `finding_prove_artifacts`, so a persona
- * password, auth header, bearer/JWT token or credential-named value never persists in plaintext. The seal is
- * re-minted over the scrubbed source: retest replays exactly what was stored (a literal credential the script
- * inlined replays as its placeholder; proof custody re-mints per round, so a well-formed script is unchanged).
+ * password, auth header, bearer/JWT token or credential-named value never persists in plaintext. The seal is NEVER
+ * re-minted: `scriptSha256` stays over the original script. When redaction changed any replay input, the stored copy
+ * is `redacted_display_only` (a replay of `[redacted]` placeholders could read as a false `fixed`); a well-formed
+ * script that inlines no credential (proof custody re-mints per round) is unchanged and stays `sealed`.
  */
 function redactPersistedProveArtifact(artifact: PersistedProveArtifact): PersistedProveArtifact {
-  const scriptSource = redact(artifact.scriptSource)
-  return validatePersistedProveArtifact({
+  const replayInputs = (a: PersistedProveArtifact) =>
+    JSON.stringify([a.scriptSource, a.args, a.targetPath, a.roleBindings])
+  const scrubbed: PersistedProveArtifact = {
     ...artifact,
-    scriptSource,
-    scriptSha256: sha256Hex(scriptSource),
+    scriptSource: redact(artifact.scriptSource),
     args: redactJsonValue(artifact.args),
     targetPath: artifact.targetPath === null ? null : redact(artifact.targetPath),
     roleBindings: redactJsonValue(artifact.roleBindings),
+  }
+  const unchanged = replayInputs(scrubbed) === replayInputs(artifact)
+  return validatePersistedProveArtifact({
+    ...scrubbed,
+    replay: unchanged ? artifact.replay : 'redacted_display_only',
   })
 }
 

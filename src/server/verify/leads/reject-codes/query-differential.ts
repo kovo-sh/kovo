@@ -7,6 +7,8 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     // query_differential: the host re-sends nested (ABBA) rounds with freshly minted operands itself.
     arms_not_nested: 'flash_suppliable',
     same_request_repeats: 'flash_suppliable',
+    // Arms carry different word-token multisets (a token search ranks them apart): re-mint a token-symmetric pair.
+    operand_token_asymmetry: 'flash_suppliable',
   },
   host: {},
   refuted: {

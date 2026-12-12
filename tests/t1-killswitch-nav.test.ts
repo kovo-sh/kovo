@@ -338,7 +338,7 @@ test('H-22: PersonaSessionPool isolates identical persona handles across concurr
   mgr.registerSession('user-a', { session: makeCookieSession('mgr-run2', origin), allowlist: [origin] }, 'run-2')
   assert.equal(mgr.cloneSession('user-a', 'w1', 'run-1')?.headersFor(origin)?.Cookie, 'sid=mgr-run1')
   assert.equal(mgr.cloneSession('user-a', 'w2', 'run-2')?.headersFor(origin)?.Cookie, 'sid=mgr-run2')
-  mgr.stopRunRefreshers('run-1')
+  mgr.stopRunRefreshers('run-1', 'run')
   assert.equal(mgr.sessions.has('user-a', 'run-1'), false)
   assert.equal(mgr.sessions.has('user-a', 'run-2'), true)
   assert.equal(mgr.cloneSession('user-a', 'w2', 'run-2')?.headersFor(origin)?.Cookie, 'sid=mgr-run2')

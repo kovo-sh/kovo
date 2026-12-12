@@ -359,7 +359,7 @@
             "exchangeId": "t1",
             "seq": 2,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-1",
+            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=a1-b1",
             "status": 200,
             "responseHeaders": {
               "content-type": "text/html; charset=utf-8"
@@ -370,7 +370,7 @@
             "exchangeId": "f1",
             "seq": 3,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-1",
+            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=b1-a1",
             "status": 200,
             "responseHeaders": {
               "content-type": "text/html; charset=utf-8"
@@ -383,7 +383,7 @@
             "exchangeId": "t2",
             "seq": 5,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-2",
+            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=a2-b2",
             "status": 200,
             "responseHeaders": {
               "content-type": "text/html; charset=utf-8"
@@ -394,7 +394,7 @@
             "exchangeId": "f2",
             "seq": 4,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-2",
+            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=b2-a2",
             "status": 200,
             "responseHeaders": {
               "content-type": "text/html; charset=utf-8"
@@ -431,7 +431,7 @@
             "exchangeId": "t1",
             "seq": 2,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-1",
+            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=a1-b1",
             "status": 200,
             "responseHeaders": {
               "content-type": "text/html; charset=utf-8"
@@ -442,7 +442,7 @@
             "exchangeId": "f1",
             "seq": 3,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-1",
+            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=b1-a1",
             "status": 200,
             "responseHeaders": {
               "content-type": "text/html; charset=utf-8"
@@ -455,7 +455,7 @@
             "exchangeId": "t2",
             "seq": 5,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-2",
+            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=a2-b2",
             "status": 200,
             "responseHeaders": {
               "content-type": "text/html; charset=utf-8"
@@ -466,7 +466,7 @@
             "exchangeId": "f2",
             "seq": 4,
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-2",
+            "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=b2-a2",
             "status": 200,
             "responseHeaders": {
               "content-type": "text/html; charset=utf-8"

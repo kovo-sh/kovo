@@ -63,4 +63,34 @@ describe('mintMathChallenge keeps round operands out of round benign literals', 
     const b = mintMathChallenge(core, state, used, { disjointFrom: a.factors })
     assert.deepEqual(b.factors, ['993', '421'])
   })
+
+  it('re-mints a challenge whose expected product nests in (or shares an operand with) an earlier one', () => {
+    const oracle = new HostMintedOracle()
+    const scripted = [
+      [7, 57], // 399
+      [13, 3], // 39 is a substring of 399 -> kernel challenge_not_distinct
+      [7, 101], // shares operand 7 with the earlier challenge
+      [3, 3], // repeated operand within one challenge
+      [11, 23], // 253: distinct
+    ]
+    const real = oracle.mintExpressionChallenge.bind(oracle)
+    oracle.mintExpressionChallenge = (...args) => {
+      const [operandA, operandB] = scripted.shift() ?? [0, 0]
+      return Object.freeze({
+        ...real(...args),
+        operandA,
+        operandB,
+        expectedOutput: String(operandA * operandB),
+      })
+    }
+    const state = roundState(oracle)
+    const used = new Set<string>()
+    const a = mintMathChallenge(core, state, used)
+    assert.equal(a.expected, '399')
+    Object.assign(a, { benignLiteral: 'kovo_ctl_abcdef' })
+    const b = mintMathChallenge(core, state, used)
+    assert.deepEqual(b.factors, ['11', '23'])
+    assert.equal(b.expected, '253')
+    assert.equal(scripted.length, 0)
+  })
 })

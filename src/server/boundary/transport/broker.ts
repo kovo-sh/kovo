@@ -34,7 +34,8 @@ import { RequestAdmissionEngine } from './request-admission.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { extractTlsMetadata, type TransportConfig } from './transport.ts'
 import { requireExchangeResult } from './pipeline.ts'
-import type { BrokerPort, PipelineTrace, Protocol } from './spi.ts'
+import type { BrokerPort, ExchangeCtx, ExchangeHooks, ExchangeRequest, PipelineTrace, Protocol } from './spi.ts'
+import { type GrantLoopbackOriginRemap, remapExchangeHooks } from './broker-origin-remap.ts'
 import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
 import { resolveJarKey } from './broker-jar.ts'
@@ -123,6 +124,11 @@ export type Grant = {
   approvalPolicy?: ApprovalPolicy
   /** v7 M4: optional tenant namespace used for tenant-scoped kill-switch checks. */
   tenantId?: string
+  /**
+   * c58 M6: retest replay onto a restarted loopback lab. Hops of THIS grant that target the logical origin dial the
+   * physical one (`broker-origin-remap.ts`); every other grant on the broker is untouched. Absent = no remap.
+   */
+  originRemap?: GrantLoopbackOriginRemap
   /**
    * Durable, route-scoped operator lease (Run approval_leases). A match authorizes the normalized
    * route across probe iterations and replays; it never widens origin scope.
@@ -352,6 +358,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     if (admitted.stamp.leaseMode !== 'exclusive') return admitted
     const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), hop.url.origin)
     return { stamp: admitted.stamp, release: () => (drop(), admitted.release()) }
+  }
+
+  /** The single exchange chokepoint (H1 / H2 / WS): a grant-scoped origin remap rewrites only its own wire hops. */
+  protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<ExchangeCtx> {
+    const remap = request.grant.originRemap
+    return super.runPipeline(request, remap ? remapExchangeHooks(hooks, remap) : hooks, hopLimit)
   }
 
   protected async acquireSlot(

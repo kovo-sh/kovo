@@ -379,7 +379,7 @@
               "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
               "variables": {
                 "id": "7",
-                "arm": "true-1"
+                "arm": "a1-b1"
               }
             },
             "status": 200,
@@ -408,7 +408,7 @@
               "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
               "variables": {
                 "id": "7",
-                "arm": "false-1"
+                "arm": "b1-a1"
               }
             },
             "status": 200,
@@ -439,7 +439,7 @@
               "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
               "variables": {
                 "id": "7",
-                "arm": "true-2"
+                "arm": "a2-b2"
               }
             },
             "status": 200,
@@ -468,7 +468,7 @@
               "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
               "variables": {
                 "id": "7",
-                "arm": "false-2"
+                "arm": "b2-a2"
               }
             },
             "status": 200,

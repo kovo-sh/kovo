@@ -156,6 +156,27 @@ function emptyQueue() {
 }
 
 /** Read the queue (no lock). Missing -> empty; a corrupt file is a hard error (never silently reset). */
+/**
+ * Operator holds (`hold --branch X --until-landed Y`): a held ticket stays queued but is never claimed until the
+ * branch it waits on has a landed ticket (auto-release) or the hold is released. Holds live on the queue file.
+ */
+export function activeHold(q, branch) {
+  const h = (q.holds ?? []).find(x => x.branch === branch)
+  if (!h) return null
+  const landed = q.entries.some(e => e.branch === h.untilLanded && e.state === 'landed')
+  return landed ? null : h
+}
+
+/** Add / replace (`untilLanded` set) or drop (`untilLanded` null) the hold on `branch`; returns the new hold. */
+export function setHold(branch, untilLanded, reason, file = queuePath()) {
+  return withQueue(file, q => {
+    const rest = (q.holds ?? []).filter(h => h.branch !== branch)
+    const hold = untilLanded ? { branch, untilLanded, reason, at: new Date().toISOString() } : null
+    q.holds = hold ? [...rest, hold] : rest
+    return hold
+  })
+}
+
 export function readQueue(file = queuePath()) {
   if (!existsSync(file)) return emptyQueue()
   const data = JSON.parse(readFileSync(file, 'utf8'))
@@ -288,7 +309,7 @@ export function dequeueReadyBatch({
     for (const line of size.reclaimDeadClaims(q.entries, pidAlive, at)) log(line)
     for (const line of dropSupersededP0Tickets(q.entries, env, at)) log(line) // closed P0 fix-forwards
     const queued = q.entries
-      .filter(e => e.state === 'queued')
+      .filter(e => e.state === 'queued' && !activeHold(q, e.branch))
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
     const bound = size.sizeReadyBatch(q, soloSlots, now())
     const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
@@ -345,10 +366,14 @@ export function countFeederLeases(opts = {}) {
 export function claimableCount(file = queuePath()) {
   return claimable(file).length
 }
-const claimable = file =>
-  readQueue(file).entries.filter(
-    e => e.state === 'queued' || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
+const claimable = file => {
+  const q = readQueue(file)
+  return q.entries.filter(
+    e =>
+      (e.state === 'queued' && !activeHold(q, e.branch)) ||
+      (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
   )
+}
 
 /**
  * Hold a lone claimable ticket for up to `windowMs` while feeder leases are live, so concurrently finishing
@@ -912,6 +937,21 @@ export async function cli(argv) {
     const queue = readQueue()
     process.stderr.write(lane.formatStatusLines(queue.entries)) // stdout stays the JSON document
     process.stdout.write(`${JSON.stringify(queue)}\n`)
+    return 0
+  }
+  if (cmd === 'hold' || cmd === 'release') {
+    if (!o.branch || (cmd === 'hold' && !o['until-landed'])) {
+      process.stderr.write(
+        'merge-train-queue: hold needs --branch <b> --until-landed <b2>; release needs --branch <b>\n',
+      )
+      return 2
+    }
+    const hold = setHold(o.branch, cmd === 'hold' ? o['until-landed'] : null, o.reason ?? '')
+    log(
+      cmd === 'hold'
+        ? `HOLD ${o.branch} until-landed=${hold.untilLanded}`
+        : `HOLD_RELEASED ${o.branch}`,
+    )
     return 0
   }
   if (cmd === 'enqueue') {

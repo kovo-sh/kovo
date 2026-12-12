@@ -16,7 +16,7 @@ export class ComposeParseError extends Error {
 export interface ComposeParseOptions {
   /** Explicit interpolation environment map (e.g. from a compose `.env` file). Defaults to `{}` and never reads host `process.env`. */
   env?: Record<string, string | undefined>
-  /** Hard cap on `services` entries. Defaults to 6 (LabRunner container budget). */
+  /** Hard cap on `services` entries. Defaults to `MAX_SERVICE_COUNT` (`compose-parse-limits.ts`). */
   maxServices?: number
   maxBytes?: number
 }

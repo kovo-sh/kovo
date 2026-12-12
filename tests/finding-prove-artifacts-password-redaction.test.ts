@@ -1,8 +1,9 @@
 /**
  * Persistence custody of `finding_prove_artifacts.artifact_json`: a synthetic persona password (and auth header /
  * bearer value) a confirming proof carried in its script source, `kovo.args`, role premise or a nested JSON string
- * never reaches SQLite in plaintext, the stored blob stays a valid, seal-consistent artifact for retest, and a row
- * written by a caller that bypassed the serializer is still scrubbed at the storage boundary.
+ * never reaches SQLite in plaintext, the stored blob stays a valid, display-only artifact (seal over the original
+ * script, never replayed), and a row written by a caller that bypassed the serializer is still scrubbed at the
+ * storage boundary.
  */
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
@@ -70,10 +71,13 @@ test('serialized prove artifact scrubs persona password from script, args, premi
   assert.equal(json.includes(PASSWORD), false, 'persona password never persists')
   assert.equal(json.includes(BEARER), false, 'bearer token never persists')
 
-  // Retest-critical fields survive: the stored blob re-validates (seal re-minted over the scrubbed source).
+  // The stored blob re-validates as a display-only copy: the seal stays over the original script (never re-minted
+  // over the scrubbed text), so a retest refuses it instead of replaying the placeholders.
   const loaded = loadFindingProveArtifact(db, RUN_ID, 'finding-1')
   assert.ok(loaded)
   const stored = validatePersistedProveArtifact(JSON.parse(loaded.artifactJson))
+  assert.equal(stored.replay, 'redacted_display_only')
+  assert.equal(stored.scriptSha256, artifact.scriptSha256)
   assert.equal(stored.oracle, 'query_differential')
   assert.equal(stored.mode, 'sqli_boolean')
   assert.equal(stored.targetOrigin, ORIGIN)

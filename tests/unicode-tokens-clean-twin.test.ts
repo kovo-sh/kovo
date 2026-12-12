@@ -42,11 +42,16 @@ const structural = (rs: readonly StructuralRead[]) => {
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const JSON_H = { 'content-type': 'application/json' }
+/** Arm marker `t1` / `f1` -> `p1.q1` / `q1.p1`: fresh per arm, one word-token multiset per pair. */
+const armMarker = (arm: string): string => {
+  const m = /^([tf])(\d)$/.exec(arm)
+  return !m ? arm : m[1] === 't' ? `p${m[2]}.q${m[2]}` : `q${m[2]}.p${m[2]}`
+}
 const qx = (exchangeId: string, responseBody: string, html = false): QueryDiffExchange => ({
   exchangeId,
   seq: nestedArmSeq(exchangeId),
   method: 'GET',
-  pathAndQuery: `/api/v1/catalog/items?id=7&kovo_arm=${exchangeId}`,
+  pathAndQuery: `/api/v1/catalog/items?id=7&kovo_arm=${armMarker(exchangeId)}`,
   status: 200,
   responseHeaders: html ? HTML : JSON_H,
   responseBody,

@@ -15,6 +15,6 @@
   "functions": {
     "src/server/composite-receipt.ts::verifyAttackerProvenance": 619,
     "src/server/kernel/oracles/tenancy-canary.ts::canaryCore": 630,
-    "src/server/proof-receipt.ts::verifyReceipt": 1468
+    "src/server/proof-receipt.ts::verifyReceipt": 1467
   }
 }

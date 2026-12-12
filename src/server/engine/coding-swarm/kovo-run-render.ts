@@ -30,6 +30,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { PROVE_DRY_RUN_STAGE } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
+import { renderForeignCanaryHit } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { renderKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
@@ -309,6 +310,11 @@ function archiveLineOf(ex: ProveExploreExchange): string | undefined {
   return ex.archiveError ? `body: archive failed (${ex.archiveError})` : undefined
 }
 
+/** One `[foreign-canary-hit: ...]` line per full-body hit of another persona's owned canary (past the preview clip). */
+function foreignCanaryLinesOf(ex: ProveExploreExchange): string[] {
+  return (ex.foreignCanaryHits ?? []).map(hit => `   ${renderForeignCanaryHit(hit)}`)
+}
+
 /** Explore round as a compact table: `[r<N>]` header, one line per exchange, console, notes, return value. */
 export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
   const n = out.exchanges.length
@@ -322,6 +328,7 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
     const canary = ex.redirectCanaryOrigin
     if (canary)
       lines.push(`   [redirect_canary_origin_matched] Location -> ${canary} (host-minted)`)
+    lines.push(...foreignCanaryLinesOf(ex))
     const archived = archiveLineOf(ex)
     if (archived) lines.push(`   ${archived}`)
   })

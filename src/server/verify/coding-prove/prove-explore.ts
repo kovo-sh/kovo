@@ -83,6 +83,11 @@ import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 import { redirectCanaryOriginOf } from './prove-explore-redirect-canary.ts'
+import {
+  foreignCanaryHitsOf,
+  type ForeignCanaryHit,
+  type OwnedPersonaCanary,
+} from './prove-explore-foreign-canary.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
 export const PROVE_SCRIPT_LINE_OFFSET = 1
@@ -103,6 +108,8 @@ export interface ExploreExchangeArchiveRef {
 export type ProveExploreExchange = ExploreScriptExchange & {
   readonly archive?: ExploreExchangeArchiveRef
   readonly archiveError?: string
+  /** Full-body hits of another persona's owned canary (`prove-explore-foreign-canary.ts`); absent => none. */
+  readonly foreignCanaryHits?: readonly ForeignCanaryHit[]
 }
 export type ProveScriptErrorInfo = ExploreScriptErrorInfo
 export type ProveExploreOutcome = ExploreScriptOutcome
@@ -340,12 +347,14 @@ export function summarizeExploreExchange(
   onClipped?: () => void,
   target?: ExploreExchangeArchiveTarget,
   redirectCanaryOrigins: ReadonlySet<string> = new Set(),
+  personaCanaries: readonly OwnedPersonaCanary[] = [],
 ): ProveExploreExchange {
   const x = exactScrubberOf(ex, scrub)
   const body = x.text(ex.responseBody)
   const preview = clipUtf8(body, PROVE_SCRIPT_IO_BUDGETS.previewBytes)
   if (preview.clippedBytes > 0) onClipped?.()
   const canaryOrigin = redirectCanaryOriginOf(ex, redirectCanaryOrigins)
+  const foreignCanaryHits = foreignCanaryHitsOf(ex, body, personaCanaries)
   let archived: Pick<ProveExploreExchange, 'archive' | 'archiveError'> = {}
   if (target) {
     try {
@@ -367,6 +376,7 @@ export function summarizeExploreExchange(
       preview.clippedBytes > 0 ? `${preview.text}… [+${preview.clippedBytes} bytes]` : preview.text,
     ...(ex.requestBody !== undefined ? { requestBody: bodyDigestOf(ex.requestBody) } : {}),
     ...(canaryOrigin ? { redirectCanaryOrigin: canaryOrigin } : {}),
+    ...(foreignCanaryHits.length > 0 ? { foreignCanaryHits } : {}),
     ...archived,
   }
 }
@@ -384,6 +394,8 @@ export interface OpenedExploreRound {
   consoleSnapshot(): readonly string[]
   /** Origins this round minted via `kovo.mint("redirectCanary")` (read after the script phase). */
   redirectCanaryOrigins(): ReadonlySet<string>
+  /** The round's owner-attributed canary mints (read after the script phase, like `redirectCanaryOrigins`). */
+  personaCanaries(): readonly OwnedPersonaCanary[]
   scrub(text: string): string
 }
 
@@ -541,7 +553,7 @@ export async function runExploreRound(
   const value = error ? undefined : projectExploreValue(returned, clipped('return_value'))
   // The caller's script id (`r<N>`) names the archive; a host-pinned archive without one gets a fresh random tag.
   const runTag = archive?.runTag
-  const canaryOrigins = round.redirectCanaryOrigins()
+  const [canaryOrigins, personaCanaries] = [round.redirectCanaryOrigins(), round.personaCanaries()]
   const archiveTarget = archive && {
     exchangesDir: join(archive.scratchDir, 'exchanges'),
     containerDir: archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`,
@@ -561,6 +573,7 @@ export async function runExploreRound(
         clipped('preview'),
         archiveTarget && { ...archiveTarget, index: i + 1 },
         canaryOrigins,
+        personaCanaries,
       ),
     ),
     browserExchanges,
