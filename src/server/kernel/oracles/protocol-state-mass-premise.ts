@@ -222,7 +222,11 @@ export function assessMassPremise(
   if (op.operationKey !== decodeOp(ctx.arms[1]!).operationKey) return 'twin_operation_mismatch'
   if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId)
     return 'restricted_premise_unbound'
-  if (ROLE_DEPENDENT.has(p.kind) && auth.privilege !== 'low_priv') {
+  // R3-05 review: only an explicit schema `readOnly` is role-independent; a closed-DTO omission documents the input
+  // surface a role-branching permit list may widen for an elevated writer (an admin setting `role` is not an FP proof).
+  const roleDependent =
+    ROLE_DEPENDENT.has(p.kind) || (p.kind === 'schema_read_only' && p.declaration !== 'read_only')
+  if (roleDependent && auth.privilege !== 'low_priv') {
     return 'elevated_writer_role_dependent_premise'
   }
   if (p.kind === 'cross_tenant_reference' && !crossTenantProven(p, auth, ctx))
