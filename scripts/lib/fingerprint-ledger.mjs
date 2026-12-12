@@ -12,6 +12,8 @@
  * - `markAudited`: append one audited run (retention-capped) and advance `lastAuditedSha`.
  * - `git` / `isReachable` / `jsonObject` / `intFlag`: the gate CLIs' shared git + flag primitives.
  * - `detectClassFlushAlerts`: `$0` class-flush trigger shared by bug-hunt + shift-left gate output.
+ * - `detectStructuralEscalations`: bug-hunt classes to escalate past point patches (burst / guard leak /
+ *   consecutive audit cycles).
  * - `isP0OrP1` / `fixedSiblingSweeps`: P0/P1 severity predicate and the bug-hunt first-hit sibling-sweep list.
  */
 import { execFileSync } from 'node:child_process'
@@ -171,6 +173,16 @@ export function intFlag(raw, flag, min) {
 
 const FLUSH_SEVERITIES = Object.freeze(['P0', 'P1'])
 const HOUR_MS = 3_600_000
+// Alert-selection thresholds (which classes the gate output names), not runtime/OOM ceilings: they
+// never truncate data the gates read.
+/** Class-flush: P0/P1 fingerprints of one class opened within the window. */
+const CLASS_FLUSH_WINDOW_HOURS = 24
+const CLASS_FLUSH_THRESHOLD = 2
+/** Structural escalation `burst`: P0/P1 fingerprints of one class opened within the window. */
+const ESCALATION_BURST_WINDOW_HOURS = 24
+const ESCALATION_BURST_THRESHOLD = 3
+/** Structural escalation `consecutive_cycles`: consecutive audited runs that each opened a P0/P1. */
+const ESCALATION_CONSECUTIVE_RUNS = 2
 
 /** `severity` normalizes (trim + upper-case) to `P0` or `P1`. */
 export const isP0OrP1 = severity =>
@@ -233,7 +245,10 @@ function lastOpenedMs(f) {
  * recommending a single class-wide flush instead of another point patch. Classless findings and
  * future-dated timestamps never count. Alerts sort by count desc, then class.
  */
-export function detectClassFlushAlerts(ledger, { nowMs, windowHours = 24, threshold = 2 }) {
+export function detectClassFlushAlerts(
+  ledger,
+  { nowMs, windowHours = CLASS_FLUSH_WINDOW_HOURS, threshold = CLASS_FLUSH_THRESHOLD },
+) {
   if (!Number.isFinite(nowMs)) throw fail('detectClassFlushAlerts: nowMs must be a finite epoch ms')
   const since = nowMs - windowHours * HOUR_MS
   const byClass = new Map()
@@ -261,4 +276,127 @@ export function detectClassFlushAlerts(ledger, { nowMs, windowHours = 24, thresh
     })
   }
   return alerts.sort((a, b) => b.count - a.count || a.class.localeCompare(b.class))
+}
+
+/** Every parsed time a finding entered live work (`firstSeenAt` + open `history` transitions). */
+function openedTimesMs(f) {
+  const times = [Date.parse(f.firstSeenAt)]
+  for (const h of Array.isArray(f.history) ? f.history : []) {
+    if (isObj(h) && OPEN_STATUSES.includes(h.status)) times.push(Date.parse(h.at))
+  }
+  const parsed = times.filter(Number.isFinite)
+  if (!parsed.length && OPEN_STATUSES.includes(f.status)) parsed.push(Date.parse(f.updatedAt))
+  return parsed
+}
+
+/** Every parsed time a finding transitioned into `fixed` (`updatedAt` for a pre-history fixed finding). */
+function fixedTimesMs(f) {
+  const history = Array.isArray(f.history) ? f.history : []
+  const parsed = history
+    .filter(h => isObj(h) && h.status === 'fixed')
+    .map(h => Date.parse(h.at))
+    .filter(Number.isFinite)
+  if (!parsed.length && f.status === 'fixed' && Number.isFinite(Date.parse(f.updatedAt)))
+    parsed.push(Date.parse(f.updatedAt))
+  return parsed
+}
+
+/**
+ * Audited-cycle windows `(startMs, endMs]` from the ledger `runs`: run `i` closed at `runs[i].at`, so its
+ * cycle opened at the previous run's `at`. The oldest retained run only has a known start when it is the
+ * very first audit (`previousSha: null`, start `-Infinity`); otherwise it is a boundary, not a cycle. A run
+ * whose `at` does not parse (or goes backwards) breaks the chain: `null` marks the gap.
+ */
+function auditCycles(runs) {
+  const cycles = []
+  let prevMs = Number.NaN
+  runs.forEach((run, i) => {
+    const at = isObj(run) ? Date.parse(run.at) : Number.NaN
+    const first = i === 0 && isObj(run) && run.previousSha === null
+    const start = first ? Number.NEGATIVE_INFINITY : prevMs
+    const known = Number.isFinite(at) && (first || (Number.isFinite(start) && start < at))
+    if (i > 0 || first) cycles.push(known ? { startMs: start, endMs: at } : null)
+    prevMs = Number.isFinite(at) ? at : Number.NaN
+  })
+  return cycles
+}
+
+/** Longest run of consecutive non-gap cycles that each contain at least one of `openedMs`. */
+function longestConsecutiveCycles(cycles, openedMs) {
+  let best = 0
+  let streak = 0
+  for (const c of cycles) {
+    const hit = c !== null && openedMs.some(t => t > c.startMs && t <= c.endMs)
+    streak = hit ? streak + 1 : 0
+    best = Math.max(best, streak)
+  }
+  return best
+}
+
+/**
+ * Structural escalation: P0/P1 classes that keep recurring despite point fixes, so the room escalates
+ * them to a class-wide structural fix instead of another patch. Reasons:
+ * - `burst`: `>= burstThreshold` distinct P0/P1 fingerprints of the class opened within `burstWindowHours`;
+ * - `recurred_after_fix`: a P0/P1 of the class was fixed, and a P0/P1 of the class (a new fingerprint or
+ *   the same one reopened) opened strictly after that fix landed: the guard leak signal;
+ * - `consecutive_cycles`: P0/P1s of the class opened in `>= consecutiveRuns` consecutive audited cycles.
+ * Classes normalize like class-flush (trim + lower-case); classless findings and future-dated timestamps
+ * never count. `p1Open` / `p1Fixed` count the class's P0/P1 fingerprints by current status;
+ * `firstSeen` / `lastSeen` are its earliest / latest open time. Sorted by reason count desc, then class.
+ */
+export function detectStructuralEscalations(
+  ledger,
+  {
+    nowMs,
+    burstWindowHours = ESCALATION_BURST_WINDOW_HOURS,
+    burstThreshold = ESCALATION_BURST_THRESHOLD,
+    consecutiveRuns = ESCALATION_CONSECUTIVE_RUNS,
+  },
+) {
+  if (!Number.isFinite(nowMs))
+    throw fail('detectStructuralEscalations: nowMs must be a finite epoch ms')
+  const burstSince = nowMs - burstWindowHours * HOUR_MS
+  const past = t => t <= nowMs
+  const byClass = new Map()
+  for (const [fp, f] of Object.entries(ledger.findings)) {
+    if (!isObj(f) || typeof f.class !== 'string' || !f.class.trim()) continue
+    if (!isP0OrP1(f.severity)) continue
+    const cls = f.class.trim().toLowerCase()
+    const g = byClass.get(cls) ?? { fingerprints: [], opened: [], fixed: [], open: 0, fixedNow: 0 }
+    g.fingerprints.push(fp)
+    g.opened.push(
+      ...openedTimesMs(f)
+        .filter(past)
+        .map(t => ({ fp, t })),
+    )
+    g.fixed.push(...fixedTimesMs(f).filter(past))
+    if (OPEN_STATUSES.includes(f.status)) g.open++
+    if (f.status === 'fixed') g.fixedNow++
+    byClass.set(cls, g)
+  }
+  const cycles = auditCycles(ledger.runs)
+  const escalations = []
+  for (const [cls, g] of byClass) {
+    const openedMs = g.opened.map(o => o.t)
+    const reasons = []
+    const burst = new Set(g.opened.filter(o => o.t >= burstSince).map(o => o.fp))
+    if (burst.size >= burstThreshold) reasons.push('burst')
+    if (g.fixed.length && openedMs.some(t => t > Math.min(...g.fixed)))
+      reasons.push('recurred_after_fix')
+    if (longestConsecutiveCycles(cycles, openedMs) >= consecutiveRuns)
+      reasons.push('consecutive_cycles')
+    if (!reasons.length) continue
+    escalations.push({
+      class: cls,
+      reasons,
+      p1Open: g.open,
+      p1Fixed: g.fixedNow,
+      fingerprints: g.fingerprints.sort(),
+      firstSeen: openedMs.length ? new Date(Math.min(...openedMs)).toISOString() : null,
+      lastSeen: openedMs.length ? new Date(Math.max(...openedMs)).toISOString() : null,
+    })
+  }
+  return escalations.sort(
+    (a, b) => b.reasons.length - a.reasons.length || a.class.localeCompare(b.class),
+  )
 }
