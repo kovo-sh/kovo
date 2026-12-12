@@ -177,6 +177,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     ACTIVE_SUPERVISORS.add(this)
     trackForwarderSockets(state.forwarder)
     this.inFlightBootIds.delete(runId)
+    this.absorbBootRecord(runId, state)
     this.active.set(runId, state)
     this.persistState(runId)
   }

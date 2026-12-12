@@ -423,6 +423,53 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     assert.equal(readLabRunRecord(stateDir, runId), null)
   })
 
+  test('a relaunch keeps the previous stack residual images through the new boot until drained', async t => {
+    quietWarnings(t)
+    const daemon = fakeDaemon()
+    const stateDir = stateDirFor(t)
+    const { store, runId } = storeWithRun(t)
+    const owner = supervisor(daemon, stateDir, CRASHED_PID)
+    const oldImage = 'kovo-lab-img-app-old:local'
+    const newImage = 'kovo-lab-img-app-new:local'
+    const stack = (tag: string, image: string) => {
+      daemon.networks.set(`kovo-lab-net-${tag}`, runId)
+      daemon.images.set(image, { runId: '', cache: false })
+      return supervisedState({
+        runId,
+        storage: store,
+        networkName: `kovo-lab-net-${tag}`,
+        containerNames: [],
+        volumes: [],
+        builtImages: [image],
+        proxyContainerName: '',
+      })
+    }
+    owner.markBooting(runId)
+    owner.registerActiveRun(runId, stack('old', oldImage))
+
+    // Relaunch: the new boot stops the previous stack, whose (unlabelled) image removal fails.
+    owner.markBooting(runId)
+    daemon.imageRmFailure =
+      'Error response from daemon: conflict: unable to delete image (engine busy)'
+    await owner.stopRun(runId)
+    assert.deepEqual(readLabRunRecord(stateDir, runId)?.images, [oldImage])
+    daemon.imageRmFailure = null
+    owner.registerActiveRun(runId, stack('new', newImage))
+    assert.deepEqual(
+      [...(readLabRunRecord(stateDir, runId)?.images ?? [])].sort(),
+      [newImage, oldImage],
+      'the new boot record keeps the residual next to the new stack',
+    )
+
+    await owner.stopRun(runId)
+    assert.deepEqual(
+      [...daemon.images.keys()],
+      [],
+      'the residual image is drained with the new stack',
+    )
+    assert.equal(readLabRunRecord(stateDir, runId), null)
+  })
+
   test('an unreadable existing record refuses the boot instead of being overwritten', t => {
     const stateDir = stateDirFor(t)
     const owner = supervisor(fakeDaemon(), stateDir, CRASHED_PID)
