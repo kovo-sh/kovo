@@ -21,3 +21,6 @@
   victim mutation all reject `victim_anchor_public_or_shared`.
 - `r305-tenancy-visibility-public-no-control-fp`: anon + attacker-self denials recorded only after the probe never lift
   the lexical veto (confirms when the `(anchor, probe)` window bound is dropped).
+- `r305-tenancy-visibility-wire-method-override-self-control-fp` (R3-05 review): a method-override (write-verb) attacker
+  self-control never refutes an authenticated-wide audience; any named-tenant committed mutation between the controls and
+  the probe (victim, attacker, or third) voids the wire attestation.

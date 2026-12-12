@@ -242,3 +242,30 @@ test('a denied probe on a public anchor reports the honest probe denial, not the
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'probe_not_ok_or_empty_data', why(v))
 })
+
+test('R3-05 review: a write-override self-control or an attacker-side mutation never refutes the audience', () => {
+  const community = { visibility: 'community' }
+  const cases: readonly Scenario[] = [
+    { preSelf: { headers: { 'x-http-method-override': 'DELETE' } } },
+    { preSelf: { headers: { 'x-team-id': '9', 'x-method-override': 'PATCH' } } },
+    {
+      between: [
+        {
+          id: 'attacker_ctx',
+          seq: 4,
+          method: 'PATCH',
+          path: '/api/v1/me',
+          persona: 'member_b',
+          status: 200,
+          body: { ok: true },
+          requestBody: { teamId: 7 },
+        },
+      ],
+    },
+  ]
+  for (const s of cases) {
+    const v = run({ audience: community, ...s })
+    assert.equal(v.confirmed, false, JSON.stringify(s))
+    assert.equal(v.rejectedBy, SHARED, `${JSON.stringify(s)}: ${why(v)}`)
+  }
+})

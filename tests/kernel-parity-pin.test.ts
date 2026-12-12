@@ -587,6 +587,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['self_same_object'],
     seq: { setup: 1, prb: 2, anon_same_object: 3, self_same_object: 4 },
   },
+  // R3-05 review: a write-verb method-override self-control never refutes an authenticated-wide audience.
+  'r305-tenancy-visibility-wire-method-override-self-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object', 'anon_after_probe'], controls: ['self_same_object'],
+    seq: { setup: 1, anon_same_object: 2, self_same_object: 3, prb: 4, anon_after_probe: 5 },
+  },
   'c26-fp-role-default-shared-container-pair-strip': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   // pmr-6a621b81fdb4 R3-05 pins: key names never pick strippable role/grant defaults behind the live-control gate.
   'c26-fp-access-level-external-default-strip': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },

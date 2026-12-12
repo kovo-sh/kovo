@@ -8,7 +8,8 @@
  *    differs from the probe only in non-credential, non-volatile headers or body: the object was not readable to the
  *    attacker on its own request plane (anon denial alone cannot rule out an authenticated-wide audience; B10a),
  *  - both controls bind to the probe's decoded operation (`bindEvidence`, C-BIND-2),
- * every non-owner exchange on that target is a denial / not-found, no victim-tenant mutation may have committed
+ * no control is method-overridden (a write-verb denial is no read witness), every non-owner exchange on that target is
+ * a denial / not-found, no named-tenant (victim, attacker, or third) mutation may have committed
  * between the latest such controls and the probe, and the anchor never names the attacker. Only enum audience values under
  * affirmative ('pos') visibility keys are refutable; booleans, public-ish tokens, share/grant keys, explicit share
  * mutations, and share path segments keep the lexical veto (0 FP).
@@ -24,6 +25,7 @@ import {
   boundedContains,
   canonicalBodyText,
   isDeniedOrNotFoundFact,
+  isMethodOverridden,
   isNamedTenant,
   isShareOrGrantFact,
   normStr,
@@ -66,9 +68,13 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
     facts.push(f)
   }
   const onTarget = facts.filter(f => f.seq > anchor.seq && sameConcreteTarget(f, probe))
-  // C-BIND-2: each pre-probe control must be the probe's decoded operation, not merely the same path.
+  // C-BIND-2: each pre-probe control must be the probe's decoded operation, not merely the same path. R3-05 review: a
+  // method-override control witnesses a write verb, whose denial says nothing about the object's read audience.
   const pre = onTarget.filter(
-    f => f.seq < probe.seq && bindEvidence([operationRequirement(probe, f)]).bound,
+    f =>
+      f.seq < probe.seq &&
+      !isMethodOverridden(f) &&
+      bindEvidence([operationRequirement(probe, f)]).bound,
   )
   const anonDenied = pre.filter(f => isAnonFact(f) && cred(f) === '[]' && isAuthDenied(f))
   const selfDenied = pre.filter(
@@ -85,7 +91,8 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
   if (anonDenied.length === 0 || selfDenied.length === 0) return null
   // Every non-owner exchange on the target (before or after the probe) must be a denial / not-found.
   if (onTarget.some(f => normStr(f.actorPersona) !== vp && !isDeniedOrNotFoundFact(f))) return null
-  // A victim-tenant mutation after the controls may have published / shared the object before the probe.
+  // A named-tenant mutation after the controls (the victim publishing / sharing, or the attacker moving its own
+  // membership / context: R3-05 review) may have changed what the probe may read.
   const from = Math.min(latestSeq(anonDenied), latestSeq(selfDenied))
   if (
     facts.some(
@@ -94,7 +101,7 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
         f.seq < probe.seq &&
         !f.isReadOperation &&
         mutationMayHaveCommitted(f) &&
-        normStr(f.tenant) === vt,
+        isNamedTenant(normStr(f.tenant)),
     )
   )
     return null
