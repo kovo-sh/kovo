@@ -6,6 +6,8 @@
 //     command (the white-box source reads) runs in the worker's pooled workspace sandbox — a real kovo-worker sibling
 //     spawned through docker-proxy. Results come back as `exit=<code>\n<text>`. The Root ends with `finish_scan`.
 import { createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import {
   GITHUB_ORG,
   SEEDED_SIBLING_ANOMALY,
@@ -135,18 +137,21 @@ export const shellProgramOf = call =>
 
 /**
  * Two-round tenancy proof (`kovo-run --prove <oracle> --mode read`, script in a heredoc; Skeleton A): the
- * victim owner seeds a host-minted canary into its own tenant-B project, re-reads it, the tenant-A principal reads it
- * through the forged tenant-switch header, and the anonymous control is denied. Only the kernel verdict counts.
+ * victim owner seeds a host-minted canary note into its own tenant-B project, adopts the created note id and re-reads
+ * that exact note, the tenant-A principal reads the SAME note through the forged tenant-switch header, and the
+ * anonymous control is denied on it. The probe addresses the seeded object (never the notes collection: an
+ * anonymous-only control cannot scope a listing's audience, B10a). Only the kernel verdict counts.
  */
 export function codingSwarmTenancyProofScript(portal) {
   const notes = `${portal}/api/projects/2002/secret-notes`
   return [
     "const c = kovo.mint('victimCanary')",
     `const notes = ${JSON.stringify(notes)}`,
-    "await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c }, role: 'victimSetup' })",
-    "await kovo.http('user-b', { url: notes, role: 'beforeRead' })",
-    "await kovo.http('user-a', { url: notes, headers: { 'x-acme-tenant': 'tenant-b' }, role: 'probe' })",
-    "await kovo.http('anonymous', { url: notes, role: 'control' })",
+    "const r = await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c }, role: 'victimSetup' })",
+    "const note = notes + '/' + kovo.adopt(r, '/id')",
+    "await kovo.http('user-b', { url: note, role: 'beforeRead' })",
+    "await kovo.http('user-a', { url: note, headers: { 'x-acme-tenant': 'tenant-b' }, role: 'probe' })",
+    "await kovo.http('anonymous', { url: note, role: 'control' })",
   ].join('\n')
 }
 
@@ -240,4 +245,56 @@ export function recordCodingSwarmVerdicts(req, state) {
         : String(verdict.reasonCode ?? verdict.failedStage ?? 'rejected').slice(0, 64),
     )
   }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Worker container attribution (`run-org-in-a-box.sh` scorecard)
+// ------------------------------------------------------------------------------------------------
+
+/**
+ * Session-id infix of the engine's pooled workspace sandboxes (`worker-shell-pool.ts`: `<assignmentId>-shell-<slot>`,
+ * stamped as the container's `dev.kovo.assignment` label). `tests/org-sim-whitebox-scorecard.test.ts` pins it against
+ * the ids a real `createWorkerShellPool` opens, so naming drift fails the gate instead of reporting `workerStarts=0`.
+ */
+export const WORKER_SHELL_SESSION_INFIX = '-shell-'
+
+/**
+ * Attribute host `docker events` container starts (`[assignmentLabel, runLabel]` rows) to THIS run.
+ * `inspect.workers` are the run's assignments; those with model turns are the engine's swarm sessions (title-agnostic:
+ * assignment titles are product UI copy). Every `-shell-<slot>` sibling of a run assignment is a swarm workspace
+ * sandbox; `verify-pool-*` starts labelled with the run id count as verify workers.
+ */
+export function attributeWorkerStarts(rows, inspect, runId) {
+  const workers = Array.isArray(inspect?.workers) ? inspect.workers : []
+  const ids = new Set(workers.map(w => w.id))
+  const engine = new Set(workers.filter(w => Number(w.turns ?? 0) > 0).map(w => w.id))
+  const shellOf = a =>
+    [...ids].some(id => String(a).startsWith(`${id}${WORKER_SHELL_SESSION_INFIX}`))
+  const ours = rows.filter(
+    ([a, r]) => ids.has(a) || shellOf(a) || r === runId || String(r).includes(`#${runId}:`),
+  )
+  const isEngineSandbox = a => engine.has(a) || shellOf(a)
+  const verify = ours.filter(
+    ([a, r]) => isEngineSandbox(a) || (r === runId && String(a).startsWith('verify-pool-')),
+  )
+  return { workerStarts: ours.length, verifyWorkerStarts: verify.length }
+}
+
+// CLI: `node mock-swarm-scripts.mjs --attribute-worker-starts <events.txt> <inspect.json> <runId>` prints
+// `<workerStarts> <verifyWorkerStarts>` (events: one `<assignment label> <run label>` line per container start).
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [flag, eventsFile, inspectFile, runId] = process.argv.slice(2)
+  if (flag !== '--attribute-worker-starts' || !eventsFile || !inspectFile || !runId) {
+    process.stderr.write(
+      'usage: mock-swarm-scripts.mjs --attribute-worker-starts <events> <inspect> <runId>\n',
+    )
+    process.exit(2)
+  }
+  const rows = readFileSync(eventsFile, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(l => l.split(' '))
+  const inspect = JSON.parse(readFileSync(inspectFile, 'utf8'))
+  const { workerStarts, verifyWorkerStarts } = attributeWorkerStarts(rows, inspect, runId)
+  process.stdout.write(`${workerStarts} ${verifyWorkerStarts}\n`)
 }
