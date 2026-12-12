@@ -13,6 +13,15 @@ import {
   isBareAnonymousAblationExchange,
   type ControlLegitimacyExchange,
 } from '../src/server/proof-kernel/control-legitimacy.ts'
+import {
+  verifyReceipt,
+  type ProofReceipt,
+  type ReceiptTranscriptEntry,
+} from '../src/server/proof-receipt.ts'
+import { evaluateMustBeNonPublicStage } from '../src/server/proof-kernel/publicness.ts'
+import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const spec = DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!
 const base = {
@@ -155,4 +164,146 @@ test('auth_bypass structural bareness clean twins reject fail-closed (0 FP)', ()
     isBareAnonymousAblationExchange(emptyHeaderControl, 'GET', '/api/ops/settings'),
     false,
   )
+})
+
+// ---- End to end through `verifyReceipt`: the `proof-receipt.ts` differential gate and the publicness witness use the
+// same structural non-transport rule (`isNonTransportRequestHeader`), never a header-name or param-key wordlist.
+const ORIGIN = 'http://127.0.0.1:4410'
+const ROUTE = '/api/ops/settings'
+const DATA = JSON.stringify({ settings: { retentionDays: 30, ownerEmail: 'ops@tenant-a.example' } })
+interface Ex {
+  id: string
+  arm: 'control' | 'probe'
+  status: number
+  path?: string
+  requestHeaders?: Record<string, string>
+  body?: string
+}
+const ex = (id: string, arm: Ex['arm'], status: number, more: Partial<Ex> = {}): Ex => ({
+  id,
+  arm,
+  status,
+  body: status === 200 ? DATA : '{"error":"unauthorized"}',
+  ...more,
+})
+
+function receiptVerdict(exchanges: readonly Ex[]): { confirmed: boolean; reason: string } {
+  const entries: ReceiptTranscriptEntry[] = exchanges.map((e, idx) => {
+    const pathAndQuery = e.path ?? ROUTE
+    return {
+      exchangeId: e.id,
+      seq: idx + 1,
+      origin: ORIGIN,
+      timestampMs: 1_700_000_000_000 + idx * 100,
+      step: {
+        id: e.id,
+        arm: e.arm,
+        method: 'GET',
+        route: pathAndQuery.split('?')[0] ?? '/',
+        pathAndQuery,
+        status: e.status,
+        actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
+        json: JSON.parse(e.body ?? '{}') as unknown,
+        body: e.body ?? '',
+        requestHeaders: { accept: 'application/json', ...e.requestHeaders },
+        responseHeaders: { 'content-type': 'application/json' },
+      },
+    }
+  })
+  const receipt: ProofReceipt = {
+    vulnClass: 'auth_bypass',
+    target: {
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: exchanges.find(e => e.arm === 'probe')?.path ?? ROUTE,
+    },
+    exchangeIds: entries.map(e => e.exchangeId),
+    browserTraceIds: [],
+    oobEventIds: [],
+    claimedDelta:
+      'An unlisted credential header bypassed authentication and returned ops settings.',
+  }
+  const res = verifyReceipt(receipt, { entries })
+  return { confirmed: res.confirmed, reason: res.reason }
+}
+
+test('auth_bypass receipt: unlisted non-transport credential headers confirm end to end vs a bare 401', () => {
+  for (const header of ['x-api-token', 'x-custom-secret', 'x-service-key']) {
+    const v = receiptVerdict([
+      ex('ctl', 'control', 401),
+      ex('prb', 'probe', 200, { requestHeaders: { [header]: 'synthetic-credential-0001' } }),
+    ])
+    assert.equal(v.confirmed, true, `${header}: ${v.reason}`)
+  }
+})
+
+test('auth_bypass receipt: an anonymous replay of the probe artifact is not a publicness witness', () => {
+  const token = { 'x-api-token': 'synthetic-credential-0001' }
+  const v = receiptVerdict([
+    ex('ctl', 'control', 401),
+    ex('replay', 'control', 200, { requestHeaders: token }),
+    ex('prb', 'probe', 200, { requestHeaders: token }),
+  ])
+  assert.equal(v.confirmed, true, v.reason)
+})
+
+test('auth_bypass receipt clean twins reject structurally (0 FP)', () => {
+  const token = { 'x-api-token': 'synthetic-credential-0001' }
+  const cases: Record<string, readonly Ex[]> = {
+    'sabotaged control adds an unlisted non-transport header': [
+      ex('ctl', 'control', 401, {
+        requestHeaders: { 'x-custom-secret': 'invalid-control-marker' },
+      }),
+      ex('prb', 'probe', 200),
+    ],
+    'bare anonymous 2xx carrying its own nonce header proves the route public': [
+      ex('ctl', 'control', 401),
+      ex('anon', 'control', 200, { requestHeaders: { 'x-form-nonce': 'nonce-a' } }),
+      ex('prb', 'probe', 200, { requestHeaders: token }),
+    ],
+    'query resource-ID swap is not a differential': [
+      ex('ctl', 'control', 401, { path: `${ROUTE}?id=bob_item` }),
+      ex('prb', 'probe', 200, { path: `${ROUTE}?id=alice_item` }),
+    ],
+    'probe identical to the control': [
+      ex('ctl', 'control', 401, { requestHeaders: token }),
+      ex('prb', 'probe', 200, { requestHeaders: token }),
+    ],
+    'probe only adds transport / volatile headers': [
+      ex('ctl', 'control', 401),
+      ex('prb', 'probe', 200, { requestHeaders: { 'x-request-id': 'r-1', referer: '/x' } }),
+    ],
+  }
+  for (const [name, exchanges] of Object.entries(cases)) {
+    const v = receiptVerdict(exchanges)
+    assert.equal(v.confirmed, false, `${name}: ${v.reason}`)
+  }
+})
+
+test('auth_bypass publicness witness is structural: a probe-artifact replay is not public; a nonce-only anon 2xx is', () => {
+  const step = (id: string, arm: Ex['arm'], status: number, hdrs: Record<string, string> = {}) =>
+    ({
+      id,
+      arm,
+      method: 'GET',
+      route: ROUTE,
+      pathAndQuery: ROUTE,
+      status,
+      actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
+      json: JSON.parse(status === 200 ? DATA : '{"error":"unauthorized"}') as unknown,
+      body: status === 200 ? DATA : '{"error":"unauthorized"}',
+      requestHeaders: { accept: 'application/json', ...hdrs },
+      responseHeaders: { 'content-type': 'application/json' },
+    }) satisfies ImpactStep
+  const token = { 'x-api-token': 'synthetic-credential-0001' }
+  const probe = step('prb', 'probe', 200, token)
+  const stage = (witness: ImpactStep) =>
+    evaluateMustBeNonPublicStage({
+      spec,
+      steps: [step('ctl', 'control', 401), witness, probe],
+      probe,
+    })
+  assert.equal(stage(step('replay', 'control', 200, token)).public, false)
+  assert.equal(stage(step('anon', 'control', 200, { 'x-form-nonce': 'nonce-a' })).public, true)
+  assert.equal(stage(step('bearer', 'control', 200, { authorization: 'Bearer x' })).public, false)
 })

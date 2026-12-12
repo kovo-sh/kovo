@@ -1,8 +1,10 @@
 /**
  * Proof Kernel — Single Fail-Closed Reflection & Carrier Normalization Stage (`R3-17`).
- * Pure leaf module (zero runtime imports from other `src/server/*` modules).
+ * Near-leaf module: its one runtime import is the kernel volatile trace-header predicate.
  * Owns `normalizeRequestCarrier()` and all oracle echo/anti-reflection predicates.
  */
+
+import { isVolatileTransportHeader } from '../kernel/support/request-credentials.ts'
 
 export interface RequestCarrierInput {
   pathAndQuery?: string | null | undefined
@@ -55,15 +57,51 @@ export interface SignedUrlResponseInput {
   responseHeaders?: Record<string, string> | null
 }
 
-/** Single authoritative regex for authentication, session, bypass, and signature request headers (`R3-17`). */
+/**
+ * RFC 9110 / Fetch transport headers, W3C Trace Context and host-set trace headers that never carry a principal (exact
+ * names). The one authoritative structural allowlist: any other request header is a potential credential / bypass carrier.
+ */
+export const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'content-type',
+  'content-length',
+  'user-agent',
+  'host',
+  'origin',
+  'referer',
+  'connection',
+  'cache-control',
+  'pragma',
+  'x-requested-with',
+  'sec-fetch-dest',
+  'sec-fetch-mode',
+  'sec-fetch-site',
+  'traceparent',
+  'tracestate',
+  'x-kovo-trace-id',
+  'x-kovo-verify-nonce',
+  'x-kovo-sdk-version',
+])
+
+/**
+ * The one structural credential / bypass carrier rule (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`, no header-name wordlist):
+ * a lowercase request header name outside `TRANSPORT_HEADERS` and the volatile trace set may carry a credential or bypass.
+ */
+export function isNonTransportRequestHeader(lower: string): boolean {
+  return !TRANSPORT_HEADERS.has(lower) && !isVolatileTransportHeader(lower)
+}
+
+/**
+ * Host-side (`verify/coding-prove`) credential-stripping vocabulary for anonymous replay and CSRF-carrier selection only.
+ * The confirmation kernel never decides on it (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`): kernel credential / bypass
+ * carriers are structural (`isNonTransportRequestHeader` above).
+ */
 export const AUTH_OR_BYPASS_HEADER_RE =
   /^(?:authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth(?:[-_][a-z0-9_-]+)?|x-access-token|x-token(?:[-_][a-z0-9_-]+)?|x-session(?:[-_][a-z0-9_-]+)?|x-user(?:name|[-_][a-z0-9_-]+)?|x-forwarded-(?:for|host|proto|user|email|groups|roles|uri|url)|x-original-(?:url|uri|forwarded-for)|x-rewrite-url|x-real-ip|x-client-ip|x-remote-(?:user|addr|ip)|x-custom-ip-authorization|x-admin(?:[-_][a-z0-9_-]+)?|x-role(?:s)?|x-impersonate(?:[-_][a-z0-9_-]+)?|x-internal(?:[-_][a-z0-9_-]+)?|x-bypass(?:[-_][a-z0-9_-]+)?|x-middleware-(?:subrequest|invoke)|forwarded|client-ip|true-client-ip|cf-connecting-ip|x-tenant(?:[-_][a-z0-9_-]+)?|x-signature|x-hub-signature(?:[-_][a-z0-9_-]+)?)$/i
 
-/** Single authoritative regex for authentication and bypass query/body parameter keys (`R3-17`). */
-export const AUTH_BYPASS_PARAM_KEY_RE =
-  /^(?:token|access_?token|id_?token|auth|auth_?token|jwt|session|session_?id|sid|api_?key|apikey|key|sig|signature|bypass|admin|is_?admin|role|impersonate|as_?user|user|user_id|uid|override|debug|password|passcode|otp|code|assertion|saml|credential|claims)$/i
-
-const TRANSPORT_HEADERS: ReadonlySet<string> = new Set(
+const CARRIER_TRANSPORT_HEADERS: ReadonlySet<string> = new Set(
   (
     'host content-length content-type accept accept-encoding accept-language connection user-agent date ' +
     'cache-control pragma upgrade-insecure-requests'
@@ -79,7 +117,7 @@ const INVIS_FMT_RE =
   /[\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/g
 
 const isTransportHeader = (lk: string): boolean =>
-  TRANSPORT_HEADERS.has(lk) || SEC_FETCH_HEADER_RE.test(lk)
+  CARRIER_TRANSPORT_HEADERS.has(lk) || SEC_FETCH_HEADER_RE.test(lk)
 const isHexDigitCode = (c: number): boolean =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
 const safeJsonText = (value: unknown): string => {

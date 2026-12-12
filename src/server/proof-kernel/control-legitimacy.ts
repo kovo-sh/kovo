@@ -14,10 +14,9 @@ import {
   isHttpDeniedOrNotFound,
 } from '../kernel/fact-graph/predicates.ts'
 import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-outcome.ts'
-import { TRANSPORT_HEADERS } from '../kernel/support/missing-authentication.ts'
-import { isVolatileTransportHeader } from '../kernel/support/request-credentials.ts'
+import { isPrincipalCredentialHeader } from '../core/http/credential-headers.ts'
 import {
-  AUTH_OR_BYPASS_HEADER_RE,
+  isNonTransportRequestHeader,
   normalizeRequestCarrier,
   swapsQueryObjectId,
 } from './reflection.ts'
@@ -331,8 +330,8 @@ function isCredentialFreeOn(
 /** Request headers outside the structural transport allowlists (present even when empty-valued). */
 const nonTransportHeaders = (e: ControlLegitimacyExchange | null): Record<string, string> =>
   Object.fromEntries(
-    Object.entries(canonicalHeaderMap(e?.requestHeaders)).filter(
-      ([k]) => !TRANSPORT_HEADERS.has(k) && !isVolatileTransportHeader(k),
+    Object.entries(canonicalHeaderMap(e?.requestHeaders)).filter(([k]) =>
+      isNonTransportRequestHeader(k),
     ),
   )
 /** Non-empty-valued query pairs (an empty key is left to the contract-parity extraneous-query stage). */
@@ -614,7 +613,7 @@ function checkPriorIssuedLoginToken(
     if (stripped.length >= 12) candidateTokens.add(stripped)
   }
   for (const [k, v] of Object.entries(prbHeaders)) {
-    if (k !== 'cookie' && AUTH_OR_BYPASS_HEADER_RE.test(k) && v !== ctlHeaders[k]) addCandidate(v)
+    if (k !== 'cookie' && isNonTransportRequestHeader(k) && v !== ctlHeaders[k]) addCandidate(v)
   }
   const ctlQuery = parseQueryMap(control.pathAndQuery)
   for (const [k, v] of Object.entries(parseQueryMap(probe.pathAndQuery)))
@@ -790,8 +789,9 @@ function checkControlContractParity(
 
 /**
  * SE-53-09: a denied same-verb control that drops a non-credential request header the probe carried (e.g. an
- * anti-forgery token) is denied by its own omission, not by the boundary. Credential/bypass carriers (the persona or
- * bypass axis), header-borne contract axes, and representation metadata on a payload-axis contract are exempt.
+ * anti-forgery token) is denied by its own omission, not by the boundary. Exempt: principal credentials (the canonical
+ * credential vocabulary or host-attested custody names: the persona axis), bypass-axis contracts, and representation
+ * metadata on a payload-axis contract. No header-name wordlist (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`).
  */
 function controlOmittedProbeHeaders(
   control: ControlLegitimacyExchange,
@@ -822,8 +822,7 @@ function controlOmittedProbeHeaders(
       k =>
         Boolean(prb[k]) &&
         !ctl[k] &&
-        !AUTH_OR_BYPASS_HEADER_RE.test(k) &&
-        !credential.has(k) &&
+        !isPrincipalCredentialHeader(k, credential) &&
         !(payloadAxis && k.startsWith('content-')),
     )
     .sort()
@@ -873,8 +872,8 @@ function checkControlSelfSabotage(
         return sabotage('control carried a cookie absent from the probe')
       continue
     }
-    if (AUTH_OR_BYPASS_HEADER_RE.test(k) && !(prbHeaders[k] ?? '').trim()) {
-      return sabotage('control carried an extra auth header absent from the probe')
+    if (isNonTransportRequestHeader(k) && !(prbHeaders[k] ?? '').trim()) {
+      return sabotage('control carried an extra non-transport header absent from the probe')
     }
   }
   if (ctlWire) {

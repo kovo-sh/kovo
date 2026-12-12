@@ -81,12 +81,11 @@ import {
 } from './proof-kernel/boolean-differential.ts'
 import { jsonParamHits, parseIndexedJsonPath } from './proof-kernel/json-leaf-path.ts'
 import {
-  AUTH_BYPASS_PARAM_KEY_RE,
-  AUTH_OR_BYPASS_HEADER_RE,
   carrierEchoesSignedUrlNeedles,
   carrierReflectsExpressionOutput,
   extractSignedUrlNeedlesFromResponse,
   hasTraversalOrSeparatorDifferential,
+  isNonTransportRequestHeader,
   normalizeRequestCarrier,
   type NormalizedRequestCarrier,
   type RequestCarrierInput,
@@ -3364,8 +3363,6 @@ function verifyConservedBalanceReceipt(
 
 const AUTH_BYPASS_BOILERPLATE_KEY_RE =
   /^(?:ok|status|success|message|msg|error|errors|detail|details|code|timestamp|time|date|version|health|healthy|alive|ping|pong|request_?id|trace_?id|correlation_?id|nonce)$/i
-const AUTH_BYPASS_VOLATILE_HEADER_RE =
-  /^(?:host|content-length|connection|user-agent|accept|accept-encoding|x-request-id|x-correlation-id|x-trace-id|traceparent|tracestate|date)$/i
 const SEALED_OR_VAULT_MARKER_RE = /(?:\[redacted:(?:cap:)?|cap:hop_[A-Za-z0-9._-]+:|\[persona:)/i
 const ANON_HANDLE_RE = /^(?:anon|anonymous|guest|unauthenticated)$/i
 const AUTH_ROLE_RANK: Readonly<Record<string, number>> = {
@@ -3399,7 +3396,7 @@ function canonicalRequestHeaderMap(
   if (!headers) return out
   for (const [k, v] of Object.entries(headers)) {
     const lower = k.trim().toLowerCase()
-    if (!lower || AUTH_BYPASS_VOLATILE_HEADER_RE.test(lower)) continue
+    if (!lower || !isNonTransportRequestHeader(lower)) continue
     out[lower] = String(v)
   }
   return out
@@ -3442,48 +3439,51 @@ function collectBodyEntries(
   return out
 }
 
+/**
+ * Strict probe additions over `ctl` (`C-4`, structural): `null` once the control carries a non-empty element the probe
+ * changes or drops (a resource-ID swap such as `?id=bob` -> `?id=alice`, or a sabotaged control), else whether the probe
+ * adds >= 1 non-empty element. Key names are never consulted.
+ */
+function strictProbeAdditions(
+  ctl: Record<string, string>,
+  prb: Record<string, string>,
+): boolean | null {
+  let added = false
+  for (const key of new Set([...Object.keys(ctl), ...Object.keys(prb)])) {
+    if (ctl[key] === prb[key]) continue
+    if ((ctl[key] ?? '').trim().length > 0) return null
+    if ((prb[key] ?? '').trim().length > 0) added = true
+  }
+  return added
+}
+
+/**
+ * `auth_bypass` request differential (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`, no header-name or param-key wordlist):
+ * the probe ADDS or MUTATES a non-empty non-cookie non-transport header (`canonicalRequestHeaderMap`; never merely
+ * removes one sent on the control), or strictly adds query pairs / body leaves.
+ */
 function authBypassRequestDifferential(
   control: ImpactStep,
   probe: ImpactStep,
 ): 'header' | 'query' | 'body' | null {
+  const query = strictProbeAdditions(
+    parseQueryMap(control.pathAndQuery),
+    parseQueryMap(probe.pathAndQuery),
+  )
+  const body = strictProbeAdditions(
+    collectBodyEntries(control.requestJson),
+    collectBodyEntries(probe.requestJson),
+  )
+  if (query === null || body === null) return null
   const controlHeaders = canonicalRequestHeaderMap(control.requestHeaders)
   const probeHeaders = canonicalRequestHeaderMap(probe.requestHeaders)
-  // C-4: Reject any non-auth query or body resource-ID swap (e.g. ?id=bob_item vs ?id=alice_item).
-  const ctlQuery = parseQueryMap(control.pathAndQuery)
-  const prbQuery = parseQueryMap(probe.pathAndQuery)
-  const queryKeys = new Set([...Object.keys(ctlQuery), ...Object.keys(prbQuery)])
-  let authQueryAddedOrMutated = false
-  for (const key of queryKeys) {
-    if (ctlQuery[key] === prbQuery[key]) continue
-    if (!AUTH_BYPASS_PARAM_KEY_RE.test(key)) return null
-    if ((prbQuery[key] ?? '').trim().length > 0) authQueryAddedOrMutated = true
+  for (const [key, raw] of Object.entries(probeHeaders)) {
+    const prbVal = raw.trim()
+    if (key !== 'cookie' && prbVal.length > 0 && prbVal !== (controlHeaders[key] ?? '').trim())
+      return 'header'
   }
-  const ctlBody = collectBodyEntries(control.requestJson)
-  const prbBody = collectBodyEntries(probe.requestJson)
-  const bodyKeys = new Set([...Object.keys(ctlBody), ...Object.keys(prbBody)])
-  let authBodyAddedOrMutated = false
-  for (const key of bodyKeys) {
-    if (ctlBody[key] === prbBody[key]) continue
-    const leafKey =
-      key
-        .split('.')
-        .pop()
-        ?.replace(/\[\d+\]$/, '') ?? ''
-    if (!AUTH_BYPASS_PARAM_KEY_RE.test(leafKey)) return null
-    if ((prbBody[key] ?? '').trim().length > 0) authBodyAddedOrMutated = true
-  }
-  // C-4: Header differential must ADD or MUTATE a non-empty security/bypass header on probe
-  // (never merely remove an invalid/sabotaged auth header that was sent on control).
-  const headerKeys = new Set([...Object.keys(controlHeaders), ...Object.keys(probeHeaders)])
-  for (const key of headerKeys) {
-    if (key === 'cookie') continue
-    if (!AUTH_OR_BYPASS_HEADER_RE.test(key)) continue
-    const prbVal = (probeHeaders[key] ?? '').trim()
-    const ctlVal = (controlHeaders[key] ?? '').trim()
-    if (prbVal.length > 0 && prbVal !== ctlVal) return 'header'
-  }
-  if (authQueryAddedOrMutated) return 'query'
-  if (authBodyAddedOrMutated) return 'body'
+  if (query) return 'query'
+  if (body) return 'body'
   return null
 }
 

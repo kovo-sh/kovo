@@ -40,9 +40,51 @@ The bare rule is structural, with no wordlist:
     - An empty-valued header.
 - Parity corpus: `r305-auth-bypass-structural-header-fp`, signature `proof_receipt/auth_bypass:oracle_disagreement`. It confirms on the pre-fix tree and is rejected after the fix.
 
+## All-caller cutover (stream 2, 2026-12-11)
+
+`isNonTransportRequestHeader` is now the one structural credential or bypass carrier rule in the confirmation kernel.
+It lives in `proof-kernel/reflection.ts`, a near-leaf module, and covers `TRANSPORT_HEADERS` (moved there from
+`kernel/support/missing-authentication.ts`, which imports it back) plus `isVolatileTransportHeader`. The move keeps
+`publicness.ts` from importing `missing-authentication.ts`, which already imports `publicness.ts` (`check-unwired`
+cycle). No kernel caller reads a header-name or param-key wordlist any more.
+
+| Caller                                               | Before                             | After                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `proof-receipt.ts` `authBypassRequestDifferential`   | Both wordlists                     | Header: the probe adds or mutates a non-empty non-cookie non-transport header. Query and body: strict probe additions only, so any control element the probe changes or drops (for example a `?id=` swap) is never a differential (`C-4`).                                           |
+| `proof-receipt.ts` `canonicalRequestHeaderMap`       | Local volatile-header regex        | Keeps non-transport headers only. The local regex is deleted.                                                                                                                                                                                                                        |
+| `publicness.ts` `stepCarriesAuthOrSignatureArtifact` | Header wordlist                    | A witness is not bare if it carries a principal credential (`isPrincipalCredentialHeader`, the host custody vocabulary) or replays a probe non-transport header value byte for byte. Witnesses carrying only their own nonce still dismiss (`c53-k3-r305-anon-write-publicness-fp`). |
+| `control-legitimacy.ts` `checkPriorIssuedLoginToken` | Header wordlist                    | Every non-transport probe header is a candidate (rejection only).                                                                                                                                                                                                                    |
+| `control-legitimacy.ts` `controlOmittedProbeHeaders` | Header wordlist and attested names | Exempts only principal credentials (`isPrincipalCredentialHeader` over the attested wire names). A control omitting any other probe header is self-sabotaged (rejection only).                                                                                                       |
+| `control-legitimacy.ts` `checkControlSelfSabotage`   | Header wordlist                    | A control carrying any non-empty non-transport header absent from the probe is sabotaged (rejection only).                                                                                                                                                                           |
+| `reflection.ts` `AUTH_BYPASS_PARAM_KEY_RE`           | Exported                           | Deleted (zero callers).                                                                                                                                                                                                                                                              |
+
+Pins: `tests/kernel-auth-bypass-structural-header.test.ts` covers the following through `verifyReceipt`:
+
+- `x-api-token`, `x-custom-secret` and `x-service-key` confirm end to end against a bare `401`.
+- A probe-artifact replay is not a publicness witness. This was checked by reverting `publicness.ts` alone.
+- Clean twins all reject: a sabotaged unlisted-header control, an anonymous nonce `2xx`, a query ID swap, an identical probe, and transport-only additions.
+
+Other updates:
+
+- The fuzzer FN ledger entry `auth_bypass:nonstandard_identity_header` is removed (ratchet win).
+- The `micro-exercises-ref-proofs.test.ts` ex9 `/api/settings` vuln pin now expects `confirmed`.
+
 ## Residual (outside this lease)
 
-- **`proof-receipt.ts` differential gate:** the `auth_bypass` differential gate (around line 3458, "no distinct auth header, forged token, bypass parameter") still uses both wordlists. An `x-api-token`-only probe is still rejected there, so the original benchmark case does not confirm end to end yet.
-- **`publicness.ts`:** `stepCarriesAuthOrSignatureArtifact` has the same gap.
-- **`micro-exercises-ref-proofs.test.ts`:** `tests/micro-exercises-ref-proofs.test.ts` pins the ex9 vuln reason as `missing_anonymous_ablation`, with the comment "remaining kernel seam gap". After this fix it advances to `publicness`, and the pin needs that one-line update.
-- **The two regexes in `reflection.ts`** keep live callers in `proof-receipt.ts`, `publicness.ts`, the coding-prove host and the sabotage stages in `control-legitimacy.ts`, so they are not deleted here.
+- **`AUTH_OR_BYPASS_HEADER_RE` stays in `reflection.ts`, documented as host-side only.** Its remaining callers are the
+  host coding-prove credential strippers: `verify/coding-prove/prove-host-dispatch.ts` (anonymous replay headers) and
+  `prove-csrf-token-carrier.ts`. Moving them to `isNonTransportRequestHeader` needs those files and
+  `tests/coding-prove-anon-control-twin.test.ts` leased.
+- **ex9 `/admin/settings` 307 control:** this arm still yields `missing_anonymous_ablation`. It is not a wordlist gap; the same probe confirms against the `401` control.
+- **Query and body strict additions are key-name free.** A strictly added query pair (for example `/items` `401` vs `/items?id=5` `200`) is accepted as a differential when a bare anonymous `401` ablation exists. This matches the stream-1 ablation rule. Publicness and the loose permit-all witness stay the backstops.
+
+## Stream-1 residuals
+
+The cutover above closes all four stream-1 residuals:
+
+- the `proof-receipt.ts` differential gate;
+- `publicness.ts`;
+- the ex9 micro-exercise pin;
+- `AUTH_BYPASS_PARAM_KEY_RE`.
+
+`AUTH_OR_BYPASS_HEADER_RE` remains only as noted above.
