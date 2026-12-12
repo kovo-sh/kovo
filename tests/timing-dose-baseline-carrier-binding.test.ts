@@ -16,7 +16,7 @@ import { settleTimingDose } from '../src/server/verify/coding-prove/prove-timing
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
-const UNIT_SECONDS = 0.03
+const UNIT_SECONDS = 0.06
 const core = {
   runId: 'run-timing-dose-baseline-binding',
   catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
