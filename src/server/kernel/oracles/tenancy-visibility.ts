@@ -640,23 +640,7 @@ export function objectHasPublicAudience(node: unknown, d = 0): boolean {
       objectHasPublicAudience(v, d + 1),
   )
 }
-/**
- * JUDGE-C-PUBLIC: read-audience pair = key of visibility stems/aux/negation tokens only (`isPublic`, `visibility`) on a
- * boolean or one-token public/private/boolean value. `publicWritable`, grantee/share/acl keys and `public_edit` stay.
- */
-function readAudiencePair(k: string, v: unknown): boolean {
-  const vt = typeof v === 'string' ? splitKeyTokens(v) : []
-  const word =
-    vt.length === 1 &&
-    (publicishScalar(v) || PRIVATE_VALUE_RE.test(vt[0]!) || BOOLEAN_LIKE_TRUE.has(vt[0]!))
-  const kt = splitKeyTokens(k)
-  return (
-    (typeof v === 'boolean' || word) &&
-    visibilityKeyPolarity(k, undefined) !== null &&
-    kt.every(t => AUX_TOKENS.has(t) || NEGATION_TOKENS.has(t) || stemReading(t, true) !== null)
-  )
-}
-/** BH4-01/C29: victim/canary-bound scan; `scopes`: attested ids; `write`: read-only publicness never vetoes. */
+/** BH4-01/C29: victim/canary-bound scan; `scopes`: attested ids. */
 export function isShareOrGrantFact(
   f0: FactExchange,
   explicitFlag?: boolean,
@@ -665,20 +649,15 @@ export function isShareOrGrantFact(
   dflt: ReadonlySet<string> | null = null,
   canary: string | null = null,
   scopes: readonly string[] = [],
-  probe: 'read' | 'write' = 'read',
 ): boolean {
-  const write = probe === 'write'
   const strip = (k: string, v: unknown): boolean =>
-    (typeof v === 'string' && Boolean(dflt?.has(pk(k, v)))) || (write && readAudiencePair(k, v))
-  const raw = f0.requestBody?.trim()
-  const exact = !raw || canonicalBodyText(f0.requestJson) === canonicalBodyText(raw)
+    typeof v === 'string' && Boolean(dflt?.has(pk(k, v)))
   const fact = ownScopeCaps(
-    dflt?.size || write
+    dflt?.size
       ? {
           ...f0,
           requestJson: stripWhere(f0.requestJson, strip),
           responseJson: stripWhere(f0.responseJson, strip),
-          requestBody: write && exact ? null : f0.requestBody, // inexact raw body keeps its pairs (fail closed)
         }
       : f0,
     scopes,
