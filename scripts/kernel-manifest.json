@@ -70,6 +70,7 @@
     "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
     "src/server/kernel/oracles/tenancy-secondary-fk.ts",
     "src/server/kernel/oracles/tenancy-server-defaults.ts",
+    "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
     "src/server/kernel/oracles/tenancy-visibility.ts",
     "src/server/kernel/oracles/tenancy-window-soundness.ts",
     "src/server/kernel/oracles/timing-dose.ts",
@@ -1314,6 +1315,16 @@
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
     {

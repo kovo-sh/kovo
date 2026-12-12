@@ -582,6 +582,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c26-fp-link-role-default-reach-authenticated': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-link-role-sent-by-owner': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-link-role-no-controls': { mode: 'read', anchor: 'setup' },
+  // TENANCY-VISIBILITY-WIRE-CONTROL: anon + attacker-self denials only AFTER the probe never lift the lexical veto.
+  'r305-tenancy-visibility-public-no-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['self_same_object'],
+    seq: { setup: 1, prb: 2, anon_same_object: 3, self_same_object: 4 },
+  },
   'c26-fp-role-default-shared-container-pair-strip': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   // pmr-6a621b81fdb4 R3-05 pins: key names never pick strippable role/grant defaults behind the live-control gate.
   'c26-fp-access-level-external-default-strip': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
