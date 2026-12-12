@@ -11,6 +11,7 @@
  * only path. Registering a key with any other kind fails to compile (`satisfies` below).
  */
 
+import { isAbsolute, resolve } from 'node:path'
 import { KOVO_PATH_ENV_KEYS, resolveKovoDataDir } from './kovo-paths.ts'
 
 /** The only legal config key kinds. Adding `'pipeline'` here is forbidden by AGENTS.md. */
@@ -176,6 +177,12 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
     kind: 'safety',
     summary: 'Docker daemon endpoint; tcp/http(s) endpoints are unconditionally egress-denied.',
   },
+  canaryRelaySocket: {
+    env: 'KOVO_CANARY_RELAY_SOCKET',
+    kind: 'safety',
+    summary:
+      'Absolute host AF_UNIX path the OOB canary broker serves as the attested relay source class (fail-closed).',
+  },
   ...TARGET_LOAD_DESCRIPTORS,
   ...LLM_RUNTIME_DESCRIPTORS,
   ...MODEL_ENV_DESCRIPTORS,
@@ -241,6 +248,15 @@ export interface EngineRunConfig {
   readonly llmCassettePlaybackPath: string
   /** Trimmed record path, or `''` when unset OR when playback is active (playback wins). */
   readonly llmCassetteRecordPath: string
+}
+
+/**
+ * OOB canary relay slice. Built separately from `KovoConfig` so the frozen app-level shape stays pinned; the run
+ * lifecycle reads it through `readCanaryRelayConfig()` in `index.ts`.
+ */
+export interface CanaryRelayConfig {
+  /** Validated absolute `KOVO_CANARY_RELAY_SOCKET`, or `null` when unset / empty. */
+  readonly relaySocketPath: string | null
 }
 
 /**
@@ -324,6 +340,26 @@ function parsePositiveNumber(raw: string | undefined): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
+// kovo-cap: physical: Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL.
+const UNIX_SOCKET_PATH_MAX_BYTES = 107
+
+/**
+ * Fail-closed AF_UNIX socket path: absolute, already normalized (no `..`, `//`, or trailing `/`), NUL-free, and
+ * within `sun_path`. Throws naming the env key; never silently drops a set-but-invalid value.
+ */
+function parseUnixSocketPath(envKey: string, raw: string): string {
+  const reject = (why: string): never => {
+    throw new Error(`${envKey} is invalid: ${why}.`)
+  }
+  if (raw.includes('\0')) reject('it contains a NUL byte')
+  if (!isAbsolute(raw)) reject('it must be an absolute path')
+  if (resolve(raw) !== raw) reject('it must be a normalized path (no "..", "//", or trailing "/")')
+  const bytes = Buffer.byteLength(raw)
+  if (bytes > UNIX_SOCKET_PATH_MAX_BYTES)
+    reject(`it is ${bytes} bytes; AF_UNIX sun_path allows at most ${UNIX_SOCKET_PATH_MAX_BYTES}`)
+  return raw
+}
+
 // ---------------------------------------------------------------------------
 // Builders
 // ---------------------------------------------------------------------------
@@ -356,6 +392,15 @@ function buildTargetLoadOverrides(env: ConfigEnv): TargetLoadOverrides {
     if (raw !== undefined) out[knob] = parseTargetLoadKnob(knob, raw)
   }
   return Object.freeze(out)
+}
+
+/** Parse only the OOB canary relay slice (pure path validation; `index.ts` checks the parent directory). */
+export function buildCanaryRelayConfig(env: ConfigEnv): Readonly<CanaryRelayConfig> {
+  const key = KOVO_CONFIG_KEYS.canaryRelaySocket.env
+  const raw = env[key]
+  return Object.freeze({
+    relaySocketPath: raw === undefined || raw === '' ? null : parseUnixSocketPath(key, raw),
+  })
 }
 
 /** Pure: env snapshot → deeply frozen, typed `KovoConfig`. Never reads `process.env` itself. */
