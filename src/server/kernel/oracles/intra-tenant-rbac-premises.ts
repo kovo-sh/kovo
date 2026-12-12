@@ -24,6 +24,7 @@ import {
 import {
   collectSubjectIds,
   credKey,
+  markerSwapLeaves,
   requestTokens,
   samePathAndQuery,
 } from './intra-tenant-rbac-helpers.ts'
@@ -94,6 +95,8 @@ export interface DynamicPremiseContext {
   readonly tenant: string
   readonly atLeast: (role: string | null) => boolean
   readonly privControlKey: string | null
+  /** Host readback marker (validated host shape) or `null`; the privileged-control window exemption binds to it. */
+  readonly readbackMarker: string | null
 }
 export type DynamicCheckResult =
   | { readonly ok: true }
@@ -253,6 +256,8 @@ function isStrictAuthzDenial(f: FactExchange): boolean {
  * identities (`actorSubject` + custody; none attested or undecodable request => fail closed).
  * R3-05 (C59-W3-K4B): the actor's identities also include its alive-anchored self set (`aliveSelf`), so a control
  * naming the actor by an alias its own read exposes (not the attested subject) still contaminates.
+ * R3-05 (C59 review 9): the exempt control's request must also be the probe's own request modulo the host-marker leaf;
+ * any extra or differing leaf (e.g. a group / role / ACL reference the actor holds without being named) contaminates.
  */
 function hasInterveningWindowMutation(
   ctx: DynamicPremiseContext,
@@ -269,7 +274,7 @@ function hasInterveningWindowMutation(
       mut.exchangeId === ctx.privControlKey
         ? ctx.graph.exchangesById.get(mut.exchangeId)
         : undefined
-    if (!cf || ids.size === 0 || namesSelf(cf, ids)) return true
+    if (!cf || ids.size === 0 || namesSelf(cf, ids) || !swapOnly(cf, ctx)) return true
   }
   return false
 }
@@ -434,6 +439,13 @@ function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows |
   }
   const walk = walkJsonBounded(root, leafVisitor(onLeaf, { skipObject, onObjectEnd }))
   return walk.kind === 'complete' ? { direct, subtree } : null
+}
+/** Control body == probe body except probe host-marker leaves swapped for a benign scalar (no marker: identical). */
+const swapOnly = (cf: FactExchange, ctx: DynamicPremiseContext): boolean => {
+  const [p, c] = [ctx.pf, cf].map(f => f.requestJson ?? f.requestBody ?? null)
+  return ctx.readbackMarker
+    ? markerSwapLeaves(p, c, ctx.readbackMarker, 0) >= 0
+    : canonicalBodyText(p) === canonicalBodyText(c)
 }
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)

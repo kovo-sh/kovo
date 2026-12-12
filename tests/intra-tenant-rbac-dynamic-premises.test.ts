@@ -1235,6 +1235,21 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       status: 200,
       responseJson: { data: { updateProjectById: { id: 'ev_0', label: MARK } } },
     }),
+    // The privileged control is the probe's own request modulo the marker leaf (window exemption, R3-05 C59 review 9).
+    privilegedControlExchange: ownerEx({
+      exchangeId: 'priv',
+      seq: 4,
+      method: 'POST',
+      path: '/graphql',
+      requestBody: {
+        operationName: 'updateProjectById',
+        query:
+          'mutation updateProjectById($id: ID!, $label: String!) { updateProjectById(id: $id, label: $label) { id label } }',
+        variables: { id: 'ev_0', label: 'owner-set' },
+      },
+      status: 200,
+      responseJson: { data: { updateProjectById: { id: 'ev_0', label: 'owner-set' } } },
+    }),
     premise: {
       kind: 'dynamic_sibling_denial',
       hostVerified: true,
