@@ -42,12 +42,12 @@ export type RunTimeHorizon =
  * (`provider-stall-credit.ts`): `deadlineMs` is a live read (base deadline + credited discarded provider waits), so
  * the turn driver and every run-limit check that reads it see one clock instead of a frozen base number. Clamp-inner:
  * the credited deadline never passes `hardStopMs - wrapReserveMs`, so no credit outlives the operator's wall clock.
+ * The hard stop itself is consumed by the ledger and surfaced only on clamped grants (`onCreditClamped`), never
+ * re-exposed as a horizon field (the outer stop timers own it).
  */
 export interface StallCreditedRunTimeHorizon extends Extract<RunTimeHorizon, { kind: 'bounded' }> {
   /** Effective deadline right now (read at call time; never capture it); always `<= hardStopMs - wrapReserveMs`. */
   readonly deadlineMs: number
-  /** The operator's wall-clock stop the outer abort timers fire at (epoch ms). */
-  readonly hardStopMs: number
   /** Milliseconds left before the effective deadline (negative once past it). */
   remainingMs(nowMs?: number): number
   /** Credit one discarded provider attempt onto the deadline (`null`: not a provider outage). */
@@ -66,7 +66,6 @@ export function createStallCreditedRunTimeHorizon(input: {
   return {
     kind: 'bounded',
     signal: input.signal,
-    hardStopMs: input.hardStop.hardStopMs,
     get deadlineMs() {
       return ledger.effectiveDeadlineMs()
     },
