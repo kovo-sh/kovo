@@ -514,7 +514,7 @@ export class LabRunner extends LabRunnerBase {
     } catch (err) {
       this.supervisor.markContainerOrphaned(storage, runId, containerName)
       await this.supervisor.removeContainerAndRow(storage, runId, containerName)
-      await this.supervisor.cleanupDockerArtifacts({ volumes, images: builtImage ? [imageName] : [] })
+      await this.supervisor.cleanupDockerArtifacts({ runId, volumes, images: builtImage ? [imageName] : [] })
       throw err
     }
   }
@@ -739,14 +739,15 @@ export class LabRunner extends LabRunnerBase {
         await this.supervisor.removeContainerAndRow(params.storage, params.runId, cname)
       }))
       await this.supervisor.sweepOrphanContainersForRun(params.runId)
+      // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; `clearBooting` disowns it.
       await this.supervisor.cleanupDockerArtifacts({
+        runId: params.runId,
         volumes,
         images: builtImages,
         networkName: networkCreated ? networkName : undefined,
       })
       safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
-      removeLabRunRecord(this.stateDir, params.runId)
       this.launchProfiles.delete(params.runId)
       forgetLabProvisioning(params.runId)
       throw err

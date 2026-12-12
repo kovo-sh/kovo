@@ -14,6 +14,7 @@ import {
   LAB_OWNER_START_TIME_LABEL,
 } from './container-supervisor-contract.ts'
 import type {
+  LabArtifactCleanup,
   LabContainerStatus,
   LabContainerStore,
   LabResidualCounts,
@@ -37,6 +38,9 @@ type LabRunResources = Omit<
   LabRunRecord,
   'version' | 'runId' | 'updatedAt' | 'pid' | 'pidNs' | 'pidStartTime' | 'sessionId'
 >
+
+/** Resources a `cleanupDockerArtifacts` pass left behind (its `cleanup_pending` payload). */
+type LabArtifactResidual = Omit<LabArtifactCleanup, 'status'>
 
 /** Resolved construction inputs; `ContainerSupervisor` resolves them from its options. */
 export interface ContainerSupervisorRegistryInit {
@@ -100,13 +104,83 @@ export abstract class ContainerSupervisorRegistry {
     this.inFlightBootIds.add(runId)
   }
 
-  /** Release the boot claim; a failed boot's still-empty write-ahead record is dropped. */
+  /**
+   * Release the boot claim. A failed boot's still-empty write-ahead record is dropped; one still
+   * naming resources (carried-forward or a cleanup residual) is disowned (pid 0) so `recoverAll()`
+   * reclaims it instead of skipping it as live-owned.
+   */
   clearBooting(runId: string): void {
     this.inFlightBootIds.delete(runId)
     if (this.active.has(runId)) return
     const record = readLabRunRecord(this.stateDir, runId)
-    if (record && record.pid === this.ownerPid && resourcesEmpty(record)) {
+    if (!record || record.pid !== this.ownerPid) return
+    if (resourcesEmpty(record)) {
       removeLabRunRecord(this.stateDir, runId)
+      return
+    }
+    const { sessionId: _owner, ...resources } = record
+    writeLabRunRecord(this.stateDir, {
+      ...resources,
+      updatedAt: Date.now(),
+      pid: 0,
+      pidNs: null,
+      pidStartTime: null,
+    })
+  }
+
+  /**
+   * Retain what an artifact cleanup could not remove, so no caller can drop it. An active run tracks
+   * the residual in its state (run teardown reaps it); otherwise it is merged into the run's crash
+   * record: under this owner while booting, else disowned (pid 0) so `recoverAll()` reclaims it.
+   */
+  retainArtifactResidual(runId: string, residual: LabArtifactResidual): void {
+    const { volumes, images, networkName } = residual
+    if (volumes.length === 0 && images.length === 0 && networkName === '') return
+    const state = this.active.get(runId)
+    if (state) {
+      state.volumes = [...new Set([...state.volumes, ...volumes])]
+      state.builtImages = [...new Set([...state.builtImages, ...images])]
+      this.persistState(runId)
+      return
+    }
+    const prior = readLabRunRecord(this.stateDir, runId)
+    if (!prior && existsSync(labRunRecordPath(this.stateDir, runId))) {
+      console.warn(
+        `[container-supervisor] lab run ${runId}: unreadable recovery record kept as-is; residual ` +
+          `${volumes.length} volume(s), ${images.length} image(s) not merged into it`,
+      )
+      return
+    }
+    const base = prior ?? { ...emptyResources(), version: 1 as const, runId, updatedAt: 0, pid: 0 }
+    const merged: LabRunResources = {
+      // One network slot: a prior record's network wins; the residual's is `dev.kovo.run`-labelled for recovery.
+      networkName: base.networkName || networkName,
+      containerNames: base.containerNames,
+      containerIds: base.containerIds,
+      ...(base.proxyContainerName ? { proxyContainerName: base.proxyContainerName } : {}),
+      volumes: [...new Set([...base.volumes, ...volumes])],
+      images: [...new Set([...(base.images ?? []), ...images])],
+      ...(base.sanitizedRepoDir ? { sanitizedRepoDir: base.sanitizedRepoDir } : {}),
+      ...(base.proxyDir ? { proxyDir: base.proxyDir } : {}),
+      ...(base.externalSidecar ? { externalSidecar: base.externalSidecar } : {}),
+      startedAt: base.startedAt,
+    }
+    try {
+      if (this.inFlightBootIds.has(runId)) this.writeOwnedRecord(runId, merged)
+      else
+        writeLabRunRecord(this.stateDir, {
+          ...merged,
+          version: 1,
+          runId,
+          updatedAt: Date.now(),
+          pid: 0,
+          pidNs: null,
+          pidStartTime: null,
+        })
+    } catch (err) {
+      console.warn(
+        `[container-supervisor] could not persist artifact residual for lab run ${runId}: ${errorText(err)}`,
+      )
     }
   }
 
