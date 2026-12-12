@@ -416,21 +416,27 @@ if [[ "$DRY_RUN" == 1 && "$RUN_L2" == 1 ]]; then L2_IMAGE_SHA="$(flip_input_sha 
 # Kernel post-review backstop: no default-ON flip while any optimistic kernel merge is unreviewed.
 # Always evaluated against the current checkout (also under --dry-run / --rescore); fail-closed.
 # ------------------------------------------------------------------------------------------------
-KR_JSON=""
+# Checker JSON goes through files, never env/argv: a single env string is capped at MAX_ARG_STRLEN (128 KiB on
+# Linux) and the review ledgers grow without bound (E2BIG, exit 126). Scratch dir is removed on exit.
+FG_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/kovo-flip-gates-json.XXXXXX")"
+trap 'rm -rf "$FG_SCRATCH"' EXIT
+KR_JSON_FILE="$FG_SCRATCH/kernel-review.json"
+PMR_JSON_FILE="$FG_SCRATCH/post-merge-review.json"
+: >"$KR_JSON_FILE"
+: >"$PMR_JSON_FILE"
 KR_RC=""
 if [[ -f "$ROOT/scripts/check-kernel-review.ts" ]]; then
   log "kernel post-review backstop: check-kernel-review.ts --fail-on-pending..."
   KR_RC=0
-  KR_JSON="$(node "$ROOT/scripts/check-kernel-review.ts" --fail-on-pending --json --root "$ROOT" 2>/dev/null)" || KR_RC=$?
+  node "$ROOT/scripts/check-kernel-review.ts" --fail-on-pending --json --root "$ROOT" >"$KR_JSON_FILE" 2>/dev/null || KR_RC=$?
 else
   log "kernel post-review backstop: scripts/check-kernel-review.ts missing (fails closed)"
 fi
-PMR_JSON=""
 PMR_RC=""
 if [[ -f "$ROOT/scripts/check-post-merge-review.mts" ]]; then
   log "post-merge review backstop: check-post-merge-review.mts --fail-on-open..."
   PMR_RC=0
-  PMR_JSON="$(node "$ROOT/scripts/check-post-merge-review.mts" --fail-on-open --json --root "$ROOT" 2>/dev/null)" || PMR_RC=$?
+  node "$ROOT/scripts/check-post-merge-review.mts" --fail-on-open --json --root "$ROOT" >"$PMR_JSON_FILE" 2>/dev/null || PMR_RC=$?
 else
   log "post-merge review backstop: scripts/check-post-merge-review.mts missing (fails closed)"
 fi
@@ -523,7 +529,7 @@ const allTrue = o => !!o && !o.error && Object.values(o).every(v => v === true)
 function kernelPostReview() {
   if (E.FG_KR_RC === '') return { checked: false, passed: false, openCount: null, open: [], error: 'checker_missing' }
   let scan = null
-  try { scan = JSON.parse(E.FG_KR_JSON ?? '') } catch { scan = null }
+  try { scan = JSON.parse(readFileSync(E.FG_KR_JSON_FILE, 'utf8')) } catch { scan = null }
   if (!scan || !Array.isArray(scan.open)) return { checked: false, passed: false, openCount: null, open: [], error: `checker_exit_${E.FG_KR_RC}` }
   const open = scan.open.map(e => ({ reviewId: String(e.reviewId), commit: String(e.commit).slice(0, 12), ageHours: Number(e.ageHours) }))
   const errors = Array.isArray(scan.violations) ? scan.violations.map(short) : []
@@ -534,7 +540,7 @@ function kernelPostReview() {
 }
 function postMergeReview() {
   let scan = null
-  try { scan = JSON.parse(E.FG_PMR_JSON ?? '') } catch { scan = null }
+  try { scan = JSON.parse(readFileSync(E.FG_PMR_JSON_FILE, 'utf8')) } catch { scan = null }
   const unchecked = error => ({ checked: false, passed: false, openP0Count: null, openP0: [], error })
   if (E.FG_PMR_RC === '') return unchecked('checker_missing')
   if (!scan || !Array.isArray(scan.openP0)) return unchecked(`checker_exit_${E.FG_PMR_RC}`)
@@ -690,9 +696,9 @@ SUMMARY="$(FG_ROOT="$ROOT" FG_ART="$ART_DIR" FG_SCHEMA="$SCHEMA" FG_DRY_RUN="$DR
   FG_PLAN_L1="$PLAN_L1" FG_PLAN_L2="$PLAN_L2" FG_L1_UNITS="${L1_UNIT_SUITES[*]}" FG_L1_E2E="$L1_E2E_SUITE" FG_L1_RCS="$L1_RCS" \
   FG_L2_RC="$L2_RC" FG_L2_PREREQ="$L2_PREREQ" FG_L2_IMAGE="$L2_IMAGE" FG_L2_IMAGE_SHA="$L2_IMAGE_SHA" FG_IMAGE="$FLIP_KOVO_IMAGE" \
   FG_LEG_MODE="$LEG_MODE" FG_L1_LEG_RC="$L1_LEG_RC" FG_L2_LEG_RC="$L2_LEG_RC" \
-  FG_PMR_RC="$PMR_RC" FG_PMR_JSON="$PMR_JSON" \
+  FG_PMR_RC="$PMR_RC" FG_PMR_JSON_FILE="$PMR_JSON_FILE" \
   FG_BUILD_ONCE="$([[ "$RUN_L1" == 1 && "$SKIP_BUILD" == 0 ]] && echo 1 || echo 0)" \
-  FG_NO_CACHE="$NO_CACHE" FG_KR_RC="$KR_RC" FG_KR_JSON="$KR_JSON" FG_README_COMPOSE="$README_COMPOSE" FG_ORG_SIM_COMPOSE="$ORG_SIM_COMPOSE" \
+  FG_NO_CACHE="$NO_CACHE" FG_KR_RC="$KR_RC" FG_KR_JSON_FILE="$KR_JSON_FILE" FG_README_COMPOSE="$README_COMPOSE" FG_ORG_SIM_COMPOSE="$ORG_SIM_COMPOSE" \
   node --input-type=module - < <(summary_js))"
 
 printf '%s\n' "$SUMMARY"
@@ -704,7 +710,7 @@ if [[ "$DRY_RUN" == 1 ]]; then
   exit 0
 fi
 if [[ -n "$L2_PREREQ" ]]; then exit 3; fi
-if node -e 'process.exit(JSON.parse(process.argv[1]).passed === true ? 0 : 1)' "$SUMMARY"; then
+if printf '%s\n' "$SUMMARY" | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0, "utf8")).passed === true ? 0 : 1)'; then
   log "PASS (artifacts: $ART_DIR)"
   exit 0
 fi
