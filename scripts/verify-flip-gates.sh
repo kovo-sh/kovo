@@ -132,7 +132,52 @@ done
 if [[ "$RUN_L1" == 0 && "$RUN_L2" == 0 ]]; then RUN_L1=1; RUN_L2=1; fi
 [[ "$DRY_RUN" == 1 && "$RESCORE" == 1 ]] && usage_error "--dry-run and --rescore are mutually exclusive"
 
+# Upgrade a distro node to the host's mise-pinned one: older system node (< 26.14.0) has a node:test harness that
+# activates promise hooks, so tests/v9-durable-transcript.test.ts falsely fails with
+# [sandbox_timeout/host_promise_hooks_active]. Only acts when PATH resolves node to a system dir; a caller- or
+# test-injected node earlier on PATH is kept. The mise dir (shims, else `mise which node`) is inserted right before
+# the system dir, so every earlier PATH entry (e.g. a test's fake npm/docker bin) still shadows it.
+prefer_mise_node() {
+  local cur sys_dir upgrade="" mise_node="" shims="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"
+  local entry inserted=0 new_path="" sep=""
+  local -a entries=()
+  cur="$(command -v node 2>/dev/null || true)"
+  case "$cur" in
+    /usr/bin/node | /usr/local/bin/node | /bin/node) ;;
+    *) return 0 ;;
+  esac
+  sys_dir="${cur%/node}"
+  if [[ -x "$shims/node" ]]; then
+    upgrade="$shims"
+  elif command -v mise >/dev/null 2>&1 && mise_node="$(mise which node 2>/dev/null)" && [[ -x "$mise_node" ]]; then
+    upgrade="$(dirname "$mise_node")"
+  fi
+  if [[ -z "$upgrade" ]]; then
+    log "node: PATH resolves system $cur and no mise node (shims or 'mise which node') was found; keeping it"
+    return 0
+  fi
+  IFS=: read -ra entries <<<"$PATH"
+  for entry in "${entries[@]}"; do
+    if [[ "$inserted" == 0 && "$entry" == "$sys_dir" ]]; then
+      new_path+="$sep$upgrade"
+      sep=":"
+      inserted=1
+    fi
+    new_path+="$sep$entry"
+    sep=":"
+  done
+  if [[ "$inserted" == 0 ]]; then
+    log "node: system $cur is not on a literal PATH entry; keeping PATH as-is"
+    return 0
+  fi
+  PATH="$new_path"
+  export PATH
+  hash -r
+  log "node: upgraded system $cur -> mise $upgrade (inserted before $sys_dir on PATH)"
+}
+prefer_mise_node
 command -v node >/dev/null 2>&1 || { log "missing prerequisite: node"; exit 3; }
+log "node: $(command -v node) $(node -v)"
 cd "$ROOT"
 
 # ------------------------------------------------------------------------------------------------

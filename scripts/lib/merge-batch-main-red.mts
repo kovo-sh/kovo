@@ -9,7 +9,9 @@
  *     Only a `TEST_FAIL` verdict counts as reproduced; an errored / timed-out / missing re-run reproduces nothing
  *     (fail closed: the branches keep the normal GATE_FAILED blame).
  *   - createMainRedClassifier(): per-run memo (baseSha -> file -> reproduced) so bisect sub-gates on the same base
- *     never re-run a file twice; `redOn(baseSha)` lists the tests observed red on that base.
+ *     never re-run a file twice; `redOn(baseSha)` lists the tests observed red on that base. Only a CONCLUSIVE
+ *     re-run is memoized: an errored / killed re-run leaves its files unknown (the next classify re-runs them), and
+ *     a gate whose failures are all red-or-unknown on base (>= 1 unknown) is `inconclusive`, never branch blame.
  *   - writeMainRedLock(): atomic `main-red.lock` (tmp + rename) with `source=merge_batch_main_red`, `sha=<base>`
  *     and the structured `failed_tests=` fields (redLockFields), removed only by a PASS landing (--clear-red-lock).
  */
@@ -121,6 +123,8 @@ export interface MainRedVerdict {
   /** Every failing test of this gate also fails on its base: the group is main-red, not to blame. */
   readonly mainRed: boolean
   readonly tests: readonly string[]
+  /** No failing test is known branch-caused, but >= 1 base re-run was inconclusive (errored / killed): blame unknown. */
+  readonly inconclusive: boolean
   readonly note: string
 }
 
@@ -135,7 +139,7 @@ export function createMainRedClassifier(opts: {
     readonly baseSha: string
     readonly logPath: string
   }): Promise<MainRedVerdict> {
-    const none = { mainRed: false, tests: [], note: '' }
+    const none = { mainRed: false, tests: [], inconclusive: false, note: '' }
     let log = ''
     try {
       log = req.logPath ? readFileSync(req.logPath, 'utf8') : ''
@@ -152,13 +156,23 @@ export function createMainRedClassifier(opts: {
     const unknown = files.filter(f => !known.has(f))
     if (unknown.length) {
       const r = await opts.rerunOnBase({ repo: opts.repo, baseSha: req.baseSha, files: unknown })
-      if (!r.ok)
+      // An errored / killed re-run proves nothing either way: leave its files unknown so a later classify retries.
+      if (r.ok) for (const f of unknown) known.set(f, r.failed.includes(f))
+      else
         opts.say(
-          `merge-batch: base re-run on ${short(req.baseSha)} failed (${r.error}); not reproduced`,
+          `merge-batch: base re-run on ${short(req.baseSha)} inconclusive (${r.error}); retried on the next classify`,
         )
-      for (const f of unknown) known.set(f, r.ok && r.failed.includes(f))
     }
-    const red = files.filter(f => known.get(f))
+    const red = files.filter(f => known.get(f) === true)
+    const undecided = files.filter(f => !known.has(f))
+    if (undecided.length && !files.some(f => known.get(f) === false)) {
+      return {
+        mainRed: false,
+        tests: red,
+        inconclusive: true,
+        note: `MAIN_RED_UNKNOWN: base re-run on ${short(req.baseSha)} inconclusive for ${undecided.join(',')}`,
+      }
+    }
     if (!red.length) return none
     const mainRed = red.length === files.length
     if (!mainRed) {
@@ -170,6 +184,7 @@ export function createMainRedClassifier(opts: {
     return {
       mainRed,
       tests: red,
+      inconclusive: false,
       note: `MAIN_RED: ${red.join(',')} also fail on base ${short(req.baseSha)}`,
     }
   }

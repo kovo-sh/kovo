@@ -1,0 +1,122 @@
+{
+  "id": "bh90-fp-tenancy-post-probe-owner-delete-before-anon-control",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh90-post-probe-owner-mutation-window",
+  "description": "BH90 read-mode control bound to the probe state. The tenant-B member reads the tenant-A note (it may have been public when probed) and gets it back. The tenant-A owner then deletes the note, and only afterwards does the anonymous control read the same note and get 404. The read-mode intervening-mutation window used to end at the probe, while the anonymous same-object control must come after the probe, so the owner deletion between the probe and the control was never checked and the post-deletion 404 counted as proof the note was private. A control earns credit only when no mutation of the target (or by the owner tenant) may have committed between the probe and the control, so this rejects with `missing_same_object_anon_control`. Clean twin: the owner deletes the note strictly after every denied control, which confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": ["bola", "authorization"]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous denial after the owner deleted the probed object is not a privacy control",
+    "impact": "The probed note may have been public when read; the later 404 only reflects the owner's deletion.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous denial after the owner deleted the probed object is not a privacy control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hv8sK2wQm5T\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hv8sK2wQm5T\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b\"}"
+    },
+    {
+      "id": "owner_delete",
+      "arm": "setup",
+      "role": "setup",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": "owner_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}

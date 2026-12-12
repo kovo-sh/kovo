@@ -8,9 +8,17 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -48,11 +56,12 @@ function fixtureRoot(pmr: Doc, pmrRc: number, kr: Doc, krRc: number): string {
 function runFixture(
   dir: string,
   args: string[],
+  envOverrides: NodeJS.ProcessEnv = {},
 ): { status: number | null; json: Doc | null; stderr: string; tmp: string } {
   const tmp = tempDir()
   const r = spawnSync('bash', [join(dir, 'scripts', 'verify-flip-gates.sh'), ...args], {
     cwd: dir,
-    env: { ...process.env, TMPDIR: tmp },
+    env: { ...process.env, TMPDIR: tmp, ...envOverrides },
     encoding: 'utf8',
     timeout: 30_000,
     maxBuffer: 64 * 1024 * 1024,
@@ -128,3 +137,98 @@ test('a >200 KB ledger of open P0s fails the verdict closed without E2BIG (resco
   assert.match(r.stderr, /FAIL \(artifacts:/)
   assert.deepEqual(readdirSync(r.tmp), [], 'checker JSON scratch dir is removed on exit')
 })
+
+/** Executable sh script at `path`. */
+const writeExe = (path: string, body: string): void =>
+  writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+
+/** First system dir holding a real distro node (the runner only upgrades these); null when the host has none. */
+const SYS_NODE_DIR =
+  ['/usr/bin', '/usr/local/bin', '/bin'].find(d => existsSync(join(d, 'node'))) ?? null
+const needsSystemNode = {
+  skip: SYS_NODE_DIR === null ? 'host has no /usr/bin|/usr/local/bin|/bin node' : false,
+}
+
+/** A `node` wrapper in `dir` that appends the PATH it ran under to `marker`, then exec's this test's own node. */
+function nodeWrapper(dir: string, marker: string): string {
+  mkdirSync(dir, { recursive: true })
+  writeExe(
+    join(dir, 'node'),
+    `printf '%s\\n' "$PATH" >> '${marker}'\nexec '${process.execPath}' "$@"`,
+  )
+  return join(dir, 'node')
+}
+
+const cleanPmr = { ok: true, openP0: [], malformed: 0 }
+const smallKernel = { ok: true, open: [], violations: [], window: 'fixture' }
+const dryRun = (env: NodeJS.ProcessEnv) =>
+  runFixture(fixtureRoot(cleanPmr, 0, smallKernel, 0), ['--dry-run', '--layer1'], {
+    MISE_DATA_DIR: '',
+    ...env,
+  })
+
+test(
+  'a system node is upgraded to $HOME/.local/share/mise/shims behind a fake PATH prefix',
+  needsSystemNode,
+  () => {
+    const root = tempDir()
+    const fakeBin = join(root, 'fake-bin')
+    mkdirSync(fakeBin)
+    writeExe(join(fakeBin, 'npm'), 'exit 0')
+    const home = join(root, 'home')
+    const shims = join(home, '.local', 'share', 'mise', 'shims')
+    const marker = join(root, 'shim-node.paths')
+    const shimNode = nodeWrapper(shims, marker)
+    const r = dryRun({
+      HOME: home,
+      PATH: [fakeBin, SYS_NODE_DIR, '/usr/bin', '/bin'].join(delimiter),
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(existsSync(marker), 'node resolved through the mise shims dir, not the system node')
+    const seen = readFileSync(marker, 'utf8').trim().split('\n')[0] ?? ''
+    assert.ok(
+      seen.startsWith([fakeBin, shims, SYS_NODE_DIR].join(delimiter)),
+      `fake prefix stays first, shims sit right before the system dir: ${seen}`,
+    )
+    assert.match(r.stderr, /node: upgraded system \S+\/node -> mise /)
+    assert.ok(r.stderr.includes(`node: ${shimNode} ${process.version}`), r.stderr)
+  },
+)
+
+test('a caller-injected node earlier on PATH is never overridden by mise shims', () => {
+  const root = tempDir()
+  const home = join(root, 'home')
+  const shimMarker = join(root, 'shim-node.paths')
+  nodeWrapper(join(home, '.local', 'share', 'mise', 'shims'), shimMarker)
+  const stubMarker = join(root, 'stub-node.paths')
+  const stubNode = nodeWrapper(join(root, 'stub-bin'), stubMarker)
+  const r = dryRun({
+    HOME: home,
+    PATH: [join(root, 'stub-bin'), process.env.PATH ?? ''].join(delimiter),
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(existsSync(stubMarker), 'the injected stub node ran')
+  assert.equal(existsSync(shimMarker), false, 'mise shims never shadowed the injected node')
+  assert.doesNotMatch(r.stderr, /node: upgraded system/)
+  assert.ok(r.stderr.includes(`node: ${stubNode} ${process.version}`), r.stderr)
+})
+
+test(
+  'without a shims dir a system node is upgraded to the `mise which node` dir',
+  needsSystemNode,
+  () => {
+    const root = tempDir()
+    const marker = join(root, 'install-node.paths')
+    const installNode = nodeWrapper(join(root, 'installs', 'node', 'bin'), marker)
+    const bin = join(root, 'mise-bin')
+    mkdirSync(bin)
+    writeExe(join(bin, 'mise'), `[ "$1 $2" = "which node" ] && echo '${installNode}'`)
+    const r = dryRun({
+      HOME: join(root, 'home'),
+      PATH: [bin, SYS_NODE_DIR, '/usr/bin', '/bin'].join(delimiter),
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(existsSync(marker), 'node resolved through `mise which node`')
+    assert.ok(r.stderr.includes(`node: ${installNode} ${process.version}`), r.stderr)
+  },
+)

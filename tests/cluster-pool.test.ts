@@ -733,6 +733,9 @@ describe('run-fast-tests.sh --pool: proportional sharding, fallback guards, and 
     // imported by pool-scheduler (etc.) can never break this fixture with ERR_MODULE_NOT_FOUND.
     for (const rel of withRelativeImportClosure([
       'scripts/run-fast-tests.sh',
+      // run-fast-tests.sh startup asserts the mise.toml node pin.
+      'scripts/lib/node-runtime-pin.mts',
+      'mise.toml',
       'scripts/pool-scheduler.mjs',
       'scripts/pool-daemon.mjs',
       'scripts/pool-exec.mjs',

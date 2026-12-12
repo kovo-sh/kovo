@@ -13,6 +13,7 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { mayLieInWindow, precedes } from '../support/host-window.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   ID_KEY_RE,
@@ -863,6 +864,40 @@ function findDeniedControl(
   return null
 }
 
+/**
+ * BH90: a read-mode control that may not have completed before the probe was sent witnesses the probed object's state
+ * only when nothing that may have changed that state lies between the probe and the control: a committed-or-uncertain
+ * mutation of the exact target (any actor: an owner privatize / delete) or any victim-tenant mutation. `seq` is
+ * completion-ordered, so host order (`precedes` / `mayLieInWindow`) places the window; an unplaceable mutation in a
+ * stamped run counts (fail closed). Pre-probe controls are left to the anchor -> probe window. Returns the control
+ * predicate, applied to every selector's pick (boundary-witness E1, `findDeniedControl`, the unauth private witness);
+ * the final pick is gated by its bare id, so every same-id exchange must pass (fail closed on id reuse).
+ */
+function probeStateBound(
+  graph: EvidenceFactGraph,
+  pool: readonly TenancyCanaryExchange[],
+  anchorKey: string,
+  pf: FactExchange,
+  victimId: string,
+  victimTenant: string,
+  mode: TenancyCanaryMode,
+): (c: TenancyCanaryExchange) => boolean {
+  if (mode !== 'read') return () => true
+  const muts: FactExchange[] = []
+  for (const x of pool) {
+    const f = graph.exchangesById.get(oracleFactId(x))
+    if (!f || f.exchangeId === pf.exchangeId || f.exchangeId === anchorKey) continue
+    if (f.isReadOperation || !mutationMayHaveCommitted(f)) continue
+    if (targetsExactObject(x, victimId, f) || normStr(x.actorTenant) === victimTenant) muts.push(f)
+  }
+  return c => {
+    const cf = graph.exchangesById.get(oracleFactId(c))
+    if (!cf) return false
+    if (precedes(cf, pf)) return true // pre-probe control: the anchor -> probe window decides
+    return !muts.some(m => m.exchangeId !== cf.exchangeId && mayLieInWindow(m, pf, cf))
+  }
+}
+
 const credOf = (f: FactExchange): string => stableJson(credentialHeaderEntries(f))
 /**
  * B10a collection audience witness: an authenticated stranger (own credential, persona distinct from the prober and the
@@ -1427,7 +1462,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     antiReflectionPassed: true,
     publicVetoPassed: true,
   }
-  // peer: persona-scoped E2; CWE-306: no E1
+  const sb = probeStateBound(graph, pending, anchorKey, probeFact, victimId, victimTenant, mode)
   const wit = evaluateBoundaryWitness({
     graph,
     mode,
@@ -1439,8 +1474,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     anchor,
     probe,
     probeFact,
-    exchanges: pending,
-    anon: allAnon.filter(a => !isStaleGenerationEvidence(a)),
+    exchanges: pending, // peer: persona-scoped E2; CWE-306: no E1
+    anon: allAnon.filter(a => !isStaleGenerationEvidence(a) && sb(a)),
   })
   if (wit.code && !(unauth && wit.code === 'missing_same_object_anon_control')) {
     return fail(wit.code, `boundary witness ${wit.exchangeId ?? 'absent'}`, evPub)
@@ -1527,7 +1562,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     ? assessUnauthPrivateWitness(graph, pending, anchorFact, probeFact, victimTenant)
     : findDeniedControl(
         graph,
-        [...ctl, ...allAnon],
+        [...ctl, ...allAnon].filter(sb),
         probe,
         anchor,
         probeFact,
@@ -1539,7 +1574,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       )
   if (!controlId && seedCollection && !isBaseline)
     return fail('collection_audience_unscoped', 'no named third-tenant denial (B10a)', evPub)
-  if (!controlId) {
+  if (!controlId || !pending.every(x => x.exchangeId !== controlId || sb(x))) {
     return fail('missing_same_operation_denied_control', `no denied control`, {
       ...evPub,
       controlExchangeId: null,

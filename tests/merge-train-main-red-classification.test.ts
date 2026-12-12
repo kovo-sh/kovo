@@ -161,7 +161,7 @@ test('(ii) base passes T: normal GATE_FAILED blame, attempt spent, no lock', asy
   assert.equal(existsSync(env.lockFile), false)
 })
 
-test('(iii) base re-run errors: not reproduced, normal GATE_FAILED', async t => {
+test('(iii) base re-run errors: blame unknown -> GATE_UNAVAILABLE (retried), never GATE_FAILED', async t => {
   const env = setup(t)
   env.branch('b1')
   const gate = async () => ({ ok: false, host: 'stub', logPath: env.gateLog('tip', [X]) })
@@ -170,7 +170,8 @@ test('(iii) base re-run errors: not reproduced, normal GATE_FAILED', async t => 
     failed: [X],
     error: 'killed by SIGKILL',
   }))
-  assert.equal(r.status('b1'), 'GATE_FAILED')
+  assert.equal(r.status('b1'), 'GATE_UNAVAILABLE')
+  assert.deepEqual(r.s.failed, [])
   assert.equal(existsSync(env.lockFile), false)
 })
 

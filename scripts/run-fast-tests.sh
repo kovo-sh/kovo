@@ -62,6 +62,9 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# Every child runs under this `node` (process.execPath): any runtime other than the mise.toml pin fails closed with
+# NODE_RUNTIME_MISMATCH (exit 78), never as a test FAIL (scripts/lib/node-runtime-pin.mts).
+node scripts/lib/node-runtime-pin.mts || exit $?
 
 QUARANTINE_PATH=""
 SUITES_ONLY=0
