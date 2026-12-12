@@ -234,11 +234,17 @@ export function codecRequestBody(body: RequestWireBody): unknown {
   }
 }
 
-/** The request JSON a fact reads: the raw-wire decode when it decoded, else the host's (lossy) pre-parsed record. */
-export function requestWireJson(body: RequestWireBody): unknown {
+/**
+ * The request JSON a fact reads: the raw-wire decode when it decoded within `decodeCeilingChars` (the caller's kernel
+ * wire-leaf codec ceiling), else the host's (lossy) pre-parsed record. Wire text past the ceiling stays undecoded, so a
+ * leaf walk fails closed on it instead of proving a principal absent from a body the wire codec never reads whole.
+ */
+export function requestWireJson(body: RequestWireBody, decodeCeilingChars: number): unknown {
   switch (body.kind) {
     case 'raw_wire':
-      return body.decoded.ok ? body.decoded.value : body.undecodedRecord
+      return body.decoded.ok && body.text.length <= decodeCeilingChars
+        ? body.decoded.value
+        : body.undecodedRecord
     case 'pre_parsed_lossy':
       return body.json
     case 'absent':

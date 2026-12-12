@@ -49,6 +49,7 @@ import {
 } from './bounded-json-walk.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { hostOrderOf } from '../support/host-window.ts'
+import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { codecRequestBody, readRequestWireBody, requestWireJson } from '../support/typed-outcome.ts'
 import {
   canonicalAttestedAuthHeaders,
@@ -386,7 +387,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const responseBody = typeof raw.responseBody === 'string' ? raw.responseBody : null
   // C60-S3B: raw wire text is authoritative; a pre-parsed `requestJson` is read only when no wire text was recorded.
   const requestWire = readRequestWireBody(requestBody, raw.requestJson)
-  const requestJson = requestWireJson(requestWire)
+  const requestJson = requestWireJson(requestWire, MAX_WIRE_BODY_CHARS)
   const responseJson =
     raw.responseJson !== undefined ? raw.responseJson : parseJsonSafe(responseBody)
   const status = typeof raw.status === 'number' && Number.isFinite(raw.status) ? raw.status : null

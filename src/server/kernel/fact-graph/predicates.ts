@@ -410,6 +410,12 @@ function scanShareOrGrantPayload(opts: {
         readonly kind2: ShareGrantKind | null
         readonly seg: string
       }
+  const nodeItem = (
+    node: unknown,
+    rawKey: string,
+    inherited: ShareGrantKind | null,
+    depth: number,
+  ): Item => ({ kind: 'node', node, rawKey, inherited, depth })
   const stack: Item[] = []
   let visited = 0
   let stop: PayloadWalkPolarity = { kind: 'walked' }
@@ -447,14 +453,13 @@ function scanShareOrGrantPayload(opts: {
       if (depth === 0 && /^[\[{]/.test(s)) {
         const parsed = parseJsonText(s)
         if (parsed.ok) {
-          stack.push({ kind: 'node', node: parsed.value, rawKey: '', inherited: null, depth: 1 })
+          stack.push(nodeItem(parsed.value, '', null, 1))
           return
         }
       }
       if (depth === 0 && s.includes('=')) {
         const kids: Item[] = []
-        for (const [k, v] of new URLSearchParams(s).entries())
-          kids.push({ kind: 'node', node: v, rawKey: k, inherited: null, depth: 1 })
+        for (const [k, v] of new URLSearchParams(s).entries()) kids.push(nodeItem(v, k, null, 1))
         pushChildren(kids)
         return
       }
@@ -462,38 +467,15 @@ function scanShareOrGrantPayload(opts: {
       stack.push({ kind: 'scalar', s, kind2: kind, seg })
       if (depth > 0 && /^[\[{]/.test(s)) {
         const parsed = parseJsonText(s)
-        if (parsed.ok)
-          stack.push({
-            kind: 'node',
-            node: parsed.value,
-            rawKey: '',
-            inherited: kind,
-            depth: depth + 1,
-          })
+        if (parsed.ok) stack.push(nodeItem(parsed.value, '', kind, depth + 1))
       }
     } else if (Array.isArray(node)) {
       if (kind === 'share_list' && node.length > 0) opts.signals.add(`share_list:${seg}`)
-      pushChildren(
-        node.map((child: unknown): Item => ({
-          kind: 'node',
-          node: child,
-          rawKey: '',
-          inherited: kind,
-          depth: depth + 1,
-        })),
-      )
+      pushChildren(node.map((child: unknown) => nodeItem(child, '', kind, depth + 1)))
     } else if (isPlainContainer(node)) {
       const entries = Object.entries(node)
       if (kind === 'share_list' && entries.length > 0) opts.signals.add(`share_obj:${seg}`)
-      pushChildren(
-        entries.map(([k, v]): Item => ({
-          kind: 'node',
-          node: v,
-          rawKey: k,
-          inherited: kind,
-          depth: depth + 1,
-        })),
-      )
+      pushChildren(entries.map(([k, v]) => nodeItem(v, k, kind, depth + 1)))
     } else if (typeof node === 'object' || typeof node === 'function') {
       // A Map / Set / class instance hides its entries from `Object.entries`: the walk cannot prove it saw them.
       stop = { kind: 'unwalked', cause: 'pruned_visitor', fact: WALK_UNOBSERVED }
@@ -505,7 +487,7 @@ function scanShareOrGrantPayload(opts: {
     inherited: ShareGrantKind | null,
     depth: number,
   ): void => {
-    stack.push({ kind: 'node', node, rawKey, inherited, depth })
+    stack.push(nodeItem(node, rawKey, inherited, depth))
     for (let item = stack.pop(); item !== undefined && stop.kind === 'walked'; item = stack.pop()) {
       if (item.kind === 'scalar') {
         scalarSignals(item.s, item.kind2, item.seg)

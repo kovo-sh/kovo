@@ -23,6 +23,7 @@ import {
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { encodeWsFramesJson, joinWsFrameTexts } from '../src/server/protocol/operation-ir.ts'
 import { WITNESS_FLIGHT_MAX_STRUCTURAL_NODES } from '../src/server/run-safety-budgets.ts'
+import { MAX_WIRE_BODY_CHARS } from '../src/server/kernel/wire-leaves.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 
@@ -126,18 +127,28 @@ test('connModeStripped strips only after an exhaustive principal-free walk (ceil
 test('request wire decode: raw wire text is authoritative over a pre-parsed requestJson', () => {
   const raw = readRequestWireBody('{"visibility":"public"}', { visibility: 'private' })
   assert.equal(raw.kind, 'raw_wire')
-  assert.deepEqual(requestWireJson(raw), { visibility: 'public' })
+  assert.deepEqual(requestWireJson(raw, MAX_WIRE_BODY_CHARS), { visibility: 'public' })
   assert.equal(codecRequestBody(raw), '{"visibility":"public"}')
   const lossy = readRequestWireBody(undefined, { a: 1 })
   assert.equal(lossy.kind, 'pre_parsed_lossy')
-  assert.deepEqual(requestWireJson(lossy), { a: 1 })
+  assert.deepEqual(requestWireJson(lossy, MAX_WIRE_BODY_CHARS), { a: 1 })
   const form = readRequestWireBody('a=1&b=2', { a: '1', b: '2' })
   assert.equal(form.kind === 'raw_wire' && form.decoded.ok, false)
   // R3-05 review: a non-JSON wire keeps the host's pre-parsed record (never a silent `undefined` that drops a veto).
-  assert.deepEqual(requestWireJson(form), { a: '1', b: '2' })
-  assert.equal(requestWireJson(readRequestWireBody('a=1', undefined)), undefined)
+  assert.deepEqual(requestWireJson(form, MAX_WIRE_BODY_CHARS), { a: '1', b: '2' })
+  assert.equal(
+    requestWireJson(readRequestWireBody('a=1', undefined), MAX_WIRE_BODY_CHARS),
+    undefined,
+  )
   assert.equal(codecRequestBody(form), 'a=1&b=2')
   assert.equal(readRequestWireBody(null, undefined).kind, 'absent')
+  // JSON wire text past the kernel wire-leaf ceiling is never decoded into a fact (a leaf walk fails closed on it).
+  const big = readRequestWireBody(
+    JSON.stringify({ pad: 'x'.repeat(MAX_WIRE_BODY_CHARS) }),
+    undefined,
+  )
+  assert.equal(big.kind === 'raw_wire' && big.decoded.ok, true)
+  assert.equal(requestWireJson(big, MAX_WIRE_BODY_CHARS), undefined)
 })
 
 test('fact graph: a pre-parsed requestJson that disagrees with the wire never hides a wire grant or operation', () => {
