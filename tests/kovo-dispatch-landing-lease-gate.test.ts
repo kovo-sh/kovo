@@ -124,7 +124,10 @@ describe('kovo-dispatch landing paths all pass landWithLeaseGate', () => {
     assert.ok(at('scripts/kovo-dispatch.mjs', 'mergeTrain.enqueue'), 'merge-train settle')
     assert.ok(at('scripts/kovo-dispatch.mjs', 'fastMergeOntoTarget'), '--target-branch fast-merge')
     assert.ok(at('scripts/lib/kovo-dispatch-dag.mjs', 'runRepairMerge'), 'auto-repair remerge')
-    assert.ok(at('scripts/lib/kovo-dispatch-dag.mjs', 'mergeTrain.remerge'), 'tip-keyed train re-merge')
+    assert.ok(
+      at('scripts/lib/kovo-dispatch-dag.mjs', 'mergeTrain.remerge'),
+      'tip-keyed train re-merge',
+    )
     assert.ok(
       at('scripts/lib/kovo-dispatch-dag.mjs', 'waitRedMainThenRemerge'),
       'red-main re-merge',

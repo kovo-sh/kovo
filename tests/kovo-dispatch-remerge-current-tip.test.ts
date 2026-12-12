@@ -80,9 +80,11 @@ function fixture() {
     const tick = () => {
       if (!live) return
       const e = q.readQueue(file).entries.find((x: Rec) => x.branch === BRANCH)
-      const v = e?.state === 'queued' && !existsSync(join(gateDir, 'main-red.lock')) ? verdict(e.sha) : null
+      const v =
+        e?.state === 'queued' && !existsSync(join(gateDir, 'main-red.lock')) ? verdict(e.sha) : null
       if (v === 'MERGED') q.markLanded(BRANCH, e.sha, { file })
-      if (v === 'CONFLICT') q.markFailed(BRANCH, e.sha, {
+      if (v === 'CONFLICT')
+        q.markFailed(BRANCH, e.sha, {
           file,
           status: 'CONFLICT',
           reason: 'CONFLICT (content): Merge conflict in docs/s.txt',
@@ -110,7 +112,11 @@ describe('re-merge follows the branch tip, never the stale pin', () => {
   it('CONFLICT -> rebase -> remerge enqueues the tip at the same priority and lands it', async () => {
     const f = fixture()
     const settled = f.consume(sha => (sha === f.a ? 'CONFLICT' : 'MERGED'))
-    const first = await f.train.enqueue(BRANCH, { stream: 's', preflightVerified: false, priority: 'critical' })
+    const first = await f.train.enqueue(BRANCH, {
+      stream: 's',
+      preflightVerified: false,
+      priority: 'critical',
+    })
     assert.equal(first.status, 'CONFLICT')
     const b = f.rebase()
     const m = await f.train.remerge(BRANCH)
@@ -163,7 +169,10 @@ describe('re-merge follows the branch tip, never the stale pin', () => {
       assert.equal(merge.status, 'CONFLICT')
       b = f.rebase() // auto-repair rebased the tip; its re-merge then met a red main
       writeFileSync(lock, 'reason=ci red\n')
-      const red = { exit: 1, line: 'merge-stream: BLOCKED_RED_MAIN agents/s — main-red.lock present' }
+      const red = {
+        exit: 1,
+        line: 'merge-stream: BLOCKED_RED_MAIN agents/s — main-red.lock present',
+      }
       const detail = results.mergeFailureDetail(red)
       assert.equal(detail, results.BLOCKED_RED_MAIN)
       return { exitCode: 1, rows: [{ stream, branch: BRANCH, exit: 1, detail, merge: red }] }
@@ -172,7 +181,11 @@ describe('re-merge follows the branch tip, never the stale pin', () => {
     const code = await dag.runDagDispatch(
       { dag: nodes, jobs: nodes.map((n: Rec) => n.job), autoMerge: true, redLockWaitSec: 4 },
       {
-        planFor: (o: Rec) => ({ repoRoot: f.gateDir, baseSha: f.base, jobs: [{ ...o.jobs[0], branch: `agents/${o.jobs[0].stream}` }] }),
+        planFor: (o: Rec) => ({
+          repoRoot: f.gateDir,
+          baseSha: f.base,
+          jobs: [{ ...o.jobs[0], branch: `agents/${o.jobs[0].stream}` }],
+        }),
         executePlan,
         remerge: (branch: string) => f.train.remerge(branch),
         redLockFile: lock,
@@ -198,20 +211,37 @@ describe('auto-repair re-merge lands through the train', () => {
     const f = fixture()
     const settled = f.consume(sha => (sha === f.a ? 'CONFLICT' : 'MERGED'))
     const first = await f.train.enqueue(BRANCH, { stream: 's', preflightVerified: false })
-    const row = { stream: 's', branch: BRANCH, model: 'claude-opus-5-5', mode: 'implement', exit: 1 }
+    const row = {
+      stream: 's',
+      branch: BRANCH,
+      model: 'claude-opus-5-5',
+      mode: 'implement',
+      exit: 1,
+    }
     let b = ''
     const out = await dag.repairMergeFailedRow(
       { ...row, detail: results.mergeFailureDetail(first), merge: first },
       {
-        plan: { repoRoot: f.gateDir, baseSha: f.base, mergeLock: join(f.gateDir, 'lock'), pool: 'local',
-          jobs: [{ stream: 's', local: { worktree: join(f.gateDir, 'wt') } }] },
+        plan: {
+          repoRoot: f.gateDir,
+          baseSha: f.base,
+          mergeLock: join(f.gateDir, 'lock'),
+          pool: 'local',
+          jobs: [{ stream: 's', local: { worktree: join(f.gateDir, 'wt') } }],
+        },
         attempts: 1,
         env: { KOVO_TMPDIR: f.gateDir },
         say: () => {},
         git: () => ({ code: 0, stdout: '' }),
-        rebaseStream: () => ((b = f.rebase()), { ok: true, conflict: false, note: 'rebased onto main' }),
+        rebaseStream: () => (
+          (b = f.rebase()),
+          { ok: true, conflict: false, note: 'rebased onto main' }
+        ),
         landingGate: { touchedFiles: () => [] },
-        mergeDeps: { exists: () => true, spawnSync: () => assert.fail('merge-stream.sh spawned beside the train') },
+        mergeDeps: {
+          exists: () => true,
+          spawnSync: () => assert.fail('merge-stream.sh spawned beside the train'),
+        },
         mergeTrain: f.train,
         dispatchRepair: async () => assert.fail('a clean rebase needs no repair worker'),
       },
@@ -240,14 +270,29 @@ describe('no wait site resumes a pinned SHA', () => {
     visit(sf)
     assert.deepEqual(calls, [{ in: 'enqueueTip', sha: 'sha' }])
     const body = sf.statements
-      .flatMap(s => (ts.isFunctionDeclaration(s) && s.name?.text === 'createDagMergeTrain' ? [s.getText(sf)] : []))
+      .flatMap(s =>
+        ts.isFunctionDeclaration(s) && s.name?.text === 'createDagMergeTrain'
+          ? [s.getText(sf)]
+          : [],
+      )
       .join('')
-    assert.match(body, /const \{ out: sha \} = gitOut\(repo, \['rev-parse', '--verify', `refs\/heads\/\$\{branch\}\^\{commit\}`\]\)/)
+    assert.match(
+      body,
+      /const \{ out: sha \} = gitOut\(repo, \['rev-parse', '--verify', `refs\/heads\/\$\{branch\}\^\{commit\}`\]\)/,
+    )
   })
   it('no dispatcher calls a pin-keyed mergeTrain.resume', () => {
-    const files = ['scripts/kovo-dispatch.mjs', 'scripts/lib/kovo-dispatch-dag.mjs', 'scripts/lib/merge-train-land.mts']
+    const files = [
+      'scripts/kovo-dispatch.mjs',
+      'scripts/lib/kovo-dispatch-dag.mjs',
+      'scripts/lib/merge-train-land.mts',
+    ]
     for (const rel of files)
-      assert.doesNotMatch(readFileSync(join(REPO_ROOT, rel), 'utf8'), /\.resume\(branch\)|mergeTrain\??\.resume\b/, rel)
+      assert.doesNotMatch(
+        readFileSync(join(REPO_ROOT, rel), 'utf8'),
+        /\.resume\(branch\)|mergeTrain\??\.resume\b/,
+        rel,
+      )
     assert.doesNotMatch(src, /\bresume:/)
   })
 })

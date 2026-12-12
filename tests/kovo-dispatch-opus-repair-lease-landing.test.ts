@@ -147,7 +147,7 @@ async function runDag(
   }))
   writeFileSync(dagFile, JSON.stringify(nodes))
   const landed: string[] = []
-  const resumed: string[] = []
+  const remerged: string[] = []
   const mergeTrain = {
     async enqueue(branch: string) {
       if (enqueueStatus !== 'LANDED')
@@ -155,8 +155,8 @@ async function runDag(
       landed.push(branch)
       return { exit: 0, status: 'LANDED', line: `merge-train: LANDED ${branch}` }
     },
-    resume: (branch: string) => {
-      resumed.push(branch)
+    remerge: async (branch: string) => {
+      remerged.push(branch)
       return { exit: 0, status: 'LANDED', line: `merge-train: LANDED ${branch}` }
     },
   }
@@ -199,7 +199,7 @@ async function runDag(
     stdout: { write: () => true },
     stderr: { write: (c: string) => ((err += c), true) },
   })
-  return { code, err, landed: landed.sort(), resumed: resumed.sort() }
+  return { code, err, landed: landed.sort(), remerged: remerged.sort() }
 }
 
 describe('blocked-red-main re-merge re-checks the lease', () => {
@@ -213,7 +213,7 @@ describe('blocked-red-main re-merge re-checks the lease', () => {
         : ['src/sib/b.ts']
     const h = await runDag(touched, {}, 'BLOCKED_RED_MAIN')
     assert.notEqual(h.code, 0)
-    assert.ok(!h.resumed.includes('agents/fx'), h.err)
+    assert.ok(!h.remerged.includes('agents/fx'), h.err)
     assert.ok(
       h.err.includes('DAG_LEASE_VIOLATION job=fx branch=agents/fx (preserved; not landed)'),
       h.err,
@@ -224,7 +224,7 @@ describe('blocked-red-main re-merge re-checks the lease', () => {
     const touched = (s: string) => (s === 'fx' ? ['src/mine/a.ts'] : ['src/sib/b.ts'])
     const h = await runDag(touched, {}, 'BLOCKED_RED_MAIN')
     assert.equal(h.code, 0, h.err)
-    assert.deepEqual(h.resumed, ['agents/fx', 'agents/sb'])
+    assert.deepEqual(h.remerged, ['agents/fx', 'agents/sb'])
   })
 })
 
