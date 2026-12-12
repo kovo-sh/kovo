@@ -20,12 +20,19 @@
  * sibling DAG node (dispatch-lease-overrun.mts): that one logs DAG_LEASE_OVERRUN_AUTO_ENQUEUED and lands. A job
  * admitted by its lease shape (dispatch-agy `leaseBoundAdmission`) never overruns it: DAG_LEASE_OVERRUN_REFUSED
  * reason=admission_bound_lease at landing, and the post-run audit never honors a ledger entry for it.
+ * Per-ID sidecars the branch ADDS (absent at the plan base: `addedSidecars`) collide only with an exact sibling
+ * claim, so a passing branch's new parity pins / plan docs / tests land despite a sibling's directory glob.
  */
 
+import { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { BranchChangesError, branchOwnChanges } from './dispatch-branch-changes.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { kernelLaneFilesTouched, loadKernelManifest } from './kovo-dispatch-kernel-review.mjs'
-import { LEASE_OVERRUN_REASON, classifyLeaseOverrun } from './dispatch-lease-overrun.mts'
+import {
+  LEASE_OVERRUN_REASON,
+  classifyLeaseOverrun,
+  isPerIdSidecarPath,
+} from './dispatch-lease-overrun.mts'
 import { leaseBoundAdmission } from './dispatch-agy.mts'
 import {
   SUPERSEDED_STATUS,
@@ -130,6 +137,24 @@ export function auditNodeLease(node, plan, touchedFiles = branchTouchedFiles, le
 }
 
 /**
+ * Per-ID sidecars among `files` (dispatch-lease-overrun.mts `isPerIdSidecarPath`) absent from the `baseSha` tree,
+ * i.e. added by the branch. Unreadable base tree -> empty set: every file keeps the strict sibling-glob rule.
+ */
+function addedSidecars(repoRoot, baseSha, files, spawnSync = nodeSpawnSync) {
+  const candidates = files.filter(isPerIdSidecarPath)
+  if (!candidates.length || !repoRoot || !baseSha) return new Set()
+  const args = ['-C', repoRoot, 'ls-tree', '-z', '--name-only', '--full-tree', baseSha, '--']
+  const r = spawnSync('git', [...args, ...candidates], { encoding: 'utf8', maxBuffer: 64 << 20 })
+  if (r.status !== 0) return new Set()
+  const atBase = new Set(
+    String(r.stdout ?? '')
+      .split('\0')
+      .filter(Boolean),
+  )
+  return new Set(candidates.filter(f => !atBase.has(f)))
+}
+
+/**
  * Overrun check for a pre-landing verdict (see dispatch-lease-overrun.mts). A lease-bound admission is refused
  * first, at EVERY landing site (main train, `--target-branch`), as `admission_bound_lease`. Otherwise `overrun`:
  * `{ dag, ledger }` from a `--dag` run whose PRE_ENQUEUE_CHECK passed; absent -> no overrun is accepted.
@@ -155,6 +180,7 @@ function overrunClass(row, planJob, plan, verdict, overrun) {
     ledger: overrun.ledger,
     kernelFiles,
     kernelCleared: Boolean(planJob.allowKernel && planJob.kernelReview),
+    added: addedSidecars(plan.repoRoot, plan.baseSha, verdict.outOfLease),
     inLease: fileInLease,
   })
 }
