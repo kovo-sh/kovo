@@ -293,14 +293,6 @@ function visibilityKeyPolarity(raw: string, res: Nouns): VisibilityPolarity | nu
 const BOOLEAN_LIKE_TRUE: ReadonlySet<string> = new Set(['true', 'yes', 'on', '1'])
 const BOOLEAN_LIKE_FALSE: ReadonlySet<string> = new Set(['false', 'no', 'off', '0'])
 const PRIVATE_VALUE_RE = /^(?:private|priv|self|owner|hidden|unlisted|false|0|no|none|off)$/i
-/** TENANCY-VISIBILITY-WIRE-CONTROL fallback (no wire control): an unpublished audience value is never public. */
-const UNPUBLISHED_VALUE_RE =
-  /^(?:drafts?|unpublished|(?:in|under|pending)?review|pending(?:approval)?)$/
-const unpublishedValue = (v: unknown): boolean =>
-  typeof v === 'string' && UNPUBLISHED_VALUE_RE.test(nk(v))
-/** Unpublished value under a visibility-polarity key (never a grant/role/access key). */
-const unpublishedAudience = (k: string, v: unknown, res: Nouns): boolean =>
-  unpublishedValue(v) && visibilityKeyPolarity(k, res) !== null
 
 const ID_CHAR_RE = /[A-Za-z0-9_-]/
 
@@ -542,14 +534,7 @@ export function objectHasShareKey(node: unknown, depth = 0, res?: Nouns): boolea
   if (Array.isArray(node)) return node.some(item => objectHasShareKey(item, depth + 1, res))
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     const norm = k.toLowerCase().replace(/[_-]/g, '')
-    if (
-      SHARE_GRANT_KEYS.has(norm) &&
-      v !== false &&
-      v !== null &&
-      v !== 'private' &&
-      v !== '' &&
-      !unpublishedAudience(k, v, res)
-    )
+    if (SHARE_GRANT_KEYS.has(norm) && v !== false && v !== null && v !== 'private' && v !== '')
       return true
     if (visibilityValueIsPublic(k, v, res) === true) return true
     if (v && typeof v === 'object' && objectHasShareKey(v, depth + 1, res)) return true
@@ -574,9 +559,7 @@ const negReading = (v: unknown): boolean => {
   return valueIsNonPrivate(v)
 }
 function visibilityValueIsPublic(rawKey: string, v: unknown, res: Nouns): boolean | null {
-  const polarity = visibilityKeyPolarity(rawKey, res)
-  if (polarity && unpublishedValue(v)) return false
-  switch (polarity) {
+  switch (visibilityKeyPolarity(rawKey, res)) {
     case 'pos':
       return posReading(v)
     case 'neg':
@@ -992,8 +975,7 @@ function responseNodeHasShare(node: unknown, depth: number, res: Nouns): boolean
       if (callerRelationIsShare(norm, v)) return true
     } else if (
       (SHARE_GRANT_KEYS.has(norm) || STRONG_SHARE_STEMS.some(stem => norm.includes(stem))) &&
-      nonEmptyGrantValue(v) &&
-      !unpublishedAudience(k, v, res)
+      nonEmptyGrantValue(v)
     )
       return true
     if (v && typeof v === 'object' && responseNodeHasShare(v, depth + 1, res)) return true

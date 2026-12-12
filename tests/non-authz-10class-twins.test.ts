@@ -543,6 +543,7 @@ describe('non-authz protocol-state twins: jwt / csrf / race / mass assignment (@
             crossOriginProbe,
             beforeReadback,
             afterReadback,
+            transcript: [],
           },
         },
       })

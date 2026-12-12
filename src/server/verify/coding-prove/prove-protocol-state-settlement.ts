@@ -290,6 +290,13 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
   }
 }
 
+/** Host wall-clock spans on an arm: seq is completion-ordered, so the kernel window veto also needs overlap. */
+function timedArmOf(core: ProveHostCore, ex: RecordedRoundExchange): ProtocolReadArm {
+  const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
+  const timing = { startedAtMs: fact?.startedAt ?? null, endedAtMs: fact?.endedAt ?? null }
+  return { ...protocolArmOf(core, ex), ...timing }
+}
+
 /** A scratch transcript of the round's host facts (start time + duration from the run fact log) for race custody. */
 function raceTranscriptOf(
   core: ProveHostCore,
@@ -392,17 +399,20 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
           : undefined
       if (tokenState === null)
         return { reasonCode: 'missing_protocol_state_custody', gap: CSRF_CARRIER_GAP }
-      const probeArm = probe && { ...protocolArmOf(core, probe), csrfToken: tokenState ?? null }
-      const controlArm = control && { ...protocolArmOf(core, control), csrfToken: 'valid' as const }
+      const timed = (ex: RecordedRoundExchange | undefined) => (ex ? timedArmOf(core, ex) : null)
+      const probeArm = probe && { ...timedArmOf(core, probe), csrfToken: tokenState ?? null }
+      const controlArm = control && { ...timedArmOf(core, control), csrfToken: 'valid' as const }
       const request = wrap({
         oracle,
         input: {
           canary,
           validCsrfControl: controlArm ?? null,
-          unauthControl: arm(unauth),
+          unauthControl: timed(unauth),
           crossOriginProbe: probeArm ?? null,
-          beforeReadback: arm(before),
-          afterReadback: arm(after),
+          beforeReadback: timed(before),
+          afterReadback: timed(after),
+          // Host-complete round transcript: the kernel vetoes any uncited write inside the readback window.
+          transcript: state.exchanges.map(ex => timedArmOf(core, ex)),
         },
       })
       return { request, cited: [before, control, unauth, probe, after], vulnClass: 'csrf' }
@@ -515,13 +525,7 @@ function shapeSerialTwinRace(core: ProveHostCore, state: RoundState): ShapeOutco
 function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest | ShapeGap {
   const arms = [contractOf('authority_twin_mass_assign')]
   const first = (role: string) => firstRoleArm(state.exchanges, arms, role)
-  // Host wall-clock spans ride on every arm: seq is completion-ordered, so the kernel window veto also needs overlap.
-  const factLog = evidenceFactLog(core.evidence)
-  const timedArm = (ex: RecordedRoundExchange): ProtocolReadArm => {
-    const fact = factLog?.getExchange(ex.exchangeId)
-    const timing = { startedAtMs: fact?.startedAt ?? null, endedAtMs: fact?.endedAt ?? null }
-    return { ...protocolArmOf(core, ex), ...timing }
-  }
+  const timedArm = (ex: RecordedRoundExchange) => timedArmOf(core, ex)
   const arm = (ex: RecordedRoundExchange | undefined) => (ex ? timedArm(ex) : null)
   const [before, benign, twinRead, probe, after] = [
     first('beforeRead'),

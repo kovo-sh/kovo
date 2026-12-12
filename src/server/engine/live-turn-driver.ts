@@ -549,8 +549,18 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     // SAME profile is uncached (resolved per candidate below; a cold failover backup prefills everything).
     const promptTokens = estimateRequestTokens(sendReq.messages)
     const routable = hardFailed.route(activePool)
-    const { ordered, allOpenFallback } = circuitRouter.orderCandidates(routable, oneShotPlanner ? undefined : { sessionId: sessionKey })
+    const { ordered, allOpenFallback, failbackFromProviderId } = circuitRouter.orderCandidates(
+      routable, oneShotPlanner ? undefined : { sessionId: sessionKey },
+    )
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
+    if (failbackFromProviderId !== null) {
+      try {
+        const toProfileId = ordered[0]!.id
+        deps.storage.event(deps.run.id, 'v9.option7.provider_failback',
+          `Option 7 v9 failed back to ${toProfileId} on ${req.asset.assetId} turn ${req.turn}.`,
+          { assetId: req.asset.assetId, turn: req.turn, fromProfileId: failbackFromProviderId, toProfileId })
+      } catch { /* telemetry is additive */ }
+    }
     // A lone-profile pool re-sends every transient failure to it, bounded only by the run horizon, aborts and backoff;
     // a multi-profile pool walks its routed hops, then waits (horizon-bounded) for any untried cooling sibling before
     // exhausting them throws the typed failure the engine isolates.
@@ -606,7 +616,9 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       if (outcome.terminated) return terminated()
       if (outcome.ok && outcome.actions) {
         hardFailed.clear(candidate.id)
-        circuitRouter.recordSuccess(candidate.id, oneShotPlanner ? undefined : sessionKey, { startedAtMs: attempt.startedAtMs })
+        circuitRouter.recordSuccess(candidate.id, oneShotPlanner ? undefined : sessionKey, {
+          startedAtMs: attempt.startedAtMs, latencyMs: outcome.elapsedMs,
+        })
         if (!oneShotPlanner) servedPromptTokens.set(servedPrefixKey(sessionKey, candidate.id), promptTokens)
         if (recorder) {
           // A write / redaction refusal never disrupts the live turn, but is counted (never silently erased).
