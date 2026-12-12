@@ -174,3 +174,73 @@ describe('check-unwired content-hash parse cache', () => {
     assert.equal(run(shared).stderr, '', 'discarded entries are rewritten')
   })
 })
+
+describe('check-unwired orphan-chain closure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-unwired-orphan-chain-'))
+  const cacheHome = mkdtempSync(join(tmpdir(), 'check-unwired-orphan-chain-xdg-'))
+  after(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(cacheHome, { recursive: true, force: true })
+  })
+
+  writeTree(root, {
+    'src/server.ts':
+      "import './server/registers.ts'\nimport { liveHelper } from './server/live.ts'\n" +
+      'export const boot = () => liveHelper()\n',
+    'src/server/live.ts':
+      "import { sharedHelper } from './shared.ts'\nexport function liveHelper(): number {\n" +
+      '  return sharedHelper()\n}\n',
+    'src/server/shared.ts': 'export function sharedHelper(): number {\n  return 1\n}\n',
+    // Loaded for side effects only: its imports stay live even though nothing imports its export.
+    'src/server/registers.ts':
+      "import { regDep } from './reg-dep.ts'\nexport const registered = regDep()\n",
+    'src/server/reg-dep.ts': 'export function regDep(): number {\n  return 2\n}\n',
+    // Orphan entry (test-only) -> mid -> leaf: every link is unwired, not just the head.
+    'src/server/cli/orphan-cli.ts':
+      "import { midStep } from '../mid.ts'\nimport { sharedHelper } from '../shared.ts'\n" +
+      'export function runOrphan(): number {\n  return midStep() + sharedHelper()\n}\n',
+    'src/server/mid.ts':
+      "import { leafPrimitive } from './leaf.ts'\nexport function midStep(): number {\n" +
+      '  return leafPrimitive()\n}\n',
+    'src/server/leaf.ts': 'export function leafPrimitive(): number {\n  return 3\n}\n',
+    'tests/orphan.test.ts':
+      "import { runOrphan } from '../src/server/cli/orphan-cli.ts'\nrunOrphan()\n",
+    'baseline.json': JSON.stringify({
+      version: 1,
+      allowedCycles: [],
+      keepUnwired: [],
+      baselinedExports: ['src/server/cli/orphan-cli.ts::runOrphan'],
+    }),
+  })
+
+  it('reports every export reachable only through an unwired module, and keeps live importers wired', () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, XDG_CACHE_HOME: cacheHome }
+    delete env.KOVO_GATE_BASE_REF
+    const res = spawnSync(
+      process.execPath,
+      [SCRIPT, '--json', '--root', root, '--baseline', join(root, 'baseline.json')],
+      { encoding: 'utf8', env },
+    )
+    assert.equal(res.status, 1, res.stderr)
+    const json = JSON.parse(res.stdout) as {
+      ok: boolean
+      unwiredExports: Array<{ key: string }>
+      newUnwiredExports: Array<{ key: string }>
+    }
+    assert.deepEqual(json.unwiredExports.map(u => u.key).sort(), [
+      'src/server/cli/orphan-cli.ts::runOrphan',
+      'src/server/leaf.ts::leafPrimitive',
+      'src/server/mid.ts::midStep',
+      'src/server/registers.ts::registered',
+    ])
+    assert.deepEqual(
+      json.newUnwiredExports.map(u => u.key).sort(),
+      [
+        'src/server/leaf.ts::leafPrimitive',
+        'src/server/mid.ts::midStep',
+        'src/server/registers.ts::registered',
+      ],
+      'baselining only the orphan head must not hide the primitives behind it',
+    )
+  })
+})
