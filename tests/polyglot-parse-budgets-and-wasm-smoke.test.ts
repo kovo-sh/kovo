@@ -39,7 +39,9 @@ const TREE_SITTER_PKG = '@vscode/tree-sitter-wasm'
 try {
   require.resolve(`${TREE_SITTER_PKG}/package.json`)
 } catch (err) {
-  throw new Error(`${TREE_SITTER_PKG} is not installed in node_modules: run npm ci (${(err as Error).message})`)
+  throw new Error(
+    `${TREE_SITTER_PKG} is not installed in node_modules: run npm ci (${(err as Error).message})`,
+  )
 }
 interface TreeSitterTree {
   rootNode: { type: string; hasError: boolean }
@@ -58,31 +60,28 @@ interface TreeSitterModule {
 }
 const WORKER_ENTRY = 'src/server/discovery/providers/phase0/untrusted-task-worker-entry.ts'
 
-test(
-  'pinned tree-sitter wasm runtime loads every polyglot grammar and frees trees',
-  async () => {
-    const pkg = JSON.parse(readFileSync(require.resolve(`${TREE_SITTER_PKG}/package.json`), 'utf8'))
-    assert.equal(pkg.version, '0.3.1')
-    const loaded = (await import(TREE_SITTER_PKG)) as { default: TreeSitterModule }
-    const { Parser, Language } = loaded.default
-    const runtimeWasm = require.resolve(`${TREE_SITTER_PKG}/wasm/tree-sitter.wasm`)
-    await Parser.init({ locateFile: () => runtimeWasm })
-    for (const [grammar, [source, rootType]] of Object.entries(GRAMMAR_SAMPLES)) {
-      const wasm = readFileSync(
-        require.resolve(`${TREE_SITTER_PKG}/wasm/tree-sitter-${grammar}.wasm`),
-      )
-      const language = await Language.load(wasm)
-      const parser = new Parser()
-      parser.setLanguage(language)
-      const tree = parser.parse(source)
-      assert.ok(tree, `${grammar}: parse returned no tree`)
-      assert.equal(tree.rootNode.type, rootType, grammar)
-      assert.equal(tree.rootNode.hasError, false, grammar)
-      tree.delete()
-      parser.delete()
-    }
-  },
-)
+test('pinned tree-sitter wasm runtime loads every polyglot grammar and frees trees', async () => {
+  const pkg = JSON.parse(readFileSync(require.resolve(`${TREE_SITTER_PKG}/package.json`), 'utf8'))
+  assert.equal(pkg.version, '0.3.1')
+  const loaded = (await import(TREE_SITTER_PKG)) as { default: TreeSitterModule }
+  const { Parser, Language } = loaded.default
+  const runtimeWasm = require.resolve(`${TREE_SITTER_PKG}/wasm/tree-sitter.wasm`)
+  await Parser.init({ locateFile: () => runtimeWasm })
+  for (const [grammar, [source, rootType]] of Object.entries(GRAMMAR_SAMPLES)) {
+    const wasm = readFileSync(
+      require.resolve(`${TREE_SITTER_PKG}/wasm/tree-sitter-${grammar}.wasm`),
+    )
+    const language = await Language.load(wasm)
+    const parser = new Parser()
+    parser.setLanguage(language)
+    const tree = parser.parse(source)
+    assert.ok(tree, `${grammar}: parse returned no tree`)
+    assert.equal(tree.rootNode.type, rootType, grammar)
+    assert.equal(tree.rootNode.hasError, false, grammar)
+    tree.delete()
+    parser.delete()
+  }
+})
 
 test('POLYGLOT_PARSE_BUDGETS registers positive finite physical ceilings', () => {
   assert.ok(Object.isFrozen(POLYGLOT_PARSE_BUDGETS))
