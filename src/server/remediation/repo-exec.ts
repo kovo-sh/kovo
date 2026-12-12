@@ -41,9 +41,13 @@ import {
   prepareSessionScratchDir,
   resolveDoodScratchConfig,
 } from '../runtime/sandbox/worker-backend.ts'
+import {
+  startPublicEgressProxy,
+  type PublicEgressEvent,
+  type PublicEgressNetwork,
+} from '../runtime/sandbox/public-egress-proxy.ts'
 import { assertNever } from '../run-status.ts'
 import { copyRepoTreeWithoutSymlinks } from './patch-workflow-git.ts'
-import { startRegistryEgressProxy } from './repo-exec-egress-proxy.ts'
 import {
   buildDepInstallRunArgs,
   buildOfflineRunArgs,
@@ -231,15 +235,41 @@ export const defaultRepoExecDocker: RepoExecDocker = (args, signal) =>
     })
   })
 
-/** Host CONNECT allowlist proxy on a fresh Unix socket: the `--network none` Phase-1 container's only way out. */
-export const defaultRepoExecEgress: RepoExecEgress = async socketDir => {
-  chmodSync(socketDir, 0o755)
-  const proxy = await startRegistryEgressProxy({
-    socketPath: join(socketDir, REPO_EXEC_EGRESS_SOCKET_NAME),
-    allowedHosts: REPO_EXEC_REGISTRY_HOSTS,
-  })
-  return { socketDir, denials: proxy.denials, close: () => proxy.close() }
+/** One Tier-3 denial line (`target: reason (detail)`) per shared-proxy `egress_denied` event. */
+function egressDenialLine(event: PublicEgressEvent): string | null {
+  switch (event.counter) {
+    case 'lab.build.egress_allowed':
+      return null
+    case 'lab.build.egress_denied':
+      return `${event.target || `(${event.mode})`}: ${event.reason} (${event.detail})`
+    default:
+      return assertNever(event, 'Unhandled public egress event')
+  }
 }
+
+/**
+ * The shared public-IP DNS-pinning proxy (`runtime/sandbox/public-egress-proxy.ts`) on a fresh Unix socket, restricted
+ * to the exact public-registry allowlist: the `--network none` Phase-1 container's only way out. Production passes the
+ * host network; hermetic tests inject a scripted resolver + loopback dialer.
+ */
+export function createRepoExecEgress(network: PublicEgressNetwork): RepoExecEgress {
+  return async socketDir => {
+    chmodSync(socketDir, 0o755)
+    const denials: string[] = []
+    const proxy = await startPublicEgressProxy({
+      listen: { kind: 'unix_socket', socketPath: join(socketDir, REPO_EXEC_EGRESS_SOCKET_NAME) },
+      hostPolicy: { kind: 'allowlist', hosts: REPO_EXEC_REGISTRY_HOSTS },
+      network,
+      onEgress: event => {
+        const line = egressDenialLine(event)
+        if (line !== null) denials.push(line)
+      },
+    })
+    return { socketDir, denials, close: () => proxy.close() }
+  }
+}
+
+export const defaultRepoExecEgress: RepoExecEgress = createRepoExecEgress({ kind: 'host' })
 
 /**
  * The per-call throwaway scratch: `work` (COW repo copy) + `egress` (proxy socket) + `phase1` all live under ONE root.

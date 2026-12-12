@@ -38,7 +38,11 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
-import test from 'node:test'
+import { scanLegacyBans } from '../scripts/lib/architecture-legacy-bans.ts'
+import { formatCliHelp } from '../scripts/lib/cli-args.ts'
+import { parseAgentEnvelope } from '../src/shared/agent-contract/index.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
+import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
@@ -1645,4 +1649,134 @@ test('Check 24: the intra_tenant_rbac help states the sibling-GET ancestor-prefi
   assert.ok(route.note?.includes('sibling GET at an ancestor prefix of the probe path'), String(route.note))
   assert.ok(!route.note?.includes('under the probe path'), 'no "under" wording (the check is a path-prefix match)')
   assert.ok(route.note?.includes('post-denial'), 'the liveness read must follow the denial')
+})
+
+// ------------------------------------------------------------------------------------------------ unified agent CLI
+
+const CLI_SCRIPT = fileURLToPath(new URL('../scripts/cli.ts', import.meta.url))
+const CLI_NODE_FLAGS = [
+  '--disable-proto=delete',
+  '--enable-experimental-regexp-engine-on-excessive-backtracks',
+  '--regexp-backtracks-before-fallback=10000',
+]
+const FAKE_PROVIDER_KEY = `sk-ant-api03-${'q'.repeat(40)}`
+
+/** Real `scripts/cli.ts` process in its own temp home; the container engine is a PATH shim (`docker info` answers iff
+ *  `engineUp`). Returns the home too, so a caller can assert what the process left on disk. */
+async function runAgentCli(
+  t: Pick<TestContext, 'after'>,
+  argv: readonly string[],
+  opts: { engineUp: boolean; extraEnv?: Record<string, string> },
+): Promise<{ home: string; code: number | null; stdout: string; stderr: string }> {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-agent-cli-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const shimDir = join(home, 'shim')
+  mkdirSync(shimDir)
+  const infoExit = opts.engineUp ? 'echo 29.0.0-shim; exit 0' : 'exit 1'
+  writeFileSync(join(shimDir, 'docker'), `#!/bin/sh\nif [ "$1" = info ]; then ${infoExit}; fi\nexit 1\n`, {
+    mode: 0o755,
+  })
+  const { child } = spawnDisposable(t, process.execPath, [...CLI_NODE_FLAGS, CLI_SCRIPT, ...argv], {
+    cwd: home,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      PATH: shimDir,
+      HOME: home,
+      KOVO_DATA_DIR: join(home, 'data'),
+      DOCKER_HOST: `unix://${join(home, 'engine.sock')}`,
+      ...opts.extraEnv,
+    },
+  })
+  let stdout = ''
+  let stderr = ''
+  child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
+  child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
+  const code = await new Promise<number | null>(done => child.once('close', c => done(c)))
+  return { home, code, stdout, stderr }
+}
+
+function envelopeOf(r: { code: number | null; stdout: string; stderr: string }) {
+  const lines = r.stdout.trim().split('\n')
+  assert.equal(lines.length, 1, `exactly one stdout line: ${r.stdout}${r.stderr}`)
+  const env = parseAgentEnvelope(JSON.parse(lines[0]!))
+  assert.equal(r.code, env.exitCode, `${env.command}: process exit == envelope exitCode`)
+  return env
+}
+
+test('Check 25: unified agent CLI — doctor/auth/retest/agent-help print one envelope whose exitCode is the process exit', async t => {
+  const engine = { engineUp: true }
+  const [up, down, auth, wait, remap, help, helpJson] = await Promise.all([
+    runAgentCli(t, ['doctor', '--json'], { engineUp: true, extraEnv: { ANTHROPIC_API_KEY: FAKE_PROVIDER_KEY } }),
+    runAgentCli(t, ['doctor', '--json'], { engineUp: false }),
+    runAgentCli(t, ['auth', 'capture', 'https://app.example.test/login', '--json'], engine),
+    runAgentCli(t, ['retest', '--run', 'r1', '--finding', 'f1', '--json'], engine),
+    runAgentCli(t, ['retest', '--run', 'r1', '--finding', 'f1', '--wait', '--lab-origin', 'http://127.0.0.1:9', '--json'], engine),
+    runAgentCli(t, ['agent-help'], engine),
+    runAgentCli(t, ['agent-help', '--json'], engine),
+  ])
+  // doctor: env provider key resolves in memory (E10) — reported by key NAME, never echoed, never written to disk.
+  const doctor = envelopeOf(up)
+  assert.equal(doctor.status, 'ok')
+  const checks = (doctor.data as { checks: { code: string; status: string; detail: string }[] }).checks
+  assert.deepEqual(
+    checks.map(c => c.code),
+    ['container_engine', 'data_dir', 'local_lab_opt_in', 'lab_boot_spec', 'model_source'],
+  )
+  const model = checks.find(c => c.code === 'model_source')!
+  assert.equal(model.status, 'pass')
+  const inMemory = 'env_bootstrap: anthropic key from env, in memory for this invocation only'
+  assert.ok(model.detail.startsWith(inMemory), model.detail)
+  assert.equal(up.stdout.includes(FAKE_PROVIDER_KEY), false, 'the provider key never reaches stdout')
+  assert.equal(existsSync(join(up.home, 'data')), false, 'doctor writes no data dir, store, or credential file')
+  // A required probe failing (engine down through the SANDBOX-RULE runner) is env_missing (4) with a fix command.
+  const missing = envelopeOf(down)
+  assert.deepEqual([missing.status, missing.exitCode], ['env_missing', 4])
+  assert.equal(missing.remediation.find(r => r.code === 'container_engine')?.command, 'docker info')
+  // auth capture without a display never launches a browser: needs_human (3) with the exact re-run command.
+  const capture = envelopeOf(auth)
+  assert.deepEqual([capture.status, capture.remediation[0]?.command], [
+    'needs_human',
+    'kovo auth capture https://app.example.test --json',
+  ])
+  // retest: --wait is mandatory (usage 8); a remap onto a lab origin needs the finding's prove artifact (inconclusive 7).
+  assert.equal(envelopeOf(wait).status, 'usage')
+  const remapped = envelopeOf(remap)
+  assert.deepEqual([remapped.status, (remapped.data as { reasonCode: string }).reasonCode], [
+    'inconclusive',
+    'no_prove_artifact',
+  ])
+  // agent-help: the canonical guide verbatim, or wrapped in an envelope with --json.
+  const skill = readFileSync(fileURLToPath(new URL('../docs/agent/SKILL.md', import.meta.url)), 'utf8')
+  assert.deepEqual([help.code, help.stdout], [0, skill])
+  assert.equal((envelopeOf(helpJson).data as { markdown: string }).markdown, skill)
+  // The scan help advertises every agent subcommand the dispatcher routes.
+  const cliHelp = formatCliHelp()
+  for (const cmd of ['kovo doctor --json', 'kovo auth capture <url> --json', 'kovo retest --run', 'kovo agent-help'])
+    assert.ok(cliHelp.includes(cmd), `kovo --help lists ${cmd}`)
+})
+
+test('Check 26: C58 legacy bans — raw container-engine spawns and retired lab symbols fail closed outside their owners', t => {
+  assert.deepEqual(scanLegacyBans(fileURLToPath(new URL('..', import.meta.url))), [], 'the real repo carries zero hits')
+  const root = mkdtempSync(join(tmpdir(), 'kovo-c58-bans-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const put = (rel: string, content: string) => {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), content)
+  }
+  put('src/server/runtime/lab/container-engine-runner.ts', "spawnSync('docker', args)\n")
+  put('scripts/bench-probe.ts', "spawnSync('docker', ['info'])\n")
+  put('src/server/runtime/lab/new-launcher.ts', "const c = spawn('podman', ['run'])\n")
+  put('worker/src/engine.ts', "spawnDisposable(host, 'docker', args, {})\n")
+  put('src/server/runtime/lab/boot.ts', "// resolveStartCommand was retired (history note: legal)\nresolveStartCommand(dir)\n")
+  put('src/server/runtime/lab/repo-exec-egress-proxy.ts', 'export {}\n')
+  put('src/server/app/wire.ts', "import { x } from '../runtime/lab/repo-exec-egress-proxy.ts'\nx(LAB_PROXY_SCRIPT)\n")
+  const hits = scanLegacyBans(root).map(h => `${h.rule} ${h.file}:${h.line} ${h.match}`)
+  assert.deepEqual(hits.sort(), [
+    "legacy-lab-module src/server/app/wire.ts:1 '../runtime/lab/repo-exec-egress-proxy.ts'",
+    'legacy-lab-module src/server/runtime/lab/repo-exec-egress-proxy.ts:0 repo-exec-egress-proxy.ts',
+    'legacy-lab-symbol src/server/app/wire.ts:2 LAB_PROXY_SCRIPT',
+    'legacy-lab-symbol src/server/runtime/lab/boot.ts:2 resolveStartCommand',
+    "raw-container-engine-spawn src/server/runtime/lab/new-launcher.ts:1 spawn('podman'",
+    "raw-container-engine-spawn worker/src/engine.ts:1 spawnDisposable(host, 'docker'",
+  ].sort())
 })

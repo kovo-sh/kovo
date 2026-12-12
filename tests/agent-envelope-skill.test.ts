@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { parseCliArgs } from '../scripts/lib/cli-args.ts'
 import { emitAgentEnvelope } from '../src/server/app/cli/agent-envelope.ts'
+import { runAuthCaptureCli } from '../src/server/app/cli/auth-capture-cli.ts'
+import { runDoctorCli } from '../src/server/app/cli/doctor-cli.ts'
+import { type RetestCliRequest, runRetestCli } from '../src/server/app/cli/retest-cli.ts'
+import { parseSeedCliArgs } from '../src/server/app/cli/seed-cli-args.ts'
 import {
   AGENT_EXIT_CODES,
   type AgentEnvelopeInput,
   exitCodeForStatus,
   parseAgentEnvelope,
 } from '../src/shared/agent-contract/index.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 // Synthetic, fixture-only values (never real credentials).
 const ANTHROPIC_KEY = `sk-ant-api03-${'A1b2C3d4'.repeat(6)}`
@@ -153,11 +161,10 @@ describe('agent setup guide', () => {
     const text = skill.toString('utf8')
     for (const command of [
       'kovo doctor --json',
-      'kovo lab up --allow-local-lab --json',
       'kovo seed apply',
-      'kovo scan --lab <id> --json',
-      'kovo retest --wait --json',
-      'kovo auth capture --json',
+      'kovo scan --local-lab',
+      'kovo retest --run <run-id> --finding <finding-id> --wait --json',
+      'kovo auth capture <lab-origin> --json',
     ])
       assert.ok(text.includes(command), `missing ${command}`)
     for (const [status, code] of Object.entries(AGENT_EXIT_CODES))
@@ -167,4 +174,104 @@ describe('agent setup guide', () => {
         `exit ${code} (${status})`,
       )
   })
+
+  it('every documented kovo invocation parses through the real command parsers', async () => {
+    const invocations = documentedInvocations(skill.toString('utf8'))
+    assert.deepEqual(
+      [...new Set(invocations.map(argv => argv[0]))].sort(),
+      ['auth', 'doctor', 'retest', 'scan', 'seed'],
+      'the guide documents exactly the commands this parser table covers',
+    )
+    for (const argv of invocations) await assertInvocationParses(argv)
+  })
 })
+
+/** Sample values for the guide's `<placeholder>` tokens (origins are loopback; nothing is dialed). */
+function placeholderValue(name: string): string {
+  if (name.includes('origin')) return 'http://127.0.0.1:8080'
+  if (name === 'n') return '1'
+  return `placeholder-${name.replace(/[^a-z0-9]+/gi, '-')}`
+}
+
+/** argv (after `kovo`) of every `kovo ...` line in the guide's fenced `sh` blocks, env prefixes stripped. */
+function documentedInvocations(markdown: string): string[][] {
+  const out: string[][] = []
+  for (const block of markdown.matchAll(/```sh\n([\s\S]*?)```/g)) {
+    const joined = (block[1] ?? '').replace(/\\\n\s*/g, ' ')
+    for (const line of joined.split('\n')) {
+      const tokens = line
+        .replace(/<([^>]+)>/g, (_, name: string) => placeholderValue(name))
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+      while (tokens.length && /^[A-Z_]+=/.test(tokens[0] ?? '')) tokens.shift()
+      if (tokens[0] === 'kovo') out.push(tokens.slice(1))
+    }
+  }
+  return out
+}
+
+async function assertInvocationParses(argv: readonly string[]): Promise<void> {
+  const [command, ...rest] = argv
+  const label = `kovo ${argv.join(' ')}`
+  const sink = { secrets: [], stdout: { write: () => true } }
+  const signal = new AbortController().signal
+  const now = () => 1_000
+  switch (command) {
+    case 'scan': {
+      using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+      assert.equal(parseCliArgs(argv).command, 'scan', label)
+      return
+    }
+    case 'seed':
+      assert.doesNotThrow(() => parseSeedCliArgs(rest), label)
+      return
+    case 'doctor': {
+      const env = await runDoctorCli(rest, { probes: [], sink, signal, now, probeTimeoutMs: 1_000 })
+      assert.notEqual(env.status, 'usage', label)
+      return
+    }
+    case 'retest': {
+      const requests: RetestCliRequest[] = []
+      const env = await runRetestCli(rest, {
+        artifactOrigin: async () => null,
+        retest: async req => {
+          requests.push(req)
+          throw new Error('parse-only probe')
+        },
+        signal,
+        sink,
+        now,
+      })
+      assert.notEqual(env.status, 'usage', label)
+      assert.equal(requests.length, 1, label)
+      return
+    }
+    case 'auth': {
+      const credentialsDir = mkdtempSync(join(tmpdir(), 'kovo-skill-auth-'))
+      const targets: string[] = []
+      try {
+        const env = await runAuthCaptureCli(rest, {
+          display: { kind: 'interactive', via: 'x11' },
+          browser: {
+            capture: async ({ targetUrl }) => {
+              targets.push(targetUrl)
+              throw new Error('parse-only probe')
+            },
+          },
+          credentialsDir,
+          signal,
+          sink,
+          now,
+        })
+        assert.notEqual(env.status, 'usage', label)
+        assert.deepEqual(targets, ['http://127.0.0.1:8080/'], label)
+      } finally {
+        rmSync(credentialsDir, { recursive: true, force: true })
+      }
+      return
+    }
+    default:
+      assert.fail(`${label}: not a real kovo command`)
+  }
+}

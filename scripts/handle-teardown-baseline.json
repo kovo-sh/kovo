@@ -1,6 +1,5 @@
 {
   "HT-SERVER": {
-    "src/server/remediation/repo-exec-egress-proxy.ts": 1,
     "src/server/runtime/lab/lab-proxy-relay.ts": 1,
     "src/server/runtime/sandbox/run-container-pool.ts": 1,
     "tests/app-storage-handle-teardown.test.ts": 1,

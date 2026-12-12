@@ -545,8 +545,12 @@ export async function provisionLabNamedVolumes(
 
 /** Physical bound on the container-state excerpt folded into a boot failure (healthcheck output can be large). */
 const LAB_EXIT_DIAGNOSTIC_BYTES = 4_096
-/** Wall-clock bound on the post-failure `docker inspect` (the boot signal may already be spent). */
+/** Wall-clock bound on each post-failure `docker inspect` / `docker logs` (the boot signal may already be spent). */
 const LAB_EXIT_INSPECT_TIMEOUT_MS = 5_000
+// kovo-cap: physical: exit-log lines requested from the engine (the CLI buffers the whole answer in memory).
+const LAB_EXIT_LOG_TAIL_LINES = 40
+/** Physical bound on the exit-log excerpt folded into a boot failure (the newest bytes are kept; a note marks the cut). */
+const LAB_EXIT_LOG_BYTES = 4_096
 
 const labContainerStateSchema = z.object({
   Status: z.string(),
@@ -565,10 +569,29 @@ const labContainerStateSchema = z.object({
     .optional(),
 })
 
+/** Bounded `docker logs --tail` excerpt of a failed lab container; a logs failure is reported, never swallowed. */
+async function labContainerExitLogs(docker: DockerRunner, containerName: string): Promise<string> {
+  let raw: string
+  try {
+    raw = await docker(
+      ['logs', '--tail', String(LAB_EXIT_LOG_TAIL_LINES), containerName],
+      AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS),
+    )
+  } catch (logsErr) {
+    return `logs unavailable: ${logsErr instanceof Error ? logsErr.message : String(logsErr)}`
+  }
+  const text = raw.trimEnd()
+  if (!text) return 'logs: (empty)'
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.length <= LAB_EXIT_LOG_BYTES) return `logs(tail ${LAB_EXIT_LOG_TAIL_LINES}):\n${text}`
+  const tail = bytes.subarray(bytes.length - LAB_EXIT_LOG_BYTES).toString('utf8')
+  return `logs(tail ${LAB_EXIT_LOG_TAIL_LINES}, truncated: last ${LAB_EXIT_LOG_BYTES} of ${bytes.length} bytes):\n${tail}`
+}
+
 /**
  * Rewraps a lab container boot failure with the container's `State` (status, exit code, OOM kill, engine error, last
- * healthcheck output) read BEFORE the container is removed, so an early exit is never an opaque bridge-IP error.
- * An inspect failure is reported in the message instead of being swallowed.
+ * healthcheck output) and a bounded `docker logs --tail` excerpt, both read BEFORE the container is removed, so an
+ * early exit is never an opaque bridge-IP error. An inspect or logs failure is reported instead of being swallowed.
  */
 export async function withLabContainerExitDiagnostics(
   docker: DockerRunner,
@@ -605,7 +628,10 @@ export async function withLabContainerExitDiagnostics(
       `${bytes.subarray(0, LAB_EXIT_DIAGNOSTIC_BYTES).toString('utf8')}` +
       `… [truncated ${bytes.length - LAB_EXIT_DIAGNOSTIC_BYTES} bytes]`
   }
-  return new Error(`${message} (lab container ${containerName}: ${detail})`, { cause: err })
+  const logs = await labContainerExitLogs(docker, containerName)
+  return new Error(`${message} (lab container ${containerName}: ${detail}; ${logs})`, {
+    cause: err,
+  })
 }
 
 /** Last {@link LAB_EXIT_DIAGNOSTIC_BYTES} of `text` (the newest log lines matter most), with a truncation marker. */

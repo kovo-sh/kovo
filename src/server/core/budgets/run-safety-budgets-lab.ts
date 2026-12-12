@@ -10,20 +10,6 @@ const KIB = 1024
 const MIB = 1024 * KIB
 const GIB = 1024 * MIB
 
-// ---- stdio mux (lab relay <-> host framed stdio channel); invariant: MAX_FRAME < WINDOW < TOTAL_BUFFER ----
-/** One mux frame payload; a larger frame fails the channel closed (never split or sliced silently). */
-// kovo-cap: physical:LAB_STDIO_MUX_FRAME (per-frame decode buffer)
-export const LAB_STDIO_MUX_MAX_FRAME_BYTES = 64 * KIB
-/** Per-stream flow-control window: unacknowledged bytes in flight before the sender pauses for credit. */
-// kovo-cap: physical:LAB_STDIO_MUX_WINDOW (per-stream backpressure credit)
-export const LAB_STDIO_MUX_WINDOW_BYTES = 1 * MIB
-/**
- * Sum of buffered bytes across all mux streams. Bounds mux backpressure (writers block past it) and sizes the relay
- * container's `--memory` limit, so a stalled reader can never grow the relay past its cgroup.
- */
-// kovo-cap: physical:LAB_STDIO_MUX_TOTAL_BUFFER (whole-mux buffer; relay --memory sizing)
-export const LAB_STDIO_MUX_TOTAL_BUFFER_BYTES = 16 * MIB
-
 // ---- boot spec intake ----
 /** Raw lab boot spec size, checked server-side before the `src/shared` Zod parse (oversize fails closed unparsed). */
 // kovo-cap: physical:LAB_BOOT_SPEC (pre-parse request body bound)

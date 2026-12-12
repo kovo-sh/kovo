@@ -37,6 +37,7 @@ class LaunchProbe extends LabRunner {
 function fakeEngine(imageUser: string) {
   const calls: string[][] = []
   const docker = async (args: string[]): Promise<string> => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     assertSandboxRuleArgv(args, 'lab')
     calls.push(args)
     if (args[0] === 'image' && args[1] === 'inspect') return `${imageUser}\n`
@@ -104,9 +105,9 @@ describe('pre-built application images', () => {
     assert.ok(!run.some(arg => arg.includes('target=/app')))
   })
 
-  it('still launch the staged repo on the labConfig runtime image', async () => {
+  it('still launch the staged repo on the labConfig runtime image (air-gapped overlay, never a bind)', async () => {
     const labConfig: LabConfig = { image: 'node:22-slim', startCommand: 'npm start' }
-    const { run, tail, repo } = await launch({
+    const { run, tail, repo, calls } = await launch({
       service: {
         name: 'app',
         image: 'node:22-slim',
@@ -115,9 +116,15 @@ describe('pre-built application images', () => {
       },
       labConfig,
     })
-    assert.deepEqual(tail, ['node:22-slim', 'sh', '-c', 'npm start'])
-    assert.ok(run.includes(`type=bind,source=${repo},target=/app,readonly`))
-    assert.equal(run[run.indexOf('--workdir') + 1], '/app')
+    const [overlayTag, ...command] = tail
+    assert.match(overlayTag ?? '', /^kovo-lab-img-app-[a-f0-9]{10}:local$/)
+    assert.deepEqual(command, ['sh', '-c', 'npm start'])
+    const build = calls.find(args => args.includes('build'))
+    assert.ok(build, 'the staged repo is baked into a run-scoped overlay image')
+    assert.equal(build[build.indexOf('--network') + 1], 'none')
+    assert.equal(build[build.indexOf('-t') + 1], overlayTag)
+    assert.equal(build.at(-1), repo)
+    assert.ok(!run.some(arg => arg.includes('target=/app')), 'the repo is never bind-mounted')
   })
 })
 

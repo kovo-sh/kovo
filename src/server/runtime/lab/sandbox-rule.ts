@@ -10,8 +10,24 @@
  * Every `run` / `create` must drop all capabilities, set `no-new-privileges`, run as a non-root numeric `uid:gid` and
  * name its network explicitly; `relay` containers must also disable the log driver. Bind mounts may never expose a
  * container-engine control socket (or a directory that contains one).
+ *
+ * Worker portability forms (c58 M4) are admitted only in their exact safe shapes: `--group-add <gid>` with a positive
+ * numeric GID, `--add-host <alias>:127.0.0.1` (the container's own loopback only), `--userns keep-id:uid=<n>,gid=<n>`
+ * with positive numeric ids, and `relabel=private` (SELinux `:Z`) on an already-validated bind `--mount`.
+ *
+ * c58 launch/build forms: `--env-file` naming a `*.env` scratch file (never a system root or an engine socket path),
+ * `--security-opt seccomp=<path>` naming ONLY the reviewed rootless BuildKit profile (never on a relay), `image load
+ * --input <tar>` for Stage-1 build output, and `logs --tail <n>` for bounded crash diagnostics. `--mount` key aliases
+ * (`src`/`source`, `dst`/`destination`/`target`, `ro`/`readonly`) canonicalise to one field each; naming one field
+ * twice through different aliases is refused, so the engine can never pick a different alias than the check read.
  */
 import { posix } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** Host path of the dedicated rootless BuildKit seccomp profile: the only `seccomp=` profile the grammar admits. */
+export const LAB_BUILDKIT_SECCOMP_PROFILE_PATH = fileURLToPath(
+  new URL('../../../../docker/buildkit-rootless-seccomp.json', import.meta.url),
+)
 
 /** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
 export type SandboxRuleVerb =
@@ -30,9 +46,14 @@ export type SandboxRuleVerb =
   | 'pull'
   | 'image'
   | 'container'
+  | 'version'
+  | 'info'
 
-/** `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. */
-export type SandboxRuleRole = 'lab' | 'relay'
+/**
+ * `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. `worker`: a
+ * sandbox worker-backend container (same grammar as `lab`; the runner resolves the validated worker endpoint).
+ */
+export type SandboxRuleRole = 'lab' | 'relay' | 'worker'
 
 type ViolationCode =
   | 'unknown_verb'
@@ -122,11 +143,22 @@ const CAP_DROP_ALL = valueFlag(value =>
   /^all$/i.test(value) ? null : `--cap-drop "${value}" (only ALL is allowlisted)`,
 )
 
-const NO_NEW_PRIVILEGES = oneOf(
+const NO_NEW_PRIVILEGES_VALUES: readonly string[] = [
   'no-new-privileges',
   'no-new-privileges:true',
   'no-new-privileges=true',
-)
+]
+
+/** `no-new-privileges`, or the reviewed BuildKit seccomp profile (exact path; never unconfined, never on a relay). */
+const SECURITY_OPT = valueFlag((value, role) => {
+  if (NO_NEW_PRIVILEGES_VALUES.includes(value)) return null
+  const seccomp = /^seccomp[=:](.*)$/.exec(value)
+  if (seccomp === null) return `--security-opt "${value}" is not allowlisted`
+  if (seccomp[1] !== LAB_BUILDKIT_SECCOMP_PROFILE_PATH) {
+    return `--security-opt "${value}" names an unreviewed seccomp profile`
+  }
+  return role === 'relay' ? 'relay containers never take a custom seccomp profile' : null
+})
 
 /** `KEY=VALUE` only: a bare `-e KEY` copies the host process value into the container. */
 const ENV_ASSIGNMENT = valueFlag(value =>
@@ -136,6 +168,28 @@ const ENV_ASSIGNMENT = valueFlag(value =>
 const POSITIVE_INT = valueFlag(value =>
   /^[1-9]\d*$/.test(value) ? null : `"${value}" must be a positive integer`,
 )
+
+/** Supplementary group: a positive numeric GID only (never `0`, a group name, or podman `keep-groups`). */
+const GROUP_ADD = valueFlag(value =>
+  /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
+    ? null
+    : `--group-add "${value}" must be a positive numeric gid`,
+)
+
+/** `alias:127.0.0.1` only: names resolve to the container's own loopback (never `host-gateway` or another IP). */
+const ADD_HOST_LOOPBACK = valueFlag(value =>
+  /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:127\.0\.0\.1$/.test(value)
+    ? null
+    : `--add-host "${value}" must map a plain alias to 127.0.0.1`,
+)
+
+/** Rootless Podman `keep-id` remap onto a positive numeric `uid` / `gid` (never `host` or a uid/gid 0 mapping). */
+const USERNS_KEEP_ID = valueFlag(value => {
+  const match = /^keep-id:uid=([1-9]\d*),gid=([1-9]\d*)$/.exec(value)
+  return match && Number.isSafeInteger(Number(match[1])) && Number.isSafeInteger(Number(match[2]))
+    ? null
+    : `--userns "${value}" must be keep-id:uid=<n>,gid=<n> with positive numeric ids`
+})
 
 const NON_NEGATIVE_INT = valueFlag(value =>
   /^\d+$/.test(value) ? null : `"${value}" must be a non-negative integer`,
@@ -159,6 +213,8 @@ const ENGINE_SOCKET_PATHS = [
   '/var/run/containerd/containerd.sock',
   '/run/user/0/docker.sock',
   '/var/run/user/0/docker.sock',
+  '/run/docker/containerd/containerd.sock',
+  '/var/run/docker/containerd/containerd.sock',
 ]
 
 const ENGINE_SOCKET_ANCESTORS: ReadonlySet<string> = new Set(
@@ -184,25 +240,27 @@ function checkBindSource(source: string): string | null {
   if (
     segments.some(segment => segment.endsWith('.sock') || segment === '.docker') ||
     ENGINE_SOCKET_ANCESTORS.has(normalised) ||
-    /^\/(?:var\/)?run\/user\/\d+$/.test(normalised)
+    /^\/(?:var\/)?run\/user\/\d+(?:\/podman(?:\/.*)?)?$/.test(normalised)
   ) {
     return `bind source "${source}" exposes a container-engine socket`
   }
   return null
 }
 
-const MOUNT_KEYS: ReadonlySet<string> = new Set([
-  'type',
-  'source',
-  'src',
-  'target',
-  'destination',
-  'dst',
-  'readonly',
-  'ro',
-  'volume-subpath',
-  'tmpfs-size',
-  'tmpfs-mode',
+/** Allowlisted `--mount` keys -> canonical field; engine aliases of one field share a canonical key. */
+const MOUNT_KEYS: ReadonlyMap<string, string> = new Map([
+  ['type', 'type'],
+  ['source', 'source'],
+  ['src', 'source'],
+  ['target', 'target'],
+  ['destination', 'target'],
+  ['dst', 'target'],
+  ['readonly', 'readonly'],
+  ['ro', 'readonly'],
+  ['volume-subpath', 'volume-subpath'],
+  ['tmpfs-size', 'tmpfs-size'],
+  ['tmpfs-mode', 'tmpfs-mode'],
+  ['relabel', 'relabel'],
 ])
 
 const MOUNT = valueFlag(spec => {
@@ -211,14 +269,20 @@ const MOUNT = valueFlag(spec => {
   for (const field of spec.split(',')) {
     const eq = field.indexOf('=')
     const key = (eq < 0 ? field : field.slice(0, eq)).trim().toLowerCase()
-    if (!MOUNT_KEYS.has(key)) return `--mount option "${key}" is not allowlisted`
-    if (fields.has(key)) return `--mount option "${key}" is repeated`
-    fields.set(key, eq < 0 ? '' : field.slice(eq + 1))
+    const canonical = MOUNT_KEYS.get(key)
+    if (canonical === undefined) return `--mount option "${key}" is not allowlisted`
+    // `source=/ok,src=/docker.sock`: which alias the engine honours is not ours to guess, so any repeat fails closed.
+    if (fields.has(canonical)) return `--mount field "${canonical}" is repeated (as "${key}")`
+    fields.set(canonical, eq < 0 ? '' : field.slice(eq + 1))
   }
   const type = fields.get('type') ?? 'volume'
+  const relabel = fields.get('relabel')
+  if (relabel !== undefined && (relabel !== 'private' || type !== 'bind')) {
+    return `--mount relabel "${relabel}" is only allowlisted as relabel=private on a bind mount`
+  }
   if (type === 'volume' || type === 'tmpfs') return null
   if (type !== 'bind') return `--mount type "${type}" is not allowlisted`
-  const source = fields.get('source') ?? fields.get('src')
+  const source = fields.get('source')
   return source === undefined ? 'bind --mount without a source' : checkBindSource(source)
 })
 
@@ -231,6 +295,29 @@ const VOLUME = valueFlag(spec => {
   if (mode !== undefined && mode !== 'ro' && mode !== 'rw')
     return `volume mode "${mode}" is not allowlisted`
   return /^[A-Za-z0-9][A-Za-z0-9_.-]+$/.test(source) ? null : checkBindSource(source)
+})
+
+/** System roots whose files must never be read into a container as an env file. */
+const ENV_FILE_FORBIDDEN_ROOTS = ['/proc', '/sys', '/dev', '/etc', '/boot', '/root']
+
+/** A launcher-written `*.env` scratch file: absolute, normalised, outside system roots and engine socket dirs. */
+const ENV_FILE = valueFlag(path => {
+  const pathReason = checkBindSource(path)
+  if (pathReason !== null) return pathReason.replace('bind source', '--env-file')
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.env$/.test(posix.basename(path))) {
+    return `--env-file "${path}" must name a *.env scratch file`
+  }
+  const normalised = posix.normalize(path)
+  return ENV_FILE_FORBIDDEN_ROOTS.some(root => normalised.startsWith(`${root}/`))
+    ? `--env-file "${path}" reads a host system path`
+    : null
+})
+
+/** `image load` input: a Stage-1 build `*.tar` on an absolute, normalised, non-socket host path. */
+const IMAGE_ARCHIVE = valueFlag(path => {
+  const pathReason = checkBindSource(path)
+  if (pathReason !== null) return pathReason.replace('bind source', 'image archive')
+  return path.endsWith('.tar') ? null : `image archive "${path}" must be a .tar file`
 })
 
 // ---------------------------------------------------------------------------
@@ -281,9 +368,12 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--name', ANY],
   ['--network', CONTAINER_NETWORK],
   ['--network-alias', ANY],
+  ['--add-host', ADD_HOST_LOOPBACK],
   ['--user', nonRootUser(true), 'u'],
+  ['--group-add', GROUP_ADD],
+  ['--userns', USERNS_KEEP_ID],
   ['--cap-drop', CAP_DROP_ALL],
-  ['--security-opt', NO_NEW_PRIVILEGES],
+  ['--security-opt', SECURITY_OPT],
   ['--read-only', BOOL],
   ['--tmpfs', ANY],
   ['--memory', ANY, 'm'],
@@ -293,6 +383,7 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--label', ANY, 'l'],
   ['--entrypoint', ANY],
   ['--env', ENV_ASSIGNMENT, 'e'],
+  ['--env-file', ENV_FILE],
   ['--mount', MOUNT],
   ['--volume', VOLUME, 'v'],
   ['--pull', oneOf('never', 'missing')],
@@ -305,7 +396,9 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
 const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
   if (!parsed.values.has('--cap-drop'))
     fail('missing_required', 'lab containers require --cap-drop=ALL')
-  if (!parsed.values.has('--security-opt')) {
+  if (
+    !(parsed.values.get('--security-opt') ?? []).some(v => NO_NEW_PRIVILEGES_VALUES.includes(v))
+  ) {
     fail('missing_required', 'lab containers require --security-opt=no-new-privileges')
   }
   if (!parsed.values.has('--user'))
@@ -374,13 +467,30 @@ const INSPECT = grammar(
   positionals(1, Number.POSITIVE_INFINITY, 'an object'),
 )
 
-/** Read-only log tail of one lab container (boot-failure diagnostics); a relay's forwarded traffic is never read. */
+/**
+ * Bounded, read-only log tail of one lab container (boot-failure diagnostics): `--tail <n>` is required so an
+ * unbounded log never streams into the host, and a relay's forwarded traffic is never read.
+ */
 const LOGS = grammar([['--tail', POSITIVE_INT, 'n']], true, (parsed, role, fail) => {
   if (role === 'relay') fail('forbidden_value', 'relay container logs are never read')
-  requirePositionals(parsed, fail, 1, 1, 'a container')
+  if (!parsed.values.has('--tail')) fail('missing_required', 'logs require a bounded --tail')
+  requirePositionals(parsed, fail, 1, 1, 'one container')
 })
 
 const PULL = grammar([['--quiet', BOOL, 'q']], true, positionals(1, 1, 'an image'))
+
+/** Stage-1 build output only: a required local `--input` archive, no positionals (never a stdin stream). */
+const IMAGE_LOAD = grammar(
+  [
+    ['--input', IMAGE_ARCHIVE, 'i'],
+    ['--quiet', BOOL, 'q'],
+  ],
+  true,
+  (parsed, _role, fail) => {
+    if (!parsed.values.has('--input')) fail('missing_required', 'image load requires --input')
+    requirePositionals(parsed, fail, 0, 0, 'no positionals')
+  },
+)
 
 /** Builds are air-gapped (`--network none`) and read a single local context directory. */
 const BUILD = grammar(
@@ -434,6 +544,7 @@ const CONTAINER_LIST = grammar(
     ['--quiet', BOOL, 'q'],
     ['--no-trunc', BOOL],
     ['--filter', ANY, 'f'],
+    ['--format', ANY],
   ],
   true,
   positionals(0, 0, 'no positionals'),
@@ -475,6 +586,9 @@ const IMAGE_RM = grammar(
   positionals(1, Number.POSITIVE_INFINITY, 'an image'),
 )
 
+/** Read-only engine diagnostics (`version` / `info`): an output template only, no positionals. */
+const DIAGNOSTIC = grammar([['--format', ANY, 'f']], true, positionals(0, 0, 'no positionals'))
+
 const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   run: { kind: 'leaf', grammar: RUN },
   create: { kind: 'leaf', grammar: CREATE },
@@ -487,6 +601,8 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   logs: { kind: 'leaf', grammar: LOGS },
   ps: { kind: 'leaf', grammar: CONTAINER_LIST },
   pull: { kind: 'leaf', grammar: PULL },
+  version: { kind: 'leaf', grammar: DIAGNOSTIC },
+  info: { kind: 'leaf', grammar: DIAGNOSTIC },
   volume: {
     kind: 'group',
     sub: new Map([
@@ -516,6 +632,7 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
       ['rm', IMAGE_RM],
       ['ls', LISTING],
       ['pull', PULL],
+      ['load', IMAGE_LOAD],
     ]),
   },
   container: {
@@ -528,6 +645,7 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
       ['exec', EXEC],
       ['rm', RM],
       ['inspect', INSPECT],
+      ['ls', CONTAINER_LIST],
     ]),
   },
 }

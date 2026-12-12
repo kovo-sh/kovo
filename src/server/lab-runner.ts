@@ -52,13 +52,15 @@ import {
 } from './lab-proxy.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from './lab-proxy.ts'
 import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
+import { MAX_LAB_CONTAINER_MEMORY_BYTES, MAX_LAB_CONTAINER_NANO_CPUS, MAX_LAB_CONTAINER_PIDS } from './run-safety-budgets.ts'
 import { labRunEvent, parseLabCompose, proveLabRuntime, resolveLabBootEnv } from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import {
   LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, withLabContainerExitDiagnostics,
 } from './runtime/lab/lab-runner-base.ts'
 import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
-import { labCommandArgv, planLabServiceSource, resolveLabServiceUser } from './runtime/lab/lab-service-launch.ts'
+import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
+import { resolveLabServiceUser } from './runtime/lab/lab-service-launch.ts'
 import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
@@ -67,9 +69,9 @@ import {
   LAB_HEALTH_PATH_CANDIDATES,
   LAB_PORT_ENV_DEFAULT,
   buildLabFsSentinelMountArgs,
-  buildLabImageBuildArgs,
   labFsSentinelHostView,
 } from './runtime/lab/oss-onboarder.ts'
+import { reapLabLaunchContainers, resolveLabServiceImage, writeAheadLabContainer } from './runtime/lab/lab-runner-launch.ts'
 import type {
   LabFsSentinelHostView,
   LabFsSentinelMount,
@@ -155,7 +157,7 @@ export type {
 export const DEFAULT_LAB_MEMORY_LIMIT = '512m'
 export const MAX_LAB_MEMORY_LIMIT_MB = 2048
 export const DEFAULT_LAB_CPUS = '1.0'
-export const MAX_LAB_CPUS = 4.0
+export const MAX_LAB_CPUS = MAX_LAB_CONTAINER_NANO_CPUS / 1_000_000_000
 export const DEFAULT_LAB_PIDS_LIMIT = 128
 export const MAX_LAB_PIDS_LIMIT = 512
 /** Per-image build deadline when `labConfig.buildTimeoutMs` is unset (each Dockerfile build is bounded separately). */
@@ -197,7 +199,7 @@ export function resolveLabServiceResourceLimits(
   env: NodeJS.ProcessEnv = process.env,
 ): { memoryLimit: string; cpus: string; pidsLimit: number } {
   const maxMemMbRaw = parseDockerMemoryLimitMb(env.KOVO_LAB_MAX_MEMORY_LIMIT)
-  const maxMemMb = maxMemMbRaw ? Math.max(128, Math.min(8192, maxMemMbRaw)) : MAX_LAB_MEMORY_LIMIT_MB
+  const maxMemMb = maxMemMbRaw ? Math.max(128, Math.min(MAX_LAB_CONTAINER_MEMORY_BYTES / 1024 ** 2, maxMemMbRaw)) : MAX_LAB_MEMORY_LIMIT_MB
   const rawMemory = (service.memoryLimit ?? labConfig.memoryLimit ?? '').trim()
   const parsedMemMb = parseDockerMemoryLimitMb(rawMemory)
   const memoryLimit = parsedMemMb !== null
@@ -211,7 +213,9 @@ export function resolveLabServiceResourceLimits(
 
   // Operator ceiling for real multi-service OSS stacks (JVM / worker pools), mirroring KOVO_LAB_MAX_MEMORY_LIMIT.
   const maxPidsRaw = Number(env.KOVO_LAB_MAX_PIDS_LIMIT)
-  const maxPids = Number.isInteger(maxPidsRaw) && maxPidsRaw > 0 ? Math.max(32, Math.min(4096, maxPidsRaw)) : MAX_LAB_PIDS_LIMIT
+  const maxPids = Number.isInteger(maxPidsRaw) && maxPidsRaw > 0
+    ? Math.max(32, Math.min(MAX_LAB_CONTAINER_PIDS, maxPidsRaw))
+    : MAX_LAB_PIDS_LIMIT
   const rawPids = service.pidsLimit ?? labConfig.pidsLimit
   const pidsLimit = typeof rawPids === 'number' && Number.isFinite(rawPids) && rawPids > 0
     ? Math.max(32, Math.min(maxPids, Math.floor(rawPids)))
@@ -350,144 +354,107 @@ export class LabRunner extends LabRunnerBase {
     const containerName = `kovo-lab-${safeSvc}-${shortId}`
     const { memoryLimit, cpus, pidsLimit } = resolveLabServiceResourceLimits(service, labConfig, this.env)
 
-    let imageName: string
-    let builtImage = false
-    let cmd: string[] = []
-    const mountArgs: string[] = []
-
-    const dockerfileRel = service.dockerfile
-      ?? (isPrimary
-        ? (labConfig.dockerfile
-          || (!service.image && !service.command && !service.startCommand && !labConfig.startCommand && !labConfig.image && existsSync(join(sanitizedRepoDir, 'Dockerfile'))
-            ? 'Dockerfile'
-            : undefined))
-        : undefined)
-
-    const rawCommand = service.command ?? service.startCommand ?? (isPrimary ? labConfig.startCommand : undefined)
-    const rawEntrypoint = service.entrypoint
-    let entrypointArg: string | undefined
-    if (Array.isArray(rawEntrypoint) && rawEntrypoint.length > 0) {
-      entrypointArg = rawEntrypoint[0]
-    } else if (typeof rawEntrypoint === 'string' && rawEntrypoint.trim()) {
-      entrypointArg = rawEntrypoint.trim()
-    }
-
-    if (dockerfileRel) {
-      const dockerfileFull = safeResolveUnderRoot(sanitizedRepoDir, dockerfileRel)
-      if (!existsSync(dockerfileFull)) {
-        throw new Error(`Lab Dockerfile not found: ${dockerfileRel}`)
-      }
-      imageName = assertSafeLabImageReference(`kovo-lab-img-${safeSvc}-${shortId}:local`, `lab build "${service.name}"`)
-      const buildSignal = AbortSignal.any([
-        AbortSignal.timeout(labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS),
-        ...(signal ? [signal] : []),
-      ])
-      // Builds are air-gapped (`--network none`); the scan runtime is always the per-run `--internal` bridge.
-      await this.docker(
-        buildLabImageBuildArgs({ dockerfile: dockerfileFull, imageName, contextDir: sanitizedRepoDir, runId }),
-        buildSignal,
-      )
-      builtImage = true
-      cmd = labCommandArgv(rawCommand)
-    } else {
-      const source = planLabServiceSource({ service, labConfig, isPrimary, rawCommand, sanitizedRepoDir })
-      imageName = source.imageName
-      cmd = source.cmd
-      mountArgs.push(...source.mountArgs)
-    }
-
-    if (Array.isArray(rawEntrypoint) && rawEntrypoint.length > 1) {
-      cmd = [...rawEntrypoint.slice(1), ...cmd]
-    }
-
+    // Boot env resolves (or fails closed) before any image build, so a refused slot never leaves a built image.
     const mergedEnv = resolveLabBootEnv(
       { ...(isPrimary ? labConfig.env : undefined), ...(service.env ?? {}) },
       profile?.bootOrigins ?? new Map(),
     )
-    const containerUser = await resolveLabServiceUser({ docker: this.docker, env: this.env, service, imageName, signal, storage, runId })
-    const dbKind = detectLabDatabaseKind({ image: imageName, env: mergedEnv })
-    if (dbKind === 'sqlite' && mergedEnv.DATABASE_URL) {
-      mergedEnv.DATABASE_URL = rewriteSqliteDatabaseUrl(mergedEnv.DATABASE_URL)
-    }
-
-    const extraInternalEnv: Record<string, string> = {}
-    const volumes: string[] = []
-    let overlay: LabWritableOverlay | null = null
-    // A patch swap of the primary mounts the volume rebuildWithPatch re-pointed it at (a fresh baseline clone).
-    const carried = isPrimary && profile?.primaryData.kind === 'volume' ? profile.primaryData : undefined
-    if (dbKind) {
-      const volumeNonce = carried?.volumeNonce ?? randomBytes(4).toString('hex')
-      overlay = buildWritableDataOverlay({
-        kind: dbKind,
-        serviceName: service.name,
-        runId,
-        containerUser,
-        backing: primaryDataBacking({ carried: Boolean(carried), isPrimary, labConfig, env: this.env }),
-        nonce: volumeNonce,
-      })
-      mountArgs.push(...overlay.mountArgs)
-      Object.assign(extraInternalEnv, overlay.env)
-      if (isPrimary && profile) {
-        profile.primaryData = overlay.volumeName
-          ? {
-            kind: 'volume',
-            volumeName: overlay.volumeName,
-            volumeNonce,
-            dataDir: overlay.dataDir,
-            baselineVolume: carried?.baselineVolume ?? null,
-            user: containerUser,
-          }
-          : { kind: 'tmpfs', dataDir: overlay.dataDir }
-      }
-      // A carried volume stays owned by the run state: never re-created, never cleaned up by this launch.
-      if (overlay.volumeName && overlay.volumeName !== carried?.volumeName) {
-        await this.docker([
-          'volume', 'create',
-          '--label', `${LAB_LABELS.lab}=1`,
-          '--label', `${LAB_LABELS.run}=${runId}`,
-          '--label', `${LAB_LABELS.service}=${service.name}`,
-          overlay.volumeName,
-        ], signal)
-        volumes.push(overlay.volumeName)
-      }
-    }
-
-    // Compose stack-private named volumes: fresh labelled per-run volumes (never host paths), reaped with `volumes`.
-    const overlayTargets = overlay ? [overlay.dataDir] : []
-    mountArgs.push(...await provisionLabNamedVolumes(this.docker, { runId, service, overlayTargets, volumes, signal }))
-
-    if (profile?.fsSentinelMount) mountArgs.push(...buildLabFsSentinelMountArgs(profile.fsSentinelMount)) // on every service
-
-    const dbDefaultPort = dbKind ? defaultLabDatabasePort(dbKind) : undefined
-    const internalPort = service.internalPort
-      ?? dbDefaultPort
-      ?? (isPrimary ? (labConfig.internalPort ?? 8080) : 8080)
-
-    imageName = assertSafeLabImageReference(imageName, `lab service "${service.name}"`)
-
-    const runArgs = buildLabContainerRunArgs({
-      containerName,
-      networkName,
-      runId,
-      serviceName: service.name,
-      imageName,
-      cmd,
-      internalPort,
-      mountArgs,
-      env: mergedEnv,
-      extraEnv: extraInternalEnv,
-      memoryLimit,
-      cpus,
-      pidsLimit,
-      user: containerUser,
-      readOnly: overlay ? overlay.readOnlyRootfs : true,
-      writableTmpfs: overlay?.tmpfsArgs ?? [],
-      networkAliases: service.networkAliases,
-      extraLabels: this.supervisor.ownerExtraLabels(),
-      ...(entrypointArg ? { entrypoint: entrypointArg } : {}),
+    const imageTag = assertSafeLabImageReference(`kovo-lab-img-${safeSvc}-${shortId}:local`, `lab build "${service.name}"`)
+    const buildTimeoutMs = labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS
+    const resolved = await resolveLabServiceImage({
+      docker: this.docker, runId, sanitizedRepoDir, service, labConfig, isPrimary, imageTag, buildTimeoutMs, signal,
     })
-
+    const { builtImage, cmd, entrypoint: entrypointArg } = resolved
+    let imageName = resolved.imageName
+    const mountArgs: string[] = []
+    const volumes: string[] = []
+    // Everything after the image build sits under one cleanup: a refusal after it never strands the built image.
+    let named = false
     try {
+      const containerUser = await resolveLabServiceUser({ docker: this.docker, env: this.env, service, imageName, signal, storage, runId })
+      const dbKind = detectLabDatabaseKind({ image: resolved.declaredImage, env: mergedEnv })
+      if (dbKind === 'sqlite' && mergedEnv.DATABASE_URL) {
+        mergedEnv.DATABASE_URL = rewriteSqliteDatabaseUrl(mergedEnv.DATABASE_URL)
+      }
+
+      const extraInternalEnv: Record<string, string> = {}
+      let overlay: LabWritableOverlay | null = null
+      // A patch swap of the primary mounts the volume rebuildWithPatch re-pointed it at (a fresh baseline clone).
+      const carried = isPrimary && profile?.primaryData.kind === 'volume' ? profile.primaryData : undefined
+      if (dbKind) {
+        const volumeNonce = carried?.volumeNonce ?? randomBytes(4).toString('hex')
+        overlay = buildWritableDataOverlay({
+          kind: dbKind,
+          serviceName: service.name,
+          runId,
+          containerUser,
+          backing: primaryDataBacking({ carried: Boolean(carried), isPrimary, labConfig, env: this.env }),
+          nonce: volumeNonce,
+        })
+        mountArgs.push(...overlay.mountArgs)
+        Object.assign(extraInternalEnv, overlay.env)
+        if (isPrimary && profile) {
+          profile.primaryData = overlay.volumeName
+            ? {
+              kind: 'volume',
+              volumeName: overlay.volumeName,
+              volumeNonce,
+              dataDir: overlay.dataDir,
+              baselineVolume: carried?.baselineVolume ?? null,
+              user: containerUser,
+            }
+            : { kind: 'tmpfs', dataDir: overlay.dataDir }
+        }
+        // A carried volume stays owned by the run state: never re-created, never cleaned up by this launch.
+        if (overlay.volumeName && overlay.volumeName !== carried?.volumeName) {
+          await this.docker([
+            'volume', 'create',
+            '--label', `${LAB_LABELS.lab}=1`,
+            '--label', `${LAB_LABELS.run}=${runId}`,
+            '--label', `${LAB_LABELS.service}=${service.name}`,
+            overlay.volumeName,
+          ], signal)
+          volumes.push(overlay.volumeName)
+        }
+      }
+
+      // Compose stack-private named volumes: fresh labelled per-run volumes (never host paths), reaped with `volumes`.
+      const overlayTargets = overlay ? [overlay.dataDir] : []
+      mountArgs.push(...await provisionLabNamedVolumes(this.docker, { runId, service, overlayTargets, volumes, signal }))
+
+      if (profile?.fsSentinelMount) mountArgs.push(...buildLabFsSentinelMountArgs(profile.fsSentinelMount)) // on every service
+
+      const dbDefaultPort = dbKind ? defaultLabDatabasePort(dbKind) : undefined
+      const internalPort = service.internalPort
+        ?? dbDefaultPort
+        ?? (isPrimary ? (labConfig.internalPort ?? 8080) : 8080)
+
+      imageName = assertSafeLabImageReference(imageName, `lab service "${service.name}"`)
+
+      const runArgs = buildLabContainerRunArgs({
+        containerName,
+        networkName,
+        runId,
+        serviceName: service.name,
+        imageName,
+        cmd,
+        internalPort,
+        mountArgs,
+        env: mergedEnv,
+        extraEnv: extraInternalEnv,
+        memoryLimit,
+        cpus,
+        pidsLimit,
+        user: containerUser,
+        readOnly: overlay ? overlay.readOnlyRootfs : true,
+        writableTmpfs: overlay?.tmpfsArgs ?? [],
+        networkAliases: service.networkAliases,
+        extraLabels: this.supervisor.ownerExtraLabels(),
+        ...(entrypointArg ? { entrypoint: entrypointArg } : {}),
+      })
+
+      writeAheadLabContainer(this.supervisor, runId, containerName)
+      named = true
       await this.docker(runArgs, signal)
       this.supervisor.recordContainerRow(storage, runId, containerName, imageName, 'running')
       const containerId = (await this.docker(['inspect', '-f', '{{.Id}}', containerName], signal)).trim()
@@ -503,9 +470,9 @@ export class LabRunner extends LabRunnerBase {
       }
       return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes }
     } catch (err) {
-      const failure = signal?.aborted ? err : await withLabContainerExitDiagnostics(this.docker, containerName, err)
-      this.supervisor.markContainerOrphaned(storage, runId, containerName)
-      await this.supervisor.removeContainerAndRow(storage, runId, containerName)
+      // A boot failure after `docker run` folds the container State in BEFORE the container is reaped.
+      const failure = named && !signal?.aborted ? await withLabContainerExitDiagnostics(this.docker, containerName, err) : err
+      if (named) await reapLabLaunchContainers(this.supervisor, storage, runId, [containerName])
       await this.supervisor.cleanupDockerArtifacts({ runId, volumes, images: builtImage ? [imageName] : [] })
       throw failure
     }
@@ -548,6 +515,7 @@ export class LabRunner extends LabRunnerBase {
 
     try {
       // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
+      resolveLabConfigBootSource(labConfig) // a row with no declared boot source fails closed (never guessed)
       const safeComposeEnv = this.env !== process.env ? this.env : {}
       const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
       const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
@@ -639,6 +607,8 @@ export class LabRunner extends LabRunnerBase {
         rawProxyImage !== undefined && rawProxyImage !== '' ? rawProxyImage : LAB_PROXY_IMAGE_DEFAULT,
         'lab proxy',
       )
+      writeAheadLabContainer(this.supervisor, params.runId, proxyContainerName)
+      proxyStarted = true // named ahead: a failed `docker run` may still have created it
       await this.docker(buildLabProxyRunArgs({
         containerName: proxyContainerName,
         networkName,
@@ -651,7 +621,6 @@ export class LabRunner extends LabRunnerBase {
         socketMode,
         ownerLabels: this.supervisor.ownerExtraLabels(),
       }), params.signal, 'relay')
-      proxyStarted = true
       this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')
       try {
         await waitForLabProxySocket(proxyDir, 15_000, params.signal)
@@ -723,14 +692,8 @@ export class LabRunner extends LabRunnerBase {
     } catch (err) {
       if (!stackStarted) throw err
       if (forwarder) await closeForwarderBounded(forwarder)
-      if (proxyStarted) {
-        this.supervisor.markContainerOrphaned(params.storage, params.runId, proxyContainerName)
-        await this.supervisor.removeContainerAndRow(params.storage, params.runId, proxyContainerName)
-      }
-      await Promise.all(containerNames.map(async cname => {
-        this.supervisor.markContainerOrphaned(params.storage, params.runId, cname)
-        await this.supervisor.removeContainerAndRow(params.storage, params.runId, cname)
-      }))
+      const reaped = [...(proxyStarted ? [proxyContainerName] : []), ...containerNames]
+      await reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reaped)
       await this.supervisor.sweepOrphanContainersForRun(params.runId)
       // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; `clearBooting` disowns it.
       await this.supervisor.cleanupDockerArtifacts({

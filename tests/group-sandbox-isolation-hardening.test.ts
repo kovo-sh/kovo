@@ -71,11 +71,12 @@ import {
   parseAndSanitizeComposeYaml,
   resolveLabServiceContainerUser,
   resolveLabStackServices,
-  resolveStartCommand,
   sanitizeParsedComposeDocument,
   validateRawServiceObject,
 } from '../src/server/lab-proxy.ts'
 import { type DockerRunner, LabRunner } from '../src/server/lab-runner.ts'
+import { LAB_PROXY_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   closeSharedUntrustedComputePool,
   parseComposeInWorker,
@@ -344,6 +345,7 @@ describe('non-root Docker worker repos mount under umask 0077 (formerly v8-repos
 
         let observedMountDir = ''
         const runner = async (args: string[]) => {
+          if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
           if (args[0] === 'container' && args[1] === 'ls') return ''
           if (args[0] === 'container' && args[1] === 'create') {
             const mountIdx = args.findIndex((a, i) => i > 0 && args[i - 1] === '--mount' && a.includes('target=/repos,readonly'))
@@ -377,6 +379,7 @@ describe('non-root Docker worker repos mount under umask 0077 (formerly v8-repos
         // Verify cleanup also runs on container start failure during run().
         let astMountDir = ''
         const failingRunner = async (args: string[]) => {
+          if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
           if (args[0] === 'container' && args[1] === 'ls') return ''
           if (args[0] === 'container' && args[1] === 'create') {
             const mountArg = args.find(a => a.includes('target=/repos,readonly')) ?? ''
@@ -492,7 +495,10 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     const servers: Array<{ close: (cb: () => void) => void }> = []
     let seq = 0
 
-    const docker: DockerRunner = async args => {
+    const docker: DockerRunner = async (args, _signal, role) => {
+      if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
+      // C58: every argv LabRunner hands the engine must pass the SANDBOX-RULE grammar `runEngineArgv` enforces.
+      assertSandboxRuleArgv(args, role ?? 'lab')
       calls.push(args)
       if (args[0] === 'network' || args[0] === 'volume' || args[0] === 'build' || args[0] === 'exec' || args[0] === 'image') {
         return ''
@@ -507,7 +513,7 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
             socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'))
             socket.on('error', () => undefined)
           })
-          await new Promise<void>(resolvePromise => server.listen(join(dir, 'proxy.sock'), resolvePromise))
+          await new Promise<void>(resolvePromise => server.listen(join(dir, LAB_PROXY_SOCKET_FILE), resolvePromise))
           servers.push(server)
         }
         seq += 1
@@ -686,11 +692,7 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     }
   })
 
-  test('R2-C-1: validateRawServiceObject, resolveLabStackServices, and resolveStartCommand reject unsafe image strings', t => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-r2c1-start-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    writeFileSync(join(dir, 'server.js'), 'console.log("ok")\n')
-
+  test('R2-C-1: validateRawServiceObject, resolveLabStackServices, and the compose sanitizer reject unsafe image strings', () => {
     for (const bad of ['--volume=/:/host', '-v /:/host', 'node:24 --privileged', 'node:tag=1', ' node:24', 'node:24\n']) {
       assert.throws(
         () => validateRawServiceObject({ name: 'app', image: bad }),
@@ -708,9 +710,13 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
         `resolveLabStackServices(services[].image) must reject ${JSON.stringify(bad)}`,
       )
       assert.throws(
-        () => resolveStartCommand(dir, { image: bad }),
-        /Unsafe .* image reference/i,
-        `resolveStartCommand must reject ${JSON.stringify(bad)}`,
+        () =>
+          parseAndSanitizeComposeYaml(
+            `services:\n  app:\n    image: ${JSON.stringify(bad)}\n    command: ["node", "server.js"]\n`,
+            { env: {} },
+          ),
+        err => err instanceof ComposeParseError && /invalid image reference/i.test(err.message),
+        `parseAndSanitizeComposeYaml must reject ${JSON.stringify(bad)}`,
       )
     }
   })
@@ -745,6 +751,11 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     assert.equal(runArgs[sepIdx + 1], 'node:24-bookworm-slim', 'image must immediately follow "--"')
     assert.deepEqual(runArgs.slice(sepIdx + 2), ['node', '/app/server.js'], 'command must immediately follow image')
     assert.equal(runArgs[runArgs.indexOf('--user') + 1], '65534:65534')
+    assert.equal(assertSandboxRuleArgv(runArgs, 'lab'), 'run', 'service argv is SANDBOX-RULE admitted')
+    assert.throws(
+      () => assertSandboxRuleArgv(['run', '--privileged', ...runArgs.slice(1)], 'lab'),
+      /SANDBOX-RULE violation \[flag_not_allowlisted\]/,
+    )
 
     for (const bad of ['--volume=/:/host', '-v /:/host', '--privileged', 'node:24 --privileged', 'node:tag=1', 'node:24\n']) {
       assert.throws(
@@ -781,6 +792,7 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     assert.ok(proxySepIdx > proxyPullIdx, 'proxy "--" must come after all docker run options')
     assert.equal(proxyArgs[proxySepIdx + 1], 'node:24-bookworm-slim', 'proxy image must immediately follow "--"')
     assert.equal(proxyArgs[proxySepIdx + 2], 'node')
+    assert.equal(assertSandboxRuleArgv(proxyArgs, 'relay'), 'run', 'relay argv is SANDBOX-RULE admitted')
 
     for (const bad of ['--volume=/:/host', '-v /:/host', 'node:24 --privileged', 'node:tag=1', ' node:24', 'node:24\n']) {
       assert.throws(
@@ -939,7 +951,10 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
       assert.ok(rebuildRun.args.includes('--pull=never'))
       const rebuildSep = rebuildRun.args.indexOf('--')
       assert.ok(rebuildSep > 0)
+      // A compose service with its own pre-built image (not labConfig.image, no lab startCommand) runs as shipped:
+      // its declared image and compose command, never a repo overlay and never a repo bind mount.
       assert.equal(rebuildRun.args[rebuildSep + 1], 'node:24-bookworm-slim')
+      assert.ok(!rebuildRun.args.some(arg => arg.includes('target=/app')), 'rebuild never bind-mounts the repo')
       assert.equal(rebuildRun.args[rebuildRun.args.indexOf('--user') + 1], DEFAULT_UNPRIVILEGED_LAB_USER)
 
       await runner.stopLabTarget('run-r2c1-valid')

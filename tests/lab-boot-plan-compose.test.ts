@@ -1,0 +1,69 @@
+/**
+ * Lab boot intake: the byte-bounded `.kovo/lab-boot.json` spec, the legacy start-command contract for persisted
+ * `LabConfig` rows, and the compose sanitizer's explicit rejection of directives the lab never honours.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { LAB_BOOT_SPEC_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
+import { parseAndSanitizeComposeYaml } from '../src/server/lab-proxy.ts'
+import {
+  readLabBootSpec,
+  resolveLabConfigBootSource,
+} from '../src/server/runtime/lab/lab-boot-plan.ts'
+import { LabBootError } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import type { LabBootErrorCode } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+
+function rejectsCode(fn: () => unknown, code: LabBootErrorCode): void {
+  assert.throws(fn, (err: unknown) => err instanceof LabBootError && err.code === code, code)
+}
+
+describe('compose sanitizer', () => {
+  test('the compose sanitizer rejects host publishes and env_file instead of dropping them', () => {
+    assert.throws(
+      () =>
+        parseAndSanitizeComposeYaml(
+          'services:\n  app:\n    image: node:24\n    ports: ["8080:80"]\n',
+        ),
+      /ports/,
+    )
+    assert.throws(
+      () =>
+        parseAndSanitizeComposeYaml(
+          'services:\n  app:\n    image: node:24\n    working_dir: /a\n    env_file: .env\n',
+        ),
+      /env_file.*pass environment values explicitly/,
+    )
+  })
+})
+
+describe('spec intake, legacy rows', () => {
+  test('oversize spec is rejected unparsed; valid spec yields a digest', () => {
+    rejectsCode(
+      () => readLabBootSpec('{'.repeat(LAB_BOOT_SPEC_MAX_BYTES + 1)),
+      'LAB_BOOT_SPEC_TOO_LARGE',
+    )
+    rejectsCode(() => readLabBootSpec('{nope'), 'LAB_BOOT_SPEC_INVALID')
+    const raw = JSON.stringify({
+      schemaVersion: 'kovo.lab-boot/v1',
+      mode: 'managed',
+      build: { context: '.' },
+      appPort: 3000,
+      ready: { path: '/health' },
+    })
+    const { spec, specSha256 } = readLabBootSpec(raw)
+    assert.equal(spec.mode, 'managed')
+    assert.match(specSha256, /^[0-9a-f]{64}$/)
+  })
+
+  test('legacy persisted rows without a boot source need an explicit start command', () => {
+    rejectsCode(() => resolveLabConfigBootSource({ enabled: true }), 'LAB_START_COMMAND_REQUIRED')
+    assert.deepEqual(resolveLabConfigBootSource({ startCommand: ' node server.js ' }), {
+      kind: 'start_command',
+      command: 'node server.js',
+    })
+    assert.deepEqual(resolveLabConfigBootSource({ dockerComposeFile: 'compose.yaml' }), {
+      kind: 'compose',
+      composeFile: 'compose.yaml',
+    })
+  })
+})

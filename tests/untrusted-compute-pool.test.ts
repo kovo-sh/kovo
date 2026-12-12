@@ -182,6 +182,7 @@ test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and 
   let seq = 0
 
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     if (args[0] === 'network' || args[0] === 'volume' || args[0] === 'build' || args[0] === 'exec') return ''
     if (args[0] === 'run') {
       const name = args[args.indexOf('--name') + 1]

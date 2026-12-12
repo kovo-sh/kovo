@@ -4,9 +4,10 @@
  * one-shot `run` container. Host policy (env, reaping, image identity, create args) is
  * injected through `WorkerHost`; `LinuxWorkerBackend` in `worker-backend.ts` is the public entry point.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
+import { spawnEngineArgv } from '../lab/container-engine-runner.ts'
 import { readMountedIpcRef } from './worker-ipc.ts'
 import { DockerVerifySemaphore, clamp, cleanupSessionSubdir } from './worker-backend-docker.ts'
 import { removeContainerConfirmed } from './worker-backend-portability.ts'
@@ -45,6 +46,29 @@ export interface LinuxWorkerBackendInput {
   readPidStartTime?: (pid: number) => string | null
   maxWarmPools?: number
   maxConcurrentVerifyContainers?: number
+}
+
+/**
+ * Default attach session: `container start --attach --interactive <name>` admitted by SANDBOX-RULE under the `worker`
+ * role (validated worker endpoint, restricted CLI env) and spawned in a process group reaped when the session closes.
+ * Throws synchronously (nothing launched) when the grammar or endpoint rejects it.
+ */
+function spawnAdmittedWorkerSession(name: string, env: NodeJS.ProcessEnv): ChildProcess {
+  const teardown = new AsyncDisposableStack()
+  const { child } = spawnEngineArgv(
+    teardown,
+    ['container', 'start', '--attach', '--interactive', name],
+    'worker',
+    env,
+  )
+  child.once('close', () => {
+    teardown
+      .disposeAsync()
+      .catch((error: unknown) =>
+        console.warn('[worker-docker] session process group reap failed:', error),
+      )
+  })
+  return child
 }
 
 /** Container lifecycle core shared by `WorkerSessionBackend` and the public `LinuxWorkerBackend`. */
@@ -126,13 +150,7 @@ export abstract class WorkerBackendCore {
     this.explicitSourceHash = sourceHash !== undefined ? sourceHash?.trim() || null : undefined
     this.runId = runId
     this.docker = dockerRunner ?? host.dockerCliRunner
-    this.spawnSession =
-      sessionSpawner ??
-      (name =>
-        spawn('docker', ['container', 'start', '--attach', '--interactive', name], {
-          env: host.dockerEnv(),
-          stdio: ['pipe', 'pipe', 'pipe'],
-        }))
+    this.spawnSession = sessionSpawner ?? (name => spawnAdmittedWorkerSession(name, host.env))
     const envMaxPools = Number(host.env.KOVO_MAX_WARM_POOLS)
     this.maxWarmPools = Math.round(
       clamp(

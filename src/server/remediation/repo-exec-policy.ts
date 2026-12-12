@@ -2,7 +2,8 @@
  * `kovo.repoExec` locked policy (`REPOEXEC-NETWORK-POLICY: a+`): hardened `docker run` argument builders, the
  * public-registry egress allowlist, the lockfile-only Phase-1 staging set, and lockfile-hash cache keying.
  *
- * Pure host primitives: no Docker or network I/O happens here (see `repo-exec.ts` / `repo-exec-egress-proxy.ts`).
+ * Pure host primitives: no Docker or network I/O happens here (see `repo-exec.ts`, which hosts the shared
+ * `runtime/sandbox/public-egress-proxy.ts` for Phase 1).
  * Every mount goes through `resolveDoodMountArg`, so a DooD (Compose) server emits volume-subpath / host-translated
  * sources instead of container-local paths the sibling daemon cannot bind (`exit 125`).
  * App source and secrets never reach Phase 1: staging copies ONLY the selected toolchain's manifest + lockfile
@@ -254,8 +255,9 @@ const CONTAINER_EGRESS_DIR = '/kovo-egress'
 const RELAY_PORT = 3128
 
 /**
- * Policy-free in-container relay: loopback TCP :3128 → the host proxy's Unix socket, then spawns the installer and
- * exits with its code. All allow/deny decisions stay on the host (`repo-exec-egress-proxy.ts`).
+ * Policy-free in-container byte pipe: loopback TCP :3128 → the bind-mounted Unix socket of the host's shared
+ * `PublicEgressProxy` (package managers only speak TCP proxies), then spawns the installer and exits with its code.
+ * All allow/deny decisions (registry allowlist, ports, public-IP DNS pinning) stay on the host proxy.
  */
 const EGRESS_RELAY_SCRIPT = [
   "const net=require('net'),cp=require('child_process');",
@@ -270,7 +272,7 @@ const EGRESS_RELAY_SCRIPT = [
 
 /**
  * Phase 1: lockfile-only staging dir mounted at `/work` in a `--network none` container whose ONLY exit is the
- * host allowlisting CONNECT proxy reached through a read-only Unix-socket mount. Install scripts stay disabled;
+ * host's shared public-registry allowlisting egress proxy reached through a read-only Unix-socket mount. Install scripts stay disabled;
  * no repo source, no credentials, no host env.
  */
 export function buildDepInstallRunArgs(input: {

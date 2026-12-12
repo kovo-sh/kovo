@@ -1,6 +1,6 @@
 ---
 name: kovo
-description: Drive Kovo's first run from a coding agent — check the host, boot an isolated local lab, seed personas, scan, retest, and read the machine-readable kovo.agent/v1 JSON envelope and 0..9 exit codes.
+description: Drive Kovo's first run from a coding agent — check the host, run the app in an isolated local lab, seed personas, scan, retest, and read the machine-readable kovo.agent/v1 JSON envelope and 0..9 exit codes.
 ---
 
 # Kovo for coding agents
@@ -13,9 +13,12 @@ unprivileged container on an isolated network), never directly on the host.
 
 ## Ground rules
 
-- Always pass `--json`. Every agent-facing command then prints exactly one `kovo.agent/v1` JSON envelope on stdout.
-  Human progress goes to stderr; never parse stderr.
+- Pass `--json` to the agent-facing commands (`kovo doctor`, `kovo seed`, `kovo auth capture`, `kovo retest`,
+  `kovo agent-help`). Each prints exactly one `kovo.agent/v1` JSON envelope on stdout. Human progress goes to
+  stderr; never parse stderr.
 - Branch on the process exit code (or the envelope's `status`); the two always agree. `message` text is advisory.
+- `kovo scan` is the exception: it prints human progress and no envelope. Branch on its exit code (`0` clean,
+  `1` error or invalid arguments, `2` reportable findings) and read findings from `--sarif <path>`.
 - Never put secrets on argv. Kovo reads credentials from its owner-only data directory, captures persona sessions
   itself (`kovo auth capture`), and redacts every envelope before printing it.
 - When `remediation[].command` is non-null, it is the exact `kovo ...` command that fixes the problem. Run it, then
@@ -29,20 +32,13 @@ unprivileged container on an isolated network), never directly on the host.
    kovo doctor --json
    ```
 
-   Reports Docker / sandbox readiness, the data directory, and which model source the bootstrap resolved. Exit `4`
-   (`env_missing`) means a prerequisite is missing; follow `remediation`.
+   Reports Docker / sandbox readiness, the data directory, and which model source the env bootstrap would resolve.
+   Exit `4` (`env_missing`) means a prerequisite is missing; follow `remediation`.
 
-2. **Boot the local lab.**
-
-   ```sh
-   kovo lab up --allow-local-lab --json
-   ```
-
-   Builds and boots the repo's app from `.kovo/lab-boot.json` (`kovo.lab-boot/v1`). `managed` mode builds the
-   repo's own image and runs it as a non-root user on the isolated lab network with build egress `none` by
-   default; `attached` mode targets an already-running origin you control. `--allow-local-lab` is the explicit
-   consent to start containers. `data` carries the lab id used by the next steps. Exit `5` (`lab_boot_failed`)
-   means the boot or readiness probe failed.
+2. **Run the app in the sandboxed local lab.** Local-lab targets need `KOVO_ALLOW_LOCAL_LAB=1` in the environment
+   (the explicit consent to start containers and to target loopback origins). Either target an already-running
+   loopback origin you control with `--origin`, or let `kovo scan --local-lab --repo . --compose <file>` (or
+   `kovo seed apply --replay ...`) boot a fresh sandboxed stack from the repo's compose file.
 
 3. **Seed personas and data.**
 
@@ -58,41 +54,49 @@ unprivileged container on an isolated network), never directly on the host.
 4. **Capture auth when seeding cannot mint a persona.**
 
    ```sh
-   kovo auth capture --json
+   kovo auth capture <lab-origin> --json
    ```
 
-   Captures a persona session into Kovo's credential custody. If it needs a person (MFA, CAPTCHA, SSO consent),
-   it exits `3` (`needs_human`): stop and ask the user to finish the step, then retry.
+   Captures a persona browser session into Kovo's credential custody. It needs a person and a display: without one
+   (CI, SSH, no `DISPLAY` / `WAYLAND_DISPLAY`) it exits `3` (`needs_human`): stop and ask the user to finish the
+   step, then retry.
 
 5. **Scan the lab.**
 
    ```sh
-   kovo scan --lab <id> --json
+   KOVO_ALLOW_LOCAL_LAB=1 kovo scan --local-lab --repo . --origin <lab-origin> \
+     --seed-manifest <generation-dir> --sarif <report.sarif>
    ```
 
-   Exit `0` is clean, `2` means reportable findings (the `--fail-on` CI contract). Findings and run ids are in
-   `data`; `telemetry.runId` identifies the run.
+   Exit `0` is clean, `2` means reportable findings at or above `--fail-on` (default `high`), `1` is an error. The
+   SARIF report carries the findings; the run state (and its run ids) lives in `--output-dir` (default
+   `.kovo/cli-run`). Add `--no-llm` for a `$0` deterministic scan.
 
-6. **Retest after a fix.**
+6. **Retest one finding after a fix.**
 
    ```sh
-   kovo retest --wait --json
+   kovo retest --run <run-id> --finding <finding-id> --wait --json
    ```
 
-   Replays the recorded proofs against the fixed lab at `$0` model cost and waits for the verdict. Exit `0` means
-   the fix holds; `2` means a finding still reproduces.
+   Replays the finding's recorded proof at `$0` model cost and waits for the verdict. Add
+   `--lab-origin <http://127.0.0.1:port>` when the lab restarted on a new loopback port. Exit `0` means the fix
+   holds (with a passing control leg); `2` means the finding still reproduces; `7` means no definite answer.
 
-## Model bootstrap precedence
+### Availability in this build
 
-Model-backed steps (`kovo seed synthesize`, model-driven scan stages) resolve one model source, first match wins:
+- The headed browser for `kovo auth capture` and the replay behind `kovo retest` are not wired into the CLI yet:
+  with a display, `kovo auth capture` exits `1` (`error`, `capture_failed`), and `kovo retest` exits `1` (`error`,
+  `retest_failed`) unless it settles earlier (`usage`, or `inconclusive` when `--lab-origin` finds no recorded
+  proof). The warning names the dashboard flow to use instead (auth capture / Verify Fix).
 
-1. An explicit command-line choice for this invocation.
-2. Provider environment variables in the invoking process environment.
-3. A model profile already configured in Kovo's data directory (`KOVO_DATA_DIR`, keys in its owner-only
-   `credentials/` directory).
+## Model source
 
-`kovo doctor --json` reports which source won without printing the key. With no source, model-backed steps exit `4`
-(`env_missing`); `$0` steps (`seed apply`, `seed verify`, `retest`) never need a model.
+- Model-backed steps (`kovo scan` without `--no-llm`, `kovo seed synthesize`) use the model profiles configured in
+  Kovo's data directory (`KOVO_DATA_DIR`, keys in its owner-only `credentials/` directory). With none, `kovo scan`
+  fails fast with `V9_MODEL_REQUIRED` (exit `1`) and `kovo seed synthesize` with `SEED_SYNTH_MODEL_REQUIRED`.
+- `kovo doctor --json` reports which source the env bootstrap would resolve (provider environment variables first
+  when no profile is saved or `KOVO_MODEL` is set, otherwise the saved profiles), without printing the key.
+- `$0` steps (`seed apply`, `seed verify`, `retest`, `scan --no-llm`) never need a model.
 
 ## The `kovo.agent/v1` envelope
 
@@ -125,7 +129,7 @@ Model-backed steps (`kovo seed synthesize`, model-driven scan stages) resolve on
 | `2`  | `findings_or_reproduced` | Reportable findings, or a retested finding still reproduces. | Read `data`; fix; `kovo retest`.          |
 | `3`  | `needs_human`            | A person must act (MFA, CAPTCHA, consent).                   | Ask the user; retry afterwards.           |
 | `4`  | `env_missing`            | A prerequisite (Docker, model source, config) is missing.    | Run `remediation[].command`; retry.       |
-| `5`  | `lab_boot_failed`        | The lab failed to build, boot, or become ready.              | Check `.kovo/lab-boot.json`; retry.       |
+| `5`  | `lab_boot_failed`        | The lab failed to build, boot, or become ready.              | Check the compose file and logs; retry.   |
 | `6`  | `budget_or_timeout`      | An operator budget or wall-clock limit was reached.          | Raise the budget only if the user OKs it. |
 | `7`  | `inconclusive`           | The run finished without a definite answer.                  | Report it; do not claim a pass.           |
 | `8`  | `usage`                  | Invalid arguments.                                           | Fix the invocation.                       |

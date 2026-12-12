@@ -1,6 +1,15 @@
+/**
+ * Total, fail-closed Compose service lowering into `LabServiceSpec` for `LabRunner` stacks.
+ *
+ * Admitted: image / repo-root build (no args / target), command / entrypoint, `expose`, environment, `depends_on`,
+ * network aliases, a non-root `user`, healthchecks, and stack-private named volumes (each a fresh per-run labelled
+ * volume). Every other directive the lab cannot honour (`ports` host publishes, binds, tmpfs, `deploy`, `profiles`,
+ * `env_file`, forbidden security keys) is rejected with an explicit reason; nothing is silently dropped.
+ */
 import type { ComposeServiceSource } from '../../compose-parse.ts'
 import {
   FORBIDDEN_COMPOSE_KEYS,
+  LabBootError,
   SAFE_SERVICE_NAME,
   assertSafeLabImageReference,
   assertSafeLabNamedVolumeMount,
@@ -10,47 +19,78 @@ import {
 } from './lab-proxy-spec.ts'
 import type { LabConfig, LabNamedVolumeMount, LabServiceSpec } from './lab-proxy-spec.ts'
 
-const COMPOSE_UNSUPPORTED_SERVICE_DIRECTIVES: ReadonlyMap<string, string> = new Map([
-  ['env_file', 'env_file is not supported; pass environment values explicitly'],
-  ['volumes_from', 'volumes_from is not supported'],
-  ['extends', 'extends is not supported'],
-  ['links', 'links is not supported'],
-  ['tmpfs', 'tmpfs overlays are not supported; DB data dirs are provisioned automatically'],
-  ['deploy', 'deploy is not supported; use memoryLimit/cpus/pidsLimit'],
-  ['profiles', 'profiles are not supported'],
-  ['secrets', 'secrets are not supported'],
-  ['configs', 'configs are not supported'],
-])
+function rejectDirective(service: string, directive: string, reason: string): never {
+  throw new Error(
+    `Unsupported compose service directive "${directive}" rejected on lab service "${service}": ${reason}.`,
+  )
+}
 
+/** Legacy (detached) build gate: repo-root context only, no args / target, jail-free dockerfile path check. */
+function checkDetachedBuild(source: ComposeServiceSource): void {
+  const { name, normalized } = source
+  if (!normalized.build) return
+  const context = normalized.build.context
+  if (context !== '.' && context !== './') {
+    throw new Error(`Forbidden unsafe compose build context "${context}" on service "${name}".`)
+  }
+  if (normalized.build.args && Object.keys(normalized.build.args).length > 0) {
+    throw new Error(`Unsupported compose build.args on service "${name}".`)
+  }
+  if (normalized.build.target !== undefined) {
+    throw new Error(`Unsupported compose build.target on service "${name}".`)
+  }
+}
+
+/** Reject every forbidden security directive; `ports` lowers separately (never a host publish). */
+function rejectForbiddenKeys(source: ComposeServiceSource): void {
+  const { name, config } = source
+  for (const key of Object.keys(config)) {
+    if (key.startsWith('x-')) continue
+    const lower = key.toLowerCase()
+    if (lower === 'secrets' || lower === 'configs') {
+      rejectDirective(
+        name,
+        key,
+        `${lower} are not supported; pass values through environment or env_file`,
+      )
+    }
+    if (lower === 'ports' || !FORBIDDEN_COMPOSE_KEYS.has(lower)) continue
+    const value = config[key]
+    const isEmptyList = Array.isArray(value) && value.length === 0
+    const isFalseFlag = lower === 'privileged' && (value === false || value === 'false')
+    if (!isEmptyList && !isFalseFlag) {
+      throw new Error(
+        `Forbidden unsafe compose directive "${key}" rejected on lab service "${name}".`,
+      )
+    }
+  }
+}
+
+function rejectRootUser(name: string, user: string | undefined): void {
+  if (user === undefined) return
+  const userValue = user.trim()
+  const [uidPart = '', gidPart] = userValue.split(':')
+  if (
+    /^0+$/.test(uidPart) ||
+    uidPart.toLowerCase() === 'root' ||
+    (gidPart !== undefined && (/^0+$/.test(gidPart) || gidPart.toLowerCase() === 'root'))
+  ) {
+    throw new Error(
+      `Forbidden root user "${userValue}" rejected on lab service "${name}"; lab containers must run as non-root.`,
+    )
+  }
+}
+
+/** Lower one compose service into a `LabServiceSpec`, rejecting every directive the lab cannot honour. */
 export function validateComposeServiceSource(source: ComposeServiceSource): LabServiceSpec {
   const { name, config, normalized } = source
   if (!SAFE_SERVICE_NAME.test(name)) {
     throw new Error(`Invalid lab service name "${name}": must match ${SAFE_SERVICE_NAME.source}.`)
   }
+  rejectForbiddenKeys(source)
+  rejectRootUser(name, normalized.user)
 
-  // Reject every forbidden/unsupported directive explicitly: never let an unrecognised Compose
-  // key silently become no-op semantics.
-  for (const key of Object.keys(config)) {
-    if (key.startsWith('x-')) continue
-    const lower = key.toLowerCase()
-    if (COMPOSE_UNSUPPORTED_SERVICE_DIRECTIVES.has(lower)) {
-      throw new Error(
-        `Unsupported compose service directive "${key}" rejected on lab service "${name}": ` +
-          `${COMPOSE_UNSUPPORTED_SERVICE_DIRECTIVES.get(lower)}.`,
-      )
-    }
-    if (FORBIDDEN_COMPOSE_KEYS.has(lower)) {
-      const value = config[key]
-      const isEmptyList = Array.isArray(value) && value.length === 0
-      const isFalseFlag = lower === 'privileged' && (value === false || value === 'false')
-      if (!isEmptyList && !isFalseFlag) {
-        throw new Error(
-          `Forbidden unsafe compose directive "${key}" rejected on lab service "${name}".`,
-        )
-      }
-    }
-  }
-
+  const internalPort = normalized.expose.length > 0 ? normalized.expose[0] : undefined
   if (normalized.ports.length > 0) {
     throw new Error(
       `Forbidden unsafe compose directive "ports" rejected on lab service "${name}": ` +
@@ -58,21 +98,17 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
     )
   }
 
-  const namedVolumes = lowerStackPrivateVolumes(source)
-
-  if (normalized.build) {
-    const context = normalized.build.context
-    if (context !== '.' && context !== './') {
-      throw new Error(`Forbidden unsafe compose build context "${context}" on service "${name}".`)
-    }
-    if (normalized.build.args && Object.keys(normalized.build.args).length > 0) {
-      throw new Error(`Unsupported compose build.args on service "${name}".`)
-    }
-    if (normalized.build.target !== undefined) {
-      throw new Error(`Unsupported compose build.target on service "${name}".`)
-    }
+  if (config.deploy !== undefined) rejectDirective(name, 'deploy', 'use memoryLimit/cpus/pidsLimit')
+  if (config.profiles !== undefined)
+    rejectDirective(name, 'profiles', 'profiles are not selected by the lab')
+  if (config.env_file !== undefined)
+    rejectDirective(name, 'env_file', 'pass environment values explicitly')
+  if (config.tmpfs !== undefined) {
+    rejectDirective(name, 'tmpfs', 'tmpfs overlays; DB data dirs are provisioned automatically')
   }
 
+  const namedVolumes = lowerStackPrivateVolumes(source)
+  checkDetachedBuild(source)
   const dockerfile = normalized.build?.dockerfile
   if (
     dockerfile &&
@@ -82,18 +118,6 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
   }
 
   const user = normalized.user?.trim() || undefined
-  if (user !== undefined) {
-    const [uidPart = '', gidPart] = user.split(':')
-    if (
-      /^0+$/.test(uidPart) ||
-      uidPart.toLowerCase() === 'root' ||
-      (gidPart !== undefined && (/^0+$/.test(gidPart) || gidPart.toLowerCase() === 'root'))
-    ) {
-      throw new Error(
-        `Forbidden root user "${user}" rejected on lab service "${name}"; lab containers must run as non-root.`,
-      )
-    }
-  }
 
   let image: string | undefined
   if (normalized.image !== undefined) {
@@ -105,10 +129,6 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
   const env = normalized.environment
   if (env) validateEnvMap(env, `service "${name}"`)
 
-  const healthcheck = composeHealthcheckToSpec(normalized.healthcheck)
-  const healthPath = deriveHealthPathFromHealthcheck(healthcheck)
-
-  const internalPort = normalized.expose.length > 0 ? normalized.expose[0] : undefined
   if (
     internalPort !== undefined &&
     (!Number.isInteger(internalPort) || internalPort < 1 || internalPort > 65_535)
@@ -116,23 +136,20 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
     throw new Error(`Invalid expose port "${internalPort}" on lab service "${name}".`)
   }
 
-  const command = normalized.command
-  const dependsOn = normalized.dependsOn.length > 0 ? normalized.dependsOn : undefined
-  const networkAliases =
-    normalized.networkAliases.length > 0 ? normalized.networkAliases : undefined
-
+  const healthcheck = composeHealthcheckToSpec(normalized.healthcheck)
+  const healthPath = deriveHealthPathFromHealthcheck(healthcheck)
   return {
     name,
-    image,
-    dockerfile,
-    command,
-    entrypoint: normalized.entrypoint,
-    internalPort,
-    healthPath,
-    healthcheck,
-    env,
-    dependsOn,
-    networkAliases,
+    ...(image !== undefined ? { image } : {}),
+    ...(dockerfile !== undefined ? { dockerfile } : {}),
+    ...(normalized.command !== undefined ? { command: normalized.command } : {}),
+    ...(normalized.entrypoint !== undefined ? { entrypoint: normalized.entrypoint } : {}),
+    ...(internalPort !== undefined ? { internalPort } : {}),
+    ...(healthPath !== undefined ? { healthPath } : {}),
+    ...(healthcheck !== undefined ? { healthcheck } : {}),
+    ...(env !== undefined ? { env } : {}),
+    ...(normalized.dependsOn.length > 0 ? { dependsOn: normalized.dependsOn } : {}),
+    ...(normalized.networkAliases.length > 0 ? { networkAliases: normalized.networkAliases } : {}),
     ...(user !== undefined ? { user } : {}),
     ...(namedVolumes.length > 0 ? { namedVolumes } : {}),
   }
@@ -209,16 +226,35 @@ export function assertLabNamedVolumesUnshared(services: readonly LabServiceSpec[
   }
 }
 
+/**
+ * Structural primary-service choice (no service-name tables): the only service, else the one listening on the
+ * operator-pinned `internalPort`, else the unique dependency sink (no other service depends on it), narrowed to the
+ * one built from the repo, then to the one that listens on a port; a remaining tie resolves to the first declared
+ * candidate.
+ */
 export function choosePrimaryService(
   services: readonly LabServiceSpec[],
-  labConfig: LabConfig,
+  labConfig: Pick<LabConfig, 'internalPort'>,
 ): LabServiceSpec {
+  const [first, ...rest] = services
+  if (first === undefined) {
+    throw new LabBootError('LAB_COMPOSE_NO_SERVICES', 'the lab stack has no services.')
+  }
+  if (rest.length === 0) return first
+  const unique = (pool: readonly LabServiceSpec[], keep: (s: LabServiceSpec) => boolean) => {
+    const [hit, ...others] = pool.filter(keep)
+    return others.length === 0 ? hit : undefined
+  }
+  const pinned = labConfig.internalPort
+  const byPort = pinned === undefined ? undefined : unique(services, s => s.internalPort === pinned)
+  if (byPort) return byPort
+  const dependedOn = new Set(services.flatMap(s => s.dependsOn ?? []))
+  const sinks = services.filter(s => !dependedOn.has(s.name))
   return (
-    services.find(s => s.name === 'app') ??
-    services.find(s => s.name === 'web' || s.name === 'api') ??
-    (labConfig.internalPort
-      ? services.find(s => s.internalPort === labConfig.internalPort)
-      : undefined) ??
-    services[0]
+    unique(sinks, () => true) ??
+    unique(sinks, s => s.image === undefined) ??
+    unique(sinks, s => s.internalPort !== undefined) ??
+    sinks[0] ??
+    first
   )
 }

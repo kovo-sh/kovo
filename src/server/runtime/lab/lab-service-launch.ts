@@ -1,72 +1,19 @@
 /**
- * Per-service launch decisions for compose / repo lab services under SANDBOX-RULE:
- *
- * - **Source:** a service declaring its own pre-built `image` keeps that image's CMD, WORKDIR and filesystem; only
- *   services that launch the staged repo (no image, the labConfig runtime image, or a lab `startCommand`) get the repo
- *   bind-mounted read-only at `/app` and, for a primary without a command, the inferred start command.
- * - **User:** the non-root numeric `uid:gid` the container runs as, by precedence operator `KOVO_LAB_USER` > numeric
- *   non-root compose `user:` > numeric non-root image `Config.User` > the unprivileged `65534:65534` fallback. Compose
- *   parsing already rejects a root `user:`; a spec still carrying one is forced to the fallback (never uid/gid 0).
- *   Matching the image's declared user is what makes stack-private named volumes writable: a fresh volume copies the
- *   image's ownership of its mount target (SANDBOX-RULE admits no root or CAP_CHOWN helper that could chown it).
+ * Per-service container user for compose / repo lab services under SANDBOX-RULE: the non-root numeric `uid:gid` the
+ * container runs as, by precedence operator `KOVO_LAB_USER` > numeric non-root compose `user:` > numeric non-root image
+ * `Config.User` > the unprivileged `65534:65534` fallback. Compose parsing already rejects a root `user:`; a spec still
+ * carrying one is forced to the fallback (never uid/gid 0). Matching the image's declared user is what makes
+ * stack-private named volumes writable: a fresh volume copies the image's ownership of its mount target (SANDBOX-RULE
+ * admits no root or CAP_CHOWN helper that could chown it). The image a service runs is `resolveLabServiceImage`'s.
  */
 import { DEFAULT_UNPRIVILEGED_LAB_USER, resolveLabServiceContainerUser } from '../../lab-proxy.ts'
-import { resolveStartCommand } from './lab-proxy-relay.ts'
 import {
   LAB_CONTAINER_USER_ENV,
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
 } from './lab-proxy-spec.ts'
-import type { DockerRunner, LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
+import type { DockerRunner, LabServiceSpec } from './lab-proxy-spec.ts'
 import type { LabContainerStore } from '../sandbox/container-supervisor-contract.ts'
-
-const REPO_RUNTIME_IMAGE_DEFAULT = 'node:24-bookworm-slim'
-
-/** Compose `command` / lab `startCommand` as argv: an exec-form array verbatim, a shell-form string via `sh -c`. */
-export function labCommandArgv(raw: string | string[] | undefined): string[] {
-  if (Array.isArray(raw)) return raw
-  return typeof raw === 'string' && raw.trim() ? ['sh', '-c', raw.trim()] : []
-}
-
-interface LabServiceSource {
-  readonly imageName: string
-  readonly cmd: string[]
-  readonly mountArgs: string[]
-}
-
-/** Image, command and repo mount of a service that is not built from a repo Dockerfile. */
-export function planLabServiceSource(input: {
-  readonly service: LabServiceSpec
-  readonly labConfig: LabConfig
-  readonly isPrimary: boolean
-  readonly rawCommand: string | string[] | undefined
-  readonly sanitizedRepoDir: string
-}): LabServiceSource {
-  const { service, labConfig, isPrimary, rawCommand, sanitizedRepoDir } = input
-  const repoCommand =
-    service.startCommand !== undefined ||
-    (isPrimary && labConfig.startCommand !== undefined && service.command === undefined)
-  if (service.image && service.image !== labConfig.image && !repoCommand) {
-    // A pre-built application image: an omitted compose `command:` keeps the image CMD, and nothing shadows its files.
-    return { imageName: service.image, cmd: labCommandArgv(rawCommand), mountArgs: [] }
-  }
-  const mountArgs = [
-    '--mount',
-    `type=bind,source=${sanitizedRepoDir},target=/app,readonly`,
-    '--workdir',
-    '/app',
-  ]
-  if (!service.image && !service.command && !service.startCommand) {
-    const resolved = resolveStartCommand(sanitizedRepoDir, labConfig)
-    return { imageName: resolved.image, cmd: resolved.cmd, mountArgs }
-  }
-  const imageName = service.image || labConfig.image || REPO_RUNTIME_IMAGE_DEFAULT
-  const hasCommand =
-    Array.isArray(rawCommand) || (typeof rawCommand === 'string' && rawCommand.trim() !== '')
-  if (hasCommand || !isPrimary) return { imageName, cmd: labCommandArgv(rawCommand), mountArgs }
-  const resolved = resolveStartCommand(sanitizedRepoDir, { ...labConfig, image: imageName })
-  return { imageName: resolved.image, cmd: resolved.cmd, mountArgs }
-}
 
 type DeclaredUser =
   | { readonly kind: 'absent' }

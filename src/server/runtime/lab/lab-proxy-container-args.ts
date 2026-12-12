@@ -4,7 +4,6 @@ import {
   LAB_CONTAINER_USER_ENV,
   LAB_LABELS,
   SAFE_ENV_KEY,
-  SAFE_LABEL_VALUE,
   SAFE_SERVICE_NAME,
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
@@ -190,7 +189,6 @@ export function buildSyntheticEnvArgs(
   const synthetic: Record<string, string> = {
     PORT: String(internalPort),
     HOST: '0.0.0.0',
-    NODE_ENV: 'test',
     KOVO_LAB: '1',
   }
   for (const [k, v] of Object.entries(env ?? {})) {
@@ -233,8 +231,35 @@ export interface LabContainerRunArgsInput {
   networkAliases?: string[]
   /** Docker `--entrypoint` override (Compose `entrypoint`). */
   entrypoint?: string
-  /** Additional non-security labels (role markers). */
-  extraLabels?: Record<string, string>
+  /** Owner-identity labels (`ContainerSupervisor.ownerExtraLabels()`); validated fail-closed by {@link labOwnerLabelArgs}. */
+  extraLabels?: Readonly<Record<string, string>>
+}
+
+/** `SAFE_LABEL_VALUE` plus `[`/`]`: the owner PID-namespace label is `readlink /proc/self/ns/pid` (`pid:[N]`). */
+const SAFE_OWNER_LABEL_VALUE = /^[a-zA-Z0-9][a-zA-Z0-9._:[\]-]{0,127}$/
+
+/**
+ * Owner-identity `--label` argv shared by every lab container builder. Fails closed (never drops a label silently): an
+ * empty map, a key outside the `dev.kovo.*` namespace, a key shadowing a lab/run/service/role label, or an unsafe value
+ * is rejected, because a container missing its owner labels reads as ownerless and a sibling `recoverAll()` reaps it.
+ */
+export function labOwnerLabelArgs(ownerLabels: Readonly<Record<string, string>>): string[] {
+  const entries = Object.entries(ownerLabels)
+  if (entries.length === 0) {
+    throw new Error('Lab container owner labels are required (ownerExtraLabels() was empty).')
+  }
+  const reserved = new Set<string>(Object.values(LAB_LABELS))
+  const args: string[] = []
+  for (const [key, value] of entries) {
+    if (!/^dev\.kovo\.[a-z-]{1,32}$/.test(key) || reserved.has(key)) {
+      throw new Error(`Unsafe lab owner label key "${key}" rejected.`)
+    }
+    if (!SAFE_OWNER_LABEL_VALUE.test(value)) {
+      throw new Error(`Unsafe lab owner label value for "${key}" rejected.`)
+    }
+    args.push('--label', `${key}=${value}`)
+  }
+  return args
 }
 
 /** Pure builder for the `docker run` argv; exported so security invariants are unit-testable. */
@@ -252,10 +277,7 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
     `${LAB_LABELS.run}=${input.runId}`,
     `${LAB_LABELS.service}=${input.serviceName}`,
   ]
-  for (const [key, value] of Object.entries(input.extraLabels ?? {})) {
-    if (!/^dev\.kovo\.[a-z-]{1,32}$/.test(key) || !SAFE_LABEL_VALUE.test(value)) continue
-    labels.push(`${key}=${value}`)
-  }
+  const ownerLabelArgs = input.extraLabels === undefined ? [] : labOwnerLabelArgs(input.extraLabels)
   const args: string[] = [
     'run',
     '-d',
@@ -281,6 +303,7 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
     String(input.pidsLimit),
   )
   for (const label of labels) args.push('--label', label)
+  args.push(...ownerLabelArgs)
   if (input.entrypoint) args.push('--entrypoint', input.entrypoint)
   args.push(
     ...buildSyntheticEnvArgs(input.internalPort, input.env, input.extraEnv),

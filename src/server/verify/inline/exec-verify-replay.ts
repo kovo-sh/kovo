@@ -188,12 +188,28 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
         { findingId, assignmentId: job.assignment.id },
       )
     }
+    // c58 M6: a grant-scoped loopback remap (restarted lab on a new port) rides on the grant itself; record it so a
+    // retest that dialed a physical origin other than the recorded one is never silent.
+    if (grant.originRemap) {
+      this.storage.event(
+        run.id,
+        'verify_fix.retest_origin_remapped',
+        'Verify Fix retest replays onto a remapped lab origin',
+        {
+          findingId,
+          assignmentId: job.assignment.id,
+          logicalOrigin: grant.originRemap.logicalOrigin,
+          physicalOrigin: grant.originRemap.physicalOrigin,
+        },
+      )
+    }
     const retestRes = await withLabExclusiveLease(
       run.id,
       'verify_fix_retest',
       async () => await retestReplaySpec(retestParams),
       job.controller.signal,
     )
+    const retestEvidence = retestRes.replay.evidencePayload
 
     const current = this.storage.run(run.id)
     this.storage.transaction(
@@ -213,6 +229,8 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
               outcome: retestRes.replay.outcome,
               exchangeIds: retestRes.replay.exchangeIds,
               evidenceSha256: retestRes.replay.evidenceSha256,
+              controlLeg: retestEvidence.controlLeg ?? null,
+              originRemap: retestEvidence.originRemap ?? null,
             },
             null,
             2,

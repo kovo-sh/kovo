@@ -4,6 +4,11 @@
  * kernel) with a single-hop broker send bound to the retest grant, and project the settled verdict onto the replay
  * result shape. `null` means the record has no prove artifact (every pre-C42 record); the caller settles it
  * `inconclusive`, never `fixed`.
+ *
+ * c58 M6: a retest grant may carry a grant-scoped loopback `originRemap` (the restarted lab's new port). The remap must
+ * be bound to the artifact's own recorded origin, else the retest is refused. A `fixed` refutation additionally needs a
+ * passing control leg (the target answered at least one replayed hop): a transcript the target never answered (dead
+ * lab, every hop a 5xx) is indistinguishable from an outage and settles `inconclusive`.
  */
 import { createHash } from 'node:crypto'
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
@@ -211,6 +216,21 @@ function replaySourceRepo(reposDir: string | undefined): RetestProveScriptDeps['
 const EXPECTED =
   'Persisted proof script re-settled by the confirmation kernel against the current target.'
 
+/** HTTP statuses a live target answers with; a 5xx (or no exchange at all) never proves the target served the hop. */
+const ANSWERED_STATUS = { min: 100, max: 499 } as const
+
+/** Control leg of one retest: replayed hops on the artifact origin the target answered with a non-5xx status. */
+function retestControlLeg(
+  exchanges: readonly BrokerExchangeResult[],
+  origin: string,
+): { readonly passed: boolean; readonly answered: number; readonly exchanges: number } {
+  const answered = exchanges.filter(
+    ex =>
+      ex.origin === origin && ex.status >= ANSWERED_STATUS.min && ex.status <= ANSWERED_STATUS.max,
+  ).length
+  return { passed: answered > 0, answered, exchanges: exchanges.length }
+}
+
 /** Re-execute the finding's persisted proof script; `null` when the record carries no prove artifact. */
 export async function retestPersistedProveArtifact(
   params: VerifyReplaySpecParams,
@@ -235,6 +255,15 @@ export async function retestPersistedProveArtifact(
       'origin_out_of_scope',
       `Prove artifact origin ${origin || '(missing)'} is not in approved scope.`,
       { origin },
+    )
+  }
+  const remap = params.grant.originRemap
+  if (remap && remap.logicalOrigin !== origin) {
+    params.grant.audit('denied', remap.logicalOrigin)
+    return refusal(
+      'origin_remap_unbound',
+      `Retest origin remap is bound to ${remap.logicalOrigin}, not the prove artifact origin ${origin}.`,
+      { origin, logicalOrigin: remap.logicalOrigin },
     )
   }
   if ((params.grant.tier ?? 1) === 0) {
@@ -262,30 +291,42 @@ export async function retestPersistedProveArtifact(
     endSession: NO_SESSION_JARS,
     sourceRepo: replaySourceRepo(params.reposDir),
   })
-  const verdict = REPLAY_VERDICT[settled.verdict]
-  const observed = `prove_script ${settled.verdict}: ${settled.reasonCode}`
+  const controlLeg = retestControlLeg(exchanges, origin)
+  // A kernel refutation over hops the target never answered is an outage, not a fix.
+  const outcome =
+    settled.verdict === 'fixed' && !controlLeg.passed
+      ? { verdict: 'inconclusive' as const, reasonCode: 'control_leg_unanswered' }
+      : { verdict: settled.verdict, reasonCode: settled.reasonCode }
+  const verdict = REPLAY_VERDICT[outcome.verdict]
+  const observed = `prove_script ${outcome.verdict}: ${outcome.reasonCode}`
   const evidencePayload = {
     kind: 'prove_artifact',
     oracle: raw.oracle,
     mode: raw.mode,
     scriptSha256: raw.scriptSha256,
-    reasonCode: settled.reasonCode,
+    reasonCode: outcome.reasonCode,
+    kernelReasonCode: settled.reasonCode,
     round: settled.settled?.round ?? null,
+    controlLeg,
+    originRemap: remap
+      ? { logicalOrigin: remap.logicalOrigin, physicalOrigin: remap.physicalOrigin }
+      : null,
   }
   const replay: ReplayVerificationResult = {
     verdict,
     ...(verdict === 'confirmed' ? { verificationTier: 'runtime_confirmed' as const } : {}),
     outcome: {
-      confirmed: settled.verdict === 'reproduced',
-      controlPassed: settled.verdict !== 'inconclusive',
+      confirmed: outcome.verdict === 'reproduced',
+      // `fixed` implies a passing control leg; a reproduction is the kernel's own controlled confirmation.
+      controlPassed: outcome.verdict !== 'inconclusive',
       observed: outcomeText(observed),
       expected: outcomeText(EXPECTED),
-      reason: outcomeText(settled.reasonCode),
+      reason: outcomeText(outcome.reasonCode),
     },
     exchangeIds,
     exchanges,
     evidencePayload,
     evidenceSha256: payloadSha256(evidencePayload),
   }
-  return { verdict: settled.verdict, replay }
+  return { verdict: outcome.verdict, replay }
 }

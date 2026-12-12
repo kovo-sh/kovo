@@ -72,6 +72,7 @@ function subnetDocker(options: { overlapSubnets?: Set<string>; failWith?: string
 } {
   const subnets: string[] = []
   const runner: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     const subnet = args[args.indexOf('--subnet') + 1]
     if (options.failWith) throw new Error(options.failWith)
     if (options.overlapSubnets?.has(subnet)) {
@@ -331,6 +332,7 @@ test('LabRunner stages off tmpfs, pins the bridge to a /28 slot, and reclaims bo
   const stateDir = scratchFixture(t, 'kovo-runner-state-')
   const calls: string[][] = []
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     calls.push(args)
     if (args[0] === 'run') throw new Error('simulated container start failure')
     return ''

@@ -66,6 +66,7 @@ test('forwarder is bound before the primary launch and $ref(origin:primary) reac
   let launchArgs: string[] | undefined
   let listeningAtLaunch = false
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     if (args[0] === 'run' && launchArgs === undefined) {
       launchArgs = args
       const origin = new URL(envArg(args, 'APP_URL') ?? 'http://invalid:1')
@@ -110,6 +111,7 @@ test('a boot-env $ref needing live apply state fails closed before any container
   const { repoDir, stateDir } = setup(t)
   let runs = 0
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     if (args[0] === 'run') runs += 1
     return ''
   }

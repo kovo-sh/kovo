@@ -65,6 +65,23 @@ export interface LabConfig {
   seedRecipe?: string
 }
 
+/** Typed lab boot failures; `code` is the stable machine contract, `message` the operator remediation. */
+export type LabBootErrorCode =
+  | 'LAB_BOOT_SPEC_TOO_LARGE'
+  | 'LAB_BOOT_SPEC_INVALID'
+  | 'LAB_START_COMMAND_REQUIRED'
+  | 'LAB_COMPOSE_NO_SERVICES'
+
+export class LabBootError extends Error {
+  readonly code: LabBootErrorCode
+
+  constructor(code: LabBootErrorCode, message: string) {
+    super(`${code}: ${message}`)
+    this.name = 'LabBootError'
+    this.code = code
+  }
+}
+
 export type DockerRunner = (
   args: string[],
   signal?: AbortSignal,
@@ -205,30 +222,6 @@ export function validateEnvMap(env: Record<string, string> | undefined, context:
         `Forbidden unsafe environment variable key "${key}" rejected in ${context}${hint}.`,
       )
     }
-  }
-}
-
-export function validateVolumeSpec(raw: unknown, serviceName: string): void {
-  const value =
-    typeof raw === 'string'
-      ? raw.trim()
-      : raw && typeof raw === 'object' && 'source' in raw
-        ? String((raw as Record<string, unknown>).source ?? '')
-        : String(raw ?? '')
-  if (!value) return
-  const hostSide = value.includes(':') ? value.split(':')[0] : value
-  const normalized = hostSide.trim()
-  // Allow only clean paths strictly inside sanitized /repos; reject all other host bind mounts or traversals.
-  if (
-    normalized.includes('..') ||
-    (normalized.startsWith('/') && !normalized.startsWith('/repos/') && normalized !== '/repos') ||
-    normalized.startsWith('.') ||
-    normalized.startsWith('~') ||
-    normalized.includes('docker.sock')
-  ) {
-    throw new Error(
-      `Forbidden unsafe volume bind mount "${value}" rejected on lab service "${serviceName}".`,
-    )
   }
 }
 

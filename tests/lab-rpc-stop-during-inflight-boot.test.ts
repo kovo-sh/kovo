@@ -25,6 +25,7 @@ function gatedDocker() {
   let releasePrimary!: () => void
   const primaryReleased = new Promise<void>(resolve => (releasePrimary = resolve))
   const runner: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     if (args[0] === 'run') {
       const name = args[args.indexOf('--name') + 1] ?? ''
       if (name.includes('-proxy-')) {

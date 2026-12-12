@@ -52,7 +52,6 @@ import {
   createLabProxyDir,
   createLoopbackSocketForwarder,
   deriveHealthPathFromHealthcheck,
-  detectLabDatabaseKind,
   type DockerRunner,
   LAB_LABELS,
   LAB_PATHS,
@@ -70,6 +69,8 @@ import {
   writeLabProxyTarget,
   writeLabRunRecord,
 } from '../src/server/lab-runner.ts'
+import { LAB_PROXY_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -443,49 +444,10 @@ services:
     )
   })
 
-  test('v6 database detection and SQLite URL rewrite', () => {
-    const expectations: Array<[string | undefined, string | null | undefined]> = [
-      ['postgres:16', 'postgres'],
-      ['docker.io/library/postgres@sha256:abc', 'postgres'],
-      ['mysql:8.4', 'mysql'],
-      ['mariadb:11', 'mariadb'],
-      ['redis:7-alpine', 'redis'],
-      ['mongo:7', 'mongo'],
-      ['node:24-bookworm-slim', null],
-    ]
-    for (const [image, expected] of expectations) {
-      assert.equal(detectLabDatabaseKind({ image }), expected, `detect ${image}`)
-    }
-    assert.equal(detectLabDatabaseKind({ image: 'node:24', env: { DATABASE_URL: 'sqlite:/app/data/app.db' } }), 'sqlite')
+  test('v6 SQLite URL rewrite keeps the database inside the writable in-app data dir', () => {
     assert.equal(rewriteSqliteDatabaseUrl('sqlite:/app/app.db'), 'sqlite:/app/data/app.db')
     assert.equal(rewriteSqliteDatabaseUrl('sqlite:file:./prisma/dev.db'), 'sqlite:/app/data/dev.db')
     assert.equal(rewriteSqliteDatabaseUrl('postgres://user:pass@db/app'), 'postgres://user:pass@db/app')
-  })
-
-  test('v6 database detection: app env naming a remote DB keeps the read-only rootfs', () => {
-    // Ordinary app containers whose env/command merely reference a DB are not DB containers.
-    const appCases: Array<{ image: string; env: Record<string, string> }> = [
-      { image: 'node:24-bookworm-slim', env: { DATABASE_URL: 'postgres://app:pw@db:5432/app' } },
-      { image: 'python:3.12-slim', env: { DATABASE_URL: 'mysql://app:pw@db/app', REDIS_URL: 'redis://cache:6379' } },
-      { image: 'node:24', env: { DATABASE_URL: 'mongodb://db/app', NOTES: 'uses sqlite: and app.db in tests' } },
-      { image: 'node:24', env: { DATABASE_URL: 'not a url' } },
-    ]
-    for (const { image, env } of appCases) {
-      const kind = detectLabDatabaseKind({ image, env })
-      assert.equal(kind, null, `${image} + ${env.DATABASE_URL} is an app, not a DB`)
-      // Mirror LabRunner wiring: no detected kind -> no overlay -> readOnly defaults to true.
-      const overlay = kind ? buildWritableDataOverlay({ kind, serviceName: 'app', runId: 'r', containerUser: '1000:1000' }) : null
-      const args = buildLabContainerRunArgs({
-        containerName: 'c', networkName: 'n', runId: 'r', serviceName: 'app', imageName: image,
-        cmd: ['sh', '-c', 'node server.js'], internalPort: 8080, mountArgs: [], env, extraEnv: {},
-        memoryLimit: '256m', cpus: '0.5', pidsLimit: 64, user: '1000:1000',
-        readOnly: overlay ? overlay.readOnlyRootfs : true, writableTmpfs: overlay?.tmpfsArgs ?? [],
-      })
-      assert.ok(args.includes('--read-only'), `${image} with DATABASE_URL=${env.DATABASE_URL} keeps --read-only rootfs`)
-    }
-    // A parsed sqlite: DATABASE_URL still gets the in-app data dir, and that overlay keeps --read-only.
-    const sqliteKind = detectLabDatabaseKind({ image: 'node:24', env: { DATABASE_URL: 'sqlite:file:./prisma/dev.db' } })
-    assert.equal(sqliteKind, 'sqlite')
     const sqliteOverlay = buildWritableDataOverlay({ kind: 'sqlite', serviceName: 'app', runId: 'r', containerUser: '1000:1000' })
     assert.equal(sqliteOverlay.readOnlyRootfs, true)
   })
@@ -587,7 +549,7 @@ services:
     assert.equal(readFileSync(join(proxyDir, 'target'), 'utf8'), 'kovo-lab-app-abc:8080\n')
 
     // Stand in for the proxy container: a Unix-socket echo server inside the handshake dir.
-    const socketPath = join(proxyDir, 'proxy.sock')
+    const socketPath = join(proxyDir, LAB_PROXY_SOCKET_FILE)
     const echo = createServer(socket => socket.on('data', chunk => socket.write(`echo:${chunk.toString()}`)))
     await new Promise<void>(resolve => echo.listen(socketPath, resolve))
     t.after(() => new Promise<void>(resolve => echo.close(() => resolve())))
@@ -623,7 +585,10 @@ services:
 
   function fakeDocker(state: FakeDockerState): { runner: DockerRunner; calls: string[][] } {
     const calls: string[][] = []
-    const runner: DockerRunner = async args => {
+    const runner: DockerRunner = async (args, _signal, role) => {
+      if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
+      // C58: LabRunner only ever hands the engine argv the SANDBOX-RULE grammar admits.
+      assertSandboxRuleArgv(args, role ?? 'lab')
       calls.push(args)
       const filter = args.find(arg => arg.startsWith('label=')) ?? ''
       if (args[0] === 'container' && args[1] === 'rm') {
@@ -852,7 +817,10 @@ services:
     const labels = new Map<string, string>()
     const servers: Array<{ close: (cb: () => void) => void }> = []
     let counter = 0
-    const runner: DockerRunner = async args => {
+    const runner: DockerRunner = async (args, _signal, role) => {
+      if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
+      // C58: LabRunner only ever hands the engine argv the SANDBOX-RULE grammar admits.
+      assertSandboxRuleArgv(args, role ?? 'lab')
       calls.push(args)
       if (args[0] === 'network' || args[0] === 'volume' || args[0] === 'build' || args[0] === 'exec') return ''
       if (args[0] === 'run') {
@@ -868,7 +836,7 @@ services:
             })
             socket.on('error', () => undefined)
           })
-          await new Promise<void>(resolve => server.listen(join(dir, 'proxy.sock'), resolve))
+          await new Promise<void>(resolve => server.listen(join(dir, LAB_PROXY_SOCKET_FILE), resolve))
           servers.push(server)
         }
         counter += 1
@@ -1097,15 +1065,6 @@ services:
     assert.equal(args.some(arg => arg === '--network' && args[args.indexOf('--network') + 1] === 'host'), false)
     assert.equal(args.some(arg => arg === '--publish' || arg === '-p'), false)
     assert.equal(args.some(arg => arg === '--read-only'), false, 'redis needs a writable rootfs for its config rewrite')
-  })
-
-  test('v6 proxy script never shells out to docker exec', async () => {
-    const module = await import('../src/server/lab-runner.ts')
-    assert.equal(typeof module.LAB_PROXY_SCRIPT, 'string')
-    assert.equal(module.LAB_PROXY_SCRIPT.includes('docker'), false)
-    assert.equal(module.LAB_PROXY_SCRIPT.includes('exec'), false)
-    assert.ok(module.LAB_PROXY_SCRIPT.includes('net.connect'))
-    assert.ok(module.LAB_PROXY_SCRIPT.includes("readFileSync(targetFile,'utf8')"), 'proxy re-reads the target per connection')
   })
 
   test('v6 parser limits are bounded', () => {

@@ -14,9 +14,22 @@ import * as containerArgs from '../src/server/runtime/lab/lab-proxy-container-ar
 import * as relay from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import * as spec from '../src/server/runtime/lab/lab-proxy-spec.ts'
 
+/** C58 `legacy-lab-symbol` bans: tolerated on the facade only until the cutover deletes them, never pinned as surface. */
+const C58_RETIRING_LAB_SYMBOLS: ReadonlySet<string> = new Set([
+  'LAB_PROXY_SCRIPT',
+  'detectLabDatabaseKind',
+])
+/** C58 legacy lab symbols already deleted: never exported again (the lab boot never infers a start command). */
+const C58_DELETED_LAB_SYMBOLS: readonly string[] = ['resolveStartCommand']
+function liveExportKeys(mod: object): string[] {
+  return Object.keys(mod)
+    .filter(key => !C58_RETIRING_LAB_SYMBOLS.has(key))
+    .sort()
+}
+
 describe('lab-proxy facade surface', () => {
-  test('exports exactly the pre-split runtime symbols', () => {
-    assert.deepEqual(Object.keys(facade).sort(), [
+  test('exports exactly the pre-split runtime symbols minus the C58-retired lab path', () => {
+    assert.deepEqual(liveExportKeys(facade), [
       'DEFAULT_UNPRIVILEGED_LAB_USER',
       'LAB_CONTAINER_USER_ENV',
       'LAB_DB_VOLUMES_ENV',
@@ -24,7 +37,6 @@ describe('lab-proxy facade surface', () => {
       'LAB_PATHS',
       'LAB_PROXY_IMAGE_DEFAULT',
       'LAB_PROXY_IMAGE_ENV',
-      'LAB_PROXY_SCRIPT',
       'MAX_LAB_CONTAINERS',
       'SAFE_ENV_KEY',
       'SAFE_SERVICE_NAME',
@@ -39,7 +51,6 @@ describe('lab-proxy facade surface', () => {
       'createLoopbackSocketForwarder',
       'defaultLabDatabasePort',
       'deriveHealthPathFromHealthcheck',
-      'detectLabDatabaseKind',
       'labDataVolumeName',
       'labProxySocketMode',
       'normalizeImageRepository',
@@ -47,7 +58,6 @@ describe('lab-proxy facade surface', () => {
       'resolveLabContainerUser',
       'resolveLabServiceContainerUser',
       'resolveLabStackServices',
-      'resolveStartCommand',
       'rewriteSqliteDatabaseUrl',
       'runDocker',
       'safeRemoveLabTempDir',
@@ -61,6 +71,13 @@ describe('lab-proxy facade surface', () => {
       'waitForLabProxySocket',
       'writeLabProxyTarget',
     ])
+  })
+
+  test('deleted C58 lab symbols are gone from the facade and every sub-module', () => {
+    for (const mod of [facade, compose, containerArgs, relay, spec]) {
+      for (const name of C58_DELETED_LAB_SYMBOLS)
+        assert.equal(Object.hasOwn(mod, name), false, name)
+    }
   })
 
   test('re-exported bindings are the sub-module originals', () => {
@@ -81,13 +98,11 @@ describe('lab-proxy facade surface', () => {
       ['buildSyntheticEnvArgs', containerArgs],
       ['buildWritableDataOverlay', containerArgs],
       ['defaultLabDatabasePort', containerArgs],
-      ['detectLabDatabaseKind', containerArgs],
       ['labDataVolumeName', containerArgs],
       ['normalizeImageRepository', containerArgs],
       ['rewriteSqliteDatabaseUrl', containerArgs],
       ['createLoopbackSocketForwarder', relay],
       ['labProxySocketMode', relay],
-      ['resolveStartCommand', relay],
       ['safeRemoveLabTempDir', relay],
       ['validateLabRunId', relay],
       ['waitForContainerPort', relay],
