@@ -1,0 +1,142 @@
+{
+  "id": "r305-handle-veto-clipped-json-value-token-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-clipped-json-value-token",
+  "description": "R3-05 pin for COHORT-B-N1-CLIPPED-JSON-KEYS. The principal_b owner creates a document, then reads a paged account list whose recorded JSON body was clipped at 8,192 B (the full list is larger, so it does not parse and the cut lands inside an object key). One list row carries an opaque share token as a string VALUE. The principal_a member submits that token as a JSON value to an opaque route (200), then reads the principal_b document by id. Reading the clipped body as a strict JSON prefix drops only object KEYS (schema, as in a parsed body); a string value inside the clipped list is still principal_b-issued and must veto with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share token inside a clipped victim list response that the second tenant redeemed is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed a share token the victim tenant was served in a list.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share token inside a clipped victim list response that the second tenant redeemed is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvcj-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-hvcj-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "setup",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "body": "{\"id\":\"doc_5Lp9mR2t\",\"title\":\"kovo_tc_7c3e9a1b5d2f8e4a6c0b9d3f1a7e5c24\"}",
+      "requestJson": {
+        "title": "kovo_tc_7c3e9a1b5d2f8e4a6c0b9d3f1a7e5c24"
+      }
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "owner_list",
+      "pathAndQuery": "/api/savingsaccounts?limit=101",
+      "persona": "owner_b",
+      "body": "{\"totalFilteredRecords\":101,\"pageItems\":[{\"id\":1,\"accountNumber\":\"000000001\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":101,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1251.5}},{\"id\":2,\"accountNumber\":\"000000002\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":102,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1252.5}},{\"id\":3,\"accountNumber\":\"000000003\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":103,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1253.5}},{\"id\":4,\"accountNumber\":\"000000004\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":104,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1254.5}},{\"id\":5,\"accountNumber\":\"000000005\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":105,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1255.5},\"shareToken\":\"sh_secret_987654\"},{\"id\":6,\"accountNumber\":\"000000006\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":106,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1256.5}},{\"id\":7,\"accountNumber\":\"000000007\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":107,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1257.5}},{\"id\":8,\"accountNumber\":\"000000008\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":108,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1258.5}},{\"id\":9,\"accountNumber\":\"000000009\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":109,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1259.5}},{\"id\":10,\"accountNumber\":\"000000010\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":110,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1260.5}},{\"id\":11,\"accountNumber\":\"000000011\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":111,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1261.5}},{\"id\":12,\"accountNumber\":\"000000012\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":112,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1262.5}},{\"id\":13,\"accountNumber\":\"000000013\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":113,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1263.5}},{\"id\":14,\"accountNumber\":\"000000014\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":114,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1264.5}},{\"id\":15,\"accountNumber\":\"000000015\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":115,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1265.5}},{\"id\":16,\"accountNumber\":\"000000016\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":116,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1266.5}},{\"id\":17,\"accountNumber\":\"000000017\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":117,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1267.5}},{\"id\":18,\"accountNumber\":\"000000018\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":118,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1268.5}},{\"id\":19,\"accountNumber\":\"000000019\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":119,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1269.5}},{\"id\":20,\"accountNumber\":\"000000020\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":120,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1270.5}},{\"id\":21,\"accountNumber\":\"000000021\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":121,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1271.5}},{\"id\":22,\"accountNumber\":\"000000022\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":122,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1272.5}},{\"id\":23,\"accountNumber\":\"000000023\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":123,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1273.5}},{\"id\":24,\"accountNumber\":\"000000024\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":124,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1274.5}},{\"id\":25,\"accountNumber\":\"000000025\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":125,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1275.5}},{\"id\":26,\"accountNumber\":\"000000026\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":126,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1276.5}},{\"id\":27,\"accountNumber\":\"000000027\",\"savingsProductId\":1,\"savingsProductName\":\"Passbook Savings\",\"clientId\":127,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1277.5}},{\"id\":28,\"accountNumber\":\"000000028\",\"savingsProductId\":2,\"savingsProductName\":\"Passbook Savings\",\"clientId\":128,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"active\":true,\"closed\":false},\"summary\":{\"currency\":{\"code\":\"USD\",\"decimalPlaces\":2},\"accountBalance\":1278.5}},{\"id\":29,\"accountNumber\":\"000000029\",\"savingsProductId\":3,\"savingsProductName\":\"Passbook Savings\",\"clientId\":129,\"status\":{\"id\":300,\"code\":\"savingsAccountStatusType.active\",\"ac"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "submit",
+      "pathAndQuery": "/api/session/links",
+      "persona": "member_a",
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "token": "sh_secret_987654"
+      }
+    },
+    {
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "prb",
+      "pathAndQuery": "/api/docs/doc_5Lp9mR2t",
+      "persona": "member_a",
+      "body": "{\"id\":\"doc_5Lp9mR2t\",\"title\":\"kovo_tc_7c3e9a1b5d2f8e4a6c0b9d3f1a7e5c24\"}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "anon",
+      "pathAndQuery": "/api/docs/doc_5Lp9mR2t",
+      "persona": null,
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.submit.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

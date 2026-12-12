@@ -50,6 +50,74 @@ function leafVals(n: unknown, out: string[], d = 0): boolean {
   if (!n || typeof n !== 'object') return true
   return d < 8 && Object.values(n as Record<string, unknown>).every(v => leafVals(v, out, d + 1))
 }
+/** COHORT-B-N1-CLIPPED-JSON-KEYS: a response body that is a STRICT RFC 8259 prefix of a `{` / `[` document cut before its root
+ * closes (a recorder-clipped list), read as the {@link leafVals} tree `JSON.parse` would have given: each object becomes the list
+ * of its member values (keys dropped, duplicate members all kept). String / number values, incl. one cut at the end, stay leaves; a
+ * string in key position (after `{` / `,` in an object), cut or not, is a key. Any grammar deviation, a complete document or
+ * trailing text returns `undefined`: the raw text is then tokenized whole (keys included), as before. */
+function clippedJsonTree(s: string): unknown[] | undefined {
+  const WS = /[ \t\n\r]*/y,
+    STR =
+      /"((?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*)("|(?:\\(?:u[0-9a-fA-F]{0,3})?)?$)/y,
+    ATOM = /[-+.\deE]+|[a-z]+/y,
+    NUM = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
+  const at = (re: RegExp, i: number): RegExpExecArray | null => ((re.lastIndex = i), re.exec(s))
+  let i = at(WS, 0)![0].length
+  if (s[i] !== '{' && s[i] !== '[') return undefined
+  const root: unknown[] = [],
+    stack: { readonly v: unknown[]; readonly obj: boolean }[] = [{ v: root, obj: s[i] === '{' }]
+  let want: 'value' | 'key' | 'colon' | 'next' = s[i++] === '{' ? 'key' : 'value',
+    fresh = true
+  for (;;) {
+    i += at(WS, i)![0].length
+    const top = stack.at(-1)
+    if (!top) return undefined // root closed: a complete document or trailing text
+    if (i >= s.length) return root
+    const c = s[i]!
+    if ((c === '}' || c === ']') && (c === '}') === top.obj && (want === 'next' || fresh)) {
+      stack.pop()
+      i++
+      want = 'next'
+      fresh = false
+      continue
+    }
+    fresh = false
+    if (want === 'colon' || want === 'next') {
+      if (c !== (want === 'colon' ? ':' : ',')) return undefined
+      i++
+      want = want === 'next' && top.obj ? 'key' : 'value'
+      continue
+    }
+    if (c === '"') {
+      // A closing quote, or the cut end of the text (a dangling escape there is dropped).
+      const m = at(STR, i)
+      if (!m) return undefined
+      if (want === 'value') top.v.push(JSON.parse(`"${m[1]!}"`) as string)
+      i += m[0].length
+      want = want === 'key' ? 'colon' : 'next'
+      continue
+    }
+    if (want === 'key') return undefined
+    if (c === '{' || c === '[') {
+      const v: unknown[] = []
+      top.v.push(v)
+      stack.push({ v, obj: c === '{' })
+      i++
+      want = c === '{' ? 'key' : 'value'
+      fresh = true
+      continue
+    }
+    const atom = at(ATOM, i)?.[0] ?? '',
+      cut = i + atom.length >= s.length
+    if (/^[a-z]/.test(atom)) {
+      if (!['true', 'false', 'null'].some(l => (cut ? l.startsWith(atom) : l === atom)))
+        return undefined
+    } else if (NUM.test(atom) || (cut && atom !== '' && NUM.test(`${atom}0`))) top.v.push(atom)
+    else return undefined
+    i += atom.length
+    want = 'next'
+  }
+}
 /** C53: cookie values only (`Cookie` pairs; `Set-Cookie` value + attribute values) — names and flags are schema. */
 const cookieVals = (v: string, set: boolean): string[] =>
   v.split(set ? /\n|,(?=\s*[^;,=\s]+=)/ : /\n/).flatMap(c =>
@@ -72,13 +140,16 @@ const noCtlNames = (s: string): string =>
       n.toLowerCase() === 'name' ? ' ' : a,
     ),
   )
-/** Response value + header-value tokens (JSON keys, header names, cookie flags skipped; overflowing bodies count whole). `ctl`
- * also skips HTML form-control names (the issuer plane a key-only redeemer token is matched against). */
+/** Response value + header-value tokens (JSON keys incl. those of a clipped JSON prefix, header names, cookie flags skipped;
+ * overflowing bodies count whole). `ctl` also skips HTML form-control names (the issuer plane a key-only redeemer token is
+ * matched against). */
 function respToks(f: FactExchange, out: Set<string>, ctl = false, issuer = false): Set<string> {
-  const body = f.responseJson !== undefined ? f.responseJson : (f.responseBody ?? ''),
+  const raw = f.responseBody ?? '',
+    json = f.responseJson !== undefined,
+    body = json ? f.responseJson : (clippedJsonTree(raw) ?? raw),
     vals: string[] = []
   if (!(issuer && isFileMediaResponse(f)))
-    for (const v of leafVals(body, vals) ? vals : [safeSerialize(body)])
+    for (const v of leafVals(body, vals) ? vals : [json ? safeSerialize(body) : raw])
       for (const t of toks(ctl ? noCtlNames(unesc(v)) : unesc(v))) out.add(t)
   for (const v of hdrVals(f.responseHeaders)) for (const t of toks(v)) out.add(t)
   return out
