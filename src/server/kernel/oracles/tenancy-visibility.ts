@@ -1,5 +1,5 @@
 /** V10-P2 tenancy visibility + FactGraph bridge. */
-import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
+import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   connModeStripped,
@@ -16,6 +16,7 @@ import type {
   MintedCanaryInput,
   RawFactExchangeInput,
 } from '../fact-graph/types.ts'
+import { mayLieInWindow, precedes } from '../support/host-window.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
   collectDefaults,
@@ -1051,15 +1052,37 @@ export function serverDefaultedEnums(
   const anon = on.filter(f => !isNamedTenant(normStr(f.tenant))),
     out = on.filter(f => !anon.includes(f) && normStr(f.tenant) !== vt)
   const cred = (f: FactExchange): string => stableJson(credentialHeaderEntries(f))
+  // BH111: a crediting denial (already the probe's operation: `sameConcreteTarget`) witnesses the probe's own state: no
+  // committed-or-uncertain mutation by anyone between control and probe, either order (fail closed). R3-05 rounds: request
+  // text never proves a mutation spares the probed object (alias id, `+`, case, sibling uuid / slug, alias route).
+  const muts = pool.flatMap(x => {
+    const m = graph.exchangesById.get(oracleFactId(x))
+    return m &&
+      m.exchangeId !== probe.exchangeId &&
+      m.exchangeId !== anchor.exchangeId &&
+      !m.isReadOperation &&
+      mutationMayHaveCommitted(m)
+      ? [m]
+      : []
+  })
+  // Symmetric: the read-mode anchor -> probe window only vetoes exact-id mutations. Anchored: sent after the anchor
+  // completed (success vetoes stay unbounded).
+  const bound = (f: FactExchange): boolean =>
+    precedes(anchor, f) &&
+    !muts.some(
+      m =>
+        m.exchangeId !== f.exchangeId &&
+        (precedes(f, probe) ? mayLieInWindow(m, f, probe) : mayLieInWindow(m, probe, f)),
+    )
   // R3-05: credential-free anon refusal; authenticated outsider.
-  if (!anon.some(f => isAuthDenied(f) && cred(f) === '[]')) return null
+  if (!anon.some(f => bound(f) && isAuthDenied(f) && cred(f) === '[]')) return null
   if (anon.some(f => isHttp2xx(f.status) || f.semanticOutcome === 'ok' || f.isSubstantive))
     return null
   const authd = (f: FactExchange): boolean =>
     cred(f) !== '[]' &&
     (f.status === 403 || isNotFoundOutcome(f)) &&
     (normStr(f.actorPersona) !== normStr(probe.actorPersona) || cred(f) === cred(probe))
-  if (!out.some(f => authd(f) && req(f) !== req(probe))) return null
+  if (!out.some(f => bound(f) && authd(f) && req(f) !== req(probe))) return null
   if (
     out.some(f => !isDeniedOrNotFoundFact(f) && (isHttp2xx(f.status) || f.semanticOutcome === 'ok'))
   )

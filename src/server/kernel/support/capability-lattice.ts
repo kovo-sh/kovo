@@ -469,11 +469,12 @@ export function evaluateSuperiorTargetMutation(
   const refs = named.map(f => [referencesSubject(f, as), referencesSubject(f, ts)])
   if (refs.some(x => !x.includes('yes') && x.includes('unknown')))
     return fail('leaf_walk_budget_exhausted', 'capability_lattice')
-  const epoch = Math.max(
-    -Infinity,
-    ...named.filter((_, i) => refs[i]!.includes('yes')).map(f => f.seq),
-  )
-  const lattice = buildCapabilityLattice(input.facts.filter(f => f.seq < m.seq && f.seq > epoch))
+  // BH95: host order places evidence against each epoch change; one that straddles a change is unplaceable.
+  const epochs = named.filter((_, i) => refs[i]!.includes('yes'))
+  const prior = input.facts.filter(f => f.seq < m.seq && !epochs.includes(f))
+  if (prior.some(f => epochs.some(e => !precedes(e, f) && !precedes(f, e))))
+    return fail('epoch_order_unplaced', 'capability_lattice')
+  const lattice = buildCapabilityLattice(prior.filter(f => epochs.every(e => precedes(e, f))))
   if (!assessCapabilityDominance(lattice, tenant, a, t))
     return fail('actor_not_strictly_inferior', 'capability_lattice')
   return pass('inferior_actor_revoked_superior_capability')

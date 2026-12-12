@@ -1677,7 +1677,7 @@ function hydrateDualTenant(h: HCtx): void {
       xfer = entryOf(h, 'transferRecord'),
       ctrl = entryOf(h, 'sourceControlDenied'),
       src = tenantOf(ctrl)
-    // BH56: the owner change is a delta only against the bound (BH38) pre-transfer baseline read of the same object.
+    // BH56: owner delta vs the bound (BH38) pre-transfer read; BH107: owners read EVERY same-read baseline (a veto).
     // BH92: one owner reader for both reads; the baseline's owner fields must name the readback owner.
     const rbE = entryOf(h, 'postTransferReadback'),
       eid = typeof out.entityId === 'string' ? out.entityId : '',

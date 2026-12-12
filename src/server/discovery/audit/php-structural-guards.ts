@@ -10,6 +10,10 @@
  *     role (`entity_binding_guard`).
  *   - Dominance: a guard nested in a non-dispatch conditional / loop, or preceded in its block by a statement that can
  *     leave it (`exit` / `return` / `break` / `continue`), guards only some requests and never binds an operation.
+ *   - `try` bodies: a guard in a `try` body dominates only when EVERY `catch` of every enclosing `try` exits
+ *     (`exit` / `die` / `throw` / non-`true` `return`, or an unconditional call the caller resolves to an always-exiting
+ *     body); a swallowing catch resumes after the `try` with the guard skipped. The catches' exits join the guard's deny
+ *     (a thrown deny is only as final as the handler catching it). Catch / finally bodies stay plain branches.
  *   - Dispatch binding: a guard inside a request-parameter dispatch branch (`switch ($getMode) { case 'delete': }`,
  *     `if ($_GET['mode'] === 'delete')`) binds only operation keys whose query carries that parameter value, so a
  *     `mode=delete` guard never satisfies an unguarded `mode=save` sibling. An unresolvable dispatch subject binds none.
@@ -49,7 +53,11 @@ export interface PhpPrincipalGuard {
 }
 
 type Span = readonly [number, number]
-type Frame = { readonly kind: 'dispatch'; readonly d: PhpDispatch } | { readonly kind: 'branch' }
+type Frame =
+  | { readonly kind: 'dispatch'; readonly d: PhpDispatch }
+  | { readonly kind: 'branch' }
+  /** A `try` body; `exit` joins how its catches exit (`none`: some catch can fall through past the `try`). */
+  | { readonly kind: 'try'; readonly exit: PhpGuardDeny }
 type Stmt =
   | { readonly kind: 'if'; readonly span: Span; readonly arms: readonly Arm[] }
   | {
@@ -63,6 +71,13 @@ type Stmt =
       readonly kind: 'compound'
       readonly span: Span
       readonly bodies: readonly (readonly Stmt[])[]
+    }
+  | {
+      readonly kind: 'try'
+      readonly span: Span
+      readonly body: readonly Stmt[]
+      readonly catches: readonly (readonly Stmt[])[]
+      readonly finally: readonly Stmt[] | null
     }
   | { readonly kind: 'simple'; readonly span: Span }
 interface Arm {
@@ -299,21 +314,22 @@ function parserOf(m: Masked): (from: number, to: number) => Stmt[] {
     return { kind: 'switch', span: [i, bc + 1], subject: [open + 1, close], cases }
   }
   const tryAt = (i: number, to: number): Stmt => {
-    let [body, e] = bodyAt(i + 3, to)
-    const bodies: (readonly Stmt[])[] = [body]
+    const [body, bodyEnd] = bodyAt(i + 3, to)
+    const catches: (readonly Stmt[])[] = []
+    let fin: readonly Stmt[] | null = null
+    let e = bodyEnd
     for (;;) {
       const at = skipWs(code, e)
-      if (sticky(CATCH_Y, code, at)) {
+      if (fin === null && sticky(CATCH_Y, code, at)) {
         const h = headedBody(at, to)
         if (!h) break
-        bodies.push(h[1])
+        catches.push(h[1])
         e = h[2]
-      } else if (sticky(FINALLY_Y, code, at)) {
-        ;[body, e] = bodyAt(at + 7, to)
-        bodies.push(body)
+      } else if (fin === null && sticky(FINALLY_Y, code, at)) {
+        ;[fin, e] = bodyAt(at + 7, to)
       } else break
     }
-    return { kind: 'compound', span: [i, e], bodies }
+    return { kind: 'try', span: [i, e], body, catches, finally: fin }
   }
   /** One statement starting at offset `i` (already past whitespace), or null at a block end. */
   const statementAt = (i: number, to: number): Stmt | null => {
@@ -406,16 +422,36 @@ function predicateOf(
   return k === b ? { receiver, member, literalArgs } : null
 }
 
-function denyOf(code: string, body: readonly Stmt[]): PhpGuardDeny {
+/** Statements that always leave a `catch` (never `http_response_code(...)`, which falls through past the `try`). */
+const CATCH_EXIT_RE = /^(?:(?:exit|die)\b|throw\b|return\b(?!\s*(?:true|TRUE)\s*;))/
+
+function denyOf(
+  code: string,
+  body: readonly Stmt[],
+  native: RegExp = NATIVE_DENY_RE,
+): PhpGuardDeny {
   const callees: string[] = []
   for (const s of body) {
     if (s.kind !== 'simple') continue
     const t = code.slice(s.span[0], s.span[1]).trim()
-    if (NATIVE_DENY_RE.test(t)) return { kind: 'native' }
+    if (native.test(t)) return { kind: 'native' }
     const c = CALL_STMT_RE.exec(t)
     if (c) callees.push(c[1]!)
   }
   return callees.length > 0 ? { kind: 'calls', callees } : { kind: 'none' }
+}
+
+const NONE: PhpGuardDeny = { kind: 'none' }
+/**
+ * Both exits at once: `native` is neutral, `none` absorbs, and two call sets keep only callees both name (each side's
+ * `calls` holds when one of its unconditional callees always exits, so a shared one makes both hold).
+ */
+function joinDeny(a: PhpGuardDeny, b: PhpGuardDeny): PhpGuardDeny {
+  if (a.kind === 'native') return b
+  if (b.kind === 'native') return a
+  if (a.kind === 'none' || b.kind === 'none') return NONE
+  const callees = a.callees.filter(c => b.callees.includes(c))
+  return callees.length > 0 ? { kind: 'calls', callees } : NONE
 }
 
 const ASSIGN_RE = /(\$\w+)\s*=(?![=>])/g
@@ -506,7 +542,20 @@ function walk(
     else if (s.kind === 'compound')
       for (const b of s.bodies)
         walk(m, b, { frames: [...v.frames, { kind: 'branch' }], exitedBefore }, guards, placed)
-    else if (s.kind === 'switch') {
+    else if (s.kind === 'try') {
+      const exit = s.catches
+        .map(c => denyOf(m.code, c, CATCH_EXIT_RE))
+        .reduce(joinDeny, { kind: 'native' })
+      walk(
+        m,
+        s.body,
+        { frames: [...v.frames, { kind: 'try', exit }], exitedBefore },
+        guards,
+        placed,
+      )
+      for (const b of s.finally ? [...s.catches, s.finally] : s.catches)
+        walk(m, b, { frames: [...v.frames, { kind: 'branch' }], exitedBefore }, guards, placed)
+    } else if (s.kind === 'switch') {
       const param = paramOf(m, s.subject)
       for (const c of s.cases) {
         const literal = c.labels.every((x): x is string => x !== null)
@@ -519,15 +568,23 @@ function walk(
       const [first] = s.arms
       const pred = first?.cond ? predicateOf(m, first.cond) : null
       if (first?.cond && pred) {
-        const deny = denyOf(m.code, first.body)
-        isGuard = deny.kind !== 'none'
+        const own = denyOf(m.code, first.body)
+        isGuard = own.kind !== 'none'
+        const deny = v.frames.reduce(
+          (d, f) => (f.kind === 'try' && f.exit.kind !== 'none' ? joinDeny(d, f.exit) : d),
+          own,
+        )
         guards.push({
           line: lineOf(s.span[0]),
           headEnd: lineOf(first.cond[1]),
           ...pred,
           deny,
           dispatch: v.frames.flatMap(f => (f.kind === 'dispatch' ? [f.d] : [])),
-          dominates: !exitedBefore && v.frames.every(f => f.kind === 'dispatch'),
+          dominates:
+            !exitedBefore &&
+            v.frames.every(
+              f => f.kind === 'dispatch' || (f.kind === 'try' && f.exit.kind !== 'none'),
+            ),
           text: m.code
             .slice(s.span[0], first.cond[1] + 1)
             .replace(/\s+/g, ' ')

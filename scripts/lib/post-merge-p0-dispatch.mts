@@ -59,12 +59,14 @@ import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
   type FoldedDeferral,
   type FoldedFinding,
+  type FoldedGroup,
   type FoldedOwner,
   type P0ChainRecord,
   type P0OwnerRecord,
   appendLedger,
   closeFinding,
   foldLedger,
+  groupBoundToLead,
   isOpenP0,
   ledgerPath,
   p0LogPath,
@@ -209,7 +211,7 @@ function branchProgressed(repo: string, stream: string, head: string): boolean {
 }
 
 /** The per-id dispatch log is append-only across attempts: one attempt owns only the bytes past its spawn offset. */
-interface AttemptLog {
+export interface AttemptLog {
   file: string
   offset: number
 }
@@ -226,8 +228,9 @@ function logTail(log: AttemptLog): string {
   return oneLine(redact(text.slice(-MAX_DISPATCH_LOG_TAIL_CHARS))) || '(empty dispatch log)'
 }
 
-/** Resolve once THIS attempt's dispatcher printed its start marker / exited 0 (ok), or failed / timed out. */
-function awaitStart(
+/** Resolve once THIS attempt's dispatcher printed its start marker / exited 0 (ok), or failed / timed out.
+ * Shared with the flaky-test fix dispatch (scripts/lib/flaky-test-dispatch.mts). */
+export function awaitStart(
   child: ChildProcess,
   attempt: AttemptLog,
   { timeoutMs, pollMs }: { timeoutMs: number; pollMs: number },
@@ -531,27 +534,44 @@ export async function dispatchOpenP0s(
       live.push(f)
     }
   }
-  for (const { lead, members } of groupP0s(live, before.owners)) {
+  const ctx = { repo, stateDir, deps: full, env }
+  const solo = async (f: P0Finding, members: readonly P0Finding[]) => {
     const folded = fold()
-    const chain = { chain: p0ChainOf(lead, folded.findings), recorded: folded.chains.has(lead.id) }
-    const ctx = { repo, stateDir, deps: full, env }
-    out.push(await dispatchOne(lead, members, folded.owners.get(lead.id), chain, ctx))
-    for (const m of members) out.push(groupOne(m, lead.id, folded.groups.get(m.id), ctx))
+    const chain = { chain: p0ChainOf(f, folded.findings), recorded: folded.chains.has(f.id) }
+    return dispatchOne(f, members, folded.owners.get(f.id), chain, ctx)
+  }
+  for (const { lead, members } of groupP0s(live, before.owners)) {
+    const led = await solo(lead, members)
+    out.push(led)
+    const after = fold()
+    const leadPid = led.status === 'dispatched' ? (led.pid ?? null) : null
+    for (const m of members) {
+      const prior = after.groups.get(m.id)
+      const bound = groupBoundToLead(prior, after.owners)
+      // A member folds into the lead's stream only when a lead brief actually named it: this pass's dispatch, or
+      // the still-current dispatch a prior p0_grouped row is bound to. Otherwise (lead owned/progressed by a brief
+      // that never listed it, or the lead failed) it is dispatched on its own so the open P0 is never orphaned.
+      if (leadPid !== null) out.push(groupOne(m, lead.id, leadPid, prior, ctx))
+      else if (bound?.lead === lead.id && bound.leadPid !== null)
+        out.push(groupOne(m, lead.id, bound.leadPid, prior, ctx))
+      else out.push(await solo(m, []))
+    }
   }
   return out
 }
 
-/** A member of a grouped dispatch: claimed by the lead's stream (ledgered once per id + lead, printed every pass). */
+/** A member named in the lead's dispatched brief: ledgered once per id + lead dispatch, printed every pass. */
 function groupOne(
   m: P0Finding,
   lead: string,
-  prior: { lead: string } | undefined,
+  leadPid: number,
+  prior: FoldedGroup | undefined,
   { stateDir, deps }: { stateDir: string; deps: { say: (m: string) => void } },
 ): P0DispatchOutcome {
   const stream = p0Stream(lead)
-  if (prior?.lead !== lead)
+  if (prior?.lead !== lead || prior.leadPid !== leadPid)
     appendLedger(ledgerPath(stateDir), [
-      { kind: 'p0_grouped', id: m.id, lead, stream, ts: nowIso() },
+      { kind: 'p0_grouped', id: m.id, lead, stream, leadPid, ts: nowIso() },
     ])
   const line = `POST_MERGE_P0_GROUPED id=${m.id} lead=${lead} stream=${stream} file=${m.file}`
   appendP0Log(stateDir, line)
@@ -672,7 +692,7 @@ export function collectP0Status(
     readLedger(ledgerPath(stateDir)).records,
   )
   return findings.filter(isOpenP0).map(f => {
-    const group = groups.get(f.id)
+    const group = groupBoundToLead(groups.get(f.id), owners)
     const o = owners.get(group?.lead ?? f.id)
     const deferred = deferrals.get(f.id)
     const claim: P0Status['claim'] = deferred

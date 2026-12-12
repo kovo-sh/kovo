@@ -8,9 +8,14 @@
  *   - ONE worktree checkpoint primitive (`checkpointWorktree`) for timeout / failure rescue and for the
  *     dirty resume worktree auto-checkpoint that runs BEFORE `localPinReason` placement;
  *   - live `[dispatch-worker] PROGRESS` heartbeats (emitted by dispatch-worker, passed through unbuffered
- *     by worker-exec) and the `handoff-postcommit` tag for exit-42 stops after a commit on a clean tree.
+ *     by worker-exec) and the `handoff-postcommit` tag for exit-42 stops after a commit on a clean tree;
+ *   - bounded timeout auto-resume (`runWithTimeoutAutoResume`, wired by the `--dag` runner): a node that timed out
+ *     AFTER the rescue kept >= 1 worker commit gets ONE verify-and-finish continuation pass on the same branch.
  */
 
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { JOB_PROFILES } from './pool-profiles.mjs'
 
 /** Remote rescue window after a SIGTERM: the remote worker checkpoints and the job script bundles HEAD. */
@@ -336,5 +341,127 @@ export function createProgressPassthrough(live) {
       return true
     },
     text: () => buffered + pending,
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bounded timeout auto-resume (`--dag` nodes): ONE verify-and-finish continuation pass
+// ---------------------------------------------------------------------------------------------
+
+/** Per-node manifest opt-out key (`"autoResumeTimeout": false`); the pass is on by default. */
+export const AUTO_RESUME_TIMEOUT_KEY = 'autoResumeTimeout'
+const AUTO_RESUME_TIMEOUT_ATTEMPT = 'attempt=1/1' // structural: a continuation pass is never itself resumed
+
+/**
+ * Pure verdict for a finished first pass -> `{ resume, reason, workerCommits }`. `rescue` is the job log's parsed
+ * RESCUE marker (`{ committed }`, null when absent); `commitsSinceStart` counts commits on the branch past its
+ * pre-run tip (null = unreadable). The host's own timeout-checkpoint commit (`committed=1`) is never worker
+ * progress: only a timeout that kept >= 1 commit the worker authored itself is resumed.
+ */
+export function timeoutResumeVerdict({ enabled, aborted, timedOut, rescue, commitsSinceStart }) {
+  const no = (reason, workerCommits = 0) => ({ resume: false, reason, workerCommits })
+  if (!timedOut) return no('not-timeout')
+  if (!enabled) return no('disabled')
+  if (aborted) return no('aborted')
+  if (!rescue) return no('not-rescued')
+  if (!Number.isInteger(commitsSinceStart)) return no('commits-unreadable')
+  const workerCommits = Math.max(0, commitsSinceStart - (rescue.committed ? 1 : 0))
+  if (workerCommits < 1) return no('no-worker-commits', workerCommits)
+  return { resume: true, reason: 'timeout-after-commits', workerCommits }
+}
+
+/** The focused continuation brief: keep every commit, verify, finish, and hand straight to the landing gates. */
+export function buildTimeoutResumePrompt({ stream, branch, since, workerCommits, brief }) {
+  return [
+    `# Timeout continuation for \`${stream}\` (AUTO_RESUME_TIMEOUT ${AUTO_RESUME_TIMEOUT_ATTEMPT})`,
+    '',
+    `Your previous pass on \`${branch}\` hit the dispatch wall clock (exit 124) AFTER committing ${workerCommits}`,
+    'commit(s). The host rescued them onto the branch. Do NOT restart or redo the work: every commit already on',
+    'the branch is preserved and is the starting point of this pass.',
+    '',
+    '## Verify and finish',
+    `1. \`git log --oneline ${since}..HEAD\` and \`git status\`: review what is committed. A trailing`,
+    `   \`${timeoutCheckpointSubject(stream)}\` commit holds files that were uncommitted at the timeout: finish them.`,
+    '2. Run the validation the original brief requires (typecheck, the tests you touched, the formatter).',
+    '3. Fix only what those checks surface, inside the original lease, and commit cleanly on the branch',
+    '   (never push / merge / touch main).',
+    '4. Exit 0 once green: the host proceeds straight into kernel review / preflight / merge. This is the ONLY',
+    '   continuation pass: exit non-zero if you cannot finish.',
+    '',
+    '## Original brief (reference only; the work is already committed)',
+    '',
+    brief,
+  ].join('\n')
+}
+
+/** `refs/heads/<branch>` tip, or null when the branch does not exist (yet). */
+function branchTip(repoRoot, branch, git) {
+  if (!branch) return null
+  const r = git(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${branch}^{commit}`])
+  return r.code === 0 && String(r.stdout ?? '').trim() ? String(r.stdout).trim() : null
+}
+
+function commitsSince(repoRoot, branch, since, git) {
+  if (!branch || !since) return null
+  const r = git(repoRoot, ['rev-list', '--count', `${since}..refs/heads/${branch}`])
+  const n = String(r.stdout ?? '').trim()
+  return r.code === 0 && /^\d+$/.test(n) ? Number(n) : null
+}
+
+/**
+ * Run one implement DAG node (`planFor(opts)` + `execute(plan, opts)` -> `{ exitCode, rows }`) and, when the
+ * first pass timed out after keeping >= 1 worker commit (`timeoutResumeVerdict`), dispatch exactly ONE
+ * continuation pass on the same stream / branch with the verify-and-finish brief. The continuation's own
+ * outcome (merged, failed, timed out again) is final: it is never resumed. `isTimeout(row)` / `rescueOf(row)`
+ * are injected (run-batch exit code, parsed RESCUE marker) so this module never imports the dispatch scripts.
+ * -> `{ plan, exitCode, rows }` (`plan`: the node's first plan).
+ */
+export async function runWithTimeoutAutoResume(nodeOpts, deps) {
+  const { planFor, execute, git, isTimeout, rescueOf, enabled, isAborted, say, env } = deps
+  const plan = planFor(nodeOpts)
+  const pj = plan.jobs?.[0]
+  const since = branchTip(plan.repoRoot, pj?.branch, git) ?? pj?.baseSha ?? null
+  const first = await execute(plan, nodeOpts)
+  const row = first.rows[0]
+  const timedOut = Boolean(pj?.mode === 'implement' && row && isTimeout(row))
+  const verdict = timeoutResumeVerdict({
+    enabled,
+    aborted: isAborted(),
+    timedOut,
+    rescue: timedOut ? rescueOf(row) : null,
+    commitsSinceStart: timedOut ? commitsSince(plan.repoRoot, pj.branch, since, git) : null,
+  })
+  if (!timedOut) return { plan, ...first }
+  const at = `job=${pj.stream} branch=${pj.branch} worker_commits=${verdict.workerCommits}`
+  if (!verdict.resume) {
+    say(`[kovo-dispatch] AUTO_RESUME_TIMEOUT_SKIP ${at} reason=${verdict.reason}`)
+    return { plan, ...first }
+  }
+  say(
+    `[kovo-dispatch] AUTO_RESUME_TIMEOUT ${at} ${AUTO_RESUME_TIMEOUT_ATTEMPT} since=${since.slice(0, 8)}`,
+  )
+  const job = nodeOpts.jobs[0]
+  const prompt = buildTimeoutResumePrompt({
+    stream: pj.stream,
+    branch: pj.branch,
+    since,
+    workerCommits: verdict.workerCommits,
+    brief: readFileSync(job.promptFile, 'utf8'),
+  })
+  const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-timeout-resume-'))
+  try {
+    const promptFile = join(tmp, 'continuation.md')
+    writeFileSync(promptFile, prompt, { mode: 0o600 })
+    const resumeOpts = { ...nodeOpts, jobs: [{ ...job, promptFile }] }
+    const next = await execute(planFor(resumeOpts), resumeOpts)
+    const r = next.rows[0]
+    const why = !r ? 'no-result' : isTimeout(r) ? 'timeout-again' : `exit-${r.exit}`
+    say(
+      `[kovo-dispatch] AUTO_RESUME_TIMEOUT_DONE job=${pj.stream} ${AUTO_RESUME_TIMEOUT_ATTEMPT} exit=${r?.exit ?? '-'}` +
+        (r?.exit === 0 ? '' : ` stop=${why} (no further continuation)`),
+    )
+    return { plan, ...next }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
   }
 }

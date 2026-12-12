@@ -24,7 +24,6 @@ import {
   hasOwnId,
   hasPublicVeto,
   hasRangeHdr,
-  isBetweenSeq,
   isHighEntropyTenancyCanary,
   isValidBaselineObjectId,
   rawResponseContainsCanary,
@@ -84,7 +83,14 @@ import {
 import { outsiderServedListing, scopesAudience } from './tenancy-control-audience.ts'
 import { baselineNotProber, verifyBaselineAttribution } from './tenancy-peer-binding.ts'
 import { hostMinted, victimIssuedHandle } from './tenancy-handle-veto.ts'
-import { isReadbackOfAnchor, probeStateBound } from './tenancy-probe-window.ts'
+import {
+  baselineHostBound,
+  baselineWindowOf,
+  hostWindowOf,
+  isReadbackOfAnchor,
+  probeStateBound,
+  surelyAfter,
+} from './tenancy-probe-window.ts'
 
 export type TenancyCanaryMode = 'read' | 'write' | 'delete' | 'secondary_fk_write'
 
@@ -819,7 +825,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       return fail('victim_anchor_public_or_shared', 'probed object is public/shared', ev)
     const attPool = [...opt(input.attackerBaselineExchange), ...ctl, ...input.transcript]
     const seen = new Set<string>(),
-      baselines: TenancyCanaryExchange[] = []
+      baselines: TenancyCanaryExchange[] = [],
+      scanFrom: TenancyCanaryExchange[] = []
     for (const ex of attPool) {
       const ek = oracleFactId(ex)
       if (seen.has(ek) || ek === probeKey) continue
@@ -828,7 +835,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       if (!ef || sameConcreteTarget(ef, probeFact)) continue
       // BH4-04: post-probe crawls never veto, except the probe's REST parent.
       if (
-        ex.seq! > probe.seq! &&
+        surelyAfter(ex, ef, probe, probeFact) &&
         !(
           ef.transport === 'rest' &&
           ef.pathTemplate === probeFact.pathTemplate.replace(/\/[^/]+\/?$/, '')
@@ -862,7 +869,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
           victimId,
         )
       ) {
-        baselines.push(ex)
+        ;(baselineHostBound(anchorFact, ef, probeFact) ? baselines : scanFrom).push(ex) // BH95
       }
     }
     if (seedCollection) baselines.push(input.attackerBaselineExchange!)
@@ -872,14 +879,13 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
         antiReflectionPassed: true,
       })
     }
-    const minBaseSeq = Math.min(...baselines.map(b => b.seq!))
+    const inBase = baselineWindowOf(graph, [...scanFrom, ...baselines], probeFact)
     for (const ex of input.transcript) {
       const ek = oracleFactId(ex)
       if (ek === anchorKey || ek === probeKey) continue
-      if (typeof ex.seq !== 'number' || !(minBaseSeq < ex.seq && ex.seq < probe.seq!)) continue
       const ef = graph.exchangesById.get(ek)
+      if (typeof ex.seq !== 'number' || !ef || !inBase(ef)) continue
       if (
-        ef &&
         !ef.isReadOperation &&
         (isHttp2xx(ef.status) || mutationMayHaveCommitted(ef)) && // pre-C47 any-2xx floor
         (targetsExactObject(ex, victimId, ef) ||
@@ -1020,6 +1026,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     }
   }
   const endWindow = mode === 'read' ? probe : input.afterReadExchange!
+  const inWin = hostWindowOf(graph, anchor, endWindow, probe)
   const excluded = new Set([anchorKey, probeKey, ...opt(input.afterReadExchange).map(oracleFactId)])
   for (const ex of [...input.transcript, ...ctl, ...anonIn]) {
     // C47: caller-split control / anon pools stay in the window
@@ -1036,8 +1043,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       })
     }
     // C47: only a clean refusal leaves the window; PRG 3xx / async 202 / partial-commit 5xx may have committed.
-    if (!isBetweenSeq(ex, anchor, endWindow) || ef.isReadOperation || !mutationMayHaveCommitted(ef))
-      continue
+    if (!inWin(ex) || ef.isReadOperation || !mutationMayHaveCommitted(ef)) continue
     if (mode !== 'read')
       return fail('intervening_mutation', `mutation ${ex.exchangeId}`, {
         ...evPub,

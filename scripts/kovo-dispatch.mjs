@@ -1390,7 +1390,7 @@ async function executePlan(plan, opts, deps) {
     const attempts = repairBudget(opts, plan.autoMerge)
     const repair = {
       plan, attempts, env, say, git, rebaseStream: deps.rebaseStream, landingGate,
-      mergeDeps: { spawnSync: deps.mergeSpawnSync, exists: deps.mergeScriptExists },
+      mergeDeps: { spawnSync: deps.mergeSpawnSync, exists: deps.mergeScriptExists }, mergeTrain: deps.mergeTrain,
       dispatchRepair: (o) => {
         const ctx = resolveRepoContext(plan.repoRoot, { env, git: deps.git })
         return executePlan(buildDispatchPlan({ ...o, dag: opts.dag }, ctx), o, deps)
@@ -1725,8 +1725,9 @@ export async function runKovoDispatch(argv, deps = {}) {
     live.UsageError = KovoDispatchUsageError
     host.openLiveRun = (p) => openDagRun({ ...live, baseRef: p.baseSha })
     dagDeps.mergeTrain = mainMergeTrain(opts, repoRoot, deps, say)
-    host.remerge = (branch) => dagDeps.mergeTrain?.resume(branch)
-      ?? runMergeStream(branch, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say })
+    // Tip-keyed train re-merge; --target-branch has no train, so merge-stream.sh is then the only lander.
+    host.remerge = (branch) => dagDeps.mergeTrain
+      ? dagDeps.mergeTrain.remerge(branch) : runMergeStream(branch, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say })
     const exitCode = await runDagDispatch(opts, host)
     return promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
   }

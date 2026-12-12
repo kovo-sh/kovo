@@ -1,0 +1,108 @@
+{
+  "id": "bh108-review3-upstream-matrix-deep-nested-key-reflected-tenant-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "upstream-matrix-param-deep-nested-key-unstrips-reflected-tenant",
+  "description": "BH108 review 3 upstream variant: an earlier hop names tenant-b only as the innermost segment of a deeply nested bracket key carried in a path matrix parameter (';filter[scope][tenant-b]=1'). The server reshapes that key into an echoed org scope; the terminal summary names no tenant. An echoed request key segment on an upstream hop is never non-reflected foreign evidence. Rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed nested matrix-param org scope on an upstream hop is not cross-tenant disclosure",
+    "impact": "A tenant-a member searches with a query naming tenant-b after a second '?'; the server echoes the requested scope, and the later summary read names no tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed nested matrix-param org scope on an upstream hop is not cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices;filter[scope][tenant-b]=1/search?view=compact",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":{\"org_id\":\"tenant-b\"},\"note\":\"qa canary echo of request filter\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/summary",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/summary",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\":3,\"note\":\"qa canary summary\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH108-REVIEW3-UPSTREAM-MATRIX-DEEP-NESTED-KEY-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member searched invoices scoped to org tenant-b, then read the invoice summary after a same-session 403 control."
+  }
+}

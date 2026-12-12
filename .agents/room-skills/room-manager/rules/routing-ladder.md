@@ -50,14 +50,14 @@ Order: **(1)** Codex `--model sol` (`gpt-6.2-sol`, effort `high`, `service_tier=
 
 ## Priority lanes (P0–P3)
 
-| Lane              | Use for                                      | Merge value                                       |
-| :---------------- | :------------------------------------------- | :------------------------------------------------ |
-| **P0** `critical` | live clean-twin false positive or red `main` | `--merge-priority critical` (DAG `mergePriority`) |
-| **P1** `high`     | approved councils, cutovers, infra unblocks  | `normal` until `high` lands                       |
-| **P2** `normal`   | reactive benchmark / OSS-finder recall packs | `normal` (default)                                |
-| **P3** `low`      | background bug-hunt / hygiene                | `normal` until `low` lands                        |
+| Lane              | Use for                                      | Flag                                                                    |
+| :---------------- | :------------------------------------------- | :---------------------------------------------------------------------- |
+| **P0** `critical` | live clean-twin false positive or red `main` | `--priority p0` (aliases `critical\|high\|normal\|low`; DAG `priority`) |
+| **P1** `high`     | approved councils, cutovers, infra unblocks  | `--priority p1`                                                         |
+| **P2** `normal`   | reactive benchmark / OSS-finder recall packs | `--priority p2` (default)                                               |
+| **P3** `low`      | background bug-hunt / hygiene                | `--priority p3`                                                         |
 
-Higher lanes run first; never pause lower-lane intake. The reserved council kernel lane ([`parallelism-and-merging.md`](parallelism-and-merging.md) #7) still applies.
+`--priority` sets pool admission order when the pool is saturated (P0 first; waiting jobs age up one lane every `KOVO_PRIORITY_AGE_BOOST_SEC`, default 1200 s) and the default `--merge-priority` (DAG `mergePriority`; `merge-train-queue.mjs enqueue --priority`), whose lanes also age up so lower lanes never starve. Higher lanes run first; never pause lower-lane intake. The reserved council kernel lane ([`parallelism-and-merging.md`](parallelism-and-merging.md) #7) still applies.
 
 ## Guardrails & non-escalations
 

@@ -307,10 +307,11 @@ async function settleTenancy(
     normStr(peerAnchor.actorPersona) !== normStr(probe.actorPersona) &&
     assessPeerTier(peerAnchor.actorRole, probe.actorRole)
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
-  // C53 host stamps (fact-log seq + cookie-jar id) ride every round exchange the kernel reads.
+  // C53 host stamps (fact-log seq + cookie-jar id) and BH95 host event order ride every round exchange the kernel reads.
   const toKernel = (ex: RecordedRoundExchange) => ({
     ...toTenancyExchange(ex),
     ...roundExchangeStamps(core.evidence, ex),
+    ...roundHostOrder(state, ex.exchangeId),
   })
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
   const quiesce = quiesceWindowOf(core, state, window, mode, 'tenancy')

@@ -271,6 +271,10 @@ const SPAWNERS: Record<
     decision: 'auto-merge',
     reason: 'single-owner repairs of orphaned branches re-enter the merge train',
   },
+  'scripts/lib/flaky-test-dispatch.mts': {
+    decision: 'auto-merge',
+    reason: 'flaky-test fix workers (P1 lane) land through the merge train',
+  },
   'scripts/lib/post-merge-p0-dispatch.mts': {
     decision: 'auto-merge',
     reason: 'post-merge P0 fix-forward workers land through the merge train',
