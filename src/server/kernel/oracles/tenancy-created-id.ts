@@ -23,7 +23,12 @@ import {
   requestContainsLiteral,
   type OracleExchangeLike,
 } from './tenancy-visibility.ts'
-import { objectBoundCanary, responseLeaf, subtreeContainsCanary } from './tenancy-context-swap.ts'
+import {
+  echoedCreateBinding,
+  objectBoundCanary,
+  responseLeaf,
+  subtreeContainsCanary,
+} from './tenancy-context-swap.ts'
 import { extractServerMintedLocationId } from './tenancy-location-id.ts'
 
 const STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
@@ -236,9 +241,17 @@ export interface CreatedObjectBinding {
  * itself: one shared query-free path whose LAST segment (and only occurrence) is the id, directly after the created collection
  * segment; the mint is the same persona + tenant as the before-read and precedes it; the before-read is a read whose root record
  * carries the id and the victim canary (`createdRecordHolds`). Sub-resource tails stay on `createdParentSubresourceId`. Callers
- * exclude peer / unauthenticated claims; every later `tenancy_canary` gate still runs on the bound id.
+ * exclude peer / unauthenticated claims; every later `tenancy_canary` gate still runs on the bound id. A canary-ECHOING create
+ * (never a W10 candidate) binds only through the structural root-scalar binding (`echoedCreateBinding`).
  */
 export function createdObjectBinding(
+  graph: EvidenceFactGraph,
+  mintKey: string,
+  w: Parameters<typeof nonEchoingCreatedBinding>[2],
+): CreatedObjectBinding | null {
+  return nonEchoingCreatedBinding(graph, mintKey, w) ?? echoedCreateBinding(graph, mintKey, w)
+}
+function nonEchoingCreatedBinding(
   graph: EvidenceFactGraph,
   mintKey: string,
   w: {
