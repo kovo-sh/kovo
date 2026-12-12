@@ -19,6 +19,9 @@ only when all of these hold:
 1. Every query parameter (from the raw path, the decoded `pathAndQuery`, and `ex.query`) uses a free-text search key
    (`q`, `query`, `search`, `search_term`, `search_query`, `term`, `keyword(s)`). Owner, id, scope, visibility,
    share, and paging keys, plus duplicate or conflicting keys (`hasQueryConflict`), keep the read out.
+   R3-05 review: exactly ONE distinct `(key, value)` search pair is admitted, so sub-4-gram canary / victim-id chunks
+   split across case-variant keys (`q`/`Q`/`query`/`QUERY`) can never be reassembled by an echoing endpoint
+   (pin `r305-tenancy-search-query-split-key-reassembly-fp`).
 2. **Zero echo / oracle-guess bypass.** No decoded search value contains the victim object id or shares any 4-gram
    with the canary (case-insensitive). So no request fragment can rebuild the canary through reflection, and no
    secret-derived search term counts as a blind listing. Reflection of the whole canary from the path, headers, or
