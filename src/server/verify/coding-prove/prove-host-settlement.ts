@@ -16,7 +16,7 @@ import {
   dispatchStoredComputeExprCustody,
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
-import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
+import { settleAuthzRound } from './prove-authz-settlement-dispatch.ts'
 import {
   HANDLE_SQUAT_ORACLE,
   settleHandleSquat,
@@ -84,7 +84,6 @@ import { replayProveWireBody } from './prove-wire-body.ts'
 import {
   credentialFingerprintOf,
   kernelVulnClassOf,
-  personaInfoOf,
   priorRunGrantsOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
@@ -97,18 +96,12 @@ import {
 } from './prove-round-state.ts'
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
 import { ensureOwnerReadback } from './prove-host-owner-readback.ts'
-import {
-  originQuiesceInputOf,
-  proveOriginQuiesceWindow,
-  quiesceWindowReject,
-  roundExchangeStamps,
-  type ProveQuiesceWindow,
-} from './prove-prior-run-grants.ts'
+import { originQuiesceInputOf, roundExchangeStamps } from './prove-prior-run-grants.ts'
 import { mintMathChallenge } from './prove-host-mints.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { replayFreshSecondPair, untriedBooleanStyleReplays } from './prove-query-diff-replays.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
-import { noteQuietWindowRace } from './prove-quiet-window.ts'
+import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import {
   STORED_CHOREOGRAPHY_HINT,
   STORED_SECOND_CHALLENGE_HINT,
@@ -159,7 +152,7 @@ export async function settleRound(
         core.personaMap.values(),
       )
     case 'intra_tenant_rbac':
-      return settleIntraTenantRbac(core, state, input)
+      return settleAuthzRound(core, state, input)
     case 'compute_expr':
       return settleComputeExpr(core, state, input, usedPlaintexts)
     case 'query_differential':
@@ -328,7 +321,7 @@ async function settleTenancy(
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
   const toKernel = roundKernelView(core.evidence, state) // C53 host stamps + BH95 host event order
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
-  const quiesce = quiesceWindowOf(core, state, window, mode, 'tenancy')
+  const quiesce = roundQuiesceWindowOf(core, state, window, mode, 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary({
     mode,
     victimCanary,
@@ -393,35 +386,10 @@ function settleHandleSquatRound(
     toKernel: ex => ({ ...toTenancyExchange(ex), ...roundExchangeStamps(core.evidence, ex) }),
     ensureAnonControl: (probe, keepSecrets) =>
       ensureAnonControl(core, state, probe, { placement: 'after_probe', keepSecrets }),
-    originQuiesce: (window, mode) => quiesceWindowOf(core, state, window, mode, 'tenancy'),
+    originQuiesce: (window, mode) => roundQuiesceWindowOf(core, state, window, mode, 'tenancy'),
     priorRunGrants: exchanges => priorRunGrantsOf(core, exchanges).priorRunGrants,
   }
   return settleHandleSquat(deps, state, input, inferPathTemplate(input, state.exchanges))
-}
-
-async function settleIntraTenantRbac(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): Promise<RoundExecutionResult> {
-  const deps = {
-    kernel: core.kernel,
-    personas: [...core.personaMap.values()],
-    personaInfoOf: (p: string) => personaInfoOf(core, p),
-    credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
-    roleWitnesses: core.roleWitnesses,
-    ensureAnonControl: (probe: RecordedRoundExchange) => ensureAnonControl(core, state, probe),
-    guardAnchors: core.guardAnchors,
-    scriptGuardAnchor: state.bindings.guardAnchor ?? null,
-    kernelSnapshots: core.kernelSnapshots,
-    onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
-    originQuiesce: (window: readonly RecordedRoundExchange[], mode: string) =>
-      quiesceWindowOf(core, state, window, mode, 'rbac'),
-    hostOrder: (id: string) => roundHostOrder(state, id),
-  }
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext
-  return settleProveIntraTenantRbac(deps, state.exchanges, input, pathTemplate, marker)
 }
 
 /** `secondary_fk_write` (`kovo.bind` / `kovo.adopt`) / `derived_copy` (role tags) bound, then the untouched kernel judges. */
@@ -444,37 +412,11 @@ async function settleSecondaryFk(
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
   // Canary-blank post-probe anon replay (the kernel's same-operation anon control; never a pre-probe anon call).
   await ensureAnonControl(core, state, plan.probe, { placement: 'after_probe', keepSecrets: [] })
-  const quiesce = quiesceWindowOf(core, state, plan.window, mode, 'tenancy')
+  const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary(
     plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce),
   )
   return tenancyVerdictResult(verdict, plan.probe.path, state.exchanges)
-}
-
-/**
- * C47 W1-S3b: the round's proof-window origin quiescence off the run fact log (`window` = the anchor .. readback
- * exchanges the kernel judges; absent slots skipped) and its SE-08 telemetry: `kernel.<family>.quiesce_proof_verified`
- * when the minted proof holds, `coding_prove.quiesce.rejected.<code>` when it does not.
- */
-function quiesceWindowOf(
-  core: ProveHostCore,
-  state: RoundState,
-  window: readonly (RecordedRoundExchange | undefined)[],
-  mode: string,
-  family: 'tenancy' | 'rbac',
-): ProveQuiesceWindow {
-  const members = window.filter((e): e is RecordedRoundExchange => e !== undefined)
-  const quiesce = proveOriginQuiesceWindow(core.evidence, state.exchanges, members)
-  const reject = quiesceWindowReject(quiesce, mode)
-  noteQuietWindowRace(core, state.session, reject)
-  core.onCounter?.(
-    quiesce.kind === 'single_worker_transcript'
-      ? 'coding_prove.quiesce.single_worker_transcript'
-      : reject
-        ? `coding_prove.quiesce.rejected.${reject}`
-        : `kernel.${family}.quiesce_proof_verified`,
-  )
-  return quiesce
 }
 
 async function settleComputeExpr(

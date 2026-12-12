@@ -1,0 +1,20 @@
+# Bug hunt 0e9146e52: an `EIO=` query alone never makes a route an Engine.IO handshake (audit ID ledger)
+
+- Date: 2026-12-12
+- Scope: confirmation-kernel Socket.IO codec (`protocol/codecs/socketio.ts`: `isEngineIoRequest`).
+- Framing: defensive verification-kernel QA. An ordinary REST route keeps its own codec, operation key and query args
+  whatever extra query parameters it carries; genuine Engine.IO traffic on any mount path keeps decoding (`0` FP).
+
+## Audit IDs
+
+| ID                              | Kernel surface      | Defect                                                                                                                                                                                                                                                                                                                            | Guard                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BH-SOCKETIO-EIO-HANDSHAKE-GUARD | `isEngineIoRequest` | Any request whose query held `EIO=3` or `EIO=4` was decoded as Engine.IO, with or without `transport`. A REST `GET /api/orders?EIO=4&id=7` became `socketio:ENGINE …#engineio:handshake` with no args, so query-selected resources were erased from the operation. A JSON `POST` with the same query became `engineio:malformed`. | `EIO=3\|4` must come with `transport=polling\|websocket`. Engine.IO servers reject a request without `transport` (`UNKNOWN_TRANSPORT`), so a bare `EIO` query is an ordinary parameter and the route keeps the REST (or other) codec. Genuine handshakes always send both, so they still decode on `/socket.io/`, `/ws/socket.io/` and custom mounts. A WebSocket exchange on the `/socket.io/` mount still decodes with no `transport` query (unchanged fallback). Pins: `tests/socketio-codec-eio-handshake-guard.test.ts` (2 of its 4 tests fail on main) and the rejecting FP corpus case `r305-socketio-eio-only-query-rest-handshake-fp`. |
+
+## Residuals
+
+- A REST route carrying both `EIO=3|4` and `transport=polling|websocket` looks the same on the request side as a
+  custom-mount Socket.IO endpoint, so it still decodes as Engine.IO. Its response side keeps REST semantics for a JSON
+  body (`r305-socketio-eio-query-rest-envelope-diversion-fp`).
+- The new FP pin rejects with the same signature on main and after the fix, because the response-side REST fallback
+  already denies the envelope. It guards the request-side REST decoding against regression; it is not a verdict flip.

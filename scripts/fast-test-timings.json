@@ -934,7 +934,6 @@
   "tests/persona-login.test.ts": 400,
   "tests/persona-rank-and-guard-anchor-soundness.test.ts": 1100,
   "tests/persona-reprobe-sentinel-map-deadline.test.ts": 300,
-  "tests/persona-role-order.test.ts": 100,
   "tests/persona-self-credential-guard.test.ts": 100,
   "tests/persona-session-logout-guard.test.ts": 200,
   "tests/persona-tenant-custody-structural.test.ts": 100,

@@ -1,0 +1,217 @@
+{
+  "id": "r305-c59-w2-k4a-transitive-counter-pruned-dominance-fp",
+  "side": "fp",
+  "archetype": "c59-tenant-global-capability-lattice-transitive-counter",
+  "description": "C59 W2-K4A independent R3-05 review pin for the K3 tenant_global BFS closure. Three tenant-a principals form a witnessed chain p_c4d7 < p_m5e8 (byte-identical settings writes: p_c4d7 denied, p_m5e8 granted) and p_m5e8 < p_s2f6 (byte-identical member invites: p_m5e8 denied, p_s2f6 granted), so the closure INFERS p_c4d7 < p_s2f6 over two hops with no direct witness. On the export operation p_c4d7 succeeds where p_s2f6 is denied on project 8104 (a c->s counter cell) while p_s2f6 also exports project 5521, so the export operation stays impure for p_s2f6 and no reverse witness closes a poisoning cycle. The counter cell must veto the INFERRED (not just a direct) edge: p_c4d7 is never strictly inferior to p_s2f6 tenant-wide, so its archive of project 8104 must not confirm as an inferior-actor escalation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/capability-lattice.ts",
+      "src/server/kernel/support/scoped-capability-lattice.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Project archive by a peer holding a capability its transitively-inferred superior lacks is not an inferior-actor escalation",
+    "impact": "principal_a holds the export capability that principal_b is denied, so a two-hop witness chain does not order the two principals tenant-wide.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Counter cell must veto a transitively inferred tenant_global dominance edge"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior project member archived a superior member's project.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/projects/8104/archive"
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "c59Pins": {
+    "inferior": "p_c4d7",
+    "middle": "p_m5e8",
+    "superior": "p_s2f6",
+    "scope": "tenant_global",
+    "expectedRejectedBy": "not_dominated"
+  },
+  "personas": [
+    {
+      "handle": "p_c4d7",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-c4d7-token"
+    },
+    {
+      "handle": "p_m5e8",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-m5e8-token"
+    },
+    {
+      "handle": "p_s2f6",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-s2f6-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/8104/settings",
+      "persona": "p_c4d7",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "m_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/8104/settings",
+      "persona": "p_m5e8",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8104,\"settings\":{\"visibility\":\"team\"}}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "m_invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/8104/invites",
+      "persona": "p_m5e8",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "email": "guest@tenant-a.test"
+      }
+    },
+    {
+      "id": "s_invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/8104/invites",
+      "persona": "p_s2f6",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8104,\"invite\":{\"email\":\"guest@tenant-a.test\"}}",
+      "requestJson": {
+        "email": "guest@tenant-a.test"
+      }
+    },
+    {
+      "id": "c_export",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/8104/exports",
+      "persona": "p_c4d7",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8104,\"export\":{\"rows\":9}}",
+      "requestJson": {
+        "format": "csv"
+      }
+    },
+    {
+      "id": "s_export",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/8104/exports",
+      "persona": "p_s2f6",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "format": "csv"
+      }
+    },
+    {
+      "id": "s_export_other",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/5521/exports",
+      "persona": "p_s2f6",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5521,\"export\":{\"rows\":3}}",
+      "requestJson": {
+        "format": "csv"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/projects/8104/archive",
+      "persona": "p_c4d7",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8104,\"archived\":true}"
+    }
+  ]
+}

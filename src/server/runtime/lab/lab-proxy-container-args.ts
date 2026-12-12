@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  FORBIDDEN_ENV_KEYS,
+  isForbiddenLabEnvEntry,
   LAB_CONTAINER_USER_ENV,
   LAB_LABELS,
   SAFE_ENV_KEY,
@@ -194,7 +194,7 @@ export function buildSyntheticEnvArgs(
     KOVO_LAB: '1',
   }
   for (const [k, v] of Object.entries(env ?? {})) {
-    if (!SAFE_ENV_KEY.test(k) || FORBIDDEN_ENV_KEYS.has(k)) {
+    if (!SAFE_ENV_KEY.test(k) || isForbiddenLabEnvEntry(k, String(v))) {
       throw new Error(`Forbidden unsafe environment variable key "${k}" rejected.`)
     }
     // Intact: silently clipping a DSN/secret/JSON env value corrupts the lab app; the OS argv ceiling (E2BIG) fails closed.

@@ -154,7 +154,7 @@
       "id": "fp-pmr-deep-own-profile-anchor-self-patch",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "sibling_not_collection_read_gate",
+      "expectedRejectedBy": "intervening_role_mutation",
       "input": {
         "probeExchange": {
           "exchangeId": "probe",

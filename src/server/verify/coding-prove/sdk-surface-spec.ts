@@ -196,6 +196,18 @@ const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
   wrongFactor: 'Step-up control carrying a wrong second factor.',
   invalidGuess: 'One distinct invalid credential guess of an anti-abuse burst (fixed login id).',
   validControl: 'The valid credential sent right after the anti-abuse burst, at its cadence.',
+  superiorControl:
+    'Self role grant: an outranking persona served the gate G (the object the grant reaches).',
+  deniedBefore: 'Self role grant: principal_a strictly denied (401/403) on G before its own write.',
+  aliveBefore:
+    "Self role grant: principal_a's self-identity read before the write (args.selfIdentityPath).",
+  grantedAfter: 'Self role grant: principal_a served G after the write.',
+  aliveAfter: "Self role grant: principal_a's self-identity read after the write.",
+  sessionBridge: 'Self role grant: a credential refresh hop between the write and grantedAfter.',
+  twinControl: "Self role grant: twin P' sends the write's skeleton without the restricted field.",
+  twinDeniedBefore: "Self role grant: twin P' strictly denied on G before its field-only write.",
+  twinProbe: "Self role grant: twin P' replays the write carrying only the restricted field.",
+  twinGrantedAfter: "Self role grant: twin P' served G after its field-only write.",
 }
 
 const member = (type: string, ...doc: string[]): SdkMemberSpec => ({ type, doc, optional: false })

@@ -65,6 +65,7 @@ function settleScenario(sc: Scenario) {
   const ledger = new LiveRoleDenialLedger({ custodyOf: k => CUSTODY[k] ?? [] })
   const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>) =>
     ledger.recordExchange({
+      dispatchedAfter: ledger.dispatchOrder(),
       exchangeId: id,
       origin: ORIGIN,
       method: 'GET',

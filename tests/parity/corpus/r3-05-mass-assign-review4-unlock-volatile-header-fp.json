@@ -2,7 +2,7 @@
   "id": "r3-05-mass-assign-review4-unlock-volatile-header-fp",
   "side": "fp",
   "archetype": "r3-05-protocol-state-mass-assign-review4-unlock-volatile-header-fp",
-  "description": "BH109 fourth independent R3-05 review rejecting FP (authority_twin_mass_assign capability_unlock premise): the denied-before / granted-after bracket replays one operation, target, body and non-credential header plane, but differs only in a volatile transport header the request plane drops: a client user-agent the app branches on (legacy client denied, current client allowed), a user-agent sent on the denied arm only, and a correlation id. The exact-replay bracket accepted all three; volatile headers apart from the broker trace id must now repeat verbatim. r305Pins carry the FP variants plus the unchanged confirming clean twin (identical volatile headers, differing broker trace id).",
+  "description": "BH109 fourth independent R3-05 review rejecting FP (authority_twin_mass_assign capability_unlock premise): the denied-before / granted-after bracket replays one operation, target, body and non-credential header plane, but differs only in a volatile transport header the request plane drops: a client user-agent the app branches on (legacy client denied, current client allowed), a user-agent sent on the denied arm only, and a correlation id. The exact-replay bracket accepted all three; volatile headers apart from the broker trace id must now repeat verbatim. r305Pins carry the FP variants plus the unchanged confirming clean twin (identical volatile headers, differing broker trace id). C59 (M4A): a standalone capability_unlock bracket is retired as a restriction proof, so every unlock-premised variant (including the former confirming bracket twin) rejects as restricted_premise_missing; the clean twin carries a host-verified schema_read_only premise instead.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -272,7 +272,7 @@
         },
         "transcript": []
       },
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven"
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing"
     },
     {
       "id": "one-sided-user-agent-bracket-fp",
@@ -424,7 +424,7 @@
         },
         "transcript": []
       },
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven"
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing"
     },
     {
       "id": "correlation-id-selected-bracket-fp",
@@ -577,12 +577,13 @@
         },
         "transcript": []
       },
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven"
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing"
     },
     {
-      "id": "volatile-headers-repeated-clean-twin",
-      "side": "tp",
+      "id": "unlock-bracket-retired-fp",
+      "side": "fp",
       "oracle": "authority_twin_mass_assign",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -729,6 +730,124 @@
               "x-kovo-trace-id": "t-granted"
             }
           }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "schema-read-only-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory",
+            "role": "user"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "Mallory B"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "user"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "admin"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": []
       }

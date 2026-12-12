@@ -948,6 +948,8 @@ TSC_PREPARE_RC=0
 [[ -f scripts/lib/gate-strict-scope.sh ]] && source scripts/lib/gate-strict-scope.sh
 # shellcheck source=lib/gate-tsc-tree-seed.sh
 [[ -f scripts/lib/gate-tsc-tree-seed.sh ]] && source scripts/lib/gate-tsc-tree-seed.sh
+# shellcheck source=lib/gate-tsc-stats.sh
+[[ -f scripts/lib/gate-tsc-stats.sh ]] && source scripts/lib/gate-tsc-stats.sh
 
 # A usable incremental buildinfo: valid JSON with a TS `version` and a NON-EMPTY `fileNames`.
 tsc_buildinfo_valid() {
@@ -1024,7 +1026,8 @@ run_typecheck_incremental() {
   local warm=0 rc
   local -a tsc=(node_modules/.bin/tsc)
   [[ -x "${tsc[0]}" ]] || tsc=(npx tsc)
-  tsc+=(--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo --pretty false)
+  # `--diagnostics`: the seed-reuse stats block, folded into one log line by gate-tsc-stats.sh tsc_stats_split.
+  tsc+=(--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo --pretty false --diagnostics)
   [[ ! -f "$TSC_LOCAL_BUILDINFO" ]] || warm=1
   if psi_burst tsc "${tsc[@]}"; then return 0; else rc=$?; fi
   (( warm == 1 )) || return "$rc"
@@ -1290,6 +1293,7 @@ if (( RUN_TSC == 0 )); then
   echo "typecheck: SKIPPED (${SKIP_WHY:-narrow non-TS diff: ${CHANGED_FILE_COUNT} files})"
   phase_record SKIPPED "typecheck"
 else
+  ! declare -F tsc_stats_split >/dev/null || tsc_stats_split "$GATE_LOG_DIR/tsc.log"
   cat "$GATE_LOG_DIR/tsc.log"
   if [[ "${CHK_RC[tsc]:-}" == "ABORTED" ]]; then
     echo "ABORTED (fail-fast): typecheck did not finish within ${FAILFAST_GRACE_S}s of the first failure (${FAILFAST_REASON})" >&2

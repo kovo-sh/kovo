@@ -41,6 +41,11 @@ export interface LiveRoleDenialExchange {
   readonly status: number
   readonly credKey: string | null
   readonly tenant: string | null
+  /**
+   * n14 host dispatch order: `dispatchOrder()` read synchronously as the host handed this request to the transport
+   * (ledger completions recorded by then). Completion `seq` never proves "sent after"; out of range => 0 (fail closed).
+   */
+  readonly dispatchedAfter: number
   readonly requestHeaders?: Readonly<Record<string, string>>
   readonly requestBody?: string | null
   readonly responseHeaders?: Readonly<Record<string, string>>
@@ -97,6 +102,7 @@ type MemberClass =
   | 'other_status'
 interface Classified {
   readonly seq: number
+  readonly sentAfter: number
   readonly key: string
   readonly parity: string
   readonly exchangeId: string
@@ -126,6 +132,8 @@ interface SoftCandidate {
 }
 interface AliveEvent {
   readonly seq: number
+  /** Ledger completions observed at dispatch: post-denial iff `sentAfter >= denial.seq` (never completion order). */
+  readonly sentAfter: number
   readonly exchangeId: string
   readonly snapshot: RecordedRequestExchange
   readonly generation: string | null
@@ -329,6 +337,11 @@ export class LiveRoleDenialLedger {
     )
   }
 
+  /** Host order stamp: read synchronously when a request is handed to the transport (feeds `dispatchedAfter`). */
+  dispatchOrder(): number {
+    return this.seq
+  }
+
   get pairsRecorded(): number {
     return this.admittedRecords().length
   }
@@ -482,12 +495,14 @@ export class LiveRoleDenialLedger {
       origin = ex.origin.trim().toLowerCase().replace(/\/+$/, '')
     const attested = attestedAuthHeaderNames(ex.attestedAuthHeaders),
       generation = ex.sessionGeneration?.trim() || null,
-      snapshot = toWitnessSnapshot(ex, origin, method, credKey, seq, attested)
+      snapshot = toWitnessSnapshot(ex, origin, method, credKey, seq, attested),
+      d = ex.dispatchedAfter,
+      sentAfter = Number.isSafeInteger(d) && d >= 0 && d < seq ? d : 0
     const tenant = (ex.tenant ?? '').trim().toLowerCase()
     const read = method === 'GET' && is2xx(ex.status) && !ex.sessionExpired
     const json = read ? parseJsonSafe(ex.responseBody ?? undefined) : null
     if (json?.ok) {
-      const ev: AliveEvent = { seq, exchangeId: ex.exchangeId, snapshot, generation }
+      const ev: AliveEvent = { seq, sentAfter, exchangeId: ex.exchangeId, snapshot, generation }
       const { pathAndQuery } = ex
       const grown = this.identities.observe({
         credKey,
@@ -497,10 +512,10 @@ export class LiveRoleDenialLedger {
         responseJson: json.value,
         payload: ev,
       })
-      // Back-fill: a peer's later read can attest an earlier post-denial self read of this principal or another.
+      // Back-fill: a peer's later read can attest an earlier post-denial (host dispatch order) self read.
       for (const g of grown.filter(r => r.payload !== ev)) {
         if (
-          g.payload.seq > (this.lastDenialSeq.get(g.credKey) ?? seq) &&
+          g.payload.sentAfter >= (this.lastDenialSeq.get(g.credKey) ?? Infinity) &&
           this.anchored(g.credKey, g.responseJson, g.tenant)
         )
           this.admitAlive(g.credKey, g.origin, g.pathAndQuery, g.payload)
@@ -551,6 +566,7 @@ export class LiveRoleDenialLedger {
         parsedBody.ok && (isPlainObj(parsedBody.value) || Array.isArray(parsedBody.value))
     return {
       seq,
+      sentAfter,
       key,
       parity,
       exchangeId,
@@ -611,7 +627,7 @@ export class LiveRoleDenialLedger {
     const memberClass = m.member
     const aliveHit =
       (this.alive.get(m.credKey) ?? []).find(
-        a => a.seq > m.seq && aliveAdmission(memberClass, m.generation, a.generation).ok,
+        a => a.sentAfter >= m.seq && aliveAdmission(memberClass, m.generation, a.generation).ok,
       ) ?? null
     const routeModuleId = m.routeModuleId ?? o.routeModuleId
     const routeExclusiveVerified = m.routeExclusiveVerified ?? o.routeExclusiveVerified
@@ -713,31 +729,29 @@ export class LiveRoleDenialLedger {
     const targetKey = `${credKey}|${origin}`
     if (this.aliveTargets.has(targetKey) || this.aliveTargets.size < B.maxIndexedKeys)
       this.aliveTargets.set(targetKey, pathAndQuery)
-    this.noteAlive(credKey, ev.exchangeId, ev.seq, ev.snapshot, ev.generation)
+    this.noteAlive(credKey, ev)
   }
 
-  /** First custody-anchored GET 2xx per denial window of `credKey`; back-fills that member's alive-less earlier pairs. */
-  private noteAlive(
-    credKey: string,
-    exchangeId: string,
-    seq: number,
-    snapshot: RecordedRequestExchange,
-    generation: string | null,
-  ): void {
+  /**
+   * First custody-anchored GET 2xx DISPATCHED after the latest denial of `credKey` closes its window; back-fills only
+   * alive-less pairs whose denial completed before that read was sent (an in-flight straddle never bridges).
+   */
+  private noteAlive(credKey: string, ev: AliveEvent): void {
+    const { exchangeId, snapshot, generation } = ev
     const denied = this.lastDenialSeq.get(credKey),
       events = this.alive.get(credKey) ?? []
-    if (denied === undefined || (events.at(-1)?.seq ?? -1) > denied) return
+    if (denied === undefined || (events.at(-1)?.sentAfter ?? -1) >= denied) return
     const full =
       (events.length === 0 && this.alive.size >= B.maxIndexedKeys) ||
       events.length >= B.maxEntriesPerKey
     if (full) return this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
-    this.alive.set(credKey, [...events, { seq, exchangeId, snapshot, generation }])
+    this.alive.set(credKey, [...events, ev])
     for (const [i, r] of this.records.entries()) {
       const admit = aliveAdmission(r.memberClass, r.memberGeneration, generation)
       if (
         r.pair.memberCredKey !== credKey ||
         r.pair.memberAliveExchangeId !== null ||
-        r.memberSeq >= seq ||
+        r.memberSeq > ev.sentAfter ||
         !admit.ok
       )
         continue

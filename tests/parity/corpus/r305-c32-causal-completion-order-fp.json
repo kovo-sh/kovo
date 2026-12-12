@@ -165,7 +165,7 @@
     {
       "id": "fp-t3a-owner-role-grant-recorded-after-uA",
       "side": "fp",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",
@@ -393,7 +393,7 @@
     {
       "id": "fp-t3b-owner-share-recorded-after-pf",
       "side": "fp",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",
@@ -553,7 +553,7 @@
       "id": "fp-t3a-retired-same-tenant-gate-unlock",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",
@@ -760,7 +760,7 @@
       "id": "fp-t3b-retired-side-door-no-foreign-effect",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",

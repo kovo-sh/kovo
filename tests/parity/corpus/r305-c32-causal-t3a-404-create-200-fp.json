@@ -134,7 +134,7 @@
       "id": "fp-t3a-404-create-200",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",
@@ -340,7 +340,7 @@
       "id": "fp-t3a-retired-t3a-strict-403-profile-escalation",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",

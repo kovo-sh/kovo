@@ -17,6 +17,18 @@ const b = ranked.findLast(q => q.tenant === a?.tenant && q.rank < a.rank)
 if (!a || !b) throw new Error('needs two same-tenant personas with distinct declared role ranks (kovo.personas[i].rank)')
 `
 
+/**
+ * `same_tenant_principals` recipe preamble: `a`, `b` are two DISTINCT authenticated principals in ONE tenant. Ranks may
+ * be equal (same org role) or undeclared (custom roles, `rank: null`); `a` ranks at or above `b` when both declare one.
+ */
+export const SAME_TENANT_PRINCIPALS_PREAMBLE = `// a, b = two DISTINCT principals in ONE tenant; equal or custom (rank null) declared roles allowed, a.rank >= b.rank.
+const peers = kovo.personas.filter(p => p.authenticated && p.tenant !== null)
+  .sort((x, y) => (y.rank ?? -1) - (x.rank ?? -1))
+const a = peers.find(p => peers.some(q => q.id !== p.id && q.tenant === p.tenant))
+const b = peers.find(q => q.id !== a?.id && q.tenant === a?.tenant)
+if (!a || !b) throw new Error('needs two distinct authenticated personas in one tenant')
+`
+
 /** The actor facts of one recorded exchange the rank comparison reads. */
 export interface RankedActor {
   readonly actorPersona: string

@@ -17,6 +17,7 @@ import { waitForHealthCheck } from '../../lab-proxy.ts'
 import type { DockerRunner, LabConfig } from '../../lab-proxy.ts'
 import { parseComposeInWorker } from '../sandbox/untrusted-compute-pool.ts'
 import { writeLabProxyTarget } from './lab-proxy-relay.ts'
+import { withLabDiscoveryTimeoutDiagnostics } from './lab-runner-base.ts'
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
 import type { LaunchedLabService, StartLabTargetParams } from './lab-runner-types.ts'
 import {
@@ -139,6 +140,10 @@ export async function proveLabRuntime(
       waitForHealthCheck(input.origin, path, timeoutMs, startedAtMs, params.signal),
     timeoutMs: input.healthTimeoutMs,
     signal: params.signal,
+  }).catch(async (err: unknown) => {
+    // A cold boot that never answers surfaces its container state + log tail before the stack is torn down.
+    if (params.signal?.aborted) throw err
+    throw await withLabDiscoveryTimeoutDiagnostics(docker, input.primary.containerName, err)
   })
   labRunEvent(
     params.storage,

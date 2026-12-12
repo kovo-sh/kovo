@@ -479,7 +479,7 @@ export function createSeedLabPort(input: {
   const { runner, docker } = input
   return {
     observePin: ({ target, signal }) => observePin(docker, target, signal),
-    bootFresh: async ({ target, recipe, signal }): Promise<SeedLabStack> => {
+    bootFresh: async ({ target, recipe, discoveryTimeoutMs, signal }): Promise<SeedLabStack> => {
       refuseFreshBootNetwork(target)
       const env = recipe.kind === 'recipe' ? recipeBootEnv(recipe.recipeText) : {}
       const bootGenerationId = randomUUID()
@@ -487,7 +487,12 @@ export function createSeedLabPort(input: {
         runId: bootGenerationId,
         environment: 'local-lab',
         repoDir: target.repo,
-        labConfig: { enabled: true, dockerComposeFile: composeRelativePath(target), env },
+        labConfig: {
+          enabled: true,
+          dockerComposeFile: composeRelativePath(target),
+          env,
+          healthTimeoutMs: discoveryTimeoutMs,
+        },
         signal,
       })
       return {

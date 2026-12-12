@@ -128,6 +128,30 @@ export function balanceShardsByCapacity(
   return shards.map(s => ({ files: s.files.sort(), expectedMs: s.expectedMs }))
 }
 
+/**
+ * The packer's own wall-time model ((load) / capacity) for `files`: `singleMs` on one node of free capacity
+ * `capacity`, `shardedMs` = the slowest of `total` equal-capacity shards. Their difference is what sharding
+ * saves on the fast suites; a sharded gate's coordinator never waits for nodes longer than that.
+ */
+export function predictFastSuiteMs(
+  files: readonly string[],
+  capacity: number,
+  total: number,
+  timings: ReadonlyMap<string, number>,
+): { singleMs: number; shardedMs: number } {
+  if (!Number.isInteger(total) || total < 1) throw new Error(`invalid shard total ${total}`)
+  const [single] = balanceShardsByCapacity(files, [capacity], timings)
+  const sharded = balanceShardsByCapacity(
+    files,
+    Array.from({ length: total }, () => capacity),
+    timings,
+  )
+  return {
+    singleMs: single.expectedMs / capacity,
+    shardedMs: Math.max(...sharded.map(s => s.expectedMs)) / capacity,
+  }
+}
+
 /** Every `GATE_FILE_MS {...}` line in a gate log, merged (later lines win). Malformed lines are skipped. */
 export function harvestGateFileMs(log: string): Map<string, number> {
   const out = new Map<string, number>()

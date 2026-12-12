@@ -336,7 +336,8 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
     assertRejected(clean, 'race clean', ['serial_twin_race_parallel_within_limit'])
   })
 
-  it('authority_twin_mass_assign: plan field persisted + capability unlocked confirms; allow-list clean twin rejects', async () => {
+  // C59 (M4A): the settlement's standalone capability_unlock premise is retired, so the vuln arm fails closed.
+  it('authority_twin_mass_assign: capability bracket alone rejects (premise missing); allow-list clean twin rejects', async () => {
     const patch = (json: string, role: string) =>
       `await kovo.http('member', { method: 'PATCH', url: kovo.args.base + '/account', json: ${json}, role: '${role}' })`
     const get = (path: string, role: string) =>
@@ -358,9 +359,10 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       benignFieldPath: ['name'],
       benignReadPath: ['account', 'name'],
     }
-    assertConfirmed(
+    assertRejected(
       await prove('authority_twin_mass_assign', undefined, s, 'vuln', args),
       'mass vuln',
+      ['authority_twin_mass_assign_restricted_premise_missing'],
     )
     const clean = await prove('authority_twin_mass_assign', undefined, s, 'clean', args)
     assertRejected(clean, 'mass clean', ['authority_twin_mass_assign_restricted_not_persisted'])

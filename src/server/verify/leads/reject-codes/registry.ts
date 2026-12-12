@@ -18,6 +18,7 @@ import { PROTOCOL_STATE_REJECT_CODES } from './protocol-state.ts'
 import { QUERY_DIFFERENTIAL_REJECT_CODES } from './query-differential.ts'
 import { RBAC_REJECT_CODES } from './rbac.ts'
 import { SCA_REJECT_CODES } from './sca.ts'
+import { SELF_ROLE_GRANT_REJECT_CODES } from './self-role-grant.ts'
 import { SHARED_REJECT_CODES } from './shared.ts'
 import { SIGNED_URL_REJECT_CODES } from './signed-url.ts'
 import { TEMPORAL_REVOCATION_REJECT_CODES } from './temporal-revocation.ts'
@@ -65,6 +66,7 @@ export const ORACLE_REJECT_CODE_REGISTRIES: readonly OracleRejectCodes[] = Objec
   QUERY_DIFFERENTIAL_REJECT_CODES,
   RBAC_REJECT_CODES,
   SCA_REJECT_CODES,
+  SELF_ROLE_GRANT_REJECT_CODES,
   SHARED_REJECT_CODES,
   SIGNED_URL_REJECT_CODES,
   TEMPORAL_REVOCATION_REJECT_CODES,
