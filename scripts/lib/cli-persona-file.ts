@@ -1,12 +1,30 @@
-/** `--persona <handle:file>` credential-file loader (split from `scripts/cli.ts`; re-exported there). */
+/**
+ * `--persona <handle:file>` credential-file loader and `--persona @<bundle>` multi-persona bundle loader (split from
+ * `scripts/cli.ts`; re-exported there).
+ */
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { z } from 'zod'
-import { type createPersona, personaHandle, personaLoginConfigSchema } from '../../src/domain.ts'
+import {
+  type createPersona,
+  enforcePersonaCanaryByteCeiling,
+  PERSONA_CANARY_MARKERS_MAX_BYTES,
+  personaHandle,
+  personaLoginConfigSchema,
+} from '../../src/domain.ts'
 import type { PersonaLoginConfig, PersonaPrivilege } from '../../src/domain.ts'
 import { normalizeRole } from '../../src/server/oracle-invariants.ts'
 import { normalizePersonaExtraHeaders } from '../../src/server/boundary/custody/persona-extra-headers.ts'
+import {
+  captureRefNames,
+  loginHeaderTemplates,
+} from '../../src/server/boundary/custody/vault-login-headers.ts'
+import {
+  loadPersonaBundleFile,
+  PersonaBundleError,
+  type PersonaBundleEntry,
+} from '../../src/server/runtime/lab/persona-bundle.ts'
 import { validateOriginForCli } from './cli-args.ts'
 
 interface ParsedPersonaBase {
@@ -34,13 +52,44 @@ export interface ParsedLoginPersonaConfig extends ParsedPersonaBase {
   authKind: 'login'
   loginConfig: PersonaLoginConfig
   headerName?: never
-  /** The vault writes no extra-header sidecar for login personas. */
-  headers?: never
+  /** Post-login extra headers (may carry `$ref(capture:<name>)` slots); never sent on the login request itself. */
+  headers?: Record<string, string>
 }
 
 export type ParsedPersonaConfig = ParsedStaticPersonaConfig | ParsedLoginPersonaConfig
 
 const STATIC_AUTH_KINDS = ['cookie', 'bearer', 'header'] as const
+/** `--persona @<file>` loads a multi-persona bundle instead of one `<handle>:<file>` credential. */
+const PERSONA_BUNDLE_SPEC_PREFIX = '@'
+
+/** Canary markers bounded by the registered physical byte ceiling; an over-ceiling list fails closed with its counts. */
+function boundedCanaryMarkers(source: string, markers: readonly string[]): string[] {
+  const bounded = enforcePersonaCanaryByteCeiling(markers)
+  if (bounded.truncatedCount > 0) {
+    throw new Error(
+      `${source}: canary markers total ${bounded.totalBytes} UTF-8 bytes, over the ` +
+        `${PERSONA_CANARY_MARKERS_MAX_BYTES}-byte ceiling (${bounded.truncatedCount} marker(s) would not fit).`,
+    )
+  }
+  return bounded.markers
+}
+
+/** Static personas cannot carry `$ref(capture:...)` slots: no login response exists to resolve them. */
+function staticPersonaHeaders(
+  authKind: ParsedStaticPersonaConfig['authKind'],
+  headerName: string | null | undefined,
+  raw: unknown,
+): Record<string, string> {
+  const headers = normalizePersonaExtraHeaders(raw, { authKind, headerName })
+  for (const [name, value] of Object.entries(headers)) {
+    if (captureRefNames(name, value).length > 0) {
+      throw new Error(
+        `Persona header "${name}" uses a "$ref(capture:...)" slot, which requires authKind "login".`,
+      )
+    }
+  }
+  return headers
+}
 
 function parseAuthKind(filePath: string, raw: unknown): ParsedPersonaConfig['authKind'] {
   if (raw === undefined) return 'bearer'
@@ -137,24 +186,34 @@ export function loadPersonaFile(
       privilege,
       originAllowlist: rawAllowlist,
       secret,
-      canaryMarkers: Array.isArray(parsed.canaryMarkers)
-        ? parsed.canaryMarkers.map(String).slice(0, 16)
-        : [],
-    }
-    if (authKind === 'login') {
-      if (parsed.headers !== undefined || parsed.headerName !== undefined) {
-        throw new Error(
-          `Persona JSON file "${filePath}": "headers"/"headerName" are not supported with authKind "login".`,
-        )
-      }
-      return { ...base, authKind, loginConfig: parseLoginConfig(filePath, parsed.loginConfig) }
+      canaryMarkers: boundedCanaryMarkers(
+        `Persona JSON file "${filePath}"`,
+        Array.isArray(parsed.canaryMarkers) ? parsed.canaryMarkers.map(String) : [],
+      ),
     }
     const headerName = typeof parsed.headerName === 'string' ? parsed.headerName : undefined
+    if (authKind === 'login' && headerName !== undefined) {
+      // A login persona's session header name comes from its login adapter; a stored one would be dropped.
+      throw new Error(
+        `Persona JSON file "${filePath}": "headerName" is not valid with authKind "login".`,
+      )
+    }
     let headers: Record<string, string>
     try {
-      headers = normalizePersonaExtraHeaders(parsed.headers, { authKind, headerName })
+      headers =
+        authKind === 'login'
+          ? loginHeaderTemplates(parsed.headers as Record<string, string> | undefined)
+          : staticPersonaHeaders(authKind, headerName, parsed.headers)
     } catch (err) {
       throw new Error(`Persona JSON file "${filePath}": ${(err as Error).message}`)
+    }
+    if (authKind === 'login') {
+      return {
+        ...base,
+        authKind,
+        loginConfig: parseLoginConfig(filePath, parsed.loginConfig),
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      }
     }
     return {
       ...base,
@@ -175,6 +234,68 @@ export function loadPersonaFile(
     secret: raw,
     canaryMarkers: [],
   }
+}
+
+function bundleEntryConfig(
+  filePath: string,
+  entry: PersonaBundleEntry,
+  localLab: boolean,
+): ParsedPersonaConfig {
+  // The bundle schema requires a non-empty `originAllowlist` per persona; each origin is CLI-validated here.
+  const originAllowlist = entry.originAllowlist.map(o => validateOriginForCli(o, localLab))
+  const base: ParsedPersonaBase = {
+    handle: entry.handle,
+    roleLabel: entry.roleLabel,
+    tenantRef: entry.tenantRef,
+    privilege: entry.privilege,
+    originAllowlist,
+    secret: entry.secret,
+    canaryMarkers: boundedCanaryMarkers(
+      `Persona bundle "${filePath}" persona "${entry.handle}"`,
+      entry.canaryMarkers,
+    ),
+  }
+  const headers = Object.keys(entry.extraHeaders).length > 0 ? { headers: entry.extraHeaders } : {}
+  return entry.authKind === 'login'
+    ? { ...base, authKind: 'login', loginConfig: entry.loginConfig, ...headers }
+    : {
+        ...base,
+        authKind: entry.authKind,
+        ...(entry.headerName ? { headerName: entry.headerName } : {}),
+        ...headers,
+      }
+}
+
+/**
+ * Load a `--persona` spec: `<handle>:<file>` yields one persona; `@<file>` yields every persona of a 0600
+ * multi-persona bundle (`loadPersonaBundleFile`: `O_NOFOLLOW`, owner-only, all-or-nothing parse). A bundle load
+ * emits one `cli.persona_bundle.loaded` telemetry line (counts only, never credential bytes) on stderr.
+ */
+export function loadPersonaSpecs(
+  spec: string,
+  defaultOrigins: readonly string[],
+  localLab = false,
+): ParsedPersonaConfig[] {
+  if (!spec.startsWith(PERSONA_BUNDLE_SPEC_PREFIX))
+    return [loadPersonaFile(spec, defaultOrigins, localLab)]
+  const filePath = resolve(spec.slice(PERSONA_BUNDLE_SPEC_PREFIX.length))
+  let entries: PersonaBundleEntry[]
+  try {
+    entries = loadPersonaBundleFile(filePath)
+  } catch (err) {
+    if (err instanceof PersonaBundleError)
+      throw new Error(`Persona bundle rejected (${err.code}): ${err.message}`)
+    throw err
+  }
+  const personas = entries.map(e => bundleEntryConfig(filePath, e, localLab))
+  const telemetry = {
+    event: 'cli.persona_bundle.loaded',
+    personas: personas.length,
+    loginPersonas: personas.filter(p => p.authKind === 'login').length,
+    extraHeaderPersonas: personas.filter(p => p.headers !== undefined).length,
+  }
+  console.error(`[kovo] ${JSON.stringify(telemetry)}`)
+  return personas
 }
 
 /** Vault `createProjectPersona` input for a parsed CLI persona; `login` personas keep `authKind` + `loginConfig`. */
