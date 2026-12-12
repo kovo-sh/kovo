@@ -99,7 +99,8 @@ export interface HostCanaryMintRecord {
   readonly canary: string
   readonly ownerPersona: string
   readonly ownerTenant: string
-  readonly purpose: 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id'
+  // `grant_seed`: an operator grant-attested persona seed (host marker grammar); custody + handle-veto skip only, never a binding.
+  readonly purpose: 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id' | 'grant_seed'
   readonly mintedInExchangeId?: string
   readonly mintedSeq?: number
 }
@@ -1046,7 +1047,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     }
     // C47: only a clean refusal leaves the window; PRG 3xx / async 202 / partial-commit 5xx may have committed.
     if (!inWin(ex) || ef.isReadOperation || !mutationMayHaveCommitted(ef)) continue
-    if (mode !== 'read')
+    if (mode !== 'read' && !collateralOwnDelete(graph, input, peer, targetIds, ex, ef))
       return fail('intervening_mutation', `mutation ${ex.exchangeId}`, {
         ...evPub,
         interveningShareFree: false,
@@ -1093,4 +1094,65 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       ` on ${probeFact.operationKey}`,
     evidence: emptyEvidence({ ...evPub, controlExchangeId: controlId, interveningShareFree: true }),
   }
+}
+
+/**
+ * TENANCY-CANARY-SEEDS-WRITE-PUB: in a non-peer delete round, the attacker's bare same-method REST delete of the probe
+ * path with exactly ONE other path segment (another object; no query / body) leaves the window veto only when it never
+ * names a victim target / canary and its id is seen in no victim-tenant exchange nor the probe (cascade parent, alias).
+ * Non-REST, encoded or dot-segment ids and every victim-referenced id stay vetoed (fail closed).
+ */
+function collateralOwnDelete(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  peer: boolean,
+  targetIds: readonly string[],
+  ex: TenancyCanaryExchange,
+  ef: FactExchange,
+): boolean {
+  const probe = input.probeExchange,
+    pf = graph.exchangesById.get(oracleFactId(probe))
+  if (input.mode !== 'delete' || peer || !pf) return false
+  // Every authenticated victim-tenant exchange (mint body, list reads, readbacks) plus the probe's own response.
+  const vt = normStr(input.beforeReadExchange?.actorTenant)
+  const victimViews = [
+    probe,
+    ...[
+      ...opt(input.beforeReadExchange),
+      ...opt(input.victimSetupExchange),
+      ...opt(input.afterReadExchange),
+      ...(input.controlExchanges ?? []),
+      ...(input.transcript ?? []),
+    ].filter(v => !isAnonExchange(v) && vt !== '' && normStr(v.actorTenant) === vt),
+  ]
+  const own = ef.pathAndQuery.split('/'),
+    pr = pf.pathAndQuery.split('/'),
+    ids = own.filter((seg, i) => seg !== pr[i]),
+    seen = (v: TenancyCanaryExchange, t: string) => {
+      const vf = graph.exchangesById.get(oracleFactId(v))
+      return !vf || rawResponseContainsCanary(v, t) || requestContainsLiteral(vf, t)
+    }
+  return (
+    vt !== '' &&
+    !isAnonExchange(ex) &&
+    normStr(ex.actorTenant) === normStr(probe.actorTenant) &&
+    normStr(ex.actorPersona) === normStr(probe.actorPersona) &&
+    ef.transport === 'rest' &&
+    pf.transport === 'rest' &&
+    ef.method.toUpperCase() === pf.method.toUpperCase() &&
+    !/[?#]/.test(`${ef.pathAndQuery}${pf.pathAndQuery}`) &&
+    hasEmptyReqBody(ex, ef) &&
+    own.length === pr.length &&
+    ids.length === 1 &&
+    ids.every(
+      id =>
+        /^[A-Za-z0-9_.:~-]+$/.test(id) && !/^\.+$/.test(id) && !victimViews.some(v => seen(v, id)),
+    ) &&
+    ![...targetIds, input.victimCanary].some(
+      t =>
+        targetsExactObject(ex, t, ef) ||
+        requestContainsLiteral(ef, t) ||
+        rawResponseContainsCanary(ex, t),
+    )
+  )
 }
