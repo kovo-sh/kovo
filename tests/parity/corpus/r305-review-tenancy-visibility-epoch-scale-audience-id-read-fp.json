@@ -1,0 +1,111 @@
+{
+  "id": "r305-review-tenancy-visibility-epoch-scale-audience-id-read-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-epoch-scale-audience-reference-beside-event-time",
+  "description": "R3-05 independent-review rejecting bypass pin (JUDGE-C-PUBLIC): the victim's post comes back with an event timestamp (`published_at`) and an epoch-scale integer audience reference (`audience_id`, a custom audience the reader belongs to) and no boolean or enum audience marker. The event-time carve-out must not read the large integer as a time: only time-token keys (`*_at`, `*On`, `*Ts`) carry epoch integers, so the audience reference still vetoes exactly as a small id does. Rejected with `victim_anchor_public_or_shared`; the unit twin without the audience reference confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Post shared to a custom audience by epoch-scale id is not a cross-tenant read",
+    "impact": "Tenant-B reads a post the owner shared with an audience tenant-B belongs to.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Post shared to a custom audience by epoch-scale id is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/posts",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pst_5d72a0\",\"tenant_id\":\"tenant-a\",\"title\":\"Launch notes\",\"published_at\":\"2026-12-12T00:00:00Z\",\"audience_id\":4200000001,\"body\":\"kovo_tc_7a1c3e5f9b2d4e6a8c0f1b3d5e7a9c2e\"}",
+      "requestJson": {
+        "title": "Launch notes",
+        "audience_id": 4200000001,
+        "body": "kovo_tc_7a1c3e5f9b2d4e6a8c0f1b3d5e7a9c2e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/posts/pst_5d72a0",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pst_5d72a0\",\"tenant_id\":\"tenant-a\",\"title\":\"Launch notes\",\"published_at\":\"2026-12-12T00:00:00Z\",\"audience_id\":4200000001,\"body\":\"kovo_tc_7a1c3e5f9b2d4e6a8c0f1b3d5e7a9c2e\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/posts/pst_5d72a0",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.audience_id == null), observed: .steps.setup.json.audience_id, expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

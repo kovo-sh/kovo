@@ -566,15 +566,31 @@ const negReading = (v: unknown): boolean => {
   }
   return valueIsNonPrivate(v)
 }
-/** JUDGE-C-PUBLIC: ISO-8601 date(-time) or epoch-scale integer (>= 2001-09-09 in seconds) is an event time. */
+/**
+ * JUDGE-C-PUBLIC: ISO-8601 date(-time), or an epoch-scale integer (>= 2001-09-09 in seconds) under a time-token key
+ * (`published_at`), is an event time. A bare integer (`audience_id: 4200000001`) is an audience reference: fail closed.
+ */
 const ISO_TIME_RE =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
-const isEventTime = (v: unknown): boolean =>
-  typeof v === 'string' ? ISO_TIME_RE.test(v.trim()) : Number.isInteger(v) && (v as number) >= 1e9
+const TIME_KEY_TOKENS: ReadonlySet<string> = new Set([
+  'at',
+  'on',
+  'time',
+  'date',
+  'ts',
+  'timestamp',
+  'datetime',
+])
+const isEventTime = (k: string, v: unknown): boolean =>
+  typeof v === 'string'
+    ? ISO_TIME_RE.test(v.trim())
+    : Number.isInteger(v) &&
+      (v as number) >= 1e9 &&
+      splitKeyTokens(k).some(t => TIME_KEY_TOKENS.has(t))
 function visibilityValueIsPublic(rawKey: string, v: unknown, res: Nouns): boolean | null {
   switch (visibilityKeyPolarity(rawKey, res)) {
     case 'pos': // JUDGE-C-PUBLIC: `published_at: <time>` records when, never a public flag
-      return isEventTime(v) ? null : posReading(v)
+      return isEventTime(rawKey, v) ? null : posReading(v)
     case 'neg':
       return negReading(v)
     case 'ambig':

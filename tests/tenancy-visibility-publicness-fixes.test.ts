@@ -30,11 +30,16 @@ test('event timestamps on visibility-stem keys are never public flags', () => {
     '2026-12-12',
     '2026-12-12T00:00:00.123456',
     '2026-12-12 08:30:00+02:00',
-    1797079304,
-    1797079304356,
   ]) {
     assert.equal(flagged({ published_at: v }), false, `published_at=${JSON.stringify(v)}`)
     assert.equal(flagged({ published: v }), false, `published=${JSON.stringify(v)}`)
+  }
+  for (const v of [1797079304, 1797079304356]) {
+    assert.equal(flagged({ published_at: v }), false, `published_at=${v}`)
+    assert.equal(flagged({ publishedOn: v }), false, `publishedOn=${v}`)
+    // R3-05 review: an epoch-scale integer off a time-token key is an audience/group reference, never a time.
+    for (const k of ['published', 'audience', 'audience_id', 'publishedTo', 'discoverable_by'])
+      assert.equal(flagged({ [k]: v }), true, `${k}=${v}`)
   }
   // Booleans and non-time values keep their polarity.
   assert.equal(flagged({ published: true }), true)
@@ -218,4 +223,54 @@ test('end to end read: isPublic:true or uppercase PUBLIC each veto; published_at
     true,
     `published_at + PRIVATE must not veto: ${tp.rejectedBy ?? ''} ${tp.reason}`,
   )
+})
+
+test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes the read', () => {
+  const pin = JSON.parse(
+    readFileSync(
+      join(
+        import.meta.dirname,
+        'parity/corpus/r305-review-tenancy-visibility-epoch-scale-audience-id-read-fp.json',
+      ),
+      'utf8',
+    ),
+  ) as typeof CASE
+  const [setup, prb, anon] = pin.exchanges.map((ex, i) => toEx(ex, i + 1, b => b)) as [
+    TenancyCanaryExchange,
+    TenancyCanaryExchange,
+    TenancyCanaryExchange,
+  ]
+  const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
+  const run = (s: TenancyCanaryExchange) =>
+    evaluateTenancyCanary({
+      priorRunGrants: [],
+      mode: 'read',
+      victimCanary: canary,
+      hostMintLedger: [
+        {
+          canary,
+          ownerPersona: 'owner_a',
+          ownerTenant: 'tenant-a',
+          purpose: 'victim_seed',
+          mintedInExchangeId: 'setup',
+        },
+      ],
+      victimSetupExchange: s,
+      probeExchange: prb,
+      anonExchanges: [anon],
+      controlExchanges: [],
+      transcript: [anon],
+    })
+  const fp = run(setup)
+  assert.equal(fp.confirmed, false)
+  assert.equal(fp.rejectedBy, 'victim_anchor_public_or_shared')
+  // Clean twin: drop the audience reference, keep the event time -> confirms.
+  const body = (setup.responseBody ?? '').replace(',"audience_id":4200000001', '')
+  const tp = run({
+    ...setup,
+    requestBody: { title: 'Launch notes', body: canary },
+    responseBody: body,
+    responseJson: JSON.parse(body),
+  })
+  assert.equal(tp.confirmed, true, `${tp.rejectedBy ?? ''} ${tp.reason}`)
 })
