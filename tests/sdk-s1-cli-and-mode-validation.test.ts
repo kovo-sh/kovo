@@ -180,6 +180,7 @@ describe('explicit --mode is authoritative', () => {
     routesOracle: () => true,
     oracleCapabilityStatus: () => ({ available: true as const }),
     tenantCount: 2,
+    peerPairTenantCount: 0,
   }
   const script = "await kovo.get('anonymous', '/x', { role: 'probe' })"
 
