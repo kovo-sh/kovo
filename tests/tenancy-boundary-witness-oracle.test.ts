@@ -258,3 +258,14 @@ test('evaluateBoundaryWitness: ordered P -> E2 -> E1, baseline mode skips E2, an
   assert.deepEqual(evaluateBoundaryWitness({ ...w, isBaseline: true, anon: [] }),
     { ok: false, code: 'missing_same_object_anon_control', exchangeId: null })
 })
+
+test('E2 (pmr-9b26c915bfc4): an attacker by-id read of the victim object never entitles a write / delete probe', () => {
+  for (const id of ['c10-tp-tenancy-classic-missing-guard-write', 'c10-tp-tenancy-classic-missing-guard-delete']) {
+    const c = byId(id)
+    const before = exOf(c, 'before')
+    // Classic missing guard: the read check is missing too, so member_b's GET of the victim item serves the canary.
+    const read: CorpusEx = { ...before, id: 'attacker_item_read', persona: 'member_b' }
+    c.exchanges.splice(c.exchanges.findIndex(e => e.id === 'attacker_list') + 1, 0, read)
+    assert.equal(sig(run(c)), 'confirmed', `${id}: a by-id read is another attack, not prior entitlement`)
+  }
+})

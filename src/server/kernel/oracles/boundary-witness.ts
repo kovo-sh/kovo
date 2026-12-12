@@ -68,12 +68,14 @@ export function sharedCredentialExchange(
 /** E2 (seed modes): attacker 2xx op returning the object unnamed, at ANY seq: an in-place write / delete never newly
  * exposes the victim object, and seq is completion-ordered (a racing read straddles the probe). C62: a same-tenant peer
  * claim (attacker tenant = the anchor's) counts only the prober persona's exchanges, never the victim persona's.
- * Derived probes (the probe is not a read operation, e.g. a generate / clone deriving from the victim object): a read
- * operation that names the victim object is a separate read of the SOURCE, not the probe's own claim, so it counts when
- * its response carries the exact canary itself (the object id alone is what such a read addresses, never a witness).
- * A request carrying the canary literal is reflection and never counts. */
+ * Derived read-mode probes (the probe is not a read operation, e.g. a generate / clone deriving from the victim object):
+ * a read operation that names the victim object is a separate read of the SOURCE, not the probe's own claim, so it
+ * counts when its response carries the exact canary itself (the object id alone is what such a read addresses, never a
+ * witness). Write / delete / secondary-FK probes are never read operations, yet a by-id read of the victim object
+ * there is another attack, not prior entitlement, so it keeps the skip. A request carrying the canary literal is
+ * reflection and never counts. */
 function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
-  const derived = !w.probeFact.isReadOperation
+  const derived = w.mode === 'read' && !w.probeFact.isReadOperation
   const peer =
     w.attackerTenant === normStr(w.anchor.actorTenant) ? normStr(w.probe.actorPersona) : null
   const toks = [
