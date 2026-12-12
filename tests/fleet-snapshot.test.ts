@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'fleet-snapshot.mjs')
+const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'fleet-snapshot.mts')
 
 interface SnapshotSection {
   present?: boolean
