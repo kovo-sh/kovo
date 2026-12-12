@@ -1,0 +1,446 @@
+/**
+ * c57 M3 secret-free, input-pinned `seed-recipe.json` contract.
+ *
+ * A recipe declares HOW a local lab is seeded (personas, objects, ordered steps) and never WHAT the secrets are:
+ * every credential, email, and canary is a symbolic `$ref(<kind>:<args>)` slot that the host resolves at apply time
+ * (`$ref(mint:…)` through the deterministic HMAC minter, `$ref(capture:…)` / `$ref(ext:…)` / `$ref(smtp_link:…)` /
+ * `$ref(origin:…)` from live apply state). Boot env lives in `boot` (set once at `t=0` before container boot) and is
+ * structurally disjoint from runtime `steps` (strict objects: a step can never carry `env`).
+ *
+ * Plaintext detection reuses the canonical shared redactor (`src/secret-redaction.ts`): a recipe whose residual text
+ * (refs replaced by a `[ref]` placeholder) changes under `redactCredentialText` carries a plaintext credential.
+ */
+import { z } from 'zod'
+import { isSensitiveHttpHeaderName, redactCredentialText } from '../secret-redaction.ts'
+import { personaAuthKinds, personaHandle, personaPrivileges } from './persona.ts'
+
+/** Host readback / tenancy canary marker shape (`kovo_rb_*` / `kovo_tc_*`); the single non-kernel definition. */
+export const HOST_MARKER_RE = /^(?:kovo_rb_|kovo_tc_)[A-Za-z0-9_-]{16,128}$/
+
+export const seedRecipeDriftStages = [
+  'pin',
+  'step',
+  'whoami',
+  'owner_readback',
+  'shared_audience',
+  'ext_capture_evicted',
+  'secret_leak',
+  'canary_partition',
+] as const
+export type SeedRecipeDriftStage = (typeof seedRecipeDriftStages)[number]
+
+export type SeedRecipeDriftReason =
+  | 'RECIPE_SCHEMA_INVALID'
+  | 'RECIPE_REF_MALFORMED'
+  | 'RECIPE_PLAINTEXT_SECRET_FORBIDDEN'
+  | 'SHARED_OBJECT_CANARY_FORBIDDEN'
+  | 'PRIVATE_CANARY_REQUIRES_TENANT_REF'
+  | 'CANARY_OBJECT_UNDECLARED'
+  | 'CANARY_TENANT_MISMATCH'
+  | 'MINT_INPUT_INVALID'
+  | 'MINT_MARKER_SHAPE_INVALID'
+
+/** Typed recipe drift / contract violation. Messages name the JSON path, never the offending value. */
+export class SeedRecipeDriftError extends Error {
+  readonly code = 'SEED_RECIPE_DRIFT' as const
+  readonly stage: SeedRecipeDriftStage
+  readonly reason: SeedRecipeDriftReason
+  readonly path: string
+  constructor(
+    stage: SeedRecipeDriftStage,
+    reason: SeedRecipeDriftReason,
+    path: string,
+    detail: string,
+  ) {
+    super(`${reason} at ${path}: ${detail}`)
+    this.name = 'SeedRecipeDriftError'
+    this.stage = stage
+    this.reason = reason
+    this.path = path
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ symbolic refs
+
+export type SeedMintRef =
+  | { readonly kind: 'secret'; readonly handle: string }
+  | { readonly kind: 'email'; readonly handle: string }
+  | { readonly kind: 'canary'; readonly tenant: string; readonly slug: string }
+
+export type SeedRef =
+  | { readonly kind: 'mint'; readonly raw: string; readonly mint: SeedMintRef }
+  | {
+      readonly kind: 'capture' | 'ext' | 'smtp_link' | 'origin'
+      readonly raw: string
+      readonly path: string
+    }
+
+const REF_RE = /\$ref\(([a-z_]+):([A-Za-z0-9_.:-]+)\)/g
+const REF_ARG_RE = /^[A-Za-z0-9_.-]{1,120}$/
+const REF_PLACEHOLDER = '[ref]'
+
+function parseRef(raw: string, kind: string, body: string): SeedRef | null {
+  const args = body.split(':')
+  if (!args.every(a => REF_ARG_RE.test(a))) return null
+  switch (kind) {
+    case 'mint': {
+      const [mintKind, a, b] = args
+      if ((mintKind === 'secret' || mintKind === 'email') && args.length === 2 && a !== undefined)
+        return { kind: 'mint', raw, mint: { kind: mintKind, handle: a } }
+      if (mintKind === 'canary' && args.length === 3 && a !== undefined && b !== undefined)
+        return { kind: 'mint', raw, mint: { kind: 'canary', tenant: a, slug: b } }
+      return null
+    }
+    case 'capture':
+    case 'ext':
+    case 'smtp_link':
+    case 'origin':
+      return { kind, raw, path: body }
+    default:
+      return null
+  }
+}
+
+/** Parses every `$ref(…)` slot in one string; `residual` replaces each slot by `[ref]`. */
+function scanRefs(value: string, path: string): { refs: SeedRef[]; residual: string } {
+  const refs: SeedRef[] = []
+  const residual = value.replace(REF_RE, (raw: string, kind: string, body: string) => {
+    const ref = parseRef(raw, kind, body)
+    if (!ref)
+      throw new SeedRecipeDriftError(
+        'secret_leak',
+        'RECIPE_REF_MALFORMED',
+        path,
+        'unknown $ref kind or arguments',
+      )
+    refs.push(ref)
+    return REF_PLACEHOLDER
+  })
+  if (residual.includes('$ref('))
+    throw new SeedRecipeDriftError(
+      'secret_leak',
+      'RECIPE_REF_MALFORMED',
+      path,
+      'unterminated or malformed $ref slot',
+    )
+  return { refs, residual }
+}
+
+type StringVisitor = (path: string, value: string) => void
+
+/** Visits every string (object keys and leaf values) under `node` with its JSON path. */
+function forEachString(node: unknown, path: string, visit: StringVisitor): void {
+  if (typeof node === 'string') return visit(path, node)
+  if (Array.isArray(node))
+    return node.forEach((item, i) => forEachString(item, `${path}[${i}]`, visit))
+  if (node === null || typeof node !== 'object') return
+  for (const [key, value] of Object.entries(node)) {
+    visit(`${path}.${key}`, key)
+    forEachString(value, `${path}.${key}`, visit)
+  }
+}
+
+/** Every symbolic ref under `node` (any subtree of a recipe), with the JSON path it was found at. */
+export function collectRecipeRefs(
+  node: unknown,
+  rootPath = '$',
+): Array<{ path: string; ref: SeedRef }> {
+  const out: Array<{ path: string; ref: SeedRef }> = []
+  forEachString(node, rootPath, (path, value) => {
+    for (const ref of scanRefs(value, path).refs) out.push({ path, ref })
+  })
+  return out
+}
+
+/** True when any token of any string under `node` is a raw host marker literal (`kovo_tc_…` / `kovo_rb_…`). */
+export function containsHostMarkerLiteral(node: unknown): boolean {
+  let hit = false
+  forEachString(node, '$', (_path, value) => {
+    hit ||= value.split(/[^A-Za-z0-9_-]+/).some(token => HOST_MARKER_RE.test(token))
+  })
+  return hit
+}
+
+// ------------------------------------------------------------------------------------------------ schema
+
+const refToken = z.string().regex(REF_ARG_RE)
+const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/)
+const registryImageDigest = z.string().regex(/^sha256:[0-9a-f]{64}$/)
+const httpMethod = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])
+const httpStatus = z.int().min(100).max(599)
+const requestPath = z.string().min(1).max(4096)
+const jsonPointer = z.string().regex(/^(?:\/(?:[^~/]|~[01])*)*$/)
+const headerMap = z.record(
+  z.string().regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/),
+  z.string().max(8192),
+)
+const captureMap = z.record(refToken, jsonPointer)
+
+const basePinSchema = z
+  .object({
+    baseTreeSha256: sha256Hex,
+    composeSha256: sha256Hex,
+    registryBaseImageDigests: z.record(z.string().min(1), registryImageDigest),
+  })
+  .strict()
+
+const whoamiSchema = z
+  .object({
+    method: httpMethod,
+    path: requestPath,
+    expectStatus: httpStatus,
+    principalIdCapture: z.object({ pointer: jsonPointer, capture: refToken }).strict(),
+  })
+  .strict()
+
+const personaSchema = z
+  .object({
+    handle: personaHandle,
+    roleLabel: z.string().trim().min(1).max(160),
+    authKind: z.enum(personaAuthKinds),
+    tenantRef: refToken.nullable(),
+    privilege: z.enum(personaPrivileges).nullable(),
+    whoami: whoamiSchema,
+    extraHeaders: headerMap.optional(),
+  })
+  .strict()
+
+const readbackSchema = z
+  .object({
+    as: personaHandle,
+    method: httpMethod,
+    path: requestPath,
+    expectStatus: httpStatus,
+    expectContains: z.array(z.string().min(1)).min(1),
+  })
+  .strict()
+
+const objectCore = {
+  slug: refToken,
+  ownerHandle: personaHandle,
+  /** Finite-use declaration: how many non-consuming verifications this seeded object supports. */
+  uses: z.int().positive().optional(),
+  readback: readbackSchema,
+}
+
+const seedObjectSchema = z.discriminatedUnion('visibility', [
+  z.object({ visibility: z.literal('private'), ...objectCore }).strict(),
+  z
+    .object({
+      visibility: z.literal('shared'),
+      audience: z.array(personaHandle).min(1),
+      ...objectCore,
+    })
+    .strict(),
+])
+
+const stepId = refToken
+const browserActionSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('goto'), url: requestPath }).strict(),
+  z.object({ op: z.literal('fill'), selector: z.string().min(1), value: z.string() }).strict(),
+  z.object({ op: z.literal('click'), selector: z.string().min(1) }).strict(),
+  z.object({ op: z.literal('wait_for'), selector: z.string().min(1) }).strict(),
+])
+
+const seedStepSchema = z.discriminatedUnion('kind', [
+  z
+    .object({ kind: z.literal('ext_mock'), id: stepId, mock: refToken, capture: captureMap })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('http'),
+      id: stepId,
+      as: personaHandle.nullable(),
+      method: httpMethod,
+      path: requestPath,
+      headers: headerMap.optional(),
+      body: z.json().optional(),
+      expectStatus: httpStatus,
+      capture: captureMap.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('container_exec'),
+      id: stepId,
+      service: refToken,
+      argv: z
+        .array(z.string().min(1))
+        .min(1)
+        .refine(
+          argv => argv[1] !== '-c',
+          'structured argv only: interpreter `-c` command strings are forbidden',
+        ),
+      expectExit: z.int().min(0).max(255),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('browser'),
+      id: stepId,
+      as: personaHandle,
+      actions: z.array(browserActionSchema).min(1),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('assert'),
+      id: stepId,
+      as: personaHandle.nullable(),
+      method: httpMethod,
+      path: requestPath,
+      expectStatus: httpStatus,
+      expectContains: z.array(z.string().min(1)),
+    })
+    .strict(),
+])
+
+const seedRecipeSchema = z
+  .object({
+    version: z.literal(1),
+    pin: basePinSchema
+      .extend({
+        patchOverlay: z
+          .object({ basePin: basePinSchema, patchDiffSha256: sha256Hex })
+          .strict()
+          .optional(),
+      })
+      .strict(),
+    boot: z
+      .object({
+        env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/), z.string().max(8192)),
+      })
+      .strict(),
+    personas: z.array(personaSchema).min(1),
+    objects: z.array(seedObjectSchema),
+    steps: z.array(seedStepSchema),
+  })
+  .strict()
+  .superRefine((recipe, ctx) => {
+    const handles = new Set<string>()
+    const dup = (seen: Set<string>, value: string, path: Array<string | number>): void => {
+      if (seen.has(value)) ctx.addIssue({ code: 'custom', path, message: `duplicate declaration` })
+      seen.add(value)
+    }
+    recipe.personas.forEach((p, i) => dup(handles, p.handle, ['personas', i, 'handle']))
+    const declared = (handle: string | null, path: Array<string | number>): void => {
+      if (handle !== null && !handles.has(handle))
+        ctx.addIssue({ code: 'custom', path, message: 'undeclared persona' })
+    }
+    const slugs = new Set<string>()
+    recipe.objects.forEach((o, i) => {
+      dup(slugs, o.slug, ['objects', i, 'slug'])
+      declared(o.ownerHandle, ['objects', i, 'ownerHandle'])
+      declared(o.readback.as, ['objects', i, 'readback', 'as'])
+      if (o.visibility === 'shared')
+        o.audience.forEach((h, j) => declared(h, ['objects', i, 'audience', j]))
+    })
+    const ids = new Set<string>()
+    recipe.steps.forEach((s, i) => {
+      dup(ids, s.id, ['steps', i, 'id'])
+      if (s.kind === 'http' || s.kind === 'browser' || s.kind === 'assert')
+        declared(s.as, ['steps', i, 'as'])
+    })
+  })
+
+export type SeedRecipe = z.infer<typeof seedRecipeSchema>
+export type SeedRecipePersona = SeedRecipe['personas'][number]
+export type SeedRecipeObject = SeedRecipe['objects'][number]
+export type SeedRecipeStep = SeedRecipe['steps'][number]
+
+function schemaIssueStage(path: readonly PropertyKey[]): SeedRecipeDriftStage {
+  const [section, , field] = path
+  if (section === 'pin') return 'pin'
+  if (section === 'personas') return 'whoami'
+  if (section === 'objects') return field === 'audience' ? 'shared_audience' : 'owner_readback'
+  return 'step'
+}
+
+/** Parses `seed-recipe.json` (strict schema + declaration closure) and enforces {@link assertRecipeSecretFree}. */
+export function parseSeedRecipe(input: unknown): SeedRecipe {
+  const parsed = seedRecipeSchema.safeParse(input)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const path = issue ? issue.path : []
+    const detail = `${parsed.error.issues.length} schema issue(s); first: ${issue?.message ?? 'unknown'}`
+    throw new SeedRecipeDriftError(
+      schemaIssueStage(path),
+      'RECIPE_SCHEMA_INVALID',
+      `$.${path.map(String).join('.')}`,
+      detail,
+    )
+  }
+  assertRecipeSecretFree(parsed.data)
+  return parsed.data
+}
+
+// ------------------------------------------------------------------------------------------------ secret-free gate
+
+const SCHEME_REF_SLOT_RE = /^(?:[A-Za-z][A-Za-z0-9-]*[ \t]+)?\$ref\([a-z_]+:[A-Za-z0-9_.:-]+\)$/
+const COOKIE_PAIR_REF_SLOT_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+=\$ref\([a-z_]+:[A-Za-z0-9_.:-]+\)$/
+
+/** A credential-carrier header value is `[scheme ]$ref(…)` or `name=$ref(…)[; name=$ref(…)]*` — nothing literal. */
+function isSymbolicCredentialSlot(value: string): boolean {
+  const trimmed = value.trim()
+  if (SCHEME_REF_SLOT_RE.test(trimmed)) return true
+  const pairs = trimmed
+    .split(';')
+    .map(pair => pair.trim())
+    .filter(pair => pair.length > 0)
+  return pairs.length > 0 && pairs.every(pair => COOKIE_PAIR_REF_SLOT_RE.test(pair))
+}
+
+function plaintext(path: string, detail: string): SeedRecipeDriftError {
+  return new SeedRecipeDriftError('secret_leak', 'RECIPE_PLAINTEXT_SECRET_FORBIDDEN', path, detail)
+}
+
+/** Residual copy of `node`: refs become `[ref]`; validated credential-carrier header values collapse to `[ref]`. */
+function residualTree(node: unknown, path: string, parentKey: string | null): unknown {
+  if (typeof node === 'string') return scanRefs(node, path).residual
+  if (Array.isArray(node)) return node.map((item, i) => residualTree(item, `${path}[${i}]`, null))
+  if (node === null || typeof node !== 'object') return node
+  const headerSlots = parentKey === 'headers' || parentKey === 'extraHeaders'
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(node)) {
+    const childPath = `${path}.${key}`
+    if (headerSlots && typeof value === 'string' && isSensitiveHttpHeaderName(key)) {
+      scanRefs(value, childPath)
+      if (!isSymbolicCredentialSlot(value))
+        throw plaintext(childPath, 'credential header must be a symbolic $ref slot')
+      out[key] = REF_PLACEHOLDER
+      continue
+    }
+    out[key] = residualTree(value, childPath, key)
+  }
+  return out
+}
+
+function assertResidualClean(node: unknown, path: string): void {
+  if (typeof node === 'string') {
+    if (redactCredentialText(node) !== node) throw plaintext(path, 'credential-shaped literal')
+    return
+  }
+  if (Array.isArray(node))
+    return node.forEach((item, i) => assertResidualClean(item, `${path}[${i}]`))
+  if (node === null || typeof node !== 'object') return
+  for (const [key, value] of Object.entries(node)) {
+    const entry = JSON.stringify({ [key]: value })
+    if (typeof value === 'string' && redactCredentialText(entry) !== entry)
+      throw plaintext(`${path}.${key}`, 'credential-named field carries a literal value')
+    assertResidualClean(value, `${path}.${key}`)
+  }
+}
+
+/**
+ * Static secret-free gate: rejects raw host marker literals, malformed / unknown `$ref` slots, non-symbolic
+ * credential-carrier headers, and any literal the canonical shared redactor would scrub (JWTs, known token prefixes,
+ * PEM keys, auth-scheme tokens, secret query params, credential-named fields). Only `$ref(mint|capture|ext|smtp_link|
+ * origin:…)` slots may stand in for secret material.
+ */
+export function assertRecipeSecretFree(recipe: unknown): void {
+  forEachString(recipe, '$', (path, value) => {
+    if (value.split(/[^A-Za-z0-9_-]+/).some(token => HOST_MARKER_RE.test(token)))
+      throw plaintext(path, 'raw host marker literal; use $ref(mint:canary:<tenant>:<slug>)')
+  })
+  assertResidualClean(residualTree(recipe, '$', null), '$')
+}

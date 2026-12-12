@@ -22,7 +22,7 @@ export interface HostPersonaIdentity {
   readonly email: string
   readonly credentialFingerprint: string
 }
-export const HOST_MARKER_RE = /^(?:kovo_rb_|kovo_tc_)[A-Za-z0-9_-]{16,128}$/
+export { HOST_MARKER_RE } from '../../../../domain/seed-recipe.ts'
 const norm = (s: string | null | undefined): string =>
   typeof s === 'string' ? s.trim().toLowerCase() : ''
 
