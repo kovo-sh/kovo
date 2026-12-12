@@ -552,7 +552,7 @@ const carries = (f: Readonly<HostExchangeFact>, token: string): boolean =>
 /**
  * Live host OOB collector custody over the run's canary broker: carriers are broker-minted tokens the broker
  * attributes to `runId`; receipts are its run-scoped callbacks; issued-at / attribution come from the session's
- * host-recorded exchange log.
+ * host-recorded exchange log. `nowMs` is the broker's receipt clock: each carrier watch closes on it.
  */
 export function hostOobCollectorFromBroker(
   broker: HostOobBrokerView,

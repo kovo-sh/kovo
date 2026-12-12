@@ -11,6 +11,9 @@
  * `<url>/admin`: an echoed internal secret confirms Tier A on a loopback external base; a blind hit rejects there
  * (`oob_internal_address_class_unattested`) and confirms Tier B only on an attested non-private external base, with
  * a silent clean twin rejecting (0 FP); two runs' brokers keep bare `/latest/` IMDS receipts on their own ports.
+ * Every kernel timestamp (broker receipts, exchange stamps, collector watch closure) reads ONE injected step clock
+ * that advances only when a hop starts, so the control-watch vs callback-latency comparison never races wall time
+ * on a loaded shard (`oob_control_window_too_short` was a scheduler artifact, not a verdict).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -254,13 +257,18 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
   let target: Server
   let targetOrigin = ''
   let mode: TargetMode = 'blind'
+  /**
+   * Deterministic step clock shared by both brokers (receipt stamps), the send adapter (exchange stamps) and the
+   * collector (watch closure): it advances `HOP_STEP_MS` only when a hop starts and stands still while the hop is in
+   * flight, so a callback lands exactly at its hop's send ms and a preceding control's watch is exactly one step.
+   */
+  const HOP_STEP_MS = 1_000
+  let clockMs = Date.now()
+  const nowMs = (): number => clockMs
 
   /** POST `<url>/admin` server-side (any-method internal route); `echo` returns the fetched body, `clean` never fetches. */
   async function internalPost(url: string): Promise<string> {
     if (mode === 'clean' || !/^https?:\/\//.test(url)) return ''
-    // The kernel window opens at the probe send (ms clock): never land in the ms the previous hop ended.
-    const arrivedAt = Date.now()
-    while (Date.now() <= arrivedAt) await new Promise(r => setTimeout(r, 1))
     const res = await fetch(`${url}/admin`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -271,9 +279,9 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
   }
 
   before(async () => {
-    loopback = new CanaryBroker()
+    loopback = new CanaryBroker({ now: nowMs })
     await loopback.startListener({ host: '127.0.0.1', port: 0 })
-    split = new CanaryBroker()
+    split = new CanaryBroker({ now: nowMs })
     await split.startListener({
       host: '127.0.0.1',
       port: 0,
@@ -305,14 +313,12 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     }
   })
 
-  /** Loopback send recording every hop into `factLog`; hops never share a start ms (kernel window parity). */
+  /** Loopback send recording every hop into `factLog`, stamped on the step clock (one step per hop start). */
   function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptions['send'] {
     let seq = 0
-    let lastEndedAt = 0
     return async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
       const url = new URL(req.url)
-      while (Date.now() <= lastEndedAt) await new Promise(r => setTimeout(r, 1))
-      const startedAt = Date.now()
+      const startedAt = (clockMs += HOP_STEP_MS)
       const res = await fetch(url, {
         method: req.method,
         ...(req.headers ? { headers: { ...req.headers } } : {}),
@@ -340,7 +346,7 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
           respHeaders,
           body,
           bodyPreview: body,
-          durationMs: (lastEndedAt = Date.now()) - startedAt,
+          durationMs: nowMs() - startedAt,
         } as never,
         { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
       )
@@ -363,7 +369,7 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, nowMs),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: INTERNAL_SCRIPT })
     // The kernel-attested boundary is stamped on the recorded event (not on the public fact type).

@@ -35,6 +35,7 @@ import {
 } from './support/oob-custody-assembly.ts'
 import type { OobAddressClass } from '../../kernel/oracles/oob-custody.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   evidenceFactLog,
@@ -46,11 +47,12 @@ import {
 } from './prove-host-ports.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
-// kovo-cap: physical:PROVE_OOB_DRAIN_MS — wall-clock a settling OOB round waits for an async broker callback.
-// Mirrors the kernel `oob_custody` fallback grace (a callback up to 15s after the probe still confirms there), so the
-// host never drops a slow callback the kernel would accept; the drain returns as soon as every carried live token has
-// called back, so a fast target settles without waiting the window out.
-export const PROVE_OOB_DRAIN_MS = 15_000
+/**
+ * Wall-clock a settling OOB round waits for an async broker callback: the registered host OOB custody grace
+ * ({@link OOB_CUSTODY_GRACE_DEFAULT_MS}, the kernel `oob_custody` fallback grace), so the host never drops a slow
+ * callback the kernel would accept; the drain returns as soon as every carried live token has called back.
+ */
+export const PROVE_OOB_DRAIN_MS = OOB_CUSTODY_GRACE_DEFAULT_MS
 /** This process's drain window: always `PROVE_OOB_DRAIN_MS` in production (only a test suite narrows it). */
 let proveOobDrainWindowMs = PROVE_OOB_DRAIN_MS
 
@@ -197,11 +199,16 @@ function mintInternalCarrier(
   return { token: m.token, carrier: 'internal', value: `${t.sentinelBaseUrl}/${m.token}` }
 }
 
-/** Bind the run's canary broker as the prove host's OOB custody port. */
+/**
+ * Bind the run's canary broker as the prove host's OOB custody port. `nowMs` is the clock that stamps the broker's
+ * receipts (`CanaryBroker` `now`): collector watches close on it, so the kernel's control-window comparison never
+ * mixes the receipt clock with another clock domain.
+ */
 export function bindBrokerOobCustody(
   broker: ProveOobBroker,
   runId: string,
   targetOrigin: string | undefined,
+  nowMs: () => number = Date.now,
 ): ProveOobCustodyPort {
   return {
     kind: 'bound',
@@ -232,7 +239,8 @@ export function bindBrokerOobCustody(
       }
     },
     drainOobEvents: (tokens, bound) => drainBrokerCallbacks(broker, runId, tokens, bound),
-    collector: sessionExchanges => hostOobCollectorFromBroker(broker, runId, sessionExchanges),
+    collector: sessionExchanges =>
+      hostOobCollectorFromBroker(broker, runId, sessionExchanges, nowMs),
   }
 }
 
