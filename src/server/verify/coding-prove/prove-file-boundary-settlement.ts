@@ -159,7 +159,7 @@ export function settleFileBoundary(
         const why = `${mode} needs distinct role:"benignControl" and role:"variant" exchanges.`
         return reject('missing_file_boundary_arms', why)
       }
-      return settleWriteMode(core, mode, rec, benignControl, variant)
+      return settleWriteMode(core, mode, rec, benignControl, variant, state.exchanges)
     case 'archive_entry_traversal': // `modeRefusal` refuses it above; this arm keeps the switch exhaustive
       return reject(ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE, ARCHIVE_ENTRY_GAP)
     default:
@@ -173,6 +173,7 @@ function settleWriteMode(
   rec: FsSentinelRecord,
   benignControl: RecordedRoundExchange,
   variant: RecordedRoundExchange,
+  round: readonly RecordedRoundExchange[],
 ): RoundExecutionResult {
   const snapBefore = rec.snapshots.filter(s => s.seq < benignControl.seq).at(-1)
   const snapAfterCtl = rec.snapshots.find(s => s.seq > benignControl.seq && s.seq < variant.seq)
@@ -194,6 +195,9 @@ function settleWriteMode(
     snapshotAfterControl: attestSnap(snapAfterCtl),
     variant: sealRoundExchange(core, variant),
     snapshotAfterProbe: attestSnap(snapAfterProbe),
+    roundExchanges: round
+      .filter(x => x !== benignControl && x !== variant)
+      .map(x => sealRoundExchange(core, x)),
   })
   return relayFileBoundary(v, variant, [benignControl.exchangeId, variant.exchangeId], null)
 }
