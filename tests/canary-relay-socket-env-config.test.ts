@@ -201,7 +201,10 @@ describe('ExecutionRunLifecycle.start() relay socket wiring', () => {
     const holder = createServer()
     holder.listen(socketPath)
     await once(holder, 'listening')
-    t.after(() => new Promise<void>(resolve => holder.close(() => resolve())))
+    t.after(() => {
+      holder.closeAllConnections()
+      return new Promise<void>(resolve => holder.close(() => resolve()))
+    })
     process.env[KEY] = socketPath
     process.env.KOVO_ALLOW_LOCAL_LAB = '1'
     const { lifecycle, listenerCalls } = lifecycleHarness(t)
