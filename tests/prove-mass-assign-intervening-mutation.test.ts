@@ -7,6 +7,10 @@
  *   - decoy app (`plan` freely editable, capability gated on a separate admin-only entitlement): an uncited admin
  *     entitlement between the after readback and `capabilityGranted` no longer self-proves `capability_unlock`;
  *   - vuln app, same round without the uncited write, still confirms (clean positive, 0 FN).
+ * C59 (M4A): a standalone `capability_unlock` bracket is retired as a restriction proof and the settlement only
+ * builds that premise, so every variant now fails closed as `restricted_premise_missing` (the premise gate runs before
+ * the custody window). The intervening-mutation window veto stays pinned at kernel level by the
+ * `r3-05-mass-assign-{intervening-mutation,window-straddle,cited-arm-early-start}-fp` corpus under a sufficient premise.
  */
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
@@ -134,28 +138,23 @@ function script(uncited: 'before_after' | 'before_granted' | null): string {
 const brief = (o: ProofScriptOutcome) => JSON.stringify({ rc: o.reasonCode, h: o.hint })
 
 describe('authority_twin_mass_assign settlement: uncited mutations inside the custody window veto', () => {
-  it('vuln app without an uncited write confirms (clean positive)', async () => {
+  const MISSING = /authority_twin_mass_assign_restricted_premise_missing/
+
+  it('vuln app without an uncited write: the capability bracket alone no longer proves a restriction', async () => {
     const out = await prove(script(null), 'vuln')
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.confirmed, false, brief(out))
+    assert.match(out.reasonCode ?? '', MISSING, brief(out))
   })
 
   it('clean app: an uncited admin promotion before the after readback rejects', async () => {
     const out = await prove(script('before_after'), 'clean')
     assert.equal(out.confirmed, false, brief(out))
-    assert.match(
-      out.reasonCode ?? '',
-      /authority_twin_mass_assign_intervening_mutation/,
-      brief(out),
-    )
+    assert.match(out.reasonCode ?? '', MISSING, brief(out))
   })
 
   it('decoy app: an uncited admin entitlement before capabilityGranted rejects', async () => {
     const out = await prove(script('before_granted'), 'decoy')
     assert.equal(out.confirmed, false, brief(out))
-    assert.match(
-      out.reasonCode ?? '',
-      /authority_twin_mass_assign_intervening_mutation/,
-      brief(out),
-    )
+    assert.match(out.reasonCode ?? '', MISSING, brief(out))
   })
 })

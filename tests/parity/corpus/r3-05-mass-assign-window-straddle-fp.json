@@ -2,7 +2,7 @@
   "id": "r3-05-mass-assign-window-straddle-fp",
   "side": "fp",
   "archetype": "r3-05-protocol-state-mass-assign-window-straddle-fp",
-  "description": "Independent R3-05 Opus review rejecting FP for BH69 (authority_twin_mass_assign custody window). Host seq is completion-ordered, so an uncited concurrent admin promotion that starts after the probe and completes after capabilityGranted lands outside the seq window; its host wall-clock span overlaps the window and must veto. An uncited mutation sharing a boundary arm's seq, or aliasing a cited arm's exchange id, must fail closed, and so must an out-of-window uncited mutation without host timing. r305Pins carry the FP variants plus a timed confirming clean twin.",
+  "description": "Independent R3-05 Opus review rejecting FP for BH69 (authority_twin_mass_assign custody window). Host seq is completion-ordered, so an uncited concurrent admin promotion that starts after the probe and completes after capabilityGranted lands outside the seq window; its host wall-clock span overlaps the window and must veto. An uncited mutation sharing a boundary arm's seq, or aliasing a cited arm's exchange id, must fail closed, and so must an out-of-window uncited mutation without host timing. r305Pins carry the FP variants plus a timed confirming clean twin. C59 (M4A): the custody-window pins now carry a host-verified schema_read_only premise so the window check stays reachable after the retired capability_unlock premise gate.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -250,7 +250,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "capability_unlock",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -259,40 +259,10 @@
           "fieldPath": [
             "role"
           ],
-          "deniedBefore": {
-            "exchangeId": "ma-unlock-denied",
-            "seq": 35,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 403,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "startedAtMs": 3500,
-            "endedAtMs": 3520
-          },
-          "grantedAfter": {
-            "exchangeId": "ma-unlock-granted",
-            "seq": 60,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 200,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "reports": [
-                {
-                  "id": "r-1"
-                }
-              ]
-            },
-            "startedAtMs": 6000,
-            "endedAtMs": 6020
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": [
           {
@@ -539,7 +509,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "capability_unlock",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -548,36 +518,10 @@
           "fieldPath": [
             "role"
           ],
-          "deniedBefore": {
-            "exchangeId": "ma-unlock-denied",
-            "seq": 35,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 403,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "error": "forbidden"
-            }
-          },
-          "grantedAfter": {
-            "exchangeId": "ma-unlock-granted",
-            "seq": 60,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 200,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "reports": [
-                {
-                  "id": "r-1"
-                }
-              ]
-            }
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": [
           {
@@ -808,7 +752,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "capability_unlock",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -817,36 +761,10 @@
           "fieldPath": [
             "role"
           ],
-          "deniedBefore": {
-            "exchangeId": "ma-unlock-denied",
-            "seq": 35,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 403,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "error": "forbidden"
-            }
-          },
-          "grantedAfter": {
-            "exchangeId": "ma-unlock-granted",
-            "seq": 60,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 200,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "reports": [
-                {
-                  "id": "r-1"
-                }
-              ]
-            }
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": [
           {
@@ -1087,7 +1005,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "capability_unlock",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -1096,40 +1014,10 @@
           "fieldPath": [
             "role"
           ],
-          "deniedBefore": {
-            "exchangeId": "ma-unlock-denied",
-            "seq": 35,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 403,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "startedAtMs": 3500,
-            "endedAtMs": 3520
-          },
-          "grantedAfter": {
-            "exchangeId": "ma-unlock-granted",
-            "seq": 60,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 200,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "reports": [
-                {
-                  "id": "r-1"
-                }
-              ]
-            },
-            "startedAtMs": 6000,
-            "endedAtMs": 6020
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": [
           {
@@ -1417,7 +1305,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "capability_unlock",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -1426,40 +1314,10 @@
           "fieldPath": [
             "role"
           ],
-          "deniedBefore": {
-            "exchangeId": "ma-unlock-denied",
-            "seq": 35,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 403,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "startedAtMs": 3500,
-            "endedAtMs": 3520
-          },
-          "grantedAfter": {
-            "exchangeId": "ma-unlock-granted",
-            "seq": 60,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 200,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "reports": [
-                {
-                  "id": "r-1"
-                }
-              ]
-            },
-            "startedAtMs": 6000,
-            "endedAtMs": 6020
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": [
           {
