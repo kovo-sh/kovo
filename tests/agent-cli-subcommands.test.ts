@@ -155,6 +155,21 @@ describe('kovo doctor --json', () => {
     )
   })
 
+  test('a missing .kovo/lab-boot.json is optional: pass, no warning promising a boot path (pmr-26b4937bdd98)', async () => {
+    const probes = createDoctorProbes({
+      env: {},
+      repoDir: '/repo',
+      readText: async () => null,
+      dirWritable: async () => true,
+      containerEngine: async () => ({ exitCode: 0, stdout: '27.1.0\n' }),
+    })
+    const probe = probes.find(p => p.code === 'lab_boot_spec')
+    assert.ok(probe)
+    const finding = await probe.run(new AbortController().signal)
+    assert.equal(finding.status, 'pass')
+    assert.equal('remediation' in finding, false)
+  })
+
   test('an unknown flag is a usage error (8)', async () => {
     const out = capture()
     const env = await runDoctorCli(['--bogus'], {

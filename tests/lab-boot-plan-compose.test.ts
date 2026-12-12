@@ -37,7 +37,7 @@ describe('compose sanitizer', () => {
 })
 
 describe('spec intake, legacy rows', () => {
-  test('oversize spec is rejected unparsed; valid spec yields a digest', () => {
+  test('oversize spec is rejected unparsed; valid spec parses to the closed spec only', () => {
     rejectsCode(
       () => readLabBootSpec('{'.repeat(LAB_BOOT_SPEC_MAX_BYTES + 1)),
       'LAB_BOOT_SPEC_TOO_LARGE',
@@ -50,9 +50,17 @@ describe('spec intake, legacy rows', () => {
       appPort: 3000,
       ready: { path: '/health' },
     })
-    const { spec, specSha256 } = readLabBootSpec(raw)
+    const spec = readLabBootSpec(raw)
     assert.equal(spec.mode, 'managed')
-    assert.match(specSha256, /^[0-9a-f]{64}$/)
+    // pmr-26b4937bdd98: no unconsumed side fields (a dropped `specSha256` digest) ride along with the spec.
+    assert.deepEqual(Object.keys(spec).toSorted(), [
+      'appPort',
+      'build',
+      'buildEgress',
+      'mode',
+      'ready',
+      'schemaVersion',
+    ])
   })
 
   test('legacy persisted rows without a boot source need an explicit start command', () => {
