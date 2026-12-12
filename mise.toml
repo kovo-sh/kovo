@@ -1,4 +1,0 @@
-# The ONE Node runtime pin for the fleet's gate tools (scripts/lib/node-runtime-pin.mts reads it): the
-# pre-enqueue check and scripts/run-fast-tests.sh fail closed with NODE_RUNTIME_MISMATCH under any other node.
-[tools]
-node = "26.14.0"

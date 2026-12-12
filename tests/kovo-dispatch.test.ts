@@ -605,9 +605,7 @@ process.stdin.on('end', () => {
     const shape = wrapped ? 'titled object' : 'array'
     it(`${flag} --auto-merge lands the fast branch before its sibling finishes (${shape})`, async () => {
       const { root, repo } = makeRepo({
-        // The pre-enqueue lane probe (--print-plan) is no gate run: no plan, so the check takes its full lane.
         workerGate: `set -eu
-[ "\${1:-}" = --print-plan ] && exit 1
 test -f feature-bm-fast.txt
 if [ -f feature-bm-slow.txt ]; then
   printf 'slow gated\\n' >> "$FAKE_MERGE_TRACE"
