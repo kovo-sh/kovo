@@ -17,7 +17,6 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     invalid_schema_role_premise: 'premise_gap',
     invalid_role_defining_mutation_premise: 'premise_gap',
     invalid_dynamic_sibling_scope: 'premise_gap',
-    invalid_causal_escalation_mode: 'premise_gap',
     unknown_premise_kind: 'premise_gap',
     missing_target_tenant_binding: 'flash_suppliable',
     missing_privileged_control: 'flash_suppliable',

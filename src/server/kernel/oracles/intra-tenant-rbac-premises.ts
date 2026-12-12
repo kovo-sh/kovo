@@ -83,23 +83,9 @@ export type DynamicSiblingDenialPremise = DynamicBase & {
   readonly routeModuleId?: string
   readonly sharedScopeIds?: readonly string[]
 }
-/**
- * C32 Tier 3 premise-free causal escalation is RETIRED: every mode rejects fail-closed. A member's own effect that
- * unlocks a denied gate is wire-identical to an authorized self-service elevation (just-in-time / eligible-role
- * activation provisioned before the transcript), so no wire predicate decides it without a host policy premise.
- */
-export type CausalEscalationPremise = DynamicBase & {
-  readonly kind: 'causal_escalation'
-  readonly mode: string
-}
-export type DynamicRolePremise =
-  | ServerPageGatePremise
-  | DynamicSiblingDenialPremise
-  | CausalEscalationPremise
+export type DynamicRolePremise = ServerPageGatePremise | DynamicSiblingDenialPremise
 export const isDynamicRolePremise = (p: { readonly kind: string }): p is DynamicRolePremise =>
-  p.kind === 'server_page_gate' ||
-  p.kind === 'dynamic_sibling_denial' ||
-  p.kind === 'causal_escalation'
+  p.kind === 'server_page_gate' || p.kind === 'dynamic_sibling_denial'
 export interface DynamicPremiseContext {
   readonly graph: EvidenceFactGraph
   readonly transcript: readonly Ex[]
@@ -260,15 +246,26 @@ function isStrictAuthzDenial(f: FactExchange): boolean {
     (out.source === 'wire' || (!f.isSubstantive && f.hasTypedDenialError))
   )
 }
+/**
+ * C59 structural custody (zero wordlist): every committed mutation strictly inside the witness->probe window may have
+ * changed the actor's authorization, the actor's own included (self-service elevation is wire-undecidable). Only the
+ * host-custodied privileged control is exempt, and only while its request binds none of the actor's attested
+ * identities (`actorSubject` + custody; none attested or undecodable request => fail closed).
+ */
 function hasInterveningWindowMutation(
   ctx: DynamicPremiseContext,
   minSeq: number,
   excluded: ReadonlySet<string>,
+  actor: { readonly actorSubject?: string; readonly actorCustody?: readonly string[] },
 ): boolean {
+  const ids = new Set(canonicalCustodyAnchors([actor.actorSubject, ...(actor.actorCustody ?? [])]))
   for (const mut of ctx.graph.interveningMutations) {
     if (mut.seq <= minSeq || mut.seq >= ctx.pf.seq || excluded.has(mut.exchangeId)) continue
-    if (ctx.privControlKey && mut.exchangeId === ctx.privControlKey && !mut.isShareOrGrant) continue
-    if (mut.isShareOrGrant || mut.canonicalActor !== ctx.pf.canonicalActor) return true
+    const cf =
+      mut.exchangeId === ctx.privControlKey
+        ? ctx.graph.exchangesById.get(mut.exchangeId)
+        : undefined
+    if (!cf || ids.size === 0 || namesSelf(cf, ids)) return true
   }
   return false
 }
@@ -844,10 +841,10 @@ function validateServerPageGate(
     )
   }
   const excl = new Set([own.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
-  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl)) {
+  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p)) {
     return no(
       'intervening_role_mutation',
-      'intervening grant or other-principal mutation between denial witness and probe',
+      'intervening mutation (or actor-bound control) between denial witness and probe',
     )
   }
   return OK
@@ -924,10 +921,10 @@ function validateDynamicSiblingDenial(
     )
   }
   const excl = new Set([own.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
-  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl)) {
+  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p)) {
     return no(
       'intervening_role_mutation',
-      'intervening grant or other-principal mutation between sibling witness and probe',
+      'intervening mutation (or actor-bound control) between sibling witness and probe',
     )
   }
   const gap401 =
@@ -1015,21 +1012,13 @@ export const isDynamicDeleteProbe = (
   p.kind === 'dynamic_sibling_denial'
     ? p.probeEffectRank === 2
     : p.kind === 'server_page_gate' && (p.probeEffectRank === 2 || pf.method === 'DELETE')
-/** Retired Tier 3 (see {@link CausalEscalationPremise}): no causal mode is decidable at the wire boundary. */
-const validateCausalEscalation = (): DynamicCheckResult =>
-  no(
-    'invalid_causal_escalation_mode',
-    'premise-free causal_escalation is retired (self-service elevation is wire-undecidable)',
-  )
 export const validateDynamicPremise = (
   p: DynamicRolePremise,
   ctx: DynamicPremiseContext,
 ): DynamicCheckResult =>
   p.kind === 'server_page_gate'
     ? validateServerPageGate(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
-    : p.kind === 'dynamic_sibling_denial'
-      ? validateDynamicSiblingDenial(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
-      : validateCausalEscalation()
+    : validateDynamicSiblingDenial(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
 const bindsEntity = (f: FactExchange, eid: string): boolean =>
   !!requestTokens(f)?.has(eid) ||
   f.objectIds.includes(eid) ||
@@ -1043,8 +1032,6 @@ export function verifyDynamicReadback(
   rawAF: FactExchange,
   delEffect: boolean,
 ): DynamicCheckResult {
-  if (p.kind === 'causal_escalation')
-    return no('readback_operation_mismatch', 'dynamic premise readback requires reads')
   const ctx = withAttestedCarriers(rawCtx, p.attestedAuthHeaders),
     bF = ctx.graph.exchangesById.get(rawBF.exchangeId) ?? rawBF,
     aF = ctx.graph.exchangesById.get(rawAF.exchangeId) ?? rawAF

@@ -2,7 +2,7 @@
   "id": "r305-c32-review-c49-401-in-session-stepup-fp",
   "side": "fp",
   "archetype": "c49-rbac-dynamic-sibling-401-in-session-step-up",
-  "description": "C49-M2 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): the member sibling read returns a bare wire 401 that passes the carrier / teardown-header / post-denial alive / header-matched probe guards, but the same member principal issues an in-session non-read (step-up / re-authentication class) between the 401 and the probe on the same credential value. The 401 is then an authentication-strength gate the session cleared, not a role denial, so the guarded 401 witness must fail closed (sibling_401_denial_unguarded). Clean twin without the intervening member non-read still confirms.",
+  "description": "C49-M2 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): the member sibling read returns a bare wire 401 that passes the carrier / teardown-header / post-denial alive / header-matched probe guards, but the same member principal issues an in-session non-read (step-up / re-authentication class) between the 401 and the probe on the same credential value. The 401 is then an authentication-strength gate the session cleared, not a role denial, so the witness must fail closed (C59-W3-K4B: the actor's own in-window mutation now rejects first as intervening_role_mutation; sibling_401_denial_unguarded remains the 401 guard behind it). Clean twin without the intervening member non-read still confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
@@ -212,7 +212,7 @@
       "id": "fp-review-c49-401-in-session-step-up-post",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "sibling_401_denial_unguarded",
+      "expectedRejectedBy": "intervening_role_mutation",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",

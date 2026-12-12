@@ -49,7 +49,6 @@ import {
   type DynamicRolePremise,
 } from './intra-tenant-rbac-premises.ts'
 export type {
-  CausalEscalationPremise,
   DynamicEffectRank,
   DynamicRolePremise,
   DynamicSiblingDenialPremise,
