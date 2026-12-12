@@ -5,7 +5,6 @@
   "description": "Independent R3-05 review pin (C60 S1a): the walk over a non-JSON attested container (the decoded query map) used to report an exhaustive absence, so a marker the requester itself supplied in the query looked absent from the request and present only in the response. Analogue: bob's own search echoes his query marker back; nothing of alice's is disclosed and no control arm exists. A reflected requester-supplied value must never confirm a read disclosure.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/evidence-view/seal.ts",
       "src/server/kernel/evidence-view/types.ts",
       "src/server/kernel/evidence-view/wire-completeness.ts"
