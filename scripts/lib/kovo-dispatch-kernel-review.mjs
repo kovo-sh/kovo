@@ -12,8 +12,9 @@
  *      branch worktree, COMMITS >= 1 rejecting FP corpus pin and ends its final message with the single-line
  *      `KERNEL_REVIEW_VERDICT {...}` (commits + stdout are the only channels a pool-node session returns);
  *      the HOST owns the trailer bookkeeping (`kovo-dispatch-review-commit.mts`): on `pass` it validates the
- *      committed pin and adds the exact `Reviewed-by:` trailer commit (skipped when the reviewer's own trailer already passes the range
- *      checker); `reject` feeds the auto-revise flow below; a malformed verdict fails closed.
+ *      committed pin and adds the exact `Reviewed-by:` trailer commit (+ `Closes-post-review:` per branch-local open
+ *      `Post-review: pending` ID, also named in the brief; skipped when the reviewer's own trailer already passes
+ *      the range checker and nothing branch-local is open); `reject` feeds the auto-revise flow below; a malformed verdict fails closed.
  *      It runs on a pool node (`post-job-placement.mts`: remote-exec + pull-back onto the branch), on the
  *      dispatcher host only when no remote is eligible; step 3 always runs here on the pulled head.
  *   3. `check-kernel-review.ts --base main` (range) AND `--fail-on-pending` (backlog) must both pass.
@@ -47,7 +48,9 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { lookupKernelReviewMemo, recordKernelReviewPass } from './kernel-review-memo.mts'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
 import {
+  branchLocalOpenPostReviews,
   commitReviewVerdict,
+  postReviewClosePromptSection,
   REVIEW_VERDICT_MARKER,
   reviewVerdictFromStdout,
   reviewVerdictRejectionText,
@@ -544,8 +547,9 @@ function hostReviewCommit(job, verdict, fixesTrailers, { say, spawnSync, opts },
     )
     return null
   }
+  const closes = outcome.closedPostReviews.join(',') || '-'
   say(
-    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)}`,
+    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)} closes=${closes}`,
   )
   const moved = headMoved()
   return moved ? `host review commit failed attestation: ${moved}` : null
@@ -657,13 +661,18 @@ export function runKernelReviewChain(job, deps) {
     const { stream, branch } = job
     const fixesTrailers = fixesOf()
     if (!fixesTrailers) return { detail: noFixes, rejection: null }
-    const prompt = buildKernelReviewPrompt({
+    // Branch-local `Post-review: pending` IDs the full-range review must close on `pass` (never base IDs).
+    const wt = { worktree: job.localWorktree, spawnSync, env: opts.env }
+    const open = branchLocalOpenPostReviews(wt, KERNEL_REVIEW_BASE)
+    if (typeof open === 'string') return { detail: `post-review scan: ${open}`, rejection: null }
+    const brief = buildKernelReviewPrompt({
       stream,
       branch,
       kernelFiles,
       fixesTrailers,
       coverageGap,
     })
+    const prompt = brief + postReviewClosePromptSection(open, KERNEL_REVIEW_BASE)
     say(
       `[kovo-dispatch] KERNEL_REVIEW_START job=${stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL} pass=${pass}`,
     )
