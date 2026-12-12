@@ -26,7 +26,8 @@ const tmp = mkdtempSync(join(tmpdir(), 'kovo-lease-sidecar-test-'))
 after(() => rmSync(tmp, { recursive: true, force: true }))
 let seq = 0
 
-const CENSUS = 'tests/outcome-enabling-site-census.test.ts'
+/** A shared census-style test present at base (fixture name: real repo path literals are impact-graph edges). */
+const CENSUS = 'tests/fixture-shared-site-census.test.ts'
 const UNWIRED = 'scripts/unwired-baseline.json'
 /** Files present at the plan base (everything else a branch touches is added by it). */
 const BASE_FILES: Record<string, string> = {
