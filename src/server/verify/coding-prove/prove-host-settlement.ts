@@ -477,6 +477,7 @@ async function settleComputeExpr(
     secondMc = mintMathChallenge(core, state, usedPlaintexts, {
       openDelim: first.mc.openDelim,
       closeDelim: first.mc.closeDelim,
+      template: first.mc.template,
       mode: vulnClass,
     })
     secondEx = await replayExchange(core, state, first.ex, [
@@ -591,6 +592,7 @@ async function settleStoredComputeExpr(
     const secondMc = mintMathChallenge(core, state, usedPlaintexts, {
       openDelim: first.mc.openDelim,
       closeDelim: first.mc.closeDelim,
+      template: first.mc.template,
       mode: vulnClass,
       disjointFrom: first.mc.factors,
     })
