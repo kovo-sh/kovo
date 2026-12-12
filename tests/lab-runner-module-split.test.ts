@@ -35,7 +35,19 @@ export type LabRunnerFacadeTypes = [
   StartLabTargetParams,
 ]
 
-/** The pre-split module's runtime export surface, byte-for-byte. */
+/** C58 `legacy-lab-symbol` bans: tolerated on the facade only until the cutover deletes them, never pinned as surface. */
+const C58_RETIRING_LAB_SYMBOLS: ReadonlySet<string> = new Set([
+  'LAB_PROXY_SCRIPT',
+  'detectLabDatabaseKind',
+  'resolveStartCommand',
+])
+function liveExportKeys(mod: object): string[] {
+  return Object.keys(mod)
+    .filter(key => !C58_RETIRING_LAB_SYMBOLS.has(key))
+    .sort()
+}
+
+/** The pre-split module's runtime export surface, byte-for-byte (minus the C58-retired lab path). */
 const FACADE_VALUE_EXPORTS = [
   'ContainerSupervisor',
   'DEFAULT_LAB_CPUS',
@@ -48,7 +60,6 @@ const FACADE_VALUE_EXPORTS = [
   'LAB_PATHS',
   'LAB_PROXY_IMAGE_DEFAULT',
   'LAB_PROXY_IMAGE_ENV',
-  'LAB_PROXY_SCRIPT',
   'LabRunner',
   'MAX_LAB_CPUS',
   'MAX_LAB_MEMORY_LIMIT_MB',
@@ -65,7 +76,6 @@ const FACADE_VALUE_EXPORTS = [
   'createLoopbackSocketForwarder',
   'defaultLabDatabasePort',
   'deriveHealthPathFromHealthcheck',
-  'detectLabDatabaseKind',
   'getSharedContainerSupervisor',
   'getSharedLabRunner',
   'labBootTimeoutMs',
@@ -137,7 +147,7 @@ function withTempDir(fn: (dir: string) => void): void {
 
 describe('lab-runner facade split', () => {
   test('facade keeps the exact pre-split runtime export surface', () => {
-    assert.deepEqual(Object.keys(facade).sort(), [...FACADE_VALUE_EXPORTS].sort())
+    assert.deepEqual(liveExportKeys(facade), [...FACADE_VALUE_EXPORTS].sort())
   })
 
   test('re-exports are the sub-module-owned bindings, not copies', () => {
