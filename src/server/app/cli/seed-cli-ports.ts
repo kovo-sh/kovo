@@ -35,7 +35,6 @@ import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CrownJewelAsset } from '../../engine/engine-types.ts'
 import { createStallCreditedRunTimeHorizon } from '../../engine/coding-swarm/seam-contracts.ts'
-import { assertV9ModelConfigured } from '../../engine/live-adapters.ts'
 import { assertRunLimit, checkRunLimit } from '../../engine/live-egress.ts'
 import { isTextOnlySettle, readAssistantOutput } from '../../engine/live-transcript-writer.ts'
 import type { V9LiveMetrics } from '../../engine/live-bootstrap.ts'
@@ -538,7 +537,7 @@ interface SeedSynthSession {
 
 /**
  * One synthesis run in the store (project seeded with the explored lab origin, run budget = operator budget) and the
- * shared live turn driver bound to it with the synthesizer's tool schemas. No tactical profile fails closed here.
+ * shared live turn driver bound to it with the synthesizer's tool schemas. No tactical profile fails closed first.
  */
 function openSeedSynthSession(
   host: SeedSynthModelHost,
@@ -546,7 +545,13 @@ function openSeedSynthSession(
   req: SeedSynthTurnRequest,
 ): SeedSynthSession {
   const storage = host.openStore()
-  const profiles = host.profiles(storage)
+  const pool = resolveProfilePoolForRole('tactical', host.profiles(storage))
+  // Fail closed before any store write: no orphan synthesis run row without a model to drive it.
+  if (pool.length === 0)
+    throw new Error(
+      'SEED_SYNTH_MODEL_REQUIRED: kovo seed synthesize needs an enabled model profile (tactical role); ' +
+        'save one with `kovo model save`.',
+    )
   const name = 'kovo seed synthesize'
   const project = storage.createProject({
     requestId: randomUUID(),
@@ -567,7 +572,6 @@ function openSeedSynthSession(
     workerMaxTurns: 1,
   })
   const run = storage.run(runId)
-  assertV9ModelConfigured(storage, run, profiles)
   const { signal } = host
   const maxDurationMs = Math.max(0, req.deadlineMs - Date.now())
   const horizon = createStallCreditedRunTimeHorizon({
@@ -589,7 +593,7 @@ function openSeedSynthSession(
     storage,
     signal,
     run,
-    pool: resolveProfilePoolForRole('tactical', profiles),
+    pool,
     secrets: [],
     metrics,
     horizon,

@@ -292,6 +292,7 @@ describe('c57 seed synthesize port', () => {
       containerExec: { kind: 'denied', reason: 'none' },
       browser: { kind: 'unavailable', reason: 'none' },
     })
-    await assert.rejects(port.driver(req), /V9_MODEL_REQUIRED/)
+    await assert.rejects(port.driver(req), /SEED_SYNTH_MODEL_REQUIRED/)
+    assert.deepEqual(storage.listRunsForTenant('default'), [], 'no orphan synthesis run row')
   })
 })
