@@ -4,6 +4,7 @@
  * node kind, field name, or keyword token of the pinned `@vscode/tree-sitter-wasm` grammar (pinned by
  * `tests/polyglot-specs-grammar-validity.test.ts`); no framework, library, or authorization vocabulary.
  *
+ * A `constructor_initializer` has no callee field: its callee is the `base` / `this` keyword before the argument list.
  * Call-form exits (`Environment.Exit`) are ordinary `invocation_expression`s; the grammar has no exit statement.
  */
 import type { SyntaxLang } from '../polyglot-ir.ts'
@@ -44,7 +45,8 @@ export const CSHARP_SYNTAX_SPEC = {
     parameter: ['parameter', 'implicit_parameter'],
     annotation: ['attribute_list', 'attribute'],
     closure: ['lambda_expression', 'anonymous_method_expression'],
-    call: ['invocation_expression'],
+    // `: base(...)` / `: this(...)` constructor initializers lower as a leading call of the constructor body.
+    call: ['invocation_expression', 'constructor_initializer'],
     construct: [
       'object_creation_expression',
       'implicit_object_creation_expression',

@@ -14,6 +14,11 @@
  * Bounds: each wait is clamped to `min(POLYGLOT_PARSE_BUDGETS.callTimeoutMs, remaining run deadline)`; the worker
  * writes `done` / `fault` inside `try/finally`, so a faulting parse wakes the wait at once. A fault, timeout, leaked
  * tree, or `arrayBuffers > wasmRecycleBytes` tears the lane down; the next call respawns through the same admission.
+ *
+ * Unattached lane: discovery may not load the runtime pool itself (layer DAG), so with no pool registered (or any other
+ * attach rejection) the worker never attaches. The first call then ends on its wait bound; once the attach rejection
+ * lands, every later call of the phase fails fast as `parse_fault` carrying the exact rejection message instead of
+ * blocking a full call deadline per file. `closePolyglotParseClient` clears it for the next phase.
  */
 import { extname } from 'node:path'
 import { deserialize, serialize } from 'node:v8'
@@ -114,11 +119,16 @@ const lane = openComputeWorkerLane(ROUTE)
 interface Session {
   readonly channel: SharedArrayBuffer
   readonly control: Int32Array
+  /** Client phase that spawned the session: a rejection after `closePolyglotParseClient` never faults the next phase. */
+  readonly phase: number
   /** Set before this client tears the lane down, so the attach task's expected rejection stays quiet. */
   retired: boolean
 }
 
 let session: Session | null = null
+let phase = 0
+/** Exact rejection of an attach task whose worker never attached in this phase; later calls fail fast with it. */
+let attachFault: string | null = null
 
 export interface PolyglotParseClientStats {
   /** Worker sessions spawned through the pool (0 on runs without a polyglot file). */
@@ -146,16 +156,22 @@ export function polyglotParseClientStats(): PolyglotParseClientStats {
 
 function spawnSession(): Session {
   const channel = createPolyglotChannel()
-  const next: Session = { channel, control: new Int32Array(channel, 0, 2), retired: false }
+  const next: Session = {
+    channel,
+    control: new Int32Array(channel, 0, 2),
+    phase,
+    retired: false,
+  }
   counters.spawns++
   // `lane.run` spawns the worker and posts the attach task synchronously; the ack only releases the pool slot.
   lane.run<unknown>(POLYGLOT_CHANNEL.attachTask, { channel }, {}).then(
     () => undefined,
     (err: unknown) => {
       if (session === next) session = null
+      const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+      if (next.phase === phase) attachFault = message
       if (next.retired) return
       next.retired = true
-      const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
       console.warn(
         `[polyglot-client] polyglot_parse_worker_detached ${JSON.stringify({ message })}`,
       )
@@ -262,6 +278,9 @@ function lowerInWorker(
       observed: key.byteLength,
     }
   }
+  if (attachFault !== null) {
+    return parseFault(source, key, lang, `polyglot parse worker never attached: ${attachFault}`)
+  }
   const remainingMs = deadlineAtMs - Date.now()
   if (remainingMs <= 0)
     return parseFault(source, key, lang, 'run deadline exhausted before the polyglot parse call')
@@ -334,6 +353,8 @@ export function createPolyglotLowerFn(budget: PolyglotLowerBudget): SyntaxLowerF
 export async function closePolyglotParseClient(): Promise<void> {
   const current = session
   session = null
+  phase++
+  attachFault = null
   if (current !== null) current.retired = true
   await lane.teardown({ kind: 'phase_complete' })
 }

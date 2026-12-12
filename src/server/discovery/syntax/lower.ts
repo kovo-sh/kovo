@@ -28,7 +28,14 @@ import type {
 } from './polyglot-ir.ts'
 import { literalBindings } from './flow.ts'
 import type { GO_SYNTAX_SPEC } from './specs/go.ts'
-import { phpSourcePoint, type PhpParseSource } from './specs/php.ts'
+import {
+  phpIncludePath,
+  phpSourcePoint,
+  PHP_SWITCH_DISPATCH,
+  type PhpParseSource,
+  type SwitchDispatch,
+  type SwitchDispatchForm,
+} from './specs/php.ts'
 
 type KindCategory = keyof typeof GO_SYNTAX_SPEC.kinds
 type FieldRole = keyof typeof GO_SYNTAX_SPEC.fields
@@ -86,6 +93,25 @@ const LIST_TOKENS = new Set(['[', ']', '(', ')', ','])
 const ASSIGN_OP = /^(?:[^=!<>]*[^=!<>]=|=|:=)$/
 const DECL_CATEGORIES = ['function', 'typeDeclaration', 'variable', 'constant'] as const
 const SPREAD_TOKENS = new Set(['*', '**', '...', '&'])
+const KEYWORD_TOKEN = /^[A-Za-z_]\w*$/
+
+/** Language-defined lowering semantics the category spec cannot express; `null` = the language defines none yet. */
+interface LangLowering {
+  /** `switch`-category nodes that lower to an if-chain (others stay `Opaque`). */
+  readonly switchDispatch: SwitchDispatch | null
+  /** Static module path of a non-literal import operand (e.g. a concatenated include path), else `null`. */
+  readonly importPath: ((operand: Expr) => string | null) | null
+}
+
+const NO_LANG_LOWERING: LangLowering = { switchDispatch: null, importPath: null }
+const LANG_LOWERING: Readonly<Record<SyntaxLang, LangLowering>> = {
+  go: NO_LANG_LOWERING,
+  python: NO_LANG_LOWERING,
+  ruby: NO_LANG_LOWERING,
+  java: NO_LANG_LOWERING,
+  php: { switchDispatch: PHP_SWITCH_DISPATCH, importPath: phpIncludePath },
+  csharp: NO_LANG_LOWERING,
+}
 
 /** Snapshot the cursor's current tree (iterative: the CST depth never touches the JS call stack). */
 function snapshot(cursor: SyntaxCursor, parsed: PhpParseSource, errors: Span[]): Cst {
@@ -166,10 +192,14 @@ class Lowering {
   private readonly spec: PolyglotSyntaxSpec
   private readonly source: string
   private readonly kindIndex: ReadonlyMap<string, ReadonlySet<KindCategory>>
+  private readonly lang: LangLowering
+  /** Imports met in statement / expression position (PHP `require`, a function-local `import`), by raw start. */
+  private readonly nestedImports = new Map<number, ImportFact[]>()
 
   constructor(spec: PolyglotSyntaxSpec, source: string) {
     this.spec = spec
     this.source = source
+    this.lang = LANG_LOWERING[spec.lang]
     const index = new Map<string, Set<KindCategory>>()
     for (const category of Object.keys(spec.kinds) as KindCategory[]) {
       for (const kind of spec.kinds[category])
@@ -249,13 +279,18 @@ class Lowering {
       else topLevel.push(...this.stmt(n))
     }
     for (const child of this.kids(root)) visit(child)
+    const nested = [...this.nestedImports.values()].flat()
+    const imports =
+      nested.length === 0
+        ? out.imports
+        : [...out.imports, ...nested].sort((a, b) => a.span.startOffset - b.span.startOffset)
     return {
       kind: 'parsed',
       lang: this.spec.lang,
       rel: input.rel,
       key: input.key,
       namespace: out.namespace,
-      imports: out.imports,
+      imports,
       consts: literalBindings(out.decls, null),
       decls: out.decls,
       topLevel,
@@ -294,8 +329,13 @@ class Lowering {
       return names.map(nm => ({ source: nm.name, alias: nm.alias, names: [], wildcard, span }))
     }
     const lit = this.is(sourceNode, 'string') ? this.stringExpr(sourceNode) : null
-    const source = lit?.kind === 'string' ? lit.value : this.text(sourceNode)
-    return [{ source: source.replace(/\s+/g, ''), alias, names, wildcard, span: n.span }]
+    const folded =
+      lit === null && this.lang.importPath !== null
+        ? this.lang.importPath(this.expr(sourceNode))
+        : null
+    const source = lit?.kind === 'string' ? lit.value : (folded ?? this.text(sourceNode))
+    const written = folded ?? source.replace(/\s+/g, '')
+    return [{ source: written, alias, names, wildcard, span: n.span }]
   }
 
   /** Children matching `want`, looking through grouping-only wrappers (`import_spec_list`, `variable_declaration`). */
@@ -341,6 +381,12 @@ class Lowering {
       receiverNode === null
         ? null
         : (this.params(receiverNode)[0] ?? this.param(receiverNode, receiverNode, null, []))
+    // Header calls between the signature and the body (C# `: base(...)`) run first: they lead the body.
+    const leading = this.kids(n)
+      .filter(c => c.field === null && this.is(c, 'call'))
+      .filter(c => bodyNode === null || c.rawEnd <= bodyNode.rawStart)
+      .flatMap(c => this.stmt(c))
+    const body = bodyNode === null ? null : this.stmts(bodyNode)
     return {
       kind: 'function',
       name: this.text(nameNode),
@@ -348,7 +394,7 @@ class Lowering {
       params: this.params(this.field(n, 'parameters')),
       annotations: this.annotationsOf(n),
       modifiers: this.modifiersOf(n),
-      body: bodyNode === null ? null : this.stmts(bodyNode),
+      body: body === null && leading.length === 0 ? null : [...leading, ...(body ?? [])],
       nameSpan: nameNode.span,
       span: n.span,
     }
@@ -516,9 +562,12 @@ class Lowering {
     }
     if (this.is(n, 'block')) return this.stmts(n)
     if (n.error) return [this.opaque(n)]
+    const dispatch = this.dispatchOf(n)
+    if (dispatch !== null)
+      return this.dispatchStmts(n, dispatch, (expr, span) => exprStmt(expr, span))
     if (this.is(n, 'branch') && this.field(n, 'consequence') !== null) return this.ifStmt(n)
     if (this.is(n, 'loop')) return [this.loopStmt(n)]
-    if (this.is(n, 'return')) return [{ kind: 'return', value: this.firstExpr(n), span: n.span }]
+    if (this.is(n, 'return')) return this.returnStmts(n)
     if (this.is(n, 'throw')) return [this.throwStmt(n)]
     if (this.is(n, 'exit')) return [{ kind: 'throw', value: this.firstExpr(n), span: n.span }]
     if (this.is(n, 'try')) return [this.tryStmt(n, this.kids(n))]
@@ -538,6 +587,18 @@ class Lowering {
     return [e.kind === 'opaque' ? e : { kind: 'expr', expr: e, span: n.span }]
   }
 
+  private returnStmts(n: Cst): Stmt[] {
+    const valueNode = this.kids(n)[0]
+    const dispatch = valueNode === undefined ? null : this.dispatchOf(valueNode)
+    if (valueNode !== undefined && dispatch !== null)
+      return this.dispatchStmts(valueNode, dispatch, (value, span) => ({
+        kind: 'return',
+        value,
+        span,
+      }))
+    return [{ kind: 'return', value: this.firstExpr(n), span: n.span }]
+  }
+
   private firstExpr(n: Cst): Expr | null {
     const first = this.kids(n)[0]
     return first === undefined ? null : this.expr(first)
@@ -552,6 +613,17 @@ class Lowering {
       )
       const declares = op !== undefined && this.text(op) === ':='
       const targets = target.type === valueNode.type ? [this.expr(target)] : this.listItems(target)
+      const dispatch = this.dispatchOf(valueNode)
+      if (dispatch !== null) {
+        const assign = (value: Expr, span: Span): Stmt => ({
+          kind: 'assign',
+          targets,
+          value,
+          declares,
+          span,
+        })
+        return this.dispatchStmts(valueNode, dispatch, assign)
+      }
       return [{ kind: 'assign', targets, value: this.expr(valueNode), declares, span: n.span }]
     }
     return this.variableDecls(n).map((d): Stmt => {
@@ -598,6 +670,112 @@ class Lowering {
     ]
   }
 
+  /** The dispatch form of a healthy `switch`-category node the language lowers to an if-chain, else `null`. */
+  private dispatchOf(n: Cst): SwitchDispatchForm | null {
+    const dispatch = this.lang.switchDispatch
+    if (dispatch === null || n.error || !this.is(n, 'switch')) return null
+    return dispatch.forms.find(f => f.grammarKind === n.type) ?? null
+  }
+
+  /**
+   * Lowers a switch / match to an if-chain: each arm tests `subject <compare> label` (the labels of one arm and of
+   * the empty arms falling into it joined by `||`), the default arm becomes the final `else` (a throw when unmatched
+   * arms throw). `place` puts an expression arm's result in statement position (`$r = match`, `return match`). An
+   * arm shape the chain cannot express without duplicating statements (code falling into the next arm, a default
+   * reached by fallthrough, a label-less non-default arm) keeps the whole construct `Opaque`.
+   */
+  private dispatchStmts(
+    n: Cst,
+    form: SwitchDispatchForm,
+    place: (result: Expr, span: Span) => Stmt,
+  ): Stmt[] {
+    const dispatch = this.lang.switchDispatch
+    const subjectNode = this.field(n, 'subject')
+    const body = this.field(n, 'body')
+    if (dispatch === null || subjectNode === null || body === null) return [this.opaque(n)]
+    const arms = this.kids(body)
+    if (arms.some(a => !this.is(a, 'switchCase'))) return [this.opaque(n)]
+    const subject = this.expr(subjectNode)
+    const labeled: { readonly test: Expr; readonly then: Stmt[]; readonly span: Span }[] = []
+    const defaults: Stmt[][] = []
+    let pending: Expr[] = []
+    for (const [i, arm] of arms.entries()) {
+      const labelNodes = arm.children.filter(
+        c => c.field !== null && dispatch.labelFields.includes(c.field),
+      )
+      const resultNode = arm.children.find(
+        c => c.field !== null && dispatch.resultFields.includes(c.field),
+      )
+      const isDefault = dispatch.defaultArms.includes(arm.type)
+      const labels = [
+        ...pending,
+        ...labelNodes.flatMap(c => (this.container(c) ? this.kids(c) : [c])).map(c => this.expr(c)),
+      ]
+      const stmtNodes = this.kids(arm).filter(c => c.field === null)
+      const last = stmtNodes.at(-1)
+      const broke = last !== undefined && dispatch.breakKinds.includes(last.type)
+      const exits =
+        last !== undefined && (['return', 'throw', 'exit'] as const).some(k => this.is(last, k))
+      const empty = resultNode === undefined && stmtNodes.length === 0
+      const lastArm = i === arms.length - 1
+      if (isDefault ? labels.length > 0 : labels.length === 0) return [this.opaque(n)]
+      if (form.fallthrough && empty && !lastArm) {
+        if (isDefault) return [this.opaque(n)]
+        pending = labels
+        continue
+      }
+      if (form.fallthrough && !broke && !exits && !lastArm) return [this.opaque(n)]
+      pending = []
+      const then =
+        resultNode !== undefined
+          ? this.armResult(resultNode, place)
+          : (broke ? stmtNodes.slice(0, -1) : stmtNodes).flatMap(c => this.stmt(c))
+      if (isDefault) defaults.push(then)
+      else
+        labeled.push({ test: this.armTest(form, subject, labels, arm.span), then, span: arm.span })
+    }
+    const [fallback, ...extra] = defaults
+    if (extra.length > 0) return [this.opaque(n)]
+    const unmatched: Stmt[] = form.unmatchedThrows
+      ? [{ kind: 'throw', value: null, span: n.span }]
+      : []
+    return labeled.reduceRight<Stmt[]>(
+      (otherwise, arm, i) => [
+        {
+          kind: 'if',
+          test: arm.test,
+          then: arm.then,
+          otherwise,
+          span: i === 0 ? n.span : arm.span,
+        },
+      ],
+      fallback ?? unmatched,
+    )
+  }
+
+  private armResult(n: Cst, place: (result: Expr, span: Span) => Stmt): Stmt[] {
+    if (this.is(n, 'throw') || this.is(n, 'exit')) return this.stmt(n)
+    return [place(this.expr(n), n.span)]
+  }
+
+  private armTest(
+    form: SwitchDispatchForm,
+    subject: Expr,
+    labels: readonly Expr[],
+    span: Span,
+  ): Expr {
+    const compare = labels.map((label): Expr => ({
+      kind: 'binary',
+      op: form.compare,
+      left: subject,
+      right: label,
+      span: label.span,
+    }))
+    const [first, ...rest] = compare
+    if (first === undefined) return { kind: 'opaque', grammarType: 'unlabeled_arm', span }
+    return rest.reduce((left, right) => ({ kind: 'binary', op: '||', left, right, span }), first)
+  }
+
   private loopStmt(n: Cst): Stmt {
     const body = this.field(n, 'body') ?? this.kids(n).find(c => this.is(c, 'block')) ?? null
     const headNode = this.field(n, 'condition') ?? this.field(n, 'value')
@@ -640,6 +818,12 @@ class Lowering {
 
   private expr(n: Cst): Expr {
     if (n.error) return this.opaque(n)
+    if (this.is(n, 'import')) {
+      // An import in expression position (PHP `require`) still binds the file: record it, keep its place opaque.
+      if (!this.nestedImports.has(n.rawStart))
+        this.nestedImports.set(n.rawStart, this.importFacts(n))
+      return this.opaque(n)
+    }
     if (this.is(n, 'call')) {
       const hasArgs =
         this.fields(n, 'arguments').length > 0 || this.kids(n).some(c => this.is(c, 'argumentList'))
@@ -700,14 +884,27 @@ class Lowering {
   private call(n: Cst): Expr {
     const calleeNode = this.field(n, 'callee')
     const receiverNode = this.field(n, 'callReceiver')
-    if (calleeNode === null) return this.opaque(n)
+    const keyword = calleeNode === null ? this.keywordCallee(n) : null
+    if (calleeNode === null && keyword === null) return this.opaque(n)
     const callee =
-      receiverNode === null ? this.expr(calleeNode) : this.member(receiverNode, calleeNode, n.span)
+      calleeNode === null
+        ? (keyword ?? this.opaque(n))
+        : receiverNode === null
+          ? this.expr(calleeNode)
+          : this.member(receiverNode, calleeNode, n.span)
     const argNodes = this.fields(n, 'arguments')
     const lists =
       argNodes.length > 0 ? argNodes : this.kids(n).filter(c => this.is(c, 'argumentList'))
     const args = lists.flatMap(l => (this.is(l, 'argumentList') ? this.argList(l) : [this.arg(l)]))
     return { kind: 'call', callee, args, span: n.span }
+  }
+
+  /** A call with no callee field names its callee by the keyword token right before its arguments (`base(...)`). */
+  private keywordCallee(n: Cst): Expr | null {
+    const at = n.children.findIndex(c => this.is(c, 'argumentList'))
+    const token = at > 0 ? n.children[at - 1] : undefined
+    if (token === undefined || token.named || !KEYWORD_TOKEN.test(this.text(token))) return null
+    return { kind: 'ident', name: this.text(token), span: token.span }
   }
 
   private member(object: Cst, property: Cst, span: Span): Expr {
@@ -770,6 +967,9 @@ class Lowering {
     return { kind: 'string', value, span: n.span }
   }
 }
+
+const exprStmt = (expr: Expr, span: Span): Stmt =>
+  expr.kind === 'opaque' ? expr : { kind: 'expr', expr, span }
 
 const formOf = (spec: PolyglotSyntaxSpec, kind: string): TypeForm | null =>
   (Object.keys(spec.typeForm) as TypeForm[]).find(form => spec.typeForm[form].includes(kind)) ??

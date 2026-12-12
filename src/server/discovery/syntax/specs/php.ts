@@ -6,7 +6,7 @@
  *
  * `exit(...)` parses as `exit_statement`; its alias `die(...)` parses as an ordinary `function_call_expression`.
  */
-import type { SyntaxLang } from '../polyglot-ir.ts'
+import type { Expr, SyntaxLang } from '../polyglot-ir.ts'
 
 export const PHP_SYNTAX_SPEC = {
   lang: 'php' satisfies SyntaxLang,
@@ -119,6 +119,76 @@ export const PHP_SYNTAX_SPEC = {
   /** Visibility is spelled by keyword tokens inside a `visibility_modifier` node. */
   visibility: { kind: 'modifier_tokens', tokens: ['public', 'protected', 'private'] },
 } as const
+
+/** How one `switch`-category grammar kind dispatches to its arms (read by the if-chain lowering in `../lower.ts`). */
+export interface SwitchDispatchForm {
+  readonly grammarKind: string
+  /** IR binary operator comparing the subject with one arm label, as the language spells it. */
+  readonly compare: string
+  /** C-style arms: control falls into the next arm unless the arm ends in a `breakKinds` / exiting statement. */
+  readonly fallthrough: boolean
+  /** No arm matched and there is no default arm: the construct itself throws. */
+  readonly unmatchedThrows: boolean
+}
+
+/** Arm-level grammar facts of the language's `switch` category (field names / node kinds of the pinned grammar). */
+export interface SwitchDispatch {
+  readonly forms: readonly SwitchDispatchForm[]
+  /** Arm fields holding the label expressions (a grouping-only list node contributes each item). */
+  readonly labelFields: readonly string[]
+  /** Arm fields holding an expression-arm result (`match` arms); statement arms carry plain statement children. */
+  readonly resultFields: readonly string[]
+  readonly defaultArms: readonly string[]
+  readonly breakKinds: readonly string[]
+}
+
+/**
+ * PHP `switch` compares loosely (`==`) and falls through until `break`; PHP 8 `match` compares strictly (`===`), never
+ * falls through, and throws `UnhandledMatchError` when no arm matches.
+ */
+export const PHP_SWITCH_DISPATCH: SwitchDispatch = {
+  forms: [
+    { grammarKind: 'switch_statement', compare: '==', fallthrough: true, unmatchedThrows: false },
+    { grammarKind: 'match_expression', compare: '===', fallthrough: false, unmatchedThrows: true },
+  ],
+  labelFields: ['value', 'conditional_expressions'],
+  resultFields: ['return_expression'],
+  defaultArms: ['default_statement', 'match_default_expression'],
+  breakKinds: ['break_statement'],
+}
+
+/** Directory of the including file in a folded include path (PHP's `__DIR__`, equal to `dirname(__FILE__)`). */
+export const PHP_INCLUDE_DIR = '__DIR__'
+
+/**
+ * Static path of a `require` / `include` (`_once`) operand: string literals joined by `.`, with `__DIR__`,
+ * `dirname(__FILE__)` and `dirname(__DIR__)` folded onto {@link PHP_INCLUDE_DIR}; `null` when any part is dynamic.
+ * Magic constants and function names are case-insensitive in PHP.
+ */
+export function phpIncludePath(e: Expr): string | null {
+  switch (e.kind) {
+    case 'string':
+      return e.value
+    case 'binary': {
+      if (e.op !== '.') return null
+      const [left, right] = [phpIncludePath(e.left), phpIncludePath(e.right)]
+      return left === null || right === null ? null : `${left}${right}`
+    }
+    case 'ident':
+      return e.name.toUpperCase() === PHP_INCLUDE_DIR ? PHP_INCLUDE_DIR : null
+    case 'call': {
+      const [only, ...more] = e.args
+      const fn = e.callee.kind === 'ident' ? e.callee.name.replace(/^\\/, '').toLowerCase() : null
+      if (fn !== 'dirname' || only === undefined || more.length > 0 || only.value.kind !== 'ident')
+        return null
+      const of = only.value.name.toUpperCase()
+      if (of === '__FILE__') return PHP_INCLUDE_DIR
+      return of === PHP_INCLUDE_DIR ? `${PHP_INCLUDE_DIR}/..` : null
+    }
+    default:
+      return null
+  }
+}
 
 /** Open tag prepended to a tag-less fragment so the grammar parses it as code instead of inline `text`. */
 export const PHP_FRAGMENT_OPEN_TAG = '<?php '
