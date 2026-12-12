@@ -122,7 +122,9 @@ function custodyWith(cookie: PersonaCookieRecord | null): CorsPersonaCustody {
         bundle: { cookies: [cookie] },
       }
     : null
-  return new Map([[PERSONA, { session }]])
+  return new Map([
+    [PERSONA, { authKind: 'login' as const, secret: '', originAllowlist: [], session }],
+  ])
 }
 
 const sessionCookie = (sameSite: 'None' | 'Lax'): PersonaCookieRecord => ({

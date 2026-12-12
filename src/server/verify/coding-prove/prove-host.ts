@@ -85,6 +85,7 @@ import {
   type OracleCapabilityStatus,
 } from './prove-preflight-linter.ts'
 import { peerPairTenantCountOf } from './prove-peer-tier-topology.ts'
+import { corsBrowserWitnessDryRunLines } from './prove-dry-run.ts'
 import {
   fileBoundaryModeCapability,
   fileBoundaryOracleCapability,
@@ -543,6 +544,7 @@ export class CodingProveHost {
     if ('rejected' in preflight) return preflight.rejected
     const { input } = preflight
     const checklist = proofContractChecklist(input)
+    const capabilities = corsBrowserWitnessDryRunLines(this.core.browser, input)
     const reasonCode = checklist.ready ? 'dry_run_ready' : 'dry_run_contract_gaps'
     const lead =
       input.script === ''
@@ -554,7 +556,7 @@ export class CodingProveHost {
       round: 1,
       failedStage: PROVE_DRY_RUN_STAGE,
       reasonCode,
-      hint: [lead, ...checklist.lines].join('\n'),
+      hint: [lead, ...checklist.lines, ...capabilities].join('\n'),
       ...(checklist.expectedRoles ? { expectedRoles: checklist.expectedRoles } : {}),
     }
   }
