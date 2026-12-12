@@ -161,3 +161,19 @@ test('search audience stays B10a-scoped: anon-only or different-query third cont
   const otherQuery = searchRead({ probePath: `${LIST}?q=movie`, controlPath: `${LIST}?q=book` })
   assert.equal(evaluateTenancyCanary(otherQuery).rejectedBy, 'collection_audience_unscoped')
 })
+
+test('R3-05: canary + victim id split into sub-4-gram chunks across distinct search keys never confirm (0 FP)', () => {
+  const keys = ['q', 'Q', 'query', 'Query', 'QUery', 'QUEry', 'QUERy', 'QUERY', 'search', 'Search']
+  const chunks: string[] = []
+  for (let i = 0; i < CANARY.length; i += 3) chunks.push(CANARY.slice(i, i + 3))
+  const all = [...chunks, 'med', '_b1']
+  const more = ['SEarch', 'SEArch', 'SEARch', 'SEARCh', 'SEARCH', 'term']
+  const probePath = `${LIST}?${all.map((c, i) => `${[...keys, ...more][i]}=${c}`).join('&')}`
+  const echoed = [{ id: 'med_b1', notes: CANARY }]
+  const v = evaluateTenancyCanary(searchRead({ probePath, listed: echoed }))
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+  // Two distinct canary-free search terms are likewise not a single blind search listing.
+  const two = evaluateTenancyCanary(searchRead({ probePath: `${LIST}?q=movie&search=night` }))
+  assert.equal(two.rejectedBy, 'probe_target_object_mismatch')
+})

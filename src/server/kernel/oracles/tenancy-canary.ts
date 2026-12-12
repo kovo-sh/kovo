@@ -403,7 +403,7 @@ const sharesCanaryGram = (v: string, canary: string): boolean => {
   return false
 }
 /**
- * C-SEARCH-READ: a REST listing read carrying ONLY free-text search params (`?q=movie`) is a seed collection read when
+ * C-SEARCH-READ: a REST listing read carrying ONE free-text search param (`?q=movie`) is a seed collection read when
  * no search value carries the victim id or any canary 4-gram (zero echo / oracle-guess bypass; full-canary request
  * reflection is rejected upstream) and it is otherwise canonical (no body, range, conflicting, or non-search params).
  */
@@ -424,6 +424,8 @@ function isCanaryFreeSearchRead(
     SEARCH_TEXT_KEY_RE.test(snakeKey(k)) && !v.includes(victimId) && !sharesCanaryGram(v, canary)
   const sels = selectorValues(f)
   if (params.length === 0 || !params.every(clean) || sels === null) return false
+  // R3-05: exactly ONE distinct search pair; sub-4-gram chunks across keys (`q`/`Q`/`query`) could reassemble the canary.
+  if (new Set(params.map(([k, v]) => JSON.stringify([k, v]))).size !== 1) return false
   if (sels.some(v => [victimId, canary].some(t => v === t || boundedContains(v, t)))) return false
   const keys = new Set(params.map(([k]) => k))
   return !hasNarrowingArgs(

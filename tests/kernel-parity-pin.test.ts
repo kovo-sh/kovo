@@ -344,6 +344,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-seed-collection-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
   'r305-tenancy-search-query-reflected-canary-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
   'r305-tenancy-search-query-canary-fragment-guess-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  // R3-05 review: canary + victim id split into sub-4-gram chunks across case-variant search keys, reassembled by echo.
+  'r305-tenancy-search-query-split-key-reassembly-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
   // C56-M7B: login-gated template gallery clone (served authenticated direct read) / display-name directory listing.
   'r305-c56-derived-copy-template-gallery-and-directory-fp': {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
