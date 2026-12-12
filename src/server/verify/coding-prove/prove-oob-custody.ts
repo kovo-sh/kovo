@@ -492,7 +492,7 @@ function handWrittenInternalUrlFact(
   )
   const planes = [probe.pathAndQuery, probe.rawRequestBody ?? ''].flatMap(v => [
     v,
-    decodeURIComponentOr(v),
+    asciiPercentDecoded(v),
   ])
   const origins = [
     ...new Set(
@@ -518,15 +518,9 @@ function handWrittenInternalUrlFact(
   )
 }
 
-/** `decodeURIComponent(v)`, or `v` itself when `v` holds a malformed percent escape. */
-function decodeURIComponentOr(v: string): string {
-  try {
-    return decodeURIComponent(v)
-  } catch (err) {
-    if (err instanceof URIError) return v
-    throw err
-  }
-}
+/** `v` with its ASCII `%XX` escapes decoded (URL syntax is ASCII; never throws on a malformed escape). */
+const asciiPercentDecoded = (v: string): string =>
+  v.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
 
 /** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
 const requestPlanes = (f: Readonly<HostExchangeFact>): string[] =>

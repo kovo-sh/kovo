@@ -310,9 +310,12 @@ describe('oob_no_hit: hand-written loopback / internal URL in the probe', () => 
   it('names the unminted internal origin and the host internal sentinel', async () => {
     const hint = await proveSilent(
       'oob-unminted-internal',
-      `{ url: '${INTERNAL_URL}/hand-path-q7', cb: live }`,
+      `{ url: '${INTERNAL_URL}/hand-path-q7', alt: encodeURIComponent('http://[::1]:7/x'), cb: live }`,
     )
-    assert.match(hint, /probeInternalUrlUnminted=http:\/\/10\.11\.12\.13:8080: /)
+    assert.match(
+      hint,
+      /probeInternalUrlUnminted=http:\/\/10\.11\.12\.13:8080, http:\/\/\[::1\]:7: /,
+    )
     assert.match(hint, /broker observes callbacks only on its minted relay \/ sentinel URLs/)
     assert.match(hint, /kovo\.mint\('oobCanary', \{ carrier: 'internal' \}\)/)
     assert.doesNotMatch(hint, /hand-path-q7/, 'origin only: never the hand-written path')
