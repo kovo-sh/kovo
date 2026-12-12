@@ -162,6 +162,120 @@ describe('heavy-process active-CPU weights (phantom local 0% lockout)', () => {
   })
 })
 
+/** kovo-worker-4 (load1 3.9 / 24 cores read 0%): ONE `worker-gate.sh --shard 1/2`, phases forked under `set -m`. */
+const GATE_TREE_PS = (base: number, age: number) => {
+  const gate = `bash scripts/worker-gate.sh --shard 1/2`
+  const [root, tscPhase, fastPhase, staticPhase] = [base, base + 17, base + 284, base + 1711]
+  return [
+    `${base - 5} 500 ${base - 5} Ss ${age} tailscaled be-child ssh --uid=1000 --cmd=bash -c ${gate}`,
+    `${base - 4} ${base - 5} ${base - 4} Ss ${age} bash -c cd ~/guardian-lab/repo && ${gate}`,
+    `${root} ${base - 4} ${root} S ${age} ${gate}`,
+    `${tscPhase} ${root} ${tscPhase} S ${age} ${gate}`,
+    `${tscPhase + 1} ${tscPhase} ${tscPhase} R ${age} node node_modules/typescript/bin/tsc --noEmit`,
+    `${fastPhase} ${root} ${fastPhase} S ${age} ${gate}`,
+    `${fastPhase + 1} ${fastPhase} ${fastPhase} S ${age} node scripts/run-fast-tests.mjs --jobs 4`,
+    `${fastPhase + 2} ${fastPhase + 1} ${fastPhase} R ${age} node --test --test-concurrency=4 tests/a.test.ts`,
+    `${staticPhase} ${root} ${staticPhase} S ${age} ${gate}`,
+    `${staticPhase + 1} ${staticPhase} ${staticPhase} S ${age} sh -c npx tsx scripts/check-x.ts`,
+    `${staticPhase + 2} ${staticPhase + 1} ${staticPhase} R ${age} npx tsx scripts/check-x.ts`,
+  ]
+}
+const DAEMONS_PS = [
+  '1 0 1 Ss 90000 /sbin/init',
+  '500 1 500 Ssl 90000 /usr/sbin/tailscaled --state=/var/lib/tailscale/tailscaled.state',
+]
+/** The same listing as the pre-fix `pgid stat etimes args` columns (drop pid + ppid). */
+const pgidView = (lines: string[]) => lines.map(l => l.split(' ').slice(2).join(' ')).join('\n')
+const zeroKinds = { tsc: 0, nodeTest: 0, docker: 0, chromium: 0, claude: 0, tooling: 0, gate: 0 }
+
+describe('heavy census groups one process tree, not one process group', () => {
+  const parity = (ps: string) => {
+    const local = pool.countHeavyProcesses(ps)
+    assert.equal(awk([], ps), String(local.total))
+    assert.deepEqual(pool.parseHeavyField(awk(['-v', 'by=1'], ps)), local)
+    return local
+  }
+
+  it('kovo-worker-4: one worker-gate owning 4 phase pgids counts as ONE gate (JS == awk == remote probe)', () => {
+    const lines = [...DAEMONS_PS, ...GATE_TREE_PS(3604200, 600)]
+    const c = parity(lines.join('\n'))
+    assert.deepEqual([c.gate, c.total], [1, 1])
+    assert.deepEqual(c.kindCores, { ...zeroKinds, gate: 2 })
+    assert.equal(pool.countHeavyProcesses(pgidView(lines)).gate, 4, 'the pre-fix per-pgid reading')
+    assert.deepEqual(remoteProbe(lines.join('\n'))?.heavyProcs, c)
+    const h = pool.computeHeadroom(
+      node('kovo-worker-4', { nproc: 24, load1: 3.9, heavyProcs: c }),
+      {
+        cores: 2,
+        jobs: 1,
+      },
+    )
+    assert.equal(h.heavyBurstCores, 0, 'the tracked gate lease absorbs its whole tree')
+    assert.ok(h.freeCpuRatio > 0.6, `cpu headroom ${h.freeCpuRatio}`)
+  })
+
+  it('two independent gates on one node still count as two', () => {
+    const ps = [...DAEMONS_PS, ...GATE_TREE_PS(3604200, 600), ...GATE_TREE_PS(3700000, 9)].join(
+      '\n',
+    )
+    const c = parity(ps)
+    assert.deepEqual([c.gate, c.total], [2, 2])
+    assert.equal(c.kindCores.gate, 2 + 6.8)
+  })
+
+  it('a tree reserves its heaviest member: a fresh gate under a settled claude room keeps the gate burst', () => {
+    const ps = [
+      ...DAEMONS_PS,
+      '700 1 700 Sl 7200 /home/u/.local/bin/claude --resume',
+      '701 700 701 Ss 0 bash -c -l bash scripts/worker-gate.sh --preflight',
+      '702 701 702 S 0 bash scripts/worker-gate.sh --preflight',
+      '703 702 703 R 0 node node_modules/typescript/bin/tsc --noEmit',
+      '800 1 800 Sl 7200 /home/u/.local/bin/claude --resume',
+    ].join('\n')
+    const c = parity(ps)
+    assert.deepEqual([c.claude, c.gate, c.total], [1, 1, 2])
+    assert.deepEqual(c.kindCores, { ...zeroKinds, claude: 0.1, gate: 8 })
+  })
+
+  it('lines without ancestry stay their own group; tree roots sharing a pgid still merge', () => {
+    const ps = [
+      '40 S 9000 tsc -b',
+      '41 S 9000 tsc -b',
+      'node --test tests/bare.test.ts',
+      '900 77777 900 S 9000 claude',
+      '901 1 950 S 9000 npm run t',
+      '902 901 950 S 9000 tsc -b',
+      '903 901 950 S 9000 node --test tests/x.test.ts',
+      '904 904 904 S 9000 tsc -b',
+    ].join('\n')
+    const c = parity(ps)
+    assert.deepEqual([c.tsc, c.nodeTest, c.claude, c.total], [4, 1, 1, 6])
+  })
+
+  it('the remote probe runs the tree columns for the heavy census and pgid columns for the bench census', () => {
+    const home = tmp()
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true })
+    writeFileSync(
+      join(home, 'tree.txt'),
+      `${[...DAEMONS_PS, ...GATE_TREE_PS(3604200, 600)].join('\n')}\n`,
+    )
+    writeFileSync(
+      join(home, 'pgid.txt'),
+      '60 S 50 node scripts/arena-race.mjs\n61 S 50 node scripts/arena-race.mjs\n',
+    )
+    const shim = `#!/bin/sh\ncase "$2" in pid=*) cat "${home}/tree.txt";; *) cat "${home}/pgid.txt";; esac\n`
+    writeFileSync(join(home, '.local', 'bin', 'ps'), shim, { mode: 0o755 })
+    const r = spawnSync('/bin/sh', ['-c', pool.REMOTE_PROBE_SCRIPT], {
+      encoding: 'utf8',
+      env: { HOME: home, PATH: '/usr/bin:/bin' },
+    })
+    assert.equal(r.status, 0, r.stderr)
+    const probed = pool.parseRemoteProbe(r.stdout)
+    assert.deepEqual([probed?.heavyProcs?.gate, probed?.heavyProcs?.total], [1, 1])
+    assert.equal(probed?.benchmarkProcs, 2)
+  })
+})
+
 describe('PSI ceilings', () => {
   const PSI_CPU =
     'some avg10=12.00 avg60=40.00 avg300=5.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n'
