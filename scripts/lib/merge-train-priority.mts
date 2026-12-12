@@ -139,7 +139,12 @@ export function selectPriorityBatch<T extends QueuedTicket>(
   const lane: TicketPriority = starved
     ? laneOf(starved)
     : ready.map(laneOf).reduce((a, b) => (rank(b) < rank(a) ? b : a))
-  return { lane, picked: ready.filter(e => laneOf(e) === lane).slice(0, max) }
+  // Within the chosen lane, tickets whose OWN priority is that lane go first (stable: oldest first): an age-boosted
+  // backlog (e.g. after a red lock) must not crowd a true P0 out of its own lane.
+  const inLane = ready.filter(e => laneOf(e) === lane)
+  const own = inLane.filter(e => entryPriority(e) === lane)
+  const boosted = inLane.filter(e => entryPriority(e) !== lane)
+  return { lane, picked: [...own, ...boosted].slice(0, max) }
 }
 
 /** Previous lane recorded on the queue file (absent on queues written before the priority lane). */

@@ -25,6 +25,7 @@ import {
   normalizeTicketPriority,
   parseTicketPriority,
   priorityAgeBoostMs,
+  selectPriorityBatch,
 } from '../scripts/lib/merge-train-priority.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -457,4 +458,22 @@ test('merge-train age boost: a P3 ticket waiting 40m outranks a fresh P2; aged t
     'aged P3 joins the P0 lane, never above it',
   )
   assert.deepEqual(capped(), ['agents/cut'])
+})
+
+test('merge-train lane pick: a true P0 goes before age-boosted tickets sharing its lane', () => {
+  const B = 20 * MIN
+  const now = Date.parse('2026-12-12T10:00:00Z')
+  const at = (minAgo: number) => new Date(now - minAgo * MIN).toISOString()
+  const ready = [
+    { branch: 'agents/old-normal-a', priority: 'normal', enqueuedAt: at(90) },
+    { branch: 'agents/old-normal-b', priority: 'normal', enqueuedAt: at(80) },
+    { branch: 'agents/true-p0', priority: 'critical', enqueuedAt: at(30) },
+  ]
+  const pick = selectPriorityBatch(ready, null, 2, { nowMs: now, boostMs: B })
+  assert.equal(pick.lane, 'critical', 'the aged backlog shares the P0 lane')
+  assert.deepEqual(
+    pick.picked.map(e => e.branch),
+    ['agents/true-p0', 'agents/old-normal-a'],
+    'own-lane tickets first, then the boosted backlog oldest first',
+  )
 })
