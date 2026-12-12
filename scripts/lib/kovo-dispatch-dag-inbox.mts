@@ -29,6 +29,7 @@ import {
 } from './dispatch-agy.mts'
 import { isLocalCliModel } from './dispatch-agy.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG, proactiveCyberRefusal } from './dispatch-proactive-cyber.mts'
+import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-dag-append-guard.mts'
 import { ANY_ROOM_FLAG, dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
@@ -439,8 +440,10 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       metaWarned = true
     }
   }
-  const reject = (file: string, reason: string) =>
+  const reject = (file: string, reason: string, entries?: unknown) => {
     say(`${PRE} DAG_APPEND_REJECTED run_id=${runId} file=${file} reason=${JSON.stringify(reason)}`)
+    recordDagAppendRejection({ runId, file, reason, entries }, { env: o.env, say, now })
+  }
   const ingestOne = (file: string): number => {
     const at = join(claimed, file)
     try {
@@ -451,10 +454,11 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
     }
     if (!state || state.isAborted()) return (reject(file, 'aborted'), 0)
     let plan: AppendPlan
+    let rec: InboxRecord | null = null
     try {
-      const rec = parseRecord(readFileSync(at, 'utf8'), runId)
+      rec = parseRecord(readFileSync(at, 'utf8'), runId)
       if (deadline === null || rec.appendedTs > deadline)
-        return (reject(file, 'append window closed'), 0)
+        return (reject(file, 'append window closed', rec.entries), 0)
       const { normalizeJob, UsageError } = o
       plan = planAppend(rec.entries, {
         baseDir: rec.baseDir,
@@ -464,7 +468,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
         UsageError,
       })
     } catch (err) {
-      return (reject(file, errText(err)), 0)
+      return (reject(file, errText(err), rec?.entries), 0)
     }
     state.nodes.push(...plan.nodes)
     for (const n of plan.nodes) {
@@ -784,16 +788,9 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
   const file = join(dir, 'inbox', `${appendedTs}-${process.pid}-${nonce()}.json`)
   writeJsonAtomic(file, record)
   const after = readDagRunMeta(dir)
-  if (!after.ok || after.meta.closed) {
-    try {
-      renameSync(file, `${file}.withdrawn`)
-      return fail(
-        `${DAG_APPEND_CLOSED} run ${meta.runId} closed while appending (record withdrawn)`,
-      )
-    } catch (err) {
-      if (errCode(err) !== 'ENOENT') throw err // ENOENT: the runner claimed it first, the append stands
-    }
-  }
+  const closed = !after.ok || after.meta.closed
+  const late = settleWrittenAppend({ file, meta, appendedTs, closed })
+  if (late) return fail(`${DAG_APPEND_CLOSED} ${late}`)
   stdout.write(`${PRE} APPENDED run_id=${meta.runId} jobs=${ids} auto_depends_on=${auto}\n`)
   return 0
 }
