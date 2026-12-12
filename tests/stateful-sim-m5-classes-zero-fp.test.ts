@@ -352,7 +352,9 @@ const recorded = (x: Rx) => {
   const q = x.pathAndQuery.indexOf('?')
   const query = q < 0 ? {} : Object.fromEntries(new URLSearchParams(x.pathAndQuery.slice(q + 1)))
   const requestJson = x.requestBody === undefined ? undefined : JSON.parse(x.requestBody)
-  return { ...x, actorPersona: x.actor ?? 'anonymous', query, requestJson }
+  // The simulated wire carries only what the sim wrote: a broker-attested csrf:'omit' hop (no host token binding).
+  const wireRequest = { hostAddedHeaders: [], csrf: 'not_bound' as const }
+  return { ...x, actorPersona: x.actor ?? 'anonymous', query, requestJson, wireRequest }
 }
 const protocolArm = (x: Rx) => ({
   exchangeId: x.exchangeId,

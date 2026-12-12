@@ -6,7 +6,10 @@
 import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
-import type { RuntimeResponseHeaderCustody } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeResponseHeaderCustody,
+  RuntimeWireRequestAttestation,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
@@ -54,6 +57,27 @@ export function responseCredentialAttestationOf(res: {
   const fp = res.credentialFingerprint
   if (res.personaHandle === null || res.wireCredentialProvenance?.authenticated !== true) return {}
   return fp ? { credentialFingerprint: fp } : {}
+}
+
+/**
+ * The ONE projection of an exchange's broker-attested wire request onto engine / prove responses: the lowercase names
+ * of the headers the broker sent beyond the caller's own (from the broker-observed `reqHeaders`, never values) and
+ * whether the broker request asked for anti-forgery binding (`csrfBind`: the broker injects the persona jar's token as
+ * a header and/or body field whenever the jar holds one, so `host_bound` never claims the wire was token-free).
+ */
+export function responseWireRequestAttestationOf(
+  callerHeaders: Readonly<Record<string, string>> | undefined,
+  brokerReq: { readonly csrfBind?: unknown },
+  res: { readonly reqHeaders: Readonly<Record<string, string>> },
+): { readonly wireRequest: RuntimeWireRequestAttestation } {
+  const caller = new Set(Object.keys(callerHeaders ?? {}).map(k => k.toLowerCase()))
+  const wire = new Set(Object.keys(res.reqHeaders).map(k => k.toLowerCase()))
+  return {
+    wireRequest: {
+      hostAddedHeaders: [...wire].filter(k => !caller.has(k)).sort(),
+      csrf: brokerReq.csrfBind ? 'host_bound' : 'not_bound',
+    },
+  }
 }
 
 /**

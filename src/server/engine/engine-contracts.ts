@@ -4,7 +4,10 @@
  * (`live-adapters.ts`, `coding-swarm/`) and its turn sources share.
  */
 import { createHash } from 'node:crypto'
-import type { RuntimeResponseHeaderCustody } from '../core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeResponseHeaderCustody,
+  RuntimeWireRequestAttestation,
+} from '../core/ports/kovo-scan-runtime.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { CrownJewelAsset, SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
@@ -78,6 +81,8 @@ export interface EngineHttpResponse {
    * `credentialFingerprint`); absent = no attested persona credential rode the wire (anonymous / unattested hop).
    */
   readonly credentialFingerprint?: string
+  /** Broker-attested wire request facts (`responseWireRequestAttestationOf`); absent = unattested. */
+  readonly wireRequest?: RuntimeWireRequestAttestation
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number

@@ -286,7 +286,8 @@ describe('structured rejection diagnostics', () => {
     assert.deepEqual(out.expectedRoles?.missing, [])
     assert.match(
       out.trace?.[0] ?? '',
-      /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] seen:\[error\] ct:"application\/json" /,
+      // `host:[...]`: the broker-added request header names (same-origin binding + the persona vault header).
+      /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] host:\[origin,referer,x-session\] seen:\[error\] ct:"application\/json" /,
     )
     assert.match(out.trace?.[0] ?? '', / ct:"application\/json" body:\{error="conflict"\}$/)
     assert.ok(

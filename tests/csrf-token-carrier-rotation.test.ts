@@ -28,6 +28,8 @@ const ex = (
     responseBody: JSON.stringify(o.responseJson ?? {}),
     responseJson: o.responseJson ?? {},
     actorPersona: 'alice',
+    // Broker-attested csrf:'omit' hop: only the script's own carriers ride the wire.
+    wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' },
   }
 }
 
