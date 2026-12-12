@@ -244,12 +244,12 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
   assert.equal(pub.rejectedBy, 'public_route_or_anon_canary_leak', pub.reason)
 })
 
-test('tenancy canary: created-id fallback never applies to same-tenant peer claims', () => {
+test('tenancy canary: same-tenant peer claims bind the created id (C62) yet still need the peer collection baseline', () => {
   const v = evaluateTenancyCanary(
     readInput({ setupResponse: { groupId: 8 }, probePath: '/api/groups/8', peer: true }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'missing_attacker_baseline_control', v.reason)
 })
 
 interface CorpusEx {

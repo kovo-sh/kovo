@@ -116,10 +116,10 @@ describe('prove host: equal-rank same-tenant peerIsolation wiring', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
 
-  it('org-wide shared collection lists the note: shared_tenant_resource veto (0 FP)', async t => {
+  it('org-wide shared collection lists the note: persona-scoped E2 attacker_already_entitled veto (0 FP)', async t => {
     const { out, claimed } = await proveOn(t, 'org_wide_list', 'user_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.ok(claimed > 0, 'the claim reaches the kernel, which vetoes it')
-    assert.equal(out.reasonCode, 'shared_tenant_resource', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'attacker_already_entitled', JSON.stringify(out))
   })
 })
