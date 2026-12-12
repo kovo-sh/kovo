@@ -103,9 +103,9 @@ test('prefixed missing-evidence codes keep their non-refuted class', () => {
   // Clean twin: a genuine prefixed refutation stays a classified refutation.
   assert.equal(classifyKernelRejectCode('serial_twin_race_parallel_within_limit'), 'refuted')
   assert.equal(isKernelRefutation('serial_twin_race_parallel_within_limit'), true)
-  // The strip is bound to the oracle-id prefixes: an unknown prefix still fails closed.
+  // The strip is bound to the oracle-id prefixes: an unknown prefix stays unclassified (fail-safe inconclusive).
   assert.equal(isClassifiedRejectCode('other_oracle_missing_state_readback'), false)
-  assert.equal(classifyKernelRejectCode('other_oracle_missing_state_readback'), 'refuted')
+  assert.equal(classifyKernelRejectCode('other_oracle_missing_state_readback'), 'inconclusive')
 })
 
 const ORIGIN = 'https://app.example.test'

@@ -220,7 +220,7 @@ test('misuse codes classify as integrity (script defect) or glue (environment), 
     assert.equal(classifyKernelRejectCode(code), expected, code)
   }
   assert.equal(isProveSandboxMisuseCode('not_a_misuse_code'), false)
-  assert.equal(classifyKernelRejectCode('not_a_misuse_code'), 'refuted')
+  assert.equal(classifyKernelRejectCode('not_a_misuse_code'), 'inconclusive')
 })
 
 test('the real prove host emits registered misuse codes as script_error rejections', async () => {

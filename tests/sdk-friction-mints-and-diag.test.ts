@@ -307,6 +307,10 @@ describe('reject lattice: setup contamination and dynamic guard-anchor stages', 
       assert.equal(classifyKernelRejectCode(stage), 'premise_gap', stage)
       assert.equal(isKernelRefutation(stage), false, stage)
     }
-    assert.equal(classifyKernelRejectCode('guard_anchorless'), 'refuted', 'prefix match is exact')
+    assert.equal(
+      classifyKernelRejectCode('guard_anchorless'),
+      'inconclusive',
+      'prefix match is exact',
+    )
   })
 })
