@@ -317,7 +317,10 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
 })
 
 describe('CANARY10 read-mode HTML anchor R3-05 FP parity pin', () => {
-  for (const id of ['r305-created-id-html-read-anon-page-fp'])
+  for (const id of [
+    'r305-created-id-html-read-anon-page-fp',
+    'r305-created-id-html-read-prober-entitled-fp',
+  ])
     it(`${id} pins a rejecting signature`, () => {
       const pin = JSON.parse(
         readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
