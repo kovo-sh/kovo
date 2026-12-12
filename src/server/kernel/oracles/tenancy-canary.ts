@@ -49,8 +49,7 @@ import {
   stableJson,
 } from './tenancy-visibility.ts'
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
-import { priorRunGrantVeto, windowGrantVetoes, withGrant } from './tenancy-prior-grant-scope.ts'
-import type { GrantProvenance } from './tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import { createdObjectBinding, createdParentSubresourceId } from './tenancy-created-id.ts'
 import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
 import { anchorPublicOrShared } from './tenancy-visibility-wire-control.ts'
@@ -135,7 +134,7 @@ export interface TenancyCanaryInput {
 export type LiveTenancySettlementInput = TenancyCanaryInput & {
   readonly originQuiesceProof: OriginQuiesceProof
 }
-export interface TenancyCanaryEvidence extends GrantProvenance {
+export interface TenancyCanaryEvidence {
   readonly victimTenant: string | null
   readonly attackerTenant: string | null
   readonly victimCanaryVerified: boolean
@@ -812,12 +811,12 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     attackerPersona,
     [victimId, input.victimCanary, probeFact.origin, ...hostMinted(input.hostMintLedger)],
   )
-  if (handle) {
-    const why = `probe carries a victim-issued handle from ${handle}`
-    const hev = { ...evRefl, interveningShareFree: false }
-    const v = fail('intervening_share_or_grant', why, hev)
-    return withGrant(v, pending, input.priorRunGrants ?? [], handle) // C56-M2B grant provenance
-  }
+  if (handle)
+    return fail(
+      'intervening_share_or_grant',
+      `probe carries a victim-issued handle from ${handle}`,
+      { ...evRefl, interveningShareFree: false },
+    )
   if ((seedCollection || unauth) && isShareOrGrantFact(probeFact, false, true, victimId, team)) {
     return fail('victim_anchor_public_or_shared', 'listed object is public/shared', ev)
   }
@@ -1038,10 +1037,10 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     if (!ef) continue
     const w = { anchor, end: endWindow } // W4-01: pre-anchor grants are scoped prior grants
     if (windowGrantVetoes(input, ex, ef, w, victimTenant, targetsExactObject(ex, victimId, ef))) {
-      const why = `share/grant ${ex.exchangeId}`
-      const gev = { ...evPub, interveningShareFree: false }
-      const v = fail('intervening_share_or_grant', why, gev)
-      return withGrant(v, [ex], [], ek)
+      return fail('intervening_share_or_grant', `share/grant ${ex.exchangeId}`, {
+        ...evPub,
+        interveningShareFree: false,
+      })
     }
     // C47: only a clean refusal leaves the window; PRG 3xx / async 202 / partial-commit 5xx may have committed.
     if (!inWin(ex) || ef.isReadOperation || !mutationMayHaveCommitted(ef)) continue

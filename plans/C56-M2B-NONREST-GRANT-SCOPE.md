@@ -29,11 +29,11 @@ proof as `intervening_share_or_grant` (27 late-stage vetoes in the C56 funnel).
 - `grantRedeemed` now also matches decoded operation arguments, because a tRPC GET `input` query carries the minted
   handle JSON-encoded. A too-deep argument walk counts as redeemed. This change only adds vetoes.
 - Run-wide `priorRunGrants` stays fully intact.
-- Typed grant provenance: `GrantProvenance` (`grantScope: 'in_window' | 'run_wide'`, `grantExchangeIds`):
-  - `priorRunGrantVeto` stamps `run_wide` (shared by `tenancy_canary`, `tenancy_handle_squat`, `intra_tenant_rbac`);
-  - `withGrant` stamps the `tenancy_canary` in-window grant veto and the `victimIssuedHandle` veto (`in_window` when
-    the proof window holds the issuer, else `run_wide`);
-  - `tenancy-canary.ts` changes by +1 net LOC (`canaryCore` length unchanged).
+- Grant vetoes carry no structured provenance. The issuing exchange id travels in `reason` (`run-wide grant <id>`,
+  `share/grant <id>`, `victim-issued handle from <fact>`), the one field every host rejection path keeps. A first cut
+  stamped `grantScope` / `grantExchangeIds` onto rejected `evidence`, but every host consumer
+  (`tenancyVerdictResult`, `settleHandleSquat`, the RBAC settlement, the KIS capture) drops `evidence` on rejection,
+  so the post-merge seam review deleted the hollow fields (`pmr-44c5fa9b2861`, `pmr-4d01e9161c93`).
 
 ## Pins
 
@@ -49,7 +49,7 @@ proof as `intervening_share_or_grant` (27 late-stage vetoes in the C56 funnel).
     - a redeemed minted handle (and the unredeemed twin);
     - the proof id itself;
     - a flat GraphQL root field;
-  - provenance stamps.
+  - the deletion pin: no provenance fields on the veto evidence, exchange id in `reason`.
 - `tests/parity/corpus/r305-c56-nonrest-parent-container-grant-veto-fp.json` is the rejecting FP: a closed tRPC
   `docs.update_permissions` on the parent folder id, attested only in `folderId`. Its signature is
   `tenancy_canary/intervening_share_or_grant`. With the grant rewritten to the attested-sibling shape, the full oracle
@@ -61,6 +61,3 @@ proof as `intervening_share_or_grant` (27 late-stage vetoes in the C56 funnel).
   SDL-typed slot attestation.
 - `share` / `invite`-segment grants stay `openGrant` vetoes, as the spec requires. Only closed grants
   (`permissions` / `members` / `acl` / host-flagged) are scoped.
-- Host rejects (`prove-round-state.ts tenancyVerdictResult`) surface only `reason`, not `evidence`, so
-  `grantScope` / `grantExchangeIds` reach confirmed receipts and kernel callers only. Surfacing them in the rejection
-  hint is out of lease.
