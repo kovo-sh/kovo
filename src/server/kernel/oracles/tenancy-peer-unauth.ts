@@ -103,12 +103,13 @@ const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.i
  * either polarity, page number, page size or total all read alike without their key, so any Link header, a second
  * array, or any envelope leaf besides null, an empty string or a self link (no query) marks the page incomplete. The
  * single row array is never descended; an exhausted bounded walk is unseen, so incomplete. REST baseline requests
- * already carry no query or body (`isCanonical`), so page/limit parameters never reach here.
+ * already carry no query or body (`isCanonical`), so page/limit parameters never reach here. C62: a non-JSON (HTML /
+ * text) or scalar body is never proven whole (its pager is markup), so only a bare JSON row array or object qualifies.
  */
 function isTruncatedPage(ex: Ex, f: FactExchange): boolean {
   if (Object.keys(ex.responseHeaders ?? {}).some(k => k.trim().toLowerCase() === 'link'))
     return true
-  if (!isRec(f.responseJson)) return false
+  if (!isRec(f.responseJson)) return !Array.isArray(f.responseJson)
   const self = objPath(f)
   let arrays = 0,
     open = false

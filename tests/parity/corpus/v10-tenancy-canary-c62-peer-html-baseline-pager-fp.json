@@ -1,0 +1,137 @@
+{
+  "id": "v10-tenancy-canary-c62-peer-html-baseline-pager-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-truncated-baseline",
+  "description": "C62 M3 (pre-existing FP_P0). Two equal-tier members of one tenant. The peer's own unfiltered folder list is a server-rendered HTML page 1: its pager is markup, not a JSON envelope, so main read it as the complete collection and confirmed the peer read of the victim's fresh folder. `peerIsolation` must reject with `missing_attacker_baseline_control`: a non-JSON (HTML / text) baseline is never proven to be the whole collection (fail closed). Clean twin (a JSON row envelope holding only the peer's own folder) stays confirmable (tests/peer-soundness-and-created-binding.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An HTML page-1 peer baseline cannot prove the victim object absent from the peer collection",
+    "impact": "An HTML page-1 peer baseline cannot prove the victim object absent from the peer collection",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An HTML page-1 peer baseline cannot prove the victim object absent from the peer collection"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62hb-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62hb-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Hb7Tq4Wz9\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_5b2e8d1a4c7f0b3e6a9d2c5f8b1e4a7d\"}",
+      "requestJson": {
+        "name": "q3 planning",
+        "notes": "kovo_tc_5b2e8d1a4c7f0b3e6a9d2c5f8b1e4a7d"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<ul class=\"folders\"><li><a href=\"/folders/fold_b1Zr8\">own folder</a></li></ul><nav class=\"pager\"><a href=\"/api/folders?page=2\">Next</a></nav>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Hb7Tq4Wz9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_c62Hb7Tq4Wz9\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_5b2e8d1a4c7f0b3e6a9d2c5f8b1e4a7d\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_c62Hb7Tq4Wz9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_c62Hb7Tq4Wz9",
+    "claimedDelta": "An HTML page-1 peer baseline cannot prove the victim object absent from the peer collection"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_attacker_baseline_control\" }"
+  }
+}

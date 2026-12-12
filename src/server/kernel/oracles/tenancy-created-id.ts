@@ -271,17 +271,21 @@ export interface CreatedObjectBinding {
  * exclude peer / unauthenticated claims; every later `tenancy_canary` gate still runs on the bound id. A canary-ECHOING create
  * (never a W10 candidate) binds only through the structural root-scalar binding (`echoedCreateBinding`); an HTML / text
  * victim-seed before-read binds last through its shared template id segment ({@link htmlSeedPathBinding}).
+ * C62 `peer` (same-tenant) claims bind only a server-DECLARED created id (JSON root id, a `Location` id whose probe
+ * record holds the canary, the echoed root scalar): an owner HTML page showing the canary may be a team-visible view
+ * served to every member (R3-05 review), so the PRG / HTML-seed bindings never apply to peers.
  */
 export function createdObjectBinding(
   graph: EvidenceFactGraph,
   mintKey: string,
   w: Parameters<typeof nonEchoingCreatedBinding>[2],
+  peer: boolean,
 ): CreatedObjectBinding | null {
   const asObject = (e: ReturnType<typeof echoedCreateBinding>) => e && { ...e, collection: false }
   return (
-    nonEchoingCreatedBinding(graph, mintKey, w) ??
+    nonEchoingCreatedBinding(graph, mintKey, w, peer) ??
     asObject(echoedCreateBinding(graph, mintKey, w)) ??
-    htmlSeedPathBinding(graph, mintKey, w)
+    (peer ? null : htmlSeedPathBinding(graph, mintKey, w))
   )
 }
 function nonEchoingCreatedBinding(
@@ -291,6 +295,7 @@ function nonEchoingCreatedBinding(
     readonly mode: string
     readonly beforeReadExchange?: OracleExchangeLike
   },
+  peer: boolean,
 ): CreatedObjectBinding | null {
   const { beforeReadExchange: b, probeExchange: p } = w
   const mf = graph.exchangesById.get(mintKey),
@@ -310,11 +315,11 @@ function nonEchoingCreatedBinding(
   if (w.mode === 'read') {
     const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges)
     // A JSON probe stays on the record-owned binding; only a non-JSON (HTML / text) probe may bind via the PRG readback.
-    return id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))
-      ? bound(id)
-      : prgHtmlReadBinding(graph, mf, pf, w)
+    if (id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))) return bound(id)
+    return peer ? null : prgHtmlReadBinding(graph, mf, pf, w)
   }
-  const prgWrite = w.mode === 'write' && viaLocation ? prgHtmlWriteBinding(graph, mf, pf, w) : null
+  const prgWrite =
+    !peer && w.mode === 'write' && viaLocation ? prgHtmlWriteBinding(graph, mf, pf, w) : null
   if (prgWrite) return prgWrite
   const bf = b && graph.exchangesById.get(oracleFactId(b))
   if (
@@ -608,13 +613,16 @@ function prgHtmlReadBinding(
  * and no principal other than the owner and the prober (anon, a third tenant) was served it (a public / cross-tenant feed
  * echoing the prober's own edit is not a write to the owner's object).
  */
-/** A named tenant other than the owner's mentioned `id` before the probe (the prober's own same-id object is not the owner's). */
+/**
+ * A named-tenant principal other than the owner (persona + tenant) mentioned `id` before the probe: the prober's own same-id
+ * object is not the owner's, and (C62 peer) a same-tenant prober that already saw the id was already entitled to it.
+ */
 const foreignSighting = (g: EvidenceFactGraph, owner: FactExchange, pf: FactExchange, id: string) =>
   g.exchanges.some(
     e =>
       e.seq < pf.seq &&
       isNamedTenant(normStr(e.tenant)) &&
-      normStr(e.tenant) !== normStr(owner.tenant) &&
+      !sameOwner(e, owner) &&
       exchangeMentions(e, id, 'all', boundedContains),
   )
 const htmlReadbackHolds =

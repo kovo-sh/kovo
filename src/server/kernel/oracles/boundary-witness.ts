@@ -66,8 +66,11 @@ export function sharedCredentialExchange(
   return null
 }
 /** E2 (seed modes): attacker 2xx op returning the object unnamed, at ANY seq: an in-place write / delete never newly
- * exposes the victim object, and seq is completion-ordered (a racing read straddles the probe). */
+ * exposes the victim object, and seq is completion-ordered (a racing read straddles the probe). C62: a same-tenant peer
+ * claim (attacker tenant = the anchor's) counts only the prober persona's exchanges, never the victim persona's. */
 function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
+  const peer =
+    w.attackerTenant === normStr(w.anchor.actorTenant) ? normStr(w.probe.actorPersona) : null
   const toks = [
     w.victimCanary,
     ...(w.victimId !== w.victimCanary && isValidBaselineObjectId(w.victimId) ? [w.victimId] : []),
@@ -77,7 +80,8 @@ function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
     if (
       k === w.probeFact.exchangeId ||
       isAnonExchange(ex) ||
-      normStr(ex.actorTenant) !== w.attackerTenant
+      normStr(ex.actorTenant) !== w.attackerTenant ||
+      (peer !== null && normStr(ex.actorPersona) !== peer)
     )
       continue
     const f = w.graph.exchangesById.get(k)

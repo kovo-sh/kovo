@@ -684,7 +684,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (!anchorOk) return fail('victim_anchor_unverified', 'victim anchor unverified', ev)
   const uc = unauth && assessUnauthClaim(anchor, anchorFact, probe, probeFact, input)
   if (uc) return fail(uc, 'unauth', ev)
-  const made = peer || unauth || subId ? null : createdObjectBinding(graph, mintedFactKey, input) // W10: non-echoing creates
+  const made = unauth || subId ? null : createdObjectBinding(graph, mintedFactKey, input, peer) // W10
   const victimId = isBaseline
     ? input.victimCanary
     : (innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(anchorFact)), input.victimCanary) ??
@@ -965,14 +965,14 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     graph,
     mode,
     isBaseline,
-    attackerTenant: peer ? '' : attackerTenant,
+    attackerTenant, // C62 peer: E2 is persona-scoped (the victim shares this tenant)
     victimCanary: input.victimCanary,
     victimId,
     targetIds,
     anchor,
     probe,
     probeFact,
-    exchanges: pending, // peer: persona-scoped E2; CWE-306: no E1
+    exchanges: pending, // CWE-306: no E1
     anon: allAnon.filter(a => !isStaleGenerationEvidence(a) && sb(a)),
   })
   if (wit.code && !(unauth && wit.code === 'missing_same_object_anon_control')) {
@@ -1016,7 +1016,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
         !(
           objectBoundCanary(aj, victimId, mut) ||
           (victimId === subId && subtreeContainsCanary(aj, mut)) ||
-          !!made?.holds(afterFact, victimId, mut)
+          (!peer && !!made?.holds(afterFact, victimId, mut)) // C62: a peer's team feed is no write
         )
       ) {
         return fail('mutation_canary_not_in_bound_object', 'mutation absent from object', evPub)
