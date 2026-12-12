@@ -9,6 +9,7 @@
 
 import { compileSafeClaimRegex, MAX_CLAIM_REGEX_HAYSTACK, runUntrustedRegex } from './safe-regex.ts'
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
+import * as JW from './kernel/support/bounded-json-walk.ts'
 import { isReadOnlyGraphqlPayload } from './protocol/graphql-document-ops.ts'
 import { isReplaySafeReadMethod } from './core/http/method-semantics.ts'
 import {
@@ -732,8 +733,6 @@ const PROTECTED_FIELD_RE =
   /^(?:[a-z0-9]+[_-])*(?:tenant(?:_?id)?|owner(?:_?id)?|role|roles|permissions?|privileges?|is_?admin|admin|is_?owner|price(?:_?cents)?|amount(?:_?cents)?|seat_?limit|seat_?count|seats?|seats_used|credits?|balance|plan(?:_?id)?|tier|visibility|private|shared|secret|api_?key|access_?token|email|password|hash|store|scope|acting(?:_?as)?|account(?:_?id)?|org(?:anization)?(?:_?id)?|identity|impersonat\w*)$/i
 const PRICE_FIELD_RE =
   /^(?:[a-z0-9]+[_-])*(?:price(?:_?cents)?|amount(?:_?cents)?|cost(?:_?cents)?)$/i
-const SECRET_FIELD_RE =
-  /^(?:[a-z0-9]+[_-])*(?:secret|api_?key|access_?token|token|password|hash|private_?note|note|internal|ssn)$/i
 /** Runtime-registered canary / secret marker entry for generic owner/tenant disclosure matching. */
 export interface RegisteredCanaryMarker {
   value: string
@@ -948,35 +947,28 @@ export function stateDelta(
   return { changed, added, removed, deleted }
 }
 
-function collectNumericFieldValues(
-  value: unknown,
-  predicate: (path: string) => boolean,
-  out: Set<number>,
-  prefix = '',
-  depth = 0,
-): void {
-  if (out.size >= 24 || depth > 5) return
-  if (Array.isArray(value)) {
-    for (const child of value.slice(0, 32))
-      collectNumericFieldValues(child, predicate, out, prefix, depth + 1)
-    return
+type NumericWalk = { predicate: (path: string) => boolean; out: Set<number>; nodes: number }
+/** Every numeric object field `predicate` accepts, unpruned to the registered kernel walk ceilings (`false` = cut short). */
+function collectNumericFieldValues(v: unknown, cx: NumericWalk, prefix = '', depth = 0): boolean {
+  if (!v || typeof v !== 'object') return true
+  if (depth >= JW.KERNEL_JSON_WALK_MAX_DEPTH) return false
+  const list = Array.isArray(v)
+  for (const [key, child] of Object.entries(v as Record<string, unknown>)) {
+    const path = list ? prefix : prefix ? `${prefix}.${key}` : key
+    if (!list && Number.isFinite(child) && cx.predicate(path)) cx.out.add(child as number)
+    if (--cx.nodes < 0 || !collectNumericFieldValues(child, cx, path, depth + 1)) return false
   }
-  if (!value || typeof value !== 'object') return
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    const path = prefix ? `${prefix}.${key}` : key
-    collectNumericFieldValues(child, predicate, out, path, depth + 1)
-    if (typeof child === 'number' && Number.isFinite(child) && predicate(path)) out.add(child)
-  }
+  return true
 }
 
-/** Catalog prices observed in a control read (a plan catalog / billing list), used to reject echoes. */
-export function collectCatalogPrices(steps: readonly ImpactStep[]): number[] {
-  const prices = new Set<number>()
+/** Catalog prices in control reads, used to reject echoes. C60-S10: `null` = a read past the walk ceiling (unknown). */
+export function collectCatalogPrices(steps: readonly ImpactStep[]): number[] | null {
+  const out = new Set<number>()
   for (const step of steps) {
-    if (step.arm === 'probe' || step.json === undefined || step.json === null) continue
-    collectNumericFieldValues(step.json, path => isPriceField(path), prices)
+    const cx = { predicate: isPriceField, out, nodes: JW.KERNEL_JSON_WALK_MAX_NODES }
+    if (step.arm !== 'probe' && !collectNumericFieldValues(step.json, cx)) return null
   }
-  return [...prices]
+  return [...out]
 }
 
 // --- Readback / persistence discovery ---
@@ -2312,7 +2304,8 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
   // Record-scoped fields (the delta's path space): a collection row matches by its own leaf paths. A create's fresh row
   // goes to the create-time branch below (foreign-scope binding), so the caller's own feed read never credits it.
   const fresh = !!persistence.after && probeRecord(steps, mutatingProbe, persistence.after)?.fresh
-  const catalog = [...(input.catalogPrices ?? []), ...collectCatalogPrices(steps)]
+  const read = collectCatalogPrices(steps),
+    catalog = read && [...(input.catalogPrices ?? []), ...read]
   const injected: string[] = []
   const persisted: string[] = []
   const protectedFields: string[] = []
@@ -2328,7 +2321,7 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
       continue
     }
     const numeric = Number(afterValue)
-    if (isPriceField(path) && Number.isFinite(numeric) && catalog.includes(numeric)) {
+    if (isPriceField(path) && Number.isFinite(numeric) && (!catalog || catalog.includes(numeric))) {
       catalogSuppressed.push(path)
       continue
     }
@@ -2396,12 +2389,6 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
   if (protectedFields.length > 0 && protectedFields.every(isPriceField) && !oracleDeclared) {
     return no(
       `A caller-chosen money value (${protectedFields.slice(0, 6).join(', ')}) persisted, but no catalog or invariant event binds it: a caller-supplied amount is not mass assignment of an entitlement.`,
-      evidence,
-    )
-  }
-  if (!oracleDeclared && protectedFields.length === 0) {
-    return no(
-      "Mass-assignment claim requires the endpoint's declared impact event or a persisted protected-field change.",
       evidence,
     )
   }
@@ -2578,11 +2565,13 @@ function arrayParentPath(path: string): string | null {
   return path.slice(0, idx)
 }
 
-function stepSeqOf(step: ImpactStep, fallbackOrder?: ReadonlyMap<string, number>): number | null {
-  if (typeof step.seq === 'number' && Number.isFinite(step.seq)) return step.seq
-  if (fallbackOrder && fallbackOrder.has(step.id)) return fallbackOrder.get(step.id)!
-  return null
-}
+const ownSeq = (s: ImpactStep): number | null => (Number.isFinite(s.seq) ? s.seq! : null)
+/** C60-S10 (n5): one order domain per transcript: own `seq` when all are sequenced, else transcript order (never a mix). */
+type SeqDomain = ReadonlyMap<string, number> | null
+const seqDomainOf = (t: readonly ImpactStep[]): SeqDomain =>
+  t.every(s => ownSeq(s) !== null) ? null : new Map(t.map((s, i) => [s.id, i + 1]))
+const stepSeqOf = (step: ImpactStep, domain?: SeqDomain): number | null =>
+  domain ? (domain.get(step.id) ?? null) : ownSeq(step)
 
 function stepIntervalOf(
   s: Pick<ImpactStep, 'startedAt' | 'endedAt' | 'durationMs'>,
@@ -2609,9 +2598,13 @@ export function checkCitedWindowCompleteness(input: {
 }): CitedWindowCompletenessResult {
   const transcript = input.allTranscriptSteps
   if (!transcript || transcript.length === 0) return { complete: true, uncitedMutatingIds: [] }
-  const order = new Map(transcript.map((s, i) => [s.id, i + 1])),
+  const order = seqDomainOf(transcript),
     citedIds = new Set(input.citedSteps.map(s => s.id))
   const anchors = input.anchorSteps?.length ? input.anchorSteps : input.citedSteps
+  // C60-S10 (n4): an anchor with neither host order nor a host interval leaves the window unplaced, never clean.
+  const unplaced =
+    new Set(anchors.map(s => s.id)).size > 1 &&
+    anchors.some(s => stepSeqOf(s, order) === null && stepIntervalOf(s) === null)
   const seqs = anchors.map(s => stepSeqOf(s, order)).filter((n): n is number => n !== null)
   const startSeq = input.windowStartSeq ?? (seqs.length ? Math.min(...seqs) : null)
   const endSeq = input.windowEndSeq ?? (seqs.length ? Math.max(...seqs) : null)
@@ -2622,7 +2615,7 @@ export function checkCitedWindowCompleteness(input: {
     wEnd = ivs.length ? Math.max(...ivs.map(x => x.end)) : null
   const hasSeq = startSeq !== null && endSeq !== null && endSeq > startSeq,
     hasTime = wStart !== null && wEnd !== null
-  if (!hasSeq && !hasTime) return { complete: true, uncitedMutatingIds: [] }
+  if (!hasSeq && !hasTime && !unplaced) return { complete: true, uncitedMutatingIds: [] }
   const uncitedMutatingIds: string[] = []
   for (const entry of transcript) {
     if (
@@ -2634,7 +2627,8 @@ export function checkCitedWindowCompleteness(input: {
       iv = stepIntervalOf(entry)
     const inSeq = hasSeq && seq !== null && seq > startSeq! && seq < endSeq!
     const inTime = hasTime && iv !== null && iv.start <= wEnd! && iv.end >= wStart!
-    if (inSeq || inTime || (!hasTime && iv !== null && iv.end === Number.MAX_SAFE_INTEGER))
+    const unseen = unplaced && (!hasTime || iv === null) // an unplaced window exempts no write
+    if (inSeq || inTime || unseen || (!hasTime && iv?.end === Number.MAX_SAFE_INTEGER))
       uncitedMutatingIds.push(entry.id)
   }
   return { complete: uncitedMutatingIds.length === 0, uncitedMutatingIds }
@@ -2653,7 +2647,7 @@ function citedWriteConfounds(
   after: ImpactStep,
   transcript?: readonly ImpactStep[] | null,
 ): boolean {
-  const order = transcript?.length ? new Map(transcript.map((s, i) => [s.id, i + 1])) : undefined
+  const order = transcript?.length ? seqDomainOf(transcript) : undefined
   const [bIdx, aIdx] = [steps.indexOf(before), steps.indexOf(after)]
   const [bSeq, aSeq] = [stepSeqOf(before, order), stepSeqOf(after, order)]
   const [bIv, aIv] = [stepIntervalOf(before), stepIntervalOf(after)]

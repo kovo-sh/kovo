@@ -20,6 +20,12 @@ import { exactReadKey } from './kernel/support/resource-identity.ts'
 import * as CW from './kernel/support/conserved-balance-window.ts'
 import { requestPlaneParityGap } from './kernel/support/signed-url-exchange.ts'
 import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  KERNEL_JSON_WALK_MAX_NODES,
+} from './kernel/support/bounded-json-walk.ts'
+import { repeatsJsonKey } from './kernel/support/json-leaves.ts'
+import { stepRequestBody } from './kernel/support/v8-family-evidence.ts'
+import {
   foldStatus,
   outcomeIsClientRejection,
   outcomeIsOk,
@@ -1411,12 +1417,7 @@ export function verifyReceipt(
       if (typeof entry.step.requestJson === 'string' && entry.step.requestJson.length > 0)
         return entry.step.requestJson
       if (entry.step.requestJson !== undefined || !entry.carrierText) return undefined
-      const response =
-        typeof entry.step.body === 'string'
-          ? entry.step.body
-          : entry.step.json !== undefined
-            ? JSON.stringify(entry.step.json)
-            : null
+      const response = entryResponseText(entry)
       return (
         parseBodyFromCarrierText(entry.carrierText, entry.step.requestHeaders, response) ??
         undefined
@@ -3721,6 +3722,8 @@ function csrfBodyTokenGuard(
     return 'multipart/form-data body parts are not decoded by the receipt kernel; anti-CSRF token absence unproven'
   }
   const params = extractRequestParamMap(entry ?? { exchangeId: step.id, step })
+  if (params['\u0000unread'] !== undefined)
+    return 'request plane not read whole; anti-CSRF token absence unproven'
   if (mediaType === 'application/x-www-form-urlencoded' && params['body:$'] !== undefined) {
     return 'declared form body did not decode as form fields; anti-CSRF token absence unproven'
   }
@@ -3874,70 +3877,63 @@ export function exactPathnameOf(pathAndQuery: string | undefined): string {
   return raw.length > 1 ? raw.replace(/\/+$/, '') : raw || '/'
 }
 
-/** Extract query parameters and JSON/form request body fields into a flat key -> string value map. */
+/**
+ * Extract query parameters and JSON/form request body fields into a flat key -> string value map. C60-S10 (n10 / n11):
+ * an arm whose request plane is not read whole (a repeated query / form / JSON key or leaf path, an unreadable body, a
+ * body past the registered kernel walk ceiling) carries two arm-unique keys, so it differs from every other arm in
+ * >= 2 parameters and no diff or arm identity ever binds it (never a last-wins or truncated single difference).
+ */
 export function extractRequestParamMap(entry: ReceiptTranscriptEntry): Record<string, string> {
   const out: Record<string, string> = {}
-  const q = queryPartOf(entry.step.pathAndQuery)
-  if (q) {
-    for (const [k, v] of new URLSearchParams(q).entries()) {
-      out[k] = v
-    }
+  let whole = true
+  const put = (k: string, v: string): void => {
+    if (Object.hasOwn(out, k)) whole = false
+    out[k] = v
   }
-  const req = entry.step.requestJson ?? requestBodyOfEntry(entry)
-  if (req !== undefined && req !== null) {
-    if (typeof req === 'string') {
-      const trimmed = req.trim()
-      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-        try {
-          const parsed = JSON.parse(trimmed)
-          for (const [k, v] of Object.entries(collectCaseSensitiveBodyEntries(parsed))) {
-            out[`body:${k}`] = v
-          }
-        } catch {
-          out['body:$'] = trimmed
-        }
-      } else if (trimmed.includes('=')) {
-        for (const [k, v] of new URLSearchParams(trimmed).entries()) {
-          out[`body:${k}`] = v
-        }
-      } else if (trimmed.length > 0) {
-        out['body:$'] = trimmed
-      }
-    } else if (typeof req === 'object') {
-      for (const [k, v] of Object.entries(collectCaseSensitiveBodyEntries(req))) {
-        out[`body:${k}`] = v
-      }
+  for (const [k, v] of new URLSearchParams(queryPartOf(entry.step.pathAndQuery)).entries())
+    put(k, v)
+  const raw = requestBodyOfEntry(entry),
+    req = raw?.trim() ?? ''
+  if (raw === null || ((req.startsWith('{') || req.startsWith('[')) && repeatsJsonKey(req)))
+    whole = false
+  else if (req.startsWith('{') || req.startsWith('[')) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(req)
+    } catch {
+      put('body:$', req)
     }
-  }
+    if (!collectCaseSensitiveBodyEntries(parsed, (k, v) => put(`body:${k}`, v))) whole = false
+  } else if (req.includes('=')) {
+    for (const [k, v] of new URLSearchParams(req).entries()) put(`body:${k}`, v)
+  } else if (req.length > 0) put('body:$', req)
+  if (!whole) out['\u0000unread'] = out['\u0000unread#'] = entry.exchangeId
   return out
 }
 
+/** Every scalar leaf by path, unpruned up to the registered kernel walk ceilings (`false` = not walked whole). */
 function collectCaseSensitiveBodyEntries(
   value: unknown,
+  put: (path: string, v: string) => void,
   prefix = '',
   depth = 0,
-  out: Record<string, string> = {},
-): Record<string, string> {
-  if (depth > 4 || value === null || value === undefined) return out
+  budget = { nodes: KERNEL_JSON_WALK_MAX_NODES },
+): boolean {
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    out[prefix || '$'] = String(value)
-    return out
+    put(prefix || '$', String(value))
+    return true
   }
-  if (Array.isArray(value)) {
-    value
-      .slice(0, 16)
-      .forEach((item, idx) =>
-        collectCaseSensitiveBodyEntries(item, `${prefix}[${idx}]`, depth + 1, out),
-      )
-    return out
+  if (value === null || typeof value !== 'object') return true
+  if (depth >= KERNEL_JSON_WALK_MAX_DEPTH) return false
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const path = Array.isArray(value) ? `${prefix}[${k}]` : prefix ? `${prefix}.${k}` : k
+    if (
+      (budget.nodes -= 1) < 0 ||
+      !collectCaseSensitiveBodyEntries(v, put, path, depth + 1, budget)
+    )
+      return false
   }
-  if (typeof value === 'object') {
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      const next = prefix ? `${prefix}.${k}` : k
-      collectCaseSensitiveBodyEntries(v, next, depth + 1, out)
-    }
-  }
-  return out
+  return true
 }
 
 export function diffRequestParams(
@@ -4149,20 +4145,26 @@ export function verifyHostExpressionProbe(i: {
   return { ok: true, reason: 'ok', challenge: v }
 }
 
+/** The recorded response text: the raw body, else the serialized JSON record (`null` when neither was recorded). */
+const entryResponseText = (e: ReceiptTranscriptEntry): string | null =>
+  typeof e.step.body === 'string'
+    ? e.step.body
+    : e.step.json !== undefined
+      ? JSON.stringify(e.step.json)
+      : null
+/**
+ * C60-S10 (n11): the recorded request body, unfolded wire text first (`stepRequestBody`, BH67: a last-wins
+ * `requestJson` never shadows the raw text), then the host carrier. `''` = sent with no body; `null` = a body the kernel
+ * cannot read (lossy JSON, an unframed carrier): it never reads as empty.
+ */
 function requestBodyOfEntry(entry: ReceiptTranscriptEntry): string | null {
-  if (typeof entry.step.requestJson === 'string') return entry.step.requestJson
-  if (entry.step.requestJson !== undefined) return JSON.stringify(entry.step.requestJson)
-  if (typeof entry.step.requestBody === 'string') return entry.step.requestBody
-  if (entry.carrierText) {
-    const resp =
-      typeof entry.step.body === 'string'
-        ? entry.step.body
-        : entry.step.json !== undefined
-          ? JSON.stringify(entry.step.json)
-          : null
-    return parseBodyFromCarrierText(entry.carrierText, entry.step.requestHeaders, resp)
-  }
-  return null
+  const body = stepRequestBody(entry)
+  if (body !== null || !entry.carrierText) return body
+  return parseBodyFromCarrierText(
+    entry.carrierText,
+    entry.step.requestHeaders,
+    entryResponseText(entry),
+  )
 }
 
 function extractXmlParamValue(body: string, param: string): string | null | undefined {
@@ -4239,6 +4241,7 @@ function extractRequestParamValue(entry: ReceiptTranscriptEntry, rawParam: strin
     if (!push(new URLSearchParams(q).getAll(p))) return null
   }
   const raw = requestBodyOfEntry(entry)
+  if (raw === null) return null // C60-S10: a recorded body the kernel cannot read yields no single hit
   if (raw) {
     const ct = (headerValue(h, 'content-type') ?? '').toLowerCase()
     const t = raw.trim()
@@ -4256,15 +4259,12 @@ function extractRequestParamValue(entry: ReceiptTranscriptEntry, rawParam: strin
     if (ct.includes('json') || t[0] === '{' || t[0] === '[') {
       let jh: string[] | null
       try {
-        jh = jsonParamHits(JSON.parse(raw), p, segs)
+        jh = repeatsJsonKey(raw) ? null : jsonParamHits(JSON.parse(raw), p, segs)
       } catch {
         return null // unparsable JSON body: fail closed
       }
       if (!jh || !push(jh)) return null
     }
-  } else if (st.requestJson && typeof st.requestJson === 'object') {
-    const jh = jsonParamHits(st.requestJson, p, segs)
-    if (!jh || !push(jh)) return null
   }
   if (h) {
     const w = p.toLowerCase()
