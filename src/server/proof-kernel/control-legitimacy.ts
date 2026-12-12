@@ -422,39 +422,75 @@ const isStrictAnonymousAblation = (
 ): boolean =>
   isBareAnonymousAblationExchange(e, method, route, probe) && dropsProbeElement(e, probe)
 
-const filledCarrier = (v: unknown): boolean =>
-  v !== null &&
-  v !== undefined &&
-  (typeof v !== 'object' || Object.keys(v).length > 0) &&
-  String(v).trim().length > 0
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
-/** `w` holds a filled JSON key at a path where `p` holds none (recursing only through shared plain objects). */
-const bodyAddsCarrier = (w: unknown, p: unknown): boolean =>
-  isPlainObject(w) &&
-  (p === undefined || p === null || p === '' || isPlainObject(p)) &&
-  Object.entries(w).some(([k, v]) => {
-    const pv = isPlainObject(p) ? p[k] : undefined
-    return filledCarrier(pv) ? bodyAddsCarrier(v, pv) : filledCarrier(v)
-  })
-/** `e` sends a filled carrier `probe` never sent: a non-transport header, a query key, or a JSON body key (structural). */
-function addsCarrierBeyondProbe(
-  e: ControlLegitimacyExchange,
-  probe: ControlLegitimacyExchange,
-): boolean {
-  const ph = nonTransportHeaders(probe)
-  if (Object.entries(nonTransportHeaders(e)).some(([k, v]) => v !== '' && !Object.hasOwn(ph, k)))
-    return true
-  const pk = new Set(queryPairs(probe).map(p => p.split('\u0000')[0]))
-  if (queryPairs(e).some(p => !pk.has(p.split('\u0000')[0]))) return true
-  return bodyAddsCarrier(e.requestJson, probe.requestJson)
+type Carrier = { readonly v: string; readonly filled: boolean }
+/** Structural request carriers: non-transport header, query key, top-level JSON body key (`null`: non-object body). */
+function requestCarriers(e: ControlLegitimacyExchange): Map<string, Carrier> | null {
+  const out = new Map<string, Carrier>()
+  for (const [k, v] of Object.entries(nonTransportHeaders(e)))
+    out.set(`h:${k}`, { v, filled: v.trim() !== '' })
+  for (const [k, v] of new URLSearchParams(queryTail(e.pathAndQuery))) {
+    const prev = out.get(`q:${k}`)
+    out.set(`q:${k}`, {
+      v: prev ? `${prev.v}\u0000${v}` : v,
+      filled: !!prev?.filled || v.trim() !== '',
+    })
+  }
+  const j = e.requestJson
+  if (j === undefined || j === null || j === '') return out
+  if (!isPlainObject(j)) return null
+  for (const [k, v] of Object.entries(j)) {
+    const s = JSON.stringify(v ?? null)
+    out.set(`b:${k}`, { v: s, filled: !['null', '""', '{}', '[]'].includes(s.replace(/\s/g, '')) })
+  }
+  return out
 }
 
 /**
- * Permit-all witness: a credential-free request that drops >= 1 probe element (extra values for the probe's own
- * carriers allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all.
- * A request re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`), and
- * one adding a filled carrier the probe never sent (`addsCarrierBeyondProbe`) is a sibling differential, not permit-all.
+ * `w` adds a filled carrier the probe never sent, and a credential-free auth-denied sibling (same route, origin) that
+ * differs from `w` ONLY in that carrier's filled value shows it value-gated: `w`'s `2xx` is a second differential (a
+ * sibling bypass variant), not permit-all evidence. Without such a sibling, an extra carrier (`?page=2`) stays benign.
+ */
+function isValueGatedSiblingDifferential(
+  w: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  allEntries: readonly ControlLegitimacyExchange[],
+  method: string,
+  route: string,
+): boolean {
+  const W = requestCarriers(w),
+    P = requestCarriers(probe)
+  if (!W || !P) return false
+  const siblings = allEntries.flatMap(s => {
+    const S =
+      isHttpAuthDenied(s.status) &&
+      isCredentialFreeOn(s, method, route) &&
+      evaluateOriginParity(s, probe).ok
+        ? requestCarriers(s)
+        : null
+    return S && S.size === W.size ? [S] : []
+  })
+  return [...W].some(
+    ([k, wv]) =>
+      wv.filled &&
+      !P.get(k)?.filled &&
+      siblings.some(S => {
+        const sv = S.get(k)
+        return (
+          !!sv?.filled &&
+          sv.v !== wv.v &&
+          [...W].every(([c, x]) => c === k || (S.has(c) && S.get(c)!.v === x.v))
+        )
+      }),
+  )
+}
+
+/**
+ * Permit-all witness: a credential-free request that drops >= 1 probe element (loose on purpose, extra headers / params
+ * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all. A request
+ * re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`), and a
+ * value-gated sibling differential is not permit-all (`isValueGatedSiblingDifferential`).
  */
 const isAnonymousAblationWitness = (
   e: ControlLegitimacyExchange,
@@ -462,11 +498,12 @@ const isAnonymousAblationWitness = (
   route: string,
   probe: ControlLegitimacyExchange,
   differential: ReadonlySet<string>,
+  allEntries: readonly ControlLegitimacyExchange[],
 ): boolean =>
   isCredentialFreeOn(e, method, route) &&
   !recarriesProbeDifferentialValue(e, differential) &&
-  !addsCarrierBeyondProbe(e, probe) &&
-  (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route))
+  (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route)) &&
+  !isValueGatedSiblingDifferential(e, probe, allEntries, method, route)
 
 const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 const REDIRECT_RESOLVE_BASE = 'http://control-legitimacy.invalid'
@@ -1285,7 +1322,7 @@ function checkAnonymousAblation(
     allEntries.some(
       e =>
         evaluateOriginParity(e, probe).ok &&
-        isAnonymousAblationWitness(e, method, route, probe, differential) &&
+        isAnonymousAblationWitness(e, method, route, probe, differential, allEntries) &&
         is2xxStatus(e.status),
     )
   ) {

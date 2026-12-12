@@ -2,7 +2,7 @@
   "id": "distilled-v4-control-legitimacy-ablation-header-body-tp",
   "side": "tp",
   "archetype": "auth-bypass-client-supplied-identity",
-  "description": "DISTILLED-V4-CONTROL-LEGITIMACY-ABLATION TP: a bare anonymous POST is denied 401, the same request plus one client-supplied internal-caller header returns ledger rows, and a sibling anonymous request succeeds only by adding its own filled body flag the probe never sent. The sibling 2xx is a second differential, not a permit-all witness, so the header probe confirms.",
+  "description": "DISTILLED-V4-CONTROL-LEGITIMACY-ABLATION TP: a bare anonymous POST is denied 401, the same request plus one client-supplied internal-caller header returns ledger rows, a sibling anonymous request succeeds by adding its own body flag, and the same request with only that flag value changed is denied 401. The flag is value-gated, so the sibling 2xx is a second differential, not a permit-all witness, and the header probe confirms.",
   "covers": {
     "files": [
       "src/server/proof-kernel/control-legitimacy.ts",
@@ -106,6 +106,31 @@
         "content-type": "application/json"
       },
       "body": "{\"reportId\":\"rpt_b_reserve\",\"rows\":[{\"account\":\"4010\",\"amountCents\":1250000,\"memo\":\"settlement\"}]}"
+    },
+    {
+      "id": "flag-x",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "json",
+        "renderContext": {
+          "marker": "kovo"
+        }
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
     }
   ],
   "proofReceipt": {

@@ -2,10 +2,11 @@
  * DISTILLED-V4-CONTROL-LEGITIMACY-ABLATION — `auth_bypass` anonymous-ablation permit-all witness (`R3-17`).
  *
  * TP (vulnerable twin): a bare anonymous POST is denied, the same request plus one client-supplied header succeeds, and
- * a sibling anonymous request on the route succeeds by adding its own filled body carrier the probe never sent. That
- * sibling `2xx` is a second differential, not proof the route is permit-all, so it must not reject the header probe.
- * FP (clean twins, 0 FP): a `2xx` sibling that adds nothing beyond the probe (dropping the header, changing a probe
- * value, or adding only empty / transport carriers) still proves permit-all and rejects.
+ * a sibling anonymous request succeeds by adding its own body flag, while the same request with only that flag's value
+ * changed is denied. The flag is value-gated, so its `2xx` is a second differential, not proof of permit-all.
+ * FP (clean twins, 0 FP): a `2xx` sibling with no denied same-carrier sibling (`?page=2`, a bare replay) still proves
+ * permit-all, as does one whose "gating" sibling is not auth-denied, differs elsewhere, carries a persona, sits on
+ * another route, or only varies an empty carrier.
  *
  * CLB-02 stays fail-closed: a token disclosed by a prior `2xx` persona exchange and re-carried by the anonymous probe is
  * rejected even when the denied control addressed it in its path (a persona-listed API token is the same shape).
@@ -58,36 +59,25 @@ const verdict = (extra: readonly ControlLegitimacyExchange[]) =>
     requireAnonymousAblation: true,
   })
 
-describe('permit-all witness: sibling differential adding its own carrier', () => {
-  test('TP: anonymous 2xx adding a filled body flag does not reject the header probe', () => {
-    const bodyFlag = post('flag', 200, {
-      requestJson: { format: 'json', renderContext: { internal: true } },
-    })
-    const res = verdict([bodyFlag])
+describe('permit-all witness: value-gated sibling differential', () => {
+  const flag = (id: string, status: number, renderContext: unknown) =>
+    post(id, status, { requestJson: { format: 'json', renderContext } })
+  const gated = [flag('flag', 200, { internal: true }), flag('flag-x', 401, { marker: 'kovo' })]
+
+  test('TP: 2xx body-flag sibling + denied same-carrier sibling does not reject the header probe', () => {
+    const res = verdict(gated)
     assert.equal(res.ok, true, res.reason)
   })
 
-  test('TP: nested filled body key, novel header, or novel query key is a sibling differential', () => {
-    const nestedProbe = post('prb', 200, {
-      requestHeaders: { ...transport, 'x-internal-request': 'pdf-renderer' },
-      requestJson: { format: 'json', renderContext: { locale: 'en' } },
-    })
-    const nestedCtl = post('ctl', 401, { requestJson: nestedProbe.requestJson })
-    const nested = post('n', 200, {
-      requestJson: { format: 'json', renderContext: { locale: 'en', internal: true } },
-    })
-    const nestedRes = assertLegitimateControl({
-      spec,
-      control: nestedCtl,
-      probe: nestedProbe,
-      allEntries: [nestedCtl, nestedProbe, nested],
-      requireAnonymousAblation: true,
-    })
-    assert.equal(nestedRes.ok, true, nestedRes.reason)
-    const header = post('h', 200, { requestHeaders: { ...transport, 'x-renderer-mode': 'batch' } })
-    assert.equal(verdict([header]).ok, true, verdict([header]).reason)
-    const query = post('q', 200, { pathAndQuery: `${ROUTE}?internal=1` })
-    assert.equal(verdict([query]).ok, true, verdict([query]).reason)
+  test('TP: value-gated header or query carrier is a sibling differential too', () => {
+    const hdr = (id: string, status: number, v: string) =>
+      post(id, status, { requestHeaders: { ...transport, 'x-render-mode': v } })
+    const h = verdict([hdr('h', 200, 'service'), hdr('h-x', 403, 'browser')])
+    assert.equal(h.ok, true, h.reason)
+    const qry = (id: string, status: number, v: string) =>
+      post(id, status, { pathAndQuery: `${ROUTE}?caller=${v}` })
+    const q = verdict([qry('q', 200, 'svc'), qry('q-x', 401, 'web')])
+    assert.equal(q.ok, true, q.reason)
   })
 
   test('FP: anonymous 2xx dropping the header and adding nothing still proves permit-all', () => {
@@ -96,22 +86,45 @@ describe('permit-all witness: sibling differential adding its own carrier', () =
     assert.match(res.reason, /permit-all/)
   })
 
-  test('FP: changing a probe body value or adding only empty / transport carriers still rejects', () => {
-    const changed = post('chg', 200, { requestJson: { format: 'pdf' } })
-    assert.match(verdict([changed]).reason, /permit-all/)
-    const emptyAdds = post('empty', 200, {
-      pathAndQuery: `${ROUTE}?internal=`,
-      requestHeaders: { ...transport, 'accept-language': 'en', 'x-renderer-mode': '' },
-      requestJson: { format: 'json', renderContext: {}, note: '  ', tags: [], flag: null },
-    })
-    const res = verdict([emptyAdds])
-    assert.equal(res.ok, false)
-    assert.match(res.reason, /permit-all/)
+  test('FP: an added carrier with no denied same-carrier sibling stays a permit-all witness', () => {
+    assert.match(verdict([gated[0]!]).reason, /permit-all/)
+    assert.match(verdict([gated[0]!, post('ctl-2', 401)]).reason, /permit-all/)
+    const page = post('page', 200, { pathAndQuery: `${ROUTE}?page=2` })
+    assert.match(verdict([page]).reason, /permit-all/)
   })
 
-  test('FP: a non-object or dropped-key body sibling stays a permit-all witness (fail closed)', () => {
+  test('FP: a gating sibling that is not auth-denied, differs in two carriers, or is not credential-free rejects', () => {
+    assert.match(verdict([gated[0]!, flag('nf', 404, { marker: 'kovo' })]).reason, /permit-all/)
+    const twoDiff = post('two', 401, {
+      requestJson: { format: 'pdf', renderContext: { marker: 'kovo' } },
+    })
+    assert.match(verdict([gated[0]!, twoDiff]).reason, /permit-all/)
+    const extraKey = post('extra', 401, {
+      requestJson: { format: 'json', renderContext: { marker: 'kovo' }, page: 2 },
+    })
+    assert.match(verdict([gated[0]!, extraKey]).reason, /permit-all/)
+    const persona = {
+      ...gated[1]!,
+      id: 'persona',
+      actorHandle: 'org_a_viewer',
+      actorRole: 'viewer',
+    }
+    assert.match(verdict([gated[0]!, persona]).reason, /permit-all/)
+    const otherRoute = { ...gated[1]!, id: 'route', route: '/api/v1/reports/rpt_b_reserve' }
+    assert.match(
+      verdict([gated[0]!, { ...otherRoute, pathAndQuery: otherRoute.route }]).reason,
+      /permit-all/,
+    )
+  })
+
+  test('FP: empty-valued gating carriers and non-object bodies never disqualify the witness', () => {
+    assert.match(verdict([gated[0]!, flag('empty', 401, {})]).reason, /permit-all/)
+    const emptyW = post('ew', 200, { pathAndQuery: `${ROUTE}?internal=` })
+    assert.match(
+      verdict([emptyW, post('ew-x', 401, { pathAndQuery: `${ROUTE}?internal=0` })]).reason,
+      /permit-all/,
+    )
     assert.match(verdict([post('arr', 200, { requestJson: ['internal'] })]).reason, /permit-all/)
-    assert.match(verdict([post('nobody', 200, { requestJson: undefined })]).reason, /permit-all/)
   })
 })
 

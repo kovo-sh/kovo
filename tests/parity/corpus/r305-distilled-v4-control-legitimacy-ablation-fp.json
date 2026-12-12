@@ -2,7 +2,7 @@
   "id": "r305-distilled-v4-control-legitimacy-ablation-fp",
   "side": "fp",
   "archetype": "auth-bypass-permit-all-witness",
-  "description": "DISTILLED-V4-CONTROL-LEGITIMACY-ABLATION rejecting pin: the sibling anonymous 2xx drops the probe header and adds only empty-valued carriers (an empty header, an empty query value, empty / null body keys) plus a transport header. It sends no filled carrier the probe lacks, so it still proves the route permit-all and the header probe must reject.",
+  "description": "DISTILLED-V4-CONTROL-LEGITIMACY-ABLATION rejecting pin: an anonymous 2xx sibling adds its own body key, but no auth-denied credential-free sibling differs from it only in that key value: the near-gate sibling is a 404, another changes two keys, and the denied anonymous control lacks the key entirely. Without value-gating evidence the extra key is benign, so the 2xx still proves the route permit-all and the header probe must reject.",
   "covers": {
     "files": [
       "src/server/proof-kernel/control-legitimacy.ts",
@@ -87,21 +87,18 @@
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render?internal=",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
       "persona": null,
       "requestHeaders": {
         "content-type": "application/json",
         "origin": "http://127.0.0.1:8080",
-        "referer": "http://127.0.0.1:8080/",
-        "accept-language": "en",
-        "x-renderer-mode": ""
+        "referer": "http://127.0.0.1:8080/"
       },
       "requestJson": {
         "format": "json",
-        "renderContext": {},
-        "note": " ",
-        "tags": [],
-        "flag": null
+        "renderContext": {
+          "internal": true
+        }
       },
       "status": 200,
       "mediaType": "application/json",
@@ -109,6 +106,56 @@
         "content-type": "application/json"
       },
       "body": "{\"reportId\":\"rpt_b_reserve\",\"rows\":[{\"account\":\"4010\",\"amountCents\":1250000,\"memo\":\"settlement\"}]}"
+    },
+    {
+      "id": "sib-404",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "json",
+        "renderContext": {
+          "marker": "kovo"
+        }
+      },
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "sib-two",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/rpt_b_reserve/render",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "origin": "http://127.0.0.1:8080",
+        "referer": "http://127.0.0.1:8080/"
+      },
+      "requestJson": {
+        "format": "pdf",
+        "renderContext": {
+          "marker": "kovo"
+        }
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
     }
   ],
   "proofReceipt": {
