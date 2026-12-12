@@ -7,6 +7,7 @@
  */
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import type { IntraTenantRolePremise } from './intra-tenant-rbac.ts'
 import type { HostCanaryMintRecord } from './tenancy-canary.ts'
@@ -197,6 +198,18 @@ function collidingHeaders(h: Readonly<Record<string, string>>): boolean {
   return new Set(names).size !== names.length
 }
 
+/**
+ * Volatile transport headers (dropped by the request plane) apart from the broker trace id: a replay repeats them
+ * verbatim, so a user-agent or correlation-id the app branches on is never the whole 403 -> 2xx differential.
+ */
+const volatileHeaders = (h: Readonly<Record<string, string>>): string =>
+  JSON.stringify(
+    Object.entries(h)
+      .map(([k, v]) => [k.trim().toLowerCase(), v.trim()])
+      .filter(([k]) => isVolatileTransportHeader(k!) && k !== 'x-kovo-trace-id')
+      .sort(([x], [y]) => (x! < y! ? -1 : x! > y! ? 1 : 0)),
+  )
+
 function capabilityUnlockProven(
   p: Extract<RestrictedFieldPremise, { kind: 'capability_unlock' }>,
   writer: string,
@@ -226,6 +239,7 @@ function capabilityUnlockProven(
     denied.pathAndQuery === granted.pathAndQuery &&
     JSON.stringify(denied.requestJson) === JSON.stringify(granted.requestJson)
   if (!replay || [dr, gr].some(a => collidingHeaders(a.requestHeaders))) return false
+  if (volatileHeaders(dr.requestHeaders) !== volatileHeaders(gr.requestHeaders)) return false
   const order = [twin!.seq, denied.seq, probe!.seq, after!.seq, granted.seq]
   if (order.some((s, i) => i > 0 && s <= order[i - 1]!)) return false
   return foldStatus(denied.status).kind === 'forbidden' && H.isAccepted(granted)

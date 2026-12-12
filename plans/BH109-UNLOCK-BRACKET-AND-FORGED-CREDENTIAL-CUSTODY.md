@@ -50,6 +50,13 @@
   follow-ups below. Host fixes from this round: the raw body is always searched, not only the parsed JSON leaves
   (lossy parsed views, numbers above 2^53). A `Basic` user name is matched as well, so an API key sent as the user
   counts. Presented pieces are also checked percent-decoded.
+- Round 4 (`claude-opus-5-5`, fresh session): authored `r3-05-mass-assign-review4-unlock-volatile-header-fp`. The
+  request plane drops volatile transport headers, so a bracket that differed only in a `user-agent` the app branches
+  on (or one sent on the denied arm only, or a correlation id) still proved an unlock. Guard: volatile headers apart
+  from the broker-stamped `x-kovo-trace-id` must repeat verbatim, the same rule `recordsBindDifferential` applies.
+  Each variant confirms before the guard and rejects after it; the clean twin with identical volatile headers and
+  differing trace ids still confirms. The decoded-args equality check was replaced, not kept: args are a function
+  of the now exactly bound origin, target, body and header plane.
 - Follow-up (out of lease, pre-existing): the prove settlement builds each arm's `requestJson` with `requestJsonOf`.
   That turns any non-JSON, non-form body into `undefined` (text, XML, multipart, malformed JSON), and it parses JSON,
   so duplicate keys and number spellings collapse. Two distinct non-JSON bracket bodies therefore reach the kernel
