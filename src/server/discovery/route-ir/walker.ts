@@ -10,7 +10,13 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
-import type { RouteIRBudget, RouteIRSourceFile, RouteIRTruncation } from './types.ts'
+import type {
+  RouteIRBudget,
+  RouteIRSourceFile,
+  RouteIRTruncation,
+  RouteIRWalkCoverage,
+  RouteIRWalkEmptyReason,
+} from './types.ts'
 
 // kovo-cap: physical:ROUTE_IR_WALK_OOM_GUARD
 const MAX_ROUTE_IR_FILES = 100_000
@@ -44,25 +50,6 @@ export const PRUNED_DIRS: ReadonlySet<string> = new Set([
 export const NOISE_DIRS: ReadonlySet<string> = new Set([
   '__fixtures__', '__mocks__', '__snapshots__', '.docusaurus', 'storybook-static', '.storybook',
 ])
-
-/**
- * Why a walk retained zero files (`null` when it retained any). Kind-generic and value-free, so an empty route IR is
- * distinguishable from a repo whose files of the requested kind declared nothing:
- * - `no_eligible_files`: the walk reached no file of the requested kind (e.g. a repo written in another language, or
- *   one with no JSON / YAML documents); `ineligibleFiles` counts the other files it did reach.
- * - `no_retained_files`: files of the kind were read, but none passed the kind's content test (no spec version marker).
- * - `truncated`: files of the kind were found, but every one was dropped by a ceiling or an unreadable entry.
- */
-export type RouteIRWalkEmptyReason = 'no_eligible_files' | 'no_retained_files' | 'truncated'
-
-/** Counts-only coverage of one walk (never paths or content). */
-export interface RouteIRWalkCoverage {
-  /** Files of the requested kind the walk reached (before budget and content filters). */
-  readonly eligibleFiles: number
-  /** Non-ignored files outside pruned / noise directories that are not of the requested kind. */
-  readonly ineligibleFiles: number
-  readonly emptyReason: RouteIRWalkEmptyReason | null
-}
 
 export interface RouteIRWalkResult {
   readonly files: RouteIRSourceFile[]

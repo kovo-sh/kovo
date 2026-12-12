@@ -5,6 +5,9 @@
  *   2. a repo with files of the kind keeps its normal indexing and reports `emptyReason: null`;
  *   3. kind files that fail the content test (non-spec JSON) report `no_retained_files`; kind files every ceiling dropped
  *      report `truncated`. Pruned / ignored trees never count toward coverage.
+ *   4. production readers keep it: `extractDeclaredRouteIR` returns the walk coverage on `RouteIRResult`, the seam
+ *      surface bumps `surface.openapi_routes.{eligible_files,ineligible_files,empty.<reason>}`, and the session static
+ *      surface puts it on `session.static_surface.built` as `routeIrCoverage`.
  * Hermetic (temp repo), < 5s.
  */
 import assert from 'node:assert/strict'
@@ -12,6 +15,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
+import {
+  bumpSurfaceTopology,
+  buildSurfaceTopology,
+} from '../src/server/engine/coding-swarm/seam-surface.ts'
+import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
+import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
+import type { Run } from '../src/server/store.ts'
 import {
   DEFAULT_ROUTE_IR_BUDGET,
   readRouteIRPaths,
@@ -105,5 +116,62 @@ describe('route-ir walk coverage telemetry', () => {
     assert.deepEqual(walk.files, [])
     assert.equal(walk.truncated[0]?.budget, 'maxFileBytes')
     assert.equal(walk.coverage.emptyReason, 'truncated')
+  })
+})
+
+describe('route-ir walk coverage reaches production run output', () => {
+  it('extractDeclaredRouteIR carries the walk coverage on its result (no silent drop)', () => {
+    const root = repo(ELIXIR_ONLY)
+    const result = extractDeclaredRouteIR({ source: { kind: 'root', root }, signal: null })
+    assert.deepEqual(result.records, [])
+    assert.deepEqual(result.coverage, {
+      eligibleFiles: 0,
+      ineligibleFiles: 4,
+      emptyReason: 'no_eligible_files',
+    })
+    const spec = { openapi: '3.0.0', paths: { '/items/{id}': { get: { responses: {} } } } }
+    const withSpec = extractDeclaredRouteIR({
+      source: { kind: 'files', files: [{ path: 'openapi.json', content: JSON.stringify(spec) }] },
+      signal: null,
+    })
+    assert.equal(withSpec.records.length, 1)
+    assert.deepEqual(withSpec.coverage, { eligibleFiles: 1, ineligibleFiles: 0, emptyReason: null })
+  })
+
+  it('the seam surface counters say why the declared-spec IR is empty', () => {
+    const counters: Record<string, number> = {}
+    const bump = (name: string, delta = 1): void => {
+      counters[name] = (counters[name] ?? 0) + delta
+    }
+    bumpSurfaceTopology(bump, buildSurfaceTopology(repo(ELIXIR_ONLY)))
+    assert.equal(counters['surface.openapi_routes.records'], 0)
+    assert.equal(counters['surface.openapi_routes.eligible_files'], 0)
+    assert.ok((counters['surface.openapi_routes.ineligible_files'] ?? 0) > 0)
+    assert.equal(counters['surface.openapi_routes.empty.no_eligible_files'], 1)
+  })
+
+  it('session.static_surface.built reports routeIrCoverage', () => {
+    const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
+    const storage = {
+      event: (_runId: string, kind: string, _message: string, detail: Record<string, unknown>) => {
+        events.push({ kind, detail })
+      },
+    }
+    const graph = { signal: new AbortController().signal, storage } as unknown as LiveRunGraph
+    buildSessionStaticSurface({
+      graph,
+      run: { id: 'run_route_ir_coverage' } as Run,
+      assignmentId: 'asg_route_ir_coverage',
+      repoDir: repo(ELIXIR_ONLY),
+      runtimeServerActions: [],
+      deadlineMs: Number.POSITIVE_INFINITY,
+    })
+    const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
+    assert.ok(built, 'session.static_surface.built emitted')
+    assert.deepEqual(built.routeIrCoverage, {
+      eligibleFiles: 0,
+      ineligibleFiles: 4,
+      emptyReason: 'no_eligible_files',
+    })
   })
 })
