@@ -188,6 +188,22 @@ describe('P0 PRG freshness: clean-twin rejections (0 FP)', () => {
     const listed = { ...before(''), html: undefined, json: [{ id: 100, title: 'old' }] }
     assert.equal(prgVerdict({ loc: '/items/100/', earlier: [listed] }), UNBOUND)
   })
+  it('update-existing-object: an earlier path segment naming the id outside href / action still vetoes', () => {
+    const img = before(`${FORM_NOISE}<img src="/items/100/cover.svg">`)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [img] }), UNBOUND)
+    const script = before(`<script>fetch('/items/100/')</script>`)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [script] }), UNBOUND)
+    const referer = before('', { reqHeaders: { referer: `${ORIGIN}/items/100/` } })
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [referer] }), UNBOUND)
+    const text = before('', { headers: { 'content-type': 'text/plain' }, html: '/items/100/' })
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [text] }), UNBOUND)
+  })
+  it('update-existing-object: an earlier client request body naming the id still vetoes', () => {
+    const sent = before(page('old'), { method: 'POST', path: '/cart/', form: 'item=100' })
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [sent] }), UNBOUND)
+    const sentJson = before(page('old'), { method: 'POST', path: '/cart/', reqJson: { item: 100 } })
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [sentJson] }), UNBOUND)
+  })
   it('an opaque binary earlier body still counts as a mention', () => {
     const opaque = before(`[binary sha256:${'a'.repeat(64)} bytes:12]`)
     assert.equal(prgVerdict({ loc: '/items/100/', earlier: [opaque] }), UNBOUND)

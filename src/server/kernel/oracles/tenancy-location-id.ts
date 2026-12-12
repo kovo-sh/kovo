@@ -142,15 +142,16 @@ const mentions = (
  */
 const HTML_TARGET_RE = /(?:href|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+))/gi
 /**
- * The URL-target planes of `f`: its request target (path + query), its `Location` header values, parsed JSON response
- * values, and every HTML `href` / `action` attribute value of a text response body. Free text, form option values and CSS
- * (`<option value="100">`, `width: 100%`) are not URL targets. An opaque binary response body counts as a mention.
+ * The URL-target planes of `f`: its request target (path + query) and client-sent body (raw + parsed JSON: a client that
+ * already sent the id knew the object), its `Location` header values, parsed JSON response values, and every HTML `href` /
+ * `action` attribute value of a text response body. Free text, form option values and CSS (`<option value="100">`,
+ * `width: 100%`) are not URL targets. An opaque binary response body counts as a mention.
  */
 function urlTargetPlanes(f: FactExchange): (string | null)[] {
   const body = f.responseBody ?? ''
   if (OPAQUE_BODY_RE.test(body.trim())) return [null]
   return [
-    f.pathAndQuery,
+    ...requestPlanes(f, f.requestJson).slice(0, 3),
     ...locationValues(f),
     jsonText(f.responseJson),
     ...Array.from(body.matchAll(HTML_TARGET_RE), m => m[1] ?? m[2] ?? m[3] ?? ''),
@@ -187,8 +188,9 @@ export const exchangeMentions = (
 /**
  * First-appearance custody of a PRG id: whether an exchange recorded at or before `ex` mentions `id` as a whole token. When
  * `childOfPost` (the id is the path segment directly below the `POST`'s own request path: a create into that collection),
- * only URL-target planes count ({@link urlTargetPlanes}): an earlier page linking, redirecting to or requesting the id still
- * names an existing object, while markup values and CSS on earlier pages do not. Every other shape scans all planes.
+ * only URL-target planes count ({@link urlTargetPlanes}), plus the id as a URL path segment in any plane
+ * ({@link pathSegmentContains}): an earlier page linking, embedding, redirecting to or requesting the id still names an
+ * existing object, while markup values and CSS on earlier pages do not. Every other shape scans all planes.
  */
 export function idSeenBefore(
   ex: FactExchange,
@@ -201,8 +203,21 @@ export function idSeenBefore(
       p !== ex &&
       p.exchangeId !== ex.exchangeId &&
       p.seq <= ex.seq &&
-      exchangeMentions(p, id, childOfPost ? 'url_targets' : 'all', boundedContains),
+      (childOfPost
+        ? exchangeMentions(p, id, 'url_targets', boundedContains) ||
+          exchangeMentions(p, id, 'all', pathSegmentContains)
+        : exchangeMentions(p, id, 'all', boundedContains)),
   )
+}
+/**
+ * The id as a whole URL path segment (`/100` then a non-id character) anywhere in a plane: an earlier `src`, script string,
+ * `Referer` or text URL addressing `/items/100/` names an existing object whatever markup carries it (R3-05 review).
+ */
+const pathSegmentContains: Contains = (hay, needle) => {
+  const seg = `/${needle}`
+  for (let i = hay.indexOf(seg); i >= 0; i = hay.indexOf(seg, i + 1))
+    if (!/[A-Za-z0-9_-]/.test(hay[i + seg.length] ?? ' ')) return true
+  return false
 }
 /** The id at `index` of `segments` sits directly below the `POST`'s own request path segments `requestPath`. */
 export const isChildOfPostPath = (
