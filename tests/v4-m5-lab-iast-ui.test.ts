@@ -194,14 +194,13 @@ test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Person
 test('M5-5 cli.ts parses v4 local-lab flags cleanly', () => {
   const opts = parseCliArgs([
     'scan', '--local-lab', '--repo', '/tmp/demo', '--compose', 'docker-compose.yml',
-    '--lab-port', '3000', '--lab-health', '/healthz', '--lab-seed', 'node seed.mjs', '--iast',
+    '--lab-port', '3000', '--lab-health', '/healthz', '--iast',
     '--sarif', '/tmp/out.sarif', '--tier', '2',
   ])
   assert.equal(opts.localLab, true)
   assert.equal(opts.composeFile, 'docker-compose.yml')
   assert.equal(opts.labPort, 3000)
   assert.equal(opts.labHealthPath, '/healthz')
-  assert.equal(opts.labSeedCommand, 'node seed.mjs')
   assert.equal(opts.iast, true)
   assert.equal(opts.sarifPath, '/tmp/out.sarif')
 })
