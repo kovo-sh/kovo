@@ -11,7 +11,12 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BrokerCircuitOpen, BrokerThrottled, type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import {
+  BrokerCircuitOpen,
+  BrokerThrottled,
+  type Grant,
+  RequestBroker,
+} from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent, RouteScope } from '../src/server/boundary/transport/broker-types.ts'
 
 const ORIGIN = 'https://per-endpoint-429.example.test'
@@ -31,9 +36,18 @@ class EndpointBroker extends RequestBroker {
   }
   /** Admit one dial on `route` with a zero admission budget: any Retry-After wait is a typed `BrokerThrottled`. */
   async admit(route: RouteScope): Promise<void> {
-    const release = await this.acquireSlot(ORIGIN, 10, AbortSignal.timeout(1_000), false, route, false, undefined, {
-      admissionBudgetMs: 0,
-    })
+    const release = await this.acquireSlot(
+      ORIGIN,
+      10,
+      AbortSignal.timeout(1_000),
+      false,
+      route,
+      false,
+      undefined,
+      {
+        admissionBudgetMs: 0,
+      },
+    )
     release()
   }
 }
@@ -66,7 +80,11 @@ test('(a) two 429s on POST /api/auth/login back off ONLY that route; GET /api/fi
   assert.equal(st.adaptiveRps, null, 'per-endpoint 429s must not halve origin RPS')
   assert.equal(st.open, false)
   await broker.admit(FILES) // unrelated route admitted at once
-  await assert.rejects(broker.admit(LOGIN), BrokerThrottled, 'the throttled route waits out its own Retry-After')
+  await assert.rejects(
+    broker.admit(LOGIN),
+    BrokerThrottled,
+    'the throttled route waits out its own Retry-After',
+  )
 })
 
 test('(b) a limiter over sibling endpoints interleaved with admitted traffic stays route-scoped', async () => {
@@ -77,14 +95,19 @@ test('(b) a limiter over sibling endpoints interleaved with admitted traffic sta
   advance(20)
   broker.status(REFRESH, 429, RETRY_300)
   const st = broker.getCircuitState(ORIGIN)
-  assert.equal(st.retryAfterUntil, null, 'sibling-endpoint limiter must not pause the whole origin for 300s')
+  assert.equal(
+    st.retryAfterUntil,
+    null,
+    'sibling-endpoint limiter must not pause the whole origin for 300s',
+  )
   assert.equal(st.adaptiveRps, null)
   await broker.admit(FILES)
   await assert.rejects(broker.admit(LOGIN), BrokerThrottled)
   await assert.rejects(broker.admit(REFRESH), BrokerThrottled)
   const throttled = events.filter(e => e.kind === 'broker.target_throttled')
   assert.equal(throttled.length, 2)
-  for (const e of throttled) assert.ok('routeTemplate' in e && e.routeTemplate, 'each 429 stays route-scoped')
+  for (const e of throttled)
+    assert.ok('routeTemplate' in e && e.routeTemplate, 'each 429 stays route-scoped')
 })
 
 test('(c) 429s across distinct routes with no admitted answer between them escalate origin-wide', async () => {

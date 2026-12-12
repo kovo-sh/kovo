@@ -63,7 +63,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
    * came from a route-local limiter (the origin kept serving), so it never counts toward FIRST origin-wide escalation;
    * `escalatedAt` is the last origin-scope escalation, which holds for its circuit window. Same lifetime as `origins`.
    */
-  protected readonly originThrottleEvidence = new Map<string, { admittedAt: number; escalatedAt: number }>()
+  protected readonly originThrottleEvidence = new Map<
+    string,
+    { admittedAt: number; escalatedAt: number }
+  >()
 
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signatures are derived from it.
   protected abstract isEphemeralTokenAuthorized(
@@ -252,7 +255,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     this.markOriginAnswered(state, now)
     const evidence = this.originThrottleEvidence.get(origin)
     if (evidence) evidence.admittedAt = now
-    else this.originThrottleEvidence.set(origin, { admittedAt: now, escalatedAt: Number.NEGATIVE_INFINITY })
+    else
+      this.originThrottleEvidence.set(origin, {
+        admittedAt: now,
+        escalatedAt: Number.NEGATIVE_INFINITY,
+      })
     // Healthy response: recover an adaptive RPS cap toward the configured ceiling.
     if (statusClass === 'healthy') {
       state.throttleCooldowns = 0
@@ -337,7 +344,8 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       admittedAt: Number.NEGATIVE_INFINITY,
       escalatedAt: Number.NEGATIVE_INFINITY,
     }
-    const since = now - evidence.escalatedAt < windowMs ? Number.NEGATIVE_INFINITY : evidence.admittedAt
+    const since =
+      now - evidence.escalatedAt < windowMs ? Number.NEGATIVE_INFINITY : evidence.admittedAt
     const templates = new Set<string>()
     for (const t of this.routeThrottles.values()) {
       if (t.origin === origin && now - t.lastAmbient429At < windowMs && t.lastAmbient429At >= since)
