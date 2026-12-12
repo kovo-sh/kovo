@@ -123,6 +123,10 @@ export function walkPayload(root: unknown, needle: WireScalar): PayloadWalk {
     const { node, path } = item
     if (matches(node, needle)) return { kind: 'found', path }
     if (typeof node !== 'object' || node === null) continue
+    // Only JSON containers enumerate losslessly; a Map/Set/class instance hides its entries, so never `exhausted`.
+    const proto: unknown = Object.getPrototypeOf(node)
+    if (!Array.isArray(node) && proto !== Object.prototype && proto !== null)
+      return { kind: 'ceiling' }
     const children: readonly (readonly [string | number, unknown])[] = Array.isArray(node)
       ? node.map((child: unknown, index): readonly [number, unknown] => [index, child])
       : Object.entries(node)

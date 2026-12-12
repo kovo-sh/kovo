@@ -268,6 +268,19 @@ describe('unpruned payload walk', () => {
     assert.deepEqual(walkPayload(fits, 'needle'), { kind: 'exhausted' })
     assert.deepEqual(walkPayload([...fits, 0], 'needle'), { kind: 'ceiling' })
   })
+
+  it('never credits an absence over a non-JSON attested container (query map, Set, class instance)', () => {
+    const q = sealLiveEvidenceView([exchange('q', 1, [1, 2], { target: '/x?canary=c4n4ry' })])
+    const query = q.query(refOf(q, 'q'))
+    assert.ok(q.owns(query as Attested<unknown>))
+    const walked = q.walk(query as Attested<unknown>, 'c4n4ry')
+    assert.deepEqual(walked, {
+      kind: 'unwalked',
+      fact: { kind: 'unobserved', suffix: 'walk_ceiling' },
+    })
+    assert.deepEqual(walkPayload({ a: [new Set(['x'])] }, 'x'), { kind: 'ceiling' })
+    assert.deepEqual(walkPayload(Object.create(null), 'x'), { kind: 'exhausted' })
+  })
 })
 
 describe('claims are taint boxes that only veto or corroborate the wire', () => {
