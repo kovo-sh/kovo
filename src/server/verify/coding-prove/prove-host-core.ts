@@ -50,6 +50,11 @@ export interface CodingProvePersonaInfo {
   readonly authenticated: boolean
   /** Operator / vault-attested credential identity (never a secret); absent => only broker wire attestations count. */
   readonly credentialFingerprint?: string | null
+  /**
+   * The grant's host-attested seed canary markers this persona owns (`seedHostMintLedgerFromGrant` admissions only);
+   * absent => the persona seeded none. Read-mode tenancy settlement binds one as a `victim_seed` mint.
+   */
+  readonly seedMarkers?: readonly string[]
 }
 
 /** One host-verified source guard anchor (`kovo-run --prove --guard-anchor <relPath:line> --guard-scope <scope>`). */
