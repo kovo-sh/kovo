@@ -10,7 +10,9 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
+import { proveNextMoveOf } from '../src/server/verify/coding-prove/prove-next-move.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -138,5 +140,67 @@ describe('tenancy_handle_squat prove-host settlement', () => {
     const b = await proveOn(t, 'vulnerable', 'sequential_prediction', noCommit)
     assert.equal(b.confirmed, false)
     assert.equal(b.reasonCode, 'missing_witness_role', JSON.stringify(b))
+  })
+
+  // principal_b's seeding hop is `victimWrite` under pre_registration: a second victimCanary on the claim's own
+  // `victimSetup` must not steal the binding (the generic setup preference once bound it -> `victim_mint_unbound`).
+  const setupMinted = (): string => {
+    const script = exampleOf('pre_registration')
+    const setupBody = '{ json: { slug: h }, role }'
+    assert.ok(script.includes(setupBody), 'pre_registration example claims with a bare slug body')
+    return script.replace(
+      setupBody,
+      "{ json: role === 'victimSetup' ? { slug: h, note: kovo.mint('victimCanary') } : { slug: h }, role }",
+    )
+  }
+  it('pre_registration: a victimSetup mint beside the victimWrite mint binds victimWrite and confirms', async t => {
+    const out = await proveOn(t, 'vulnerable', 'pre_registration', setupMinted())
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('pre_registration: the clean twin still rejects with both mints (0 FP)', async t => {
+    const out = await proveOn(t, 'clean', 'pre_registration', setupMinted())
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, CLEAN_REJECT.pre_registration, JSON.stringify(out))
+  })
+
+  it('pre_registration: a victimCanary carried only by victimSetup never binds', async t => {
+    const writeBody = '{ json: { body: kovo.mint(m) }, role }'
+    const script = setupMinted().replace(
+      writeBody,
+      "{ json: { body: m === 'victimCanary' ? 'plain' : kovo.mint(m) }, role }",
+    )
+    assert.notEqual(script, setupMinted(), 'pre_registration example writes a minted body')
+    const out = await proveOn(t, 'vulnerable', 'pre_registration', script)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_victim_canary', JSON.stringify(out))
+  })
+
+  it('sequential_prediction: an earlier owner mint never displaces the victimSetup binding', async t => {
+    // principal_b's untagged 2xx read carrying its own victimCanary, sent before the seeding create.
+    const seed =
+      "await kovo.post(b.id, '/fixture-a/items', { json: { name: kovo.mint('victimCanary') }, role: 'victimSetup' })"
+    const script = exampleOf('sequential_prediction').replace(
+      seed,
+      `await kovo.get(b.id, '/fixture-a/handles/next?c=' + kovo.mint('victimCanary'))\n${seed}`,
+    )
+    assert.notEqual(
+      script,
+      exampleOf('sequential_prediction'),
+      'sequential example seeds via victimSetup',
+    )
+    const out = await proveOn(t, 'vulnerable', 'sequential_prediction', script)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('victim_mint_unbound is a custody gap, never a transient retry', () => {
+    assert.equal(classifyKernelRejectCode('victim_mint_unbound'), 'unseedable_custody')
+    const next = proveNextMoveOf({
+      reasonCode: 'victim_mint_unbound',
+      fix: [],
+      visibility: null,
+      probe: { status: 200 },
+    })
+    assert.equal(next.category, 'evidence_gap')
   })
 })
