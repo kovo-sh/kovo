@@ -21,6 +21,7 @@ import {
   readRequestWireBody,
   requestWireJson,
 } from '../src/server/kernel/support/typed-outcome.ts'
+import { encodeWsFramesJson, joinWsFrameTexts } from '../src/server/protocol/operation-ir.ts'
 import { WITNESS_FLIGHT_MAX_STRUCTURAL_NODES } from '../src/server/run-safety-budgets.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -132,7 +133,9 @@ test('request wire decode: raw wire text is authoritative over a pre-parsed requ
   assert.deepEqual(requestWireJson(lossy), { a: 1 })
   const form = readRequestWireBody('a=1&b=2', { a: '1', b: '2' })
   assert.equal(form.kind === 'raw_wire' && form.decoded.ok, false)
-  assert.equal(requestWireJson(form), undefined)
+  // R3-05 review: a non-JSON wire keeps the host's pre-parsed record (never a silent `undefined` that drops a veto).
+  assert.deepEqual(requestWireJson(form), { a: '1', b: '2' })
+  assert.equal(requestWireJson(readRequestWireBody('a=1', undefined)), undefined)
   assert.equal(codecRequestBody(form), 'a=1&b=2')
   assert.equal(readRequestWireBody(null, undefined).kind, 'absent')
 })
@@ -153,4 +156,27 @@ test('fact graph: a pre-parsed requestJson that disagrees with the wire never hi
     requestHeaders: { 'content-type': 'application/json' },
   })
   assert.equal(gql.transport, 'graphql')
+})
+
+test('R3-05 review: a non-JSON request wire never erases the grant / object-id facts of its pre-parsed record', () => {
+  const frames = [
+    '{"type":"connection_init"}',
+    '{"id":"7","method":"notes.update","params":{"id":"n1","visibility":"public"}}',
+  ]
+  const ws = factOf({
+    method: 'WS',
+    pathAndQuery: '/ws',
+    status: 101,
+    requestBody: joinWsFrameTexts(frames),
+    requestJson: encodeWsFramesJson(frames),
+  })
+  assert.ok(detectShareOrGrantSignals(ws).includes('visibility:visibility=public'))
+  const form = factOf({
+    requestHeaders: { 'content-type': 'multipart/form-data; boundary=XX' },
+    requestBody:
+      '--XX\r\nContent-Disposition: form-data; name="visibility"\r\n\r\npublic\r\n--XX--\r\n',
+    requestJson: { noteId: 'n1', visibility: 'public' },
+  })
+  assert.ok(detectShareOrGrantSignals(form).includes('visibility:visibility=public'))
+  assert.ok(form.objectIds.includes('n1'), `objectIds: ${form.objectIds.join(',')}`)
 })

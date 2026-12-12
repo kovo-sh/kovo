@@ -187,9 +187,17 @@ function foldWire(status: number | null, ex: OutcomeExchange): TypedOutcome {
  * JSON decodes only through the raw-wire `DecodedValue<T>` codec, and a pre-parsed `requestJson` beside it is never
  * read (a pre-parsed record can disagree with, or fold, what the wire carried). A body kept only pre-parsed is
  * `pre_parsed_lossy`: it is the sole record of that request, so it still reaches the codec, tagged as lossy.
+ * R3-05 review: wire text that is not one JSON document (form, multipart, multi-frame WS, an empty carrier) keeps the
+ * host's pre-parsed record as `undecodedRecord`; `requestWireJson` reads it only when the raw decode failed, so a
+ * non-JSON wire never silently erases the grant / object-id facts that record carries (veto polarity).
  */
 export type RequestWireBody =
-  | { readonly kind: 'raw_wire'; readonly text: string; readonly decoded: DecodedValue<unknown> }
+  | {
+      readonly kind: 'raw_wire'
+      readonly text: string
+      readonly decoded: DecodedValue<unknown>
+      readonly undecodedRecord: unknown
+    }
   | { readonly kind: 'pre_parsed_lossy'; readonly json: unknown }
   | { readonly kind: 'absent' }
 
@@ -206,7 +214,7 @@ export function readRequestWireBody(
       declaredBytes: null,
       captureTruncated: false,
     })
-    return { kind: 'raw_wire', text: requestBody, decoded }
+    return { kind: 'raw_wire', text: requestBody, decoded, undecodedRecord: requestJson }
   }
   if (requestJson !== undefined) return { kind: 'pre_parsed_lossy', json: requestJson }
   return { kind: 'absent' }
@@ -226,11 +234,11 @@ export function codecRequestBody(body: RequestWireBody): unknown {
   }
 }
 
-/** The request JSON a fact reads: the raw-wire decode (`undefined` unless it decoded), else the lossy record. */
+/** The request JSON a fact reads: the raw-wire decode when it decoded, else the host's (lossy) pre-parsed record. */
 export function requestWireJson(body: RequestWireBody): unknown {
   switch (body.kind) {
     case 'raw_wire':
-      return body.decoded.ok ? body.decoded.value : undefined
+      return body.decoded.ok ? body.decoded.value : body.undecodedRecord
     case 'pre_parsed_lossy':
       return body.json
     case 'absent':
