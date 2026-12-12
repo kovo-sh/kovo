@@ -595,6 +595,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['self_same_object'],
     seq: { setup: 1, prb: 2, anon_same_object: 3, self_same_object: 4 },
   },
+  // pmr-f2a0102aa030 R3-05 review: a nested unpublished-style audience with only an anon pre-probe control stays vetoed.
+  'r305-tenancy-visibility-nested-pending-approval-anon-only-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object', 'anon_after_probe'], controls: ['self_same_object'],
+    seq: { setup: 1, anon_same_object: 2, prb: 3, self_same_object: 4, anon_after_probe: 5 },
+  },
   // R3-05 review: a write-verb method-override self-control never refutes an authenticated-wide audience.
   'r305-tenancy-visibility-wire-method-override-self-control-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object', 'anon_after_probe'], controls: ['self_same_object'],

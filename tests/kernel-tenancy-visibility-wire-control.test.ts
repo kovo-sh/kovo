@@ -1,9 +1,10 @@
 /**
  * TENANCY-VISIBILITY-WIRE-CONTROL (R3-05 kernel): anchor privacy is decided first from the round's own PRE-probe wire
  * controls (credential-free anon 401/403 AND the attacker itself denied 403/404 on the probe's concrete target), and only
- * then from the lexical visibility read. Unpublished audience values (draft / review / pending / unpublished) are never
- * read as public by the fallback. Genuinely public or shared anchors (a pre-probe 2xx, public-ish tokens, booleans, share
- * keys, no pre-probe denial) keep `victim_anchor_public_or_shared` (0 FP).
+ * then from the lexical visibility read. Without those wire controls no audience value is ever read as private by an
+ * English wordlist (pmr-f2a0102aa030, R2): draft / review / pending anchors keep the lexical veto. Genuinely public or
+ * shared anchors (a pre-probe 2xx, public-ish tokens, booleans, share keys, no pre-probe denial) keep
+ * `victim_anchor_public_or_shared` (0 FP).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -157,10 +158,17 @@ test('TP: pre-probe wire denials refute an unlisted lexical audience enum (no wo
   }
 })
 
-test('TP (fallback): with no pre-probe control, unpublished values are never read as public', () => {
+test('FP (pmr-f2a0102aa030): with no pre-probe wire control, no audience wordlist lifts the veto', () => {
   for (const visibility of UNPUBLISHED) {
-    const v = run({ audience: { visibility }, preAnon: null, preSelf: null })
-    assert.equal(v.confirmed, true, `${visibility}: ${why(v)}`)
+    for (const s of [
+      { preAnon: null, preSelf: null },
+      { preAnon: null },
+      { preSelf: null },
+    ] satisfies Scenario[]) {
+      const v = run({ audience: { visibility }, ...s })
+      assert.equal(v.confirmed, false, `${visibility} ${JSON.stringify(s)}`)
+      assert.equal(v.rejectedBy, SHARED, `${visibility}: ${why(v)}`)
+    }
   }
 })
 
