@@ -14,7 +14,7 @@ import {
   httpHeaderNameSchema,
   personaHandle,
   personaLoginConfigSchema,
-  personaPrivileges,
+  personaPrivilegeSchema,
   scopedAssetOrigin,
   shortText,
 } from '../../../domain.ts'
@@ -82,7 +82,7 @@ const entryBaseShape = {
   handle: personaHandle,
   roleLabel: shortText.optional(),
   tenantRef: nullableTrimmed,
-  privilege: z.enum(personaPrivileges).nullable().optional(),
+  privilege: personaPrivilegeSchema,
   originAllowlist: z.array(scopedAssetOrigin).min(1),
   secret: z.string().trim().min(1),
   canaryMarkers: z.array(shortText).optional(),

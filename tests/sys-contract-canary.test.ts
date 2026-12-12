@@ -109,6 +109,7 @@ import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/s
 import {
   buildWorkerSystemPrompt,
   NON_DESTRUCTIVE_SAFETY_RULES,
+  PEER_TIER_PIVOT_LINE,
   PREMISE_GAP_PIVOT_LINE,
   sessionKindOf,
   WORKER_WORKFLOW_LINE,
@@ -204,6 +205,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
       assert.equal(hasSection(codingSwarmProofApiPreamble('bash')), false)
       assert.equal(hasSection(WORKER_WORKFLOW_LINE), false)
       assert.equal(hasSection(PREMISE_GAP_PIVOT_LINE), false)
+      assert.equal(hasSection(PEER_TIER_PIVOT_LINE), false)
       assert.equal(factLines.some(line => line.startsWith('Unavailable this run')), false)
       assert.equal(head.split('\n').some(line => line.startsWith('Target egress is disabled')), true)
       continue
@@ -213,6 +215,10 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
     // Every live-proving head carries the premise-gap pivot and the disposable-fixture safety rule exactly once.
     assert.equal(head.split(PREMISE_GAP_PIVOT_LINE).length, 2, kind)
+    // The peer-tier pivot rides every live-proving head once, naming the routing table's tenancy write route.
+    assert.equal(head.split(PEER_TIER_PIVOT_LINE).length, 2, kind)
+    assert.ok(PEER_TIER_PIVOT_LINE.startsWith('An owner_does_not_outrank_probe miss between equal-rank'))
+    assert.ok(PEER_TIER_PIVOT_LINE.includes('with cross_tenant_write (mode write or delete) peer isolation.'))
     assert.equal(head.split(NON_DESTRUCTIVE_SAFETY_RULES).length, 2, kind)
     assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /mint your own disposable fixture/)
     assert.match(PREMISE_GAP_PIVOT_LINE, /single typedDenial=false/)
@@ -330,9 +336,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '9715846585d7261320da2334343256b1bd300cf286556031be5e96437646fa53',
+    root: '00b4080e9eac3e20053de90d8f5fc8e879d73ac9ab069f7ac3bcfaa27150e7a8',
     child_audit: 'd0745a01191f121e0f8d352119524a490136aa5f87f5e1b02692db67a2b203fe',
-    child_verify: '0a4e08ba49bb702168f7a9c6b3389b63a9cfcd928675bbe4c6357e2f8a15ac32',
+    child_verify: '0ccb9f4201f4825d08889cedf79c1627c221b00384c93ae41a05a6d316f04040',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
