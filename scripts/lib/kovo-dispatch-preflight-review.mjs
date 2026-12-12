@@ -30,7 +30,6 @@ import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract
 import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-queue.mjs'
 import { recordDispatchRejection } from './dispatch-rejections.mts'
 import {
-  DEFER_UNWIRED_ENV,
   DEFER_UNWIRED_FLAG,
   deferUnwiredForTarget,
   withUnwiredDeferEnv,
@@ -51,6 +50,12 @@ export const PREFLIGHT_GATE_FAILED = 'preflight-gate-failed'
 export const PREFLIGHT_GATE_CMD = Object.freeze(['bash', 'scripts/worker-gate.sh', '--preflight'])
 /** Custom / hermetic preflight gate command (`bash -c`, in the worktree), like merge-batch's KOVO_MERGE_BATCH_GATE_CMD. */
 export const PREFLIGHT_GATE_CMD_ENV = 'KOVO_PREFLIGHT_GATE_CMD'
+/**
+ * The preflight gate shell command for a placed (pool remote-gate) run and the self-repair brief: ONE string, so a
+ * cutover (`deferUnwired`) repair re-runs exactly the gate the dispatcher ran, wherever it was placed.
+ */
+export const preflightGateCommand = deferUnwired =>
+  [...PREFLIGHT_GATE_CMD, ...(deferUnwired ? [DEFER_UNWIRED_FLAG] : [])].join(' ')
 export const REVIEW_SCRIPT_REL = 'scripts/opus-diff-review.mjs'
 /** The dispatcher checkout's reviewer (like merge-batch.mjs), not the branch's possibly-edited copy. */
 const REVIEW_SCRIPT = fileURLToPath(new URL('../opus-diff-review.mjs', import.meta.url))
@@ -177,7 +182,7 @@ export function buildSelfRepairPrompt({
   deferUnwired = false,
 }) {
   // A cutover repair re-runs the same deferred gate the dispatcher ran (check-unwired stays strict on main).
-  const gateCmd = [...PREFLIGHT_GATE_CMD, ...(deferUnwired ? [DEFER_UNWIRED_FLAG] : [])].join(' ')
+  const gateCmd = preflightGateCommand(deferUnwired)
   const lines = [
     `# Pre-merge self-repair: \`${branch}\` (stream ${stream})`,
     '',
@@ -367,8 +372,11 @@ function defaultRunners(job, deps) {
   const gatePin = env[PREFLIGHT_GATE_CMD_ENV] ? `${PREFLIGHT_GATE_CMD_ENV} is host-local` : null
   // Cutover (non-main --target-branch) preflights defer check-unwired to --promote-main's strict merge gate.
   const deferUnwired = deferUnwiredForTarget(preflightReviewBase(job))
-  const gateCmd = `${deferUnwired ? `${DEFER_UNWIRED_ENV}=1 ` : ''}${PREFLIGHT_GATE_CMD.join(' ')}`
-  const remoteGate = { baseRef: preflightReviewBase(job), gateCmd }
+  // worker-gate.sh resolves the deferral the same in every placement (the remote-gate's KOVO_MERGE_STREAM_BASE included).
+  const remoteGate = {
+    baseRef: preflightReviewBase(job),
+    gateCmd: preflightGateCommand(deferUnwired),
+  }
   const gateSpec = (range, p) =>
     p.where === 'remote'
       ? postJobGateSpec(

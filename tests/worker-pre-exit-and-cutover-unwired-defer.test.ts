@@ -3,7 +3,9 @@
  *   (a) a non-main `--target-branch` preflight (the real `runTargetPreflightGate` -> gate spawn) sets
  *       KOVO_GATE_DEFER_UNWIRED=1, and the real `worker-gate.sh --preflight --defer-unwired` resolves `deferred`;
  *   (b) a `main` preflight strips an ambient deferral, and worker-gate.sh ignores it without `--preflight`
- *       (merge-stream / `--promote-main`), inside a merge gate, or against a main base;
+ *       (merge-stream / `--promote-main`) or against a main base;
+ *   (p) placement parity: the pool remote-gate script (it exports KOVO_MERGE_STREAM_BASE=<target> beside a sha
+ *       KOVO_GATE_BASE_REF) runs the dispatcher's gate command with the same policy as a local preflight;
  *   (c) the pre-exit provenance re-check (pure helper + the real `dispatch-worker.mjs` CLI over a mock `claude`)
  *       catches a kernel commit missing its `Fixes:` trailer and passes once the trailer resolves in plans/*.md.
  */
@@ -37,6 +39,7 @@ const WORKER = join(REPO_ROOT, 'scripts', 'dispatch-worker.mjs')
 const pr = await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-preflight-review.mjs')).href
 )
+const ps = await import(pathToFileURL(join(REPO_ROOT, 'scripts/pool-scheduler.mjs')).href)
 const MODEL = 'claude-opus-5-5'
 const GIT_ENV = {
   GIT_AUTHOR_NAME: 't',
@@ -188,20 +191,22 @@ describe('(a) non-main --target-branch preflight defers check-unwired', () => {
 })
 
 describe('(b) main merges and --promote-main never defer check-unwired', () => {
-  test('worker-gate.sh ignores the deferral without --preflight, in a merge gate, or on a main base', () => {
+  test('worker-gate.sh ignores the deferral without --preflight or on a main base', () => {
     const sha = 'c'.repeat(40)
     // merge-stream.sh (every main merge and --promote-main's one integration-branch merge) never passes --preflight.
     assert.equal(
       gatePolicy([DEFER_UNWIRED_FLAG], { KOVO_GATE_BASE_REF: sha, [DEFER_UNWIRED_ENV]: '1' }),
       'UNWIRED_POLICY strict (defer ignored: not --preflight)',
     )
-    assert.equal(
-      gatePolicy(['--preflight', DEFER_UNWIRED_FLAG], {
-        KOVO_GATE_BASE_REF: sha,
-        KOVO_MERGE_STREAM_BASE: sha,
-      }),
-      'UNWIRED_POLICY strict (defer ignored: merge gate)',
-    )
+    for (const base of ['main', 'origin/main'])
+      assert.equal(
+        gatePolicy(['--preflight', DEFER_UNWIRED_FLAG], {
+          KOVO_GATE_BASE_REF: sha,
+          KOVO_MERGE_STREAM_BASE: base,
+        }),
+        'UNWIRED_POLICY strict (defer ignored: main base)',
+        `a main-named KOVO_MERGE_STREAM_BASE (${base}) beside a sha base never defers`,
+      )
     for (const base of ['main', 'origin/main', 'refs/heads/main'])
       assert.equal(
         gatePolicy(['--preflight', DEFER_UNWIRED_FLAG], { KOVO_GATE_BASE_REF: base }),
@@ -223,6 +228,56 @@ describe('(b) main merges and --promote-main never defer check-unwired', () => {
     ]) {
       const src = readFileSync(join(REPO_ROOT, rel), 'utf8')
       assert.ok(!src.includes(DEFER_UNWIRED_FLAG) && !src.includes(DEFER_UNWIRED_ENV), rel)
+    }
+  })
+})
+
+/** The real pool remote-gate script's env exports + gate line (from `cd "$WT"` to `bash -c`), run in this checkout. */
+function remoteGatePolicy(baseRef: string, deferUnwired: boolean): string {
+  const gateCmd = `${pr.preflightGateCommand(deferUnwired)} --print-unwired-policy`
+  const script: string = ps.buildRemoteGateScript({
+    remoteTmp: '/remote/kovo-gate-1',
+    runId: 'r1',
+    sha: 'a'.repeat(40),
+    baseSha: 'b'.repeat(40),
+    baseRef,
+    gateCmd,
+    nodeName: 'n1',
+  })
+  const lines = script.split('\n')
+  const from = lines.indexOf('cd "$WT"')
+  const to = lines.findIndex(l => l.startsWith('bash -c '))
+  assert.ok(from >= 0 && to > from, script)
+  const tail = lines.slice(from, to + 1)
+  assert.ok(tail.includes(`export KOVO_MERGE_STREAM_BASE='${baseRef}'`), tail.join('\n'))
+  const r = spawnSync('bash', ['-c', tail.join('\n')], {
+    cwd: REPO_ROOT,
+    env: hermeticEnv({ WT: REPO_ROOT }),
+    encoding: 'utf8',
+    timeout: 10_000,
+  })
+  assert.equal(r.status, 0, r.stderr)
+  return r.stdout.trim()
+}
+
+describe('(p) the deferral is the same capability in every gate placement', () => {
+  test('a pool remote-gate cutover preflight defers exactly like the local one; main stays strict', () => {
+    assert.equal(remoteGatePolicy('agents/c59-cutover', true), 'UNWIRED_POLICY deferred')
+    assert.equal(remoteGatePolicy('agents/c59-cutover', false), 'UNWIRED_POLICY strict')
+    assert.equal(remoteGatePolicy('main', true), 'UNWIRED_POLICY strict (defer ignored: main base)')
+  })
+
+  test('the self-repair brief re-runs the exact command the placed gate ran', () => {
+    for (const deferUnwired of [true, false]) {
+      const prompt = pr.buildSelfRepairPrompt({
+        stream: 's',
+        branch: 'agents/s',
+        base: 'a'.repeat(40),
+        gate: { ok: false, tail: 'x' },
+        findings: [],
+        deferUnwired,
+      })
+      assert.ok(prompt.includes(`Re-run \`${pr.preflightGateCommand(deferUnwired)}\``), prompt)
     }
   })
 })

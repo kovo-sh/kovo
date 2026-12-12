@@ -30,7 +30,7 @@
 #                                        # KOVO_PREFLIGHT_SKIP_TESTS=1 opts out); NO vite build. Never
 #                                        # authoritative: merge-stream.sh always runs the full gate.
 #   scripts/worker-gate.sh --preflight --defer-unwired  # (or KOVO_GATE_DEFER_UNWIRED=1) cutover preflight: an
-#                                        # unwired-export FAIL is a WARN; ignored on a main base / merge gate
+#                                        # unwired-export FAIL is a WARN; ignored on a main base / without --preflight
 #   scripts/worker-gate.sh [--preflight] [--defer-unwired] --print-unwired-policy  # print UNWIRED_POLICY; exit 0
 #   KOVO_GATE_FULL=1 scripts/worker-gate.sh  # forces full fast gate (disables narrow scoping)
 #   KOVO_GATE_TSC_CACHE=<file>   # shared incremental typecheck cache
@@ -111,13 +111,12 @@ if (( PREFLIGHT == 1 )) && (( FULL == 1 || ${#SLICE_ARGS[@]} > 0 )); then
   exit 2
 fi
 # CUTOVER-UNWIRED-DEFER (scripts/lib/dispatch-preflight.mts deferUnwiredForTarget): kovo-dispatch defers check-unwired
-# for non-main --target-branch preflights. Honored ONLY under --preflight, outside a merge gate, on a non-main base, so
-# every main merge and --promote-main (merge-stream.sh, never --preflight) keeps the strict 0-new-unwired ratchet.
-UNWIRED_POLICY="strict"
+# for non-main --target-branch preflights. Honored ONLY under --preflight (never a merge gate) on a non-main base; a pool
+# remote-gate preflight exports KOVO_MERGE_STREAM_BASE=<target ref> beside a sha KOVO_GATE_BASE_REF, so both are bases.
+UNWIRED_POLICY="strict"; MAIN_REF_RE='^(refs/heads/|refs/remotes/origin/|origin/)?main$'
 if (( DEFER_UNWIRED == 1 )); then
   if (( PREFLIGHT == 0 )); then UNWIRED_POLICY="strict (defer ignored: not --preflight)"
-  elif [[ -n "${KOVO_MERGE_STREAM_BASE:-}" ]]; then UNWIRED_POLICY="strict (defer ignored: merge gate)"
-  elif [[ "${KOVO_GATE_BASE_REF:-main}" =~ ^(refs/heads/|refs/remotes/origin/|origin/)?main$ ]]; then
+  elif [[ "${KOVO_GATE_BASE_REF:-main}" =~ $MAIN_REF_RE || "${KOVO_MERGE_STREAM_BASE:-}" =~ $MAIN_REF_RE ]]; then
     UNWIRED_POLICY="strict (defer ignored: main base)"
   else UNWIRED_POLICY="deferred"; fi
 fi
