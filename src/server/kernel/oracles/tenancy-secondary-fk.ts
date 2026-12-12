@@ -120,13 +120,26 @@ export function isHighEntropyTenancyCanary(token: unknown): token is string {
   for (const c of counts.values()) if (c > Math.floor(body.length * 0.45)) return false
   return !hasPeriodicBody(body)
 }
+/**
+ * C-SNOWFLAKE: an all-digit id is a baseline id only as a canonical (no leading zero) >= 15-digit integer — longer than
+ * 10/13-digit epoch s/ms — with no ms-scaled `000` tail, >= 6 distinct digits, and no digit over 45% of the string.
+ * Above 2^53 the id must not be a lossy double rendering (`String(Number(t)) === t`): a JSON number leaf collapses ~256
+ * distinct wire ids onto that one string, so matching it would credit a foreign-but-adjacent id as the victim's.
+ */
+const isSnowflakeDigitId = (t: string): boolean => {
+  if (t.length < 15 || t.startsWith('0') || t.endsWith('000')) return false
+  if (Number(t) > Number.MAX_SAFE_INTEGER && String(Number(t)) === t) return false
+  const counts = new Map<string, number>()
+  for (const ch of t) counts.set(ch, (counts.get(ch) ?? 0) + 1)
+  return counts.size >= 6 && Math.max(...counts.values()) <= Math.floor(t.length * 0.45)
+}
 export function isValidBaselineObjectId(token: unknown): token is string {
   if (typeof token !== 'string' || token.trim() !== token || !BASELINE_ID_RE.test(token))
     return false
   if (
     PUBLIC_TENANTS.has(token.toLowerCase()) ||
     GENERIC_BASELINE_RE.test(token) ||
-    /^\d+$/.test(token)
+    (/^\d+$/.test(token) && !isSnowflakeDigitId(token))
   )
     return false
   const u = new Set(token).size

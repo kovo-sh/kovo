@@ -284,6 +284,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c60-s3b-review-conn-mode-strip-deep-grant-veto-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, ds: 2, prb: 3, denied: 4 },
   },
+  'r305-secondary-fk-lossy-double-snowflake-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: '1782246541986353200',
+    anchor: 'victim_tasks', attackerBaseline: 'attacker_tasks_before', before: 'attacker_tasks_before', after: 'after_tasks',
+    anon: ['anon'], seq: { victim_tasks: 1, attacker_tasks_before: 2, prb: 3, after_tasks: 4, anon: 5 },
+  },
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
