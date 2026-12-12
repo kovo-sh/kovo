@@ -50,6 +50,8 @@
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
+    "src/server/kernel/oracles/resource-scoped-rbac.ts::assessResourceRestrictionPremise",
+    "src/server/kernel/oracles/resource-scoped-rbac.ts::evaluateResourceScopedRbac",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
     "src/server/kernel/oracles/self-role-grant.ts::assessSelfGrantAuthorityPremise",
     "src/server/kernel/oracles/self-role-grant.ts::evaluateSelfRoleGrant",
@@ -476,6 +478,18 @@
       "owner": "c59-cutover",
       "ticket": "C59-W1-SELF-ROLE-GRANT-CUTOVER-WIRING",
       "expires": "2027-01-15"
+    },
+    {
+      "key": "src/server/kernel/oracles/resource-scoped-rbac.ts::assessResourceRestrictionPremise",
+      "owner": "c59-w1-k3-resource-rbac-oracle",
+      "ticket": "C59-W2-RESOURCE-RBAC-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/oracles/resource-scoped-rbac.ts::evaluateResourceScopedRbac",
+      "owner": "c59-w1-k3-resource-rbac-oracle",
+      "ticket": "C59-W2-RESOURCE-RBAC-WIRING",
+      "expires": "2026-12-26"
     }
   ]
 }

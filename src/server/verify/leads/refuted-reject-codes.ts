@@ -348,8 +348,13 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   probe_lacks_canary: true,
   probe_missing_canary: true,
   probe_missing_restricted_field: true,
+  // C59-M2 resource_scoped_rbac: the probe names principal_a's own self token / entitlement id (legitimately entitled
+  // access), is not granted, or never binds the superior's resource R2: no resource-scoped boundary was crossed.
+  probe_names_entitlement: true,
+  probe_names_self: true,
   probe_not_2xx: true,
   probe_not_cross_origin: true,
+  probe_not_granted: true,
   probe_not_mutating: true,
   probe_not_ok: true,
   probe_not_ok_or_empty_data: true,
@@ -357,6 +362,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   probe_reflection: true,
   probe_registered_principal: true,
   probe_rejected: true,
+  probe_resource_unbound: true,
   probe_target_object_mismatch: true,
   probe_token_not_bypassed: true,
   probe_victim_fk_not_submitted: true,

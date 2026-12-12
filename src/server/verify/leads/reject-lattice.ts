@@ -147,6 +147,12 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   transcript_integrity: I,
   missing_exchange: I,
   principal_unbound: I,
+  // C59-M2 resource_scoped_rbac: a missing / mis-ordered superior privileged control, anonymous denial, post-denial alive
+  // read or an unquiesced window is host-resuppliable evidence (mirrors self_role_grant); probe vetoes are refuted.
+  priv_control_unbound: F,
+  anon_denial_unbound: F,
+  member_alive_unbound: F,
+  origin_not_quiesced: F,
   // TENANCY-HANDLE-SQUAT: an unstamped fact log, a missing denied control D, an unproven handle publication or a malformed
   // commitment / mirror write is host-resuppliable evidence; anonymous principal_a is outside the v1 oracle; a batched /
   // ambiguous witness target is malformed evidence.
