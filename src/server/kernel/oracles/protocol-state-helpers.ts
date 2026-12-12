@@ -553,6 +553,18 @@ export function windowMutation(
   }
   return null
 }
+/** A host wall-clock span is recorded (`startedAtMs <= endedAtMs`, both finite). */
+export const isSpanned = (x: Arm): boolean => span(x)
+/**
+ * C60-S5: `a` completed before `b` was sent. `seq` is completion-ordered, so once either arm is spanned both must be,
+ * with `a` ending no later than `b` starts (touching spans are ordered, as in `windowMutation`); a one-sided span fails
+ * closed. Only wholly unspanned pairs (untimed simulation transcripts) stay seq-only (BH94 `host-window.ts` polarity).
+ */
+export function spanPrecedes(a: Arm, b: Arm): boolean {
+  if (!a || !b || !(a.seq < b.seq)) return false
+  if (!span(a) && !span(b)) return true
+  return span(a) && span(b) && a.endedAtMs <= b.startedAtMs
+}
 /** Relays a non-null `windowMutation` result through an oracle's fail table. */
 export const midFail = (
   fail: Fail<'missing_transcript' | 'intervening_mutation'>,

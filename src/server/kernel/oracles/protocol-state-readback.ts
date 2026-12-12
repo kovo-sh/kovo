@@ -3,7 +3,7 @@ import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import { operationRequirement } from '../support/evidence-binding.ts'
 import * as H from './protocol-state-helpers.ts'
-import { decodeOp as decodeArm } from './protocol-state-mass-premise.ts'
+import { decodeOp, observedOp } from './protocol-state-mass-premise.ts'
 
 /** Readback arm + wire headers / raw body for the host codec (tRPC, GraphQL, Flight). */
 export interface ProtocolReadArm extends H.ProtocolExchange {
@@ -57,7 +57,7 @@ export const OPERATION_REJECTS = {
 
 /** BH51 route parity: same target and canonical query, neither a batch (operation identity: `armOperation`). */
 export function sameRoute(a: ProtocolReadArm, b: ProtocolReadArm): boolean {
-  const [x, y, da, db] = [H.targetOf(a), H.targetOf(b), decodeArm(a), decodeArm(b)]
+  const [x, y, da, db] = [H.targetOf(a), H.targetOf(b), decodeOp(a), decodeOp(b)]
   if (!x || !y || !H.sameTarget(x, y) || da.isBatch || db.isBatch) return false
   return canonicalQuery(a.pathAndQuery) === canonicalQuery(b.pathAndQuery)
 }
@@ -74,8 +74,8 @@ export const armOperation = (probe: ProtocolReadArm, ctrl: ProtocolReadArm) =>
  * or non-batch tRPC / GraphQL `query` `dataPayload` (keyed by operation plus canonical args).
  */
 function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
-  const d = decodeArm(ex)
-  if (!d.isReadOperation || d.isBatch) return null
+  const d = observedOp(ex)
+  if (!d?.isReadOperation || d.isBatch) return null
   if (d.transport === 'rest') {
     if (!H.isGet(t)) return null
     const flight =
