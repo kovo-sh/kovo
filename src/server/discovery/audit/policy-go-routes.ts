@@ -52,11 +52,16 @@ interface MuxHandler {
   readonly pathArg: boolean
   readonly router: Router
 }
+/**
+ * Router state: `prefix` is `null` once a path matcher is unresolved (non-literal), so no route beneath it is emitted;
+ * `methods` is the verb set declared by mux `Methods(...)` matchers (`null`: unconstrained, ANDed across matchers).
+ */
 interface Router {
-  readonly prefix: string
+  readonly prefix: string | null
   readonly roles: readonly string[]
+  readonly methods: readonly string[] | null
 }
-const ROOT: Router = { prefix: '', roles: [] }
+const ROOT: Router = { prefix: '', roles: [], methods: null }
 /** gorilla/mux route-builder steps: path / method matchers, handler binders, and `Subrouter()` / `NewRoute()`. */
 const MUX_STEPS = new Set(
   'Path PathPrefix Methods Subrouter NewRoute HandlerFunc Handler HandleFunc Handle Name Schemes Headers Queries'.split(
@@ -126,6 +131,14 @@ const muxPathOf = (e: Expr | undefined): string | undefined => {
   const right = stringOf(e.right)
   if (right === undefined) return undefined
   return `${e.left.kind === 'string' || e.left.kind === 'binary' ? (muxPathOf(e.left) ?? '') : ''}${right}`
+}
+/** Go `net/http` method constants (`http.MethodGet` = "GET"): the stdlib spelling of a mux verb argument. */
+const HTTP_METHOD_CONST_RE = /^Method(Get|Head|Post|Put|Patch|Delete|Connect|Options|Trace)$/
+/** Verb of a mux `Methods(...)` argument: a string literal or a `net/http` method constant; else unresolved. */
+const muxVerbOf = (e: Expr): string | undefined => {
+  if (e.kind === 'member' && e.object.kind === 'ident' && e.object.name === 'http')
+    return HTTP_METHOD_CONST_RE.exec(e.property)?.[1]?.toUpperCase()
+  return stringOf(e)?.toUpperCase()
 }
 /** True when a call / route expression contains a route-group call (never a middleware alias definition). */
 const holdsGroupCall = (e: Expr): boolean => {
@@ -260,15 +273,12 @@ function fileRoutes(
       const m = methodOf(e)
       if (m === 'With' && e.callee.kind === 'member') {
         const base = routerOf(e.callee.object, scope)
-        return {
-          prefix: base.prefix,
-          roles: uniq([...base.roles, ...roles(e.args.map(a => a.value))]),
-        }
+        return { ...base, roles: uniq([...base.roles, ...roles(e.args.map(a => a.value))]) }
       }
       if (m !== null && GROUP_METHODS.has(m)) return groupCall(e, scope)
       const mux = muxChain(e, scope)
       if (mux?.sub === true) return mux.router
-      return { prefix: '', roles: roles([e]) }
+      return { ...ROOT, roles: roles([e]) }
     }
 
     const groupCall = (c: CallExpr, scope: RouterScope): Router => {
@@ -280,8 +290,9 @@ function fileRoutes(
         .filter((a, i) => i > 0 && a.value.kind !== 'func') // a leading non-literal prefix is never middleware
         .map(a => a.value)
       const router: Router = {
-        prefix: joinPath(parent.prefix, lit0 ?? ''),
+        prefix: parent.prefix === null ? null : joinPath(parent.prefix, lit0 ?? ''),
         roles: uniq([...parent.roles, ...roles(mw)]),
+        methods: parent.methods,
       }
       const fn = fns.at(-1)
       if (fn !== undefined) {
@@ -303,7 +314,9 @@ function fileRoutes(
     ): void => {
       const path = pathArg ? stringOf(c.args[0]?.value) : ''
       const last = c.args.at(-1)?.value
+      const prefix = ctx.prefix
       if (
+        prefix === null ||
         path === undefined ||
         (path && !path.startsWith('/')) ||
         c.args.length < (pathArg ? 2 : 1)
@@ -318,7 +331,7 @@ function fileRoutes(
       for (const method of methods)
         out.push({
           method,
-          path: joinPath(ctx.prefix, path),
+          path: joinPath(prefix, path),
           symbol,
           ...(selector.length ? { qualifier: selector.at(-1)! } : {}),
           ...(selector.length >= 2 ? { selector } : {}),
@@ -334,14 +347,15 @@ function fileRoutes(
     }
 
     /**
-     * gorilla/mux builder chain rooted at a router receiver: path matchers extend the prefix, `Methods(...)` narrows
-     * the verbs (also for a later `Subrouter()`'s routes), a handler step marks a registration, `Subrouter()` yields a
-     * child router inheriting the receiver's middleware. `null` when the call is no builder step.
+     * gorilla/mux builder chain rooted at a router receiver: path matchers extend the prefix (an unresolved matcher
+     * nulls it), `Methods(...)` narrows the router's verbs (kept on the router, so a later `Subrouter()`'s routes
+     * inherit them), a handler step marks a registration, `Subrouter()` yields a child router inheriting the
+     * receiver's middleware. `null` when the call is no builder step.
      */
     const muxChain = (
       e: CallExpr,
       scope: RouterScope,
-    ): { router: Router; methods: string[]; handler: MuxHandler | null; sub: boolean } | null => {
+    ): { router: Router; handler: MuxHandler | null; sub: boolean } | null => {
       const steps: { method: string; call: CallExpr }[] = []
       let cur: Expr = e
       while (
@@ -362,17 +376,22 @@ function fileRoutes(
       )
       if (!terminal) return null
       let router = routerOf(cur, scope)
-      const methods: string[] = []
       let handler: MuxHandler | null = null
       let sub = false
       for (const [i, { method, call }] of steps.entries()) {
         if (method === 'Path' || method === 'PathPrefix') {
           const p = muxPathOf(call.args[0]?.value)
-          router = { prefix: joinPath(router.prefix, p ?? ''), roles: router.roles }
+          const prefix =
+            router.prefix === null || p === undefined ? null : joinPath(router.prefix, p)
+          router = { ...router, prefix }
         } else if (method === 'Methods') {
-          for (const a of call.args) {
-            const v = stringOf(a.value)
-            if (v !== undefined) methods.push(v.toUpperCase())
+          // A non-literal verb argument leaves the matcher unresolved: no route beneath it is emitted.
+          const verbs = call.args.map(a => muxVerbOf(a.value))
+          const declared = verbs.every(v => v !== undefined) ? uniq(verbs) : []
+          const prior = router.methods
+          router = {
+            ...router,
+            methods: prior === null ? declared : declared.filter(v => prior.includes(v)),
           }
         } else if (
           (method === 'HandlerFunc' || method === 'Handler') &&
@@ -384,7 +403,7 @@ function fileRoutes(
           handler = { call, pathArg: true, router }
         } else if (method === 'Subrouter') sub = true
       }
-      return { router, methods: uniq(methods), handler, sub }
+      return { router, handler, sub }
     }
 
     const useCall = (c: CallExpr, scope: RouterScope): void => {
@@ -392,10 +411,7 @@ function fileRoutes(
       const key = chainOf(c.callee.object)?.join('.')
       if (key === undefined) return
       const cur = scope.get(key) ?? ROOT
-      scope.set(key, {
-        prefix: cur.prefix,
-        roles: uniq([...cur.roles, ...roles(c.args.map(a => a.value))]),
-      })
+      scope.set(key, { ...cur, roles: uniq([...cur.roles, ...roles(c.args.map(a => a.value))]) })
     }
 
     /** Route-relevant structure of one expression; other calls are searched for nested closures. */
@@ -404,7 +420,9 @@ function fileRoutes(
         const mux = muxChain(e, scope)
         if (mux?.handler) {
           const { call, pathArg, router } = mux.handler
-          return emitRoute(call, router, mux.methods.length ? mux.methods : ['ANY'], pathArg)
+          // Verbs come from the whole chain: a trailing `.Methods(...)` narrows the route registered before it.
+          const methods = mux.router.methods
+          return emitRoute(call, { ...router, methods }, methods ?? ['ANY'], pathArg)
         }
         const m = methodOf(e)
         if (m !== null && GROUP_METHODS.has(m)) return void groupCall(e, scope)

@@ -144,3 +144,28 @@ test('gorilla/mux: bound handler units carry the mux route hint and the subroute
   assert.equal(units[1]!.routeHint, 'GET /api/project/{project_id}/role')
   assert.deepEqual(units[1]!.guards, [])
 })
+
+test('gorilla/mux: unresolved Path/PathPrefix matchers skip their routes; subrouter Methods narrow child verbs', () => {
+  const routes = routesOf([
+    `package api`,
+    `func Route(r *mux.Router, s *Server) {`,
+    `\tbase := r.PathPrefix("/api").Subrouter()`,
+    `\tbase.Path(routeVar).HandlerFunc(s.Dyn).Methods("GET")`,
+    `\tbase.PathPrefix(prefixOf()).HandlerFunc(s.DynPrefix)`,
+    `\tdyn := base.PathPrefix(seg).Subrouter()`,
+    `\tdyn.HandleFunc("/y", s.UnderDyn)`,
+    `\tro := base.PathPrefix("/x").Methods("GET").Subrouter()`,
+    `\tro.HandleFunc("/y", s.ReadY)`,
+    `\tro.HandleFunc("/z", s.ReadZ).Methods("GET", "POST")`,
+    `\tro.HandleFunc("/w", s.Never).Methods("DELETE")`,
+    `\tbase.HandleFunc("/c", s.Const).Methods(http.MethodPut, http.MethodPatch)`,
+    `\tbase.HandleFunc("/v", s.VarVerb).Methods(verb)`,
+    `}`,
+  ])
+  assert.deepEqual(routes, [
+    'GET /api/x/y ReadY []',
+    'GET /api/x/z ReadZ []',
+    'PATCH /api/c Const []',
+    'PUT /api/c Const []',
+  ])
+})
