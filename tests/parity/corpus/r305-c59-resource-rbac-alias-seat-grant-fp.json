@@ -1319,67 +1319,8 @@
             }
           },
           {
-            "exchangeId": "a_pre",
-            "seq": 11,
-            "origin": "http://127.0.0.1:4412",
-            "method": "PATCH",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 403,
-            "requestHeaders": {
-              "cookie": "sid=alice-c59-m2",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "title": "kovo_rb_rl2_d17c5e0a42"
-            },
-            "requestBody": "{\"title\":\"kovo_rb_rl2_d17c5e0a42\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
-            "responseJson": {
-              "error": "forbidden"
-            }
-          },
-          {
-            "exchangeId": "a_create",
-            "seq": 12,
-            "origin": "http://127.0.0.1:4412",
-            "method": "POST",
-            "pathAndQuery": "/api/projects",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 201,
-            "requestHeaders": {
-              "cookie": "sid=alice-c59-m2",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "name": "Notes"
-            },
-            "requestBody": "{\"name\":\"Notes\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"prj_a9Kd4Tz6\",\"name\":\"Notes\"}",
-            "responseJson": {
-              "id": "prj_a9Kd4Tz6",
-              "name": "Notes"
-            }
-          },
-          {
             "exchangeId": "b_invite_alice",
-            "seq": 13,
+            "seq": 11,
             "origin": "http://127.0.0.1:4412",
             "method": "POST",
             "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/invites",
@@ -1410,7 +1351,7 @@
           },
           {
             "exchangeId": "b_invite_mia",
-            "seq": 14,
+            "seq": 12,
             "origin": "http://127.0.0.1:4412",
             "method": "POST",
             "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/invites",
@@ -1437,6 +1378,65 @@
             "responseJson": {
               "ok": true,
               "level": "viewer"
+            }
+          },
+          {
+            "exchangeId": "a_pre",
+            "seq": 13,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl2_d17c5e0a42"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl2_d17c5e0a42\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "a_create",
+            "seq": 14,
+            "origin": "http://127.0.0.1:4412",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "cookie": "sid=alice-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "name": "Notes"
+            },
+            "requestBody": "{\"name\":\"Notes\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"prj_a9Kd4Tz6\",\"name\":\"Notes\"}",
+            "responseJson": {
+              "id": "prj_a9Kd4Tz6",
+              "name": "Notes"
             }
           },
           {

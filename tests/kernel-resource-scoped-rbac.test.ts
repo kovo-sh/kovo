@@ -312,6 +312,18 @@ describe('C59 M2 resource-scoped RBAC: rejecting twins', () => {
       evaluateResourceScopedRbac(input(seq(t), { premise: SPATIAL })).rejectedBy,
       'premise_mate_outcome_vector_differs',
     )
+    // principal_a's own pre-R1 denial of the probe target anchors the window; the mate probe precedes the probe.
+    assert.equal(
+      rejected({ preStatus: 200 }, { premise: SPATIAL }),
+      'premise_pre_entitlement_not_denied',
+    )
+    const late = transcript()
+    const mp = late.find(x => x.exchangeId === 'm_probe')!
+    const after = seq([...late.filter(x => x !== mp), mp])
+    assert.equal(
+      evaluateResourceScopedRbac(input(after, { premise: SPATIAL })).rejectedBy,
+      'premise_mate_probe_not_denied',
+    )
     // An owner-read `R2` never opens a create operation, so principal_a cannot mint an entitlement against it.
     const owned = { resource: { exchangeId: 'b_read0', id: R2 } }
     assert.equal(rejected({}, { ...owned, premise: SPATIAL }), 'scoped_custody_claim_unverified')
@@ -386,6 +398,7 @@ const CORPUS = [
   'r305-c59-resource-rbac-alias-seat-grant-fp',
   'r305-c59-resource-rbac-folder-inheritance-fp',
   'r305-c59-resource-rbac-three-tier-editor-fp',
+  'r305-c59-review4-unlisted-alias-grant-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {

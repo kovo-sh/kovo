@@ -282,9 +282,17 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     !by(mp, mate) ||
     !forbidden(mp) ||
     !sameTarget(mp, c.probe) ||
-    cred(mp) === cred(c.probe)
+    cred(mp) === cred(c.probe) ||
+    !precedes(mp, c.probe)
   )
     return { err: 'premise_mate_probe_not_denied' }
+  // R3-05 review 4: a seat / tenant grant may address principal_a by an alias no identity read carries, so seat
+  // symmetry alone cannot exclude it. principal_a's own latest pre-probe denial on the probe target, preceding an R1
+  // mint, opens the quiesce window: any grant before it left principal_a denied, any grant after it is a foreign write.
+  const p0 = c.pre.findLast(
+    x => by(x, c.a) && cred(x) === cred(c.probe) && forbidden(x) && sameTarget(x, c.probe),
+  )
+  if (!p0 || !precedes(p0, last)) return { err: 'premise_pre_entitlement_not_denied' }
   if (mp.role === null || mp.role !== c.probe.role || mp.tenant !== c.probe.tenant)
     return { err: 'premise_mate_role_unattested' }
   // Seat grants on an in-transcript-minted `R2` are visible under the quiesce proof; an owner read is not.
@@ -318,7 +326,7 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     if (ga.length !== gm.length || ga.some((k, n) => gm[n] !== k))
       return { err: 'premise_mate_seat_asymmetric' }
   }
-  return { anchor: mp }
+  return { anchor: precedes(p0, mp) ? p0 : mp }
 }
 
 /** Host-verified restriction premise; `anchor` is the premise denial / overwrite that opens the quiesce window. */
