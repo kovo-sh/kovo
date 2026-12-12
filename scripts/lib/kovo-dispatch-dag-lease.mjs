@@ -26,7 +26,7 @@
  * the kernel manifest under a kernel opt-in) land at any landing site that knows its DAG, PRE_ENQUEUE_CHECK or not,
  * when no sibling node and no other active registry worker (`activeRegistryHolds`) holds them:
  * COMPANION_LEASE_AUTO_ADMITTED; an append-only pin registry the branch only appended to is never held. Before
- * either, a kernel-lane job's files touched ONLY by independent R3-05 reviewer commits (`reviewerOnlyFiles`: pins,
+ * either, a kernel-cleared job's files touched ONLY by host-recorded R3-05 reviewer commits (`reviewerOnlyFiles`: pins,
  * the pin registry, a regenerated manifest, a tightened reviewed kernel file) land: R3_05_REVIEWER_LEASE_AUTO_ADMITTED.
  * `src/**` and every other file keep the strict rule.
  */
@@ -54,6 +54,7 @@ import {
   isPerIdSidecarPath,
 } from './dispatch-lease-overrun.mts'
 import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
+import { readReviewerSessions } from './kernel-reviewer-sessions.mts'
 import { SHARED_CHECKOUT_MODES, workerRegistryPath } from './worker-registry.mjs'
 import { reconcileRegistry } from '../sync-priorities.mjs'
 import { leaseBoundAdmission } from './dispatch-agy.mts'
@@ -203,37 +204,43 @@ const CASE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 /**
  * Out-of-lease `files` touched ONLY by independent R3-05 reviewer commits among the branch's own commits
- * (`<branch> ^baseSha ^main ^origin/main ^targetRef`). A reviewer commit is
- *   - a commit whose trailers attest the reviewer (every `Author-model:` names KERNEL_REVIEW_MODEL) and carry a valid
- *     `Reviewed-by: <model> <case-id>` whose `tests/parity/corpus/<case-id>.json` exists at the tip, or
- *   - a single-parent reviewer-attested commit on the first-parent run directly below such a commit (the reviewer's
- *     own pin commits made between the implement head and the trailer commit).
- * Any file a non-reviewer commit (worker, author revision, merge resolution) touched is never reviewer-only. Landed
- * branch, git failure or no reviewer commit -> empty set (every file keeps the strict rule).
+ * (`<branch> ^baseSha ^main ^origin/main ^targetRef`). Reviewer commits are anchored on HOST custody, never on a
+ * commit's own trailers: they are exactly the commits of a host-recorded passed reviewer session `from..to`
+ * (kernel-reviewer-sessions.mts, written by the kernel review chain) whose `to` the tip still contains, provided EVERY
+ * commit of that range is a single-parent own commit attesting the reviewer (`Author-model:` all KERNEL_REVIEW_MODEL)
+ * and one carries a valid `Reviewed-by: <model> <case-id>` whose `tests/parity/corpus/<case-id>.json` exists at the
+ * tip; any other range contributes nothing. Any file a non-reviewer commit (worker, author revision, merge
+ * resolution) touched is never reviewer-only. `{ files, problem }`: landed branch, git failure or no recorded session
+ * -> empty set (every file keeps the strict rule); an unreadable ledger also names the `problem`.
  */
 function reviewerOnlyFiles(where, files, spawnSync = nodeSpawnSync) {
-  const { repoRoot, baseSha, branch, targetRef } = where
-  if (!files.length || !repoRoot || !baseSha || !branch) return new Set()
+  const none = { files: new Set(), problem: null }
+  const { repoRoot, baseSha, branch, targetRef, env } = where
+  if (!files.length || !repoRoot || !baseSha || !branch) return none
+  const ledger = readReviewerSessions(env)
+  if (ledger.kind === 'unreadable') return { files: new Set(), problem: ledger.reason }
+  const sessions = ledger.sessions.filter(s => s.branch === branch)
+  if (!sessions.length) return none
   const git = args => gitStdout(repoRoot, args, spawnSync)
   const rev = args => git(['rev-parse', '--verify', ...args])?.trim() || null
   const tip = rev(['--end-of-options', `refs/heads/${branch}^{commit}`])
-  if (!tip) return new Set()
+  if (!tip) return none
   const exclude = [baseSha]
   const target = targetRef.startsWith('refs/') ? targetRef : `refs/heads/${targetRef}`
   for (const ref of new Set([...TRUSTED_MAINLINE_REFS, target])) {
     const sha = rev(['--quiet', '--end-of-options', `${ref}^{commit}`])
     if (!sha) continue
     const landed = spawnSync('git', ['-C', repoRoot, 'merge-base', '--is-ancestor', tip, sha])
-    if (landed.status !== 1) return new Set() // landed (0) or unreadable: no reviewer partition
+    if (landed.status !== 1) return none // landed (0) or unreadable: no reviewer partition
     exclude.push(sha)
   }
   const range = [tip, ...exclude.map(s => `^${s}`)]
   const parents = git(['rev-list', '--parents', ...range])
   const log = git(['log', ...COMMIT_BODY_LOG_ARGS, ...range])
-  if (parents === null || log === null) return new Set()
+  if (parents === null || log === null) return none
   const authors = parseCommitTrailerLog(log, 'Author-model')
   const reviews = parseCommitTrailerLog(log, 'Reviewed-by')
-  if (!authors || !reviews) return new Set()
+  if (!authors || !reviews) return none
   const own = new Map(
     parents
       .split('\n')
@@ -252,16 +259,21 @@ function reviewerOnlyFiles(where, files, spawnSync = nodeSpawnSync) {
     attests.has(c.sha) &&
     c.values.length > 0 &&
     c.values.every(v => /^\S+ \S+$/.test(v) && caseExists(v.split(' ')[1]))
+  const valid = new Set(reviews.filter(validReview).map(c => c.sha))
+  const ancestor = (a, b) =>
+    spawnSync('git', ['-C', repoRoot, 'merge-base', '--is-ancestor', a, b]).status === 0
   const reviewer = new Set()
-  for (const c of reviews.filter(validReview)) {
-    reviewer.add(c.sha)
-    let p = own.get(c.sha)?.[0]
-    while (p && own.get(p)?.length === 1 && attests.has(p) && !reviewer.has(p)) {
-      reviewer.add(p)
-      p = own.get(p)[0]
-    }
+  for (const { from, to } of sessions) {
+    if (!ancestor(to, tip) || !ancestor(from, to)) continue // rewritten / foreign session: grants nothing
+    const commits = git(['rev-list', `${from}..${to}`])
+      ?.split('\n')
+      .filter(Boolean)
+    if (commits === undefined) return none
+    const attested = c => own.get(c)?.length === 1 && attests.has(c)
+    if (commits.length && commits.every(attested) && commits.some(c => valid.has(c)))
+      for (const c of commits) reviewer.add(c)
   }
-  if (!reviewer.size) return new Set()
+  if (!reviewer.size) return none
   const byWorker = new Set()
   const byReviewer = new Set()
   for (const sha of own.keys()) {
@@ -277,24 +289,42 @@ function reviewerOnlyFiles(where, files, spawnSync = nodeSpawnSync) {
       sha,
     ]
     const out = git(diff)
-    if (out === null) return new Set()
+    if (out === null) return none
     const into = reviewer.has(sha) ? byReviewer : byWorker
     for (const f of out.split('\0').filter(Boolean)) into.add(f)
   }
-  return new Set(files.filter(f => byReviewer.has(f) && !byWorker.has(f)))
+  return { files: new Set(files.filter(f => byReviewer.has(f) && !byWorker.has(f))), problem: null }
 }
 
 /**
- * R3-05 reviewer admission (dispatch-lease-overrun.mts `classifyReviewerAdmission`) for one out-of-lease verdict; only
- * a kernel-lane job (`--allow-kernel` / `--kernel-review`) runs an independent review, so no other job is partitioned.
+ * Kernel-lane files may leave the lease only for a job that both opted into kernel edits AND runs the independent
+ * review chain (`--allow-kernel` + `--kernel-review`): the ONE predicate of the reviewer and overrun paths.
  */
-function reviewerAdmission(planJob, plan, files, { overrun, facts, targetRef, row }) {
-  if (!(planJob.allowKernel || planJob.kernelReview)) return { admitted: [], rest: [...files] }
-  const where = { repoRoot: plan.repoRoot, baseSha: plan.baseSha, branch: row.branch, targetRef }
+const kernelCleared = planJob => Boolean(planJob.allowKernel && planJob.kernelReview)
+
+/**
+ * R3-05 reviewer admission (dispatch-lease-overrun.mts `classifyReviewerAdmission`) for one out-of-lease verdict; only
+ * a `kernelCleared` job runs an independent review, so no other job is partitioned (an `--allow-kernel`-only job's
+ * "reviewer" commits would be self-authored).
+ */
+function reviewerAdmission(planJob, plan, files, { env, overrun, facts, targetRef, row, say }) {
+  if (!kernelCleared(planJob)) return { admitted: [], rest: [...files] }
+  const where = {
+    repoRoot: plan.repoRoot,
+    baseSha: plan.baseSha,
+    branch: row.branch,
+    targetRef,
+    env,
+  }
+  const reviewerOnly = reviewerOnlyFiles(where, files)
+  if (reviewerOnly.problem)
+    say(
+      `[kovo-dispatch] R3_05_REVIEWER_SESSIONS_UNREADABLE job=${row.stream} ${reviewerOnly.problem}`,
+    )
   return classifyReviewerAdmission({
     stream: row.stream,
     outOfLease: files,
-    reviewerOnly: reviewerOnlyFiles(where, files),
+    reviewerOnly: reviewerOnly.files,
     siblings: dagSiblings(overrun),
     observedByOthers: overrun?.ledger?.observedByOthers(row.stream) ?? new Set(),
     kernelFiles: facts.kernelFiles,
@@ -335,7 +365,7 @@ function overrunClass(row, planJob, files, overrun, facts) {
     siblings: dagSiblings(overrun),
     ledger: overrun.ledger,
     kernelFiles: kernel,
-    kernelCleared: Boolean(planJob.allowKernel && planJob.kernelReview),
+    kernelCleared: kernelCleared(planJob),
     added: facts.added,
     inLease: fileInLease,
   })

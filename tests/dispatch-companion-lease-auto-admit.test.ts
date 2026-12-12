@@ -15,6 +15,7 @@ import {
   createDagLeaseLedger,
   isCompanionPath,
 } from '../scripts/lib/dispatch-lease-overrun.mts'
+import { recordReviewerSession } from '../scripts/lib/kernel-reviewer-sessions.mts'
 
 type Rec = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -267,8 +268,15 @@ function kernelFixture() {
   return { dir, git, baseSha, stateDir, commit, done }
 }
 
-/** The independent R3-05 review pass: the reviewer's pin commit, then the host's `Reviewed-by:` trailer commit. */
-function reviewPass(kx: ReturnType<typeof kernelFixture>, opts: { pinTrailers?: string } = {}) {
+/**
+ * The independent R3-05 review pass: the reviewer's pin commit, then the host's `Reviewed-by:` trailer commit; the
+ * host records the session range (kovo-dispatch-kernel-review.mjs `runReviewPass`) unless `record: false`.
+ */
+function reviewPass(
+  kx: ReturnType<typeof kernelFixture>,
+  opts: { pinTrailers?: string; record?: boolean } = {},
+) {
+  const from = kx.git('rev-parse', 'HEAD')
   const pin = JSON.stringify({ id: REVIEW_ID, side: 'fp', expected: { confirmed: false } })
   kx.commit(
     `test(parity): rejecting FP pin ${REVIEW_ID}\n\n${opts.pinTrailers ?? reviewerTrailers()}`,
@@ -283,6 +291,9 @@ function reviewPass(kx: ReturnType<typeof kernelFixture>, opts: { pinTrailers?: 
     `review: R3-05 pass\n\nReviewed-by: ${REVIEWER} ${REVIEW_ID}\n${reviewerTrailers()}`,
     {},
   )
+  if (opts.record === false) return
+  const session = { branch: 'agents/fx', from, to: kx.git('rev-parse', 'HEAD') }
+  recordReviewerSession({ ...process.env, KOVO_STATE_DIR: kx.stateDir }, session, () => {})
 }
 
 describe('R3-05 reviewer commits and the append-only pin registry at the landing gate', () => {
@@ -338,6 +349,46 @@ describe('R3-05 reviewer commits and the append-only pin registry at the landing
       assert.match(h.log, /DAG_LEASE_VIOLATION job=fx /)
       assert.doesNotMatch(h.log, /R3_05_REVIEWER_LEASE_AUTO_ADMITTED/)
     }
+  })
+
+  it('an --allow-kernel-only job runs no review: its reviewer-attested kernel edits stay strict', async () => {
+    const kx = kernelFixture()
+    kx.git('reset', '-q', '--hard', 'HEAD~1')
+    kx.commit('worker: in-lease change', { 'src/mine/a.ts': 'export const a = 1\n' })
+    reviewPass(kx)
+    kx.done()
+    for (const planJob of [{ allowKernel: true }, { kernelReview: true }]) {
+      const h = await land(kx, { lease: ['src/mine/**'], planJob })
+      assert.equal(h.landed, 0, `${JSON.stringify(planJob)}: ${h.log}`)
+      assert.match(h.log, /DAG_LEASE_VIOLATION job=fx .*src\/server\/core\/listed\.ts/)
+      assert.doesNotMatch(h.log, /R3_05_REVIEWER_LEASE_AUTO_ADMITTED/)
+    }
+  })
+
+  it('a same-model worker commit below the recorded reviewer session is never reviewer output', async () => {
+    const kx = kernelFixture()
+    kx.git('reset', '-q', '--hard', 'HEAD~1')
+    // The worker carries the sanctioned `Author-model: claude-opus-5-5` (Opus reviewing Opus) directly below the pin.
+    kx.commit(`worker: edit the kernel file\n\n${reviewerTrailers()}`, {
+      'src/mine/a.ts': 'export const a = 1\n',
+      [KERNEL_FILE]: 'export const k = 2 // worker\n',
+    })
+    reviewPass(kx)
+    kx.done()
+    const h = await land(kx, { lease: ['src/mine/**'], planJob: kernelJob })
+    assert.equal(h.landed, 0, h.log)
+    assert.match(h.log, /DAG_LEASE_VIOLATION job=fx .*src\/server\/core\/listed\.ts/)
+  })
+
+  it('reviewer trailers without a host-recorded session admit nothing', async () => {
+    const kx = kernelFixture()
+    kx.git('reset', '-q', '--hard', 'HEAD~1')
+    kx.commit('worker: in-lease change', { 'src/mine/a.ts': 'export const a = 1\n' })
+    reviewPass(kx, { record: false })
+    kx.done()
+    const h = await land(kx, { lease: ['src/mine/**'], planJob: kernelJob })
+    assert.equal(h.landed, 0, h.log)
+    assert.doesNotMatch(h.log, /R3_05_REVIEWER_LEASE_AUTO_ADMITTED/)
   })
 
   it('(b) two sibling kernel jobs appending distinct pins to the registry never sibling_collide', async () => {
