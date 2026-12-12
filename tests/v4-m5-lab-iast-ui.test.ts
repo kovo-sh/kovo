@@ -65,7 +65,11 @@ test('M5-1 compose & service sanitizer rejects unsafe directives, >6 services, a
     const badEnvs: Array<Record<string, string>> = [{ LD_PRELOAD: '/tmp/x.so' }, { PATH: '/tmp' }, { 'bad-key': '1' }]
     for (const badEnv of badEnvs) {
       await assert.rejects(
-        runner.startLabTarget({ runId: randomUUID(), environment: 'local-lab', repoDir: dir, labConfig: { enabled: true, env: badEnv } }),
+        runner.startLabTarget({
+          runId: randomUUID(), environment: 'local-lab', repoDir: dir,
+          // C58: declare the boot process explicitly so the env-key sanitizer (not boot intake) is what rejects.
+          labConfig: { enabled: true, startCommand: 'node /app/app.js', env: badEnv },
+        }),
         /env|key|forbidden|unsafe/i,
       )
     }
