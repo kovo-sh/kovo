@@ -47,6 +47,7 @@ import {
 import {
   FORGED_ARM_CUSTODY_GAP,
   isCredentialFreeForgedArm,
+  presentsRoundIssuedCredential,
   protocolWireCredentialsOf,
   roundJarMayAttach,
 } from './prove-protocol-wire-credentials.ts'
@@ -405,6 +406,7 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
       const forgedUnproven = [control, probe].some(ex => {
         if (!ex) return false
         const { principal, creds } = armCustodyOf(core, ex)
+        if (ex === probe && presentsRoundIssuedCredential(state.exchanges, ex, creds)) return true
         return !isCredentialFreeForgedArm(principal, creds, roundJarMayAttach(anonRound, ex))
       })
       if (forgedUnproven)

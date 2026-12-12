@@ -6,6 +6,7 @@
  * proof is structural: a host-minted canary under a prototype segment).
  */
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import type { IntraTenantRolePremise } from './intra-tenant-rbac.ts'
 import type { HostCanaryMintRecord } from './tenancy-canary.ts'
@@ -190,6 +191,12 @@ function crossTenantProven(
   return H.finite(m.mintedSeq) && m.mintedSeq < probe.seq
 }
 
+/** Header names that collide case-insensitively: a recorded plane keeps only one of their values. */
+function collidingHeaders(h: Readonly<Record<string, string>>): boolean {
+  const names = Object.keys(h).map(k => k.trim().toLowerCase())
+  return new Set(names).size !== names.length
+}
+
 function capabilityUnlockProven(
   p: Extract<RestrictedFieldPremise, { kind: 'capability_unlock' }>,
   writer: string,
@@ -204,9 +211,21 @@ function capabilityUnlockProven(
   // One credential throughout (a stale / foreign credential 401 is not a capability denial).
   const fp = H.fingerprint(probe!)
   if (!fp || H.fingerprint(denied) !== fp || H.fingerprint(granted) !== fp) return false
-  const [dd, gd] = [decodeOp(denied), decodeOp(granted)]
-  if (dd.operationKey !== gd.operationKey || H.canonicalJson(dd.args) !== H.canonicalJson(gd.args))
-    return false
+  // BH109: the bracket replays ONE request: a bound operation (codec sentinels such as `gql:truncated` never bind), the
+  // same non-credential headers (no case-colliding names), and the exact same target and body bytes.
+  const req = (a: WireArm) => ({
+    ...a,
+    requestBody: a.requestJson,
+    requestHeaders: a.requestHeaders ?? {},
+    attestedAuthHeaders: [],
+  })
+  const [dr, gr] = [req(denied), req(granted)]
+  const plane = { dimension: 'requestPlane', claim: dr, citation: gr } as const
+  const replay =
+    bindEvidence([operationRequirement(dr, gr), plane]).bound &&
+    denied.pathAndQuery === granted.pathAndQuery &&
+    JSON.stringify(denied.requestJson) === JSON.stringify(granted.requestJson)
+  if (!replay || [dr, gr].some(a => collidingHeaders(a.requestHeaders))) return false
   const order = [twin!.seq, denied.seq, probe!.seq, after!.seq, granted.seq]
   if (order.some((s, i) => i > 0 && s <= order[i - 1]!)) return false
   return foldStatus(denied.status).kind === 'forbidden' && H.isAccepted(granted)
