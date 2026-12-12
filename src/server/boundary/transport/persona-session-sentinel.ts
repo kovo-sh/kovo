@@ -102,8 +102,7 @@ export async function runPersonaSessionSentinel(
     if (result.ok && !x.isolated) custody.noteRefreshed(exchange, host)
     if (result.ok && x.isolated && !joined)
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
-    if (x.isolated && result.ok) custody.isolatedReloginSucceeded(exchange, host)
-    if (x.isolated && !result.ok) custody.isolatedReloginFailed(exchange, host)
+    if (x.isolated) custody.isolatedRelogin(exchange, result.ok, host)
     if (result.ok || x.isolated) return result
     if (result.unconfigured) runReauth = NO_REFRESH_HANDLER
   }

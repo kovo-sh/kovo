@@ -294,7 +294,7 @@ for (const [label, mints, via, wireTokens] of [
     assert.equal(h.events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 1)
   })
 
-test('isolated degrade -> heal -> degrade at ONE generation posts a second [auth_degraded] note', async t => {
+test('isolated degrade -> heal -> degrade advances the generation and posts a second [auth_degraded] note', async t => {
   const h = harness()
   const board = new SwarmBoard(() => undefined)
   const counters = new Map<string, number>()
@@ -320,10 +320,10 @@ test('isolated degrade -> heal -> degrade at ONE generation posts a second [auth
     health.map(e => [e.kind, e.detail.generation]),
     [
       ['broker.persona_auth.degraded', 0],
-      ['broker.persona_auth.healed', 0],
-      ['broker.persona_auth.degraded', 0],
+      ['broker.persona_auth.healed', 1],
+      ['broker.persona_auth.degraded', 1],
     ],
-    'the isolated heal keeps the generation',
+    'every heal (isolated included) advances the generation: no stale (persona, generation) republish',
   )
   const posted = board
     .readDeltaSince(0)
