@@ -4,8 +4,10 @@
  * mutual exclusion). Effects count ONLY through a host-minted witness: a canary observed persisted in a GET readback,
  * or a server-minted artifact the host redeemed while a forged never-issued twin artifact was refused.
  */
+import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import * as H from './protocol-state-helpers.ts'
+import { armOperation, OPERATION_REJECTS } from './protocol-state-readback.ts'
 
 /** Host-minted canary / minted-artifact / forged-artifact entropy floor. */
 const MIN_WITNESS_CHARS = 12
@@ -143,6 +145,7 @@ export type MixedOpRaceInput =
 
 const MIXED_REJECTS = {
   ...RACE_REJECTS,
+  ...OPERATION_REJECTS,
   unknown_invariant: ['declared_race_invariant', 'Unknown mixed-race invariant.'],
   unknown_witness_kind: ['declared_effect_witness', 'Unknown effect-witness kind.'],
   missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
@@ -374,6 +377,16 @@ function transcriptVeto(
   return null
 }
 
+type Pair = readonly [H.ProtocolExchange, H.ProtocolExchange]
+/** C-BIND-2: every cited twin (arm or readback) decodes to its parallel counterpart's operation via `bindEvidence`. */
+function bindTwins(views: readonly RunView[], arms: readonly Pair[]) {
+  const rb = (v: RunView) => v.run.afterReadback
+  const reads = views.slice(1).flatMap(v => (rb(v) ? [[rb(views[0]!)!, rb(v)!] as const] : []))
+  return operationBindingSuffix(
+    bindEvidence([...arms, ...reads].map(([c, x]) => armOperation(c, x))),
+  )
+}
+
 const opKey = (a: MixedRaceArm, canary: boolean): string =>
   canary
     ? (H.requestTextModulo(a.exchange, H.cleanStr(a.witnessValue)) ?? '')
@@ -442,6 +455,12 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
     const sig = (xs: readonly MixedRaceArm[]) =>
       JSON.stringify(xs.map(a => opKey(a, canary)).sort())
     if (sig(pxs) !== sig(sxs)) return fail('twin_request_mismatch')
+    const head = pxs[0]!.exchange
+    const bound = bindTwins(
+      views,
+      [...pxs.slice(1), ...sxs].map(a => [head, a.exchange] as const),
+    )
+    if (bound) return fail(bound)
     const ok = (xs: readonly MixedRaceArm[]) => xs.filter(a => H.isAccepted(a.exchange))
     const serialSuccesses = ok(sxs).length
     const parallelSuccesses = ok(pxs).length
@@ -470,6 +489,10 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
   const same = (k: string[]) => JSON.stringify([...k].sort()) === JSON.stringify([...pk].sort())
   if (!same(k1) || !same(k2)) return fail('twin_request_mismatch')
   if (k1[0] === k2[0]) return fail('ordering_not_swapped')
+  const peer = (a: MixedRaceArm) => par.arms.find(p => opKey(p, canary) === opKey(a, canary))!
+  const twins = [ser1, ser2!].flatMap(v => v.arms.map(a => [peer(a).exchange, a.exchange] as const))
+  const bound = bindTwins(views, twins)
+  if (bound) return fail(bound)
   const [a0, a1] = bySeq(ser1.arms).map(a => a.exchange.exchangeId)
   const ev = { ...base, opAExchange: a0, opBExchange: a1 }
   for (const s of [ser1, ser2!]) {
