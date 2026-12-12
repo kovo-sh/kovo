@@ -542,8 +542,8 @@ export function objectHasShareKey(node: unknown, depth = 0, res?: Nouns): boolea
   if (Array.isArray(node)) return node.some(item => objectHasShareKey(item, depth + 1, res))
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     const norm = k.toLowerCase().replace(/[_-]/g, '')
-    if (SHARE_GRANT_KEYS.has(norm) && v !== false && v !== null && v !== 'private' && v !== '')
-      return true
+    const priv = typeof v === 'string' && v.toLowerCase() === 'private' // JUDGE-C-PUBLIC: GraphQL `PRIVATE`
+    if (SHARE_GRANT_KEYS.has(norm) && v !== false && v !== null && !priv && v !== '') return true
     if (visibilityValueIsPublic(k, v, res) === true) return true
     if (v && typeof v === 'object' && objectHasShareKey(v, depth + 1, res)) return true
   }
@@ -566,10 +566,15 @@ const negReading = (v: unknown): boolean => {
   }
   return valueIsNonPrivate(v)
 }
+/** JUDGE-C-PUBLIC: ISO-8601 date(-time) or epoch-scale integer (>= 2001-09-09 in seconds) is an event time. */
+const ISO_TIME_RE =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
+const isEventTime = (v: unknown): boolean =>
+  typeof v === 'string' ? ISO_TIME_RE.test(v.trim()) : Number.isInteger(v) && (v as number) >= 1e9
 function visibilityValueIsPublic(rawKey: string, v: unknown, res: Nouns): boolean | null {
   switch (visibilityKeyPolarity(rawKey, res)) {
-    case 'pos':
-      return posReading(v)
+    case 'pos': // JUDGE-C-PUBLIC: `published_at: <time>` records when, never a public flag
+      return isEventTime(v) ? null : posReading(v)
     case 'neg':
       return negReading(v)
     case 'ambig':
@@ -619,7 +624,23 @@ export function objectHasPublicAudience(node: unknown, d = 0): boolean {
       objectHasPublicAudience(v, d + 1),
   )
 }
-/** BH4-01/C29: victim/canary-bound scan; `scopes`: attested ids. */
+/**
+ * JUDGE-C-PUBLIC: read-audience pair = key of visibility stems/aux/negation tokens only (`isPublic`, `visibility`) on a
+ * boolean or one-token public/private/boolean value. `publicWritable`, grantee/share/acl keys and `public_edit` stay.
+ */
+function readAudiencePair(k: string, v: unknown): boolean {
+  const vt = typeof v === 'string' ? splitKeyTokens(v) : []
+  const word =
+    vt.length === 1 &&
+    (publicishScalar(v) || PRIVATE_VALUE_RE.test(vt[0]!) || BOOLEAN_LIKE_TRUE.has(vt[0]!))
+  const kt = splitKeyTokens(k)
+  return (
+    (typeof v === 'boolean' || word) &&
+    visibilityKeyPolarity(k, undefined) !== null &&
+    kt.every(t => AUX_TOKENS.has(t) || NEGATION_TOKENS.has(t) || stemReading(t, true) !== null)
+  )
+}
+/** BH4-01/C29: victim/canary-bound scan; `scopes`: attested ids; `write`: read-only publicness never vetoes. */
 export function isShareOrGrantFact(
   f0: FactExchange,
   explicitFlag?: boolean,
@@ -628,15 +649,20 @@ export function isShareOrGrantFact(
   dflt: ReadonlySet<string> | null = null,
   canary: string | null = null,
   scopes: readonly string[] = [],
+  probe: 'read' | 'write' = 'read',
 ): boolean {
+  const write = probe === 'write'
   const strip = (k: string, v: unknown): boolean =>
-    typeof v === 'string' && Boolean(dflt?.has(pk(k, v)))
+    (typeof v === 'string' && Boolean(dflt?.has(pk(k, v)))) || (write && readAudiencePair(k, v))
+  const raw = f0.requestBody?.trim()
+  const exact = !raw || canonicalBodyText(f0.requestJson) === canonicalBodyText(raw)
   const fact = ownScopeCaps(
-    dflt?.size
+    dflt?.size || write
       ? {
           ...f0,
           requestJson: stripWhere(f0.requestJson, strip),
           responseJson: stripWhere(f0.responseJson, strip),
+          requestBody: write && exact ? null : f0.requestBody, // inexact raw body keeps its pairs (fail closed)
         }
       : f0,
     scopes,
