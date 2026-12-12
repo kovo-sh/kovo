@@ -78,6 +78,8 @@
     "src/server/runtime/lab/lab-socket-dir.ts::probeAndCleanupStaleUnixSocket",
     "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
     "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
+    "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
+    "src/server/runtime/lab/seed-param-minter.ts::mintRecipeParams",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -384,6 +386,18 @@
       "key": "src/server/runtime/lab/lab-socket-dir.ts::probeAndCleanupStaleUnixSocket",
       "owner": "c57-w0-supervisor-net",
       "ticket": "c57-w1-ext-sidecar-reaper",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
+      "owner": "c57-w0-recipe-contract",
+      "ticket": "C57-W1-SEED-RECIPE-APPLY-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/seed-param-minter.ts::mintRecipeParams",
+      "owner": "c57-w0-recipe-contract",
+      "ticket": "C57-W1-SEED-RECIPE-APPLY-WIRING",
       "expires": "2026-12-25"
     }
   ]
