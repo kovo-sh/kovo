@@ -1694,7 +1694,7 @@ function hydrateDualTenant(h: HCtx): void {
       rbE && isBoundReadbackDelta(rbE, xfer, idx.entriesById, ownerFp)
         ? preProbeBaselineFingerprints(rbE, xfer, idx.entriesById, ownerFp)
         : null
-    const bOwners = new Set(pre?.baselines)
+    const bOwners = new Set(pre?.targetBaselines)
     if (bOwners.size === 1 && !bOwners.has(null)) out.baselineOwnerTenantId = [...bOwners][0]
     const okEid = Boolean(
       eid &&
