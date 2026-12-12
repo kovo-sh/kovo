@@ -26,6 +26,8 @@
   JSON `\/` escapes, dot segments and decimal byte arrays, and production fact logs record every byte body as a
   digest. Three rounds of text-screen patches in one place (AGENTS.md systemic rule 6) led to the structural rule
   above, which deleted the dir-tail screen, the settlement opaque-body refusal and its host predicate.
+  Round 5: two unrecorded (`null`) non-read request bodies compared equal, so a post-mint exchange with an unknown body
+  passed as a replica; a replica now needs a fully recorded request (`requestRecorded`).
 - Accepted false negatives (fail closed, repairable by the script): setup requests must run before the mint; rounds
   that poll, read back, try several traversal depths, or upload an archive in a separate step after the mint (two-step
   upload-then-extract `archive_slip`) reject `foreign_activity_in_window`. The repair hint says so.

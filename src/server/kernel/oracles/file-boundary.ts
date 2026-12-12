@@ -716,6 +716,7 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
     x =>
       x.seq >= s.mintedSeq &&
       !(
+        requestRecorded(x) &&
         exchangeSurface(x) === exchangeSurface(v) &&
         x.requestBody === v.requestBody &&
         binding(x) === binding(v) &&
