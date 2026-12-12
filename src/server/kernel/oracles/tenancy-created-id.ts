@@ -520,6 +520,26 @@ const onCollectionRoute = (
   segs.length >= o.index &&
   tenantRefSegmentsMatch(o.segments.slice(0, o.index), segs.slice(0, o.index), mf, pf) &&
   isStaticTail(segs.slice(o.index))
+/**
+ * COHORT-B-N2 cross-surface alias: the probe path addresses `o.id` under ANOTHER digit-free static prefix than the owner's
+ * readback path (`/partners/requests/42` -> `/requests/42/cancelation/new`). The id directly follows the SAME segment that
+ * precedes it on the owner path (an equal id under another collection is a different object), and every other probe segment
+ * is digit-free static (so the id is the probe's only id segment). Neither path may spell any named tenant attested in the
+ * graph: a `tenant_ref`-scoped route only swaps under J-N1 ({@link addressesByPath}), and a third tenant's prefix is a
+ * different object. Callers add the {@link foreignSighting} veto.
+ */
+function addressesByAlias(g: EvidenceFactGraph, o: PrgObject, segs: readonly string[]): boolean {
+  const k = segs.indexOf(o.id),
+    tenants = new Set(g.exchanges.map(e => normStr(e.tenant)).filter(isNamedTenant))
+  return (
+    o.index > 0 &&
+    k > 0 &&
+    segs[k - 1] === o.segments[o.index - 1] &&
+    isStaticTail(segs.slice(0, k)) &&
+    isStaticTail(segs.slice(k + 1)) &&
+    ![...o.segments, ...segs].some(s => tenants.has(normStr(s)))
+  )
+}
 /** Decoded query parameters of a recorded request target; null on a repeated key (ambiguous, fail closed). */
 function queryParams(f: FactExchange): Map<string, string> | null {
   const out = new Map<string, string>(),
@@ -579,6 +599,8 @@ function carriesIdToken(value: string, id: string): boolean {
  * Server-rendered PRG created-object binding for a `read` probe, else null. The probe is a non-JSON (HTML / text) response on
  * the create's origin over the bound {@link prgCreatedObject}, and either
  *   - addresses the id by path ({@link addressesByPath}; J-N1 `tenant_ref`-equivalent prefix), or
+ *   - (COHORT-B-N2) addresses it on a cross-surface alias route ({@link addressesByAlias}) and no named non-owner tenant
+ *     mentioned the id before the probe ({@link foreignSighting}), or
  *   - (`collection`) sits on the object's collection route ({@link onCollectionRoute}) and differs from the prober's own
  *     canary-free baseline ({@link baselineQueryDelta}) in ONE query parameter that either (1c) carries the created id as a
  *     whole token absent from the baseline value, or (1b) selects the owner's declared `tenant_ref` where the baseline named
@@ -598,6 +620,8 @@ function prgHtmlReadBinding(
   const segs = pathSegments(p.path),
     read = (collection: boolean) => ({ id: obj.id, holds: () => false, collection })
   if (addressesByPath(obj, segs, mf, pf)) return read(false)
+  if (addressesByAlias(graph, obj, segs))
+    return foreignSighting(graph, mf, pf, obj.id) ? null : read(false)
   const d = onCollectionRoute(obj, segs, mf, pf) ? baselineQueryDelta(graph, mf, pf, w) : null
   if (!d) return null
   if (carriesIdToken(d.value, obj.id) && !boundedContains(d.base ?? '', obj.id)) return read(true)
