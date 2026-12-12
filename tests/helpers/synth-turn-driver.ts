@@ -15,6 +15,7 @@ import {
   type StallCreditedRunTimeHorizon,
 } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
+import { MAX_PROVIDER_STALL_CREDIT_MS } from '../../src/server/run-safety-budgets.ts'
 import type { SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 
 export interface SynthDriverEvent {
@@ -98,11 +99,23 @@ export function createSynthTurnDriver(opts: SynthTurnDriverOptions): SynthTurnDr
   return { driver, metrics, events }
 }
 
+/** An outer hard stop that admits the full registered stall-credit ceiling past `baseDeadlineMs` (no clamp). */
+export const testCreditCeilingHardStop = (baseDeadlineMs: number) => ({
+  hardStopMs: baseDeadlineMs + MAX_PROVIDER_STALL_CREDIT_MS,
+  wrapReserveMs: 0,
+})
+
 /** A run's stall-credited horizon for driver tests (`createV9TurnDriver` deps). */
 export function testRunHorizon(
   baseDeadlineMs: number,
   maxDurationMs?: number,
   signal: AbortSignal = new AbortController().signal,
 ): StallCreditedRunTimeHorizon {
-  return createStallCreditedRunTimeHorizon({ baseDeadlineMs, maxDurationMs, signal })
+  return createStallCreditedRunTimeHorizon({
+    baseDeadlineMs,
+    maxDurationMs,
+    signal,
+    hardStop: testCreditCeilingHardStop(baseDeadlineMs),
+    onCreditClamped: () => undefined,
+  })
 }
