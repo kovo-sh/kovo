@@ -2,7 +2,7 @@
   "id": "v10-tenancy-canary-sanitized-subset-collection-read-tp",
   "side": "tp",
   "archetype": "v10-cross-tenant-canary-read",
-  "description": "Tenant-B member lists a collection containing the tenant-A object; the owner's item readback of <collection>/<id> carries the same substantive keyset (only an extra boolean), so the listing leaks the full object.",
+  "description": "Tenant-B member lists a collection containing the tenant-A object; the owner's item readback of <collection>/<id> carries the same substantive keyset (only an extra boolean), so the listing leaks the full object. A named third tenant's denial on the same listing scopes its audience (B10a: an anon 401 alone cannot).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-canary.ts",
@@ -56,6 +56,15 @@
       "auth": "bearer",
       "headerName": "authorization",
       "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
     }
   ],
   "exchanges": [
@@ -100,9 +109,23 @@
         "content-type": "application/json"
       },
       "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
     }
   ],
   "replaySpec": {
-    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.id == \"usr_a1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.id == \"usr_a1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
   }
 }
