@@ -732,6 +732,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-handle-veto-octet-stream-text-invite-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   // COHORT-B-N1-CLIPPED-JSON-KEYS: a share token VALUE inside a clipped (unparseable) principal_b JSON list stays issued.
   'r305-handle-veto-clipped-json-value-token-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // R3-05 review: a key inside a serialized-JSON string VALUE of a clipped principal_b list is value data, still issued.
+  'r305-handle-veto-clipped-json-embedded-doc-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-tenancy-anon-after-issue-echo-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'],
     factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },
