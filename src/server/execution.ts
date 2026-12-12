@@ -47,6 +47,7 @@ import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import { openV9RunWorldState, releaseV9RunWorldState } from './engine/run-world-state.ts'
 import type { V9TurnTimeoutOverrides } from './engine/live-turn-driver.ts'
+import type { RunHardStop } from './engine/provider-stall-credit.ts'
 import type { ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
@@ -298,6 +299,8 @@ export class Execution extends ExecutionWake {
   protected readonly onCheckpoint?: (event: { runId: string; checkpoint: ExecutionCheckpoint }) => void
   private readonly workerConcurrencyOverride?: number
   private readonly turnTimeouts?: V9TurnTimeoutOverrides
+  /** Outer abort-timer hard stops armed by the run's driver (the CLI poll loop), consumed by the run's session. */
+  private readonly runHardStops = new Map<string, RunHardStop>()
   /** v5 M5: chain-scoped warm specialist lifecycle (pure in-memory; mirrored to board_members). */
   protected readonly warm = new WarmSpecialistController()
   protected readonly stagingTaggedMutations = this.runState.mapView('stagingTaggedMutations')
@@ -550,16 +553,26 @@ export class Execution extends ExecutionWake {
   }
 
 
+  /**
+   * Arm the run's outer abort-timer hard stop (the CLI's `--timeout-sec` poll stop, computed at wake) BEFORE waking it:
+   * the session deadline and every provider-stall credit are capped inside it, so the engine drains before the stop.
+   */
+  armRunHardStop(runId: string, hardStop: RunHardStop): void {
+    this.runHardStops.set(runId, hardStop)
+  }
+
   // --- Phase 1: Round-0 Threat Model & Initial Baseline Checks ---
 
   /** Composition-root inputs for `composeRun` (app-lifetime collaborators + this engine's scope/claim/quarantine hooks). */
   private runComposeDeps(
-    run: Run, profiles: readonly ResolvedModelProfile[], signal: AbortSignal): Parameters<AppRuntime['composeRun']>[0] {
+    run: Run, profiles: readonly ResolvedModelProfile[], signal: AbortSignal,
+    hardStop?: RunHardStop): Parameters<AppRuntime['composeRun']>[0] {
     return {
       storage: this.storage, broker: this.broker, browser: this.browser,
       personaAuth: this.personaAuth, canaryBroker: this.canaryBroker, backend: this.backend,
       maxDurationMs: this.runMaxDurationMs(run), profiles, signal, permitted: (r, o) => this.permitted(r, o),
       ...(this.turnTimeouts ? { turnTimeouts: this.turnTimeouts } : {}),
+      ...(hardStop === undefined ? {} : { hardStop }),
       claimLiveAssignment: a => {
         const registry = this.claimRegistry, reportError: typeof this.safeEvent = (id, k, m, d) => this.safeEvent(id, k, m, d)
         const h = claimAssignment(this.storage, { runId: a.runId, assignmentId: a.id, leaseKind: 'investigation', registry, reportError })
@@ -584,7 +597,8 @@ export class Execution extends ExecutionWake {
           explicitOverride: this.workerConcurrencyOverride,
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
-        const graph = this.runtime.composeRun(this.runComposeDeps(run, profiles, signal), prepared)
+        const deps = this.runComposeDeps(run, profiles, signal, this.runHardStops.get(run.id))
+        const graph = this.runtime.composeRun(deps, prepared)
         if (useV9) await runRunSession(graph, prepared, createLlmTurnSource(concurrency))
         else await runRunSession(graph, prepared, createNullTurnSource())
       } catch (error) {
@@ -598,6 +612,7 @@ export class Execution extends ExecutionWake {
         })
       } finally {
         this.threatModeling.delete(run.id)
+        this.runHardStops.delete(run.id) // run-scoped: consumed by this run's one session
         releaseV9RunWorldState(run.id, worldState)
         closeUnsettledRun(this.storage, run.id, controller.signal.aborted || signal.aborted)
         this.scheduleWake()
