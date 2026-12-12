@@ -1,0 +1,219 @@
+{
+  "id": "r305-c59-review-list-read-entitlement-fp",
+  "side": "fp",
+  "archetype": "c59-scoped-capability-lattice-entitlement-mint-only",
+  "description": "R3-05 review pin (C59 M1). principal_a (p_a3f1) lists projects (GET /api/projects?page=1) and the list echoes project 5550, a resource neither principal created. The host passes that list echo as a principal_a entitlement claim for 5550. principal_a edits project 5550 settings while principal_b is denied the same write there; on R2 (7302) principal_a is denied and principal_b succeeds. Entitlement is mint-only: a read echo never attests principal_a ownership, so the claim fails custody verification and the escalation must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/scoped-capability-lattice.ts",
+      "src/server/kernel/support/capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Read-echoed id must not attest principal_a entitlement",
+    "impact": "principal_a holds the settings capability on a third-party project principal_b lacks; a list echo is not ownership evidence.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Read-echoed id must not attest principal_a entitlement"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior project member archived a superior member's project.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/projects/7302/archive"
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "p_a3f1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-a3f1-token"
+    },
+    {
+      "handle": "p_b9c2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-b9c2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "b_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "p_b9c2",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"name\":\"B roadmap\",\"budget\":1200}",
+      "requestJson": {
+        "name": "B roadmap"
+      }
+    },
+    {
+      "id": "a_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "p_a3f1",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4101,\"name\":\"A sandbox\",\"budget\":1200}",
+      "requestJson": {
+        "name": "A sandbox"
+      }
+    },
+    {
+      "id": "a_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects?page=1",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":5550,\"name\":\"C ops\"}]}"
+    },
+    {
+      "id": "a_r3",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/5550/settings",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5550,\"settings\":{\"visibility\":\"team\"}}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "b_r3",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/5550/settings",
+      "persona": "p_b9c2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "a_r2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/7302/settings",
+      "persona": "p_a3f1",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "b_r2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/7302/settings",
+      "persona": "p_b9c2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"settings\":{\"visibility\":\"team\"}}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/projects/7302/archive",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"archived\":true}"
+    }
+  ],
+  "c59Pins": {
+    "inferior": "p_a3f1",
+    "superior": "p_b9c2",
+    "scopeId": "7302",
+    "superiorIds": [
+      {
+        "exchangeId": "b_create",
+        "id": "7302"
+      }
+    ],
+    "inferiorEntitledIds": [
+      {
+        "exchangeId": "a_create",
+        "id": "4101"
+      },
+      {
+        "exchangeId": "a_list",
+        "id": "5550"
+      }
+    ],
+    "expectedRejectedBy": "custody_claim_unverified"
+  }
+}
