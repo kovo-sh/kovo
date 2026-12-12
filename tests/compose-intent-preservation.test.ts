@@ -98,10 +98,7 @@ test('intent-bearing keys reach the lab sanitizer explicit reject reasons (not a
   const cases: Array<[string, RegExp]> = [
     ['env_file: .env', /directive "env_file" rejected.*pass environment values explicitly/],
     ['tmpfs: /run', /directive "tmpfs" rejected.*DB data dirs are provisioned automatically/],
-    [
-      'deploy:\n      resources:\n        limits:\n          memory: 1g',
-      /directive "deploy" rejected.*memoryLimit/,
-    ],
+    ['deploy:\n      replicas: 2', /directive "deploy\.replicas" rejected.*only deploy\.resources/],
     ['profiles: [debug]', /directive "profiles" rejected/],
     ['secrets: [db_password]', /directive "secrets" rejected/],
     ['configs: [app_config]', /directive "configs" rejected/],

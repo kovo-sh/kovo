@@ -142,6 +142,9 @@ const FACADE_RUNTIME_EXPORTS = [
   'LAB_BOOT_LOG_TAIL_LINES',
   'LAB_COLD_BOOT_DISCOVERY_MAX_MS',
   'resolveLabColdBootDiscoveryMs',
+  // C57 Rung-3: lab primary default memory + declared-memory default ceiling
+  'LAB_PRIMARY_DEFAULT_MEMORY_BYTES',
+  'LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES',
 ]
 
 function withLiveEnv<T>(vars: Record<string, string>, fn: () => T): T {

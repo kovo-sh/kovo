@@ -395,6 +395,15 @@ export function resolveOriginRestartGraceMs(
 export const LAB_COLD_BOOT_DISCOVERY_MAX_MS = 300_000
 /** Lines of a lab container's log tail folded into an HTTP discovery timeout (byte-bounded by the exit diagnostic). */
 export const LAB_BOOT_LOG_TAIL_LINES = 40 // kovo-cap: physical: boot-failure diagnostic excerpt, byte-bounded downstream
+// ---- C57 Rung-3: lab service memory defaults (`lab-runner.ts`; clamped by MAX_LAB_CONTAINER_MEMORY_BYTES) ----
+/**
+ * Physical `--memory` default of a lab stack's primary (app) container when neither compose (`mem_limit` /
+ * `deploy.resources.limits.memory`) nor `labConfig` declares one: all-in-one app images (web + workers + embedded
+ * stores) are OOM-killed under the 512 MiB sidecar default. Clamped by the operator `KOVO_LAB_MAX_MEMORY_LIMIT`.
+ */
+export const LAB_PRIMARY_DEFAULT_MEMORY_BYTES = 2 * 1024 ** 3
+/** Ceiling on a declared lab service memory limit when `KOVO_LAB_MAX_MEMORY_LIMIT` is unset (cgroup memory bound). */
+export const LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES = 4 * 1024 ** 3
 /** Discovery wait for a lab boot under an operator timeout (`null`: unbounded operator run, the physical ceiling). */
 export function resolveLabColdBootDiscoveryMs(operatorTimeoutMs: number | null): number {
   if (operatorTimeoutMs === null) return LAB_COLD_BOOT_DISCOVERY_MAX_MS

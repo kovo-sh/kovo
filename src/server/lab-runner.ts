@@ -52,13 +52,17 @@ import {
 } from './lab-proxy.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from './lab-proxy.ts'
 import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
-import { MAX_LAB_CONTAINER_MEMORY_BYTES, MAX_LAB_CONTAINER_NANO_CPUS, MAX_LAB_CONTAINER_PIDS } from './run-safety-budgets.ts'
+import {
+  LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES, MAX_LAB_CONTAINER_MEMORY_BYTES, MAX_LAB_CONTAINER_NANO_CPUS,
+  MAX_LAB_CONTAINER_PIDS,
+} from './run-safety-budgets.ts'
 import { labRunEvent, parseLabCompose, proveLabRuntime, resolveLabBootEnv } from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import {
   LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, withLabContainerExitDiagnostics,
+  labServiceMemoryRequest, withLabSidecarExitDiagnostics,
 } from './runtime/lab/lab-runner-base.ts'
-import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
+import { assertLabNamedVolumesUnshared, parseDockerMemoryLimitMb } from './runtime/lab/lab-proxy-compose.ts'
 import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
 import { resolveLabServiceUser } from './runtime/lab/lab-service-launch.ts'
 import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
@@ -153,9 +157,9 @@ export type {
   StartLabTargetParams,
 } from './runtime/lab/lab-runner-types.ts'
 
-/** Default and bounded resource limits for local-lab target containers so 12 concurrent worker containers fit comfortably in host RAM. */
+/** Default (sidecar) and bounded resource limits for local-lab target containers; the primary default is larger. */
 export const DEFAULT_LAB_MEMORY_LIMIT = '512m'
-export const MAX_LAB_MEMORY_LIMIT_MB = 2048
+export const MAX_LAB_MEMORY_LIMIT_MB = LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES / 1024 ** 2
 export const DEFAULT_LAB_CPUS = '1.0'
 export const MAX_LAB_CPUS = MAX_LAB_CONTAINER_NANO_CPUS / 1_000_000_000
 export const DEFAULT_LAB_PIDS_LIMIT = 128
@@ -178,18 +182,6 @@ export function labBootTimeoutMs(labConfig: Pick<LabConfig, 'buildTimeoutMs' | '
   const builds = Math.max(1, labConfig.services?.length ?? 0)
   return builds * (labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS)
     + (labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS) + LAB_BOOT_OVERHEAD_MS
-}
-
-function parseDockerMemoryLimitMb(raw: string | undefined): number | null {
-  if (!raw) return null
-  const match = /^(\d+(?:\.\d+)?)\s*([kmg])?b?$/i.exec(raw.trim())
-  if (!match) return null
-  const amount = Number(match[1])
-  if (!Number.isFinite(amount) || amount <= 0) return null
-  const unit = (match[2] ?? 'm').toLowerCase()
-  if (unit === 'g') return Math.round(amount * 1024)
-  if (unit === 'k') return Math.max(1, Math.round(amount / 1024))
-  return Math.round(amount)
 }
 
 /** Resolve bounded memory, CPU, and PIDs limits for a local-lab service container. */
@@ -352,7 +344,9 @@ export class LabRunner extends LabRunnerBase {
     const shortId = createHash('sha256').update(`${runId}:${service.name}:${randomUUID()}`).digest('hex').slice(0, 10)
     const safeSvc = service.name.replace(/[^a-z0-9_-]/g, '').slice(0, 20) || 'svc'
     const containerName = `kovo-lab-${safeSvc}-${shortId}`
-    const { memoryLimit, cpus, pidsLimit } = resolveLabServiceResourceLimits(service, labConfig, this.env)
+    const { memoryLimit, cpus, pidsLimit } = resolveLabServiceResourceLimits(
+      { ...service, memoryLimit: labServiceMemoryRequest(service, labConfig, isPrimary) }, labConfig, this.env,
+    )
 
     // Boot env resolves (or fails closed) before any image build, so a refused slot never leaves a built image.
     const mergedEnv = resolveLabBootEnv(
@@ -582,6 +576,9 @@ export class LabRunner extends LabRunnerBase {
             kind: sidecarKind,
             timeoutMs: 8_000,
             signal: params.signal,
+          }).catch(async (err: unknown) => {
+            // A sidecar that never listens (crash, OOM kill) surfaces its state + stdout/stderr tail before teardown.
+            throw params.signal?.aborted ? err : await withLabContainerExitDiagnostics(this.docker, launched.containerName, err)
           })
         }
       }
@@ -640,6 +637,10 @@ export class LabRunner extends LabRunnerBase {
         explicitPort,
         explicitHealthPath,
         healthTimeoutMs: labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS,
+      }).catch(async (err: unknown) => {
+        // The primary's own diagnostics ride on `err`; any crashed / OOM-killed sidecar is appended beside them.
+        const sidecarNames = containerNames.filter(name => name !== primaryLaunched.containerName)
+        throw params.signal?.aborted ? err : await withLabSidecarExitDiagnostics(this.docker, sidecarNames, err)
       })
       internalPort = endpoint.port
       healthPath = endpoint.healthPath

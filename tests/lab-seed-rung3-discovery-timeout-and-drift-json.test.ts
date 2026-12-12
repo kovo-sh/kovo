@@ -98,19 +98,19 @@ describe('lab cold-boot HTTP discovery wait', () => {
         assert.ok(err instanceof Error)
         assert.match(err.message, /Lab HTTP endpoint discovery exhausted/)
         assert.match(err.message, /lab container kovo-lab-app-abc: status=running exitCode=0/)
-        assert.match(err.message, new RegExp(`stdout logs --tail ${LAB_BOOT_LOG_TAIL_LINES}: `))
+        assert.match(err.message, new RegExp(`logs\\(tail ${LAB_BOOT_LOG_TAIL_LINES}, truncated: `))
         // The newest lines survive the byte bound; the oldest are dropped with a truncation marker.
         assert.match(err.message, /migration 42 still running/)
-        assert.match(err.message, /\[truncated \d+ bytes\]/)
         assert.doesNotMatch(err.message, new RegExp(`${noisyLine} 0\\\\n`))
         assert.ok(err.message.length < 3 * LAB_EXIT_DIAGNOSTIC_BYTES, `${err.message.length}`)
         return true
       },
     )
     assert.ok(Date.now() - startedMs < 4_000)
+    // ONE bounded log read (stdout + stderr merged by the engine runner), never a second stdout-only read.
     assert.deepEqual(
-      calls.find(args => args[0] === 'logs'),
-      ['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), 'kovo-lab-app-abc'],
+      calls.filter(args => args[0] === 'logs'),
+      [['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), 'kovo-lab-app-abc']],
     )
   })
 
@@ -144,7 +144,7 @@ describe('lab cold-boot HTTP discovery wait', () => {
           healthTimeoutMs: 300,
         },
       ),
-      /state unavailable: .*gone.*stdout logs --tail \d+: unavailable: .*no such container/,
+      /state unavailable: .*gone; logs unavailable: .*no such container/,
     )
   })
 
@@ -348,6 +348,7 @@ describe('kovo seed synthesize --json stop diagnostics', () => {
     const { code, report, discovery } = await synthesizeJson(t, [
       [call('set_draft', DRAFT), call('propose_recipe', { stepIds: ['never-recorded'] })],
       [],
+      [],
     ])
     assert.equal(code, 1, JSON.stringify(report))
     assert.equal(report.ok, false)
@@ -365,7 +366,7 @@ describe('kovo seed synthesize --json stop diagnostics', () => {
   })
 
   it('a run that never drifted reports stopReason with a null lastDrift', async t => {
-    const { report } = await synthesizeJson(t, [[]])
+    const { report } = await synthesizeJson(t, [[], []])
     assert.deepEqual(report.outcome, { kind: 'ended_without_recipe' })
     assert.equal(report.stopReason, 'model_settled_without_tool_call')
     assert.equal(report.lastDrift, null)

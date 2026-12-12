@@ -8,7 +8,9 @@
  *  - verbatim history: messages are only ever appended (host facts, assistant turn, tool results), never compacted;
  *  - raw host facts: spend vs `budgetUsd`, elapsed vs `timeoutSec`, verified counts, and the last typed drift site;
  *  - operator limits only: the loop ends on the operator budget, timeout, abort signal, an accepted recipe, or a turn
- *    in which the model issues no tool call. There is no turn, phase, or retry cap.
+ *    in which the model issues no tool call. There is no turn, phase, or retry cap. The first tool-less settle with
+ *    neither an accepted recipe nor a verified seeding need is answered once with {@link SETTLE_NUDGE} (appended, never
+ *    rewriting history) so the run ends with a recipe or a structured `declare_need`, not a silent stop.
  *
  * Every observation passes through `seed-symbolic-recorder.ts` (host-minted AND app-issued values registered as
  * needles before the text is returned). A proposed recipe is accepted ONLY after the clean-room gate: the injected
@@ -49,6 +51,13 @@ import {
 import { type SeedVerifyReport, verifySeededState } from './seed-verify.ts'
 
 const SEED_RECIPE_FILE = 'seed-recipe.json'
+/** Appended once after the first tool-less settle that produced neither a recipe nor a verified seeding need. */
+const SETTLE_NUDGE = JSON.stringify({
+  hostNudge:
+    'SETTLED_WITHOUT_TOOL_CALL: no recipe was accepted and no seeding need was declared. Before stopping, either ' +
+    'call propose_recipe (set_draft / run_step first as needed) or call declare_need with <path>:<line> evidence for ' +
+    'the prerequisite that blocks seeding. A further turn without a tool call ends the run.',
+})
 const SEEDING_NEEDS_FILE = 'SEEDING_NEEDS.md'
 
 // ------------------------------------------------------------------------------------------------ ports
@@ -139,6 +148,7 @@ export type SeedSynthCounter =
   | 'seed.synthesize.needs_declared'
   | 'seed.synthesize.clean_replay_drift'
   | 'seed.synthesize.clean_replay_verified'
+  | 'seed.synthesize.settle_nudges'
 
 export type SeedSynthesisOutcome =
   | {
@@ -493,6 +503,7 @@ export async function synthesizeSeedRecipe(
       'seed.synthesize.needs_declared': 0,
       'seed.synthesize.clean_replay_drift': 0,
       'seed.synthesize.clean_replay_verified': 0,
+      'seed.synthesize.settle_nudges': 0,
     },
   }
   const elapsedSec = (): number => (governance.nowMs() - startedMs) / 1000
@@ -559,6 +570,11 @@ export async function synthesizeSeedRecipe(
       ),
     })
     if (result.calls.length === 0) {
+      if (loop.counters['seed.synthesize.settle_nudges'] === 0 && recorder.needs().length === 0) {
+        loop.counters['seed.synthesize.settle_nudges'] = 1
+        messages.push({ role: 'user', content: SETTLE_NUDGE })
+        continue
+      }
       outcome = { kind: 'ended_without_recipe' }
       break
     }
