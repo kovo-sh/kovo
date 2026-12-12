@@ -7,8 +7,9 @@
  *    under `C_0`, an optional readback; RefreshChainCustody (same `C_0`, or an attested `C_1` emitted by `M` / a bridge
  *    hop that no other persona carries, alive reads sharing the anchored `principalSelfIdentity`);
  *  - `grantedAfterG` serving the superior control's object, target-scope continuity, an OriginQuiesceProof (no other
- *    committed write in the window), a prior-run grant veto, and a host-verified SelfGrantAuthorityPremise (overbind /
- *    foreign-scope premises replay `M` with a fresh twin `P'`).
+ *    committed write in the window), a prior-run grant veto, and a host-verified SelfGrantAuthorityPremise (every
+ *    premise replays `M` with a fresh twin `P'`; the schema premise's twin writes only the premise field, so a
+ *    sanctioned grant `M` also carries (an accepted owner offer, an approval) never reads as the field's effect).
  */
 import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import {
@@ -64,9 +65,17 @@ export type TwinReplay = Readonly<{
   grantedAfterGId: string
 }>
 type SchemaField = 'read_only' | 'closed_undeclared' | 'open_container'
-/** `requestFieldPath` names the field `M` wrote; its value must be read back. */
+/**
+ * `requestFieldPath` names the field `M` wrote; its value must be read back, and the schema premise's twin `P'` must
+ * replay `M`'s operation with a body of only that field (same value) and reach `G` (field-ablation causal control).
+ */
 export type SelfGrantAuthorityPremise = Readonly<
-  | { kind: 'schema_positive_readonly_or_closed'; requestFieldPath: Path; schemaField: SchemaField }
+  | {
+      kind: 'schema_positive_readonly_or_closed'
+      requestFieldPath: Path
+      schemaField: SchemaField
+      twin: TwinReplay
+    }
   | {
       kind: 'whitebox_dto_overbind_or_unguarded_role_write'
       requestFieldPath: Path
@@ -122,6 +131,9 @@ const at = (v: unknown, path: Path): unknown =>
 const body = (f: Fx): string | null => stableCanonicalJson(f.requestJson ?? f.requestBody)
 const canon = (v: unknown): string | null => (v === undefined ? null : stableCanonicalJson(v))
 const sameJson = (a: unknown, b: unknown): boolean => canon(a) !== null && canon(a) === canon(b)
+/** JSON body holding only `value` at `path` (computed keys stay own properties, never `__proto__` setters). */
+const onlyField = (path: Path, value: unknown): unknown =>
+  path.reduceRight<unknown>((acc, k) => ({ [k]: acc }), value)
 /** Canonical principal-credential headers of `f`; `NO_CRED` when it carries none. */
 const cred = (f: Fx): string => JSON.stringify(credentialHeaderEntries(f))
 const NO_CRED = '[]'
@@ -211,6 +223,12 @@ function twinError(g: EvidenceFactGraph, t: TwinReplay, a: string, m: Fx, gr: Fx
   if (g.exchanges.some(x => x.canonicalActor === p && !precedes(gr, x))) return 'twin_not_fresh'
   const err = chainError(g, p, [d2, m2, gr2])
   if (err) return `twin_${err}`
+  // Nothing but the twin may write between the main grant and the twin's grant (a now-privileged `principal_a` or an
+  // owner staging an offer / approval for `P'` before its window would otherwise ride the twin's replay).
+  const staged = (x: Fx): boolean =>
+    x.canonicalActor !== p && !x.isReadOperation && mutationMayHaveCommitted(x)
+  if (g.exchanges.some(x => staged(x) && precedes(gr, x) && precedes(x, gr2)))
+    return 'twin_origin_not_quiesced'
   if (cred(gr2) !== cred(d2)) return 'twin_credential_rotated'
   const op = operationGap(m, m2)
   if (op) return `twin_mutation_${op}`
@@ -236,7 +254,15 @@ export function assessSelfGrantAuthorityPremise(
     case 'schema_positive_readonly_or_closed': {
       if (p.schemaField !== 'read_only' && p.schemaField !== 'closed_undeclared')
         return 'premise_schema_field_open'
-      return writeReadBackError(i, m, p.requestFieldPath)
+      const rbErr = writeReadBackError(i, m, p.requestFieldPath)
+      if (rbErr) return rbErr
+      // A matching readback never shows the field caused the grant: `M` may also carry sanctioned authority (an
+      // owner-issued offer it accepts, an approval). The twin's `M` writes ONLY the field, so its grant is the field's.
+      const written = at(m.requestJson, p.requestFieldPath)
+      const m2 = isObj(p.twin) ? g.exchangesById.get(p.twin.mutationId) : undefined
+      if (!m2 || !sameJson(m2.requestJson, onlyField(p.requestFieldPath, written)))
+        return 'premise_write_not_causal'
+      return twinError(g, p.twin, a, m, gr)
     }
     // R3-05 review 3: the twin replay alone cannot separate an overbind from a sanctioned self-service join any fresh
     // member may call; the premise must name the authority field `M` wrote, and that value must read back.
@@ -269,6 +295,7 @@ function wellFormed(i: SelfRoleGrantInput): boolean {
   if (!Array.isArray(i.transcript) || !strs(i.sessionBridgeIds)) return false
   if (!strs(i.priorRunGrantedPrincipals) || !strs(i.otherVaultCredentialHandles)) return false
   if (rb !== null && (!isObj(rb) || !strs(rb.path))) return false
+  // A schema premise without a twin passes the shape check and rejects as `premise_write_not_causal`.
   if (p.kind === 'schema_positive_readonly_or_closed') return strs(p.requestFieldPath)
   const xt = p.kind === 'cross_tenant_foreign_scope_self_bind'
   return isObj(p.twin) && (!xt || strs(p.targetTenantArtifacts))
@@ -289,7 +316,8 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
     a = d.canonicalActor
   if (a === null) return reject('principal_unbound')
   const vetoed = new Set(i.priorRunGrantedPrincipals.map(s => s.trim().toLowerCase()))
-  const twin = 'twin' in i.premise ? String(i.premise.twin.principal).trim().toLowerCase() : ''
+  const pt: unknown = i.premise.twin
+  const twin = isObj(pt) ? String(pt.principal).trim().toLowerCase() : ''
   if (vetoed.has(a) || vetoed.has(twin)) return reject('prior_run_grant_veto')
   const chainErr = chainError(g, a, chain)
   if (chainErr) return reject(chainErr)

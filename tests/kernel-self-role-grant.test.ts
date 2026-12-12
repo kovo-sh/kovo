@@ -3,8 +3,9 @@
  * authority premise; each soundness leg (pre-grant non-authority, causal order, refresh-chain custody, target scope,
  * origin quiescence, prior-run veto, premise ADT) has a rejecting twin. The `c59Pins` of the C59 parity corpus cases
  * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`, R3-05 own-workspace scope, R3-05 pending async write,
- * R3-05 open self-service join under an unbound overbind premise, R3-05 readback cited off principal_a's own record)
- * replay here too.
+ * R3-05 open self-service join under an unbound overbind premise, R3-05 readback cited off principal_a's own record,
+ * R3-05 sanctioned offer accept, its twin-ablation revision, and the twin request-skeleton negative control) replay
+ * here too.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -162,6 +163,7 @@ describe('C59 self role grant: confirms clean self grants', () => {
       hostVerified: true,
       requestFieldPath: ['profile', 'role'],
       schemaField: 'read_only',
+      twin: TWIN,
     }
     assert.equal(evaluateSelfRoleGrant(input({ premise })).confirmed, true)
     rejected(input({ premise, readback: null }), 'premise_write_not_read_back')
@@ -216,8 +218,50 @@ describe('C59 self role grant: rejecting FP pins', () => {
       hostVerified: true,
       requestFieldPath: ['profile', 'role'],
       schemaField: 'open_container',
+      twin: TWIN,
     }
     rejected(input({ premise }), 'premise_schema_field_open')
+  })
+  test('schema premise: a sanctioned offer accept carrying the read-only field is not causal', () => {
+    const premise: SelfGrantAuthorityPremise = {
+      kind: 'schema_positive_readonly_or_closed',
+      hostVerified: true,
+      requestFieldPath: ['profile', 'role'],
+      schemaField: 'read_only',
+      twin: TWIN,
+    }
+    const accept = { acceptOfferId: 'off_1', profile: { role: 'admin' } }
+    const withOffer = (x: RawFactExchangeInput): RawFactExchangeInput => ({
+      ...x,
+      requestJson: accept,
+      requestBody: JSON.stringify(accept),
+    })
+    const offered = patch(input({ premise }), 'm', withOffer)
+    // No twin at all: the readback match alone never proves the field caused the grant.
+    const noTwin = { ...premise, twin: undefined } as unknown as SelfGrantAuthorityPremise
+    rejected({ ...offered, premise: noTwin }, 'premise_write_not_causal')
+    // The twin replays the offer accept too (not field-only): the field is still not isolated.
+    rejected(patch(offered, 't_m', withOffer), 'premise_write_not_causal')
+    // The twin's field-only replay with a different value is not the same write.
+    const other = { profile: { role: 'owner' } }
+    rejected(
+      patch(offered, 't_m', x => ({
+        ...x,
+        requestJson: other,
+        requestBody: JSON.stringify(other),
+      })),
+      'premise_write_not_causal',
+    )
+    // The field-only twin is ignored by the server (the offer was the grant): the twin never reaches `G`.
+    rejected(
+      patch(offered, 't_grant', x => ({
+        ...x,
+        status: 403,
+        responseBody: DENIED,
+        responseJson: JSON.parse(DENIED),
+      })),
+      'twin_granted_after_not_substantive',
+    )
   })
   test('pre-grant non-authority legs', () => {
     rejected(
@@ -296,6 +340,20 @@ describe('C59 self role grant: rejecting FP pins', () => {
       })),
       'twin_granted_after_not_substantive',
     )
+    const offer = ex(
+      'own_offer',
+      0,
+      'alice',
+      'POST',
+      '/api/members/u_pat/offers',
+      201,
+      '{"ok":1}',
+      {
+        ...A0,
+        json: { role: 'admin' },
+      },
+    )
+    rejected(insertAfter(input(), 'alive1', offer), 'twin_origin_not_quiesced')
   })
 })
 
@@ -318,9 +376,12 @@ describe('C59 self role grant: parity corpus c59Pins', () => {
       'r305-c59-self-grant-foreign-record-readback-fp',
       'r305-c59-self-grant-inherited-jit-fp',
       'r305-c59-self-grant-multiorg-switch-fp',
+      'r305-c59-self-grant-offer-accept-twin-ablation-fp',
       'r305-c59-self-grant-open-join-unbound-overbind-fp',
       'r305-c59-self-grant-own-workspace-fp',
       'r305-c59-self-grant-pending-async-write-fp',
+      'r305-c59-self-grant-sanctioned-offer-accept-fp',
+      'r305-c59-self-grant-twin-request-skeleton-authority-fp',
     ])
   })
   for (const c of cases)
