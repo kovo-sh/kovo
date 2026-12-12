@@ -1,0 +1,7 @@
+# H-P0-2 — anti-forgery header splits principal fingerprint
+
+Hitobito non-kernel P0 pack (`coordinator-p0-pack.md`); `core/http/credential-headers.ts` is a kernel-manifest member (call-graph reachable), so the R3-05 review lane applies.
+
+| ID       | Fix                                                                                                                                                                                                                                                                                                                                                                                                            |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `H-P0-2` | `isPrincipalCredentialHeader` admitted any attested header name, so a vault-exported `x-csrf-token` became principal identity and one cookie persona fingerprinted differently on GET vs POST (PRG setup lineage `credential mismatch`). Attested names are now filtered by `isNonCredentialShapingHeader`, matching the kernel's fail-closed filter. Pin: `tests/csrf-header-credential-fingerprint.test.ts`. |

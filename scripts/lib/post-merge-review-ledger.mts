@@ -20,7 +20,10 @@
  *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
  *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
  *   p0_deferred       { id, ticket, reason }          (file under a post-merge-p0-defer.json rule: not claimed, the
- *                                                     finding stays open; a later p0_claimed supersedes it)
+ *                                                     finding stays open; a later p0_claimed or
+ *                                                     p0_deferral_lifted supersedes it)
+ *   p0_deferral_lifted { id, ticket }                (the dispatcher found no live rule for a deferred P0 any more:
+ *                                                     the deferral ends even when the P0 is already owned)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
  * `recordOrphanedReviews()` (every reader: `--status`, `--replay-errors`) ledgers each orphaned start once as a
  * `review_error { errorClass: 'review_orphaned' }`, so a silently killed review child is a replayable error.
@@ -125,6 +128,24 @@ export interface P0DeferredRecord {
   reason: string
   ts: string
 }
+/** A deferred P0 whose rule lapsed or was removed: the deferral ends (it no longer supersedes its fix-forward). */
+export interface P0DeferralLiftedRecord {
+  kind: 'p0_deferral_lifted'
+  id: string
+  ticket: string
+  ts: string
+}
+/**
+ * A P0 whose blamed landed branch is another P0's fix-forward stream (`agents/fix-p0-<predecessor>`): the second
+ * patch in one subsystem (AGENTS.md rule 6). `predecessorInLedger` false = the predecessor id has no finding row.
+ */
+export interface P0ChainRecord {
+  kind: 'p0_chain'
+  id: string
+  predecessor: string
+  predecessorInLedger: boolean
+  ts: string
+}
 export type LedgerRecord =
   | FindingRecord
   | CloseRecord
@@ -132,6 +153,8 @@ export type LedgerRecord =
   | ReviewSkippedRecord
   | P0OwnerRecord
   | P0DeferredRecord
+  | P0DeferralLiftedRecord
+  | P0ChainRecord
 const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord =>
   r.kind === 'p0_claimed' || r.kind === 'p0_dispatched' || r.kind === 'p0_dispatch_error'
 
@@ -245,31 +268,37 @@ function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
   owners.set(r.id, cur)
 }
 
-/** Current deferral of one P0 (latest p0_deferred not superseded by a later p0_claimed). */
+/** Current deferral of one P0 (latest p0_deferred not superseded by a later p0_claimed / p0_deferral_lifted). */
 export interface FoldedDeferral {
   ticket: string
   reason: string
   ts: string
 }
 
-/** Fold the event log into the current state of every finding, review, P0 owner and P0 deferral. */
+/** Fold the event log into the current state of every finding, review, P0 owner, P0 deferral and P0 chain. */
 export function foldLedger(records: readonly LedgerRecord[]): {
   findings: FoldedFinding[]
   reviews: FoldedReview[]
   owners: Map<string, FoldedOwner>
   deferrals: Map<string, FoldedDeferral>
+  chains: Map<string, Omit<P0ChainRecord, 'kind'>>
 } {
   const findings = new Map<string, FoldedFinding>()
   const reviews = new Map<string, FoldedReview>()
   const owners = new Map<string, FoldedOwner>()
   const deferrals = new Map<string, FoldedDeferral>()
+  const chains = new Map<string, Omit<P0ChainRecord, 'kind'>>()
   for (const r of records) {
     if (isOwnerRecord(r)) {
       foldOwner(owners, r)
       if (r.kind === 'p0_claimed') deferrals.delete(r.id)
     } else if (r.kind === 'p0_deferred')
       deferrals.set(r.id, { ticket: r.ticket, reason: r.reason, ts: r.ts })
-    else if (r.kind === 'finding') {
+    else if (r.kind === 'p0_deferral_lifted') deferrals.delete(r.id)
+    else if (r.kind === 'p0_chain') {
+      const { kind: _kind, ...chain } = r
+      chains.set(r.id, chain)
+    } else if (r.kind === 'finding') {
       const prev = findings.get(r.id)
       if (!prev || prev.status !== 'closed') findings.set(r.id, { ...r })
     } else if (r.kind === 'close') {
@@ -301,7 +330,13 @@ export function foldLedger(records: readonly LedgerRecord[]): {
       reviews.set(r.reviewId, cur)
     }
   }
-  return { findings: [...findings.values()], reviews: [...reviews.values()], owners, deferrals }
+  return {
+    findings: [...findings.values()],
+    reviews: [...reviews.values()],
+    owners,
+    deferrals,
+    chains,
+  }
 }
 
 /** Consecutive newest review outcomes that are all `review_error` before the alarm fires. */

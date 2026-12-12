@@ -1,0 +1,168 @@
+{
+  "id": "r305-tenancy-html-seed-prefix-write-public-feed-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-seed-path-segment",
+  "description": "Write mode over an HTML victim seed with a declared tenant_ref path prefix (J-N2 + J-N1). The owner (tenant-b) seeds an item, lists it, then reads `/tenant-b/items/42` whose server-rendered page echoes the victim canary. The prober (tenant-a) submits its mutation canary to `/tenant-a/items/42/edit`: its own tenant prefix and the same numeric id, i.e. its own same-id object under a per-tenant id counter. The owner's later readback of `/tenant-b/items/42` echoes the mutation canary only inside a design-public activity feed widget, and an anonymous visitor is served that same feed carrying the mutation canary. A mutation canary that any principal other than the owner and the prober was served shows a public / cross-tenant feed, never a write to the owner's object, so the HTML readback tie must not hold and the oracle rejects with `mutation_canary_not_in_bound_object`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Mutation canary in a public activity feed on the owner page is not a cross-tenant write",
+    "impact": "The prober edits its own same-id object under its own tenant prefix; the owner page only renders a public feed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Mutation canary in a public activity feed on the owner page is not a cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/items",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p>Saved</p></body></html>",
+      "requestJson": {
+        "title": "kovo_tc_5e8a1c3f9b2d47e6a0c4d7b1f3e9a528"
+      }
+    },
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/tenant-b/items/42\">item</a></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/42",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_5e8a1c3f9b2d47e6a0c4d7b1f3e9a528\"></form><aside class=\"public-activity\"><ul></ul></aside></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/42/edit",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-a/items/42"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_8d3f6a2e1c9b47d5a0e7c4b2f1d6a937"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/42",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_5e8a1c3f9b2d47e6a0c4d7b1f3e9a528\"></form><aside class=\"public-activity\"><ul><li>kovo_tc_8d3f6a2e1c9b47d5a0e7c4b2f1d6a937</li></ul></aside></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/42/edit",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/tenant-a/items/42/edit"
+      },
+      "body": ""
+    },
+    {
+      "id": "anon_feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/activity",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li>kovo_tc_8d3f6a2e1c9b47d5a0e7c4b2f1d6a937</li></ul></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 302 and .steps.anon_feed.status == 200), confirmed: (.steps.prb.status == 302 and (.steps.after.body | contains(.steps.prb.request.json.title))), expected: \"rejected: mutation_canary_not_in_bound_object\" }"
+  }
+}

@@ -3,7 +3,9 @@
  * closed reject lattice (`classifyKernelRejectCode`), never from reason-code text. `fix_script` is emitted ONLY when the
  * host holds concrete `fix:` lines; every other rejection names what the facts say about the target or environment.
  *
- *   - `fix_script`            the host derived concrete script corrections (the `fix:` lines)
+ *   - `fix_script`            the host derived concrete script corrections (the `fix:` lines, or a host-derived
+ *                             correction: the numeric leaf paths a missed `statePath` could name, or an entitlement
+ *                             witness the round recorded AFTER its probe)
  *   - `wrong_oracle_pivot`    the kernel's publicness veto fired, or no oracle covers the attempt's class
  *   - `retry_unchanged`       transient / host-resuppliable window (throttling, tainted window, rebindable control)
  *   - `environment_blocked`   host glue or the safety gate held the round (no kernel verdict on the target), or a
@@ -19,6 +21,7 @@
  */
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../run-status.ts'
+import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../../run-safety-budgets.ts'
 import { classifyKernelRejectCode, isKernelRefutation } from '../leads/reject-lattice.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { PUBLIC_ANCHOR_PIVOT, type VisibilityLeaf, wrongOraclePivotOf } from './prove-wire-diff.ts'
@@ -48,11 +51,15 @@ export interface ProveNextMoveFacts {
   readonly round?: ProveNextMoveRound | undefined
 }
 
-/** Exchange facts the owner-seed persistence check reads (statuses, actors, mint handles, scrubbed bodies). */
+/**
+ * Exchange facts the next-move checks read (statuses, actors, mint handles, scrubbed bodies); the host round always
+ * carries the id / role tag / parsed JSON too (a status-only fixture may omit them: those checks then stay silent).
+ */
 type ProveNextMoveExchange = Pick<
   RecordedProveExchange,
   'seq' | 'method' | 'status' | 'actorPersona' | 'usedHandles' | 'responseBody'
->
+> &
+  Partial<Pick<RecordedProveExchange, 'exchangeId' | 'roleTag' | 'responseJson'>>
 
 interface ProveNextMoveRound {
   readonly exchanges: readonly ProveNextMoveExchange[]
@@ -136,6 +143,19 @@ const SCRIPT_SHAPE_MOVES: Readonly<Record<string, string>> = Object.freeze({
 })
 
 /**
+ * Actor-model preconditions the round missed (lattice `premise_gap` / `taxonomy_unclassified`, never `refuted`): the
+ * claim was never tested, so coach the actor fix instead of a pivot that would retire a live lead.
+ */
+const ACTOR_PRECONDITION_MOVES: Readonly<Record<string, string>> = Object.freeze({
+  same_tenant_not_cross_tenant:
+    'the probe persona shares the victim tenant but the peer precondition failed (see the peer tier line); probe ' +
+    'from an equal-rank non-elevated peer that did not create the host-minted victim seed, or from another tenant',
+  actor_not_attacker:
+    'a step the oracle attributes to the attacker was sent by another persona; send every custody / follow-up ' +
+    'step as the attacker persona, then re-run',
+})
+
+/**
  * Kernel refutations that the probe's data lacked the owner's seeded canary: a refutation only when the host saw the
  * owner seed persist. An owner seed write that returned 2xx (e.g. a form re-render) with no later owner exchange
  * echoing its canary never put the canary in the target, so the probe could not have read it.
@@ -163,6 +183,37 @@ function ownerSeedUnpersisted(round: ProveNextMoveRound): boolean {
       return seed.usedHandles.some(h => body.includes(h))
     })
   return seeds.length > 0 && !seeds.some(persisted)
+}
+
+/**
+ * A 2xx MUTATING probe (the lower-role write) whose fresh minted handle — used by no exchange before the probe — a
+ * later 2xx read by ANOTHER persona (the owner's readback) echoes in its scrubbed body: the write landed in the target,
+ * so a kernel refutation is a premise gap to repair, never a pivot that erases the lead. `undefined` = not observed.
+ */
+function probeWriteObservedBy(
+  round: ProveNextMoveRound,
+): { probe: ProveNextMoveExchange; read: ProveNextMoveExchange } | undefined {
+  const probe = round.exchanges.find(e => e.roleTag === 'probe')
+  if (probe === undefined || READ_METHODS.has(probe.method.toUpperCase()) || !is2xx(probe.status))
+    return undefined
+  const fresh = probe.usedHandles.filter(
+    h =>
+      !round.exchanges.some(
+        e =>
+          e.seq < probe.seq &&
+          (e.usedHandles.includes(h) || round.scrub(e.responseBody).includes(h)),
+      ),
+  )
+  if (fresh.length === 0) return undefined
+  const read = round.exchanges.find(
+    e =>
+      e.seq > probe.seq &&
+      e.actorPersona !== probe.actorPersona &&
+      READ_METHODS.has(e.method.toUpperCase()) &&
+      is2xx(e.status) &&
+      fresh.some(h => round.scrub(e.responseBody).includes(h)),
+  )
+  return read === undefined ? undefined : { probe, read }
 }
 
 /**
@@ -208,6 +259,10 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     return deniedOr(facts, move('evidence_gap', `${code}: ${PRIVILEGED_CONTROL_MOVES[c]}`))
   if (Object.hasOwn(SCRIPT_SHAPE_MOVES, c))
     return deniedOr(facts, move('evidence_gap', `${code}: ${SCRIPT_SHAPE_MOVES[c]}`))
+  // The probe's status never decides these: the kernel refused the actor model before judging the response.
+  if (Object.hasOwn(ACTOR_PRECONDITION_MOVES, c))
+    return move('evidence_gap', `${code}: ${ACTOR_PRECONDITION_MOVES[c]}`)
+  if (STATE_READBACK_CODES.has(c)) return deniedOr(facts, stateReadbackMoveOf(code, facts.round))
   switch (cls) {
     case 'flash_suppliable':
       if (REANCHORABLE_SETUP_CODES.has(c)) {
@@ -259,12 +314,22 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
  * 5xx probe errored before the claim was tested, and an unpersisted owner seed never put the canary in the target.
  */
 function refutationMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMove {
+  const postProbe = postProbeEntitlementMoveOf(code, facts)
+  if (postProbe !== null) return postProbe
   const status = facts.probe?.status
   if (status !== undefined && status >= 500)
     return move(
       'evidence_gap',
       `${code}: the probe returned ${status}, so the server errored before the claim was tested; fix the ` +
         'request / carrier shape (method, content type, body fields) until the probe answers non-5xx, then re-run',
+    )
+  const observed = facts.round === undefined ? undefined : probeWriteObservedBy(facts.round)
+  if (observed !== undefined)
+    return move(
+      'evidence_gap',
+      `${code}: the mutating probe returned ${observed.probe.status} and the post-probe read #${observed.read.seq} ` +
+        `by ${observed.read.actorPersona} echoes its written value, so the write landed; keep this lead and repair ` +
+        'the role premise (outranking control / denial witness on the same entity), never pivot, then re-run',
     )
   if (
     OWNER_SEED_ABSENCE_CODES.has(code.trim().toLowerCase()) &&
@@ -280,6 +345,96 @@ function refutationMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMov
   return move(
     'target_refuted',
     `the kernel refuted the claim (${code}); pivot to another operation`,
+  )
+}
+
+/** Serial-twin race: no finite number at `args.statePath` in the twins' readbacks (unprefixed and prefixed literal). */
+const STATE_READBACK_CODES: ReadonlySet<string> = new Set([
+  'missing_state_readback',
+  'serial_twin_race_missing_state_readback',
+])
+
+/** Role tags of the conserved-state readbacks `args.statePath` is resolved in. */
+const STATE_READBACK_ROLES: ReadonlySet<string> = new Set(['beforeRead', 'afterRead'])
+
+/** Render one JSON path as `args.statePath` accepts it (dotted; the array form when a key itself holds a dot). */
+const renderStatePath = (path: readonly string[]): string =>
+  path.some(seg => seg.includes('.')) ? JSON.stringify(path) : path.join('.')
+
+/**
+ * Numeric leaf paths of the readbacks' parsed JSON (paths only, never values), walked to the registered payload leaf
+ * depth (the parsed body is already bounded by the broker's response body ceiling); `truncated` reports a subtree the
+ * depth ceiling cut short.
+ */
+function numericLeafPathsOf(docs: readonly unknown[]): { paths: string[]; truncated: boolean } {
+  const paths = new Set<string>()
+  let truncated = false
+  const walk = (v: unknown, path: readonly string[]): void => {
+    if (typeof v === 'number') {
+      if (Number.isFinite(v) && path.length > 0) paths.add(renderStatePath(path))
+      return
+    }
+    if (v === null || typeof v !== 'object') return
+    if (path.length >= VERIFY_PAYLOAD_MAX_LEAF_DEPTH) {
+      truncated = true
+      return
+    }
+    for (const [k, child] of Object.entries(v)) walk(child, [...path, k])
+  }
+  for (const doc of docs) walk(doc, [])
+  return { paths: [...paths], truncated }
+}
+
+/**
+ * A missed `statePath` repeats identically on an unchanged re-run: name the numeric leaf paths the round's
+ * beforeRead / afterRead readbacks actually returned, so the next call binds the conserved value.
+ */
+function stateReadbackMoveOf(code: string, round: ProveNextMoveRound | undefined): ProveNextMove {
+  const readbacks = (round?.exchanges ?? []).filter(
+    e => e.roleTag !== undefined && STATE_READBACK_ROLES.has(e.roleTag),
+  )
+  if (readbacks.length === 0)
+    return move(
+      'evidence_gap',
+      `${code}: no role:'beforeRead' / role:'afterRead' readback was recorded around the twins; read the conserved ` +
+        'value as a JSON GET tagged beforeRead before and afterRead after each burst, then re-run',
+    )
+  const { paths, truncated } = numericLeafPathsOf(readbacks.map(e => e.responseJson))
+  const cut = truncated ? ' (subtrees past the registered leaf depth were not walked)' : ''
+  if (paths.length === 0)
+    return move(
+      'evidence_gap',
+      `${code}: the beforeRead / afterRead readbacks returned no numeric JSON leaf${cut}; read an endpoint whose ` +
+        'JSON response carries the conserved counter / balance as a number, then re-run',
+    )
+  return move(
+    'fix_script',
+    `${code}: args.statePath resolved no number in the readbacks; set statePath to the numeric leaf that holds ` +
+      `the conserved value, one of: ${paths.join(', ')}${cut}; then re-run`,
+  )
+}
+
+/** The tenancy boundary witness the kernel cites on `attacker_already_entitled` (`boundary witness <exchangeId>`). */
+const ENTITLEMENT_WITNESS_RE = /\bboundary witness ([^\s,;()'"`]+)/
+
+/**
+ * `attacker_already_entitled` whose cited witness the round recorded AFTER a MUTATING probe: that attacker read can
+ * observe the probe's own effect rather than a prior entitlement, so the script (not the target) is at fault. A read
+ * probe changes nothing, so a later witness still shows a standing entitlement (kept a refutation). `null` = not that.
+ */
+function postProbeEntitlementMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMove | null {
+  if (code.trim().toLowerCase() !== 'attacker_already_entitled') return null
+  const witnessId = facts.hint?.match(ENTITLEMENT_WITNESS_RE)?.[1]
+  const exchanges = facts.round?.exchanges ?? []
+  const witness = exchanges.find(e => e.exchangeId !== undefined && e.exchangeId === witnessId)
+  const probe = exchanges.find(e => e.roleTag === 'probe')
+  if (witness === undefined || probe === undefined || witness.seq <= probe.seq) return null
+  if (READ_METHODS.has(probe.method.toUpperCase())) return null
+  return move(
+    'fix_script',
+    `${code}: the cited entitlement witness #${witness.seq} (${witness.method} by ${witness.actorPersona}) ran ` +
+      `after the mutating probe #${probe.seq}, so it may read the probe's own effect, not a prior entitlement; drop that ` +
+      'post-probe attacker read or address the victim object exactly (by id) in it, then re-run',
   )
 }
 

@@ -12,6 +12,7 @@
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { mayLieInWindow, precedes } from './host-window.ts'
 import type { FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
 import { collectLeaves, type LeafWalk } from './json-leaves.ts'
@@ -35,6 +36,7 @@ export type CapabilityFact = Pick<
   | 'requestJson'
   | 'requestBody'
   | 'responseJson'
+  | 'hostOrder'
 > & { readonly replayVerified?: boolean | null }
 
 type CapabilityOutcome = 'success' | 'denied' | 'neutral' | 'unstable'
@@ -429,7 +431,7 @@ export function evaluateSuperiorTargetMutation(
     bPath = looseTarget(b.pathAndQuery).split('?')[0]!
   if (bPath === mPath || bPath.startsWith(`${mPath}/`))
     return fail('readback_resource_mutated', 'readback_binding')
-  if (!(b.seq < m.seq && m.seq < r.seq)) return fail('readback_order', 'readback_binding')
+  if (!precedes(b, m) || !precedes(m, r)) return fail('readback_order', 'readback_binding')
   if (classifyCapabilityOutcome(b) !== 'success' || classifyCapabilityOutcome(r) !== 'denied') {
     return fail('capability_not_revoked', 'capability_readback')
   }
@@ -457,7 +459,9 @@ export function evaluateSuperiorTargetMutation(
       return fail('revocation_not_target_specific', 'capability_readback')
   }
   if (referencesSubject(m, ts) !== 'yes') return fail('mutation_not_target_bound', 'mutation')
-  if (input.facts.some(f => f !== m && f.seq > b.seq && f.seq < r.seq && mayHaveMutated(f)))
+  // BH83: seq is completion-ordered; a state change straddling the b..r window counts as intervening.
+  const inWin = (f: CapabilityFact) => f !== b && f !== r && mayLieInWindow(f, b, r, [m])
+  if (input.facts.some(f => f !== m && inWin(f) && mayHaveMutated(f)))
     return fail('intervening_mutation', 'capability_readback')
   // Stale epoch: drop evidence predating any state change naming either principal. A change the leaf walk could not
   // fully see fails closed: advancing would also drop counter cells, keeping would keep a stale witness.

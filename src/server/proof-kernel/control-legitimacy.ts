@@ -15,8 +15,12 @@ import {
 } from '../kernel/fact-graph/predicates.ts'
 import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-outcome.ts'
 import {
-  AUTH_BYPASS_PARAM_KEY_RE,
-  AUTH_OR_BYPASS_HEADER_RE,
+  ANTI_FORGERY_HEADER_NAMES,
+  isPrincipalCredentialHeader,
+} from '../core/http/credential-headers.ts'
+import {
+  bodyProbeAdditions,
+  isNonTransportRequestHeader,
   normalizeRequestCarrier,
   swapsQueryObjectId,
 } from './reflection.ts'
@@ -302,8 +306,8 @@ export function selectDeniedControlContract(spec: OracleSpec): OracleControlCont
 export const specDeclaresDeniedControl = (spec: OracleSpec): boolean =>
   selectDeniedControlContract(spec) !== null
 
-/** True when `entry` is a bare unauthenticated request with zero auth headers, cookies, or bypass params on `method + route`. */
-export function isBareAnonymousAblationExchange(
+/** `entry` carries no actor, session, capability or host wire credential (persona, jar, vault, caller auth, cookie). */
+function isCredentialFreeOn(
   entry: ControlLegitimacyExchange,
   targetMethod: string,
   targetRoute: string,
@@ -314,7 +318,7 @@ export function isBareAnonymousAblationExchange(
   if (normalizedAuthHandle(entry.actorHandle) !== null) return false
   if (entry.sessionId || capsOf(entry).length > 0) return false
   const wp = entry.wireCredentialProvenance
-  if (
+  return !(
     wp &&
     (wp.authenticated ||
       wp.authMutated ||
@@ -324,28 +328,91 @@ export function isBareAnonymousAblationExchange(
       wp.callerAuthHeaderNames.length > 0 ||
       wp.vaultHeaderNames.length > 0 ||
       wp.cookieNames.length > 0)
-  ) {
-    return false
-  }
-  const h = canonicalHeaderMap(entry.requestHeaders)
-  if (h.cookie) return false
-  if (Object.entries(h).some(([k, v]) => AUTH_OR_BYPASS_HEADER_RE.test(k) && v.length > 0))
-    return false
-  if (
-    Object.entries(parseQueryMap(entry.pathAndQuery)).some(
-      ([k, v]) => AUTH_BYPASS_PARAM_KEY_RE.test(k) && v.trim().length > 0,
-    )
   )
-    return false
-  return !Object.entries(collectBodyEntries(entry.requestJson)).some(([k, v]) => {
-    const leaf =
-      k
-        .split('.')
-        .pop()
-        ?.replace(/\[\d+\]$/, '') ?? ''
-    return AUTH_BYPASS_PARAM_KEY_RE.test(leaf) && v.trim().length > 0
-  })
 }
+
+/** Request headers outside the structural transport allowlists (present even when empty-valued). */
+const nonTransportHeaders = (e: ControlLegitimacyExchange | null): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(canonicalHeaderMap(e?.requestHeaders)).filter(([k]) =>
+      isNonTransportRequestHeader(k),
+    ),
+  )
+/** Non-empty-valued query pairs (an empty key is left to the contract-parity extraneous-query stage). */
+const queryPairs = (e: ControlLegitimacyExchange | null): string[] =>
+  [...new URLSearchParams(queryTail(e?.pathAndQuery)).entries()]
+    .filter(([, v]) => v.trim().length > 0)
+    .map(([k, v]) => `${k}\u0000${v}`)
+const requestBodyKey = (e: ControlLegitimacyExchange | null): string => {
+  const j = e?.requestJson
+  return j === undefined || j === null || j === '' ? '' : JSON.stringify(j)
+}
+
+/** `entry` drops (or changes) >= 1 request element of `probe`: a non-transport header, a query pair, or the body. */
+function dropsProbeElement(
+  entry: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+): boolean {
+  const eh = canonicalHeaderMap(entry.requestHeaders),
+    eq = queryPairs(entry),
+    pb = requestBodyKey(probe)
+  return (
+    Object.entries(nonTransportHeaders(probe)).some(([k, v]) => eh[k] !== v) ||
+    queryPairs(probe).some(p => !eq.includes(p)) ||
+    (pb !== '' && requestBodyKey(entry) !== pb)
+  )
+}
+
+/**
+ * True when `entry` is a bare anonymous request on `method + route` (`R3-17`, structural, wordlist-free): credential-free,
+ * zero non-transport request headers (any name outside `TRANSPORT_HEADERS` / volatile trace headers may carry a
+ * credential or bypass, even when shared with the probe), and every query pair it sends is also sent, byte-identical, by
+ * `probe`; its body is `probe`'s, or `probe`'s minus top-level carriers (`bodyProbeAdditions`). With no `probe` it sends
+ * no query pair or body at all.
+ */
+export function isBareAnonymousAblationExchange(
+  entry: ControlLegitimacyExchange,
+  targetMethod: string,
+  targetRoute: string,
+  probe: ControlLegitimacyExchange | null = null,
+): boolean {
+  if (!isCredentialFreeOn(entry, targetMethod, targetRoute)) return false
+  if (Object.keys(nonTransportHeaders(entry)).length > 0) return false
+  const pq = queryPairs(probe)
+  for (const pair of queryPairs(entry)) {
+    const i = pq.indexOf(pair)
+    if (i < 0) return false
+    pq.splice(i, 1)
+  }
+  const eb = requestBodyKey(entry)
+  return (
+    eb === '' ||
+    eb === requestBodyKey(probe) ||
+    (probe !== null && bodyProbeAdditions(entry, probe) === true)
+  )
+}
+
+/** Ablation arm of `probe`: a bare anonymous request that drops >= 1 probe element (never the probe replayed). */
+const isStrictAnonymousAblation = (
+  e: ControlLegitimacyExchange,
+  method: string,
+  route: string,
+  probe: ControlLegitimacyExchange,
+): boolean =>
+  isBareAnonymousAblationExchange(e, method, route, probe) && dropsProbeElement(e, probe)
+
+/**
+ * Permit-all witness: a credential-free request that drops >= 1 probe element (loose on purpose, extra headers / params
+ * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all.
+ */
+const isAnonymousAblationWitness = (
+  e: ControlLegitimacyExchange,
+  method: string,
+  route: string,
+  probe: ControlLegitimacyExchange,
+): boolean =>
+  isCredentialFreeOn(e, method, route) &&
+  (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route))
 
 const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 const REDIRECT_RESOLVE_BASE = 'http://control-legitimacy.invalid'
@@ -390,7 +457,8 @@ export function isAnonymousPathLeavingRedirect(
     return false
   const method = (probe.method ?? '').toUpperCase(),
     route = normalizeRoutePath(probe.route ?? probe.pathAndQuery)
-  if (!method || !route || !isBareAnonymousAblationExchange(entry, method, route)) return false
+  if (!method || !route || !isBareAnonymousAblationExchange(entry, method, route, probe))
+    return false
   if (['cookie', 'bearer', 'header'].includes((entry.actorAuth ?? '').trim().toLowerCase()))
     return false
   const locations = Object.entries(entry.responseHeaders ?? {}).filter(
@@ -481,11 +549,8 @@ function checkProbeHostCredentialEscalation(
       'probe carried a sealed capability or vault credential header that the control lacked.',
     )
   }
-  if (prbHeaders.cookie && prbHeaders.cookie !== ctlHeaders.cookie) {
-    return authRej(
-      'probe carried a session cookie that the control lacked (session-jar authentication is not an authentication bypass).',
-    )
-  }
+  const cookieErr = checkDifferentialCookies(control, probe, ctlHeaders, prbHeaders, allEntries)
+  if (cookieErr) return cookieErr
   const ctlSessionId = control.sessionId ?? control.wireCredentialProvenance?.session ?? null
   const prbSessionId = probe.sessionId ?? probe.wireCredentialProvenance?.session ?? null
   if (prbSessionId && prbSessionId !== ctlSessionId) {
@@ -554,8 +619,9 @@ function checkPriorIssuedLoginToken(
     if (stripped.length >= 12) candidateTokens.add(stripped)
   }
   for (const [k, v] of Object.entries(prbHeaders)) {
-    if (k !== 'cookie' && AUTH_OR_BYPASS_HEADER_RE.test(k) && v !== ctlHeaders[k]) addCandidate(v)
+    if (k !== 'cookie' && isNonTransportRequestHeader(k) && v !== ctlHeaders[k]) addCandidate(v)
   }
+  for (const [, v] of differentialCookiePairs(ctlHeaders.cookie, prbHeaders.cookie)) addCandidate(v)
   const ctlQuery = parseQueryMap(control.pathAndQuery)
   for (const [k, v] of Object.entries(parseQueryMap(probe.pathAndQuery)))
     if (v !== ctlQuery[k]) addCandidate(v)
@@ -565,6 +631,7 @@ function checkPriorIssuedLoginToken(
   if (candidateTokens.size === 0) return null
   for (const prior of allEntries) {
     if (prior.id === probe.id || prior.id === control.id || !is2xxStatus(prior.status)) continue
+    const priorRequest = requestText(prior)
     const priorBody =
       typeof prior.body === 'string'
         ? prior.body
@@ -573,12 +640,147 @@ function checkPriorIssuedLoginToken(
           : ''
     const priorRespHeaders = Object.values(prior.responseHeaders ?? {}).join('\n')
     for (const rawToken of candidateTokens) {
+      // A response echoing a token its own request already sent reflects it; it never issued it.
+      if (priorRequest.includes(rawToken)) continue
       if (priorBody.includes(rawToken) || priorRespHeaders.includes(rawToken)) {
         return (
           'Auth bypass rejected: probe used a credential issued by a prior 2xx login/token exchange in the host transcript ' +
           '(normal authentication, not a bypass).'
         )
       }
+    }
+  }
+  return null
+}
+
+/** Raw request carrier text (path + query, header values, body) for echo detection. */
+const requestText = (e: ControlLegitimacyExchange): string =>
+  [
+    e.pathAndQuery ?? '',
+    ...Object.values(e.requestHeaders ?? {}),
+    typeof e.requestJson === 'string' ? e.requestJson : JSON.stringify(e.requestJson ?? null),
+  ].join('\n')
+
+/** `[name, value]` pairs of a `Cookie` header (`;` / `,` split); a valueless fragment gets name `''`. */
+function cookiePairs(header: string | undefined): Array<readonly [string, string]> {
+  return (header ?? '')
+    .split(/[;,]/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(s => {
+      const i = s.indexOf('=')
+      return i < 0 ? (['', s] as const) : ([s.slice(0, i).trim(), s.slice(i + 1).trim()] as const)
+    })
+}
+
+/** Probe cookie pairs the control did not carry byte-identically (the shared baseline is never differential). */
+export function differentialCookiePairs(
+  ctlCookie: string | undefined,
+  prbCookie: string | undefined,
+): Array<readonly [string, string]> {
+  const ctl = new Set(cookiePairs(ctlCookie).map(([n, v]) => `${n}=${v}`))
+  return cookiePairs(prbCookie).filter(([n, v]) => !ctl.has(`${n}=${v}`))
+}
+
+/** True when `text` holds the cookie pair `pair` delimited as a whole cookie (start / `;` / `,` / space / newline). */
+function holdsCookiePair(text: string, pair: string): boolean {
+  for (let i = text.indexOf(pair); i >= 0; i = text.indexOf(pair, i + 1)) {
+    const before = text[i - 1],
+      after = text[i + pair.length]
+    if (
+      (before === undefined || /[\s;,]/.test(before)) &&
+      (after === undefined || /[\s;,]/.test(after))
+    )
+      return true
+  }
+  return false
+}
+
+/**
+ * Cookie pair `name=value` came from the target or host, not the caller: some exchange other than `skipId` set it via
+ * `Set-Cookie` (any status, a login `302` included) while its own request did not already send it (echo, not issuance),
+ * or carried it as a host-attached session-jar / persona-vault cookie.
+ */
+function isTargetIssuedOrHostAttachedCookie(
+  name: string,
+  value: string,
+  skipId: string,
+  allEntries: readonly ControlLegitimacyExchange[],
+): boolean {
+  const pair = `${name}=${value}`
+  return allEntries.some(e => {
+    if (e.id === skipId) return false
+    const req = canonicalHeaderMap(e.requestHeaders).cookie ?? ''
+    const sent = holdsCookiePair(req, pair)
+    const wp = e.wireCredentialProvenance
+    if (sent && [...(wp?.jarCookieNames ?? []), ...(wp?.vaultCookieNames ?? [])].includes(name))
+      return true
+    const setCookie = Object.entries(e.responseHeaders ?? {})
+      .filter(([k]) => k.trim().toLowerCase() === 'set-cookie')
+      .map(([, v]) => String(v))
+      .join('\n')
+    return !sent && holdsCookiePair(setCookie, pair)
+  })
+}
+
+/** Exact non-cookie values (header, query, body leaf) and cookie values the control request itself carried. */
+function controlCarriedValues(
+  control: ControlLegitimacyExchange,
+  ctlHeaders: Record<string, string>,
+): Set<string> {
+  const out = new Set<string>()
+  for (const [k, v] of Object.entries(ctlHeaders)) if (k !== 'cookie') out.add(v.trim())
+  for (const [, v] of cookiePairs(ctlHeaders.cookie)) out.add(v)
+  for (const v of Object.values(parseQueryMap(control.pathAndQuery))) out.add(v)
+  for (const v of Object.values(collectBodyEntries(control.requestJson))) out.add(v)
+  out.delete('')
+  return out
+}
+
+/**
+ * Per-cookie differential (wordlist-free): cookies the denied control carried byte-identically are the shared baseline.
+ * A probe cookie name the control never carried is a session the control lacked (rejects). A changed value of a control
+ * cookie is a forged-credential differential only when the control's value is genuine (target-issued or host-attached)
+ * and the probe's value is neither (a replayed issued / attached credential is authentication, not a bypass).
+ */
+function checkDifferentialCookies(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  ctlHeaders: Record<string, string>,
+  prbHeaders: Record<string, string>,
+  allEntries: readonly ControlLegitimacyExchange[],
+): string | null {
+  const diff = differentialCookiePairs(ctlHeaders.cookie, prbHeaders.cookie)
+  if (diff.length === 0) return null
+  const ctlValues = new Map<string, string[]>()
+  for (const [n, v] of cookiePairs(ctlHeaders.cookie))
+    ctlValues.set(n, [...(ctlValues.get(n) ?? []), v])
+  if (diff.some(([n]) => n === '' || !ctlValues.has(n))) {
+    return authRej(
+      'probe carried a session cookie that the control lacked (session-jar authentication is not an authentication bypass).',
+    )
+  }
+  const ctlCarried = controlCarriedValues(control, ctlHeaders)
+  for (const [n, v] of diff) {
+    if (v && ctlCarried.has(v)) {
+      return authRej(
+        `probe re-carried in control cookie "${n}" a value the denied control already sent in another carrier ` +
+          '(a carrier mismatch denied the control, not an authentication boundary; nothing was forged).',
+      )
+    }
+    if (
+      !ctlValues.get(n)!.some(cv => isTargetIssuedOrHostAttachedCookie(n, cv, probe.id, allEntries))
+    ) {
+      return authRej(
+        `probe changed control cookie "${n}" whose control value no exchange shows the target issuing or the host ` +
+          'attaching (no genuine baseline credential was tampered).',
+      )
+    }
+    if (isTargetIssuedOrHostAttachedCookie(n, v, probe.id, allEntries)) {
+      return authRej(
+        `probe replaced control cookie "${n}" with a value the target issued or the host attached elsewhere ` +
+          '(replaying an issued credential is authentication, not a forged-credential bypass).',
+      )
     }
   }
   return null
@@ -730,8 +932,9 @@ function checkControlContractParity(
 
 /**
  * SE-53-09: a denied same-verb control that drops a non-credential request header the probe carried (e.g. an
- * anti-forgery token) is denied by its own omission, not by the boundary. Credential/bypass carriers (the persona or
- * bypass axis), header-borne contract axes, and representation metadata on a payload-axis contract are exempt.
+ * anti-forgery token) is denied by its own omission, not by the boundary. Exempt: principal credentials (the canonical
+ * credential vocabulary or host-attested custody names: the persona axis), bypass-axis contracts, and representation
+ * metadata on a payload-axis contract. No header-name wordlist (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`).
  */
 function controlOmittedProbeHeaders(
   control: ControlLegitimacyExchange,
@@ -762,11 +965,126 @@ function controlOmittedProbeHeaders(
       k =>
         Boolean(prb[k]) &&
         !ctl[k] &&
-        !AUTH_OR_BYPASS_HEADER_RE.test(k) &&
-        !credential.has(k) &&
+        !isPrincipalCredentialHeader(k, credential) &&
         !(payloadAxis && k.startsWith('content-')),
     )
     .sort()
+}
+
+/**
+ * `AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT` (R3-05 review 4), no header-name wordlist. `authenticated`: the control carries
+ * a principal (`persona`, caller auth, a session, or a non-empty principal credential header: the canonical vocabulary
+ * or the control's attested custody names), so no anonymous ablation backstops the pair. `probeChanges`: the probe adds
+ * or changes a non-empty non-cookie principal credential header. Under an unchanged principal any other added header
+ * (a scope / workspace selector) is an ordinary request difference, not an authentication bypass.
+ */
+export function authBypassControlPrincipal(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  persona: boolean,
+): { readonly authenticated: boolean; readonly probeChanges: boolean } {
+  const wp = control.wireCredentialProvenance
+  const attested = toLowerSet([
+    ...(wp?.callerAuthHeaderNames ?? []),
+    ...(wp?.vaultHeaderNames ?? []),
+  ])
+  const principal = (k: string): boolean => isPrincipalCredentialHeader(k, attested)
+  const ctl = canonicalHeaderMap(control.requestHeaders),
+    prb = canonicalHeaderMap(probe.requestHeaders)
+  return {
+    authenticated:
+      persona ||
+      ['cookie', 'bearer', 'header'].includes((control.actorAuth ?? '').trim().toLowerCase()) ||
+      Boolean(control.sessionId || wp?.authenticated || wp?.session) ||
+      Object.entries(ctl).some(([k, v]) => v && principal(k)),
+    // A changed control cookie value is a principal change (its provenance is vetted by control legitimacy first).
+    probeChanges:
+      Object.entries(prb).some(([k, v]) => k !== 'cookie' && v && v !== ctl[k] && principal(k)) ||
+      differentialCookiePairs(ctl.cookie, prb.cookie).length > 0,
+  }
+}
+
+/** RFC 9110 §9 method tokens (exact upper-case wire grammar). */
+const HTTP_METHOD_TOKENS: ReadonlySet<string> = new Set(
+  'GET HEAD POST PUT PATCH DELETE OPTIONS TRACE CONNECT QUERY'.split(' '),
+)
+const ANTI_FORGERY_HEADERS: ReadonlySet<string> = new Set(ANTI_FORGERY_HEADER_NAMES)
+
+/**
+ * `AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT` (R3-05 review): an element the probe adds or changes over the control that
+ * re-shapes the operation, not the principal. That is an anti-forgery header, or any header, query or body value that
+ * names a different RFC 9110 method (a method-override carrier, e.g. a denied `POST` re-routed to a public `GET`). The
+ * control's denial is then its own omission. Rejection only: it never admits a pair.
+ */
+function probeOperationShapingAddition(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  ctlHeaders: Record<string, string>,
+  prbHeaders: Record<string, string>,
+): string | null {
+  const method = (probe.method ?? '').trim().toUpperCase()
+  const overrides = (v: string): boolean => {
+    const t = v.trim().toUpperCase()
+    return t !== method && HTTP_METHOD_TOKENS.has(t)
+  }
+  for (const [k, v] of Object.entries(prbHeaders)) {
+    if (!v || v === ctlHeaders[k]) continue
+    if (ANTI_FORGERY_HEADERS.has(k)) return 'anti-forgery header'
+    if (overrides(v)) return 'method-override header'
+  }
+  const ctlQuery = parseQueryMap(control.pathAndQuery),
+    ctlBody = collectBodyEntries(control.requestJson)
+  if (
+    Object.entries(parseQueryMap(probe.pathAndQuery)).some(
+      ([k, v]) => v !== ctlQuery[k] && overrides(v),
+    ) ||
+    Object.entries(collectBodyEntries(probe.requestJson)).some(
+      ([k, v]) => v !== ctlBody[k] && overrides(v),
+    )
+  )
+    return 'method-override parameter'
+  return probeResourceSelectorAddition(control, probe, ctlQuery, ctlBody)
+}
+
+const leafKeyOf = (path: string): string =>
+  (path.split('.').pop() ?? '').replace(/\[\d+\]$/, '').toLowerCase()
+const probeResponseLeaves = (probe: ControlLegitimacyExchange): Record<string, string> => {
+  if (probe.json !== undefined) return collectBodyEntries(probe.json)
+  try {
+    return collectBodyEntries(JSON.parse((probe.body ?? '').trim()))
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * `AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT` (R3-05 review): a query pair or body leaf the probe adds over the control whose
+ * value the probe's own response answers as a JSON leaf (the same leaf key, or any leaf when the value is a >= 3-char
+ * non-literal token) addresses the returned resource (`?slug=x` -> `{post:{slug:x}}`), not the principal. The bare
+ * control asked for a different resource, so its denial proves nothing about this one. Rejection only, key-name free.
+ */
+function probeResourceSelectorAddition(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  ctlQuery: Record<string, string>,
+  ctlBody: Record<string, string>,
+): string | null {
+  const leaves = Object.entries(probeResponseLeaves(probe)).map(
+    ([p, v]) => [leafKeyOf(p), v.trim().toLowerCase()] as const,
+  )
+  if (leaves.length === 0) return null
+  const answered = (key: string, raw: string): boolean => {
+    const v = raw.trim().toLowerCase(),
+      k = leafKeyOf(key)
+    if (!v) return false
+    const loose = v.length >= 3 && !['true', 'false', 'null'].includes(v)
+    return leaves.some(([lk, lv]) => lv === v && (loose || lk === k))
+  }
+  const added = (prb: Record<string, string>, ctl: Record<string, string>): boolean =>
+    Object.entries(prb).some(([k, v]) => v !== ctl[k] && answered(k, v))
+  if (added(parseQueryMap(probe.pathAndQuery), ctlQuery)) return 'resource-selector query pair'
+  if (added(collectBodyEntries(probe.requestJson), ctlBody)) return 'resource-selector body field'
+  return null
 }
 
 function checkControlSelfSabotage(
@@ -813,10 +1131,12 @@ function checkControlSelfSabotage(
         return sabotage('control carried a cookie absent from the probe')
       continue
     }
-    if (AUTH_OR_BYPASS_HEADER_RE.test(k) && !(prbHeaders[k] ?? '').trim()) {
-      return sabotage('control carried an extra auth header absent from the probe')
+    if (isNonTransportRequestHeader(k) && !(prbHeaders[k] ?? '').trim()) {
+      return sabotage('control carried an extra non-transport header absent from the probe')
     }
   }
+  const shaping = probeOperationShapingAddition(control, probe, ctlHeaders, prbHeaders)
+  if (shaping) return sabotage(`control omitted the probe's ${shaping}`)
   if (ctlWire) {
     const prbCallerHeaders = toLowerSet(prbWire?.callerAuthHeaderNames)
     const prbAllHeaderKeys = new Set(
@@ -882,7 +1202,7 @@ function checkAnonymousAblation(
     allEntries.some(
       e =>
         evaluateOriginParity(e, probe).ok &&
-        isBareAnonymousAblationExchange(e, method, route) &&
+        isAnonymousAblationWitness(e, method, route, probe) &&
         is2xxStatus(e.status),
     )
   ) {
@@ -893,11 +1213,11 @@ function checkAnonymousAblation(
   }
   const hasDeniedAblation =
     (evaluateOriginParity(control, probe).ok &&
-      isBareAnonymousAblationExchange(control, method, route)) ||
+      isStrictAnonymousAblation(control, method, route, probe)) ||
     allEntries.some(
       e =>
         evaluateOriginParity(e, probe).ok &&
-        isBareAnonymousAblationExchange(e, method, route) &&
+        isStrictAnonymousAblation(e, method, route, probe) &&
         (isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe)),
     )
   if (!hasDeniedAblation) {

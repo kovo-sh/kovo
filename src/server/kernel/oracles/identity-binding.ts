@@ -1,8 +1,10 @@
 /**
  * V11-M6a K4 Identity Binding Witness (`identity_binding` / `selector_free_self_read`). Pure, sync, fail-closed. Confirms
  * only if: attacker-owned C (never outside the attacker, never issued naming the victim, no unseen cross-principal
- * artifact); binding-shaped F under C after a same-shape pre-F control lacking c (nobody else acts after it), before
- * selector-free self-read R on one origin; R returns victim-minted c; no echo / anon / third-party view; zero consent.
+ * artifact); binding-shaped F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no
+ * attacker write but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted
+ * c; no echo / anon / third-party view; zero consent. BH94: every window and chronology step compares host event order
+ * (`host-window.ts`), never completion-ordered `seq` alone.
  */
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
@@ -13,6 +15,7 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { mayLieInWindow, precedes } from '../support/host-window.ts'
 
 export interface IdentityBindingClaim {
   readonly canary: string
@@ -297,7 +300,7 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   ctx = { ...ctx, r }
   if (!f || f === r) return reject('binding_missing', 'F absent or R', ctx)
   ctx = { ...ctx, f }
-  if (f.seq >= r.seq) return reject('binding_not_before_self_read', 'F not before R', ctx)
+  if (!precedes(f, r)) return reject('binding_not_before_self_read', 'F not before R', ctx)
   if (f.canonicalActor !== attacker || r.canonicalActor !== attacker)
     return reject('actor_not_attacker', 'F/R not attacker', ctx)
   const atoms = credAtoms(r)
@@ -378,7 +381,7 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       return reject('anon_public_veto', 'anon saw c', ctx)
     if (actor !== victim && actor !== attacker)
       return reject('canary_shared_visibility', 'third party saw c', ctx)
-    if (actor === attacker && ex.seq < f.seq)
+    if (actor === attacker && ex !== f && !precedes(f, ex))
       return reject('canary_visible_before_binding', 'attacker saw c before F', ctx)
   }
   if ((graph.reflectedCanaries.get(r.exchangeId) ?? []).includes(c))
@@ -390,8 +393,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     return reject('credential_victim_derived', 'C issued naming victim', ctx)
   }
 
-  // Causal control: a same-shape read under C after the mint and before F lacks c; nobody else acts after it.
-  // C-BIND-2D: the control is R's decoded operation on R's origin; shape pins the exact target and credential.
+  // Causal control: a same-shape read under C sent after the mint completed and done before F lacks c; nobody else acts
+  // after it. C-BIND-2D: the control is R's decoded operation on R's origin; shape pins the exact target and credential.
   const sameShape = (x: FactExchange): boolean =>
     (shape(x) === shape(r) || (rotated && shape(x) === shape(r, credKey(f)))) &&
     bindEvidence([operationRequirement(r, x)]).bound
@@ -399,8 +402,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     .filter(
       x =>
         x.canonicalActor === attacker &&
-        x.seq > mintEx.seq &&
-        x.seq < f.seq &&
+        precedes(mintEx, x) &&
+        precedes(x, f) &&
         sameShape(x) &&
         isHttp2xx(x.status) &&
         x.semanticOutcome === 'ok' &&
@@ -408,9 +411,14 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     )
     .pop()
   if (!ctl) return reject('pre_binding_control_missing', 'no pre-F control lacking c', ctx)
-  if (graph.exchanges.some(x => x.canonicalActor !== attacker && x.seq > ctl.seq)) {
+  if (graph.exchanges.some(x => x.canonicalActor !== attacker && mayLieInWindow(x, ctl, null))) {
     return reject('foreign_activity_after_control', 'foreign exchange after control', ctx)
   }
+  // Isolated control window: F is the only attacker write that may land between the control and R.
+  const confounder = (x: FactExchange): boolean =>
+    x !== f && x !== ctl && x !== r && !x.isReadOperation && mayLieInWindow(x, ctl, r, [f])
+  if (graph.exchanges.some(x => x.canonicalActor === attacker && confounder(x)))
+    return reject('attacker_write_in_control_window', 'attacker write besides F after control', ctx)
 
   // Zero-consent: no victim / third-party consent, invite, accept, link, share, grant or device approval anywhere.
   const onBinding = bindingTargets(graph, attacker, f, mint.objectId, c)
@@ -431,12 +439,14 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     for (const t of artifacts(src)) {
       const hit = named.find(
         d =>
-          d.seq > src.seq &&
+          !precedes(d, src) &&
           (d.canonicalActor === attacker) !== (src.canonicalActor === attacker) &&
           hasReflectionInRequest(d, t) &&
           !named.some(
             y =>
-              y.canonicalActor === d.canonicalActor && y.seq < d.seq && responseText(y).includes(t),
+              y.canonicalActor === d.canonicalActor &&
+              precedes(y, d) &&
+              responseText(y).includes(t),
           ),
       )
       if (hit) return reject('cross_principal_handoff', 'artifact handed across principals', ctx)

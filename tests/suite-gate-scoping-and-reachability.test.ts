@@ -177,6 +177,10 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
       'scripts/lib/tsc-seed.mts',
       'scripts/lib/link-worktree-deps.mts',
       'scripts/run-fast-tests.sh',
+      // run-fast-tests.sh startup selects (prefer-mise-node.sh) then asserts the mise.toml node pin.
+      'scripts/lib/prefer-mise-node.sh',
+      'scripts/lib/node-runtime-pin.mts',
+      'mise.toml',
       'scripts/test-tiers.ts',
       'scripts/runtime-profile.ts',
       // runtime-profile.ts import closure (canonical kovo-paths scratch layout).
@@ -1122,6 +1126,8 @@ describe('R3-09 run-scoped state, direct DB writes and reachability ratchets', (
             'src/server/core.ts::deadCaller',
             'src/server/core.ts::testOnlyFn',
             'src/server/dead-consumer.ts::deadConsumer',
+            // Orphan-chain closure: deadConsumer's import does not wire deadLeaf, so the chain is baselined whole.
+            'src/server/dead-leaf.ts::deadLeaf',
           ],
         }),
       )

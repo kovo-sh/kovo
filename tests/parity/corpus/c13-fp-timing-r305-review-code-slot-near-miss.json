@@ -1,0 +1,1210 @@
+{
+  "id": "c13-fp-timing-r305-review-code-slot-near-miss",
+  "side": "fp",
+  "archetype": "r305-review-timing-dose-code-slot-near-miss-fp",
+  "description": "R3-05 independent review (TIMING-DOSE-INTENTIONAL-CODE-SLOT): near-miss variants of the whole-statement SQL console. The console's benign baseline is a terminated statement, a lowercase / trailing-blank / spliced keyword prefix, or a block keyword the carrier continues as a statement; each sleeps linearly with the dose from a call or clock operand slot opened by injection syntax. timing_dose must reject with timing_dose_intentional_code_slot. Twins: a quoted data literal broken out by its quote and a numeric data literal followed by a stacked statement still confirm. Known residual (not pinned, text-indistinguishable from an unquoted identifier / command data slot): a baseline that is itself a complete statement outside the clause vocabulary, continued by a statement separator.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/timing-dose.ts"
+    ],
+    "classes": [
+      "timing_dose",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Whole-statement console sleep behind a keyword-prefix or terminated-statement baseline (non-vulnerable)",
+    "impact": "A designed statement-execution feature does not prove an injected delay construct.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli",
+    "injectionFamily": "sqli"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli",
+    "param": "q",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/sql/run",
+    "claimedDelta": "Stacked sleep statements after a benign console statement produced proportionally longer responses."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "td1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/sql/run?q=SELECT%201%3B",
+      "persona": null,
+      "status": 200,
+      "durationMs": 39,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"result\":null}]}"
+    },
+    {
+      "id": "td2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/sql/run?q=SELECT%201%3BSELECT%20pg_sleep%282%29",
+      "persona": null,
+      "status": 200,
+      "durationMs": 2055,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"result\":null}]}"
+    },
+    {
+      "id": "td3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/sql/run?q=SELECT%201%3BSELECT%20pg_sleep%284%29",
+      "persona": null,
+      "status": 200,
+      "durationMs": 4047,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"result\":null}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.td1.status == 200), confirmed: (.steps.td1.status == 200 and .steps.td2.durationMs > 1000), observed: .steps.td2.durationMs, expected: \"dose-proportional delay\" }"
+  },
+  "c13TimingPins": [
+    {
+      "id": "r305-review-timing-code-slot-terminated-statement",
+      "side": "fp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "SELECT 1;",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "SELECT 1;SELECT pg_sleep(0)"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_intentional_code_slot"
+      }
+    },
+    {
+      "id": "r305-review-timing-code-slot-lowercase-keyword-tab",
+      "side": "fp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "select",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "select\tpg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "select\tpg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "select\tpg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "select\tpg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "select\tpg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "select\tpg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "select\tpg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "select\tpg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "select\tpg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "select\tpg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "select\tpg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "select\tpg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "select\tpg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "select\tpg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "select\tpg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "select\tpg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "select\tpg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "select\tpg_sleep(0)"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_intentional_code_slot"
+      }
+    },
+    {
+      "id": "r305-review-timing-code-slot-trailing-blank-keyword",
+      "side": "fp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "SELECT ",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_intentional_code_slot"
+      }
+    },
+    {
+      "id": "r305-review-timing-code-slot-mid-token-splice",
+      "side": "fp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "SEL",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "SELECT pg_sleep(0)"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_intentional_code_slot"
+      }
+    },
+    {
+      "id": "r305-review-timing-code-slot-block-keyword",
+      "side": "fp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "mssql_waitfor_delay",
+        "baselineCarrier": "BEGIN",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:00' END"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:02' END"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:04' END"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:04' END"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:00' END"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:02' END"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:02' END"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:04' END"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:00' END"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:00' END"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:04' END"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:02' END"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:02' END"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:00' END"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:04' END"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:04' END"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:02' END"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "BEGIN WAITFOR DELAY '00:00:00' END"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "timing_dose_intentional_code_slot"
+      }
+    },
+    {
+      "id": "r305-review-timing-quoted-data-breakout-twin",
+      "side": "tp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "mysql_sleep",
+        "baselineCarrier": "abc",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "abc' AND SLEEP(4)-- "
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "abc' AND SLEEP(2)-- "
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "abc' AND SLEEP(0)-- "
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "timing_dose_confirmed"
+      }
+    },
+    {
+      "id": "r305-review-timing-numeric-stacked-twin",
+      "side": "tp",
+      "oracle": "timing_dose",
+      "input": {
+        "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
+        "trials": [
+          {
+            "seq": 1,
+            "doseSeconds": 0,
+            "latencyMs": 41,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 2,
+            "doseSeconds": 2,
+            "latencyMs": 2055,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 3,
+            "doseSeconds": 4,
+            "latencyMs": 4047,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 4,
+            "doseSeconds": 4,
+            "latencyMs": 4062,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 5,
+            "doseSeconds": 0,
+            "latencyMs": 44,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 6,
+            "doseSeconds": 2,
+            "latencyMs": 2051,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 7,
+            "doseSeconds": 2,
+            "latencyMs": 2059,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 8,
+            "doseSeconds": 4,
+            "latencyMs": 4039,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 9,
+            "doseSeconds": 0,
+            "latencyMs": 53,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 10,
+            "doseSeconds": 0,
+            "latencyMs": 49,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 11,
+            "doseSeconds": 4,
+            "latencyMs": 4057,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 12,
+            "doseSeconds": 2,
+            "latencyMs": 2042,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 13,
+            "doseSeconds": 2,
+            "latencyMs": 2046,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 14,
+            "doseSeconds": 0,
+            "latencyMs": 61,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ]
+          },
+          {
+            "seq": 15,
+            "doseSeconds": 4,
+            "latencyMs": 4040,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 16,
+            "doseSeconds": 4,
+            "latencyMs": 4054,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(4)"
+            ]
+          },
+          {
+            "seq": 17,
+            "doseSeconds": 2,
+            "latencyMs": 2048,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(2)"
+            ]
+          },
+          {
+            "seq": 18,
+            "doseSeconds": 0,
+            "latencyMs": 52,
+            "carrierArgs": [
+              "1;SELECT pg_sleep(0)"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "timing_dose_confirmed"
+      }
+    }
+  ]
+}

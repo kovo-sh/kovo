@@ -12,9 +12,10 @@ import {
   PERSONA_CANARY_MARKERS_MAX_BYTES,
   personaHandle,
   personaLoginConfigSchema,
+  personaPrivilegeSchema,
+  personaPrivileges,
 } from '../../src/domain.ts'
 import type { PersonaLoginConfig, PersonaPrivilege } from '../../src/domain.ts'
-import { normalizeRole } from '../../src/server/oracle-invariants.ts'
 import { normalizePersonaExtraHeaders } from '../../src/server/boundary/custody/persona-extra-headers.ts'
 import {
   captureRefNames,
@@ -175,7 +176,7 @@ export function loadPersonaFile(
       typeof parsed.tenantRef === 'string' && parsed.tenantRef.trim()
         ? parsed.tenantRef.trim()
         : null
-    const privilege = typeof parsed.privilege === 'string' ? normalizeRole(parsed.privilege) : null
+    const privilege = parsePersonaFilePrivilege(filePath, parsed.privilege)
     const base: ParsedPersonaBase = {
       handle,
       roleLabel:
@@ -234,6 +235,22 @@ export function loadPersonaFile(
     secret: raw,
     canaryMarkers: [],
   }
+}
+
+/**
+ * The declared `privilege` of a persona JSON file, parsed by the ONE domain enum the bundle loader and the vault RPC
+ * use (`viewer < member < editor < admin < owner`, kept verbatim: never a role-label alias that folds `editor` into
+ * `member`). Absent / `null` = undeclared; any other value fails closed naming the accepted tiers.
+ */
+function parsePersonaFilePrivilege(filePath: string, raw: unknown): PersonaPrivilege | null {
+  if (raw === undefined || raw === null) return null
+  const parsed = personaPrivilegeSchema.safeParse(raw)
+  if (!parsed.success) {
+    throw new Error(
+      `Persona JSON file "${filePath}": "privilege" must be one of ${personaPrivileges.join(', ')} or null.`,
+    )
+  }
+  return parsed.data ?? null
 }
 
 function bundleEntryConfig(

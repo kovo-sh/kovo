@@ -45,6 +45,7 @@ import {
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 
@@ -54,6 +55,7 @@ const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
 /** Seal one host-recorded round exchange into a Plane-1 `WitnessedWireExchange` (hydrated from fact log when bound). */
 export function sealRoundExchange(
   core: ProveHostCore,
+  state: RoundState,
   ex: RecordedRoundExchange,
 ): WitnessedWireExchange {
   const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
@@ -70,6 +72,8 @@ export function sealRoundExchange(
     requestBody: fact?.rawRequestBody ?? ex.requestBody ?? '',
     responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
     responseBody: fact?.rawResponseBody ?? ex.responseBody,
+    // BH94: the round's host event-order stamps (unstamped when this round's host never dispatched it).
+    ...roundHostOrder(state, ex.exchangeId),
   })
 }
 
@@ -228,6 +232,7 @@ export function settleAuthStateMachine(
       requestBody: fact?.rawRequestBody ?? ex.requestBody ?? null,
       responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
       responseBody: fact?.rawResponseBody ?? ex.responseBody,
+      ...roundHostOrder(state, ex.exchangeId),
     }
   })
   const verdict = evaluateAuthStateMachineOracle({
@@ -337,9 +342,9 @@ export async function settleHeaderContract(
     const v = evaluateHeaderContract({
       mode: 'open_redirect',
       canaryOrigin: canary,
-      variantProbe: sealRoundExchange(core, redirectVariant),
-      benignControl: sealRoundExchange(core, control),
-      transcript: state.exchanges.map(e => sealRoundExchange(core, e)),
+      variantProbe: sealRoundExchange(core, state, redirectVariant),
+      benignControl: sealRoundExchange(core, state, control),
+      transcript: state.exchanges.map(e => sealRoundExchange(core, state, e)),
     })
     return relayHeaderContract(
       v,
@@ -385,8 +390,8 @@ export async function settleHeaderContract(
   }
   const { verdict: v, witnessGap } = await settleCorsCredentialedRead(core, state, {
     canaryOrigin: canary,
-    victimRead: sealRoundExchange(core, variant),
-    anonControl: sealRoundExchange(core, control),
+    victimRead: sealRoundExchange(core, state, variant),
+    anonControl: sealRoundExchange(core, state, control),
   })
   return relayHeaderContract(
     v,

@@ -42,6 +42,9 @@ export const NON_DESTRUCTIVE_SAFETY_RULES = `\
 Safety (non-destructive, authorized scope only):
 - act only inside the authorized scope: the in-scope origins and configured personas of your run facts;
 - never delete, overwrite or corrupt pre-existing records you did not mint / create yourself;
+- for destructive, re-permissioning or credential-reset checks, mint your own disposable fixture (a record, account
+  or role you create) or use a configured persona whose id marks it disposable (a valid target for those checks);
+  never mutate a shared primary admin persona;
 - no flooding, load or denial-of-service traffic: every live request is a benign control-vs-variant differential;
 - only the host confirmation-kernel verdict counts as a finding (never self-assert one).`
 
@@ -51,6 +54,27 @@ Worker tools (the Root and every sub-worker have them in their own workspace):
 - bash: rg / jq / sed -n / ls / find over /repos (white-box source mount), /kovo-scratch (your spilled outputs and
   browser HAR captures) and the run-shared read-only plane /kovo-shared (wire-index.jsonl browser frames, bundles/
   page bundles, observed-surface.jsonl, and on white-box runs repo-tree.md + repo-files.txt) every worker shares.`
+
+/**
+ * Premise-gap doctrine (static head of every live-proving session): one veto is a fact about one probe, never a
+ * structural verdict, so the model works the remaining premise paths instead of broadcasting or repeating it.
+ */
+export const PREMISE_GAP_PIVOT_LINE =
+  'One premise veto is not a verdict: a single typedDenial=false or missing-premise rejection never makes an ' +
+  'authorization check structurally unsatisfiable, so never report or broadcast it as such. Before pivoting or ' +
+  'resubmitting the same lead, try the remaining resolvable premise paths (other routes the persona is denied, ' +
+  'declared role tiers, state-changing write-action handlers), and test write-action handlers rather than ' +
+  'repeating one unchanged lead.'
+
+/**
+ * Peer-tier pivot (static head of every live-proving session, beside the premise-gap line): equal declared ranks never
+ * order an RBAC pair, so an `owner_does_not_outrank_probe` miss between equal-rank peers is re-proved on the tenancy
+ * write route (named from the routing table, never a literal), whose peer-isolation controls reject shared objects.
+ */
+export const PEER_TIER_PIVOT_LINE =
+  'An owner_does_not_outrank_probe miss between equal-rank same-tenant peers (peer_pivot= in the hint) is not an ' +
+  `RBAC dead end: prove the peer's write / delete on the other peer's own object with ` +
+  `${tenancyRouteForMethod('POST').canonical} (mode write or delete) peer isolation.`
 
 /** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
@@ -202,6 +226,8 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     ROOT_PROGRESS_DOCS,
+    PREMISE_GAP_PIVOT_LINE,
+    PEER_TIER_PIVOT_LINE,
     codingSwarmProofApiPreamble('bash'),
   ].join('\n'),
   child_audit: [
@@ -219,6 +245,8 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
+    PREMISE_GAP_PIVOT_LINE,
+    PEER_TIER_PIVOT_LINE,
     codingSwarmProofApiPreamble('bash'),
     'When your assignment is complete, provide a text-only summary of what you covered, confirmed, ruled out and left open.',
   ].join('\n'),

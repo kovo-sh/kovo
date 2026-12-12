@@ -84,6 +84,7 @@ setInterval(() => {}, 1000)
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
+    KOVO_DISPATCH_VERBOSE: '1', // asserts mid-run markers past the 2 KB compact-output cap
     FAKE_STARTED_DIR: started,
     KOVO_DISPATCH_CLAUDE_BIN: claude,
     KOVO_COMPUTE_POOL: 'local',

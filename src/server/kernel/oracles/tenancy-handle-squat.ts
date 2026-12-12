@@ -27,6 +27,7 @@
 import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { hostOrderOf, mayLieInWindow, type WindowArm } from '../support/host-window.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
 import type { HostCanaryMintRecord, TenancyCanaryExchange } from './tenancy-canary.ts'
 import { objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
@@ -586,21 +587,27 @@ function deniedControl(c: Ctx, after: Ex): Outcome {
  * reaching the proof object.
  */
 function grantInWindow(c: Ctx, anchor: Ex): boolean {
-  // The window end carries no raw `seq`: fact-log order (not a per-round seq) bounds the scan.
+  // The window end carries no raw `seq`: fact-log order (not a per-round seq) bounds the scan. BH94: fact-log order is
+  // completion order, so a grant whose host stamps overlap the anchor..probe window counts as inside it.
   const { seq: _rawSeq, ...end } = c.input.probeExchange,
     probe = c.input.probeExchange
+  const arm = (x: Ex): WindowArm => ({
+    seq: fl(x),
+    hostOrder: hostOrderOf(x.sentOrder, x.doneOrder),
+  })
   return c.pool.some(x => {
-    if (x === anchor || !(fl(x) < fl(probe))) return false
+    if (fl(x) === fl(anchor) || fl(x) === fl(probe)) return false // unique fact-log stamps: cited arms
     const f = c.fact(x)
-    return fl(x) > fl(anchor)
+    return mayLieInWindow(arm(x), arm(anchor), arm(probe))
       ? isEffectiveGrant(f, x.isShareOrGrantMutation)
-      : windowGrantVetoes(
-          c.input,
-          x,
-          f,
-          { anchor, end },
-          c.b.tenant,
-          exchangeMentions(f, c.h, 'all'),
-        )
+      : fl(x) < fl(anchor) &&
+          windowGrantVetoes(
+            c.input,
+            x,
+            f,
+            { anchor, end },
+            c.b.tenant,
+            exchangeMentions(f, c.h, 'all'),
+          )
   })
 }

@@ -19,6 +19,7 @@
  *      path/case/query re-spelling of the canonical read, nor the un-aliased field on the canonical root operation);
  *   7. no share/grant mutation lands inside the mask window.
  */
+import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { errorObjMatchesTypedCode } from '../fact-graph/builder.ts'
 import {
@@ -283,6 +284,19 @@ function verdict(
     }),
   })
 }
+/** BH102: a mask binds only as an exact replay of priv's request (target, args, body, headers), never another projection. */
+const step = ({ requestBody, ...x }: FactExchange) => ({
+  ...x,
+  actor: { handle: x.canonicalActor },
+  ...(requestBody === null ? {} : { requestBody }),
+})
+/** Header plane with per-persona anti-forgery values blanked: those bind by name only. */
+const plane = (x: FactExchange) => ({
+  ...x,
+  requestHeaders: Object.fromEntries(
+    Object.entries(x.requestHeaders).map(([k, v]) => [k, isSessionCaptureHeader(k) ? '' : v]),
+  ),
+})
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
 const reject = (
   stage: string,
@@ -450,19 +464,25 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput): FieldScopeRlsV
       masks: after,
     })
   }
-  // C-BIND-2D: a bracketing mask replays priv's decoded operation (origin included) under the bypass principal.
+  // C-BIND-2D: a bracketing mask replays priv's exact request (operation, origin, object, headers) under the bypass principal.
   // An unbracketed side refutes only when every mask on it contradicts; missing evidence on it is unobserved, which
   // rejects only after every later refuting check passed (never confirms, never hides a refutation).
   const unbracketed = [true, false]
     .map(pre =>
       after
         .filter(m => (pre ? m.seq < low.seq : m.seq > low.seq))
-        .map(m =>
-          bindEvidence([
+        .map(m => {
+          const b = bindEvidence([
             operationRequirement(priv, m),
+            { dimension: 'object', via: 'impact_step', claim: step(priv), citation: step(m) },
             { dimension: 'principal', claim: low, citation: m },
-          ]),
-        ),
+            { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
+          ])
+          // A reshaped replay is missing mask evidence, never proof the bypass closed (no false retest `fixed`).
+          return !b.bound && 'dimension' in b && b.dimension === 'requestPlane'
+            ? { ...b, kind: 'missing' as const }
+            : b
+        }),
     )
     .filter(side => !side.some(b => b.bound))
   const unobserved =

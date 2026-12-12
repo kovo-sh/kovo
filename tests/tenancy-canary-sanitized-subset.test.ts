@@ -30,6 +30,12 @@ const MEMBER = {
   role: 'member',
   token: 'Bearer parity-member-b',
 }
+const THIRD = {
+  persona: 'member_c',
+  tenant: 'tenant-c',
+  role: 'member',
+  token: 'Bearer parity-member-c',
+}
 type Actor = typeof OWNER | null
 
 function ex(
@@ -177,6 +183,13 @@ function collectionInput(
     ),
     anonExchanges: [
       at(ex('denied', 3, null, 401, { error: 'authentication_required' }), opts.probePath ?? LIST),
+    ],
+    // B10a: a listing probe needs a named third-tenant denial; an anon 401 alone never scopes its audience.
+    controlExchanges: [
+      at(
+        ex('third', 5, THIRD, 403, { error: 'forbidden' }, opts.probeHeaders),
+        opts.probePath ?? LIST,
+      ),
     ],
     transcript: views.filter(v => v !== anchor),
   }

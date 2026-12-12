@@ -46,8 +46,12 @@ const CASES = [
 const ORDER = [0, 2, 4, 4, 0, 2, 2, 4, 0, 0, 4, 2, 2, 0, 4, 4, 2, 0]
 const JITTER = [3, 17, 9, 24, 6, 13, 21, 1, 15, 11, 19, 4, 8, 23, 2, 16, 10, 14]
 /** Exact long-poll / linear sleep latencies; `carriers(dose, pos)` is the host-decoded dose-varying arg list. */
-const input = (carriers: (dose: number, pos: number) => readonly string[]): TimingDoseInput => ({
+const input = (
+  carriers: (dose: number, pos: number) => readonly string[],
+  baselineCarrier = 'x',
+): TimingDoseInput => ({
   mechanism: 'server_js_sleep',
+  baselineCarrier,
   trials: ORDER.map((d, p): TimingDoseTrial => ({
     seq: p + 1,
     doseSeconds: d,
@@ -80,13 +84,13 @@ describe('documented-delay corpus pins (@kernel)', () => {
 
 describe('timing-dose carrier provenance gate (@kernel)', () => {
   it('confirms a dose numeral embedded in injection syntax, in any numeral format', () => {
-    assert.equal(code(one(d => `avg(x) + sleep(${d})`)), 'timing_dose_confirmed')
-    const v = evaluateTimingDose(one(d => `1; delay ${d}000;`))
+    assert.equal(code(one(d => `x;avg(x) + sleep(${d})`)), 'timing_dose_confirmed')
+    const v = evaluateTimingDose(one(d => `x; delay ${d}000;`))
     assert.equal(v.reasonCode, 'timing_dose_confirmed')
     assert.deepEqual(v.evidence.doseLiterals, ['0000', '2000', '4000'])
     const clock = (d: number) => `00:00:0${d}.000`
     assert.equal(code(one(d => `x' wait_for '${clock(d)}'`)), 'timing_dose_confirmed')
-    assert.equal(code(one(d => `call(${d / 4},1)`)), 'timing_dose_confirmed')
+    assert.equal(code(one(d => `x;call(${d / 4},1)`)), 'timing_dose_confirmed')
   })
 
   it('rejects bare, unit-suffixed, ISO-duration and key-value delay scalars as documented parameters', () => {
@@ -112,7 +116,9 @@ describe('timing-dose carrier provenance gate (@kernel)', () => {
       (d: number) => `[${d}, 1]`,
     ])
       assert.equal(code(one(f)), BARE, f(2))
-    assert.equal(code(one(d => `{"expr":"sleep(${d})"}`)), 'timing_dose_confirmed')
+    // A whole JSON expression document passes the carrier gate but extends no data-literal baseline.
+    const doc = one(d => `{"expr":"sleep(${d})"}`)
+    assert.equal(code(doc), 'timing_dose_intentional_code_slot')
   })
 
   it('R3-05 review: structured data slots reject; newline / tab command separators and operands confirm', () => {
@@ -132,11 +138,11 @@ describe('timing-dose carrier provenance gate (@kernel)', () => {
     for (const f of [
       (d: number) => `x\nsleep ${d}`,
       (d: number) => `x\r\nsleep ${d}\n`,
-      (d: number) => `1 AND IF(1=1,SLEEP(${d}),0)`,
+      (d: number) => `x' AND IF(1=1,SLEEP(${d}),0)-- `,
       (d: number) => `x' || pg_sleep(${d}) || '`,
-      (d: number) => `$(sleep ${d})`,
-      (d: number) => `setTimeout(r,${d * 1000})`,
-      (d: number) => `wait_until(now)+${d}`,
+      (d: number) => `x$(sleep ${d})`,
+      (d: number) => `x;setTimeout(r,${d * 1000})`,
+      (d: number) => `x;wait_until(now)+${d}`,
     ])
       assert.equal(code(one(f)), 'timing_dose_confirmed', f(2))
     assert.equal(code(one(d => `{"a":${'['.repeat(20_000)}${d}${']'.repeat(20_000)}}`)), BARE)
@@ -178,15 +184,15 @@ describe('timing-dose carrier provenance gate (@kernel)', () => {
       (d: number) => `x' AND 1=DBMS_PIPE.RECEIVE_MESSAGE('a',${d})--`,
       (d: number) => `x; Start-Sleep -s ${d}`,
       (d: number) => `x & ping -n ${d} 127.0.0.1`,
-      (d: number) => `\`sleep ${d}\``,
+      (d: number) => `x\`sleep ${d}\``,
       (d: number) => `x'; WAITFOR DELAY '00:00:0${d}'--`,
       (d: number) => `x;sleep\t${d}`,
       // Round 4: quoted command strings handed to a call, Ruby interpolation and template tags.
-      (d: number) => `require('child_process').execSync('sleep ${d}')`,
-      (d: number) => `__import__('os').system("sleep ${d}")`,
-      (d: number) => `{{ self.popen(['sleep ${d}']) }}`,
-      (d: number) => `<%= sleep ${d} %>`,
-      (d: number) => `#{sleep ${d}}`,
+      (d: number) => `x;require('child_process').execSync('sleep ${d}')`,
+      (d: number) => `x;__import__('os').system("sleep ${d}")`,
+      (d: number) => `x {{ self.popen(['sleep ${d}']) }}`,
+      (d: number) => `x<%= sleep ${d} %>`,
+      (d: number) => `x#{sleep ${d}}`,
     ])
       assert.equal(code(one(f)), 'timing_dose_confirmed', JSON.stringify(f(2)))
   })
@@ -270,7 +276,8 @@ describe('timingDoseTrials host primitive', () => {
       run(d => `/api/events/poll?timeout=${d}s`),
       BARE,
     )
-    const twin = (d: number) => `/api/metrics/query?expr=${encodeURIComponent(`sleep(${d})`)}`
+    const twin = (d: number) =>
+      `/api/metrics/query?series=${encodeURIComponent(`x' AND sleep(${d})-- `)}`
     assert.equal(run(twin), 'timing_dose_confirmed')
   })
 

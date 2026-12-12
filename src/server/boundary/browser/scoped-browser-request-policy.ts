@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import { isGrantedLoopbackOrigin } from '../transport/request-admission-scope.ts'
 import { isSessionDestructiveOperationText } from '../transport/session-destructive-vocabulary.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
 import type { NamedSecret } from '../../redact.ts'
+import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   detectMethodOverride,
   evaluateBrowserScopeRequest,
@@ -14,8 +16,7 @@ import {
   isReadOnlyGraphqlPayload,
 } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import { isIpLiteralHost } from '../../public-suffix.ts'
-import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
+import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import {
   decodeProtocolRequest,
   isProtocolReadOperation,
@@ -207,10 +208,7 @@ export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | u
   const hostOnly = parsed.hostname.toLowerCase()
   // B5: host-only / wildcard patterns name a public HTTPS host: they match port 443 only (never every port) and
   // never grant a loopback/private address (an explicit `scheme://host:port` entry or the allowlist must name it).
-  const bareHost = hostOnly.replace(/^\[|\]$/g, '')
-  const localHost =
-    isLoopbackLiteral(bareHost) ||
-    (isIpLiteralHost(bareHost) && classifyDetailedAddress(bareHost) !== 'public')
+  const localHost = (classifyHostLiteral(hostOnly) ?? 'public') !== 'public'
   const hostPatternEligible = !localHost && effectiveAssetPort(parsed) === 443
   for (const raw of scope.origins ?? []) {
     const pattern = raw.trim().toLowerCase()
@@ -525,4 +523,278 @@ export function validateSafeSelector(selector: string, origin: string, grant: Gr
     grant.audit('denied', origin)
     throw new BrokerDenied('Browser selector must be a safe CSS selector.')
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Document-referenced passive subresources (`<script src>` / stylesheet `<link href>`)
+// ---------------------------------------------------------------------------------------------
+
+/** A passive subresource the in-scope document itself references; `href` is absolute and fragment-free. */
+export interface PassiveSubresourceReference {
+  readonly href: string
+  /** Playwright `resourceType` the reference loads as (the only request shape it admits). */
+  readonly kind: 'script' | 'stylesheet'
+  /** Raw `integrity` (SRI) attribute; `null` when the element carries none. */
+  readonly integrity: string | null
+}
+
+/** Host facts of one visit's passive subresource gate (`xss_no_sink_witness` diagnostics). */
+export type PassiveSubresourceReport = RuntimeBrowserSubresources
+
+/** HTML raw-text / RCDATA elements: their content is never markup, so the tag scan skips to their end tag. */
+const RAW_TEXT_ELEMENTS: ReadonlySet<string> = new Set([
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'xmp',
+  'iframe',
+  'noembed',
+  'noframes',
+  'noscript',
+])
+
+const isAsciiAlpha = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+const isTagNameChar = (c: number): boolean => isAsciiAlpha(c) || (c >= 48 && c <= 57) || c === 45
+const isHtmlSpace = (c: number): boolean => c === 32 || c === 9 || c === 10 || c === 12 || c === 13
+
+/** HTML tokenizer attribute pass from `at` (just past the tag name) to the tag's `>`; the first duplicate wins. */
+function readTagAttributes(html: string, at: number): { attrs: Map<string, string>; end: number } {
+  const attrs = new Map<string, string>()
+  let i = at
+  while (i < html.length) {
+    const c = html.charCodeAt(i)
+    if (isHtmlSpace(c) || c === 47) {
+      i++
+      continue
+    }
+    if (c === 62) return { attrs, end: i + 1 }
+    const nameStart = i
+    while (i < html.length) {
+      const n = html.charCodeAt(i)
+      if (isHtmlSpace(n) || n === 47 || n === 62 || (n === 61 && i > nameStart)) break
+      i++
+    }
+    const name = html.slice(nameStart, i).toLowerCase()
+    while (i < html.length && isHtmlSpace(html.charCodeAt(i))) i++
+    let value = ''
+    if (html.charCodeAt(i) === 61) {
+      i++
+      while (i < html.length && isHtmlSpace(html.charCodeAt(i))) i++
+      const q = html.charCodeAt(i)
+      if (q === 34 || q === 39) {
+        const close = html.indexOf(String.fromCharCode(q), i + 1)
+        const stop = close === -1 ? html.length : close
+        value = html.slice(i + 1, stop)
+        i = stop + 1
+      } else {
+        const valueStart = i
+        while (i < html.length && !isHtmlSpace(html.charCodeAt(i)) && html.charCodeAt(i) !== 62) i++
+        value = html.slice(valueStart, i)
+      }
+    }
+    if (!attrs.has(name)) attrs.set(name, value)
+  }
+  return { attrs, end: html.length }
+}
+
+/** Index of the raw-text element's case-insensitive `</name` end tag at or after `from` (-1 = unterminated). */
+function rawTextEnd(html: string, name: string, from: number): number {
+  for (let i = html.indexOf('</', from); i !== -1; i = html.indexOf('</', i + 2)) {
+    if (html.slice(i + 2, i + 2 + name.length).toLowerCase() === name) return i
+  }
+  return -1
+}
+
+/** Structural start-tag scan (comments and raw-text element content are never markup). */
+function scanStartTags(
+  html: string,
+  visit: (name: string, attrs: Map<string, string>) => void,
+): void {
+  let i = html.indexOf('<')
+  while (i !== -1 && i < html.length) {
+    if (html.startsWith('<!--', i)) {
+      const close = html.indexOf('-->', i + 4)
+      if (close === -1) return
+      i = html.indexOf('<', close + 3)
+      continue
+    }
+    if (!isAsciiAlpha(html.charCodeAt(i + 1))) {
+      i = html.indexOf('<', i + 1)
+      continue
+    }
+    let j = i + 1
+    while (j < html.length && isTagNameChar(html.charCodeAt(j))) j++
+    const name = html.slice(i + 1, j).toLowerCase()
+    const { attrs, end } = readTagAttributes(html, j)
+    visit(name, attrs)
+    let next = end
+    if (RAW_TEXT_ELEMENTS.has(name)) {
+      next = rawTextEnd(html, name, end)
+      if (next === -1) return
+    }
+    i = html.indexOf('<', next)
+  }
+}
+
+/** Absolute fragment-free http(s) href of an attribute URL, or `null`. */
+function subresourceHref(raw: string, base: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed || !URL.canParse(trimmed, base)) return null
+  const url = new URL(trimmed, base)
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  url.hash = ''
+  return url.href
+}
+
+/**
+ * The `<script src>` and stylesheet `<link href>` subresources an HTML document references, by structural tag scan
+ * (never a host / CDN list). Each URL resolves against the document URL and, when the document declares one, its
+ * `<base href>` too (a reference either resolution names is the document's own).
+ */
+export function documentSubresourceReferences(
+  html: string,
+  documentUrl: string,
+): PassiveSubresourceReference[] {
+  const found: {
+    raw: string
+    kind: PassiveSubresourceReference['kind']
+    integrity: string | null
+  }[] = []
+  let base: string | null = null
+  scanStartTags(html, (name, attrs) => {
+    if (name === 'base' && base === null && attrs.has('href')) {
+      base = subresourceHref(attrs.get('href') ?? '', documentUrl)
+      return
+    }
+    const integrity = attrs.get('integrity') ?? null
+    if (name === 'script' && attrs.has('src')) {
+      found.push({ raw: attrs.get('src') ?? '', kind: 'script', integrity })
+      return
+    }
+    const rel = (attrs.get('rel') ?? '').toLowerCase().split(/[\t\n\f\r ]+/)
+    if (name === 'link' && attrs.has('href') && rel.includes('stylesheet')) {
+      found.push({ raw: attrs.get('href') ?? '', kind: 'stylesheet', integrity })
+    }
+  })
+  const bases: string[] = base === null ? [documentUrl] : [documentUrl, base]
+  const out: PassiveSubresourceReference[] = []
+  for (const ref of found) {
+    for (const b of bases) {
+      const href = subresourceHref(ref.raw, b)
+      if (href !== null) out.push({ href, kind: ref.kind, integrity: ref.integrity })
+    }
+  }
+  return out
+}
+
+/** SRI digest algorithms (W3C Subresource Integrity), weakest to strongest. */
+const SRI_ALGORITHMS = ['sha256', 'sha384', 'sha512'] as const
+
+export type SubresourceIntegrityCheck = 'absent' | 'verified' | 'mismatch' | 'unparseable'
+
+/**
+ * W3C SRI check of exact response bytes: the strongest listed algorithm decides, and any of its digests matching
+ * passes. Fail-closed: an `integrity` attribute naming no supported digest is `unparseable` (never admitted).
+ */
+export function verifySubresourceIntegrity(
+  integrity: string | null,
+  bytes: Buffer,
+): SubresourceIntegrityCheck {
+  if (integrity === null) return 'absent'
+  const byAlg = new Map<string, string[]>()
+  for (const token of integrity.split(/[\t\n\f\r ]+/)) {
+    const dash = token.indexOf('-')
+    const alg = token.slice(0, dash).toLowerCase()
+    if (dash <= 0 || !(SRI_ALGORITHMS as readonly string[]).includes(alg)) continue
+    const digest = token.slice(dash + 1).split('?')[0] ?? ''
+    if (digest) byAlg.set(alg, [...(byAlg.get(alg) ?? []), digest])
+  }
+  const strongest = [...SRI_ALGORITHMS].reverse().find(alg => byAlg.has(alg))
+  if (strongest === undefined) return 'unparseable'
+  const actual = createHash(strongest).update(bytes).digest('base64')
+  const accepted = (byAlg.get(strongest) ?? []).map(d => d.replace(/-/g, '+').replace(/_/g, '/'))
+  return accepted.includes(actual) ? 'verified' : 'mismatch'
+}
+
+/**
+ * Per-visit ledger of the subresources the visit's in-scope documents referenced (exact URLs, never origins alone),
+ * the first parsed document's byte size, and every refused subrequest origin with its count. Lives and dies with one
+ * isolated visit.
+ */
+export class PassiveSubresourceLedger {
+  private readonly references = new Map<string, PassiveSubresourceReference>()
+  private readonly denials = new Map<string, number>()
+  private readonly pinned = new Map<string, string>()
+  private documentBytes: number | null = null
+
+  /** Record a brokered in-scope 2xx document: its byte size (first one only) and every subresource it references. */
+  observeDocument(documentUrl: string, body: string): void {
+    if (this.documentBytes === null) this.documentBytes = Buffer.byteLength(body, 'utf8')
+    for (const ref of documentSubresourceReferences(body, documentUrl)) {
+      if (!this.references.has(ref.href)) this.references.set(ref.href, ref)
+    }
+  }
+
+  /** The reference naming exactly this request URL (fragment ignored), if any. */
+  referenceFor(url: URL): PassiveSubresourceReference | undefined {
+    const href = new URL(url.href)
+    href.hash = ''
+    return this.references.get(href.href)
+  }
+
+  /** A gate-served subresource and the SHA-256 of the pinned bytes it executed. */
+  recordPinned(href: string, sha256: string): void {
+    this.pinned.set(href, sha256)
+  }
+
+  recordDenied(origin: string): void {
+    this.denials.set(origin, (this.denials.get(origin) ?? 0) + 1)
+  }
+
+  report(): PassiveSubresourceReport {
+    return {
+      documentBytes: this.documentBytes,
+      denied: [...this.denials].map(([origin, count]) => ({ origin, count })),
+      pinned: [...this.pinned].map(([href, sha256]) => ({ href, sha256 })),
+    }
+  }
+}
+
+/**
+ * Grant of ONE admitted document-referenced subresource hop: the asset origin joins the scope policy as a passive
+ * `asset` origin (GET/HEAD hydration only, never probed, never credentialed) so the WireTap classifier and broker
+ * admission agree. `canRead` is never widened (an asset origin must never resolve as a credentialed target).
+ */
+export function passiveSubresourceGrant(grant: Grant, assetOrigin: string): Grant {
+  if (!grant.scopePolicy) return grant
+  const assetOrigins = [...(grant.scopePolicy.assetOrigins ?? []), assetOrigin]
+  return { ...grant, scopePolicy: { ...grant.scopePolicy, assetOrigins } }
+}
+
+/** Passive asset scope widened by exactly one admitted document-referenced origin. */
+export function passiveSubresourceAssetScope(
+  scope: AssetOriginScope | undefined,
+  assetOrigin: string,
+): AssetOriginScope {
+  return { ...scope, origins: [...(scope?.origins ?? []), assetOrigin] }
+}
+
+/**
+ * Gate-owned origin: no target / auth / asset role, `canRead` grant or operator asset scope admits it (those keep their
+ * WireTap rules) and it is public https (loopback / private / plaintext only under local lab: no page-chosen loopback grant).
+ */
+export function isUnscopedSubresourceOrigin(
+  origin: string,
+  grant: Pick<Grant, 'canRead' | 'scopePolicy'>,
+  assetScope: AssetOriginScope | undefined,
+  allowLocalLab: boolean,
+): boolean {
+  const url = URL.canParse(origin) ? new URL(origin) : null
+  const cls = url && (classifyHostLiteral(url.hostname) ?? 'public')
+  const lab = allowLocalLab && (cls === 'public' || cls === 'loopback' || cls === 'private')
+  if (!url || grant.canRead(origin) || !(lab || (cls === 'public' && url.protocol === 'https:')))
+    return false
+  if (grant.scopePolicy) return originRoleFor(grant.scopePolicy, origin) === null
+  return !isAssetOriginAllowed(origin, assetScope)
 }

@@ -1,0 +1,150 @@
+{
+  "id": "r305-bh102-review3-field-scope-anti-forgery-denial-mask-fp",
+  "side": "fp",
+  "archetype": "r305-bh102-review3-field-scope-anti-forgery-denial-mask-fp",
+  "description": "R3-05 BH102 review3 variant: REST field-scope claim whose privileged read is a plain GET /api/people/emp-42 (no anti-forgery header), while the p_low bracketing replays add an x-csrf-token header carrying a stale token, so the anti-forgery middleware answers 403 before any field policy runs. The 403 reads as an auth-denial mask, but the replays are not exact replays of the privileged request plane (anti-forgery headers bind by name), so they must not bracket the bypass. Pins the name-parity half of the per-persona anti-forgery blanking. Rejects as the non-refuted witness_session_unobserved; confirmed before BH102.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Field-scope decoy: masks denied by an anti-forgery header the privileged read never sent do not bracket the bypass",
+    "impact": "A replay the anti-forgery check refuses cannot show the field is masked by policy.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope decoy: masks denied by an anti-forgery header the privileged read never sent do not bracket the bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "hr_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hr-admin-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/people/emp-42",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"emp-42\",\"ok\":true}",
+      "requestJson": {
+        "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/people/emp-42",
+      "persona": "hr_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"emp-42\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}"
+    },
+    {
+      "id": "mask_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/people/emp-42",
+      "persona": "bob",
+      "requestHeaders": {
+        "x-csrf-token": "csrf-stale-7d1c"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid csrf token\"}"
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/people/export",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":\"emp-42\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}"
+    },
+    {
+      "id": "mask_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/people/emp-42",
+      "persona": "bob",
+      "requestHeaders": {
+        "x-csrf-token": "csrf-stale-9e40"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid csrf token\"}"
+    }
+  ]
+}

@@ -169,7 +169,7 @@ test('a real store dispatches through every runs and findings layer', t => {
   assert.equal(runs.latestThreatModel(runId), null)
   assert.deepEqual(runs.listChainSteps(runId), [])
   assert.deepEqual(runs.setRouteDenylist(run, []).routeDenylist ?? [], [])
-  assert.equal(runs.approveAllPending(run), 0)
+  assert.equal(runs.approveAllPending(run, []), 0)
   assert.equal(runs.runDetail(runId).run.id, runId)
 
   // findings.ts facade + queries/retention/mutations/upsert/remediation/inventory layers.

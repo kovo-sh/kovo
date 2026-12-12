@@ -17,7 +17,10 @@
  * input's `sinkNonce.mintedByHost` is the host mint-ledger attestation (never script-supplied).
  */
 import { randomBytes } from 'node:crypto'
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptInput,
+  RuntimeBrowserSubresources,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import {
   attestedBrowserExecInput,
@@ -27,7 +30,7 @@ import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scope
 import { KOVO_SHORT_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser-isolated-visit.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
-import type { ProveBrowserCustody } from './prove-browser.ts'
+import type { ProveBrowserCustody, ProveBrowserNavigation } from './prove-browser.ts'
 import { replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
 import {
   inferPathTemplate,
@@ -100,11 +103,37 @@ function shadowedAliasHint(voidedCalls: number): string {
   )
 }
 
+/**
+ * Passive subresource gate facts of each recorded navigation (keyed by its frozen round record, so they live and die
+ * with the round's `browserAttestations`).
+ */
+const navigationSubresources = new WeakMap<BrowserAttestationRecord, RuntimeBrowserSubresources>()
+
+/**
+ * Raw host facts of the probe page's subresources: the parsed document's size, every origin a subrequest was refused
+ * to (a refused `<script src>` / stylesheet never ran, so a widget it initialises never rendered the sink) and the
+ * pinned third-party code that did run. Empty when the port reported none.
+ */
+function subresourceFacts(probe: BrowserAttestationRecord): string {
+  const facts = navigationSubresources.get(probe)
+  if (facts === undefined) return ''
+  const denied = facts.denied.map(d => `${d.origin} x ${d.count}`).join(', ')
+  const pinned = facts.pinned.map(p => `${p.href} sha256:${p.sha256}`).join(', ')
+  return (
+    ` Probe page host facts: probeDocumentBytes=${facts.documentBytes ?? 'none'} ` +
+    `subresourceDenied=[${denied}] subresourcePinned=[${pinned}]. Only the exact <script src> / stylesheet ` +
+    '<link href> URLs an in-scope document itself references load from a third-party origin (credential-free GET, ' +
+    'SRI-checked, SHA-256 pinned across probe and control); every other third-party subrequest is refused.'
+  )
+}
+
 /** Registered host next step for a relayed kernel reason, judged against the probe's host-recorded alias outcome. */
 function kernelReasonHint(reasonCode: string, probe: BrowserAttestationRecord): string | null {
   if (reasonCode !== 'xss_no_sink_witness') return null
   const alias = probe.shortAlias
-  return alias.status === 'collided' ? shadowedAliasHint(alias.voidedCalls) : SINK_WITNESS_HINT
+  const next =
+    alias.status === 'collided' ? shadowedAliasHint(alias.voidedCalls) : SINK_WITNESS_HINT
+  return `${next}${subresourceFacts(probe)}`
 }
 
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
@@ -152,8 +181,9 @@ export function roundBrowserCustody(state: RoundState, targetOrigin: string): Pr
     },
     resolveText: (text: string) => replaceHandlesRaw(text, state.mints),
     exchangeCount: () => state.exchanges.length,
-    recordNavigation: (nav: Omit<BrowserAttestationRecord, 'navigationId'>) => {
-      recordBrowserAttestation(state, nav)
+    recordNavigation: ({ subresources, ...nav }: ProveBrowserNavigation) => {
+      const rec = recordBrowserAttestation(state, nav)
+      if (subresources !== null) navigationSubresources.set(rec, subresources)
     },
   })
 }

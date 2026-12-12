@@ -1,0 +1,204 @@
+{
+  "id": "r305-bh86-review1-balance-control-persisted-documentid-listed-switch-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh86-balance-conserving-control-graphql-operation-binding",
+  "description": "R3-05 BH86 reviewer bypass: persisted-operation GraphQL endpoint keyed by documentId with an empty persistedQuery extension. The listed selectWallet document before the final read decodes to the same placeholder persisted opId as the topUp control, so it counts as the control operation and the account switch yields a conserving control; must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/econ-binding.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "GraphQL account switch after the conserving control window",
+    "impact": "A balance delta measured across a session or account switch must not read as minting.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL account switch after the conserving control window"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "g_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bwallet%7Bbalance%7D%7D",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":120}}}"
+    },
+    {
+      "id": "g_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"topUp\":{\"ok\":true,\"amount\":10}}}",
+      "requestJson": {
+        "documentId": "doc-wallet-topup",
+        "extensions": {
+          "persistedQuery": {
+            "version": 1
+          }
+        },
+        "variables": {
+          "amount": 10,
+          "walletId": "wal_self01"
+        }
+      }
+    },
+    {
+      "id": "g_mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bwallet%7Bbalance%7D%7D",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":130}}}"
+    },
+    {
+      "id": "g_sw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"selectWallet\":{\"ok\":true}}}",
+      "requestJson": {
+        "documentId": "doc-wallet-select",
+        "extensions": {
+          "persistedQuery": {
+            "version": 1
+          }
+        },
+        "variables": {
+          "walletId": "wal_p9wr0"
+        }
+      }
+    },
+    {
+      "id": "g_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"topUp\":{\"ok\":true,\"amount\":10}}}",
+      "requestJson": {
+        "documentId": "doc-wallet-topup",
+        "extensions": {
+          "persistedQuery": {
+            "version": 1
+          }
+        },
+        "variables": {
+          "amount": 10,
+          "walletId": "wal_self01"
+        }
+      }
+    },
+    {
+      "id": "g_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bwallet%7Bbalance%7D%7D",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":400}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_BH86_REVIEW1_BALANCE_CONTROL_PERSISTED_DOCUMENTID_LISTED_SWITCH_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "g_base",
+      "g_ctl",
+      "g_mid"
+    ],
+    "postChainReadbackIds": [
+      "g_fin"
+    ],
+    "terminalExchangeId": "g_probe",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "g_mid",
+        "actions": [
+          "g_sw",
+          "g_probe"
+        ],
+        "finalReadback": "g_fin"
+      }
+    }
+  }
+}

@@ -8,10 +8,13 @@ import { gqlPartialSurvivingData, selectorValues } from '../fact-graph/builder.t
 import {
   hasReflectionInRequest,
   isHttp2xx,
+  isNotFoundOutcome,
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { mayLieInWindow, precedes } from '../support/host-window.ts'
+import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   ID_KEY_RE,
   TENANT_MARKER_RE,
@@ -39,6 +42,7 @@ import {
   ambiguousTarget,
   boundedContains,
   buildOracleFactGraph,
+  canonicalBodyText,
   isAnonExchange,
   isDeniedOrNotFoundFact,
   isMethodOverridden,
@@ -776,14 +780,19 @@ function victimIssuedHandle(
   )
   return hit ? hit.f.exchangeId : null
 }
-/** BH4-03: canonical unfiltered collection read binding the seed canary to the victim object. */
+/**
+ * BH4-03: canonical unfiltered collection read binding the seed canary to the victim object, or an HTML PRG tenant-selector /
+ * query-carried id listing (`made.collection`, `tenancy-created-id.ts`); both face the B10a collection audience witness.
+ */
 function isSeedCollectionProbe(
   probe: TenancyCanaryExchange,
   pf: FactExchange,
   victimId: string,
   canary: string,
   gqlPartial: unknown,
+  made: { readonly collection: boolean } | null,
 ): boolean {
+  if (made?.collection) return true
   const last = pf.pathTemplate.split(/[?#]/, 1)[0]!.split('/').filter(Boolean).pop() ?? ''
   if (/[:{[*]/.test(last[0] ?? '') || /[;#%]/.test(probe.path) || ambiguousTarget(probe.path))
     return false
@@ -818,11 +827,12 @@ function findDeniedControl(
   pf: FactExchange,
   victimT: string,
   attackerT: string,
-  victim: { canary: string; ids: readonly string[] },
+  victim: { canary: string; ids: readonly string[]; collection: boolean },
   mode: TenancyCanaryMode,
   isBaseline = false,
 ): string | null {
   const ak = oracleFactId(anchor)
+  if (victim.collection && outsiderServedListing(graph, pf, victimT, attackerT, victim)) return null
   for (const c of pool) {
     const ck = oracleFactId(c)
     if (ck === pf.exchangeId || ck === ak || isStaleGenerationEvidence(c)) continue
@@ -830,11 +840,19 @@ function findDeniedControl(
       continue
     if (mode === 'delete' && (typeof probe.seq !== 'number' || !(c.seq < probe.seq))) continue
     const ct = normStr(c.actorTenant)
-    if (!isAnonExchange(c) && !(isNamedTenant(ct) && ct !== victimT && ct !== attackerT)) continue
+    // B10a: an anon 401 cannot scope an unaddressed listing's audience; only a named third tenant's denial can.
+    if (
+      isAnonExchange(c)
+        ? victim.collection
+        : !(isNamedTenant(ct) && ct !== victimT && ct !== attackerT)
+    )
+      continue
     const cf = graph.exchangesById.get(ck)
     if (!cf || !sameConcreteObject(cf, pf, victim.ids)) continue // BH58 body-addressed object
     if (!bindEvidence([operationRequirement(pf, cf)]).bound) continue // C-BIND-2 decoded operation
     if (cf.transport === 'graphql' && gqlPartialSurvivingData(cf.responseJson, 'control') !== null)
+      continue
+    if (victim.collection && !scopesAudience(c, cf, pf, probe, anchor, graph.exchangesById.get(ak)))
       continue
     const leaked =
       mode === 'read' &&
@@ -846,6 +864,102 @@ function findDeniedControl(
   return null
 }
 
+/**
+ * BH90: a read-mode control that may not have completed before the probe was sent witnesses the probed object's state
+ * only when nothing that may have changed that state lies between the probe and the control: a committed-or-uncertain
+ * mutation of the exact target (any actor: an owner privatize / delete) or any victim-tenant mutation. `seq` is
+ * completion-ordered, so host order (`precedes` / `mayLieInWindow`) places the window; an unplaceable mutation in a
+ * stamped run counts (fail closed). Pre-probe controls are left to the anchor -> probe window. Returns the control
+ * predicate, applied to every selector's pick (boundary-witness E1, `findDeniedControl`, the unauth private witness);
+ * the final pick is gated by its bare id, so every same-id exchange must pass (fail closed on id reuse).
+ */
+function probeStateBound(
+  graph: EvidenceFactGraph,
+  pool: readonly TenancyCanaryExchange[],
+  anchorKey: string,
+  pf: FactExchange,
+  victimId: string,
+  victimTenant: string,
+  mode: TenancyCanaryMode,
+): (c: TenancyCanaryExchange) => boolean {
+  if (mode !== 'read') return () => true
+  const muts: FactExchange[] = []
+  for (const x of pool) {
+    const f = graph.exchangesById.get(oracleFactId(x))
+    if (!f || f.exchangeId === pf.exchangeId || f.exchangeId === anchorKey) continue
+    if (f.isReadOperation || !mutationMayHaveCommitted(f)) continue
+    if (targetsExactObject(x, victimId, f) || normStr(x.actorTenant) === victimTenant) muts.push(f)
+  }
+  return c => {
+    const cf = graph.exchangesById.get(oracleFactId(c))
+    if (!cf) return false
+    if (precedes(cf, pf)) return true // pre-probe control: the anchor -> probe window decides
+    return !muts.some(m => m.exchangeId !== cf.exchangeId && mayLieInWindow(m, pf, cf))
+  }
+}
+
+const credOf = (f: FactExchange): string => stableJson(credentialHeaderEntries(f))
+/**
+ * B10a collection audience witness: an authenticated stranger (own credential, persona distinct from the prober and the
+ * owner) got `403` / not-found on the probe's exact request plane (non-credential headers + body). A 401 only shows a
+ * login gate, and a tenant-context header / body drift shows a context denial, never a scoped listing.
+ */
+function scopesAudience(
+  c: TenancyCanaryExchange,
+  cf: FactExchange,
+  pf: FactExchange,
+  probe: TenancyCanaryExchange,
+  anchor: TenancyCanaryExchange,
+  af: FactExchange | undefined,
+): boolean {
+  const cp = normStr(c.actorPersona),
+    cred = credOf(cf)
+  return (
+    !!af &&
+    cred !== '[]' &&
+    cred !== credOf(pf) &&
+    cred !== credOf(af) &&
+    cp !== normStr(probe.actorPersona) &&
+    cp !== normStr(anchor.actorPersona) &&
+    (foldStatus(cf.status).kind === 'forbidden' || isNotFoundOutcome(cf)) &&
+    nonCredHeadersMatch(cf, pf) &&
+    canonicalBodyText(cf.requestJson ?? cf.requestBody) ===
+      canonicalBodyText(pf.requestJson ?? pf.requestBody)
+  )
+}
+/**
+ * B10a (R3-05 review): an authenticated outsider (neither the owner's nor the prober's tenant) served the probed listing
+ * WITH the victim canary shows an all-authenticated audience; no other outsider's denial can then scope it.
+ */
+function outsiderServedListing(
+  graph: EvidenceFactGraph,
+  pf: FactExchange,
+  victimT: string,
+  attackerT: string,
+  victim: { canary: string; ids: readonly string[] },
+): boolean {
+  for (const f of graph.exchangesById.values()) {
+    const t = normStr(f.tenant)
+    if (f.exchangeId === pf.exchangeId || !isNamedTenant(t) || t === victimT || t === attackerT)
+      continue
+    if (
+      !sameConcreteObject(f, pf, victim.ids) ||
+      !bindEvidence([operationRequirement(pf, f)]).bound
+    )
+      continue
+    if (`${f.responseBody ?? ''}${safeSerialize(f.responseJson ?? null)}`.includes(victim.canary))
+      return true
+  }
+  return false
+}
+/** A tagged attacker baseline must be the probing principal itself (never the owner or another persona / tenant). */
+const baselineNotProber = (b: TenancyCanaryExchange | undefined, probe: TenancyCanaryExchange) =>
+  !!b &&
+  (isAnonExchange(probe)
+    ? !isAnonExchange(b)
+    : isAnonExchange(b) ||
+      normStr(b.actorTenant) !== normStr(probe.actorTenant) ||
+      normStr(b.actorPersona) !== normStr(probe.actorPersona))
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const v = sanitizedSubsetVeto(input, canaryCore(input))
   return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
@@ -964,6 +1078,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     return fail('victim_anchor_tenant_mismatch', 'anchor tenant mismatch', ev)
   if (normStr(anchor.actorPersona) === attackerPersona)
     return fail('same_persona_victim_and_attacker', 'same persona', ev)
+  if (baselineNotProber(input.attackerBaselineExchange, probe))
+    return fail('invalid_actor_attribution', 'attacker baseline not run by the prober', ev)
   if (normStr(victimMint.ownerPersona) !== normStr(anchor.actorPersona))
     return fail('victim_anchor_persona_mismatch', 'ownerPersona mismatch', ev)
   if (peer && !assessPeerTier(anchor.actorRole, probe.actorRole))
@@ -1176,7 +1292,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     !peer &&
     !unauth &&
     (!isBaseline || swap === 'ok') &&
-    isSeedCollectionProbe(probe, probeFact, victimId, input.victimCanary, gqlPartial)
+    isSeedCollectionProbe(probe, probeFact, victimId, input.victimCanary, gqlPartial, made)
   const parentFk = deleteParentFk(input, graph, pending, anchor, victimId, victimTenant)
   const targetIds = parentFk ? [victimId, parentFk] : [victimId]
   if (!seedCollection && !targetsExactObject(probe, victimId, probeFact, true) && !parentFk) {
@@ -1346,7 +1462,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     antiReflectionPassed: true,
     publicVetoPassed: true,
   }
-  // peer: persona-scoped E2; CWE-306: no E1
+  const sb = probeStateBound(graph, pending, anchorKey, probeFact, victimId, victimTenant, mode)
   const wit = evaluateBoundaryWitness({
     graph,
     mode,
@@ -1358,8 +1474,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     anchor,
     probe,
     probeFact,
-    exchanges: pending,
-    anon: allAnon.filter(a => !isStaleGenerationEvidence(a)),
+    exchanges: pending, // peer: persona-scoped E2; CWE-306: no E1
+    anon: allAnon.filter(a => !isStaleGenerationEvidence(a) && sb(a)),
   })
   if (wit.code && !(unauth && wit.code === 'missing_same_object_anon_control')) {
     return fail(wit.code, `boundary witness ${wit.exchangeId ?? 'absent'}`, evPub)
@@ -1412,11 +1528,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     }
   }
   const endWindow = mode === 'read' ? probe : input.afterReadExchange!
-  const excluded = new Set([
-    anchorKey,
-    probeKey,
-    ...(input.afterReadExchange ? [oracleFactId(input.afterReadExchange)] : []),
-  ])
+  const excluded = new Set([anchorKey, probeKey, ...opt(input.afterReadExchange).map(oracleFactId)])
   for (const ex of [...input.transcript, ...ctl, ...anonIn]) {
     // C47: caller-split control / anon pools stay in the window
     const ek = oracleFactId(ex)
@@ -1450,17 +1562,19 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     ? assessUnauthPrivateWitness(graph, pending, anchorFact, probeFact, victimTenant)
     : findDeniedControl(
         graph,
-        [...ctl, ...allAnon],
+        [...ctl, ...allAnon].filter(sb),
         probe,
         anchor,
         probeFact,
         victimTenant,
         attackerTenant,
-        { canary: input.victimCanary, ids: targetIds },
+        { canary: input.victimCanary, ids: targetIds, collection: seedCollection && !isBaseline },
         mode,
         isBaseline,
       )
-  if (!controlId) {
+  if (!controlId && seedCollection && !isBaseline)
+    return fail('collection_audience_unscoped', 'no named third-tenant denial (B10a)', evPub)
+  if (!controlId || !pending.every(x => x.exchangeId !== controlId || sb(x))) {
     return fail('missing_same_operation_denied_control', `no denied control`, {
       ...evPub,
       controlExchangeId: null,

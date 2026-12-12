@@ -53,7 +53,8 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { isTrainSpecialPath } from './lib/kovo-dispatch-kernel-review.mjs'
-import { reviewCandidateRange } from './lib/merge-train-kernel-review.mts'
+import { reviewCandidateRange, reviewLandingTip } from './lib/merge-train-kernel-review.mts'
+import { partitionKernelMembers } from './lib/merge-batch-kernel-isolation.mts'
 import {
   existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync, unlinkSync,
 } from 'node:fs'
@@ -457,7 +458,7 @@ export function consumeMergeHookEnv(env = process.env) {
 /**
  * Programmatic entry. deps (all optional, injectable for hermetic tests):
  *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local' }) => Promise<{ ok, unavailable?, host?, logPath? }>
- *   kernelReview({ repo, worktree, base, branch }) => { ok, note? }
+ *   kernelReview({ repo, worktree, base, branch }) => { ok, note? } (preflight per branch + every landing tip)
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
@@ -619,10 +620,26 @@ async function runBatch(rawOpts, deps, buildCache) {
       return solve(res.group, externalRetries - 1)
     }
     const branches = res.group.map((b) => b.name)
+    // R3-05 bound to the exact landing tip: manifest + kernel range read from res.tip's tree on res.baseSha.
+    const kr = await reviewLandingTip({ repo, base: res.baseSha, tip: res.tip,
+      review: (worktree) => kernelReview({ repo, worktree, base: res.baseSha, branch: branches.join(',') }) })
+    if (!kr.ok) { // block only kernel-lane members; the rest are not to blame and re-gate solo
+      const tickets = res.group.filter((b) => !b.carry)
+      const iso = tickets.length > 1 ? partitionKernelMembers({ repo, baseSha: res.baseSha, tip: res.tip, members: tickets })
+        : { kernel: tickets, clean: [], failClosed: '' }
+      const note = `landing tip ${short(res.tip)} on ${short(res.baseSha)}: ${kr.note || 'R3-05 review required'}`
+      // No kernel-lane member: the review itself faulted (nobody to blame) -> transient, never a re-roll loop.
+      if (!iso.kernel.length) { for (const b of tickets) set(b.name, 'GATE_UNAVAILABLE', b.sha, note); return }
+      for (const b of iso.kernel) set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, iso.failClosed ? `${note}; ${iso.failClosed}` : note)
+      return iso.clean.length ? soloFanout(iso.clean, externalRetries) : undefined
+    }
     // merge-stream.sh parity: Docker boundary fidelity + `--integration` early Layer-1 on the gated tip, pre-landing.
     const lc = await landingChecks({ repo, baseSha: res.baseSha, tipSha: res.tip, refs: branches,
       integration: opts.integration, stateDir: opts.stateDir })
-    if (!lc.ok) { for (const b of res.group) set(b.name, 'GATE_FAILED', b.sha, lc.reason); return }
+    // A landing fault takes the gate-failure path (MAIN_RED / transient classification), then splits down to solo
+    // runs; bisect (not the rolling fan-out, which re-groups passers) so every re-landing group strictly shrinks.
+    if (!lc.ok) return settleFail({ ...res, group: res.group.filter((b) => !b.carry), unavailable: lc.fault === 'infra',
+      logPath: lc.logPath, landingFault: lc.reason }, externalRetries, bisect)
     // Check for a new red lock. The flock'd fast-forward checks again before stamping the tip.
     if (!opts.dryRun && existsSync(lockFile) && !isWaivedRedLock(lockFile, waivedRedLock)) {
       blockRed(res.group, 'main became locked red while the gate ran'); return
@@ -662,16 +679,19 @@ async function runBatch(rawOpts, deps, buildCache) {
   }
   function fail(res) {
     const status = res.unavailable ? 'GATE_UNAVAILABLE' : 'GATE_FAILED'
-    const note = res.unavailable
+    const note = res.landingFault || (res.unavailable
       ? `remote gate unreachable (${res.host})`
-      : `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`
+      : `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`)
     for (const b of res.group) set(b.name, status, b.sha, note, res.logPath)
   }
-  /** A failed (non-unavailable) gate whose failing tests ALL fail on its base too is MAIN_RED; else blame/`split`. */
+  /** Failed gate: all failing tests red on base too -> MAIN_RED; blame unknown (base re-run errored) -> GATE_UNAVAILABLE
+   *  (bounded retry, never branch blame); else blame/`split`. */
   async function settleFail(res, retries, split = soloFanout) {
     const red = res.unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
     if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
-    return res.unavailable || res.group.length === 1 ? fail(res) : split(res.group, retries)
+    if (red?.inconclusive) { for (const b of res.group) set(b.name, 'GATE_UNAVAILABLE', b.sha, red.note, res.logPath); return }
+    // An unreachable gate host is nobody's fault (no split); a transient landing fault still isolates per member.
+    return (res.unavailable && !res.landingFault) || res.group.length === 1 ? fail(res) : split(res.group, retries)
   }
   /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
   async function soloFanout(group, retries) {

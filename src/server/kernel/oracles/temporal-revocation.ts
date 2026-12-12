@@ -14,7 +14,10 @@
  *     `password_reset` also needs a host-witnessed revocation EFFECT: the same binding read 2xx on another surface before the
  *     event and is refused 401 there after it (403 = resource authz). An unrelated 2xx POST can never pose as the revocation.
  *   - BH52: that 401 is observed before the replay, so a later real revocation never stands in for the labelled event.
+ *   - BH94: every "before" is host event order (`precedes`): `seq` is completion-ordered, so a replay sent while the
+ *     revocation was still in flight lands last yet proves nothing about post-revocation enforcement.
  */
+import { hostOrderOf, precedes } from '../support/host-window.ts'
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
   anonControlInconclusive,
@@ -84,6 +87,12 @@ const credentialHeaders = (ex: WitnessedWireExchange): string =>
 const leafKey = (l: WireLeaf): string => `${l.path}\u0000${l.value.trim()}`
 const acknowledgedStatus = (ex: WitnessedWireExchange): boolean =>
   ex.status !== null && ex.status >= 200 && ex.status <= 399
+/** `b` was sent after `a` completed (host event order; wholly unstamped pairs stay seq-ordered). */
+const sentAfter = (a: WitnessedWireExchange, b: WitnessedWireExchange): boolean =>
+  precedes(
+    { seq: a.seq, hostOrder: hostOrderOf(a.sentOrder, a.doneOrder) },
+    { seq: b.seq, hostOrder: hostOrderOf(b.sentOrder, b.doneOrder) },
+  )
 
 /** Same binding read 2xx on another related-origin surface before `rev`, refused 401 (never a resource-authz 403) after
  * it and before the replay. */
@@ -100,9 +109,9 @@ function revocationEffectWitnessed(
     credentialHeaders(x) === credentialHeaders(base) &&
     isReadMethod(x.method)
   return (
-    e.before.seq < rev.seq &&
-    rev.seq < e.after.seq &&
-    e.after.seq < replay.seq &&
+    sentAfter(e.before, rev) &&
+    sentAfter(rev, e.after) &&
+    sentAfter(e.after, replay) &&
     bound(e.before) &&
     bound(e.after) &&
     exchangeSurface(e.before) === exchangeSurface(e.after) &&
@@ -144,7 +153,7 @@ export function evaluateTemporalRevocation(
     rev = input.revocationEvent,
     replay = input.postRevokeReplay,
     anon = input.anonControl
-  if (!(base.seq < rev.seq && rev.seq < replay.seq))
+  if (!(sentAfter(base, rev) && sentAfter(rev, replay)))
     return reject(
       'non_monotonic_revocation_sequence',
       'host order must be baseline < revocation < replay',

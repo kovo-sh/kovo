@@ -412,6 +412,7 @@
       "side": "tp",
       "input": {
         "mechanism": "server_js_sleep",
+        "baselineCarrier": "abc",
         "trials": [
           {
             "seq": 1,
@@ -569,6 +570,7 @@
       "side": "tp",
       "input": {
         "mechanism": "server_js_sleep",
+        "baselineCarrier": "abc",
         "trials": [
           {
             "seq": 1,

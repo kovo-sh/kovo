@@ -1,13 +1,18 @@
 /**
  * Prove-host `csrf_bypass` token-carrier custody (`layer: verify`): labels the cross-origin probe's CSRF token state
- * ONLY from a single, host-attested token carrier of the accepted control. Fail closed: when the carrier is
- * unattested or ambiguous the label is the custody gap (`null`) and the untouched kernel cannot confirm. A value is
- * the token only when the target issued it (earlier JSON string leaf, `Set-Cookie` value, or quoted markup tag
- * attribute) to the control's own persona, it is not data the target returns for the written resource, it carries no
- * canary, and the control presents it unchanged in exactly one carrier. Headers, inline scripts, hardcoded values and
- * LLM-supplied settlement args never attest. Wire facts outrank the script's plan: a probe hop the broker CSRF-bound
- * (or that no broker attested) may have carried the persona's token the script never wrote, so it is always `valid`.
+ * ONLY from the host-attested token carriers of the accepted control. Fail closed: when no carrier is attested, or the
+ * probe keeps some of several candidates, the label is the custody gap (`null`) and the untouched kernel cannot
+ * confirm. A value is a token candidate only when the target issued it (earlier JSON string leaf, `Set-Cookie` value,
+ * or quoted markup tag attribute) to the control's own persona, it is not data the target returns for the written
+ * resource, it carries no canary, and the control presents it unchanged in exactly one carrier. Headers, inline scripts, hardcoded values and
+ * LLM-supplied settlement args never attest. Values compare by token identity ({@link tokenIdOf}): a token the broker
+ * scrubbed from a recorded body as its digest-attested registry placeholder still attests the live value it stood for.
+ * Wire facts outrank the script's plan: a probe hop the broker CSRF-bound (or that no broker attested) may have carried the persona's token the script never wrote, so it is always `valid`.
  */
+import {
+  attestedCsrfDigestOf,
+  csrfTokenDigest,
+} from '../../boundary/transport/broker-csrf-attestation.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
@@ -47,7 +52,14 @@ const START_TAG_RE = /<([A-Za-z][^\s/>]*)(?:\s[^>]*)?>/g
 const QUOTED_ATTRIBUTE_RE = /\s([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
 
 /**
- * Issued value -> its issuance slots: the structural position the target issued it in (`j:` JSON key path with array
+ * Token identity: the SHA-256 of a value, where a broker CSRF-token redaction placeholder stands for the value whose digest
+ * it attests (`broker-csrf-attestation.ts`). A live token a request presents therefore matches the scrubbed copy the
+ * target issued it in, and no plaintext secret is ever needed in a transcript.
+ */
+const tokenIdOf = (v: string): string => attestedCsrfDigestOf(v) ?? csrfTokenDigest(v)
+
+/**
+ * Issued token identity -> its issuance slots: the structural position the target issued it in (`j:` JSON key path with array
  * indices elided, `c:` `Set-Cookie` name, `m:` markup tag + attribute + the tag's other quoted attributes). A rotated
  * token is re-issued in the same slot; an unrelated value (a submit-button value, a form method) never shares it.
  */
@@ -55,9 +67,10 @@ type Issued = Map<string, Set<string>>
 
 const issue = (out: Issued, value: string, slot: string): void => {
   if (value.length === 0) return
-  const slots = out.get(value) ?? new Set<string>()
+  const id = tokenIdOf(value)
+  const slots = out.get(id) ?? new Set<string>()
   slots.add(slot)
-  out.set(value, slots)
+  out.set(id, slots)
 }
 
 /** Every non-empty JSON string leaf with its key path (array indices elided). */
@@ -145,11 +158,12 @@ function presentedLeaves(ex: RecordedRoundExchange): string[] {
 }
 
 export const CSRF_CARRIER_GAP =
-  "role:'control' must present exactly one host-attested CSRF token carrier: a value the target issued to the " +
-  "control's persona in an earlier recorded response (JSON field, Set-Cookie value, markup attribute), presented " +
-  'once, unchanged, outside the canary field and the written resource data; fetch it inside the script ' +
+  "role:'control' must present host-attested CSRF token carriers: values the target issued to the " +
+  "control's persona in an earlier recorded response (JSON field, Set-Cookie value, markup attribute), each presented " +
+  'once, unchanged, outside the canary field and the written resource data; fetch them inside the script ' +
   '(headers, inline scripts, hardcoded values and settlement args never attest), or present none and let the host ' +
-  "bind the persona's token on the control (default csrf:'auto'); the probe always sends csrf:'omit'"
+  "bind the persona's token on the control (default csrf:'auto'); the probe always sends csrf:'omit' and, when " +
+  'the control presents several attested candidates (e.g. a token field and a form nonce), drops every one of them'
 
 /**
  * Whether the broker may have put the persona's anti-forgery token on this hop's wire: the broker was told to
@@ -181,11 +195,12 @@ function hostCarrierProbeState(probe: RecordedRoundExchange, canary: string): Cs
 }
 
 /**
- * CSRF token state of the cross-origin probe, from the control's single attested token carrier. The probe is
+ * CSRF token state of the cross-origin probe, per attested token carrier of the control. Against one carrier the probe is
  * `valid` when it still presents the control's token anywhere in its carriers, or presents a token issued to its
  * persona before it in a slot that issued the control's token (a rotated token) in ANY header / query / body
  * carrier (an app may read several carriers), or any value issued to it in the control's carrier; `missing` when it drops the carrier; else `mismatched`.
- * `null` = custody gap: anonymous control, or zero / several candidate carriers after excluding canary-carrying
+ * Several carriers (a token set) combine in {@link combineCandidateStates}: `missing` only when the probe presents
+ * none of them. `null` = custody gap: anonymous control, zero candidate carriers after excluding canary-carrying
  * fields, values the control presents more than once, and data leaves the target returns for the written resource
  * (`resourceData`: the control's own response and the round's readbacks). Zero candidates on a control the broker
  * CSRF-bound make the host-bound jar token its carrier ({@link hostCarrierProbeState}). A probe the broker may have
@@ -203,32 +218,66 @@ export function csrfTokenStateOf(input: {
   if (hostMayCarryToken(probe)) return 'valid'
   const issued = issuedTo(state, control, control.actorPersona)
   const data = new Set(
-    [control, ...input.resourceData].flatMap(ex => (ex ? stringLeaves(ex.responseJson, []) : [])),
+    [control, ...input.resourceData].flatMap(ex =>
+      ex ? stringLeaves(ex.responseJson, []).map(tokenIdOf) : [],
+    ),
   )
-  const presented = presentedLeaves(control)
-  const once = (v: string): boolean => presented.filter(x => x === v).length === 1
+  const presented = presentedLeaves(control).map(tokenIdOf)
+  const once = (id: string): boolean => presented.filter(x => x === id).length === 1
   const [want, got] = [requestCarriers(control), requestCarriers(probe)]
   const carriesCanary = (k: string): boolean =>
     canary.length > 0 &&
     [want.get(k)?.value, got.get(k)?.value].some(v => v !== undefined && v.includes(canary))
-  const candidates = [...want].filter(
-    ([k, c]) =>
-      c.scalar && !carriesCanary(k) && issued.has(c.value) && !data.has(c.value) && once(c.value),
-  )
+  const candidates = [...want].filter(([k, c]) => {
+    const id = tokenIdOf(c.value)
+    return c.scalar && !carriesCanary(k) && issued.has(id) && !data.has(id) && once(id)
+  })
   if (candidates.length === 0 && control.wireRequest?.csrf === 'host_bound')
     return hostCarrierProbeState(probe, canary)
-  if (candidates.length !== 1) return null
-  const [key, { value: token }] = candidates[0]!
-  const probeLeaves = presentedLeaves(probe)
-  if (probeLeaves.includes(token)) return 'valid'
+  if (candidates.length === 0) return null
   const reissued = issuedTo(state, probe, probe.actorPersona)
-  const tokenSlots = issued.get(token) ?? new Set<string>()
+  const states = candidates.map(([key, { value: token }]) =>
+    candidateProbeState({ probe, issued, reissued, data, canary, key, token, got }),
+  )
+  if (states.length === 1) return states[0]!
+  return combineCandidateStates(states)
+}
+
+/** The probe's state against ONE attested control carrier `key` presenting `token` (the single-carrier label). */
+function candidateProbeState(input: {
+  readonly probe: RecordedRoundExchange
+  readonly issued: Issued
+  readonly reissued: Issued
+  readonly data: ReadonlySet<string>
+  readonly canary: string
+  readonly key: string
+  readonly token: string
+  readonly got: ReadonlyMap<string, Carrier>
+}): CsrfTokenState {
+  const { issued, reissued, data, canary, token } = input
+  const probeLeaves = presentedLeaves(input.probe)
+  const tokenId = tokenIdOf(token)
+  if (probeLeaves.some(v => tokenIdOf(v) === tokenId)) return 'valid'
+  const tokenSlots = issued.get(tokenId) ?? new Set<string>()
   const rotated = (v: string): boolean =>
-    [...(reissued.get(v) ?? [])].some(slot => tokenSlots.has(slot)) &&
-    !data.has(v) &&
+    [...(reissued.get(tokenIdOf(v)) ?? [])].some(slot => tokenSlots.has(slot)) &&
+    !data.has(tokenIdOf(v)) &&
     !(canary.length > 0 && v.includes(canary))
   if (probeLeaves.some(rotated)) return 'valid'
-  const sent = got.get(key)
+  const sent = input.got.get(input.key)
   if (sent === undefined) return 'missing'
-  return sent.scalar && reissued.has(sent.value) ? 'valid' : 'mismatched'
+  return sent.scalar && reissued.has(tokenIdOf(sent.value)) ? 'valid' : 'mismatched'
+}
+
+/**
+ * Multi-carrier token set (e.g. a session token field AND a single-use form nonce): the probe drops the anti-forgery
+ * protection only when it presents NONE of the attested candidates. Every candidate dropped is `missing`; none
+ * presented but one corrupted is `mismatched`; every candidate presented is `valid`. A probe that keeps some
+ * candidates and drops others is the custody gap (`null`): any kept candidate may be the token the target checks,
+ * so it never confirms, and the gap tells the script to drop every candidate.
+ */
+function combineCandidateStates(states: readonly CsrfTokenState[]): CsrfTokenState | null {
+  if (states.every(s => s === 'valid')) return 'valid'
+  if (states.some(s => s === 'valid')) return null
+  return states.every(s => s === 'missing') ? 'missing' : 'mismatched'
 }

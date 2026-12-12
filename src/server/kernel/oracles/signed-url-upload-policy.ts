@@ -94,6 +94,7 @@ interface ParsedUploadTarget {
 
 const POSITIVE_INT_RE = /^\d+$/
 const HEADER_TOKEN_RE = /^[a-z0-9-]+$/
+const LINK_RE = /^\/|:\/\//
 const METHOD_FIELD_KEYS: ReadonlySet<string> = new Set([
   'method',
   'httpmethod',
@@ -277,6 +278,7 @@ function findDuplicateAuthParam(sp: URLSearchParams): string | null {
 interface ResponseScanAcc {
   readonly policies: Array<{ readonly source: string; readonly value: unknown }>
   readonly targetUrl: string
+  readonly holders: object[]
   foundTargetUrl: boolean
   responseMethod: string | null
 }
@@ -300,6 +302,12 @@ function deepScanResponseJson(
   if (depth > MAX_SCAN_DEPTH || seen.has(node)) return { ok: false, boundedKey: null }
   seen.add(node)
   if (Array.isArray(node)) {
+    // An array listing the URL is a holder too, so a URL repeated in a list still counts as held twice.
+    if (
+      acc.targetUrl &&
+      node.some(item => typeof item === 'string' && item.trim() === acc.targetUrl)
+    )
+      acc.holders.push(node)
     for (const item of node) {
       const r = deepScanResponseJson(item, depth + 1, seen, acc)
       if (!r.ok || r.boundedKey) {
@@ -315,6 +323,7 @@ function deepScanResponseJson(
     seen.delete(node)
     return { ok: false, boundedKey: null }
   }
+  let holds = false
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     if (PROTO_KEYS.has(k)) {
       seen.delete(node)
@@ -325,8 +334,11 @@ function deepScanResponseJson(
       seen.delete(node)
       return { ok: true, boundedKey: nk }
     }
-    if (METHOD_FIELD_KEYS.has(nk) && typeof v === 'string' && HTTP_METHOD_RE.test(v.trim()))
-      acc.responseMethod = v.trim().toUpperCase()
+    if (acc.targetUrl && typeof v === 'string' && v.trim() === acc.targetUrl) holds = true
+    if (METHOD_FIELD_KEYS.has(nk) && typeof v === 'string' && HTTP_METHOD_RE.test(v.trim())) {
+      const m = v.trim().toUpperCase() // distinct wire methods conflict ('*'); never last-wins
+      acc.responseMethod = acc.responseMethod === null || acc.responseMethod === m ? m : '*'
+    }
     if (nk === 'policy' && v != null) acc.policies.push({ source: 'responseJson.policy', value: v })
     const r = deepScanResponseJson(v, depth + 1, seen, acc)
     if (!r.ok || r.boundedKey) {
@@ -334,8 +346,56 @@ function deepScanResponseJson(
       return r
     }
   }
+  if (holds) acc.holders.push(node)
   seen.delete(node)
   return { ok: true, boundedKey: null }
+}
+
+/** Whether `node` names a link other than `targetUrl` (absolute, protocol-relative or path), at any depth. */
+function namesOtherLink(node: unknown, targetUrl: string, depth: number): boolean {
+  const other = (s: string) => s.trim() !== targetUrl && LINK_RE.test(s.trim())
+  if (typeof node === 'string') return other(node)
+  if (depth > MAX_SCAN_DEPTH) return true
+  return (
+    !!node &&
+    typeof node === 'object' &&
+    Object.entries(node).some(([k, v]) => other(k) || namesOtherLink(v, targetUrl, depth + 1))
+  )
+}
+
+/**
+ * Wire facts bound to the minted URL: the ONE JSON object holding it as a direct value (its own keys plus a `fields`
+ * sibling, the presigned POST form). A URL held twice or only in `Location` binds nothing. A method binds only when no
+ * other link (value or key) sits anywhere in the holder, its form included (the method may describe that link instead).
+ * Only the POST-policy path reads the form, and it needs a query-less URL and no bound method.
+ */
+function boundWireFacts(holders: readonly object[], targetUrl: string) {
+  const fields: Record<string, string> = {},
+    policies: unknown[] = []
+  const [holder, twice] = holders
+  const own = holder && !twice ? Object.entries(holder) : []
+  const formEntry = own.find(([k]) => k.trim().toLowerCase() === 'fields')
+  const linked = own.length > 0 && namesOtherLink(holder, targetUrl, 0)
+  let method: string | null = null
+  for (const [k, v] of own) {
+    const nk = k.trim().toLowerCase()
+    if (
+      !linked &&
+      METHOD_FIELD_KEYS.has(nk) &&
+      typeof v === 'string' &&
+      HTTP_METHOD_RE.test(v.trim())
+    )
+      method = nk
+    if (nk === 'policy' && v != null) policies.push(v)
+    if (typeof v === 'string') fields[k] = v
+  }
+  const form = formEntry?.[1]
+  if (form && typeof form === 'object' && !Array.isArray(form))
+    for (const [k, v] of Object.entries(form)) {
+      if (k.trim().toLowerCase() === 'policy' && v != null) policies.push(v)
+      if (typeof v === 'string') fields[k] = v
+    }
+  return { method, fields, policies }
 }
 
 type ParseTargetResult =
@@ -349,7 +409,6 @@ type ParseTargetResult =
 
 function parseUploadTarget(
   mintedUrl: unknown,
-  mintedMethod: string | null,
   fields: Readonly<Record<string, unknown>> | null | undefined,
   hasPolicyDoc: boolean,
 ): ParseTargetResult {
@@ -503,8 +562,9 @@ function parseUploadTarget(
     sigParam: string,
   ): ParseTargetResult | null => {
     const postSig = lookupFieldCI(fields, fieldSigKey) ?? lookupFieldCI(fields, 'signature')
+    // A form posts to a bare bucket URL: query-signed URLs never ride a sibling form.
     if (
-      mintedMethod === 'POST' &&
+      !parsed.search &&
       hasPolicyDoc &&
       typeof postSig === 'string' &&
       isHighEntropySignature(postSig)
@@ -730,6 +790,7 @@ export function evaluateSignedUrlUploadPolicy(
   const scanAcc: ResponseScanAcc = {
     policies: [],
     targetUrl: trimmedMintedUrl,
+    holders: [],
     foundTargetUrl: false,
     responseMethod: null,
   }
@@ -759,15 +820,15 @@ export function evaluateSignedUrlUploadPolicy(
       `responseJson read-only method ${scanAcc.responseMethod}.`,
     )
   }
+  const wireMethod = scanAcc.responseMethod
   if (
-    mintedMethod !== null &&
-    scanAcc.responseMethod !== null &&
-    scanAcc.responseMethod !== mintedMethod
+    wireMethod === '*' ||
+    (mintedMethod !== null && wireMethod !== null && wireMethod !== mintedMethod)
   ) {
     return rej(
       'method_conflict_with_response',
       'consistent_minted_method',
-      `mintedMethod (${mintedMethod}) !== responseJson (${scanAcc.responseMethod}).`,
+      `mintedMethod (${mintedMethod}) !== responseJson (${wireMethod}).`,
     )
   }
 
@@ -783,16 +844,17 @@ export function evaluateSignedUrlUploadPolicy(
   const fieldPolicyRaw = lookupFieldCI(ex.fields, 'policy')
   if (queryPolicyRaw !== null)
     policyCandidates.push({ source: 'query.policy', value: queryPolicyRaw })
+  // Script-claimed method/policy/fields are inputs to check (reject only), never evidence: intent, expiry, key and
+  // POST signature come from wire facts bound to the minted URL (or its own query policy).
+  const bound = boundWireFacts(scanAcc.holders, trimmedMintedUrl)
+  const wirePolicies = [...bound.policies, ...(queryPolicyRaw === null ? [] : [queryPolicyRaw])]
   if (ex.policy != null) policyCandidates.push({ source: 'exchange.policy', value: ex.policy })
   if (fieldPolicyRaw != null)
     policyCandidates.push({ source: 'fields.policy', value: fieldPolicyRaw })
 
-  const parsedTarget = parseUploadTarget(
-    ex.mintedUrl,
-    mintedMethod,
-    ex.fields,
-    policyCandidates.length > 0,
-  )
+  // A POST form is a POST: any non-POST wire method withholds the policy (and with it the POST-policy path).
+  const postForm = wirePolicies.length > 0 && (wireMethod === null || wireMethod === 'POST')
+  const parsedTarget = parseUploadTarget(ex.mintedUrl, bound.fields, postForm)
   if (!parsedTarget.ok) return rej(parsedTarget.suffix, parsedTarget.missing, parsedTarget.reason)
   const { target, parsedUrl } = parsedTarget
   if (!urlInResponse)
@@ -843,9 +905,12 @@ export function evaluateSignedUrlUploadPolicy(
           }),
         ),
       ))
-  if (
-    !(mintedMethod === 'PUT' || mintedMethod === 'POST' || urlWrite || policyCandidates.length > 0)
-  ) {
+  // A method key and token the mint request itself carries may be a client echo (a worker claim), never intent.
+  const wirePut =
+    bound.method !== null &&
+    (wireMethod === 'PUT' || wireMethod === 'POST') &&
+    !(reqText.includes(bound.method) && reqText.includes(wireMethod.toLowerCase()))
+  if (!(wirePut || urlWrite || target.authScheme.endsWith('_post_policy'))) {
     return rej(
       'missing_upload_intent',
       'upload_method_or_write_signed_headers',
@@ -940,7 +1005,7 @@ export function evaluateSignedUrlUploadPolicy(
         `Policy in ${candidate.source} expired at ${check.expiresAtMs}.`,
       )
     }
-    policyExpiryMs = check.expiresAtMs
+    if (wirePolicies.includes(candidate.value)) policyExpiryMs = check.expiresAtMs
   }
   if (target.expiresAtMs === null && policyExpiryMs === null) {
     return rej(

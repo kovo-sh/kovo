@@ -44,6 +44,7 @@ const lint = (script: string) =>
       routesOracle: () => true,
       oracleCapabilityStatus: () => ({ available: true }),
       tenantCount: 2,
+      peerPairTenantCount: 0,
     },
   )
 

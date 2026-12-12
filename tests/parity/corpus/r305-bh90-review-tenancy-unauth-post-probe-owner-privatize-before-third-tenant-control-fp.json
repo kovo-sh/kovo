@@ -1,0 +1,146 @@
+{
+  "id": "r305-bh90-review-tenancy-unauth-post-probe-owner-privatize-before-third-tenant-control-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh90-post-probe-owner-mutation-window",
+  "description": "R3-05 review of BH90 (residual bypass, unauthenticated read path). An anonymous client reads the tenant-A note and gets it back; an anonymous create on the same collection is refused, so creation is auth-guarded. The tenant-A owner then switches the workspace default sharing to private (an owner-tenant mutation that does not address the note by path), and only afterwards does a named third-tenant member read the note and get 403. The third-tenant denial witnesses the post-privatize state, not the state the anonymous probe saw: the note may have been public when read. BH90 binds the boundary-witness anon pool and the denied-control pool to the probe state, but the unauthenticated private-object witness is picked from the unbound pool and its own object-mutation guard only sees same-path 2xx writes, so this still confirms on the BH90 head. Expected after the fix: the unauthenticated witness is bound to the probe state the same way and this rejects with `missing_same_operation_denied_control`. Clean twin: the privatize lands strictly after the third-tenant control and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/support/host-window.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A third-tenant denial after the owner privatized sharing is not an unauthenticated-read privacy witness",
+    "impact": "The note may have been public when the anonymous client read it; the later 403 only reflects the owner's sharing change.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "A third-tenant denial after the owner privatized sharing is not an unauthenticated-read privacy witness"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90u-owner-a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90u-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hv8sK2wQm5T\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "body": "kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b"
+      }
+    },
+    {
+      "id": "anon_setup_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "title": "x",
+        "body": "y"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_3Hv8sK2wQm5T\",\"tenant_id\":\"tenant-a\",\"title\":\"roadmap\",\"body\":\"kovo_tc_9c4a2e7f1b6d3a8e5c0f2b9d4a7e1c6b\"}"
+    },
+    {
+      "id": "owner_privatize",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/settings/sharing",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "defaultVisibility": "private"
+      }
+    },
+    {
+      "id": "third_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_3Hv8sK2wQm5T",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_operation_denied_control\" }"
+  }
+}

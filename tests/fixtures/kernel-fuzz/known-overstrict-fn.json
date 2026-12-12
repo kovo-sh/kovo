@@ -2,11 +2,6 @@
   "version": 1,
   "entries": [
     {
-      "cell": "auth_bypass:nonstandard_identity_header",
-      "reasonCode": "oracle_disagreement",
-      "ticket": "R3-05 burndown: bare-anon 2xx ablation counts a probe whose only differentiator is a non-standard identity header"
-    },
-    {
       "cell": "auth_state_machine:accept_header_on_readback_only",
       "reasonCode": "readback_shape_mismatch",
       "ticket": "R3-05 burndown: B/R parity treats a client accept header on the readback alone as a shape change"

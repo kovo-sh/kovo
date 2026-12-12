@@ -1,6 +1,6 @@
 /**
  * Rung-1 (`<5s`, `$0`, real loopback) pins for three prove-host pivots:
- *   (a) a < 2-tenant run refuses tenancy write / delete / secondary_fk_write at the static preflight
+ *   (a) a < 2-tenant run with no equal-rank peer pair refuses tenancy write / delete / secondary_fk_write at preflight
  *       (`topology_incompatible_oracle`, no request sent) while `cross_tenant_read` stays open
  *       (`c49_fp_single_tenant_unauth_vs_same_tenant`: anonymous single-tenant disclosure still reaches the kernel);
  *   (b) a `query_differential` round whose minted quote style trips `identical_error_envelopes` on a 2xx baseline is
@@ -28,6 +28,7 @@ import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 const ROUTES = {
   routesOracle: () => true,
   oracleCapabilityStatus: () => ({ available: true as const }),
+  peerPairTenantCount: 0,
 }
 const lint = (oracle: string, tenantCount: number, mode?: string) =>
   lintProofScriptBeforeRun(
@@ -93,7 +94,8 @@ describe('(a) 1-tenant topology preflight refusal', () => {
       runId: 'test-topology-preflight',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [
-        { id: 'alice', tenant: 'tenant-a', role: 'member', authenticated: true },
+        // No equal-rank peer pair (admin + member): a same-tenant member pair is a peer topology (S-N1).
+        { id: 'alice', tenant: 'tenant-a', role: 'admin', authenticated: true },
         { id: 'bob', tenant: 'tenant-a', role: 'member', authenticated: true },
       ],
       send: async () => {

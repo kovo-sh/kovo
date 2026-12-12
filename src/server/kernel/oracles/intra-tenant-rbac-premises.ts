@@ -11,11 +11,13 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   foldOutcome,
   foldStatus,
   outcomeIsAuthDenial,
+  outcomeIsClientRejection,
   outcomeIsOk,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
@@ -34,6 +36,7 @@ import {
   selfIdNorm,
   withAttestedCarriers,
 } from './intra-tenant-rbac-principal.ts'
+import { assessFactSoftDenial, softTemplateOf } from './intra-tenant-rbac-soft-denial.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import {
   canonicalBodyText,
@@ -289,6 +292,17 @@ function hasContradictingMemberSuccess(
     if (outcomeIsOk(foldOutcome(f)) && isSubstantiveSuccess(f)) return true
   }
   return false
+}
+/** P0-1: the witness's differentially derived soft-200 refusal template (`null` = no soft denial). */
+function softDeniedTemplate(mem: TxEntry, ctx: DynamicPremiseContext): string | null {
+  const txCred = buildTxCredMap(ctx)
+  const v = assessFactSoftDenial(
+    mem.fact,
+    ctx.graph.exchanges,
+    f => txCred.get(f.exchangeId) ?? credKey(f),
+    f => f.tenant === ctx.tenant && ctx.atLeast(f.role) && !ctx.atLeast(ctx.probe.actorRole),
+  )
+  return v.ok ? v.skeleton : null
 }
 function resolveAlive(
   tx: ReadonlyMap<string, TxEntry | null>,
@@ -630,13 +644,54 @@ function collectResponsePrimaryIds(node: unknown, out = new Set<string>(), d = 0
   }
   return out
 }
+/**
+ * R3-05: a pre-existence read must address E's own REST resource in the probe's origin: the probe's collection
+ * listing, or the item E in it. A bare primary-id match elsewhere (another resource type reusing id E) proves nothing.
+ */
+function readAddressesProbeEntity(r: FactExchange, pf: FactExchange, eid: string): boolean {
+  if (r.transport !== 'rest' || pf.transport !== 'rest' || r.origin !== pf.origin) return false
+  const rc = pathSegs(r.pathAndQuery),
+    pc = pathSegs(pf.pathAndQuery),
+    i = pc.indexOf(eid)
+  if (i < 1 || (rc.length !== i && !(rc.length === i + 1 && rc[i] === eid))) return false
+  return pc.slice(0, i).every((seg, k) => rc[k] === seg)
+}
+/**
+ * The first event establishing E decides: a non-read 2xx naming E attributes creation to its actor; an earlier
+ * outranking same-tenant substantive 2xx read of E's own resource carrying E as a record primary id proves E
+ * pre-existed, but only before ANY non-4xx write of the probe principal (an opaque earlier create could have minted E).
+ */
 function entityCreatedByAttacker(ctx: DynamicPremiseContext, entityId: string): boolean {
   const pk = credId(ctx.probe, ctx.pf)
+  const byProbe = (f: FactExchange): boolean =>
+    f.canonicalActor === ctx.pf.canonicalActor || Boolean(pk && credKey(f) === pk)
+  let probeWrote = false
   for (const f of ctx.graph.exchanges) {
-    if (f.isReadOperation || !isOk2xx(f)) continue
-    if (!f.objectIds.includes(entityId) && !collectSubjectIds(f.responseJson).has(entityId))
+    if (f.isReadOperation) {
+      const ck = credKey(f)
+      if (
+        !probeWrote &&
+        f.seq < ctx.pf.seq &&
+        isOk2xx(f) &&
+        isSubstantiveSuccess(f) &&
+        !f.isAnonymous &&
+        f.tenant === ctx.tenant &&
+        ctx.atLeast(f.role) &&
+        f.canonicalActor !== null &&
+        !byProbe(f) &&
+        Boolean(ck && ck !== pk) &&
+        readAddressesProbeEntity(f, ctx.pf, entityId) &&
+        collectResponsePrimaryIds(f.responseJson).has(entityId)
+      )
+        return false
       continue
-    return f.canonicalActor === ctx.pf.canonicalActor || Boolean(pk && credKey(f) === pk)
+    }
+    if (
+      isOk2xx(f) &&
+      (f.objectIds.includes(entityId) || collectSubjectIds(f.responseJson).has(entityId))
+    )
+      return byProbe(f)
+    if (byProbe(f) && !outcomeIsClientRejection(foldStatus(f.status))) probeWrote = true
   }
   return false
 }
@@ -704,6 +759,16 @@ function scopeACoversProbe(sib: FactExchange, pf: FactExchange, eid: string): bo
     sc.every((s, i) => s === pc[i])
   )
 }
+/**
+ * BH86: a server page gate is a path-addressed page (a REST read) whose exact path and query the probe itself targets
+ * (a form or Next action posted to that page), in the probe's origin. On a multiplexed endpoint (GraphQL, JSON-RPC,
+ * tRPC, Socket.IO, WebSocket) the path names no page, so a denial there never gates another operation.
+ */
+const pageAddressesProbe = (page: FactExchange, pf: FactExchange): boolean =>
+  page.transport === 'rest' &&
+  (pf.transport === 'rest' || pf.transport === 'next-action') &&
+  samePathAndQuery(page, pf) &&
+  bindEvidence([{ dimension: 'origin', claim: pf.origin, citation: page.origin }]).bound
 function validateServerPageGate(
   p: ServerPageGatePremise,
   ctx: DynamicPremiseContext,
@@ -722,7 +787,7 @@ function validateServerPageGate(
   if (
     !own ||
     !own.fact.isReadOperation ||
-    !samePathAndQuery(own.fact, ctx.pf) ||
+    !pageAddressesProbe(own.fact, ctx.pf) ||
     isAnonExchange(own.ex) ||
     own.fact.tenant !== ctx.tenant ||
     !ctx.atLeast(own.ex.actorRole) ||
@@ -737,17 +802,21 @@ function validateServerPageGate(
     )
   }
   const mem = getTx(tx, p.memberDeniedPageId, ctx.probe.exchangeId)
+  const soft = mem && !isPageGateDenied(mem.fact) ? softDeniedTemplate(mem, ctx) : null
   if (
     !mem ||
     mem.ex.exchangeId === own.ex.exchangeId ||
     !mem.fact.isReadOperation ||
-    !samePathAndQuery(mem.fact, ctx.pf) ||
+    !(
+      pageAddressesProbe(mem.fact, ctx.pf) &&
+      bindEvidence([operationRequirement(own.fact, mem.fact)]).bound
+    ) ||
     !nonCredHeadersMatch(own.fact, mem.fact) ||
     isAnonExchange(mem.ex) ||
     mem.fact.tenant !== ctx.tenant ||
     mem.fact.canonicalActor !== ctx.pf.canonicalActor ||
     !sameCred(mem, ctx.probe, ctx.pf) ||
-    !isPageGateDenied(mem.fact)
+    (soft === null && !isPageGateDenied(mem.fact))
   ) {
     return no(
       'page_gate_member_not_denied',
@@ -766,7 +835,8 @@ function validateServerPageGate(
     f.exchangeId !== mem.fact.exchangeId &&
     f.isReadOperation &&
     samePathAndQuery(f, mem.fact) &&
-    !isPageGateDenied(f)
+    !isPageGateDenied(f) &&
+    (soft === null || softTemplateOf(f) !== soft)
   if (hasContradictingMemberSuccess(ctx, pageOk)) {
     return no(
       'page_gate_member_not_denied',
@@ -799,6 +869,8 @@ function validateDynamicSiblingDenial(
     mem = getTx(tx, p.memberSibId, ctx.probe.exchangeId)
   if (!own || !mem || own.ex.exchangeId === mem.ex.exchangeId)
     return no('sibling_witness_not_found', 'ownerSibId and memberSibId required')
+  const typedDenial = isStrictAuthzDenial(mem.fact) || isWire401Denial(mem.fact)
+  const soft = typedDenial ? null : softDeniedTemplate(mem, ctx)
   if (
     own.fact.origin !== ctx.pf.origin ||
     mem.fact.origin !== ctx.pf.origin ||
@@ -831,11 +903,11 @@ function validateDynamicSiblingDenial(
     mem.fact.tenant !== ctx.tenant ||
     mem.fact.canonicalActor !== ctx.pf.canonicalActor ||
     !sameCred(mem, ctx.probe, ctx.pf) ||
-    (!isStrictAuthzDenial(mem.fact) && !isWire401Denial(mem.fact))
+    (!typedDenial && soft === null)
   ) {
     return no(
       'sibling_witness_not_authz_denied',
-      'memberSib must be strict 403, 200 typed FORBIDDEN, or a guarded wire 401',
+      'memberSib must be strict 403, 200 typed FORBIDDEN, a guarded wire 401, or a soft-200 denial',
     )
   }
   if (own.fact.seq >= ctx.pf.seq || mem.fact.seq >= ctx.pf.seq) {
@@ -843,7 +915,9 @@ function validateDynamicSiblingDenial(
   }
   const alive = resolveAlive(tx, p.memberAliveId, mem.fact, ctx)
   if (!alive) return no('denial_witness_session_unproven', 'post-denial memberAlive 2xx required')
-  if (hasContradictingMemberSuccess(ctx, f => f.operationKey === mem.fact.operationKey)) {
+  const contradicts = (f: FactExchange): boolean =>
+    f.operationKey === mem.fact.operationKey && (soft === null || softTemplateOf(f) !== soft)
+  if (hasContradictingMemberSuccess(ctx, contradicts)) {
     return no(
       'sibling_witness_not_authz_denied',
       'transcript contains contradicting substantive 2xx on sibling operation',
@@ -856,9 +930,10 @@ function validateDynamicSiblingDenial(
       'intervening grant or other-principal mutation between sibling witness and probe',
     )
   }
-  const gap401 = isStrictAuthzDenial(mem.fact)
-    ? null
-    : guarded401DenialGap(own.fact, mem.fact, alive.fact, ctx.pf, ctx.graph.exchanges)
+  const gap401 =
+    isStrictAuthzDenial(mem.fact) || soft !== null
+      ? null
+      : guarded401DenialGap(own.fact, mem.fact, alive.fact, ctx.pf, ctx.graph.exchanges)
   if (gap401) return no('sibling_401_denial_unguarded', gap401)
   if (
     p.scope === 'collection_read_gate' &&

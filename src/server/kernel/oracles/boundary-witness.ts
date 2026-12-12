@@ -65,7 +65,8 @@ export function sharedCredentialExchange(
   }
   return null
 }
-/** E2 (seed modes): attacker 2xx op returning the object unnamed. */
+/** E2 (seed modes): attacker 2xx op returning the object unnamed, at ANY seq: an in-place write / delete never newly
+ * exposes the victim object, and seq is completion-ordered (a racing read straddles the probe). */
 function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
   const toks = [
     w.victimCanary,

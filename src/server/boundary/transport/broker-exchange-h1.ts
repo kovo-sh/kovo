@@ -22,6 +22,7 @@ import {
   maxRedirects,
 } from './broker-types.ts'
 import { csrfCookieNameRegex } from '../../core/http/csrf-extract.ts'
+import { brokerCsrfSecretLabel } from './broker-csrf-attestation.ts'
 import {
   type ExchangeHopState,
   type HopCookieBinding,
@@ -33,6 +34,13 @@ import {
   type SessionJar,
   type StoredCsrfToken,
 } from './broker-jar.ts'
+import {
+  attachFormCompanions,
+  type FormTokenConsumedFact,
+  rejectedFormSubmit,
+  harvestFormCompanions,
+  lookupFormCompanions,
+} from './broker-jar-csrf.ts'
 import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { shouldBlockSessionDestructiveLogout } from './session-destructive-path.ts'
@@ -54,6 +62,8 @@ interface H1HopState extends ExchangeHopState {
   cookies: HopCookieBinding
   hopBody: string | Buffer | undefined
   injectedCsrfHeaderName: string | undefined
+  /** Form companions this hop attached; surfaced only when the app rejects the submit. */
+  formConsumed: FormTokenConsumedFact | null
   readonly redirectPaths: string[]
   stripSensitiveHeaders: boolean
   stripEntityHeaders: boolean
@@ -77,6 +87,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       ...this.newExchangeHopState(grant),
       isCrossOriginHop: false,
       redirectPaths: [],
+      formConsumed: null,
       stripSensitiveHeaders: false,
       stripEntityHeaders: false,
       redirect: 0,
@@ -107,6 +118,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     const sinceGeneration = this.csrfGeneration
     super.captureExchangeJar(s, grant, method, body)
     if (!s.jar) return
+    // Same-`<form>` hidden-input custody rides the form-field token this capture wrote (multi-token / nonce forms).
+    harvestFormCompanions(
+      ...[s.jar, sinceGeneration, s.url, s.response.body ?? ''],
+      (tag, attrName) => this.readHtmlAttr(tag, attrName),
+      raw => this.decodeCsrfToken(raw),
+    )
     const storage = this.options.storage ?? grant.storage
     this.settleCapturedCsrfPairs(s.jar, s.url, sinceGeneration, storage, s.extraSecrets)
   }
@@ -382,19 +399,37 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.injectedCsrfHeaderName = lower
   }
 
+  /** Surface a REJECTED submit's spent form render (`broker.form_token_consumed`): re-GET the form first. */
+  private noteFormTokenConsumed(
+    s: H1HopState,
+    grant: Grant,
+    fact: FormTokenConsumedFact & { readonly status: number },
+  ): void {
+    const storage = this.options.storage ?? grant.storage
+    const message = fact.replayedSpentRender
+      ? `Re-submitted already-spent form tokens to ${fact.action} (rejected ${fact.status}); re-GET the form first.`
+      : `Submit to ${fact.action} was rejected (${fact.status}) after spending its form tokens; re-GET the form.`
+    storage?.event?.(s.telemetryRunId, 'broker.form_token_consumed', message, {
+      ...fact,
+      fieldNames: [...fact.fieldNames],
+      session: s.jar?.session ?? null,
+    })
+  }
+
   /** Automatic CSRF token binding (same-origin only) + the hop's wire credential provenance. */
   private bindH1HopCsrf(s: H1HopState, req: BrokerHttpRequest, grant: Grant): void {
     const { jar, url, outboundHeaders } = s
     s.hopBody = s.activeBody
     let hopContentType: string | undefined
     s.injectedCsrfHeaderName = undefined
+    s.formConsumed = null
     if (jar && req.csrfBind && !s.isCrossOriginHop) {
       const cfg = req.csrfBind === true ? {} : req.csrfBind
       const csrfToken = this.resolveHopCsrfToken(jar, url, cfg.cookieName, s.vaultCookies)
       if (csrfToken) {
         this.registerSecret(
           jar.runId,
-          `csrf:${jar.session}:${csrfToken.detectedName ?? 'token'}`,
+          brokerCsrfSecretLabel(jar.session, csrfToken.detectedName ?? 'token', csrfToken.value),
           csrfToken.value,
           this.options.storage ?? grant.storage,
         )
@@ -423,23 +458,27 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
               .find(([k]) => k.toLowerCase() === 'content-type')?.[1]
               ?.toLowerCase() ?? ''
           if (ct.includes('application/x-www-form-urlencoded')) {
-            // The hidden `<input>` keeps its own custody: a `<meta>` header token never renames or re-values it.
-            const field = this.lookupCsrfFormField(jar, url)
+            // The hidden `<input>` keeps its own custody: a `<meta>` header token never renames or re-values it. A
+            // rendered POST `<form>` whose action is this hop's path supplies its own CSRF field + sibling tokens.
+            const form = lookupFormCompanions(jar, url)
+            const field = form?.token ?? this.lookupCsrfFormField(jar, url)
             const fieldName =
               cfg.fieldName ?? field?.detectedName ?? csrfToken.detectedName ?? '_csrf'
             const fieldToken = field?.detectedName === fieldName ? field : csrfToken
             if (fieldToken !== csrfToken)
               this.registerSecret(
                 jar.runId,
-                `csrf:${jar.session}:${fieldName}`,
+                brokerCsrfSecretLabel(jar.session, fieldName, fieldToken.value),
                 fieldToken.value,
                 this.options.storage ?? grant.storage,
               )
             const params = new URLSearchParams(typeof s.hopBody === 'string' ? s.hopBody : '')
-            if (!params.has(fieldName)) {
-              params.set(fieldName, fieldToken.value)
-              s.hopBody = params.toString()
-            }
+            const bindField = !params.has(fieldName)
+            if (bindField) params.set(fieldName, fieldToken.value)
+            // Script-supplied fields (even empty) stay verbatim; only absent same-form siblings are attached.
+            const consumed = form ? attachFormCompanions(params, form.record) : null
+            if (bindField || consumed) s.hopBody = params.toString()
+            s.formConsumed = consumed
           } else if (
             ct.includes('application/json') &&
             (cfg.fieldName || csrfToken.sourceKind === 'json')
@@ -625,6 +664,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         s.response = httpResponse(ctx)
         this.checkH1Hop(s, req, grant)
         this.observeExchangeResponse(s, req, grant)
+        const rejected = rejectedFormSubmit(s.formConsumed, s.response.status)
+        if (rejected) this.noteFormTokenConsumed(s, grant, rejected)
       },
       'session-refresh': async ctx => {
         // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 session-expired, Clerk signed-out):

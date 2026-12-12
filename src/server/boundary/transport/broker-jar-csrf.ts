@@ -7,6 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { JarCookieEntry, SessionJar, StoredCsrfToken } from './broker-jar.ts'
+import { CSRF_HTML_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 
 export function cookiePathMatches(requestPath: string, cookiePath: string): boolean {
   if (cookiePath === '/') return true
@@ -219,4 +220,203 @@ export function cloneSeedCsrfTokens(
       if (paired === prevPaired ? newerCsrf(prev, token) : paired) newest.set(k, { worker, token })
     }
   return [...newest].sort(([, a], [, b]) => (a.token.generation ?? 0) - (b.token.generation ?? 0))
+}
+
+/** One hidden `<input>` a rendered POST `<form>` submits (entity-decoded value, exactly what a browser echoes). */
+export interface FormHiddenInput {
+  readonly name: string
+  readonly value: string
+}
+
+/**
+ * Same-`<form>` hidden-input custody of a form-field CSRF token: every hidden `<input>` the SAME rendered POST `<form>`
+ * carries beside the CSRF field (multi-token / single-use nonce forms), structurally scoped to that form element (no
+ * field-name matching) and keyed by the form's resolved action (`origin + pathname`).
+ */
+export interface FormCompanionRecord {
+  readonly actionKey: string
+  readonly csrfFieldName: string
+  /** Sibling hidden inputs, the CSRF field itself excluded, in document order. */
+  readonly hidden: readonly FormHiddenInput[]
+  /** Set once an unsafe submit has carried this render's tokens (a single-use nonce is then spent). */
+  spent: boolean
+}
+
+/** Typed fact: an unsafe submit spent one form render's hidden tokens; re-GET the form before the next submit. */
+export interface FormTokenConsumedFact {
+  readonly kind: 'form_token_consumed'
+  readonly action: string
+  readonly csrfFieldName: string
+  /** Companion fields the broker attached (names only; values are never surfaced). */
+  readonly fieldNames: readonly string[]
+  /** True when this render was already spent by an earlier submit (its nonces are likely stale). */
+  readonly replayedSpentRender: boolean
+}
+
+/** The submit's form-token fact once the app REJECTED it (`>= 400`); an accepted submit surfaces nothing. */
+export function rejectedFormSubmit(
+  fact: FormTokenConsumedFact | null,
+  status: number,
+): (FormTokenConsumedFact & { readonly status: number }) | null {
+  return fact && status >= 400 ? { ...fact, status } : null
+}
+
+/**
+ * Companion records hang off the jar token OBJECT: a re-GET of the form writes a new token (fresh record), and jar
+ * eviction / purge / persona disposal drops the token, so the companions die with the jar that owns them.
+ */
+const formCompanionsByToken = new WeakMap<
+  StoredCsrfToken,
+  ReadonlyMap<string, FormCompanionRecord>
+>()
+
+const FORM_OPEN_TAG_RE = /<form\b[^<>]{0,1024}>/gi
+const FORM_BOUNDARY_RE = /<\/?form\b/gi
+const FORM_INPUT_TAG_RE = /<input\b[^<>]{0,1024}>/gi
+const QUOTED_ATTR_VALUE_RE = /"[^"]*"|'[^']*'/g
+/** Formset scaffolding inputs (an empty-form template's `-__prefix__-` slot, `initial-` shadow values): never sent. */
+const FORMSET_SCAFFOLD_FIELD_RE = /-__prefix__-|^initial-/
+const HTML_CHAR_REF_RE = /&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|quot|apos|lt|gt));/gi
+const HTML_NAMED_REFS: Readonly<Record<string, string>> = {
+  amp: '&',
+  quot: '"',
+  apos: "'",
+  lt: '<',
+  gt: '>',
+}
+let formCompanionScanTruncationWarned = false
+
+function decodeHtmlCharRefs(raw: string): string {
+  return raw.replace(HTML_CHAR_REF_RE, (whole, dec?: string, hex?: string, named?: string) => {
+    if (named) return HTML_NAMED_REFS[named.toLowerCase()] ?? whole
+    const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex ?? '', 16)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+  })
+}
+
+/** Form action key of a request / resolved action URL: query-free, so a submit's query string never splits custody. */
+export const formActionKey = (url: URL): string => `${url.origin}${url.pathname}`
+
+type HtmlAttrReader = (tag: string, attrName: string) => string | null
+
+/** Every rendered POST `<form>` in the registered HTML scan window: resolved action key + its hidden inputs. */
+function renderedPostForms(
+  html: string,
+  pageUrl: URL,
+  readAttr: HtmlAttrReader,
+): Array<{ actionKey: string; hidden: FormHiddenInput[] }> {
+  const { maxScanChars } = CSRF_HTML_SCAN_BUDGETS
+  if (html.length > maxScanChars && !formCompanionScanTruncationWarned) {
+    formCompanionScanTruncationWarned = true
+    process.emitWarning(`form companion scan clipped to ${maxScanChars} of ${html.length} chars`, {
+      code: 'KOVO_FORM_COMPANION_SCAN_TRUNCATED',
+    })
+  }
+  const window = html.length > maxScanChars ? html.slice(0, maxScanChars) : html
+  const forms: Array<{ actionKey: string; hidden: FormHiddenInput[] }> = []
+  for (const open of window.matchAll(FORM_OPEN_TAG_RE)) {
+    const tag = open[0]
+    if (readAttr(tag, 'method')?.toLowerCase() !== 'post') continue
+    const action = readAttr(tag, 'action') || pageUrl.href
+    const resolved = URL.canParse(decodeHtmlCharRefs(action), pageUrl)
+      ? new URL(decodeHtmlCharRefs(action), pageUrl)
+      : null
+    if (!resolved || resolved.origin !== pageUrl.origin) continue
+    const bodyStart = open.index + tag.length
+    FORM_BOUNDARY_RE.lastIndex = bodyStart
+    const bodyEnd = FORM_BOUNDARY_RE.exec(window)?.index ?? window.length
+    const hidden: FormHiddenInput[] = []
+    for (const input of window.slice(bodyStart, bodyEnd).matchAll(FORM_INPUT_TAG_RE)) {
+      const inputTag = input[0]
+      const name = readAttr(inputTag, 'name')
+      if (!name || readAttr(inputTag, 'type')?.toLowerCase() !== 'hidden') continue
+      if (/\sdisabled\b/i.test(inputTag.replace(QUOTED_ATTR_VALUE_RE, ''))) continue
+      const fieldName = decodeHtmlCharRefs(name)
+      if (FORMSET_SCAFFOLD_FIELD_RE.test(fieldName)) continue
+      hidden.push({ name: fieldName, value: decodeHtmlCharRefs(readAttr(inputTag, 'value') ?? '') })
+    }
+    forms.push({ actionKey: formActionKey(resolved), hidden })
+  }
+  return forms
+}
+
+/**
+ * After one response capture: bind every form-field CSRF token `jar` gained since `sinceGeneration` to the hidden
+ * inputs of each rendered POST `<form>` of `pageUrl`'s HTML that carries that exact CSRF field (name + value).
+ */
+export function harvestFormCompanions(
+  jar: SessionJar,
+  sinceGeneration: number,
+  pageUrl: URL,
+  html: string,
+  readAttr: HtmlAttrReader,
+  decodeToken: (raw: string) => string,
+): void {
+  let forms: ReturnType<typeof renderedPostForms> | undefined
+  for (const [key, token] of jar.csrfTokens) {
+    if ((token.generation ?? 0) <= sinceGeneration || !inCsrfCustody(key, 'form_field')) continue
+    if (!key.startsWith(`${pageUrl.origin}\0`) || token.detectedName === undefined) continue
+    forms ??= html ? renderedPostForms(html, pageUrl, readAttr) : []
+    const records = new Map<string, FormCompanionRecord>()
+    for (const form of forms) {
+      const field = form.hidden.find(h => h.name === token.detectedName)
+      if (!field || decodeToken(field.value) !== token.value || records.has(form.actionKey))
+        continue
+      const hidden = form.hidden.filter(h => h.name !== token.detectedName)
+      if (hidden.length === 0) continue
+      records.set(form.actionKey, {
+        ...{ actionKey: form.actionKey, csrfFieldName: token.detectedName, hidden },
+        spent: false,
+      })
+    }
+    if (records.size > 0) formCompanionsByToken.set(token, records)
+  }
+}
+
+/**
+ * The form render `url` submits to: across the jar's CSRF maps (every worker sub-map included), the form-field token
+ * whose rendered `<form>` action is `url`'s path — paired with the jar's current session cookies first, then newest.
+ */
+export function lookupFormCompanions(
+  jar: SessionJar,
+  url: URL,
+): { token: StoredCsrfToken; record: FormCompanionRecord } | undefined {
+  const actionKey = formActionKey(url)
+  const stamp = jarSessionPairStamp(jar.cookies, url)
+  let best: { token: StoredCsrfToken; record: FormCompanionRecord; paired: boolean } | undefined
+  for (const [, map] of csrfMapsOf(jar))
+    for (const [key, token] of map) {
+      if (!key.startsWith(`${url.origin}\0`) || !inCsrfCustody(key, 'form_field')) continue
+      const record = formCompanionsByToken.get(token)?.get(actionKey)
+      if (!record) continue
+      const paired = token.pairStamp === stamp
+      if (!best || (paired === best.paired ? newerCsrf(best.token, token) : paired))
+        best = { token, record, paired }
+    }
+  return best && { token: best.token, record: best.record }
+}
+
+/**
+ * Attach every companion hidden input the urlencoded `params` leave ABSENT (a field the script sent — even empty — is
+ * its deliberate value and is never overwritten), then mark the render spent. `null` when nothing was attached.
+ */
+export function attachFormCompanions(
+  params: URLSearchParams,
+  record: FormCompanionRecord,
+): FormTokenConsumedFact | null {
+  const supplied = new Set(params.keys())
+  const attach = record.hidden.filter(h => !supplied.has(h.name))
+  for (const { name, value } of attach) params.append(name, value)
+  const fieldNames = [...new Set(attach.map(h => h.name))]
+  if (fieldNames.length === 0) return null
+  const replayedSpentRender = record.spent
+  record.spent = true
+  return {
+    ...{
+      kind: 'form_token_consumed',
+      action: record.actionKey,
+      csrfFieldName: record.csrfFieldName,
+    },
+    ...{ fieldNames, replayedSpentRender },
+  }
 }

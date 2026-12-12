@@ -13,10 +13,17 @@
  *   3. spawn   detached `node scripts/kovo-dispatch.mjs ... --model opus --pool auto --auto-merge --auto-repair 1`
  *              (+ `--allow-kernel --kernel-review` for a scripts/kernel-manifest.json file; R3-05 stays mandatory),
  *              output to `<state>/merge-logs/post-merge-p0-dispatch-<id>.log`. Started = the dispatcher's
- *              `[kovo-dispatch] start` marker or exit 0; the claim then moves to the dispatcher pid (`p0_dispatched`).
+ *              `[kovo-dispatch] start` marker written by THIS attempt (bytes past the log size at spawn; the log
+ *              is append-only across attempts) or exit 0; the claim then moves to the dispatcher pid (`p0_dispatched`).
  *   4. fail    any brief-lint / kernel-manifest / spawn / non-zero exit / missing start marker failure releases the
  *              claim, ledgers `p0_dispatch_error` and appends `POST_MERGE_P0_UNOWNED id=<id> reason=...` to
  *              `<state>/merge-logs/post-merge-p0.log`.
+ *
+ * Chain (AGENTS.md rule 6): a P0 blamed on another P0's owner branch `agents/fix-p0-<predecessor>` is the second
+ * patch in that subsystem. Its brief adds a section demanding a fix of the shared state machine / contract (rule 8)
+ * and quotes the predecessor's file, edge and proof in the evidence block; one `p0_chain` row is ledgered per id,
+ * `POST_MERGE_P0_CHAIN` is printed and logged on every dispatch attempt, and `--status` shows `chain=<predecessor>`.
+ * Dispatch itself is unchanged (a predecessor missing from the ledger still dispatches, flagged `(not in ledger)`).
  *
  * Landing (`closeLandedFixes`, called by startPostMergeReview for every merge-batch landing) closes each open finding
  * named by a `Fixes-post-merge: <id>` trailer in the landed range (`--by` = the trailer commit) or whose owner stream
@@ -25,13 +32,16 @@
  * Deferral (AGENTS.md rule 6: findings folded into a structural ticket): `<state>/post-merge-p0-defer.json`
  * `{ "rules": [{ "ticket", "pathPrefixes": [...], "reason", "until"? }] }`. An open P0 whose repo-relative file starts
  * with a live rule's prefix is never claimed or dispatched: `p0_deferred` is ledgered once per id + ticket and
- * `POST_MERGE_P0_DEFERRED` printed. The finding stays OPEN (still blocks `--fail-on-open`). Absent file = no rules; a
+ * `POST_MERGE_P0_DEFERRED` printed. The finding stays OPEN (still blocks `--fail-on-open`). Once no live rule covers a
+ * deferred P0 (rule expired or removed), `p0_deferral_lifted` is ledgered before ownership is evaluated, so an
+ * already-owned fix-forward stops being superseded even though no new `p0_claimed` follows. Absent file = no rules; a
  * malformed file fails closed to no rules with one warning; a rule past its `until` does not apply.
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   closeSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -45,6 +55,7 @@ import {
   type FoldedDeferral,
   type FoldedFinding,
   type FoldedOwner,
+  type P0ChainRecord,
   type P0OwnerRecord,
   appendLedger,
   closeFinding,
@@ -124,12 +135,56 @@ function appendP0Log(stateDir: string, line: string): void {
   appendFileSync(p0LogPath(stateDir), `${nowIso()} ${line}\n`)
 }
 
+type ChainEvidence = Pick<FoldedFinding, 'file' | 'line' | 'edge' | 'proof'>
+/**
+ * Fix-forward chain: the finding is blamed on another P0's owner branch `agents/fix-p0-<predecessor>` (the blame
+ * field is comma-joined; the first owner branch wins). `predecessor` null = that id has no finding in the ledger.
+ */
+export type P0Chain = { predecessorId: string; predecessor: ChainEvidence | null }
+
+export function p0ChainOf(
+  f: Pick<FoldedFinding, 'branch'>,
+  ledgerFindings: readonly FoldedFinding[],
+): P0Chain | null {
+  for (const name of (f.branch ?? '').split(',')) {
+    const predecessorId = p0IdOfBranch(name.trim())
+    if (!predecessorId) continue
+    return { predecessorId, predecessor: ledgerFindings.find(x => x.id === predecessorId) ?? null }
+  }
+  return null
+}
+
+export const p0ChainLine = (id: string, chain: P0Chain, file: string): string =>
+  `POST_MERGE_P0_CHAIN id=${id} predecessor=${chain.predecessorId}` +
+  `${chain.predecessor ? '' : ' (not in ledger)'} file=${file}`
+
+/** Template section for a chained P0; only the ledger-validated predecessor id (pmr-<hex>) enters it. */
+function chainTemplate({ predecessorId, predecessor }: P0Chain): string[] {
+  return [
+    '',
+    '## Second fix-forward in this subsystem',
+    `The blamed landed branch is \`agents/${p0Stream(predecessorId)}\`, the fix-forward for P0 \`${predecessorId}\`:`,
+    'this finding is the second patch in the same subsystem (AGENTS.md "Systemic fixes over point patches", rule 6).',
+    'Another point patch on the newly quoted line is not acceptable.',
+    '1. Read both findings and name the shared state machine or contract that both of them touch.',
+    '2. Fix that shared state machine or contract so the illegal state is unrepresentable (rule 8: required members',
+    '   or discriminated unions with `assertNever`, no optional fields with silent fallbacks), not only the new line.',
+    '3. The regression test must exercise the failure path of both findings.',
+    predecessor
+      ? `The predecessor's file, edge and proof are quoted in the evidence block below.`
+      : `Predecessor \`${predecessorId}\` is not in the ledger: reconstruct it from \`git log --grep '${FIXES_TRAILER}: ${predecessorId}'\`.`,
+  ]
+}
+
 /**
  * Generated template (must lint clean on its own) + quoted evidence (may need the raw-terms flag). Every
  * externally-sourced string (rule id, file path, blamed branch name: free text chosen by other streams) lives
  * only in the quoted evidence, verbatim, so no ledger value can make the template fail the brief lint.
  */
-export function buildP0Brief(f: P0Finding, { kernel }: { kernel: boolean }) {
+export function buildP0Brief(
+  f: P0Finding,
+  { kernel, chain }: { kernel: boolean; chain: P0Chain | null },
+) {
   const stream = p0Stream(f.id)
   const template = [
     `# Fix-forward for post-merge review P0 ${f.id}`,
@@ -158,6 +213,7 @@ export function buildP0Brief(f: P0Finding, { kernel }: { kernel: boolean }) {
           'review is mandatory (rejecting bypass case + Reviewed-by trailer); never bypass it.',
         ]
       : []),
+    ...(chain ? chainTemplate(chain) : []),
     '',
   ].join('\n')
   const quote = (label: string, text: string) =>
@@ -170,6 +226,22 @@ export function buildP0Brief(f: P0Finding, { kernel }: { kernel: boolean }) {
     quote('blamed landed branch', f.branch ?? 'unattributed'),
     quote('edge', f.edge ?? '(none recorded)'),
     quote('proof', f.proof || '(none recorded)'),
+    ...(chain?.predecessor
+      ? [
+          quote(
+            `predecessor ${chain.predecessorId} file`,
+            `${chain.predecessor.file}:${chain.predecessor.line ?? '-'}`,
+          ),
+          quote(
+            `predecessor ${chain.predecessorId} edge`,
+            chain.predecessor.edge ?? '(none recorded)',
+          ),
+          quote(
+            `predecessor ${chain.predecessorId} proof`,
+            chain.predecessor.proof || '(none recorded)',
+          ),
+        ]
+      : []),
     '',
   ].join('\n')
   return { stream, template, evidence, text: `${template}\n${evidence}` }
@@ -223,20 +295,28 @@ function branchProgressed(repo: string, stream: string, head: string): boolean {
   return r.status === 0 && Number(r.stdout.trim()) > 0
 }
 
-function logTail(logFile: string): string {
+/** The per-id dispatch log is append-only across attempts: one attempt owns only the bytes past its spawn offset. */
+interface AttemptLog {
+  file: string
+  offset: number
+}
+const readAttempt = (log: AttemptLog): string =>
+  readFileSync(log.file).subarray(log.offset).toString('utf8')
+
+function logTail(log: AttemptLog): string {
   let text = ''
   try {
-    text = readFileSync(logFile, 'utf8')
+    text = readAttempt(log)
   } catch (err) {
     return `(dispatch log unreadable: ${message(err)})`
   }
   return oneLine(redact(text.slice(-MAX_DISPATCH_LOG_TAIL_CHARS))) || '(empty dispatch log)'
 }
 
-/** Resolve once the dispatcher printed its start marker / exited 0 (ok), or failed / timed out (reason). */
+/** Resolve once THIS attempt's dispatcher printed its start marker / exited 0 (ok), or failed / timed out. */
 function awaitStart(
   child: ChildProcess,
-  logFile: string,
+  attempt: AttemptLog,
   { timeoutMs, pollMs }: { timeoutMs: number; pollMs: number },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   return new Promise(settle => {
@@ -245,7 +325,7 @@ function awaitStart(
     const checkMarker = () => {
       let text: string
       try {
-        text = readFileSync(logFile, 'utf8')
+        text = readAttempt(attempt)
       } catch (err) {
         return finish({ ok: false, reason: `dispatch log unreadable: ${message(err)}` })
       }
@@ -262,7 +342,7 @@ function awaitStart(
     child.once('exit', (code, signal) => {
       if (code === 0) return finish({ ok: true })
       const how = code === null ? `killed by ${signal}` : `exit ${code}`
-      finish({ ok: false, reason: `dispatcher ${how}: ${logTail(logFile)}` })
+      finish({ ok: false, reason: `dispatcher ${how}: ${logTail(attempt)}` })
     })
     const poll = setInterval(checkMarker, pollMs)
     const deadline = setTimeout(() => {
@@ -274,7 +354,7 @@ function awaitStart(
       }
       finish({
         ok: false,
-        reason: `no start marker within ${timeoutMs}ms${killNote}: ${logTail(logFile)}`,
+        reason: `no start marker within ${timeoutMs}ms${killNote}: ${logTail(attempt)}`,
       })
     }, timeoutMs)
   })
@@ -283,6 +363,7 @@ function awaitStart(
 async function dispatchOne(
   f: P0Finding,
   owner: FoldedOwner | undefined,
+  chain: { chain: P0Chain | null; recorded: boolean },
   ctx: {
     repo: string
     stateDir: string
@@ -323,10 +404,12 @@ async function dispatchOne(
   let argv: string[]
   try {
     const kernel = isKernelFile(repo, f.file)
-    const brief = buildP0Brief(f, { kernel })
+    const brief = buildP0Brief(f, { kernel, chain: chain.chain })
     const templateLint = lintWorkerBrief(brief.template)
     if (!templateLint.ok)
       return fail(`brief lint: ${templateLint.findings.map(x => `${x.id}@${x.line}`).join(',')}`)
+    if (chain.chain)
+      announceChain(f, chain.chain, { stateDir, say: deps.say, record: !chain.recorded })
     const promptFile = join(p0Dir(stateDir), `${f.id}.prompt.md`)
     writeFileSync(promptFile, brief.text, { mode: 0o600 })
     argv = p0DispatchArgv(stream, promptFile, {
@@ -338,10 +421,12 @@ async function dispatchOne(
   }
   const logFile = p0DispatchLogPath(stateDir, f.id)
   let child: ChildProcess
+  let attemptLog: AttemptLog
   try {
     mkdirSync(dirname(logFile), { recursive: true })
     const fd = openSync(logFile, 'a', 0o600)
     try {
+      attemptLog = { file: logFile, offset: fstatSync(fd).size }
       child = deps.spawn(process.execPath, argv, {
         cwd: repo,
         env: ensureKovoTmpEnv(ctx.env),
@@ -354,7 +439,7 @@ async function dispatchOne(
   } catch (err) {
     return fail(`spawn error: ${message(err)}`)
   }
-  const started = await awaitStart(child, logFile, {
+  const started = await awaitStart(child, attemptLog, {
     timeoutMs: deps.startTimeoutMs,
     pollMs: deps.pollMs,
   })
@@ -369,6 +454,27 @@ async function dispatchOne(
   appendP0Log(stateDir, line)
   deps.say(line)
   return { id: f.id, stream, status: 'dispatched', pid, argv }
+}
+
+/** Chained dispatch visibility: one `p0_chain` ledger row per id, the CHAIN line on every dispatch attempt. */
+function announceChain(
+  f: P0Finding,
+  chain: P0Chain,
+  { stateDir, say, record }: { stateDir: string; say: (m: string) => void; record: boolean },
+): void {
+  if (record) {
+    const row: P0ChainRecord = {
+      kind: 'p0_chain',
+      id: f.id,
+      predecessor: chain.predecessorId,
+      predecessorInLedger: chain.predecessor !== null,
+      ts: nowIso(),
+    }
+    appendLedger(ledgerPath(stateDir), [row])
+  }
+  const line = p0ChainLine(f.id, chain, f.file)
+  appendP0Log(stateDir, line)
+  say(line)
 }
 
 export const P0_DEFER_FILE = 'post-merge-p0-defer.json'
@@ -461,6 +567,20 @@ function deferOne(
   }
 }
 
+/** A deferred P0 no live rule covers any more: end the deferral in the ledger before ownership is evaluated. */
+function liftDeferral(
+  f: P0Finding,
+  prior: FoldedDeferral,
+  { stateDir, say }: { stateDir: string; say: (m: string) => void },
+): void {
+  appendLedger(ledgerPath(stateDir), [
+    { kind: 'p0_deferral_lifted', id: f.id, ticket: prior.ticket, ts: nowIso() },
+  ])
+  const line = `POST_MERGE_P0_DEFERRAL_LIFTED id=${f.id} ticket=${prior.ticket} file=${f.file}`
+  appendP0Log(stateDir, line)
+  say(line)
+}
+
 /** Dispatch one fix-forward worker per still-open P0 in `findings` (sequential; per-finding failures are ledgered). */
 export async function dispatchOpenP0s(
   { repo, stateDir, findings }: { repo: string; stateDir: string; findings: readonly P0Finding[] },
@@ -488,11 +608,16 @@ export async function dispatchOpenP0s(
     const folded = foldLedger(readLedger(ledgerPath(stateDir)).records)
     if (!folded.findings.some(x => x.id === f.id && isOpenP0(x))) continue
     const rule = matchP0DeferRule(rules, f.file, Date.now())
+    const prior = folded.deferrals.get(f.id)
     if (rule) {
-      out.push(deferOne(f, rule, folded.deferrals.get(f.id), { stateDir, say: full.say }))
+      out.push(deferOne(f, rule, prior, { stateDir, say: full.say }))
       continue
     }
-    out.push(await dispatchOne(f, folded.owners.get(f.id), { repo, stateDir, deps: full, env }))
+    if (prior) liftDeferral(f, prior, { stateDir, say: full.say })
+    const chain = { chain: p0ChainOf(f, folded.findings), recorded: folded.chains.has(f.id) }
+    out.push(
+      await dispatchOne(f, folded.owners.get(f.id), chain, { repo, stateDir, deps: full, env }),
+    )
   }
   return out
 }
@@ -595,6 +720,8 @@ export interface P0Status {
   lastDispatchError: { reason: string; ts: string } | null
   /** Structural ticket the P0 is deferred under (latest p0_deferred not superseded by a claim), else null. */
   deferredTicket: string | null
+  /** Predecessor P0 of a chained fix-forward (ledgered `p0_chain`), else null. */
+  chain: { predecessor: string; predecessorInLedger: boolean } | null
 }
 
 /** Per open P0: age, owner stream, claim state, last dispatch error (merge-queue-daemon --status). */
@@ -602,7 +729,9 @@ export function collectP0Status(
   stateDir: string,
   { isAlive = pidAlive, now = Date.now() }: { isAlive?: IsAlive; now?: number } = {},
 ): P0Status[] {
-  const { findings, owners, deferrals } = foldLedger(readLedger(ledgerPath(stateDir)).records)
+  const { findings, owners, deferrals, chains } = foldLedger(
+    readLedger(ledgerPath(stateDir)).records,
+  )
   return findings.filter(isOpenP0).map(f => {
     const o = owners.get(f.id)
     const deferred = deferrals.get(f.id)
@@ -629,9 +758,15 @@ export function collectP0Status(
       pid: o?.pid ?? null,
       lastDispatchError: o?.lastError ?? null,
       deferredTicket: deferred?.ticket ?? null,
+      chain: chainOf(chains.get(f.id)),
     }
   })
 }
+
+const chainOf = (c: Omit<P0ChainRecord, 'kind'> | undefined): P0Status['chain'] =>
+  c ? { predecessor: c.predecessor, predecessorInLedger: c.predecessorInLedger } : null
+const chainText = (c: P0Status['chain']): string =>
+  c ? ` chain=${c.predecessor}${c.predecessorInLedger ? '' : '(not-in-ledger)'}` : ''
 
 /** Text lines for merge-queue-daemon --status. */
 export function p0StatusLines(rows: readonly P0Status[]): string[] {
@@ -640,6 +775,7 @@ export function p0StatusLines(rows: readonly P0Status[]): string[] {
     p =>
       `  post_merge_p0:       ${p.id} ${p.file}:${p.line ?? '-'} age=${Math.round(p.ageSec / 60)}m ` +
       `owner=${p.owner ?? '-'} claim=${p.claim}${p.deferredTicket ? ` ticket=${p.deferredTicket}` : ''}` +
+      chainText(p.chain) +
       `${p.lastDispatchError ? ` last_error=${p.lastDispatchError.reason}` : ''}`,
   )
 }

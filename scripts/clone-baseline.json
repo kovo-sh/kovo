@@ -19,7 +19,7 @@
       "hash": "45be3cd02f7c2629",
       "lines": 7,
       "files": [
-        "src/server/kernel/oracles/compute-expr.ts",
+        "src/server/kernel/oracles/compute-expr-wire.ts",
         "src/server/oracle-invariants.ts",
         "src/server/proof-kernel/reflection.ts"
       ],

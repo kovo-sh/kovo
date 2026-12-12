@@ -476,6 +476,9 @@ function extractLimitPolicy(headers: HeadersLike): string | null {
   return parts.join(';')
 }
 
+const resetExpiryMs = (ts: number, val: number): number =>
+  val >= MIN_EPOCH_MS ? val : val >= EPOCH_SECONDS_THRESHOLD ? val * 1000 : ts + val * 1000
+
 function earliestBaselineExpiryMs(
   baseline: readonly XffRateLimitExchange[],
 ): { ok: true; earliestMs: number | null } | { ok: false; reason: string } {
@@ -489,19 +492,12 @@ function earliestBaselineExpiryMs(
       'x-ratelimit-reset',
     ])
     if (!resets.ok) return resets
-    for (const val of resets.values) {
-      consider(
-        val >= MIN_EPOCH_MS
-          ? val
-          : val >= EPOCH_SECONDS_THRESHOLD
-            ? val * 1000
-            : ex.ts + val * 1000,
-      )
-    }
+    for (const val of resets.values) consider(resetExpiryMs(ex.ts, val))
     const rl = readStructuredRL(ex.responseHeaders)
     if (!rl.ok) return rl
     if (rl.parsed?.reset != null) {
-      const expiryMs = ex.ts + rl.parsed.reset * 1000
+      // BH100 review: epoch-form structured resets normalize like legacy ones (never ts + epoch).
+      const expiryMs = resetExpiryMs(ex.ts, rl.parsed.reset)
       if (!Number.isSafeInteger(expiryMs)) return { ok: false, reason: 'invalid_ratelimit_reset' }
       consider(expiryMs)
     }
@@ -512,8 +508,11 @@ function earliestBaselineExpiryMs(
         const delta = parseNonNegInt(retryHdr.value)
         if (delta !== null) consider(ex.ts + delta * 1000)
         else {
-          const parsedDate = Date.parse(retryHdr.value.trim())
-          if (!Number.isFinite(parsedDate)) return { ok: false, reason: 'invalid_retry_after' }
+          const rawDate = retryHdr.value.trim(),
+            parsedDate = Date.parse(rawDate)
+          // BH100 review: only an IMF-fixdate binds; zone-less dates parse in host-local time.
+          if (!Number.isFinite(parsedDate) || new Date(parsedDate).toUTCString() !== rawDate)
+            return { ok: false, reason: 'invalid_retry_after' }
           consider(parsedDate)
         }
       }
@@ -915,10 +914,15 @@ export function evaluateXffRateLimitBypass(
       'valid_ratelimit_reset_header',
       `Invalid reset header (${expiryCheck.reason}).`,
     )
-  if (
-    expiryCheck.earliestMs !== null &&
-    spoofed.ts >= expiryCheck.earliestMs - CLOCK_SKEW_MARGIN_MS
-  ) {
+  // BH100: no reset/Retry-After evidence cannot rule out a rollover; missing evidence, never a pass.
+  if (expiryCheck.earliestMs === null)
+    return rejectModernSaasVerdict(
+      'xff_ratelimit_bypass',
+      'xff_missing_reset_evidence',
+      ['valid_ratelimit_reset_header'],
+      'Baseline lacks reset evidence.',
+    )
+  if (spoofed.ts >= expiryCheck.earliestMs - CLOCK_SKEW_MARGIN_MS) {
     return rej(
       'ratelimit_window_rolled_over',
       'no_natural_window_rollover',

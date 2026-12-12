@@ -6,7 +6,8 @@
  * artifact store). Every read is jailed by the ONE authoritative filesystem jail (`core/fs/scoped-path.ts`):
  *   - the run root itself must be a plain directory (a symlinked run root — e.g. pointing at another run — fails closed);
  *   - the relative path may not be absolute or contain `..`, and NO existing component may be a symlink;
- *   - file reads open with `O_NOFOLLOW` and re-check the opened inode against the canonical in-root path.
+ *   - file reads open with `O_NOFOLLOW | O_NONBLOCK` (a FIFO/device swapped in never blocks the event loop), reject any
+ *     non-regular inode via `fstat` before reading, and re-check the opened inode against the canonical in-root path.
  *
  * Every byte returned is scrubbed with the run's persona secret needles + credential heuristics (`scrubText`; ZDR adds
  * PII). The WHOLE file is scrubbed before slicing so a secret can never straddle a page boundary; offsets therefore
@@ -291,9 +292,13 @@ function readBounded(fd: number, limit: number): Buffer | null {
   }
 }
 
+/** `O_NONBLOCK`: opening a writer-less FIFO must not wedge the event loop; `fstat` then rejects non-regular inodes. */
 function openNoFollow(abs: string): number {
   try {
-    return openSync(abs, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    return openSync(
+      abs,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    )
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT') reject('RUN_FS_NOT_FOUND', 'file does not exist')

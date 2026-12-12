@@ -2,6 +2,7 @@
 
 Prevent false-positive cyber-safety stops (`exit=42` / `<synthetic>`) and context bloat on authorized defensive-QA dispatches:
 
+- **Brief size (≤ 1.5 KB):** keep briefs to 1.5 KB or less, holding only the goal, paths/IDs, constraints, and exit check; put longer context in linked files.
 - **Pre-dispatch lint (`scripts/check-worker-brief.mjs`):** enforced automatically by `scripts/kovo-dispatch.mjs` before Opus/Fable spawns (`BRIEF_LINT_FAIL` exit `2` with suggested replacements; `--allow-raw-security-terms` / `"allowRawSecurityTerms": true` escape hatch ONLY when unavoidable).
 - Pre-check a brief with `node scripts/kovo-dispatch.mjs <same args> --dry-run` and its exit code (2 = brief lint failure), not a piped standalone lint.
 - **Neutral defensive-QA vocabulary:** use `principal_a`/`principal_b`, `control_arm`/`variant_arm`, oracle IDs (`outbound_readback_oracle`, `query_differential_oracle`, `template_eval_oracle`), `variant_input`, and `clean_twin_negative_control`. Never include CVE IDs, offensive jargon, raw probe strings, XML snippets, concrete fixture truth paths, or secret regexes in briefs.

@@ -12,7 +12,6 @@
  */
 export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Object.freeze({
   actor_mismatch: true,
-  actor_not_attacker: true,
   actor_role_not_below_required: true,
   after_read_patch_not_benign: true,
   after_readback_not_ok: true,
@@ -46,6 +45,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   attacker_already_entitled: true,
   attacker_minted_canary: true,
   attacker_prior_reflection: true,
+  // BH94 identity_binding: an attacker write besides F lands between the control and R (non-binding visibility cause).
+  attacker_write_in_control_window: true,
   // C-BIND-2D auth_state_machine: N / R decode to another operation than T / B.
   auth_state_machine_control_operation_unbound: true,
   auth_state_machine_readback_operation_unbound: true,
@@ -408,7 +409,6 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   same_principal_credential_fingerprint: true,
   same_request_arms: true,
   same_tenant: true,
-  same_tenant_not_cross_tenant: true,
   secondary_fk_not_persisted_in_object: true,
   seed_not_2xx: true,
   self_read_missing: true,
@@ -470,6 +470,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   timing_dose_baseline_drift: true,
   timing_dose_insufficient_doses: true,
   timing_dose_insufficient_samples: true,
+  timing_dose_intentional_code_slot: true,
   timing_dose_missing_zero_baseline: true,
   timing_dose_non_interleaved_order: true,
   timing_dose_non_monotonic_medians: true,

@@ -1,0 +1,4 @@
+{
+  "id": "r305-fp-rbac-double-submit-csrf-cookie-launder",
+  "signature": "intra_tenant_rbac_bfla/capability_unlock_credential_mismatch"
+}

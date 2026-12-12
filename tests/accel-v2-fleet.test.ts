@@ -22,10 +22,17 @@ describe('verify-flip-gates.sh: syntax + BuildKit image input sha', () => {
 
   it('content-keys the image: .dockerignore paths do not change the sha, build-context files do', () => {
     const repo = join(TMP, 'repo')
-    mkdirSync(join(repo, 'scripts'), { recursive: true })
+    mkdirSync(join(repo, 'scripts', 'lib'), { recursive: true })
     mkdirSync(join(repo, 'tests'), { recursive: true })
     mkdirSync(join(repo, 'src'), { recursive: true })
     copyFileSync(FLIP, join(repo, 'scripts', 'verify-flip-gates.sh'))
+    // verify-flip-gates.sh startup sources the shared node selection, which reads the mise.toml pin.
+    for (const rel of [
+      'scripts/lib/prefer-mise-node.sh',
+      'scripts/lib/node-runtime-pin.mts',
+      'mise.toml',
+    ])
+      copyFileSync(join(REPO_ROOT, rel), join(repo, rel))
     writeFileSync(join(repo, '.dockerignore'), 'tests\n*.log\n')
     writeFileSync(join(repo, 'Dockerfile'), 'FROM scratch\n')
     writeFileSync(join(repo, 'src', 'a.ts'), 'export const a = 1\n')

@@ -515,6 +515,7 @@ test('Store supports set_approval_policy, approve_similar_endpoint, approve_all_
       requestId: randomUUID(),
       runId,
       action: 'approve_all_pending',
+      approvalIds: [cardC.id, cardD.id],
     }))
     assert.equal(storage.getApprovalRequest(runId, cardC.id).status, 'approved')
     assert.equal(storage.getApprovalRequest(runId, cardD.id).status, 'approved')

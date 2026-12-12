@@ -188,6 +188,35 @@ export function reviewCandidateRange(opts: {
   return trainKernelReview({ worktree: opts.worktree, baseRef: opts.base, special, script })
 }
 
+/**
+ * Land-time R3-05 binding (merge-batch `land()`): the preflight review only covered the start base, so every
+ * tip about to land (a re-merge on a moved base, a bisect subset, an origin carry) is re-reviewed over
+ * `<base>..<tip>` in a detached worktree AT the tip, so the checker reads the manifest from the landing tree.
+ * Fails closed: an unbuildable worktree or a throwing review yields `ok: false` (the tip never lands).
+ */
+export async function reviewLandingTip(opts: {
+  readonly repo: string
+  readonly base: string
+  readonly tip: string
+  readonly review: (worktree: string) => TrainKernelReview | Promise<TrainKernelReview>
+}): Promise<TrainKernelReview> {
+  const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-land-'))
+  const wt = join(dir, 'wt')
+  const git = (args: readonly string[]) =>
+    spawnSync('git', ['-C', opts.repo, ...args], { encoding: 'utf8', maxBuffer: 16 << 20 })
+  try {
+    const add = git(['worktree', 'add', '--quiet', '--detach', wt, opts.tip])
+    if (add.status !== 0)
+      return { ok: false, note: `landing-tip worktree failed: ${(add.stderr || '').trim()}` }
+    return await opts.review(wt)
+  } catch (err) {
+    return { ok: false, note: `landing-tip kernel review threw: ${(err as Error)?.message ?? err}` }
+  } finally {
+    git(['worktree', 'remove', '--force', wt])
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 function requiredArg(argv: readonly string[], flag: string): string {
   const i = argv.indexOf(flag)
   const v = i >= 0 ? argv[i + 1] : undefined

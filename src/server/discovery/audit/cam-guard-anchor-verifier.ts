@@ -3,8 +3,10 @@
  * and `kovo-run --prove --guard-anchor` (explicit and auto-resolved anchors take the SAME path). Roles are OPAQUE
  * constants (`cam-guard-role-operands.ts`); the canonical ASCENDING kernel-parity rank only orders the admitted set.
  *
- *   - TS / JS: the TypeScript AST of the exported handler, router registration (`router.post(path, ...mw, fn)`) or
- *     tRPC router procedure (`x: adminProcedure.mutation(...)`) enclosing the anchor line. A guard is an `if` whose
+ *   - TS / JS: the TypeScript AST of the exported handler, router registration (`router.post(path, ...mw, fn)`, in the
+ *     module body or a live nested router factory, gated by its receiver's preceding `.use` middleware:
+ *     `cam-guard-ts-handlers.ts`) or tRPC router procedure (`x: adminProcedure.mutation(...)`) enclosing the anchor
+ *     line. A guard is an `if` whose
  *     branch DOMINATES a live deny exit and compares a principal value against role constants, or a decorator /
  *     statement-position call / router middleware / named terminal handler (the operation's own chain only) /
  *     procedure-builder root that RESOLVES to a body holding such a check
@@ -30,6 +32,11 @@ import {
   repoPolicyContextOf,
   type RepoPolicyContext,
 } from './cam-guard-polyglot-linkage.ts'
+import {
+  phpGuardLineServes,
+  phpStructuralAnchorHits,
+  isPhpSource,
+} from './cam-guard-php-structural.ts'
 import { roleConditionBypassable } from './policy-model-extractor.ts'
 import {
   hasAnyDenyExit,
@@ -44,6 +51,7 @@ import {
   type RoleScope,
 } from './cam-guard-role-operands.ts'
 import { canonicalRoleOperationKey } from './policy-schema-premises.ts'
+import { findHandlerAt, type Handler } from './cam-guard-ts-handlers.ts'
 import {
   resolveVerifiedRolePremise,
   sameOperation,
@@ -156,149 +164,6 @@ const missReason = (misses: readonly GuardMiss[], line: number): CamGuardAnchorR
   if (misses.length === 0) return 'no_role_guard_ast'
   const near = nearest(misses, line)
   return near.some(m => m.reason === 'vacuous_guard') ? 'vacuous_guard' : 'entity_binding_guard'
-}
-
-interface Handler {
-  readonly symbol: string
-  readonly node: ts.Node
-  readonly decs: readonly ts.Decorator[]
-  /** Router middleware arguments and tRPC procedure-builder roots guarding the handler. */
-  readonly gates: readonly ts.Expression[]
-  /**
-   * A router registration's NAMED terminal handler (`router.post(path, ...mw, updateUser)`): the last hop of the
-   * operation's own `route -> middleware -> handler` chain, resolved to its module-local or imported definition.
-   */
-  readonly terminal: ts.Identifier | null
-  /** Route-template parameter names of a router registration (`/x/:id` -> `id`): request entity-ID selectors. */
-  readonly routeParams: ReadonlySet<string>
-  /** A router registration's own literal `METHOD path` (`all` = every method); null for any other handler shape. */
-  readonly route: { readonly method: string; readonly path: string } | null
-  readonly start: number
-  readonly end: number
-  readonly span: number
-}
-const ROUTER_VERBS: ReadonlySet<string> = new Set([
-  'get',
-  'post',
-  'put',
-  'patch',
-  'delete',
-  'head',
-  'options',
-  'all',
-])
-
-/** Root identifier of a builder chain (`adminProcedure.input(x).mutation(fn)` -> `adminProcedure`). */
-function chainRoot(e: ts.Expression): ts.Identifier | null {
-  let cur: ts.Expression = e
-  for (;;) {
-    if (ts.isCallExpression(cur)) cur = cur.expression
-    else if (ts.isPropertyAccessExpression(cur)) cur = cur.expression
-    else return ts.isIdentifier(cur) ? cur : null
-  }
-}
-
-function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
-  const reExp = new Set<string>()
-  for (const st of sf.statements) {
-    if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause))
-      for (const el of st.exportClause.elements) reExp.add((el.propertyName ?? el.name).text)
-    else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression))
-      reExp.add(st.expression.text)
-  }
-  const hasExp = (n: ts.Node) =>
-    (ts.canHaveModifiers(n) ? ts.getModifiers(n) : undefined)?.some(
-      m => m.kind === ts.SyntaxKind.ExportKeyword,
-    ) ?? false
-  const out: Handler[] = []
-  const add = (
-    symbol: string,
-    node: ts.Node,
-    decs: readonly ts.Decorator[],
-    gates: readonly ts.Expression[] = [],
-    routeParams: ReadonlySet<string> = new Set(),
-    terminal: ts.Identifier | null = null,
-    route: Handler['route'] = null,
-  ) => {
-    const start = Math.min(
-      lineOf(sf, node.getStart(sf)),
-      ...decs.map(d => lineOf(sf, d.getStart(sf))),
-    )
-    const end = lineOf(sf, node.getEnd())
-    if (targetLine >= start && targetLine <= end)
-      out.push({
-        symbol,
-        node,
-        decs,
-        gates,
-        routeParams,
-        terminal,
-        route,
-        start,
-        end,
-        span: end - start,
-      })
-  }
-  const addRouterProcedures = (owner: string, init: ts.CallExpression) => {
-    for (const arg of init.arguments)
-      if (ts.isObjectLiteralExpression(arg))
-        for (const p of arg.properties)
-          if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name)) {
-            const root = chainRoot(p.initializer)
-            add(`${owner}.${p.name.text}`, p, [], root ? [root] : [])
-          }
-  }
-  for (const st of sf.statements) {
-    if (
-      ts.isFunctionDeclaration(st) &&
-      st.name &&
-      st.body &&
-      (hasExp(st) || reExp.has(st.name.text))
-    )
-      add(st.name.text, st, [])
-    else if (ts.isVariableStatement(st)) {
-      for (const d of st.declarationList.declarations)
-        if (
-          ts.isIdentifier(d.name) &&
-          d.initializer &&
-          (hasExp(st) || reExp.has(d.name.text)) &&
-          (ts.isFunctionLike(d.initializer) || ts.isCallExpression(d.initializer))
-        ) {
-          add(d.name.text, st, [])
-          if (ts.isCallExpression(d.initializer)) addRouterProcedures(d.name.text, d.initializer)
-        }
-    } else if (ts.isClassDeclaration(st) && st.name && (hasExp(st) || reExp.has(st.name.text))) {
-      const cDecs = ts.canHaveDecorators(st) ? [...(ts.getDecorators(st) ?? [])] : []
-      for (const m of st.members)
-        if (ts.isMethodDeclaration(m) && m.body && ts.isIdentifier(m.name))
-          add(`${st.name.text}.${m.name.text}`, m, [
-            ...cDecs,
-            ...(ts.canHaveDecorators(m) ? (ts.getDecorators(m) ?? []) : []),
-          ])
-    } else if (ts.isExpressionStatement(st) && ts.isCallExpression(st.expression)) {
-      // Router registration: `router.post('/path', ...middleware, handler)` (the handler is the last arg: an inline
-      // function scanned in place, or a named handler resolved along the operation's own chain as its `terminal`).
-      const call = st.expression,
-        args = call.arguments,
-        last = args[args.length - 1]
-      if (!ts.isPropertyAccessExpression(call.expression) || args.length < 2) continue
-      if (!last || !(ts.isFunctionLike(last) || ts.isIdentifier(last))) continue
-      const routeArg = args[0]
-      const route = routeArg && ts.isStringLiteralLike(routeArg) ? ` ${routeArg.text}` : ''
-      const routeParams = new Set([...route.matchAll(/:(\w+)/g)].map(x => x[1]!))
-      const verb = call.expression.name.text.toLowerCase()
-      add(
-        `${call.expression.getText(sf)}${route}`,
-        call,
-        [],
-        args.slice(route ? 1 : 0, -1),
-        routeParams,
-        ts.isIdentifier(last) ? last : null,
-        route && ROUTER_VERBS.has(verb) ? { method: verb.toUpperCase(), path: route.trim() } : null,
-      )
-    }
-  }
-  return out.sort((a, b) => a.span - b.span)[0] ?? null
 }
 
 /**
@@ -595,11 +460,18 @@ export function verifyCamGuardAnchor(
     symbol = handler.symbol
   } else {
     const policy = opts.policyContext?.() ?? repoPolicyContextOf(realRoot)
-    const poly = polyglotGuardHits({ policy, relPath, source, line, operationKey: opKey })
+    const php = isPhpSource(relPath)
+    const anchor = { policy, relPath, source, line, operationKey: opKey }
+    const structural = php ? phpStructuralAnchorHits(anchor) : null
+    if (structural?.kind === 'rejected') return fail(structural.reason)
+    const poly = structural?.kind === 'hits' ? structural : polyglotGuardHits(anchor)
     if (poly.kind === 'none') return fail(poly.reason)
+    // A PHP guard inside a request-parameter dispatch branch binds only the operation selecting that branch.
+    const served = poly.hits.filter(h => !php || phpGuardLineServes(source, h.line, opKey))
+    if (served.length === 0) return fail('operation_unbound')
     // An entity / ownership operand beside the role check (`owner == u or u.access_role == ADMIN`) admits any role.
     const srcLines = source.split('\n')
-    const sound = poly.hits.filter(h => !roleConditionBypassable(relPath, srcLines, h.line))
+    const sound = served.filter(h => !roleConditionBypassable(relPath, srcLines, h.line))
     if (sound.length === 0) return fail('entity_binding_guard')
     hits = sound
     symbol = sound[0]!.symbol

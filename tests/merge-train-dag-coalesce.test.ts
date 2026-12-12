@@ -64,6 +64,7 @@ function fixture(t: TestContext) {
   const gateTrace = join(root, 'gates')
   const env = {
     ...process.env,
+    KOVO_DISPATCH_VERBOSE: '1', // asserts mid-run markers past the 2 KB compact-output cap
     GIT_AUTHOR_NAME: 'train-test',
     GIT_AUTHOR_EMAIL: 'train@test.local',
     GIT_COMMITTER_NAME: 'train-test',
@@ -99,7 +100,9 @@ function fixture(t: TestContext) {
   put('scripts/kovo-dispatch.mjs', '// Worker transport is provided by the test PATH shim.\n')
   put(
     'scripts/worker-gate.sh',
+    // The pre-enqueue lane probe (--print-plan) is no gate run: no plan, so the check takes its full lane.
     `set -eu
+[ "\${1:-}" = --print-plan ] && exit 1
 files=$(git ls-tree -r --name-only HEAD src/waves | paste -sd' ' -)
 printf '%s\\n' "$files" >> "$GATE_TRACE"
 if [ -n "$GATE_BARRIER" ]; then read -r release < "$GATE_BARRIER"; fi

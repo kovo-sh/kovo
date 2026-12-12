@@ -39,15 +39,19 @@ export const BROKER_OWNED_HEADERS: ReadonlySet<string> = new Set([
 
 /**
  * Principal-identity projection: the forwarding vocabulary plus custody header names the broker / vault attested
- * for this exchange (e.g. a persona's `apikey` or `private-token`). Rotating anti-forgery or locale headers are never
- * attested credentials, so they drop out without any name list.
+ * for this exchange (e.g. a persona's `apikey` or `private-token`). An attestation never promotes a request-shaping
+ * header (`isNonCredentialShapingHeader`, e.g. a vault-exported `x-csrf-token`) to identity, matching the kernel's
+ * fail-closed filter: otherwise one cookie persona would fingerprint differently on a GET and a CSRF-bearing POST.
  */
 export function isPrincipalCredentialHeader(
   name: string,
   attestedHeaderNames: ReadonlySet<string>,
 ): boolean {
   const lower = name.trim().toLowerCase()
-  return CREDENTIAL_HEADERS.has(lower) || attestedHeaderNames.has(lower)
+  return (
+    CREDENTIAL_HEADERS.has(lower) ||
+    (attestedHeaderNames.has(lower) && !isNonCredentialShapingHeader(lower))
+  )
 }
 
 /** Canonical anti-forgery (CSRF / XSRF) request + response header names, lowercased wire names. */

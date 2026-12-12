@@ -40,6 +40,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   invalid_dynamic_sibling_scope: P,
   invalid_causal_escalation_mode: P,
   unknown_premise_kind: P,
+  // S-N2: a same-tenant probe that missed the equal-rank peer tier (or the peer seed/anchor) never tested the claim.
+  same_tenant_not_cross_tenant: P,
   canary_unminted: U,
   unminted_or_untrusted_canary: U,
   canary_mint_unbound: U,
@@ -50,6 +52,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   oob_unsupported_class: T,
   xss_unsupported_class: T,
   timing_dose_mechanism_unknown: T,
+  // S-N2: a custody / follow-up step sent by a non-attacker persona is outside the oracle's actor model, not a refutation.
+  actor_not_attacker: T,
   unknown_tamper_kind: T,
   tenant_missing: F,
   invalid_tenant_attribution: F,
@@ -80,7 +84,11 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   missing_same_object_anon_control: F,
   missing_same_operation_anon_control: F,
   missing_same_operation_denied_control: F,
+  // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control.
+  collection_audience_unscoped: F,
   missing_attacker_baseline_control: F,
+  // The script sent no benign request carrying the dose arg's data value: a control it re-supplies on retry.
+  missing_timing_dose_baseline: F,
   missing_before_readback: F,
   missing_publicness_control: F,
   missing_valid_control: F,
@@ -179,6 +187,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   sca_malformed_input: I,
   signed_url_policy_malformed_input: I,
   xff_malformed_input: I,
+  // BH100: absent baseline reset/Retry-After evidence; the host re-probes a limiter that reports it.
+  xff_missing_reset_evidence: F,
   canary_provenance_tainted: I,
   canary_custody_taint: I,
   mutation_canary_provenance_tainted: I,

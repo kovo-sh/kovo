@@ -19,8 +19,8 @@
  *   1. Acquire `${KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/merge-queue.lock` (non-blocking).
  *   2. `main-red.lock` present -> `BLOCKED_RED_LOCK`, exit 0, no merge attempted.
  *   3. Discover local `agents/*` branches (or `--branches`) ahead of base; skip `dirty` / `in_progress`
- *      worktrees, branches whose rework brief still matches their head SHA, branches whose head already has a
- *      queue ticket, and branches whose ticket is parked (`failed` with DROPPED / HELD_DECISION /
+ *      worktrees, branches whose rework brief (stamped with the GATED sha) still matches their head SHA, branches
+ *      whose head already has a queue ticket, and branches whose ticket is parked (`failed` with DROPPED / HELD_DECISION /
  *      CONFLICT_DEFERRED / BLOCKED_KERNEL_REVIEW) at any SHA.
  *   4. Run `<merge-cmd> --train <eligible...> --remote-gate <mode>` and parse `TRAIN_MERGED=… TRAIN_FAILED=…`.
  *   5. Classify each failed / conflicted branch: `flake` -> retried ONCE in isolation; `deterministic` ->
@@ -554,17 +554,20 @@ function conflictFiles(repo, base, branch) {
   return r.out.split('\n').slice(1).filter(Boolean).slice(0, 50)
 }
 
-/** Write `<state>/rework-briefs/<slug>.{json,md}` for one branch; returns the JSON path. */
-export function writeReworkBrief({ repo, base, branch, entry, verdict, text, kind, retried, trainLog }) {
+/**
+ * Write `<state>/rework-briefs/<slug>.{json,md}` for one branch; returns the JSON path. `gatedSha` is the sha
+ * the failing gate ran on — never the live head, which a fix committed during the gate may already have moved.
+ */
+export function writeReworkBrief({ repo, base, branch, gatedSha, entry, verdict, text, kind, retried, trainLog }) {
+  if (!/^[0-9a-f]{40,64}$/.test(gatedSha ?? '')) throw new Error(`writeReworkBrief(${branch}): gatedSha required, got ${gatedSha}`)
   const p = paths()
-  const head = git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true }).out || entry?.head || null
   const baseSha = git(repo, ['rev-parse', '--verify', '--quiet', base], { allowFail: true }).out || null
   const worktree = entry?.worktree ?? null
   const ctx = { base, text, worktree, branch }
   const brief = {
     schema: BRIEF_SCHEMA,
     branch,
-    headSha: head,
+    headSha: gatedSha,
     base,
     baseSha,
     worktree,
@@ -674,6 +677,8 @@ function slim(list) {
 
 async function retryFlake(opts, ctx, branch, entry, firstText) {
   log(`${branch}: flake signature (${ctx.verdicts[branch].flakeSignals.join(', ')}) — retrying once in isolation`)
+  // The retry gates the branch's head as of now (it may have moved since the train): stamp that sha, not entry.head.
+  const gatedSha = git(opts.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], { allowFail: true }).out || entry.head
   const r = await runMergeCmd(opts, [branch, ...baseArgs(opts), ...remoteGateArgs(opts)])
   const logFile = saveTrainLog(r.output, `retry-${branchSlug(branch)}`)
   const status = parseSingleStatus(r.output)
@@ -696,7 +701,7 @@ async function retryFlake(opts, ctx, branch, entry, firstText) {
   verdict.flakeSignals = [...new Set([...verdict.flakeSignals, ...ctx.verdicts[branch].flakeSignals])]
   if (firstText && verdict.primaryCheck === 'unknown') verdict.checks = ctx.verdicts[branch].checks
   verdict.primaryCheck = verdict.checks[0].check
-  const brief = writeReworkBrief({ ...opts, branch, entry, verdict, text: r.output, kind, retried: true, trainLog: logFile })
+  const brief = writeReworkBrief({ ...opts, branch, gatedSha, entry, verdict, text: r.output, kind, retried: true, trainLog: logFile })
   ctx.failedRework.push({ branch, classification: verdict.classification, check: verdict.primaryCheck, retried: true, brief })
 }
 
@@ -713,7 +718,9 @@ async function handleFailures(opts, ctx, summary, output, trainLog, entries) {
       await retryFlake(opts, ctx, branch, entries.get(branch), text)
       continue
     }
-    const brief = writeReworkBrief({ ...opts, branch, entry: entries.get(branch), verdict, text, kind, retried: false, trainLog })
+    const entry = entries.get(branch)
+    // The train gated each branch at its discovered head; a head that moved since is new work and re-enters.
+    const brief = writeReworkBrief({ ...opts, branch, gatedSha: entry?.head, entry, verdict, text, kind, retried: false, trainLog })
     log(`${branch}: ${verdict.classification} failure (${verdict.primaryCheck}) — rework brief ${brief}`)
     ctx.failedRework.push({ branch, classification: verdict.classification, check: verdict.primaryCheck, retried: false, brief })
   }
