@@ -160,6 +160,8 @@ describe('merge train consume-time check', () => {
       readTicket: () => ticket,
       kick: async () => ({ status: 'IDLE' }),
       redLock: () => null,
+      sweepDriver: () => null,
+      backoffCapMs: 1,
       outcome: (_b, status, exit) => ({ status, exit }),
       say: () => {},
       now: () => 0,

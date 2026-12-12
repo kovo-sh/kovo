@@ -270,6 +270,9 @@ export async function awaitRepairOwnedLanding(
     readTicket: b => readQueue(file).entries.find(e => e.branch === b),
     kick: async () => ({ status: 'IDLE' }),
     redLock: () => null,
+    // passive: the owner's ticket waiter / standing consumer sweep, so this never kicks
+    sweepDriver: () => `repair owner of ${stream}`,
+    backoffCapMs: deps.lockPollMs,
     outcome: (b, status, exit, note = '') => {
       if (exit === 0) return { status: 'ok', exit: 0, detail: `merge-train: ${status} ${b}` }
       if (status === REPAIR_NO_LANDING_DETAIL) return { status: 'failed', exit: 1, detail: status }
