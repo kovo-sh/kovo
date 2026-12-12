@@ -30,7 +30,6 @@
     }
   ],
   "baselinedExports": [
-    "src/server/app/cli/seed-cli.ts::runSeedCli",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
@@ -371,12 +370,6 @@
       "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::rebuildLabWithPatch",
       "owner": "c57-w1-applier-verifier",
       "ticket": "C57-W1-SEED-APPLY-CLI-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/app/cli/seed-cli.ts::runSeedCli",
-      "owner": "c57-w2-seed-cli",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
       "expires": "2026-12-25"
     }
   ]
