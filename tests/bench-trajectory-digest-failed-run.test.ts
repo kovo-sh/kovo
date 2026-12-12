@@ -277,8 +277,8 @@ describe('bench-trajectory-digest failed / partial runs', () => {
     const d = await extractRunTrajectoryDigest((await fx).dbPath, { runsRoot: (await fx).runsDir })
     const t = d.trajectory
     assert.ok(t)
-    assert.equal(t.kovoRunCalls, 3, 'the two piped proves ran in the sandbox bash (relay calls)')
-    assert.equal(t.proveCalls, 2, 'registry --help is not a prove attempt')
+    assert.equal(t.kovoRunCalls, 5, 'the two piped proves ran in the sandbox bash (relay calls)')
+    assert.equal(t.proveCalls, 4, 'relayed proves count; registry --help is not a prove attempt')
     assert.equal(t.proveConfirmed, 1, "jq's exit 0 after a relay prove is never a confirmation")
     assert.equal(t.kovoRunErrors, 0)
     const proves = d.milestones.filter(m => m.kind === 'prove')
@@ -413,6 +413,11 @@ describe('bench-trajectory-digest failed / partial runs', () => {
     assert.match(timeline, /outcome=failed status=complete stop=root_failed .*report=partial/)
     assert.match(timeline, /error=SwarmRunFailedError settlement=engine_failure/)
     assert.match(timeline, /host failed root_failed/)
+    assert.match(
+      timeline,
+      /- kovo-run=5 \(errors 0\) prove=4 /,
+      'relayed proves are counted end to end',
+    )
     assert.doesNotMatch(timeline, /prove_result_unparsed/)
     const overview = JSON.parse(
       readFileSync(join(outDir, 'overview.json'), 'utf8'),
