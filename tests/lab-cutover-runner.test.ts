@@ -3,7 +3,8 @@
  * - no lab container ever gets a raw repo bind mount: a start command on a declared base image runs from an
  *   air-gapped (`--network none`, run-labelled) overlay image that bakes the sanitized repo copy at `/app`; the
  *   generated Dockerfile + its scoped ignore file are gone before the container launches;
- * - a service that runs its image's own process (no command, no entrypoint) builds nothing;
+ * - a service that runs its image's own process (no command, no entrypoint), or a pre-built application image (its
+ *   own `image`, not labConfig.image, no lab `startCommand`) with its compose command / entrypoint, builds nothing;
  * - every boot container is named in the write-ahead run record BEFORE its `docker run`; a clean failed boot un-names
  *   it (no record left), while a container Docker still holds stays named in the disowned record for `recoverAll()`;
  * - a refused boot-env slot fails before any image build (nothing to strand);
@@ -207,7 +208,7 @@ test("a service running its image's own process builds nothing and gets no repo"
   })
 })
 
-test('an entrypoint-only sidecar runs from the overlay; database detection keeps the declared image', async t => {
+test('an entrypoint-only sidecar on its own pre-built image runs that image as shipped (no overlay)', async t => {
   const calls: string[][] = []
   const service: LabServiceSpec = {
     name: 'worker',
@@ -215,8 +216,9 @@ test('an entrypoint-only sidecar runs from the overlay; database detection keeps
     entrypoint: ['node', '/app/w.js'],
   }
   const image = await resolveLabServiceImage(imageInput(t, service, calls))
-  assert.equal(calls.filter(isBuild).length, 1)
-  assert.equal(image.imageName, 'kovo-lab-img-svc-0123456789:local')
+  assert.equal(calls.filter(isBuild).length, 0)
+  assert.equal(image.builtImage, false)
+  assert.equal(image.imageName, 'node:24-bookworm-slim')
   assert.equal(image.declaredImage, 'node:24-bookworm-slim')
   assert.equal(image.entrypoint, 'node')
   assert.deepEqual(image.cmd, ['/app/w.js'])

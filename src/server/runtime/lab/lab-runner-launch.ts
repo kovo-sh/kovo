@@ -165,7 +165,13 @@ export async function resolveLabServiceImage(
     `lab service "${service.name}"`,
   )
   if (isPrebuiltApplicationImage(input) || (cmd.length === 0 && entrypoint === undefined)) {
-    return { imageName: base, declaredImage: base, builtImage: false, cmd: withEntrypointTail(cmd), entrypoint }
+    return {
+      imageName: base,
+      declaredImage: base,
+      builtImage: false,
+      cmd: withEntrypointTail(cmd),
+      entrypoint,
+    }
   }
   await buildLabRepoOverlay(input, base)
   return {

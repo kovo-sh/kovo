@@ -956,9 +956,9 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
       assert.ok(rebuildRun.args.includes('--pull=never'))
       const rebuildSep = rebuildRun.args.indexOf('--')
       assert.ok(rebuildSep > 0)
-      // No repo bind mount: the patched copy is baked into a fresh air-gapped overlay image of the declared base.
-      const rebuildImage = rebuildRun.args[rebuildSep + 1] ?? ''
-      assert.ok(rebuildImage.startsWith('kovo-lab-img-app-') && rebuildImage.endsWith(':local'), rebuildImage)
+      // A compose service with its own pre-built image (not labConfig.image, no lab startCommand) runs as shipped:
+      // its declared image and compose command, never a repo overlay and never a repo bind mount.
+      assert.equal(rebuildRun.args[rebuildSep + 1], 'node:24-bookworm-slim')
       assert.ok(!rebuildRun.args.some(arg => arg.includes('target=/app')), 'rebuild never bind-mounts the repo')
       assert.equal(rebuildRun.args[rebuildRun.args.indexOf('--user') + 1], DEFAULT_UNPRIVILEGED_LAB_USER)
 

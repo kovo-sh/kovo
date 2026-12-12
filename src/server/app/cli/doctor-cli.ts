@@ -16,10 +16,12 @@ import type {
   AgentRemediation,
   AgentWarning,
 } from '../../../shared/agent-contract/index.ts'
-import { LAB_BOOT_SPEC_PATH, labBootSpecSchema } from '../../../shared/agent-contract/index.ts'
+import { LAB_BOOT_SPEC_PATH } from '../../../shared/agent-contract/index.ts'
 import { isLocalLabAllowed } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/schema.ts'
 import { resolveKovoDataDir } from '../../core/config/kovo-paths.ts'
+import { readLabBootSpec } from '../../runtime/lab/lab-boot-plan.ts'
+import { LabBootError } from '../../runtime/lab/lab-proxy-spec.ts'
 import { type AgentEnvelopeSink, emitAgentEnvelope } from './agent-envelope.ts'
 
 const COMMAND = 'kovo doctor'
@@ -187,11 +189,14 @@ function labBootSpecFinding(text: string | null): DoctorFinding {
       command: null,
     }
   }
-  const parsed = parseJsonText(text)
-  if (!parsed.ok) return invalidLabBootSpec(parsed.error)
-  const spec = labBootSpecSchema.safeParse(parsed.value)
-  if (spec.success) return pass(`${LAB_BOOT_SPEC_PATH} is valid (mode ${spec.data.mode})`)
-  return invalidLabBootSpec(spec.error.issues[0]?.message ?? 'schema mismatch')
+  // Lab boot-spec intake: byte-bounded (`LAB_BOOT_SPEC_MAX_BYTES`) before any parse, typed `LAB_BOOT_SPEC_*` codes.
+  try {
+    const { spec } = readLabBootSpec(text)
+    return pass(`${LAB_BOOT_SPEC_PATH} is valid (mode ${spec.mode})`)
+  } catch (err) {
+    if (err instanceof LabBootError) return invalidLabBootSpec(err.message)
+    throw err
+  }
 }
 
 function invalidLabBootSpec(issue: string): DoctorFinding {
@@ -200,15 +205,6 @@ function invalidLabBootSpec(issue: string): DoctorFinding {
     detail: `${LAB_BOOT_SPEC_PATH} is invalid: ${issue}`,
     remediation: `Fix ${LAB_BOOT_SPEC_PATH} to match the kovo.lab-boot/v1 schema.`,
     command: null,
-  }
-}
-
-function parseJsonText(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown }
-  } catch (err) {
-    if (err instanceof SyntaxError) return { ok: false, error: err.message }
-    throw err
   }
 }
 

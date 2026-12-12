@@ -217,7 +217,10 @@ describe('early lab container exit', () => {
         assert.match(err.message, /Failed to resolve internal bridge IP/)
         assert.match(err.message, /status=exited exitCode=1 oomKilled=false health=unhealthy/)
         assert.match(err.message, /permission denied/)
-        assert.match(err.message, /logs\(tail 40\):\nstarting gitea\nfatal: cannot create \/data\/git\)$/)
+        assert.match(
+          err.message,
+          /logs\(tail 40\):\nstarting gitea\nfatal: cannot create \/data\/git\)$/,
+        )
         return true
       },
     )
@@ -252,7 +255,10 @@ describe('early lab container exit', () => {
     )
     assert.deepEqual(logCalls, [['logs', '--tail', '40', 'c1']], 'one bounded --tail 40 logs read')
     assert.match(big.message, /^boom \(lab container c1: status=exited exitCode=137 oomKilled=true/)
-    assert.match(big.message, /\[truncated \d+ bytes\]; logs\(tail 40, truncated: last 4096 of \d+ bytes\):\n/)
+    assert.match(
+      big.message,
+      /\[truncated \d+ bytes\]; logs\(tail 40, truncated: last 4096 of \d+ bytes\):\n/,
+    )
     assert.match(big.message, /last line\)$/, 'the newest log bytes are kept')
     const gone = await withLabContainerExitDiagnostics(
       async () => {
@@ -265,7 +271,10 @@ describe('early lab container exit', () => {
       gone.message,
       /state unavailable: Docker command failed \(inspect\): No such object: c2/,
     )
-    assert.match(gone.message, /; logs unavailable: Docker command failed \(inspect\): No such object: c2\)$/)
+    assert.match(
+      gone.message,
+      /; logs unavailable: Docker command failed \(inspect\): No such object: c2\)$/,
+    )
   })
 })
 

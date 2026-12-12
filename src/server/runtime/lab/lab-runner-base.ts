@@ -628,5 +628,7 @@ export async function withLabContainerExitDiagnostics(
       `… [truncated ${bytes.length - LAB_EXIT_DIAGNOSTIC_BYTES} bytes]`
   }
   const logs = await labContainerExitLogs(docker, containerName)
-  return new Error(`${message} (lab container ${containerName}: ${detail}; ${logs})`, { cause: err })
+  return new Error(`${message} (lab container ${containerName}: ${detail}; ${logs})`, {
+    cause: err,
+  })
 }
