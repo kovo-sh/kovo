@@ -1,5 +1,6 @@
 /**
- * Java JAX-RS resource grammar for the policy model extractor (framework grammar only, no target-app identifiers).
+ * Java JAX-RS resource grammar for the policy model extractor (framework grammar only, no target-app identifiers),
+ * read from the polyglot syntax IR (`PolyglotFileIR`): type / member declarations and their annotations.
  *
  *   - Resource types: `@Path` on a class or interface (string literals and `Type.CONST` / `CONST` String constants
  *     concatenated), resource methods carrying `@GET` / `@PUT` / `@POST` / `@DELETE` / `@PATCH` / `@HEAD` / `@OPTIONS`
@@ -10,7 +11,8 @@
  *     annotations on the bound method head and on the class. App-specific body checks are never interpreted.
  */
 import type { RepoSourceFile } from './data-access-obligations.ts'
-import { maskGoSource as maskSource, matchClose } from './policy-go-routes.ts' // C-family masker + bracket matcher
+import { type PolicySyntaxOf, withPolicySyntax } from './policy-go-routes.ts' // extraction-scoped IR lookup
+import type { Annotation, Decl, Expr, ParsedSyntaxFile } from '../syntax/polyglot-ir.ts'
 
 /** One JAX-RS resource method bound to its implementing body. */
 export interface JaxRsMethodBinding {
@@ -27,35 +29,19 @@ export interface JaxRsMethodBinding {
   readonly end: number
 }
 
-type Span = readonly [number, number]
-interface JavaMethod {
-  readonly name: string
-  readonly head: Span
-  readonly nameIdx: number
-  readonly body?: Span
-}
+type TypeDecl = Extract<Decl, { kind: 'type' }>
+type FunctionDecl = Extract<Decl, { kind: 'function' }>
 interface JavaType {
-  readonly kind: string
-  readonly name: string
-  readonly line: number
-  readonly file: RepoSourceFile
-  readonly masked: string
-  readonly header: string
-  readonly annotations: string
-  readonly methods: readonly JavaMethod[]
+  readonly decl: TypeDecl
+  readonly rel: string
+  readonly text: string
 }
 
-const TYPE_RE = /\b(class|interface)\s+([A-Za-z_$][\w$]*)([^{;]*)\{/g
-const CALL_RE = /(@?)([A-Za-z_$][\w$]*)\s*\(/g
-const VERB_RE = /@(GET|PUT|POST|DELETE|PATCH|HEAD|OPTIONS)\b/
-const PATH_ANNOTATION_RE = /@(?:javax\.ws\.rs\.|jakarta\.ws\.rs\.)?Path\s*\(/
-const STRING_CONST_RE = /\bString\s+([A-Za-z_$][\w$]*)\s*=\s*"([^"\n]*)"\s*;/g
-const IMPLEMENTS_RE = /\bimplements\s+([^{;]+)\{/g
+const VERBS = new Set(['GET', 'PUT', 'POST', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'])
+const JAX_RS_PACKAGES = new Set(['', 'javax.ws.rs.', 'jakarta.ws.rs.'])
+/** Parse-admission prefilter: only files spelling a `@Path` annotation can declare a resource type. */
+const PATH_TOKEN_RE = /@(?:javax\.ws\.rs\.|jakarta\.ws\.rs\.)?Path\s*\(/
 
-const stripComments = (s: string): string =>
-  s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ')
-const lineAt = (text: string, idx: number): number => text.slice(0, idx).split('\n').length
-const idents = (s: string): string[] => s.match(/[A-Za-z_$][\w$]*/g) ?? []
 const joinPath = (...parts: readonly string[]): string =>
   `/${parts
     .flatMap(p => p.split('/'))
@@ -64,160 +50,171 @@ const joinPath = (...parts: readonly string[]): string =>
 /** JAX-RS template params with a regex (`{id: [0-9]+}`) keep only their name. */
 const normTemplate = (p: string): string => p.replace(/\{\s*(\w+)\s*:[^}]*\}/g, '{$1}')
 
-/** Start of the member / declaration ending at `idx`: just past the previous `;`, `{` or `}` (masked). */
-function memberStart(masked: string, idx: number, floor: number): number {
-  for (let i = idx - 1; i > floor; i -= 1) if (';{}'.includes(masked[i]!)) return i + 1
-  return floor + 1
+/** The JAX-RS annotation `simple` (`Path`, `GET`) as written, bare or package-qualified. */
+const isJaxRs = (a: Annotation, simple: string): boolean => {
+  const at = a.name.length - simple.length
+  return a.name.endsWith(simple) && JAX_RS_PACKAGES.has(a.name.slice(0, at))
 }
+const verbOf = (as: readonly Annotation[]): string | undefined =>
+  [...VERBS].find(v => as.some(a => isJaxRs(a, v)))
+const pathAnnotation = (as: readonly Annotation[]): Annotation | undefined =>
+  as.find(a => isJaxRs(a, 'Path'))
 
-/** Methods declared directly in a type body (depth 1): name, head span (annotations .. name), optional body span. */
-function typeMethods(masked: string, open: number, close: number): JavaMethod[] {
-  const out: JavaMethod[] = []
-  for (let i = open + 1; i < close;) {
-    // Member terminator outside any `(...)`: annotation argument lists may hold `{...}` arrays (`@Secured({..})`).
-    const end = (() => {
-      for (let k = i, d = 0; k < close; k += 1) {
-        const c = masked[k]!
-        if (c === '(') d += 1
-        else if (c === ')') d -= 1
-        else if (d <= 0 && ';{'.includes(c)) return k
-      }
-      return close
-    })()
-    const seg = masked.slice(i, end)
-    let name: string | undefined
-    let nameIdx = -1
-    let after = -1
-    for (const m of seg.matchAll(CALL_RE)) {
-      const at = i + m.index
-      if (at < after) continue
-      const paren = at + m[0].length - 1
-      if (m[1]) {
-        after = matchClose(masked, paren) + 1
-        continue
-      }
-      if (/=/.test(masked.slice(i, at)) || m[2] === 'new') break
-      ;[name, nameIdx, after] = [m[2], at + m[1]!.length, matchClose(masked, paren) + 1]
-      break
-    }
-    // Re-find the terminator past the parameter list.
-    const term = name
-      ? (() => {
-          for (let k = after; k < close; k += 1) if (';{'.includes(masked[k]!)) return k
-          return close
-        })()
-      : end
-    if (masked[term] === '{') {
-      const bodyClose = matchClose(masked, term)
-      if (name) out.push({ name, head: [i, nameIdx], nameIdx, body: [term, bodyClose] })
-      i = bodyClose + 1
-    } else {
-      if (name) out.push({ name, head: [i, nameIdx], nameIdx })
-      i = term + 1
-    }
-  }
-  return out
-}
-
-function fileTypes(f: RepoSourceFile): JavaType[] {
-  const masked = maskSource(f.text)
+/** Every type declaration in a file, nested member types included. */
+function fileTypes(sf: ParsedSyntaxFile, text: string): JavaType[] {
   const out: JavaType[] = []
-  for (const m of masked.matchAll(TYPE_RE)) {
-    const open = m.index + m[0].length - 1
-    const start = memberStart(masked, m.index, -1)
-    out.push({
-      kind: m[1]!,
-      name: m[2]!,
-      line: lineAt(f.text, m.index),
-      file: f,
-      masked,
-      header: m[3] ?? '',
-      annotations: stripComments(f.text.slice(start, m.index)),
-      methods: typeMethods(masked, open, matchClose(masked, open)),
-    })
+  const visit = (decls: readonly Decl[]): void => {
+    for (const d of decls) {
+      if (d.kind !== 'type') continue
+      out.push({ decl: d, rel: sf.rel, text })
+      visit(d.members)
+    }
   }
+  visit(sf.decls)
+  return out
+}
+const methodsOf = (t: JavaType): FunctionDecl[] =>
+  t.decl.members.flatMap(m => (m.kind === 'function' ? [m] : []))
+/** Simple name of a supertype as written (`a.b.Api<T>` -> `Api`). */
+const baseName = (e: Expr, text: string): string =>
+  text
+    .slice(e.span.startOffset, e.span.endOffset)
+    .replace(/<[\s\S]*$/, '')
+    .split('.')
+    .at(-1)!
+    .trim()
+
+/** Owner types of `Owner.CONST` segments in a type's own and its methods' `@Path` annotations. */
+function constOwners(t: TypeDecl): string[] {
+  const out: string[] = []
+  const visit = (e: Expr): void => {
+    if (e.kind === 'binary') [e.left, e.right].forEach(visit)
+    if (e.kind === 'member' && e.object.kind === 'ident') out.push(e.object.name)
+  }
+  const annotations = [
+    t.annotations,
+    ...t.members.map(m => (m.kind === 'function' ? m.annotations : [])),
+  ]
+  for (const a of annotations.flat())
+    if (isJaxRs(a, 'Path')) for (const arg of a.args) visit(arg.value)
   return out
 }
 
-/** Value of a `@Path(...)` annotation in `text`, resolving `"a" + Type.CONST + "b"` through String constants. */
-function pathValue(text: string, consts: ReadonlyMap<string, string>): string | undefined {
-  const m = PATH_ANNOTATION_RE.exec(text)
-  if (!m) return undefined
-  const open = m.index + m[0].length - 1
-  const inner = text
-    .slice(open + 1, matchClose(maskSource(text), open))
-    .replace(/^\s*value\s*=\s*/, '')
-  const maskedInner = maskSource(inner)
-  let out = ''
-  for (let from = 0; from <= inner.length;) {
-    const plus = maskedInner.indexOf('+', from) // `+` inside a literal (`{id: [0-9]+}`) is masked out
-    const to = plus < 0 ? inner.length : plus
-    const t = inner.slice(from, to).trim()
-    from = to + 1
-    const lit = /^"([^"]*)"$/.exec(t)?.[1] ?? consts.get(t)
-    if (lit === undefined) return undefined // unresolvable path segment: never guess a route
-    out += lit
+/** Value of a `@Path(...)` annotation, resolving `"a" + Type.CONST + "b"` through String constants; never guesses. */
+function pathValue(a: Annotation, consts: ReadonlyMap<string, string>): string | undefined {
+  const arg = a.args.find(x => x.name === null || x.name === 'value')
+  const value = (e: Expr): string | undefined => {
+    switch (e.kind) {
+      case 'string':
+        return e.value
+      case 'binary': {
+        if (e.op !== '+') return undefined
+        const [l, r] = [value(e.left), value(e.right)]
+        return l === undefined || r === undefined ? undefined : l + r
+      }
+      case 'ident':
+        return consts.get(e.name)
+      case 'member':
+        return e.object.kind === 'ident' ? consts.get(`${e.object.name}.${e.property}`) : undefined
+      default:
+        return undefined // unresolvable path segment: never guess a route
+    }
   }
-  return out
+  return arg === undefined ? undefined : value(arg.value)
 }
 
 /** Every JAX-RS resource method in the index bound to its implementing body (interface methods via `implements`). */
 export function collectJaxRsRoutes(files: readonly RepoSourceFile[]): JaxRsMethodBinding[] {
   const javaFiles = files.filter(f => f.ext === '.java')
-  const resourceFiles = javaFiles.filter(f => PATH_ANNOTATION_RE.test(f.text))
+  const resourceFiles = javaFiles.filter(f => PATH_TOKEN_RE.test(f.text))
   if (!resourceFiles.length) return []
-  const types = resourceFiles.flatMap(fileTypes)
-  const ifaces = new Set(types.filter(t => t.kind === 'interface').map(t => t.name))
+  return withPolicySyntax(syntaxOf => jaxRsRoutes(javaFiles, resourceFiles, syntaxOf))
+}
+
+function jaxRsRoutes(
+  javaFiles: readonly RepoSourceFile[],
+  resourceFiles: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
+): JaxRsMethodBinding[] {
+  const typesOf = (f: RepoSourceFile): JavaType[] => {
+    const sf = syntaxOf(f)
+    return sf === null ? [] : fileTypes(sf, f.text)
+  }
+  const types = resourceFiles.flatMap(typesOf)
+  const ifaces = types.filter(t => t.decl.form === 'interface').map(t => t.decl.name)
   const implFiles = javaFiles.filter(
     f =>
       !resourceFiles.includes(f) &&
-      [...f.text.matchAll(IMPLEMENTS_RE)].some(m => idents(m[1]!).some(i => ifaces.has(i))),
+      f.text.includes('implements') &&
+      ifaces.some(i => f.text.includes(i)),
   )
-  types.push(...implFiles.flatMap(fileTypes))
+  types.push(
+    ...implFiles
+      .flatMap(typesOf)
+      .filter(t => t.decl.bases.some(b => ifaces.includes(baseName(b, t.text)))),
+  )
+  // `Owner.CONST` path segments: a public top-level Java type lives in `Owner.java`, so its constants parse from there.
+  const owners = new Set(types.flatMap(t => constOwners(t.decl)))
+  const ownerFiles = javaFiles.filter(
+    f =>
+      !resourceFiles.includes(f) &&
+      !implFiles.includes(f) &&
+      owners.has(
+        f.rel
+          .split('/')
+          .at(-1)!
+          .replace(/\.java$/, ''),
+      ),
+  )
   const consts = new Map<string, string>()
-  for (const t of types) {
-    for (const m of t.file.text.matchAll(STRING_CONST_RE)) consts.set(`${t.name}.${m[1]}`, m[2]!)
+  const constsByType = new Map<string, Map<string, string>>()
+  for (const f of [...resourceFiles, ...implFiles, ...ownerFiles]) {
+    for (const c of syntaxOf(f)?.consts ?? []) {
+      if (c.scope === null || c.value.kind !== 'string') continue
+      consts.set(`${c.scope}.${c.name}`, c.value.value)
+      const local = constsByType.get(c.scope) ?? new Map<string, string>()
+      constsByType.set(c.scope, local.set(c.name, c.value.value))
+    }
   }
   const implementors = new Map<string, JavaType[]>()
   for (const t of types) {
-    if (t.kind !== 'class') continue
-    for (const i of idents(/\bimplements\b([^{]*)/.exec(t.header)?.[1] ?? ''))
-      implementors.set(i, [...(implementors.get(i) ?? []), t])
+    if (t.decl.form !== 'class') continue
+    for (const b of t.decl.bases) {
+      const name = baseName(b, t.text)
+      implementors.set(name, [...(implementors.get(name) ?? []), t])
+    }
   }
   const out: JaxRsMethodBinding[] = []
   for (const t of types) {
-    const local = new Map(
-      [...consts]
-        .filter(([k]) => k.startsWith(`${t.name}.`))
-        .map(([k, v]) => [k.slice(t.name.length + 1), v]),
-    )
-    const scope = new Map([...consts, ...local])
-    const base = pathValue(t.annotations, scope)
-    for (const m of t.methods) {
-      const head = stripComments(t.file.text.slice(m.head[0], m.head[1]))
-      const verb = VERB_RE.exec(head)?.[1]
-      if (!verb || (base === undefined && !PATH_ANNOTATION_RE.test(head))) continue
-      const own = PATH_ANNOTATION_RE.test(head) ? pathValue(head, scope) : ''
+    const scope = new Map([...consts, ...(constsByType.get(t.decl.name) ?? [])])
+    const classPath = pathAnnotation(t.decl.annotations)
+    const base = classPath === undefined ? undefined : pathValue(classPath, scope)
+    if (classPath !== undefined && base === undefined) continue // unresolvable resource path: never guess a route
+    for (const m of methodsOf(t)) {
+      const verb = verbOf(m.annotations)
+      const ownPath = pathAnnotation(m.annotations)
+      if (!verb || (base === undefined && ownPath === undefined)) continue
+      const own = ownPath === undefined ? '' : pathValue(ownPath, scope)
       if (own === undefined) continue
       const path = normTemplate(joinPath(base ?? '', own))
-      const impls = m.body
-        ? [{ t, m }]
-        : (implementors.get(t.name) ?? []).flatMap(c => {
-            const same = c.methods.filter(x => x.name === m.name && x.body)
-            return same.length === 1 ? [{ t: c, m: same[0]! }] : []
-          })
+      const impls =
+        m.body !== null
+          ? [{ t, m }]
+          : (implementors.get(t.decl.name) ?? []).flatMap(c => {
+              const same = methodsOf(c).filter(x => x.name === m.name && x.body !== null)
+              return same.length === 1 ? [{ t: c, m: same[0]! }] : []
+            })
       for (const { t: it, m: im } of impls) {
-        const decoIdx = it.file.text.slice(im.head[0], im.head[1]).search(/\S/)
         out.push({
           method: verb,
           path,
           symbol: im.name,
-          cls: it.name,
-          file: it.file.rel,
-          classLine: it.line,
-          deco: lineAt(it.file.text, im.head[0] + Math.max(0, decoIdx)),
-          start: lineAt(it.file.text, im.nameIdx),
-          end: lineAt(it.file.text, im.body![1]),
+          cls: it.decl.name,
+          file: it.rel,
+          classLine: it.decl.nameSpan.startLine,
+          deco: im.span.startLine,
+          start: im.nameSpan.startLine,
+          end: im.span.endLine,
         })
       }
     }
