@@ -11,10 +11,11 @@
  * names (path segment or query value) is the requested resource, never the caller, so it is never learned. A value two
  * personas share is not caller-relative and is never learned either.
  *
- * Scope: an integer id is a per-table sequence value (row `2` exists in every collection), so it only attests the
- * principal inside the collection its own record is attested to live in: a top-level link in the caller-relative read
- * naming the id (a self `url`), or a later read of a path naming the id that returns the same record. Until such
- * evidence exists the integer id matches anywhere, exactly like a non-integer (collection-unique) id.
+ * Scope: an integer id is a per-table sequence value (row `2` exists in every collection), so it only narrows to the
+ * collections its own record is attested to live in by a read-back: a read of a path naming the id that returns EVERY
+ * top-level scalar of the caller-relative read, including one no peer persona shares. A top-level link naming the id
+ * is never narrowing evidence (a related org / team row can carry the same integer), only extra coverage. Until a
+ * read-back exists the integer id matches anywhere, exactly like a non-integer (collection-unique) id.
  */
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
@@ -53,8 +54,12 @@ interface RecordRead {
 interface OwnPrincipal {
   /** The caller-relative read's top-level scalars (the record's identity for read-back matching). */
   readonly scalars: ReadonlyMap<string, string>
-  /** Path prefixes (decoded segments, `/`-joined) directly followed by the id where the record itself lives. */
+  /** Non-`id` keys of `scalars` whose value no peer persona's caller-relative read of the same path shares. */
+  readonly distinguishing: Set<string>
+  /** Read-back attested path prefixes (decoded, `/`-joined) directly followed by the id: the only narrowing scope. */
   readonly recordCollections: Set<string>
+  /** Collections a top-level link of the caller-relative read names the id in (always covered, never narrowing). */
+  readonly linkedCollections: Set<string>
   /** Parent paths of the caller-relative reads that attested the id (e.g. `/api/users` for `/api/users/me`). */
   readonly selfReadParents: Set<string>
 }
@@ -114,15 +119,24 @@ function linkedCollections(record: RecordRead): string[] {
   return out
 }
 
-/** Same record: every top-level scalar of the smaller read appears identically in the larger, beyond the id alone. */
-function sameRecord(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
-  const [small, large] = a.size <= b.size ? [a, b] : [b, a]
-  let attested = 0
-  for (const [k, v] of small) {
-    if (large.get(k) !== v) return false
-    if (k !== 'id') attested += 1
-  }
-  return attested > 0
+/**
+ * Same record: the read-back carries every top-level scalar of the caller-relative read identically, and at least one
+ * of them distinguishes the persona from its peers (a lookalike row sharing only common values never qualifies).
+ */
+function readBackOf(own: OwnPrincipal, read: ReadonlyMap<string, string>): boolean {
+  if (own.distinguishing.size === 0) return false
+  for (const [k, v] of own.scalars) if (read.get(k) !== v) return false
+  return true
+}
+
+/** Non-`id` keys of `own` whose value differs from every peer reader's value for that key. */
+function distinguishingKeys(
+  own: ReadonlyMap<string, string>,
+  peers: readonly RecordRead[],
+): Set<string> {
+  const out = new Set<string>()
+  for (const [k, v] of own) if (k !== 'id' && peers.every(p => p.scalars.get(k) !== v)) out.add(k)
+  return out
 }
 
 /** A decimal integer id is a per-table sequence value: `2` names a different row in every collection. */
@@ -134,12 +148,14 @@ function collectionLocalId(id: string): boolean {
 /**
  * Whether a path naming the own id in `named` collections targets the principal's record. A non-integer id (UUID,
  * prefixed, opaque) is unique across collections and matches anywhere. An integer id is collection-local, so once
- * the record's own collection is attested it only matches there (or under a self-read parent); until then it matches
- * anywhere (no evidence to scope by, so the shared session stays protected).
+ * a read-back attests the record's own collection it only matches there, in a linked collection or under a self-read
+ * parent (every carrier of the id stays covered); until then it matches anywhere (no evidence to scope by, so the
+ * shared session stays protected).
  */
 function targetsOwnRecord(id: string, own: OwnPrincipal, named: readonly string[]): boolean {
   if (!collectionLocalId(id) || own.recordCollections.size === 0) return true
-  return named.some(c => own.recordCollections.has(c) || own.selfReadParents.has(c))
+  const covered = [own.recordCollections, own.linkedCollections, own.selfReadParents]
+  return named.some(c => covered.some(scope => scope.has(c)))
 }
 
 export class PersonaSelfPrincipalLedger {
@@ -182,13 +198,22 @@ export class PersonaSelfPrincipalLedger {
       if (holders.get(r.id) !== 1) continue
       const selfKey = `${x.runKey}\0${handle}`
       const principals = this.selfIds.get(selfKey) ?? new Map<string, OwnPrincipal>()
-      const own = principals.get(r.id) ?? {
+      const peers = [...readers].filter(([h]) => h !== handle).map(([, p]) => p)
+      const known = principals.get(r.id)
+      const own = known ?? {
         scalars: r.scalars,
+        distinguishing: distinguishingKeys(r.scalars, peers),
         recordCollections: new Set<string>(),
+        linkedCollections: new Set<string>(),
         selfReadParents: new Set<string>(),
       }
+      // A later peer sharing a once-distinguishing value demotes it (conservative: fewer read-backs qualify).
+      if (known) {
+        const still = distinguishingKeys(own.scalars, peers)
+        for (const k of [...own.distinguishing]) if (!still.has(k)) own.distinguishing.delete(k)
+      }
       own.selfReadParents.add(parentPath(x.pathAndQuery))
-      for (const c of linkedCollections(r)) own.recordCollections.add(c)
+      for (const c of linkedCollections(r)) own.linkedCollections.add(c)
       principals.set(r.id, own)
       this.selfIds.set(selfKey, principals)
     }
@@ -202,7 +227,7 @@ export class PersonaSelfPrincipalLedger {
     for (const [selfKey, principals] of this.selfIds) {
       if (!selfKey.startsWith(prefix)) continue
       const own = principals.get(record.id)
-      if (!own || !sameRecord(own.scalars, record.scalars)) continue
+      if (!own || !readBackOf(own, record.scalars)) continue
       for (const c of collectionsNaming(path, record.id)) own.recordCollections.add(c)
     }
   }
