@@ -45,6 +45,7 @@ export type { ExtractedRolePremise, GuardLevelLead, MissingRoleGuardLead, Policy
 export type { PolicyModel, PolicyRule, PolicyScope, ResourcePolicySummary } from './policy-model-types.ts'
 import { applyJaxRsRoutes, parseFile, type PolicyUnitParseHost } from './policy-unit-parse.ts' // handler units, route hints, class guards
 import { fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
+import { phpGuardAtLine, phpStructureOf } from './php-structural-guards.ts' // structural PHP principal guards
 // ---- role vocabulary ------------------------------------------------------------------------------------------
 
 /** Canonical role ladder (most privileged first); `roleHierarchy` is the observed subset in this order. */
@@ -75,6 +76,8 @@ const rolesInName = (name: string): string[] => {
   return rankRoles(hits.includes('superadmin') ? hits.filter(h => h !== 'admin') : hits)
 }
 export const privRoles = (roles: readonly string[]): string[] => roles.filter(r => PRIVILEGED_ROLES.has(r))
+/** Privileged roles a PHP principal predicate member names (`isAdministrator` -> `admin`); `editUsers` names none. */
+export const phpPredicateRoles = (member: string): string[] => privRoles(rolesInName(member))
 /** Boolean privilege flag (`admin`, `isAdmin`, `is_staff`, `is_superuser`) -> its tier; `isOwner` flags bind a resource, never a tier. */
 const flagRoles = (flag: string): string[] =>
   privRoles(rolesInArgs(flag.replace(/^(?:is|has)_?(?=[A-Za-z])/i, ''))).filter(r => r !== 'owner')
@@ -107,6 +110,12 @@ const roleRead = (fn: GuardRule[3], first: boolean): GuardRule[3] => (m, b, post
 /** Boolean role PREDICATES (`hasRole`, `has_role?`) share the soft grammar: a data-scoping branch is not a guard; asserting calls always are. */
 const predicate = (m: RegExpExecArray, b: string, post: string): GuardPart | undefined =>
   (nonRestrictiveRoleCheck(b, m[0], m.input.slice(m.index + m[0].length), post) ? undefined : args(m[1]))
+const PHP_NEGATED_IF_RE = /\bif\s*\(\s*!/g
+/** A negated principal predicate whose consequent exits, with literal-only arguments (an entity-ID check is no role). */
+function phpPrincipalGuardPart(ifStatement: string): GuardPart | undefined {
+  const g = phpGuardAtLine(phpStructureOf(ifStatement), 1)
+  return g && g.literalArgs && g.deny.kind !== 'none' ? { roles: phpPredicateRoles(g.member), action: g.member } : undefined
+}
 const AUTHN_ONLY = /^(?:IsAuthenticated|AllowAny|IsAuthenticatedOrReadOnly|permissions\.IsAuthenticated|permissions\.AllowAny)$/
 const GUARD_RULES: readonly GuardRule[] = [
   [/@Roles\s*\(([^)]*)\)/g, 'role_decorator', L('typescript'), m => args(m[1])],
@@ -165,12 +174,14 @@ const GUARD_RULES: readonly GuardRule[] = [
   [/\b(?:Depends|Security)\(\s*(\w+)\s*(?:\(([^)]*)\))?/g, 'dependency', L('python'),
     m => ({ roles: rankRoles([...rolesInArgs(m[2] ?? ''), ...rolesInName(m[1] ?? '')]), refs: [m[1] ?? ''] })],
   ...javaRailsGuardRules({ rolesInArgs, rolesInName, privRoles, rankRoles }), // Spring SpEL / JSR-250 / XWiki rights / Rails predicates
+  // Structural PHP principal guard `if (!$cur->isAdministrator()) { exit; }` (grammar, no method wordlist; see php-structural-guards).
+  [PHP_NEGATED_IF_RE, 'role_call', L('php'), (m, _b, post) => phpPrincipalGuardPart(`${m.input.slice(m.index)}\n${post}`)],
 ]
 const GUARD_PREFILTER_A = /role|admin|owner|permission|authori|abilit|staff|superuser|procedure|secured|gate::|middleware|depends|useguards/i
 const GUARD_PREFILTER_B = /security\(|passes_test|only|manager|maintainer|moderator|\bcan\b|->can/i
 const hasGuardWords = (t: string): boolean => GUARD_PREFILTER_A.test(t) || GUARD_PREFILTER_B.test(t) || JAVA_RAILS_PREFILTER_RE.test(t)
 function detectGuards(text: string, lang: PolicyLanguage, line: number, pre = '', post: () => string = () => ''): Guard[] {
-  if (!hasGuardWords(text)) return []
+  if (!hasGuardWords(text) && !(lang === 'php' && /\bif\s*\(\s*!/.test(text))) return []
   const out: Guard[] = []
   for (const [re, kind, langs, fn] of GUARD_RULES) {
     if (langs && !langs.has(lang)) continue
