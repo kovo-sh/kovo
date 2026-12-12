@@ -48,6 +48,17 @@ Order: **(1)** Codex `--model sol` (`gpt-6.2-sol`, effort `high`, `service_tier=
 - **`high`** (mandatory for **all Opus codebase audits & read-only research fan-outs**, soundness, and open-ended reasoning — never `medium` or `low`): 8–16 lens audits, bug-hunt, shift-left, handle-teardown, 5-seat `council-plan` seats, unknown root-cause forensics/autopsies, R3-05 kernel changes (`--allow-kernel` / `--kernel-review`), `--mode review`, core concurrency/auth-custody design.
 - **Auto-escalation safety net:** if a `medium` job fails its gate or preflight, `kovo-dispatch` automatically escalates its next `AUTO_REPAIR` attempt to `--effort high`.
 
+## Priority lanes (P0–P3)
+
+| Lane              | Use for                                      | Flag                                                                    |
+| :---------------- | :------------------------------------------- | :---------------------------------------------------------------------- |
+| **P0** `critical` | live clean-twin false positive or red `main` | `--priority p0` (aliases `critical\|high\|normal\|low`; DAG `priority`) |
+| **P1** `high`     | approved councils, cutovers, infra unblocks  | `--priority p1`                                                         |
+| **P2** `normal`   | reactive benchmark / OSS-finder recall packs | `--priority p2` (default)                                               |
+| **P3** `low`      | background bug-hunt / hygiene                | `--priority p3`                                                         |
+
+`--priority` sets pool admission order when the pool is saturated (P0 first; waiting jobs age up one lane every `KOVO_PRIORITY_AGE_BOOST_SEC`, default 1200 s) and the default `--merge-priority` (DAG `mergePriority`; `merge-train-queue.mjs enqueue --priority`), whose lanes also age up so lower lanes never starve. Higher lanes run first; never pause lower-lane intake. The reserved council kernel lane ([`parallelism-and-merging.md`](parallelism-and-merging.md) #7) still applies.
+
 ## Guardrails & non-escalations
 
 - **No pre-routing or shortcuts:** never pass `--tier security-adjacent` up front, never pass `--auto-fallback opencode` in room sessions (strictly for headless CI/cron without `swarm`), and never call `claude -p` directly or pass `--fallback-model`. Room/coordinator Claude dispatches always go through `scripts/kovo-dispatch.mjs` (reserve `dispatch-worker.mjs` / `run-batch.mjs` for non-Claude jobs or debugging).

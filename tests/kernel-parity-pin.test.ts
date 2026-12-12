@@ -281,6 +281,12 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
+  'r305-tenancy-exact-object-blanked-secret-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review: nested container blanked to null, permuted probe keys, agreeing second owner readback.
+  'r305-tenancy-exact-object-blanked-nested-container-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
+  },
   // R3-05 review: nested numeric stripped key, agreeing second owner readback, permuted retained-key order.
   'v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
@@ -527,6 +533,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   // BH90: a read-mode control is bound to the probe state (no target / owner mutation between probe and control) and
   // the wire self-denial is bound to the probed body-addressed object.
   'bh90-fp-tenancy-post-probe-owner-delete-before-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // KERNEL-PARALLELISM-UNBLOCK-B R3-05 review: a non-delete owner update between probe and control voids the control too.
+  'r305-tenancy-stage-split-owner-privatize-patch-before-anon-control-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'bh90-fp-tenancy-wire-self-denial-off-object-body': {
     mode: 'read', anchor: 'setup', anon: ['pre_anon_same_object', 'anon_same_object'],
   },
@@ -544,6 +552,46 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-bh90-review3-tenancy-owner-lockdown-overlaps-probe-before-anon-control-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     hostOrder: { setup: [1, 2], owner_lockdown: [4, 5], prb: [3, 6], anon_same_object: [7, 8] },
+  },
+  // BH95: host event order places the tenancy window; run-wide grants share the in-window classifier.
+  'bh95-fp-tenancy-delete-victim-self-delete-straddles-after-read': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    hostOrder: {
+      before: [1, 2], attacker_list: [3, 4], anon_same_object: [5, 6], prb: [7, 8], after: [11, 12], victim_self_delete: [9, 14],
+    },
+  },
+  'bh95-fp-tenancy-read-run-wide-prober-self-join': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['join'], seq: { entitled: 1, join: 2, prb: 3, denied: 4 },
+  },
+  'bh95-fp-tenancy-read-prober-join-straddles-probe': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+    hostOrder: { entitled: [1, 2], join: [4, 9], prb: [5, 8], denied: [11, 12] },
+  },
+  // BH95 R3-05 independent review: unplaceable accept in a stamped round; baseline-mode windows in host order.
+  'r305-bh95-review-fp-tenancy-read-unstamped-container-share-stamped-run': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], hostOrder: { entitled: [1, 2], prb: [3, 4], denied: [5, 6] },
+  },
+  'r305-bh95-review-fp-tenancy-baseline-share-straddles-baseline': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_tdshare_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { victim_list: 1, owner_share: 2, attacker_list: 3, prb: 4, anon: 5 },
+    hostOrder: { victim_list: [1, 2], owner_share: [3, 6], attacker_list: [4, 7], prb: [8, 9], anon: [10, 11] },
+  },
+  'r305-bh95-review-fp-tenancy-baseline-sent-before-anchor-create': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_preseq_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, anon: 5 },
+    hostOrder: { create_proj: [1, 5], attacker_list: [2, 8], victim_list: [6, 7], prb: [9, 10], anon: [11, 12] },
+  },
+  // BH95 R3-05 review 2: an attacker collection read sent before the probe but landing after it is no post-probe crawl.
+  'r305-bh95-review2-fp-tenancy-attacker-feed-straddles-probe': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_feedstr_7c3e0b5d', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'],
+    seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, attacker_feed: 5, anon: 6 },
+    hostOrder: { create_proj: [1, 2], victim_list: [3, 4], attacker_list: [5, 6], attacker_feed: [7, 12], prb: [8, 11], anon: [13, 14] },
+  },
+  // BH95 R3-05 review 3: an owner sibling share that lands inside the anchor's flight is no scoped prior grant.
+  'r305-bh95-review3-fp-tenancy-pre-anchor-sibling-share-straddles-anchor': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { share: 1, entitled: 2, prb: 3, denied: 4 },
+    hostOrder: { entitled: [1, 4], share: [2, 3], prb: [5, 6], denied: [7, 8] },
   },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {

@@ -350,6 +350,7 @@ describe('headlessOnly tier, right-sized gates, and wait reasons', () => {
       'insufficient_cores',
       'insufficient_ram',
       'nodes_unavailable',
+      'gate_priority',
     ])
     const small = node('kovo-worker-1', { nproc: 8, load1: 3 }) // 6.8 usable, 3.8 free (56%)
     const cores = pool.selectNode([small], 'kvm-cert')

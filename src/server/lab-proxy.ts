@@ -403,57 +403,6 @@ export async function waitForHealthCheck(
   throw new Error(`Lab target health check timed out after ${timeoutMs}ms at ${url} (${lastError}).`)
 }
 
-export function parseSeededPersonasFromStdout(stdout: string): Array<{
-  handle: string
-  roleLabel: string
-  authKind: 'cookie' | 'bearer' | 'header'
-  headerName?: string
-  secret: string
-  canaryMarkers: string[]
-}> {
-  const lines = stdout.trim().split('\n').map(l => l.trim()).filter(Boolean)
-  let parsed: unknown = null
-  try {
-    parsed = JSON.parse(stdout.trim())
-  } catch {
-    for (let i = lines.length - 1; i >= 0; i--) {
-      try {
-        parsed = JSON.parse(lines[i])
-        break
-      } catch {
-        // Keep searching upward for JSON line
-      }
-    }
-  }
-  if (!parsed || typeof parsed !== 'object') return []
-  const rawList = Array.isArray(parsed)
-    ? parsed
-    : (Array.isArray((parsed as Record<string, unknown>).personas) ? (parsed as Record<string, unknown>).personas as unknown[] : [])
-  const out: Array<{
-    handle: string
-    roleLabel: string
-    authKind: 'cookie' | 'bearer' | 'header'
-    headerName?: string
-    secret: string
-    canaryMarkers: string[]
-  }> = []
-  for (const item of rawList) {
-    if (!item || typeof item !== 'object') continue
-    const rec = item as Record<string, unknown>
-    const handle = typeof rec.handle === 'string' ? rec.handle.trim() : ''
-    const secret = typeof rec.secret === 'string' ? rec.secret.trim() : ''
-    if (!handle || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(handle) || !secret) continue
-    const authKind = rec.authKind === 'cookie' || rec.authKind === 'header' || rec.authKind === 'bearer'
-      ? rec.authKind
-      : 'bearer'
-    const roleLabel = typeof rec.roleLabel === 'string' && rec.roleLabel.trim() ? rec.roleLabel.trim() : handle
-    const headerName = typeof rec.headerName === 'string' && rec.headerName.trim() ? rec.headerName.trim() : undefined
-    const canaryMarkers = Array.isArray(rec.canaryMarkers) ? rec.canaryMarkers.map(String).slice(0, 16) : []
-    out.push({ handle, roleLabel, authKind, headerName, secret, canaryMarkers })
-  }
-  return out
-}
-
 export function resolveLabStackServices(params: {
   labConfig: LabConfig
   composeYaml?: string

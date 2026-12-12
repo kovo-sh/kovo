@@ -76,6 +76,7 @@ const STYLE: Readonly<Record<PolicyLanguage, SymbolStyle>> = {
   go: 'go',
   php: 'php',
   java: 'java',
+  csharp: 'java', // never parsed here: `.cs` units come from `policy-csharp-attributes.ts`
 }
 const GO_RECV_RE = /^func\s*\(\s*\w*\s*\*?\s*(\w+)\s*\)/
 const CTOR_NAMES: ReadonlySet<string> = new Set([

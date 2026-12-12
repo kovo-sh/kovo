@@ -123,8 +123,8 @@ function placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSe
     ...ledger,
     now,
     jobKind,
-    select: ({ inflightByNode, lastPlacedAt, leases }) =>
-      selectNode(withContainerReservations(candidates, leases, now), jobKind, inflightByNode, { profile: prof, lastPlacedAt }),
+    select: ({ inflightByNode, lastPlacedAt, leases, gateDemand }) =>
+      selectNode(withContainerReservations(candidates, leases, now), jobKind, inflightByNode, { profile: prof, lastPlacedAt, gateDemand }),
     lease: () => ({
       jobKind, caller, pid, ttlMs: Math.round(ttlSec * 1000), cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers,
     }),

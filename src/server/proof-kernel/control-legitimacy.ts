@@ -15,6 +15,11 @@ import {
 } from '../kernel/fact-graph/predicates.ts'
 import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-outcome.ts'
 import {
+  bindEvidence,
+  operationRequirement,
+  type RecordedRequest,
+} from '../kernel/support/evidence-binding.ts'
+import {
   ANTI_FORGERY_HEADER_NAMES,
   isPrincipalCredentialHeader,
 } from '../core/http/credential-headers.ts'
@@ -24,6 +29,7 @@ import {
   normalizeRequestCarrier,
   swapsQueryObjectId,
 } from './reflection.ts'
+import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
 
 export interface ControlLegitimacyExchange {
   readonly id: string
@@ -403,15 +409,18 @@ const isStrictAnonymousAblation = (
 
 /**
  * Permit-all witness: a credential-free request that drops >= 1 probe element (loose on purpose, extra headers / params
- * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all.
+ * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all. A request
+ * re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`).
  */
 const isAnonymousAblationWitness = (
   e: ControlLegitimacyExchange,
   method: string,
   route: string,
   probe: ControlLegitimacyExchange,
+  differential: ReadonlySet<string>,
 ): boolean =>
   isCredentialFreeOn(e, method, route) &&
+  !recarriesProbeDifferentialValue(e, differential) &&
   (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route))
 
 const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
@@ -1175,6 +1184,14 @@ function checkControlSelfSabotage(
   return null
 }
 
+const recordedRequest = (e: ControlLegitimacyExchange): RecordedRequest => ({
+  origin: e.origin ?? '',
+  method: e.method ?? '',
+  pathAndQuery: e.pathAndQuery ?? e.route ?? '',
+  requestHeaders: e.requestHeaders ?? null,
+  requestBody: e.requestJson,
+})
+
 function checkAnonymousAblation(
   control: ControlLegitimacyExchange,
   probe: ControlLegitimacyExchange,
@@ -1198,11 +1215,26 @@ function checkAnonymousAblation(
   const method = (probe.method ?? '').toUpperCase(),
     route = normalizeRoutePath(probe.route ?? probe.pathAndQuery)
   if (!method || !route) return null
+  // Baseline (R3-05 review 2): every denied exchange (a key any of them sent is a value swap; extra denials only shrink
+  // the differential), anchored on >= 1 denial bound to the probe's method, route and decoded operation; else none.
+  const denied = [
+    ...(isHttpAuthDenied(control.status) ? [control] : []),
+    ...allEntries.filter(
+      e => isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe),
+    ),
+  ]
+  const anchored = denied.some(
+    e =>
+      (e.method ?? '').toUpperCase() === method &&
+      normalizeRoutePath(e.route ?? e.pathAndQuery) === route &&
+      bindEvidence([operationRequirement(recordedRequest(e), recordedRequest(probe))]).bound,
+  )
+  const differential = probeDifferentialValues(probe, anchored ? denied : [])
   if (
     allEntries.some(
       e =>
         evaluateOriginParity(e, probe).ok &&
-        isAnonymousAblationWitness(e, method, route, probe) &&
+        isAnonymousAblationWitness(e, method, route, probe, differential) &&
         is2xxStatus(e.status),
     )
   ) {
@@ -1384,6 +1416,19 @@ function scopedV8ControlEntries(
   ].filter(e => probeRoute !== '' && routeOf(e) === probeRoute)
 }
 
+/** Host-declared terminal-hop probe (`econCtx.termHopExchangeIds`, `probe` arm, 2xx first), never a declared control. */
+function scopedTerminalProbeEntry(
+  scope: unknown,
+  idx: HydratableTranscriptIndex,
+): HydratableEntry | undefined {
+  const ec = plainRec(plainRec(scope)?.econCtx),
+    pre = new Set(idList(ec?.preChainControlExchangeIds))
+  const probes = idList(ec?.termHopExchangeIds)
+    .flatMap(id => (pre.has(id) ? [] : (idx.entriesById.get(id) ?? [])))
+    .filter(e => e.step.arm === 'probe')
+  return probes.find(e => is2xxStatus(e.step.status)) ?? probes[0]
+}
+
 /** Extract denied control(s), primary probe, and full transcript steps for a hydrated v8 family input (`R3-17`). */
 export function extractV8KernelStageContext(
   family: V8OracleFamilyId,
@@ -1438,6 +1483,7 @@ export function extractV8KernelStageContext(
       if (last && typeof last === 'object')
         probeEntry = entryFromObj((last as Record<string, unknown>).record)
     }
+    probeEntry ??= scopedTerminalProbeEntry(hydrated.controlScope, idx)
     const seen = new Set<string>()
     const pre = entryFromField('preChainControlDenied')
     if (pre) {
@@ -1451,10 +1497,24 @@ export function extractV8KernelStageContext(
       }
     }
   }
-  // A resolved spec control is still required; the scoped arms only supplement it (never substitute).
-  if (controlEntries.length > 0 && probeEntry && hydrated.controlScope !== undefined) {
+  // A resolved spec control is still required; the scoped arms only supplement it (never substitute). The pivot never
+  // hydrates `preChainControlDenied`: a denied host-declared same-route pre-chain arm (any arm) is its spec control.
+  const scoped =
+    probeEntry && hydrated.controlScope !== undefined
+      ? scopedV8ControlEntries(hydrated.controlScope, idx, probeEntry)
+      : []
+  const deniedArm = (e: HydratableEntry): boolean =>
+    isHttpDeniedOrNotFound(e.step.status) ||
+    (probeEntry !== undefined &&
+      isAnonymousPathLeavingRedirect(
+        transcriptEntryToControlExchange(e),
+        transcriptEntryToControlExchange(probeEntry),
+      ))
+  const specControl =
+    controlEntries.length > 0 || (family === 'cross_surface_pivot' && scoped.some(deniedArm))
+  if (specControl && probeEntry) {
     const seen = new Set([...controlEntries.map(e => e.exchangeId), probeEntry.exchangeId])
-    for (const e of scopedV8ControlEntries(hydrated.controlScope, idx, probeEntry)) {
+    for (const e of scoped) {
       if (seen.has(e.exchangeId)) continue
       seen.add(e.exchangeId)
       controlEntries.push(e)

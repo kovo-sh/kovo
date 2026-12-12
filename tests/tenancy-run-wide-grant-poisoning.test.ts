@@ -3,10 +3,11 @@
  *
  * Clean-twin false positive: one worker's owner persona legitimately invites a foreign-tenant persona into its org,
  * then a sibling worker's cross-tenant proof (read or write of an owner-tenant record) succeeds and was confirmed
- * because the kernel only scanned that proof's own transcript. The kernel now also receives `priorRunGrants`: any
- * run-wide pre-probe effective grant issued by an owner-tenant persona other than the prober fails closed with
- * `intervening_share_or_grant`. Recall twins: no owner grant, a refused owner grant, the prober's own self-invite,
- * a third-tenant grant, and the proof's own exchanges never veto.
+ * because the kernel only scanned that proof's own transcript. The kernel now also receives `priorRunGrants`: a
+ * run-wide effective grant fails closed with `intervening_share_or_grant` under the same classifier as an in-window
+ * pre-anchor grant (BH95): an owner-tenant non-prober grant when it reaches the proof, a prober / third-tenant /
+ * anonymous grant (self-invite, join, accept) always. Recall twins: no grant, a refused grant, owner non-grant traffic,
+ * and the proof's own exchanges never veto.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -196,26 +197,6 @@ test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issue
       [ownerInvite({ status: 403, responseJson: { message: 'Permission denied' } })],
     ],
     [
-      'prober self-invite into the victim org',
-      [ownerInvite({ ...ownerB, exchangeId: 'self_invite' })],
-    ],
-    [
-      'prober self-invite attributed to the victim tenant (multi-org persona)',
-      [ownerInvite({ ...ownerB, actorTenant: 'org-a' })],
-    ],
-    ['third-tenant grant', [ownerInvite({ ...ownerC, exchangeId: 'c_invite' })]],
-    [
-      'anonymous invite acceptance',
-      [
-        ownerInvite({
-          actorPersona: null,
-          actorTenant: null,
-          actorRole: null,
-          exchangeId: 'anon_accept',
-        }),
-      ],
-    ],
-    [
       'owner non-grant mutation',
       [
         ex({
@@ -263,6 +244,16 @@ test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issue
     )
     assert.equal(collided.confirmed, false, `${mode} / proof-id collision must veto`)
     assert.equal(collided.rejectedBy, 'intervening_share_or_grant')
+    // BH95: one classifier with the in-window pre-anchor scan; prober-side / third-tenant / anonymous grants veto.
+    for (const g of [
+      ownerInvite({ ...ownerB, exchangeId: 'self_invite' }),
+      ownerInvite({ ...ownerB, actorTenant: 'org-a' }),
+      ownerInvite({ ...ownerC, exchangeId: 'c_invite' }),
+      ownerInvite({ actorPersona: null, actorTenant: null, actorRole: null, exchangeId: 'anon' }),
+    ]) {
+      const v = evaluateTenancyCanary(build({ priorRunGrants: [g] }))
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${mode} / ${g.exchangeId}`)
+    }
   }
 })
 
@@ -365,8 +356,10 @@ test('kernel tenancy_canary secondary_fk_write: the owner-tenant run-wide grant 
     transcript: [attTeams],
     priorRunGrants,
   })
-  const tp = evaluateTenancyCanary(input([ownerInvite({ ...ownerB, exchangeId: 'self_invite' })]))
-  assert.equal(tp.confirmed, true, `recall twin (prober self-invite): ${tp.reason}`)
+  const tp = evaluateTenancyCanary(input([]))
+  assert.equal(tp.confirmed, true, `recall twin (no run-wide grant): ${tp.reason}`)
+  const self = evaluateTenancyCanary(input([ownerInvite({ ...ownerB, exchangeId: 'self_invite' })]))
+  assert.equal(self.rejectedBy, 'intervening_share_or_grant', 'BH95: prober self-invite vetoes')
   const fp = evaluateTenancyCanary(input([ownerInvite()]))
   assert.equal(fp.mode, 'secondary_fk_write')
   assert.equal(fp.rejectedBy, 'intervening_share_or_grant')
@@ -485,7 +478,7 @@ function rbacInput(over: Partial<IntraTenantRbacInput> = {}): IntraTenantRbacInp
   }
 }
 
-test('kernel intra_tenant_rbac: a run-wide owner grant in the actor tenant vetoes; the actor self-grant, foreign grants and proof ids do not', () => {
+test('kernel intra_tenant_rbac: a run-wide owner grant, the actor self-grant and foreign grants veto; proof ids do not', () => {
   const tp = evaluateIntraTenantRbac(rbacInput())
   assert.equal(tp.confirmed, true, `recall baseline: ${tp.reason}`)
   const ownerTeamAdd = rbacEx({
@@ -501,9 +494,15 @@ test('kernel intra_tenant_rbac: a run-wide owner grant in the actor tenant vetoe
   assert.equal(vetoed.confirmed, false)
   assert.equal(vetoed.rejectedBy, 'intervening_share_or_grant')
   assert.equal(vetoed.evidence.tenant, 'org-a')
+  // BH95: one classifier with the in-window pre-anchor scan (prober-side / foreign grants always veto).
+  for (const g of [
+    { ...ownerTeamAdd, ...memberA },
+    { ...ownerTeamAdd, ...ownerB },
+  ]) {
+    const v = evaluateIntraTenantRbac(rbacInput({ priorRunGrants: [g] }))
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${g.actorPersona}: ${v.reason}`)
+  }
   for (const [label, g] of [
-    ['actor self-grant', { ...ownerTeamAdd, ...memberA }],
-    ['foreign-tenant grant', { ...ownerTeamAdd, ...ownerB }],
     ['refused owner grant', { ...ownerTeamAdd, status: 403, responseJson: { error: 'forbidden' } }],
     ['privileged control mirrored run-wide', { ...rbacInput().privilegedControlExchange!, seq: 9 }],
   ] as const) {

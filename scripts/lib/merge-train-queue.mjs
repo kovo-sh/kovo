@@ -27,7 +27,7 @@
  * CLI:
  *   node scripts/lib/merge-train-queue.mjs enqueue --branch <b> [--sha <s>] [--stream <id>] [--repo <dir>]
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
- *                                                  [--priority critical|high|normal|low] [--skip-check]
+ *                                                  [--priority critical|high|normal|low|p0..p3] [--skip-check]
  *     Runs the pre-enqueue check (pre-enqueue-check.mts: graph-selected tests + tsc on the branch merged with
  *     current main, placed on the pool) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for
  *     already-gated tickets; a same-SHA re-enqueue of a queued / in-flight ticket skips it (`same_sha_ticket`).
@@ -51,7 +51,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './kovo-state-dir.mts'
-import { waitForTicket } from './merge-train-dag-wait.mts'
+import { followFreshMergeWait } from './merge-train-fresh-wait.mts'
+import { describeStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'
 import {
   KERNEL_MANIFEST_REL,
   isTrainSpecialPath as isKernelPath,
@@ -290,16 +291,21 @@ export function dequeueReadyBatch({
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
     const bound = size.sizeReadyBatch(q, soloSlots, now())
+    const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
     const { lane: picked, picked: ready } = lane.selectPriorityBatch(
       queued,
       lane.queueLastLane(q),
       Math.min(max, bound.n),
+      aging,
     )
     if (ready.length) {
       q.lastLane = picked
       if (picked !== 'critical') log(size.formatBatchSizeLine(bound, ready.length, queued.length))
       log(
-        `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}`,
+        `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}` +
+          (ready.some(e => lane.entryPriority(e) !== picked)
+            ? ` lane=${picked} (age-boosted)`
+            : ''),
       )
     }
     for (const e of ready) {
@@ -772,7 +778,8 @@ export async function runRollingTrain(opts, deps) {
 /** Share a daemon invocation across concurrently completing DAG nodes and wait for their exact tickets. */
 export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs }) {
   const file = queuePath(env)
-  const pins = new Map()
+  /** branch -> { sha, opts } of its last enqueue (run-scoped: dropped with the train). */
+  const tickets = new Map()
   let tick
   const kick = () => {
     tick ??= delay(COALESCE_MS)
@@ -815,45 +822,62 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
     }
   }
   // Same path merge-queue-daemon.mjs checks (its child inherits `env`); never kick a sweep while present.
-  const redLockFile = join(resolveKovoStatePath('gate', env), 'main-red.lock')
+  const gateDir = resolveKovoStatePath('gate', env)
+  const redLockFile = join(gateDir, 'main-red.lock')
+  // A live `--daemon` consumer wakes on our enqueue and drains: waiters then only re-read their ticket.
+  const standingFile = standingConsumerPath(gateDir)
+  // No-driver kick backoff is capped by the lone-ticket coalesce window (a sweep may hold it that long anyway).
+  const backoffCapMs = coalesceWindowMs(env)
+  // Long-lived waits re-enter on freshly loaded wait code when merge-train code changes (merge-train-fresh-wait.mts).
   const wait = (branch, sha) =>
-    waitForTicket(branch, sha, {
-      readTicket: b => readQueue(file).entries.find(e => e.branch === b),
-      redLock: () => (existsSync(redLockFile) ? describeRedLock(redLockFile) : null),
-      kick,
-      outcome,
-      say,
-      now: Date.now,
-      sleep: delay,
-      lockTimeoutMs,
-      lockPollMs,
-    })
-  return {
-    async enqueue(branch, { stream, preflightVerified, priority, lease, allowLedgers }) {
-      const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
-      if (!sha) return outcome(branch, 'MISSING', 1, 'finished branch tip does not resolve')
-      const skipPreflightReview = !preflightVerified && isNonKernelBranch(repo, 'main', sha)
-      const ticket = enqueueBranch(
-        {
-          branch,
-          sha,
-          stream,
-          preflightVerified,
-          skipPreflightReview,
-          priority,
-          lease,
-          allowLedgers,
-          mainSha: mainHead(repo),
-        },
-        { file },
-      )
-      pins.set(branch, sha)
+    followFreshMergeWait({ lockTimeoutMs, now: Date.now, say }, step =>
+      step.impl.waitForTicket(branch, sha, {
+        readTicket: b => readQueue(file).entries.find(e => e.branch === b),
+        redLock: () => (existsSync(redLockFile) ? describeRedLock(redLockFile) : null),
+        sweepDriver: () => describeStandingConsumer(standingFile),
+        backoffCapMs,
+        kick,
+        outcome,
+        say,
+        checkCode: step.checkCode,
+        now: Date.now,
+        sleep: delay,
+        lockTimeoutMs: step.lockTimeoutMs,
+        lockPollMs,
+      }),
+    )
+  // The ONE landing wait: always keyed by the branch's CURRENT tip (rev-parsed here), never a remembered SHA.
+  const enqueueTip = (branch, { stream, preflightVerified, priority, lease, allowLedgers }) => {
+    const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
+    if (!sha) return outcome(branch, 'MISSING', 1, 'finished branch tip does not resolve')
+    const prior = tickets.get(branch)
+    // A preflight attestation covers only the tree it reviewed: a rebased / repaired tip re-earns it.
+    const verified = preflightVerified && (!prior || prior.sha === sha)
+    const skipPreflightReview = !verified && isNonKernelBranch(repo, 'main', sha)
+    if (prior && prior.sha !== sha)
       say(
-        `[kovo-dispatch] MERGE_ENQUEUED job=${stream} sha=${sha.slice(0, 12)} state=${ticket.state}`,
+        `[kovo-dispatch] MERGE_REMERGE_TIP job=${stream} pinned=${prior.sha.slice(0, 12)} ` +
+          `tip=${sha.slice(0, 12)} (stale pin dropped; enqueueing the current tip)`,
       )
-      return wait(branch, sha)
-    },
-    resume: branch => (pins.has(branch) ? wait(branch, pins.get(branch)) : null),
+    const opts = { stream, preflightVerified: verified, priority, lease, allowLedgers }
+    tickets.set(branch, { sha, opts })
+    const ticket = enqueueBranch(
+      { branch, sha, ...opts, skipPreflightReview, mainSha: mainHead(repo) },
+      { file },
+    )
+    say(
+      `[kovo-dispatch] MERGE_ENQUEUED job=${stream} sha=${sha.slice(0, 12)} state=${ticket.state}`,
+    )
+    return wait(branch, sha)
+  }
+  return {
+    enqueue: async (branch, opts) => enqueueTip(branch, opts),
+    /**
+     * Re-merge after an auto-repair / red-main wait: re-enqueue at the branch's CURRENT tip with the first
+     * enqueue's ticket facts (stream, lease; priority kept by the queue). A same-SHA re-enqueue only re-queues a
+     * failed ticket once main moved, so an unchanged tip returns its honest verdict.
+     */
+    remerge: async branch => enqueueTip(branch, tickets.get(branch)?.opts ?? { stream: branch }),
   }
 }
 
@@ -921,7 +945,7 @@ export async function cli(argv) {
   }
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
-      ' [--priority critical|high|normal|low] [--skip-check]' +
+      ' [--priority critical|high|normal|low|p0..p3] [--skip-check]' +
       ' | status | red-lock-fields --run <id> [--gh bin]\n',
   )
   return 2

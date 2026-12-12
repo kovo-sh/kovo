@@ -11,7 +11,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -34,10 +34,12 @@ import {
 import type { LedgerRow } from '../scripts/bench-ledger.ts'
 import { buildHermeticTestEnv, prepareHermeticTestDir } from '../scripts/runtime-profile.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 // Consolidated from tests/r3-01-ci-sharding.test.ts.
-describe('CI fast-test sharding and verify.yml shard layout', () => {
+// Every case is a read-only --check-only run or owns its temp tests dir, so the cases overlap.
+describe('CI fast-test sharding and verify.yml shard layout', { concurrency: true }, () => {
   /**
    * R3-01 CI parallelization & sharding tests:
    *  1. `scripts/run-fast-tests.sh --shard 1/6 .. 6/6` forms an exact disjoint union of all fast
@@ -63,27 +65,14 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     return dir
   }
 
-  function runFastRunner(args: string[]) {
-    const res = spawnSync('bash', [RUN_FAST_TESTS_SH, '--suites-only', '--json', '--jobs', '2', ...args], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-      timeout: 60_000,
-    })
-    let parsed: Record<string, unknown> | null = null
-    try {
-      parsed = JSON.parse(res.stdout)
-    } catch {
-      parsed = null
-    }
-    return { status: res.status ?? 1, stdout: res.stdout, stderr: res.stderr, parsed }
-  }
+  type FastRunnerResult = { status: number; stdout: string; stderr: string; parsed: Record<string, unknown> | null }
 
   /**
-   * Async twin of `runFastRunner` for independent, read-only runner invocations: running them concurrently
+   * Runs `run-fast-tests.sh` asynchronously so independent runner invocations overlap: running them concurrently
    * keeps this file's wall time bounded on a contended gate host (each run is a full bash + node process).
    * Each run's process group is torn down after the test even if an assertion fails first.
    */
-  function runFastRunnerAsync(t: TestContext, args: string[]): Promise<ReturnType<typeof runFastRunner>> {
+  function runFastRunnerAsync(t: TestContext, args: string[]): Promise<FastRunnerResult> {
     return new Promise((resolveRun, rejectRun) => {
       const runnerArgs = [RUN_FAST_TESTS_SH, '--suites-only', '--json', '--jobs', '2', ...args]
       const { child } = spawnDisposable(t, 'bash', runnerArgs, {
@@ -168,9 +157,11 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     assert.deepEqual(repeat.parsed?.shardFiles, shardFileLists[0])
   })
 
-  test('R3-01: invalid --shard specs fail fast with non-zero exit', () => {
-    for (const bad of ['0/6', '7/6', 'abc', '1/0', '-1/6', '01/6', '2/', '/6', '1/2/3']) {
-      const res = runFastRunner(['--check-only', '--shard', bad])
+  test('R3-01: invalid --shard specs fail fast with non-zero exit', async (t) => {
+    const bads = ['0/6', '7/6', 'abc', '1/0', '-1/6', '01/6', '2/', '/6', '1/2/3']
+    const results = await Promise.all(bads.map(bad => runFastRunnerAsync(t, ['--check-only', '--shard', bad])))
+    for (const [i, bad] of bads.entries()) {
+      const res = results[i]!
       assert.notEqual(res.status, 0, `expected non-zero exit for --shard ${bad}`)
       assert.match(res.stderr, /invalid --shard/i, `expected error diagnostic for --shard ${bad}`)
     }
@@ -230,36 +221,14 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
       ],
     }, null, 2))
 
-    // Shard 1/2 runs ux-alpha + unit-a; ux-beta's quarantine entry must NOT trigger false stale/missing errors.
-    // Shard 2/2 runs ux-beta + unit-b; both shard runs are independent and execute concurrently.
-    const [s1, s2] = await Promise.all([
-      runFastRunnerAsync(t, ['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '1/2']),
-      runFastRunnerAsync(t, ['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '2/2']),
-    ])
-    assert.equal(s1.status, 0, `shard 1/2 should PASS: ${s1.stdout} ${s1.stderr}`)
-    assert.equal(s1.parsed?.ok, true)
-    assert.equal(s1.parsed?.fast, 2)
-    assert.equal(s1.parsed?.totalQuarantinedFail, 1)
-    assert.deepEqual(s1.parsed?.staleEntries, [])
-
-    // Shard 2/2 passes cleanly too.
-    assert.equal(s2.status, 0, `shard 2/2 should PASS: ${s2.stdout} ${s2.stderr}`)
-    assert.equal(s2.parsed?.ok, true)
-    assert.equal(s2.parsed?.fast, 2)
-    assert.equal(s2.parsed?.totalQuarantinedFail, 1)
-    assert.deepEqual(s2.parsed?.staleEntries, [])
-
-    // Global validation still catches an orphan nested test even when running shard 1/2.
-    const nestedDir = join(testsDir, 'nested')
+    // The orphan probe runs on an identical copy of the fixture (plus one nested orphan) so it never leaks into
+    // the shard runs; the over-cap probe only reads its own quarantine file. All four runs execute concurrently.
+    const orphanRoot = makeTempDir(t, 'r301-shard-orphan-')
+    cpSync(dir, orphanRoot, { recursive: true })
+    const orphanTestsDir = join(orphanRoot, 'tests')
+    const nestedDir = join(orphanTestsDir, 'nested')
     mkdirSync(nestedDir, { recursive: true })
     writeFileSync(join(nestedDir, 'orphan.test.ts'), 'export {}\n')
-    const orphanRes = runFastRunner(['--check-only', '--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '1/2'])
-    assert.notEqual(orphanRes.status, 0, 'sharded mode must still fail on orphan nested test')
-    const orphanErrors = (orphanRes.parsed?.errors as string[]) ?? []
-    assert.ok(orphanErrors.some(e => /orphan/i.test(e)), `expected orphan error: ${orphanErrors.join('; ')}`)
-    rmSync(nestedDir, { recursive: true, force: true })
-
-    // Global validation still enforces maxQuarantinedCases across all entries even in shard 1/2.
     const overCapQ = join(dir, 'QUARANTINE.overcap.json')
     writeFileSync(overCapQ, JSON.stringify({
       version: 2,
@@ -281,7 +250,39 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
         },
       ],
     }, null, 2))
-    const capRes = runFastRunner(['--check-only', '--tests-dir', testsDir, '--quarantine', overCapQ, '--now', '2026-11-26', '--shard', '1/2'])
+
+    // Shard 1/2 runs ux-alpha + unit-a; ux-beta's quarantine entry must NOT trigger false stale/missing errors.
+    // Shard 2/2 runs ux-beta + unit-b; both shard runs are independent and execute concurrently.
+    const orphanQ = join(orphanRoot, 'QUARANTINE.json')
+    const [s1, s2, orphanRes, capRes] = await Promise.all([
+      runFastRunnerAsync(t, ['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '1/2']),
+      runFastRunnerAsync(t, ['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '2/2']),
+      runFastRunnerAsync(t, [
+        '--check-only', '--tests-dir', orphanTestsDir, '--quarantine', orphanQ, '--now', '2026-11-26', '--shard', '1/2',
+      ]),
+      runFastRunnerAsync(t, [
+        '--check-only', '--tests-dir', testsDir, '--quarantine', overCapQ, '--now', '2026-11-26', '--shard', '1/2',
+      ]),
+    ])
+    assert.equal(s1.status, 0, `shard 1/2 should PASS: ${s1.stdout} ${s1.stderr}`)
+    assert.equal(s1.parsed?.ok, true)
+    assert.equal(s1.parsed?.fast, 2)
+    assert.equal(s1.parsed?.totalQuarantinedFail, 1)
+    assert.deepEqual(s1.parsed?.staleEntries, [])
+
+    // Shard 2/2 passes cleanly too.
+    assert.equal(s2.status, 0, `shard 2/2 should PASS: ${s2.stdout} ${s2.stderr}`)
+    assert.equal(s2.parsed?.ok, true)
+    assert.equal(s2.parsed?.fast, 2)
+    assert.equal(s2.parsed?.totalQuarantinedFail, 1)
+    assert.deepEqual(s2.parsed?.staleEntries, [])
+
+    // Global validation still catches an orphan nested test even when running shard 1/2.
+    assert.notEqual(orphanRes.status, 0, 'sharded mode must still fail on orphan nested test')
+    const orphanErrors = (orphanRes.parsed?.errors as string[]) ?? []
+    assert.ok(orphanErrors.some(e => /orphan/i.test(e)), `expected orphan error: ${orphanErrors.join('; ')}`)
+
+    // Global validation still enforces maxQuarantinedCases across all entries even in shard 1/2.
     assert.notEqual(capRes.status, 0, 'sharded mode must still enforce full maxQuarantinedCases cap')
     const capErrors = (capRes.parsed?.errors as string[]) ?? []
     assert.ok(capErrors.some(e => /quarantine cap exceeded/i.test(e)), `expected cap error: ${capErrors.join('; ')}`)
@@ -656,21 +657,32 @@ describe('ledger provenance, isolation, drift gate, and worker source hash', () 
       assert.equal(existsSync(join(REPO_ROOT, 'benchmarks/results/runs/r302-isolated-check.jsonl')), false)
     })
 
-    test('run-fast-tests.sh passes when writing to KOVO_LEDGER_ROOT and fails on benchmarks/results drift', (t) => {
-      const tmpTests = makeTmpDir(t, 'r302-drift-tests-')
-      // Disposable runner root (git repo + `scripts`/`node_modules` symlinks): the deliberate leak below lands
+    test('run-fast-tests.sh passes when writing to KOVO_LEDGER_ROOT and fails on benchmarks/results drift', async (t) => {
+      // Disposable runner roots (git repo + `scripts`/`node_modules` symlinks): the deliberate leak below lands
       // in its own benchmarks/results/, never in the shared checkout that concurrent runner subprocesses snapshot.
-      const runnerRoot = makeTmpDir(t, 'r302-drift-root-')
-      for (const entry of ['scripts', 'node_modules']) symlinkSync(join(REPO_ROOT, entry), join(runnerRoot, entry))
-      writeFileSync(join(runnerRoot, '.gitignore'), 'benchmarks/results/\n')
-      execFileSync('git', ['init', '-q'], { cwd: runnerRoot, stdio: 'ignore' })
-      const runnerScript = join(runnerRoot, 'scripts/run-fast-tests.sh')
-      const leakFile = join(runnerRoot, `benchmarks/results/runs/r302-synthetic-leak-${process.pid}.jsonl`)
+      // The clean and the leaking run each get their own root + tests dir, so both run concurrently.
+      const makeRunnerRoot = (prefix: string) => {
+        const root = makeTmpDir(t, prefix)
+        for (const entry of ['scripts', 'node_modules']) symlinkSync(join(REPO_ROOT, entry), join(root, entry))
+        writeFileSync(join(root, '.gitignore'), 'benchmarks/results/\n')
+        execFileSync('git', ['init', '-q'], { cwd: root, stdio: 'ignore' })
+        return root
+      }
+      const cleanTests = makeTmpDir(t, 'r302-drift-tests-')
+      const leakTests = makeTmpDir(t, 'r302-drift-leak-tests-')
+      const cleanRoot = makeRunnerRoot('r302-drift-root-')
+      const leakRoot = makeRunnerRoot('r302-drift-leak-root-')
+      const leakFile = join(leakRoot, `benchmarks/results/runs/r302-synthetic-leak-${process.pid}.jsonl`)
+      const runRunner = (root: string, testsDir: string) =>
+        spawnAsync(
+          t,
+          'bash',
+          [join(root, 'scripts/run-fast-tests.sh'), '--suites-only', '--tests-dir', testsDir, '--jobs', '1', '--json'],
+          { cwd: root, timeout: 120_000 },
+        )
 
       // 1. Clean test using KOVO_LEDGER_ROOT passes with zero drift
-      writeFileSync(
-        join(tmpTests, 'clean-ledger.test.ts'),
-        `
+      const cleanSource = `
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -680,22 +692,13 @@ test('writes inside KOVO_LEDGER_ROOT only', () => {
   assert.ok(process.env.KOVO_LEDGER_ROOT, 'KOVO_LEDGER_ROOT must be set by run-fast-tests.sh')
   writeFileSync(join(process.env.KOVO_LEDGER_ROOT!, 'isolated.jsonl'), '{"ok":true}\\n')
 })
-`,
-      )
+`
+      writeFileSync(join(cleanTests, 'clean-ledger.test.ts'), cleanSource)
 
-      const passRes = spawnSync(
-        'bash',
-        [runnerScript, '--suites-only', '--tests-dir', tmpTests, '--jobs', '1', '--json'],
-        { cwd: runnerRoot, encoding: 'utf8' },
-      )
-      assert.equal(passRes.status, 0, `expected clean run PASS: ${passRes.stderr}\n${passRes.stdout}`)
-      const passJson = JSON.parse(passRes.stdout) as { ok: boolean; ledgerDrift: string[] }
-      assert.equal(passJson.ok, true)
-      assert.deepEqual(passJson.ledgerDrift, [])
-
-      // 2. Rogue test leaking into benchmarks/results/runs/ fails fast-test drift gate
+      // 2. Rogue test leaking into benchmarks/results/runs/ (beside the same clean test) fails fast-test drift gate
+      writeFileSync(join(leakTests, 'clean-ledger.test.ts'), cleanSource)
       writeFileSync(
-        join(tmpTests, 'leaking-ledger.test.ts'),
+        join(leakTests, 'leaking-ledger.test.ts'),
         `
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -709,11 +712,12 @@ test('rogue leak into benchmarks/results/runs', () => {
 `,
       )
 
-      const failRes = spawnSync(
-        'bash',
-        [runnerScript, '--suites-only', '--tests-dir', tmpTests, '--jobs', '1', '--json'],
-        { cwd: runnerRoot, encoding: 'utf8' },
-      )
+      const [passRes, failRes] = await Promise.all([runRunner(cleanRoot, cleanTests), runRunner(leakRoot, leakTests)])
+      assert.equal(passRes.status, 0, `expected clean run PASS: ${passRes.stderr}\n${passRes.stdout}`)
+      const passJson = JSON.parse(passRes.stdout) as { ok: boolean; ledgerDrift: string[] }
+      assert.equal(passJson.ok, true)
+      assert.deepEqual(passJson.ledgerDrift, [])
+
       assert.notEqual(failRes.status, 0, 'leaking into benchmarks/results/runs/ MUST fail run-fast-tests.sh')
       const failJson = JSON.parse(failRes.stdout) as { ok: boolean; ledgerDrift: string[] }
       assert.equal(failJson.ok, false)

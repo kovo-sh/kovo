@@ -1,0 +1,436 @@
+/**
+ * Production host ports for `kovo seed` (`SeedCliDeps`, assembled by {@link createSeedCliDeps} for `scripts/cli.ts`).
+ *
+ *   - `observePin`: the host-observed recipe pin, never trusted from the recipe: `baseTreeSha256` over the git-listed
+ *     work tree (tracked + untracked-not-ignored paths, content-hashed as they are on disk), `composeSha256` over the
+ *     compose file bytes, and `registryBaseImageDigests` for every compose `image:` from the local Docker image store
+ *     (the lab never pulls: a missing image fails the pin).
+ *   - `bootFresh`: a fresh sandboxed stack through the shared `LabRunner` (rootless / cap-dropped per SANDBOX-RULE)
+ *     under a fresh boot generation id (the lab run id, stamped on every container as `dev.kovo.run`); the recipe's
+ *     `boot.env` is the primary service's t=0 env (`$ref(origin:<service>)` resolved by the lab).
+ *   - `attach`: a running loopback lab; its boot generation is read from the live Docker container publishing the
+ *     origin's port ({@link observeSeedOriginBootGeneration}: container id + start time), the SAME reader the scan
+ *     uses to admit a `--seed-manifest` against an external origin, so a restarted / recreated lab fails closed.
+ *
+ * `--compose-network` fails closed (`SEED_LAB_EXT_BRIDGE_UNAVAILABLE`): the `kovo-ext` sidecar on an operator network
+ * cannot reach the ext host's owner-only sockets yet, and silently booting without the mock services would seed a
+ * different stack than the one the operator named. The deterministic seed browser hook is not offered (browser
+ * recipe steps fail closed through the typed `unavailable` port).
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { lstat, readFile, readlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import { z } from 'zod'
+import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { LAB_LABELS } from '../../runtime/lab/lab-proxy-spec.ts'
+import { parseLabCompose } from '../../runtime/lab/lab-runner-boot.ts'
+import type { LabTargetHandle, StartLabTargetParams } from '../../runtime/lab/lab-runner-types.ts'
+import {
+  seedDrift,
+  type SeedBrowserPort,
+  type SeedRecipePin,
+} from '../../runtime/lab/seed-apply.ts'
+import { spawnDisposable } from '../../runtime/disposable-handles.ts'
+import { dockerEnv } from '../../runtime/sandbox/worker-backend.ts'
+import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
+import type { SeedCliDeps, SeedLabExec, SeedLabPort, SeedLabStack } from './seed-cli.ts'
+import { type SeedComposeTarget, SeedCliUsageError } from './seed-cli-args.ts'
+
+/** The Docker CLI the seed lab port drives (production: the lab supervisor's runner + an exit-status spawn). */
+export interface SeedDockerCli {
+  /** stdout of `docker <args>`; a non-zero exit throws. */
+  output(args: readonly string[], signal: AbortSignal): Promise<string>
+  /** Exit status of `docker <args>` (stdio discarded: exec output may carry seeded secrets). */
+  status(args: readonly string[], signal: AbortSignal): Promise<number>
+}
+
+/** The `LabRunner` surface a fresh seed boot needs. */
+export interface SeedLabRunner {
+  startLabTarget(params: StartLabTargetParams): Promise<LabTargetHandle>
+}
+
+/** Lifetime of the tokens the lab's mock IdP issues during a `kovo seed` apply (fixture token clock, not a run cap). */
+const SEED_LAB_MOCK_IDP_TOKEN_LIFETIME_MS = 3_600_000
+
+const SEED_BROWSER_UNAVAILABLE: SeedBrowserPort = {
+  kind: 'unavailable',
+  reason: 'the kovo seed CLI offers no deterministic browser hook; browser steps fail closed',
+}
+
+const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
+const COMPOSE_SERVICE_LABEL = 'com.docker.compose.service'
+const IMAGE_DIGEST_RE = /^sha256:[0-9a-f]{64}$/
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+// ------------------------------------------------------------------------------------------------ host tools
+
+interface HostToolResult {
+  readonly code: number
+  readonly stdout: Buffer
+  readonly stderr: string
+}
+
+/** Run a host tool in its own process group; the group is reaped on exit and on abort. */
+async function runHostTool(
+  cmd: string,
+  args: readonly string[],
+  opts: { signal: AbortSignal; env?: NodeJS.ProcessEnv; capture: boolean },
+): Promise<HostToolResult> {
+  opts.signal.throwIfAborted()
+  const teardown: Array<() => void | Promise<void>> = []
+  const { child, killGroup } = spawnDisposable({ defer: step => teardown.push(step) }, cmd, args, {
+    ...(opts.env ? { env: opts.env } : {}),
+    stdio: ['ignore', opts.capture ? 'pipe' : 'ignore', opts.capture ? 'pipe' : 'ignore'],
+  })
+  // An abort-time kill failure resurfaces from the `finally` teardown below (it re-runs the same group kill).
+  const onAbort = (): void => void killGroup('SIGTERM').catch(() => undefined)
+  opts.signal.addEventListener('abort', onAbort, { once: true })
+  const out: Buffer[] = []
+  const err: Buffer[] = []
+  child.stdout?.on('data', (chunk: Buffer) => out.push(chunk))
+  child.stderr?.on('data', (chunk: Buffer) => err.push(chunk))
+  try {
+    const code = await new Promise<number>((resolveCode, reject) => {
+      child.once('error', reject)
+      child.once('close', (status, signal) => {
+        if (opts.signal.aborted) reject(opts.signal.reason)
+        else if (status === null) reject(new Error(`${cmd} terminated by ${signal ?? 'a signal'}`))
+        else resolveCode(status)
+      })
+    })
+    opts.signal.throwIfAborted()
+    return { code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString('utf8').trim() }
+  } finally {
+    opts.signal.removeEventListener('abort', onAbort)
+    for (const step of teardown.splice(0)) await step()
+  }
+}
+
+/** Production Docker CLI: the lab supervisor's runner for output, an own-group spawn for exit statuses. */
+export function createSeedDockerCli(
+  output: (args: string[], signal?: AbortSignal) => Promise<string>,
+): SeedDockerCli {
+  return {
+    output: (args, signal) => output([...args], signal),
+    status: async (args, signal) =>
+      (await runHostTool('docker', args, { signal, env: dockerEnv(), capture: false })).code,
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ pin
+
+function composeRelativePath(target: SeedComposeTarget): string {
+  const rel = relative(target.repo, target.composeFile)
+  if (rel === '' || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`))
+    throw new SeedCliUsageError(
+      `--compose-file must live under --repo (got ${target.composeFile}).`,
+    )
+  return rel
+}
+
+async function fileDigest(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
+  return hash.digest('hex')
+}
+
+/** One pin row per git-listed path: its on-disk kind and content digest (a listed-but-deleted path pins as absent). */
+async function treeEntryDigest(repo: string, path: string): Promise<string> {
+  const abs = join(repo, path)
+  const stat = await lstat(abs).catch((err: NodeJS.ErrnoException) =>
+    err.code === 'ENOENT' ? null : Promise.reject(err),
+  )
+  if (stat === null) return 'absent'
+  if (stat.isSymbolicLink()) return `link:${await readlink(abs)}`
+  if (stat.isFile()) return `file:${(stat.mode & 0o111) !== 0 ? 'x' : '-'}:${await fileDigest(abs)}`
+  return 'dir' // a gitlink (submodule) checkout
+}
+
+/** sha256 over the git-listed work tree as it is on disk (tracked + untracked-not-ignored, sorted by path). */
+export async function observeBaseTreeSha256(repo: string, signal: AbortSignal): Promise<string> {
+  const listed = await runHostTool(
+    'git',
+    ['-C', repo, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate'],
+    { signal, capture: true },
+  )
+  if (listed.code !== 0)
+    throw new Error(
+      `seed pin: --repo ${repo} is not a git work tree (git ls-files exit ${listed.code}: ${listed.stderr})`,
+    )
+  const paths = [
+    ...new Set(
+      listed.stdout
+        .toString('utf8')
+        .split('\0')
+        .filter(p => p.length > 0),
+    ),
+  ].sort()
+  const tree = createHash('sha256')
+  for (const path of paths) {
+    signal.throwIfAborted()
+    tree.update(`${path}\0${await treeEntryDigest(repo, path)}\n`)
+  }
+  return tree.digest('hex')
+}
+
+const imageInspectSchema = z.tuple([z.array(z.string()).nullable(), z.string()])
+
+/** The local image's registry digest (sorted `RepoDigests`), else its content id; a missing image throws. */
+async function localImageDigest(
+  docker: SeedDockerCli,
+  image: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const raw = await docker.output(
+    ['image', 'inspect', '--format', '[{{json .RepoDigests}},{{json .Id}}]', image],
+    signal,
+  )
+  const [repoDigests, id] = imageInspectSchema.parse(JSON.parse(raw.trim()) as unknown)
+  const registry = [...(repoDigests ?? [])]
+    .sort()
+    .map(ref => ref.slice(ref.lastIndexOf('@') + 1))
+    .find(digest => IMAGE_DIGEST_RE.test(digest))
+  const digest = registry ?? id
+  if (!IMAGE_DIGEST_RE.test(digest))
+    throw new Error(`seed pin: image ${image} has no sha256 digest`)
+  return digest
+}
+
+async function observePin(
+  docker: SeedDockerCli,
+  target: SeedComposeTarget,
+  signal: AbortSignal,
+): Promise<SeedRecipePin> {
+  const rel = composeRelativePath(target)
+  const composeSha256 = createHash('sha256')
+    .update(await readFile(target.composeFile))
+    .digest('hex')
+  const compose = await parseLabCompose(
+    { runId: randomUUID(), environment: 'local-lab', repoDir: target.repo, signal },
+    { dockerComposeFile: rel },
+    {},
+  )
+  const images = [
+    ...new Set(
+      (compose?.services ?? []).flatMap(s => (s.normalized.image ? [s.normalized.image] : [])),
+    ),
+  ]
+  const registryBaseImageDigests: Record<string, string> = {}
+  for (const image of images.sort())
+    registryBaseImageDigests[image] = await localImageDigest(docker, image, signal)
+  return {
+    baseTreeSha256: await observeBaseTreeSha256(target.repo, signal),
+    composeSha256,
+    registryBaseImageDigests,
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ stacks
+
+type ContainerSelector =
+  | { readonly kind: 'kovo_lab'; readonly runId: string }
+  | { readonly kind: 'compose_project'; readonly project: string }
+
+function selectorFilters(selector: ContainerSelector, service: string): string[] {
+  switch (selector.kind) {
+    case 'kovo_lab':
+      return [
+        '--filter',
+        `label=${LAB_LABELS.run}=${selector.runId}`,
+        '--filter',
+        `label=${LAB_LABELS.service}=${service}`,
+      ]
+    case 'compose_project':
+      return [
+        '--filter',
+        `label=${COMPOSE_PROJECT_LABEL}=${selector.project}`,
+        '--filter',
+        `label=${COMPOSE_SERVICE_LABEL}=${service}`,
+      ]
+    default:
+      return assertNever(selector, 'Unhandled seed lab container selector')
+  }
+}
+
+async function exactlyOneContainer(
+  docker: SeedDockerCli,
+  filters: readonly string[],
+  what: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const ids = (await docker.output(['ps', '-q', '--no-trunc', ...filters], signal))
+    .split('\n')
+    .filter(Boolean)
+  if (ids.length !== 1)
+    throw new Error(`seed lab: ${what} matches ${ids.length} running containers (expected 1)`)
+  return ids[0] ?? ''
+}
+
+/** Structured `docker exec` (argv, no shell) into the one running container of `service`. */
+function labExec(docker: SeedDockerCli, selector: ContainerSelector | null): SeedLabExec {
+  return {
+    run: async ({ service, argv, signal }) => {
+      if (selector === null)
+        throw new Error(
+          `seed lab: the attached origin is not a compose service; cannot exec into ${service}`,
+        )
+      const id = await exactlyOneContainer(
+        docker,
+        selectorFilters(selector, service),
+        `service ${service}`,
+        signal,
+      )
+      return { exitCode: await docker.status(['exec', id, ...argv], signal) }
+    },
+  }
+}
+
+function refuseUnbridgedNetwork(target: SeedComposeTarget): void {
+  if (target.composeNetwork !== null)
+    throw new Error(
+      `SEED_LAB_EXT_BRIDGE_UNAVAILABLE: --compose-network ${target.composeNetwork} needs the kovo-ext sidecar to reach ` +
+        'the ext host sockets, which are owner-only; seed without --compose-network or bridge the mocks first.',
+    )
+}
+
+function recipeBootEnv(recipeText: string): Record<string, string> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(recipeText) as unknown
+  } catch {
+    throw seedDrift('pin', 'RECIPE_JSON_INVALID', '$', 'seed-recipe.json is not valid JSON')
+  }
+  return { ...parseSeedRecipe(raw).boot.env }
+}
+
+const inspectSchema = z.tuple([
+  z.string().min(1),
+  z.string().min(1),
+  z.record(z.string(), z.string()).nullable(),
+])
+
+/** Live boot generation of a loopback origin: the one Docker container publishing its port (id + start time). */
+export interface SeedOriginBoot {
+  readonly bootGenerationId: string
+  readonly composeProject: string | null
+  readonly composeService: string | null
+}
+
+/**
+ * Read the live boot generation of a running loopback lab origin from Docker (never from a published generation):
+ * exactly one running container must publish the origin's port; its id + `StartedAt` name the boot, so a restart or a
+ * recreate yields a new id. A non-loopback origin or an ambiguous / absent publisher fails closed.
+ */
+export async function observeSeedOriginBootGeneration(
+  docker: SeedDockerCli,
+  origin: string,
+  signal: AbortSignal,
+): Promise<SeedOriginBoot> {
+  const url = new URL(origin)
+  if (!LOOPBACK_HOSTS.has(url.hostname))
+    throw new Error(
+      `SEED_LAB_BOOT_UNATTESTED: ${url.origin} is not a loopback lab origin; its boot generation cannot be observed.`,
+    )
+  const port = url.port || (url.protocol === 'https:' ? '443' : '80')
+  const id = await exactlyOneContainer(
+    docker,
+    ['--filter', `publish=${port}`],
+    `origin ${url.origin}`,
+    signal,
+  )
+  const raw = await docker.output(
+    ['inspect', '--format', '[{{json .Id}},{{json .State.StartedAt}},{{json .Config.Labels}}]', id],
+    signal,
+  )
+  const [containerId, startedAt, labels] = inspectSchema.parse(JSON.parse(raw.trim()) as unknown)
+  return {
+    bootGenerationId: `docker-boot:${createHash('sha256').update(`${containerId}\0${startedAt}`).digest('hex')}`,
+    composeProject: labels?.[COMPOSE_PROJECT_LABEL] ?? null,
+    composeService: labels?.[COMPOSE_SERVICE_LABEL] ?? null,
+  }
+}
+
+/** The production seed lab port over the shared `LabRunner` and the host Docker CLI. */
+export function createSeedLabPort(input: {
+  runner: SeedLabRunner
+  docker: SeedDockerCli
+}): SeedLabPort {
+  const { runner, docker } = input
+  return {
+    observePin: ({ target, signal }) => observePin(docker, target, signal),
+    bootFresh: async ({ target, recipe, signal }): Promise<SeedLabStack> => {
+      refuseUnbridgedNetwork(target)
+      const env = recipe.kind === 'recipe' ? recipeBootEnv(recipe.recipeText) : {}
+      const bootGenerationId = randomUUID()
+      const handle = await runner.startLabTarget({
+        runId: bootGenerationId,
+        environment: 'local-lab',
+        repoDir: target.repo,
+        labConfig: { enabled: true, dockerComposeFile: composeRelativePath(target), env },
+        signal,
+      })
+      return {
+        baseOrigin: handle.origin,
+        // Host-reachable `$ref(origin:<service>)` targets: the primary (sidecar URLs live on the lab network only).
+        origins: new Map(
+          Object.entries(handle.baseUrls).filter(([, url]) => url === handle.origin),
+        ),
+        bootGenerationId,
+        exec: labExec(docker, { kind: 'kovo_lab', runId: bootGenerationId }),
+        browser: SEED_BROWSER_UNAVAILABLE,
+        dispose: () => handle.stop(),
+      }
+    },
+    attach: async ({ target, origin, signal }): Promise<SeedLabStack> => {
+      refuseUnbridgedNetwork(target)
+      const boot = await observeSeedOriginBootGeneration(docker, origin, signal)
+      const baseOrigin = new URL(origin).origin
+      return {
+        baseOrigin,
+        origins: new Map([[boot.composeService ?? 'primary', baseOrigin]]),
+        bootGenerationId: boot.bootGenerationId,
+        exec: labExec(
+          docker,
+          boot.composeProject === null
+            ? null
+            : { kind: 'compose_project', project: boot.composeProject },
+        ),
+        browser: SEED_BROWSER_UNAVAILABLE,
+        dispose: async () => undefined, // attached: the operator's lab keeps running
+      }
+    },
+  }
+}
+
+/** Production `kovo seed` deps: shared lab runner + Docker, the lab mock IdP seed, operator abort and stdio. */
+export function createSeedCliDeps(input: {
+  readonly lab: SeedLabPort
+  readonly signal: AbortSignal
+  readonly stdout: (line: string) => void
+  readonly stderr: (line: string) => void
+}): SeedCliDeps {
+  return {
+    lab: input.lab,
+    synth: {
+      kind: 'unavailable',
+      reason:
+        'SEED_SYNTH_DRIVER_UNAVAILABLE: no run-scoped model turn driver is wired into kovo seed synthesize',
+    },
+    ext: {
+      seed: {
+        issuer: 'http://mock-idp:8080/',
+        tokenLifetimeSec: SEED_LAB_MOCK_IDP_TOKEN_LIFETIME_MS / 1000,
+        captureBudgetBytes: CAPTURED_WIRE_VAULT_MAX_BYTES,
+      },
+      socketBaseDir: tmpdir(),
+      socketAccess: { kind: 'owner_only' },
+    },
+    signal: input.signal,
+    nowMs: () => Date.now(),
+    stdout: input.stdout,
+    stderr: input.stderr,
+  }
+}

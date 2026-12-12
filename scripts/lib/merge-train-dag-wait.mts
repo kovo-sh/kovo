@@ -7,6 +7,15 @@
  * child that died with an empty summary) is only a logged WAITING progress line: the queue still owns the
  * ticket and a later sweep lands or fails it. No sweep is kicked while the red lock is present.
  *
+ * Sweep ownership: while `sweepDriver()` names a live driver (the standing `merge-queue-daemon.mjs --daemon`
+ * consumer, merge-train-standing-consumer.mts, which wakes on every queue-file change) the waiter never kicks;
+ * it only re-reads its ticket every `lockPollMs`. With no driver it logs ONE fallback line and kicks
+ * `--once --queued-only` sweeps itself, backing off exponentially from `lockPollMs` up to `backoffCapMs` while
+ * consecutive sweeps report LOCK_BUSY / IDLE (another consumer holds the lock / nothing claimable yet).
+ *
+ * Code freshness: every loop iteration starts with `deps.checkCode()`; callers run the wait only through
+ * merge-train-fresh-wait.mts `followFreshMergeWait`, which reloads this module when merge-train code changes.
+ *
  * Exit invariant: exit 0 <=> the ticket reached `landed`, or `superseded` (a `fix-p0-<id>` ticket the train
  * dropped because its P0 closed elsewhere: post-merge-p0-superseded.mts; the stream stops cleanly).
  * When the deadline passes with the ticket still queued / in flight the branch is NOT on main, so the wait
@@ -26,6 +35,8 @@ const PAUSE_SWEEPS: ReadonlySet<string> = new Set([
   'CYCLE_FAILED',
   'STOPPED',
 ])
+/** Sweep results that grow the no-driver backoff (the kick was redundant). */
+const BACKOFF_SWEEPS: ReadonlySet<string> = new Set(['LOCK_BUSY', 'IDLE'])
 
 /** One `merge-queue-daemon.mjs --once --queued-only --json` result (status + optional detail). */
 export interface Sweep {
@@ -48,6 +59,8 @@ export interface WaitDeps<O> {
   readonly kick: () => Promise<Sweep>
   /** Description of `main-red.lock` when it is present, else null. */
   readonly redLock: () => string | null
+  /** Description of the live process that drives sweeps for this waiter (standing consumer), else null. */
+  readonly sweepDriver: () => string | null
   readonly outcome: (
     branch: string,
     status: string,
@@ -56,10 +69,17 @@ export interface WaitDeps<O> {
     logPath?: string | null,
   ) => O
   readonly say: (line: string) => void
+  /**
+   * Between-polls merge-train code freshness check (merge-train-fresh-wait.mts followFreshMergeWait): throws to
+   * hand the wait back for a reload from fresh files when the merge-train code fingerprint moved.
+   */
+  readonly checkCode: () => void
   readonly now: () => number
   readonly sleep: (ms: number) => Promise<unknown>
   readonly lockTimeoutMs: number
   readonly lockPollMs: number
+  /** Ceiling of the no-driver LOCK_BUSY / IDLE backoff (raised to `lockPollMs` when smaller). */
+  readonly backoffCapMs: number
 }
 
 function sweepReason(sweep: Sweep | undefined): string {
@@ -74,7 +94,12 @@ export async function waitForTicket<O>(branch: string, sha: string, deps: WaitDe
   const deadline = deps.now() + deps.lockTimeoutMs
   let sweep: Sweep | undefined
   let lastReason = ''
+  let kicking = false
+  let busy = 0 // consecutive LOCK_BUSY / IDLE kicks
+  const backoffMs = () =>
+    Math.min(Math.max(deps.lockPollMs, deps.backoffCapMs), deps.lockPollMs * 2 ** (busy - 1))
   for (;;) {
+    deps.checkCode() // every poll: a long wait must not keep stale merge-train code
     const ticket = deps.readTicket(branch)
     if (ticket?.sha !== sha)
       return deps.outcome(branch, 'UNRESOLVED', 1, 'queued head was replaced')
@@ -92,7 +117,13 @@ export async function waitForTicket<O>(branch: string, sha: string, deps: WaitDe
     if (!LIVE_STATES.has(ticket.state))
       return deps.outcome(branch, 'UNRESOLVED', 1, `unknown ticket state ${ticket.state}`)
     const red = deps.redLock()
-    const reason = red === null ? sweepReason(sweep) : `main is locked red (${red})`
+    const driver = red === null ? deps.sweepDriver() : null
+    const reason =
+      red !== null
+        ? `main is locked red (${red})`
+        : driver !== null
+          ? `sweeps driven by ${driver}`
+          : sweepReason(sweep)
     if (reason && reason !== lastReason)
       deps.say(
         `[kovo-dispatch] merge-train: WAITING ${branch} — ${reason}; ticket still ${ticket.state}`,
@@ -100,12 +131,26 @@ export async function waitForTicket<O>(branch: string, sha: string, deps: WaitDe
     lastReason = reason
     if (deps.now() >= deadline)
       return deps.outcome(branch, MERGE_STATUS.STILL_QUEUED, 1, `ticket=${ticket.state}`)
-    if (red !== null || (sweep !== undefined && PAUSE_SWEEPS.has(sweep.status))) {
+    if (red !== null || driver !== null) {
+      kicking = false
+      busy = 0
       await deps.sleep(deps.lockPollMs)
-      sweep = undefined // re-read the ticket (and the red lock) before the next kick
+      sweep = undefined
       continue
     }
+    if (sweep !== undefined && PAUSE_SWEEPS.has(sweep.status)) {
+      await deps.sleep(busy > 0 ? backoffMs() : deps.lockPollMs)
+      sweep = undefined // re-read the ticket, red lock and driver before the next kick
+      continue
+    }
+    if (!kicking)
+      deps.say(
+        `[kovo-dispatch] merge-train: no live standing consumer — ${branch} waiter kicks one-shot sweeps ` +
+          `(LOCK_BUSY/IDLE backoff ${deps.lockPollMs}..${Math.max(deps.lockPollMs, deps.backoffCapMs)}ms)`,
+      )
+    kicking = true
     sweep = await deps.kick()
+    busy = BACKOFF_SWEEPS.has(sweep.status) ? busy + 1 : 0
   }
 }
 
@@ -132,6 +177,7 @@ export async function waitForRepairLanding<O>(
 ): Promise<O> {
   const deadline = deps.now() + deps.lockTimeoutMs
   for (;;) {
+    deps.checkCode() // every poll: a long wait must not keep stale merge-train code
     const ticket = deps.readTicket(branch)
     if (ticket && LIVE_STATES.has(ticket.state)) {
       const out = await waitForTicket(branch, ticket.sha, {

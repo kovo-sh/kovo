@@ -681,7 +681,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
 
   // --- Feature 14: Multi-Container --internal LabRunner v4 & Wiring ---
 
-  test('T1-14a: labConfigSchema accepts v4 services, seedCommand, iastEnabled, iastRuntime', () => {
+  test('T1-14a: labConfigSchema accepts v4 services, iastEnabled, iastRuntime', () => {
     const parsed = labConfigSchema.safeParse({
       enabled: true,
       internalPort: 3000,
@@ -690,14 +690,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
         { name: 'app', dockerfile: 'Dockerfile', internalPort: 3000 },
         { name: 'postgres', image: 'postgres:16-alpine', internalPort: 5432 },
       ],
-      seedCommand: 'node scripts/seed.mjs',
       iastEnabled: true,
       iastRuntime: 'node',
     } as unknown)
     assert.equal(parsed.success, true, parsed.success ? '' : parsed.error.message)
     if (parsed.success) {
       assert.equal(parsed.data.services?.length, 2)
-      assert.equal(parsed.data.seedCommand, 'node scripts/seed.mjs')
       assert.equal(parsed.data.iastEnabled, true)
       assert.equal(parsed.data.iastRuntime, 'node')
     }
@@ -2624,26 +2622,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     )
     await runner.stopAll()
     await assertZeroKovoOrphans(runId)
-  })
-
-  test('T2-14b: LabRunner seedCommand populates synthetic personas into handle.seededPersonas', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-14b')
-    const runner = new LabRunner()
-    t.after(() => runner.stopAll())
-    const repo = makeTempDir(t, 'kovo-v4-seed-')
-    writeLabRepoFixture(repo)
-    writeFileSync(join(repo, 'seed.mjs'), `console.log(JSON.stringify({ personas: [{ handle: 'persona_a', roleLabel: 'Tenant A', authKind: 'bearer', secret: 'tok-a' }] }))`)
-    const runId = randomUUID()
-    const handle = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runner.startLabTarget({
-        runId,
-        environment: 'local-lab',
-        repoDir: repo,
-        labConfig: { enabled: true, dockerfile: 'Dockerfile', internalPort: 3000, healthPath: '/health', seedCommand: 'node seed.mjs' } as unknown as LabConfig,
-      }),
-    ) as unknown as V4LabTargetHandle
-    assert.ok(Array.isArray(handle.seededPersonas) && handle.seededPersonas.length >= 1)
-    await runner.stopAll()
   })
 
   test('T2-14c: LabRunner rebuildWithPatch swaps patched app container keeping origin stable', async (t) => {

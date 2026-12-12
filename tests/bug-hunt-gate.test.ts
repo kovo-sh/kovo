@@ -121,6 +121,7 @@ describe('bug-hunt diff gate', () => {
       'classFlushAlertsSkipped',
       'reason',
       'redLock',
+      'structuralEscalations',
     ])
   })
 

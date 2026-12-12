@@ -143,7 +143,11 @@ describe('pool-leases: cross-process ledger', () => {
       return true
     }) as typeof process.stderr.write
     try {
-      assert.deepEqual(leases.readLeaseSnapshot({ path }), { leases: [], lastPlacedAt: {} })
+      assert.deepEqual(leases.readLeaseSnapshot({ path }), {
+        leases: [],
+        lastPlacedAt: {},
+        gateDemand: null,
+      })
     } finally {
       process.stderr.write = origWrite
     }
@@ -157,7 +161,11 @@ describe('pool-leases: cross-process ledger', () => {
     const env = { KOVO_POOL_LEASES_OFF: '1', KOVO_POOL_LEASES_PATH: path }
     const spec = { jobKind: 'generic', pid: process.pid, ttlMs: 60_000, cores: 1, ramGb: 1 }
     assert.equal(seedLease({ env }, 'local', spec), null)
-    assert.deepEqual(leases.readLeaseSnapshot({ env }), { leases: [], lastPlacedAt: {} })
+    assert.deepEqual(leases.readLeaseSnapshot({ env }), {
+      leases: [],
+      lastPlacedAt: {},
+      gateDemand: null,
+    })
     // Under the node --test runner the operator's default ledger is never touched.
     assert.equal(leases.leasesDisabled({ NODE_TEST_CONTEXT: 'child-v8' }), true)
     assert.equal(

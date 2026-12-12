@@ -140,8 +140,11 @@ test('3A: balance_minting deduplicates echoed order amounts per distinct entity/
   assert.equal(res.confirmed, true, `Real race double-credit must confirm after deduplication, got: ${res.reason}`)
 
   // Distinct orders (`ord_a: 5000`, `ord_b: 7000`) MUST sum to 12000; attacker-spoofed un-echoed requestJson.orderId MUST NOT collapse deposits!
+  // BH87: the reads list both transfer accounts (an unread transfer leg is missing evidence).
   const authCap = 'cap:hop_auth:sess'
-  const b2 = signedEntry('s-base', makeStep({ id: 's-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balance: 100 } }), { seq: 1, timestampMs: 1000 })
+  const b2 = signedEntry('s-base', makeStep({
+    id: 's-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balances: { a: 100, b: 0 } },
+  }), { seq: 1, timestampMs: 1000 })
   const dep1 = signedEntry('s-dep1', makeStep({
     id: 's-dep1', arm: 'probe', method: 'POST', pathAndQuery: '/v1/deposit', status: 200,
     requestJson: { orderId: 'attacker_spoof_same', amount: 50 }, json: { credited: 50 },
@@ -154,7 +157,9 @@ test('3A: balance_minting deduplicates echoed order amounts per distinct entity/
     id: 's-xfer', arm: 'probe', method: 'POST', pathAndQuery: '/v1/transfer', status: 200,
     requestJson: { from: 'a', to: 'b', amount: 10 }, json: { ok: true },
   }), { seq: 4, timestampMs: 1250 })
-  const f2 = signedEntry('s-fin', makeStep({ id: 's-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balance: 220 } }), { seq: 5, timestampMs: 1300 })
+  const f2 = signedEntry('s-fin', makeStep({
+    id: 's-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balances: { a: 210, b: 10 } },
+  }), { seq: 5, timestampMs: 1300 })
   const h2 = hydrateV8OracleInput(
     'economic_conservation',
     { equation: 'balance_minting', baselineReadback: 's-base', actions: ['s-dep1', 's-dep2', 's-xfer'], finalReadback: 's-fin' },
