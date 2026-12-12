@@ -5,8 +5,11 @@
  *     receiver, inside a conditional block, or under an unrelated prefix never gates, and a dead factory binds nothing.
  *   - PHP `if (!<principal>) { header('Location: ...') } else { <body> }` verifies when the else arm holds the body
  *     and nothing operative follows; the clean negative controls (work after the if/else, no else arm, a non-redirect
- *     consequent, an `elseif` chain, a dispatch branch that falls through, a dispatch `if` arm whose sibling arm
- *     leaves while the guarded arm falls out of the `if`) are `vacuous_guard`.
+ *     consequent, an `elseif` chain, a dispatch `if` arm whose sibling arm leaves while the guarded arm falls out of
+ *     the `if`) are `vacuous_guard`.
+ *   - A `switch` holding a code-carrying fallthrough arm lowers wholly `Opaque` (the if-chain cannot express it without
+ *     duplicating statements), so no guard inside it verifies, the fallthrough arm's nor a breaking sibling arm's
+ *     (`no_role_guard_ast`, fail closed).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -149,6 +152,25 @@ const FILES: Readonly<Record<string, readonly string[]>> = {
     '            deleteRoom();',
     '        }',
     '        break;',
+    "    case 'other':",
+    '        otherRoom();',
+    '        break;',
+    '}',
+    'function redirectToLogin()',
+    '{',
+    '    header("Location: /login.php");',
+    '}',
+  ],
+  'modules/rooms-fallthrough.php': [
+    ...PHP_HEAD,
+    "switch ($_GET['mode']) {",
+    "    case 'delete':",
+    `        ${PHP_GUARD} // @fallthrough-sibling-arm`,
+    "            header('Location: login.php');",
+    '        } else {',
+    '            deleteRoom();',
+    '        }',
+    '        break;',
     "    case 'save':",
     `        ${PHP_GUARD} // @switch-fallthrough`,
     "            header('Location: login.php');",
@@ -157,10 +179,6 @@ const FILES: Readonly<Record<string, readonly string[]>> = {
     '        }',
     "    case 'other':",
     '        otherRoom();',
-    '}',
-    'function redirectToLogin()',
-    '{',
-    '    header("Location: /login.php");',
     '}',
   ],
 }
@@ -241,9 +259,20 @@ describe('guard-anchor nested Express router factories and PHP else-arm guards',
       ['@no-else', 'POST /modules/no-else.php'],
       ['@non-redirect', 'POST /modules/non-redirect.php'],
       ['@elseif-chain', 'POST /modules/elseif.php'],
-      ['@switch-fallthrough', 'POST /modules/rooms.php?mode=save'],
       ['@sibling-arm-leave', 'POST /modules/sibling-arm.php?mode=delete'],
     ] as const)
       assert.deepEqual(verify(marker, opKey), { verified: false, reason: 'vacuous_guard' }, marker)
+  })
+
+  it('a `switch` with a code-carrying fallthrough arm lowers Opaque: no guard in it verifies (fail closed)', () => {
+    for (const [marker, opKey] of [
+      ['@switch-fallthrough', 'POST /modules/rooms-fallthrough.php?mode=save'],
+      ['@fallthrough-sibling-arm', 'POST /modules/rooms-fallthrough.php?mode=delete'],
+    ] as const)
+      assert.deepEqual(
+        verify(marker, opKey),
+        { verified: false, reason: 'no_role_guard_ast' },
+        marker,
+      )
   })
 })
