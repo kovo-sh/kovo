@@ -498,6 +498,7 @@ describe('lab-runner and github-connector module split', () => {
     let seq = 0
     const docker: DockerRunner = async (args, _signal, role) => {
       assertSandboxRuleArgv(args, role ?? 'lab')
+      if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
       if (args[0] === 'network' || args[0] === 'volume' || args[0] === 'build' || args[0] === 'exec' || args[0] === 'ps') return ''
       if (args[0] === 'run') {
         const name = args[args.indexOf('--name') + 1]
