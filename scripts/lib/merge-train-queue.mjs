@@ -878,7 +878,10 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       }),
     )
   // The ONE landing wait: always keyed by the branch's CURRENT tip (rev-parsed here), never a remembered SHA.
-  const enqueueTip = (branch, { stream, preflightVerified, priority, lease, allowLedgers, landing }) => {
+  const enqueueTip = (
+    branch,
+    { stream, preflightVerified, priority, lease, allowLedgers, landing },
+  ) => {
     const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
     if (!sha) return outcome(branch, 'MISSING', 1, 'finished branch tip does not resolve')
     const prior = tickets.get(branch)

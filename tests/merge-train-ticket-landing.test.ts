@@ -5,7 +5,7 @@
  * Hermetic: temp git repo + bare origin, real merge-queue-daemon.mjs / merge-train-land.mts processes.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
   existsSync,
@@ -27,6 +27,7 @@ import {
   ticketLanding,
   withCycleLanding,
 } from '../scripts/lib/merge-batch-ticket-landing.mts'
+import { spawnDisposable } from './helpers/disposable.ts'
 import {
   liveStandingConsumer,
   standingConsumerPath,
@@ -213,18 +214,19 @@ test(
   { timeout: 5000 },
   async t => {
     const f = fixture(t)
-    const daemon = spawn(process.execPath, [join(scripts, 'merge-queue-daemon.mjs'), '--daemon'], {
-      cwd: f.repo,
-      env: { ...f.env, KOVO_MERGE_REMOTE_GATE: 'auto', KOVO_MERGE_GATE_PLACE_WAIT_SEC: '0' },
-      stdio: ['ignore', 'ignore', 'pipe'],
-    })
+    const { child: daemon } = spawnDisposable(
+      t,
+      process.execPath,
+      [join(scripts, 'merge-queue-daemon.mjs'), '--daemon'],
+      {
+        cwd: f.repo,
+        env: { ...f.env, KOVO_MERGE_REMOTE_GATE: 'auto', KOVO_MERGE_GATE_PLACE_WAIT_SEC: '0' },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      },
+    )
     let daemonErr = ''
-    daemon.stderr.setEncoding('utf8').on('data', c => (daemonErr += c))
+    daemon.stderr!.setEncoding('utf8').on('data', c => (daemonErr += c))
     const closed = once(daemon, 'exit')
-    t.after(async () => {
-      if (daemon.exitCode === null) daemon.kill('SIGKILL')
-      await closed
-    })
     const standing = standingConsumerPath(f.state)
     const registered = performance.now() + 2000
     while (liveStandingConsumer(standing)?.pid !== daemon.pid) {
@@ -235,7 +237,8 @@ test(
       await delay(20)
     }
     f.branch('quiet')
-    const lander = spawn(
+    const { child: lander } = spawnDisposable(
+      t,
       process.execPath,
       [
         join(scripts, 'lib', 'merge-train-land.mts'),
@@ -251,8 +254,8 @@ test(
       },
     )
     const land = { stdout: '', stderr: '' }
-    lander.stdout.setEncoding('utf8').on('data', c => (land.stdout += c))
-    lander.stderr.setEncoding('utf8').on('data', c => (land.stderr += c))
+    lander.stdout!.setEncoding('utf8').on('data', c => (land.stdout += c))
+    lander.stderr!.setEncoding('utf8').on('data', c => (land.stderr += c))
     const landTimer = setTimeout(() => lander.kill('SIGKILL'), 4000)
     const landed = once(lander, 'close')
     const until = async (what: string, ok: () => boolean) => {
