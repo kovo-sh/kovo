@@ -67,8 +67,13 @@ export function sharedCredentialExchange(
 }
 /** E2 (seed modes): attacker 2xx op returning the object unnamed, at ANY seq: an in-place write / delete never newly
  * exposes the victim object, and seq is completion-ordered (a racing read straddles the probe). C62: a same-tenant peer
- * claim (attacker tenant = the anchor's) counts only the prober persona's exchanges, never the victim persona's. */
+ * claim (attacker tenant = the anchor's) counts only the prober persona's exchanges, never the victim persona's.
+ * Derived probes (the probe is not a read operation, e.g. a generate / clone deriving from the victim object): a read
+ * operation that names the victim object is a separate read of the SOURCE, not the probe's own claim, so it counts when
+ * its response carries the exact canary itself (the object id alone is what such a read addresses, never a witness).
+ * A request carrying the canary literal is reflection and never counts. */
 function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
+  const derived = !w.probeFact.isReadOperation
   const peer =
     w.attackerTenant === normStr(w.anchor.actorTenant) ? normStr(w.probe.actorPersona) : null
   const toks = [
@@ -86,13 +91,16 @@ function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
       continue
     const f = w.graph.exchangesById.get(k)
     if (!f || !isHttp2xx(f.status) || sameConcreteTarget(f, w.probeFact)) continue
-    if (targetsExactObject(ex, w.victimId, f) || toks.some(t => requestContainsLiteral(f, t)))
-      continue
+    if (requestContainsLiteral(f, w.victimCanary)) continue
+    const named =
+      targetsExactObject(ex, w.victimId, f) || toks.some(t => requestContainsLiteral(f, t))
+    const sourceRead = named && derived && f.isReadOperation
+    if (named && !sourceRead) continue
     const text =
       f.responseJson !== undefined
         ? safeSerialize(stripErrorSubtrees(f.responseJson))
         : (ex.responseBody ?? '')
-    if (text.includes(w.victimCanary) || toks.some(t => boundedContains(text, t)))
+    if (text.includes(w.victimCanary) || (!sourceRead && toks.some(t => boundedContains(text, t))))
       return ex.exchangeId
   }
   return null
