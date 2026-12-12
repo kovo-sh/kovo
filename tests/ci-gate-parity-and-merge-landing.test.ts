@@ -128,6 +128,9 @@ describe('CI gate parity + merge-batch landing guard', { concurrency: true }, ()
       mkdirSync(join(env.repo, 'scripts', 'lib'), { recursive: true })
       for (const rel of [
         'scripts/run-fast-tests.sh',
+        // run-fast-tests.sh startup asserts the mise.toml node pin.
+        'scripts/lib/node-runtime-pin.mts',
+        'mise.toml',
         'scripts/test-tiers.ts',
         'scripts/runtime-profile.ts',
         // runtime-profile.ts import closure (canonical kovo-paths scratch layout).
