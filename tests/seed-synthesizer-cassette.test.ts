@@ -4,7 +4,7 @@
  * `verifySeededState`) against a fresh 127.0.0.1 app booted per proposal.
  */
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -17,8 +17,6 @@ import {
   type SeedExploreObservation,
 } from '../src/server/runtime/lab/seed-symbolic-recorder.ts'
 import {
-  SEED_RECIPE_FILE,
-  SEEDING_NEEDS_FILE,
   type SeedCleanRoomPort,
   type SeedExplorePort,
   type SeedSynthesizeInput,
@@ -382,7 +380,9 @@ describe('c57 seed synthesizer cassette', () => {
     if (result.outcome.kind !== 'accepted') return
     assert.equal(result.outcome.verify['seed.verify.whoami_distinct_ok'], 2)
     assert.equal(result.outcome.verify['seed.verify.owner_canaries_ok'], 1)
-    const recipeText = await readFile(join(root, 'out', SEED_RECIPE_FILE), 'utf8')
+    assert.equal(result.outcome.recipePath, join(root, 'out', 'seed-recipe.json'))
+    const recipeText = await readFile(result.outcome.recipePath, 'utf8')
+    assert.equal(result.outcome.recipeSha256, createHash('sha256').update(recipeText).digest('hex'))
     for (const [name, value] of Object.entries(RAW))
       assert.ok(!recipeText.includes(value), `raw ${name} in recipe`)
     assert.deepEqual(
@@ -392,7 +392,7 @@ describe('c57 seed synthesizer cassette', () => {
 
     // (d) zero declared needs: no SEEDING_NEEDS.md.
     assert.equal(result.seedingNeedsPath, null)
-    await assert.rejects(stat(join(root, 'out', SEEDING_NEEDS_FILE)), { code: 'ENOENT' })
+    await assert.rejects(stat(join(root, 'out', 'SEEDING_NEEDS.md')), { code: 'ENOENT' })
   })
 
   it('emits SEEDING_NEEDS.md only from verified file:line declare_need evidence', async t => {
@@ -427,12 +427,12 @@ describe('c57 seed synthesizer cassette', () => {
     const toolText = seen[1]!.messages.filter(m => m.role === 'tool').map(m => m.content)
     assert.match(toolText[1] ?? '', /NEED_EVIDENCE_UNVERIFIED: lib\/license\.ts:99/)
     assert.match(toolText[2] ?? '', /NEED_EVIDENCE_UNVERIFIED: \.\.\/escape\.ts:1/)
-    assert.equal(result.seedingNeedsPath, join(root, 'out', SEEDING_NEEDS_FILE))
+    assert.equal(result.seedingNeedsPath, join(root, 'out', 'SEEDING_NEEDS.md'))
     const md = await readFile(result.seedingNeedsPath, 'utf8')
     assert.match(md, /Evidence: `lib\/license\.ts:3`/)
     assert.match(md, /requireRsaLicense\(process\.env\.LICENSE_PEM\)/)
     assert.doesNotMatch(md, /license\.ts:99|escape\.ts/)
-    await assert.rejects(stat(join(root, 'out', SEED_RECIPE_FILE)), { code: 'ENOENT' })
+    await assert.rejects(stat(join(root, 'out', 'seed-recipe.json')), { code: 'ENOENT' })
   })
 
   it('compile rejects a recipe that carries a registered app-issued value literally', async () => {

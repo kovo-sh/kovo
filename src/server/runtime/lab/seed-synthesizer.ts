@@ -47,8 +47,8 @@ import {
 } from './seed-symbolic-recorder.ts'
 import { type SeedVerifyReport, verifySeededState } from './seed-verify.ts'
 
-export const SEED_RECIPE_FILE = 'seed-recipe.json'
-export const SEEDING_NEEDS_FILE = 'SEEDING_NEEDS.md'
+const SEED_RECIPE_FILE = 'seed-recipe.json'
+const SEEDING_NEEDS_FILE = 'SEEDING_NEEDS.md'
 
 // ------------------------------------------------------------------------------------------------ ports
 
