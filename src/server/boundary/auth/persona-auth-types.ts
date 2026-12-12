@@ -205,8 +205,17 @@ export interface PersonaSessionClone {
   dispose(): void
 }
 
+/**
+ * Who may stop a run's persona refreshers: `'run'` is run-scoped teardown (disposal, session close, a successor
+ * start superseding its predecessor); an `AbortSignal` stops them only while the start call that registered with
+ * that signal still owns the run's entry, so a superseded start settling late never tears down its successor.
+ */
+export type RunRefresherStopScope = 'run' | AbortSignal
+
 export interface RunRefresherControllerEntry {
   controller: AbortController
+  /** Owner token of the registering start call (its caller's signal, else its own controller's signal). */
+  owner: AbortSignal
   releaseKillSwitch: () => void
   releaseOuterSignal?: (() => void) | undefined
   personas?: Map<string, IsolatedPersonaTarget>

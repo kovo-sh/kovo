@@ -291,7 +291,7 @@ test('imported paste formats authenticate against a local app, refresh from cust
   assert.ok(clone)
   assert.equal(clone.headersFor(server.origin)?.Cookie, `sid=${jwt2}`)
   clone.dispose()
-  authManager.stopRunRefreshers(runId)
+  authManager.stopRunRefreshers(runId, 'run')
 
   // Verify sign-in (testPersonaAuth) replays the imported cookie and diffs it against the anonymous 401.
   const broker = new RequestBroker({

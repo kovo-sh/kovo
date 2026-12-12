@@ -12,6 +12,7 @@ import type {
   PersonaSessionRegistration,
   PlaywrightFormBrowserLike,
   RunRefresherControllerEntry,
+  RunRefresherStopScope,
   ValidatedCredentialTarget,
 } from './persona-auth-types.ts'
 import type { PersonaAuthManagerOptions } from './persona-auth.ts'
@@ -153,7 +154,7 @@ export abstract class PersonaAuthManagerBase {
       runTimers: this.runTimers,
       authenticatePersona: (...args) => this.authenticatePersona(...args),
       registerSession: (...args) => this.registerSession(...args),
-      stopRunRefreshers: runId => this.stopRunRefreshers(runId),
+      stopRunRefreshers: (runId, scope) => this.stopRunRefreshers(runId, scope),
     })
   }
 
@@ -570,13 +571,15 @@ export abstract class PersonaAuthManagerBase {
     )
   }
 
-  stopRunRefreshers(runId: string): void {
+  /** Stop a run's refreshers; an owner-token `scope` is a no-op unless that start call still owns the run entry. */
+  stopRunRefreshers(runId: string, scope: RunRefresherStopScope): void {
+    const ctrl = this.runControllers.get(runId)
+    if (scope !== 'run' && ctrl?.owner !== scope) return
     const timers = this.runTimers.get(runId)
     if (timers) {
       for (const timer of timers) clearInterval(timer)
       this.runTimers.delete(runId)
     }
-    const ctrl = this.runControllers.get(runId)
     if (ctrl) {
       this.runControllers.delete(runId)
       ctrl.releaseOuterSignal?.()
@@ -591,7 +594,7 @@ export abstract class PersonaAuthManagerBase {
   stopAll(): void {
     const allRunIds = new Set<string>([...this.runTimers.keys(), ...this.runControllers.keys()])
     for (const runId of allRunIds) {
-      this.stopRunRefreshers(runId)
+      this.stopRunRefreshers(runId, 'run')
     }
     this.runTimers.clear()
     this.runControllers.clear()

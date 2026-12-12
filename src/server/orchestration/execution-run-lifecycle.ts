@@ -188,7 +188,7 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
       this.evictCapabilityVault(runId)
     })
     actor.registerResource('persona-auth:stop', () => {
-      this.personaAuth.stopRunRefreshers(runId)
+      this.personaAuth.stopRunRefreshers(runId, 'run')
       this.runAuthStarted.delete(runId)
       const inflight = this.runAuthInFlight.get(runId)
       if (inflight) {
