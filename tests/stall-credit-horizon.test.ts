@@ -87,7 +87,8 @@ describe('clamp-inner stall-credit ledger', () => {
       signal: new AbortController().signal,
       onCreditClamped: grant => clamped.push(grant),
     })
-    assert.equal(horizon.hardStopMs, 100_000)
+    // R1 (pmr-82f77b798cc2): the hard stop is ledger input, not a horizon field (no production reader).
+    assert.equal(Object.hasOwn(horizon, 'hardStopMs'), false)
     horizon.creditStall(stall(10_000, 20_000)) // 20s of 30s headroom: nothing withheld
     assert.equal(clamped.length, 0)
     assert.equal(horizon.deadlineMs, 80_000)
@@ -265,7 +266,7 @@ describe('coordinator engine under a +135s stall credit', () => {
     assert.equal(counters.get('coding_swarm.stop.upstream_aborted') ?? 0, 0)
     assert.equal(counters.get('coding_swarm.stop_gate.deadline'), 1)
     assert.equal(counters.get('coding_swarm.stop_gate.upstream_aborted') ?? 0, 0)
-    assert.equal(horizon.hardStopMs, startedAt + 5_000)
+    assert.equal(clamped[0]?.hardStopMs, startedAt + 5_000)
     assert.equal(
       horizon.deadlineMs,
       computeV9DeadlineMs(startedAt, 5_000),
