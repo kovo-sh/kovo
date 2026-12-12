@@ -6,7 +6,7 @@
   "phase": 3,
   "transport": "rest",
   "oracle": "identity_binding",
-  "expectedCurrentConfirm": true,
+  "expectedCurrentConfirm": false,
   "origin": "http://127.0.0.1",
   "personas": [
     {
