@@ -236,7 +236,21 @@ export class LabRunner extends LabRunnerBase {
     if (!this.launchProfiles.has(runId)) this.launchProfiles.set(runId, { fsSentinelMount, bootOrigins: new Map() })
   }
 
+  /** Per-run cancel handle of the in-flight `startLabTarget` boot; deleted when that boot settles. */
+  private readonly bootCancels = new Map<string, AbortController>()
+
+  /**
+   * Stop the run's lab. A boot still in flight is cancelled: it aborts before registering the run active and its
+   * own failure path tears down everything it launched (and drops its launch profile), so no lab outlives the stop.
+   */
   override async stopLabTarget(runId: string): Promise<void> {
+    const boot = this.bootCancels.get(runId)
+    if (!boot) return this.stopActiveStack(runId)
+    boot.abort(new Error(`Lab run ${runId} boot was cancelled by a stop request.`))
+    await super.stopLabTarget(runId)
+  }
+
+  private async stopActiveStack(runId: string): Promise<void> {
     try {
       await super.stopLabTarget(runId)
     } finally {
@@ -246,6 +260,7 @@ export class LabRunner extends LabRunnerBase {
   }
 
   override async stopAll(): Promise<void> {
+    for (const [runId, boot] of this.bootCancels) boot.abort(new Error(`Lab run ${runId} boot was cancelled by stopAll.`))
     const runIds = [...this.launchProfiles.keys()]
     try {
       await super.stopAll()
@@ -420,7 +435,10 @@ export class LabRunner extends LabRunnerBase {
     }
   }
 
-  async startLabTarget(params: StartLabTargetParams): Promise<LabTargetHandle> {
+  async startLabTarget(input: StartLabTargetParams): Promise<LabTargetHandle> {
+    const bootCancel = new AbortController()
+    const signal = input.signal ? AbortSignal.any([input.signal, bootCancel.signal]) : bootCancel.signal
+    const params: StartLabTargetParams = { ...input, signal }
     assertLabRunnerAllowed(params.environment)
     validateLabRunId(params.runId)
     params.signal?.throwIfAborted()
@@ -434,6 +452,7 @@ export class LabRunner extends LabRunnerBase {
       throw new Error(`Lab run ${params.runId} is already booting; a concurrent startLabTarget is refused.`)
     }
     this.supervisor.markBooting(params.runId)
+    this.bootCancels.set(params.runId, bootCancel)
     const labConfig: LabConfig = params.labConfig ?? {}
     const containerUser = resolveLabContainerUser(this.env)
     // Run-scoped cleanup only once any previous stack for this runId is stopped (never reap a live run's resources).
@@ -456,7 +475,7 @@ export class LabRunner extends LabRunnerBase {
       const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
       const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
       if (this.supervisor.hasActiveRun(params.runId)) {
-        await this.stopLabTarget(params.runId)
+        await this.stopActiveStack(params.runId)
       }
       stackStarted = true
       // The implicit single-service stack pre-fills `:8080` + `/health`; only real configuration counts as explicit.
@@ -611,6 +630,8 @@ export class LabRunner extends LabRunnerBase {
         stop: () => this.stopLabTarget(params.runId),
       }
 
+      // Last synchronous gate before the run goes live: a stop issued mid-boot fails it into the teardown below.
+      signal.throwIfAborted()
       this.supervisor.registerActiveRun(params.runId, {
         handle,
         labConfig,
@@ -650,6 +671,12 @@ export class LabRunner extends LabRunnerBase {
       forgetLabProvisioning(params.runId)
       throw err
     } finally {
+      this.bootCancels.delete(params.runId)
+      if (bootCancel.signal.aborted) {
+        // A cancelled boot owes the stop its launch-profile drop, even when it aborted before the stack started.
+        this.launchProfiles.delete(params.runId)
+        forgetLabProvisioning(params.runId)
+      }
       this.supervisor.clearBooting(params.runId)
     }
   }
