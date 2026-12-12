@@ -240,6 +240,10 @@ const SPAWNERS: Record<
     decision: 'none',
     reason: 'writes a DAG + dry-run hint; never spawns',
   },
+  'scripts/blueprint-to-dag.mts': {
+    decision: 'none',
+    reason: "imports the dispatcher's DAG parsers; prints a --dag command, never spawns",
+  },
   'scripts/check-worker-brief.mjs': {
     decision: 'none',
     reason: 'brief lint imported by the dispatcher',
