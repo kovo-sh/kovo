@@ -320,7 +320,9 @@ describe('C55-K2 auth_state_machine: wording-free consent and confounders', () =
     const approve = ex('v', 2, 'alice', 'POST', '/q/9', 200, { v: 'WDJB-MJHT' }, { ok: true })
     expectReject(run([pair, approve, ...chain()]), 'victim_consent_present')
     const self = ex('v', 2, 'alice', 'POST', '/q/9', 200, { v: 'WDJB-XXXX' }, { ok: true })
-    const twin = run([pair, self, ...chain()])
+    // R3-05 c55-k2 review #4: once the attacker opened the pairing, any victim act may answer it (argument-free accept).
+    expectReject(run([pair, self, ...chain()]), 'victim_consent_present')
+    const twin = run([{ ...self, seq: 1 }, { ...pair, seq: 2 }, ...chain()])
     assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
   })
   test('an argument-carrying attacker GET in the window confounds; an inert attacker read does not', () => {
@@ -352,6 +354,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-identity-binding-client-nonce-follow-fp',
     'r305-c55k2-identity-binding-content-only-displacement-fp',
     'r305-c55k2-identity-binding-short-code-handoff-fp',
+    'r305-c55k2-identity-binding-argument-free-accept-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(

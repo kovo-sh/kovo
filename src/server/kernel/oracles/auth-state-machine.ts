@@ -23,6 +23,7 @@ import {
 import {
   artifacts,
   bindingTargets,
+  answersAttacker,
   CRED_HDRS,
   credAtoms,
   credKey,
@@ -510,10 +511,12 @@ export function evaluateAuthStateMachineOracle(
     // C55-K2 structural, not lexical: an inert read only consents on T's own operation; any other read (redirect or
     // argument-carrying approval link) does; a write does when aimed at the attacker / T's flow or when it submits an
     // out-of-band code (`untracedArtifact`); any act submitting a code the attacker was issued does (`handedCode`).
-    // Self-scoped writes precede the denied B, so they cannot explain N / T.
+    // Self-scoped writes precede the denied B, so they cannot explain N / T; an act after an attacker write or
+    // argument-carrying read may answer the request it opened (`answersAttacker`, R3-05 c55-k2 review #4).
     const consents =
       sameOp(ex, t) ||
       handedCode(graph, ex, attacker) ||
+      answersAttacker(graph, ex, attacker) ||
       (!isInertRead(graph, ex) && (ex.isReadOperation || onFlow(ex) || untracedArtifact(graph, ex)))
     if (!consents) continue
     return reject(

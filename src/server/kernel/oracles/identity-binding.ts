@@ -6,7 +6,7 @@
  * anon / third-party view; zero consent. C55-K2, no wordlists: F mints C', or submits an untraced binding artifact after
  * which R's root identity is displaced from the attacker's to the victim's (`identityDisplaced`), and
  * every non-attacker act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
- * (`untracedArtifact`). BH94: every window and chronology step compares host event order (`host-window.ts`), never
+ * (`untracedArtifact`), and none may follow an attacker write / argument-carrying read (`answersAttacker`). BH94: every window and chronology step compares host event order (`host-window.ts`), never
  * completion-ordered `seq` alone.
  */
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
@@ -145,6 +145,17 @@ export const isInertRead = (graph: EvidenceFactGraph, ex: FactExchange): boolean
   ex.isReadOperation &&
   !is3xx(ex.status) &&
   argumentViolation(ex, h => !SELF_READ_HDRS.has(h) && !correlationHeader(graph, ex, h)) === null
+/** R3-05 c55-k2 review #4: a non-attacker act is self-scoped only if it surely completed before every attacker act that is
+ * not an inert read. Once the attacker wrote or sent an argument (opened a link / join / device request), an
+ * argument-free accept of the pending request carries no target on the wire, whatever its wording, so it may consent. */
+export const answersAttacker = (
+  graph: EvidenceFactGraph,
+  ex: FactExchange,
+  attacker: string,
+): boolean =>
+  graph.exchanges.some(
+    y => y !== ex && y.canonicalActor === attacker && !precedes(ex, y) && !isInertRead(graph, y),
+  )
 /** Correlation header (request / trace id, client tag): its actor sends `h` on every one of its >= 2 exchanges, and the
  * value is never returned by an exchange that did not send it nor sent by another actor, so it names no target. A
  * one-off header (approval code) or a value issued on the wire (tenant / object id) never is. */
@@ -605,6 +616,16 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       'short / digit-free code handed across principals',
       ctx,
     )
+  // R3-05 c55-k2 review #4: a non-attacker act after an attacker write / argument-carrying read may answer the request it
+  // opened with no wire target (argument-free accept of the pending link / join / device request); only the canary mint
+  // is exempt. After the hand-off guards, so their pins keep their codes.
+  const answering = graph.exchanges.find(
+    ex =>
+      ex.canonicalActor !== attacker &&
+      !hostMinted(graph, ex) &&
+      answersAttacker(graph, ex, attacker),
+  )
+  if (answering) return consent(answering)
   // Structural pre-control consent, whatever its wording (every survivor precedes the control): a non-attacker write on
   // F's target (bindingTargets: names an attacker / victim-object id, hits F's operation, hands F an artifact) or any
   // act on F's operation. The victim's canary mint necessarily names c, so it is held to the attacker-only targets.

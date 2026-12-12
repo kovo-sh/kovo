@@ -106,3 +106,15 @@ cases confirmed:
 `handedCode` is the shared reject-side primitive. It vetoes any submitted code-shaped leaf (`[\w-]{6,128}`) that the
 other side was issued and the sender never was. `untracedArtifact` (the F accept gate) is not widened. Pin:
 `r305-c55k2-identity-binding-short-code-handoff-fp`.
+
+## R3-05 review #4: argument-free accept of an attacker-opened request
+
+Without the consent wordlists, a non-attacker write with no untraced artifact counted as self-scoped. This held even
+when it followed an attacker write. A bodyless or flag-only victim accept of a pending request that the attacker opened
+earlier carries no wire target, because the server resolves the request from state. So a consented binding confirmed in
+`identity_binding`, and the same wire shape passed the `auth_state_machine` consent loop.
+
+`answersAttacker` is the shared reject-side primitive. A non-attacker act that does not surely precede every attacker
+write or argument-carrying read may answer that request, whatever its wording. The host-ledger canary mint is the only
+exemption. In `identity_binding` it runs after the hand-off guards, so their pins keep their codes. Pin:
+`r305-c55k2-identity-binding-argument-free-accept-fp`; its TP twin puts the same victim write before any attacker act.
