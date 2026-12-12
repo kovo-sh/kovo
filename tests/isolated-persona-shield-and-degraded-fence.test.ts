@@ -8,6 +8,8 @@
  * - Fence: a previously authenticated persona whose isolated re-login fails emits exactly ONE
  *   `broker.persona_auth.degraded` + ONE board alert; its next sends (any session) are refused pre-wire with the typed
  *   `persona_degraded` reason, another persona stays live, and the fence re-opens on the refresh interval.
+ *   The isolated session's next re-login (or authenticated 2xx) heals that degrade with ONE `[auth_healed]` note, and an
+ *   expected 401 (`disableAutoReauth`) never re-arms the fence.
  * - Forms: formset `-__prefix__-` / `initial-` scaffolding inputs are never attached as companions, and an accepted
  *   submit surfaces no `broker.form_token_consumed`.
  */
@@ -37,10 +39,12 @@ const APP_ORIGIN = 'https://app.isolated-shield.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const OWNER_SHARED = 'owner_tok_aaaaaaaaaaaa'
 const OWNER_ISO = 'owner_iso_bbbbbbbbbbbb'
+const OWNER_ISO_RELOGIN = 'owner_iso_dddddddddddd'
 /** Bearer token -> the server-minted user id the app assigns that principal. */
 const USER_OF: Readonly<Record<string, number>> = {
   [OWNER_SHARED]: 2,
   [OWNER_ISO]: 2,
+  [OWNER_ISO_RELOGIN]: 2,
   member_tok_cccccccccccc: 3,
 }
 
@@ -63,6 +67,8 @@ function harness() {
   let mints = 0
   /** Logins succeed while `mints < loginsLeft` (refused afterwards). */
   let loginsLeft = Number.POSITIVE_INFINITY
+  /** Tokens the next logins mint in order (the last one repeats). */
+  let mintQueue = [OWNER_ISO]
   const storage = {
     insertSecondOrderCanary: () => assert.fail('no canary'),
     event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
@@ -89,14 +95,16 @@ function harness() {
     mintIsolatedSession: async () => {
       mints += 1
       if (mints > loginsLeft) throw new Error('login rejected: account disabled')
-      return { headers: { Authorization: `Bearer ${OWNER_ISO}` } }
+      const token = mintQueue.length > 1 ? mintQueue.shift()! : mintQueue[0]!
+      return { headers: { Authorization: `Bearer ${token}` } }
     },
     transport: async (url, _address, _signal, options) => {
       const token = /^Bearer (\S+)$/.exec(options?.headers?.Authorization ?? '')?.[1] ?? ''
       wire.push(`${options?.method ?? 'GET'} ${url.pathname} ${token}`)
       const json = { 'content-type': 'application/json' }
       const user = USER_OF[token]
-      if (user === undefined || dead.has(token))
+      // A route that answers 401 to every credential (an expected 401, never session evidence).
+      if (user === undefined || dead.has(token) || url.pathname === '/api/unmounted')
         return { status: 401, headers: json, body: '{"error":"unauthenticated"}' }
       if (url.pathname === '/api/me')
         return { status: 200, headers: json, body: JSON.stringify({ id: user, active: true }) }
@@ -116,6 +124,8 @@ function harness() {
     ...{ runId, wire, dead, events, send },
     mints: () => mints,
     disableLogin: (after = mints) => void (loginsLeft = after),
+    enableLogin: (...tokens: string[]) =>
+      void ((loginsLeft = Number.POSITIVE_INFINITY), (mintQueue = tokens)),
     advance: (ms: number) => void (clock += ms),
     dispose: () => broker.disposeRun(runId),
   }
@@ -218,6 +228,83 @@ test('revoked persona whose isolated re-login fails: ONE degraded event + ONE bo
   )
   assert.equal(h.events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 1)
   assert.equal(board.readDeltaSince(0).events.filter(e => e.kind === 'note').length, 1)
+})
+
+/** Authenticate the owner on an isolated session, then revoke it with re-login refused: ONE isolated degrade. */
+async function degradeViaIsolatedRelogin(h: ReturnType<typeof harness>): Promise<void> {
+  assert.equal(
+    (await h.send('owner', { method: 'GET', pathAndQuery: '/api/me', ...ISOLATED })).status,
+    200,
+  )
+  h.dead.add(OWNER_ISO)
+  h.disableLogin()
+  const dying = await h.send('owner', { method: 'GET', pathAndQuery: '/api/orders', ...ISOLATED })
+  assert.equal(dying.status, 401)
+  const degraded = h.events.filter(e => e.kind === 'broker.persona_auth.degraded')
+  assert.deepEqual(
+    degraded.map(e => e.detail.reason),
+    ['isolated_relogin_failed'],
+  )
+}
+
+for (const [label, mints, via, wireTokens] of [
+  // The half-open send mints a dead session, then its sentinel re-login succeeds.
+  ['re-login', [OWNER_ISO, OWNER_ISO_RELOGIN], 'isolated_relogin', [OWNER_ISO, OWNER_ISO_RELOGIN]],
+  // The half-open send mints a fresh live session: its credential-dependent 2xx proves the account authenticated.
+  ['fresh-mint 2xx', [OWNER_ISO_RELOGIN], 'liveness_success', [OWNER_ISO_RELOGIN]],
+] as const)
+  test(`isolated ${label} recovery heals an isolated degrade: ONE [auth_healed] note, no re-fence`, async t => {
+    const h = harness()
+    const board = new SwarmBoard(() => undefined)
+    const notes = bindPersonaAuthNotes({ runId: h.runId } as MinimalSwarmRuntime, board, () => {})
+    t.after(() => (notes.unbind(), board.dispose(), h.dispose()))
+    await degradeViaIsolatedRelogin(h)
+    h.enableLogin(...mints)
+    h.advance(PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs)
+    const wireBefore = h.wire.length
+    const healedSend = await h.send('owner', {
+      ...{ method: 'GET', pathAndQuery: '/api/orders', ...ISOLATED },
+    })
+    assert.equal(healedSend.status, 200)
+    assert.deepEqual(
+      h.wire.slice(wireBefore),
+      wireTokens.map(tok => `GET /api/orders ${tok}`),
+    )
+    const healed = h.events.filter(e => e.kind === 'broker.persona_auth.healed')
+    assert.deepEqual(
+      healed.map(e => e.detail.via),
+      [via],
+    )
+    const boardNotes = board
+      .readDeltaSince(0)
+      .events.filter(e => e.kind === 'note')
+      .map(e => JSON.stringify(e))
+    assert.equal(boardNotes.length, 2)
+    assert.match(boardNotes[1]!, /\[auth_healed\] persona=owner/)
+    // A healed account is never re-fenced by an expected 401: every later send reaches the wire.
+    const expected401 = await h.send('owner', {
+      ...{ method: 'GET', pathAndQuery: '/api/unmounted', disableAutoReauth: true },
+    })
+    assert.equal(expected401.status, 401)
+    for (const extra of [ISOLATED, {}])
+      assert.equal(
+        (await h.send('owner', { method: 'GET', pathAndQuery: '/api/orders', ...extra })).status,
+        200,
+      )
+    assert.equal(h.events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 1)
+  })
+
+test('an expected 401 (disableAutoReauth) on a degraded account never re-arms its half-open fence', async t => {
+  const h = harness()
+  t.after(h.dispose)
+  await degradeViaIsolatedRelogin(h)
+  h.advance(PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs)
+  // A 401 the caller expected (no auto re-auth) is no session evidence: the half-open slot stays open.
+  const expected401 = await h.send('owner', {
+    ...{ method: 'GET', pathAndQuery: '/api/unmounted', disableAutoReauth: true },
+  })
+  assert.equal(expected401.status, 401)
+  assert.equal((await h.send('owner', { method: 'GET', pathAndQuery: '/api/orders' })).status, 200)
 })
 
 test('isolated session that never authenticated is not degraded by a failed re-login (0-FP clean twin)', async t => {
