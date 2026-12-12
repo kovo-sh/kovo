@@ -160,6 +160,7 @@ const corpusDir = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpu
 for (const pin of [
   'r305-identity-binding-bh94-control-straddles-mint-fp',
   'r305-identity-binding-bh94-attacker-write-in-control-window-fp',
+  'r305-identity-binding-bh94-foreign-write-straddles-control-fp',
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(join(corpusDir, `${pin}.json`), 'utf8')) as {
