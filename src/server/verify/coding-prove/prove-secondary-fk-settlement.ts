@@ -4,7 +4,9 @@
  * The script names every hop (`kovo.bind` / `role:` tags) and the probe body leaf carrying the other tenant's foreign
  * key (`kovo.bind({ fkLeafPath })`); the host only RESOLVES those bindings against the round's recorded exchanges:
  *   - victim FK id: the scalar(s) at `fkLeafPath` (suffix match; RFC 6901 index segments pick one array element,
- *     unnamed array hops match every element) in the bound probe's JSON body,
+ *     unnamed array hops match every element) in the bound probe's body: the JSON body verbatim, else the
+ *     url-encoded / multipart text fields the shared protocol decoder (the kernel's own) yields, keyed verbatim
+ *     (`item[org_id]` stays one key; file parts are skipped),
  *     narrowed to the one value the victim anchor returned — a `kovo.adopt`-ed value of that anchor first, else a
  *     scalar leaf of the anchor's response; zero or several candidates fail closed;
  *   - victim anchor: the bound `victimSetup`, else the exchange the matching value was `kovo.adopt`-ed from;
@@ -13,6 +15,11 @@
  * tenancy, anchors, baselines, readbacks and ordering.
  */
 import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
+import {
+  decodeMultipartEnvelope,
+  decodeProtocolRequest,
+  MAX_JSON_PARSE_CHARS,
+} from '../../protocol/operation-ir.ts'
 import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
@@ -115,6 +122,43 @@ function fkLeafValuesOf(
   return { values: [...out], truncated }
 }
 
+/**
+ * The probe body {@link fkLeafValuesOf} scans: the JSON body verbatim, else the body fields of the shared wire decoder
+ * the kernel fact graph runs (`decodeProtocolRequest`: url-encoded / multipart form fields under their verbatim keys),
+ * minus every multipart file part. `truncated` when the decoder's multipart parse window clipped the body.
+ */
+function probeBodyRootOf(probe: RecordedProveExchange): {
+  readonly root: unknown
+  readonly truncated: boolean
+} {
+  if (probe.requestJson != null) return { root: probe.requestJson, truncated: false }
+  const body = probe.requestBody
+  if (typeof body !== 'string' || !body.trim()) return { root: undefined, truncated: false }
+  // Path only (no query): the fk leaf is a body leaf, never a query arg.
+  const { args } = decodeProtocolRequest({
+    origin: probe.origin,
+    method: probe.method,
+    path: probe.path,
+    headers: probe.requestHeaders,
+    body,
+  })
+  const fields = Object.entries(args)
+  if (fields.length === 0) return { root: undefined, truncated: body.length > MAX_JSON_PARSE_CHARS }
+  const contentType = Object.entries(probe.requestHeaders).find(
+    ([k]) => k.toLowerCase() === 'content-type',
+  )?.[1]
+  const env = decodeMultipartEnvelope(contentType, body)
+  const fileParts = new Set(
+    env?.boundarySource === 'header'
+      ? env.parts.flatMap(p => (p.name !== null && p.filename !== undefined ? [p.name] : []))
+      : [],
+  )
+  return {
+    root: Object.fromEntries(fields.filter(([k]) => !fileParts.has(k))),
+    truncated: false,
+  }
+}
+
 /** True iff `value` is a scalar leaf of `root` (bounded like {@link fkLeafValuesOf}; clipped => `null`). */
 function responseCarriesScalar(root: unknown, value: string): boolean | null {
   const { maxDepth, maxArrayElements } = SECONDARY_FK_SCAN_BUDGETS
@@ -166,20 +210,23 @@ export function planSecondaryFkSettlement(args: {
     }
   }
   const attackerTenant = norm(probe.actorTenant)
-  const scan = fkLeafValuesOf(probe.requestJson, fkLeafPath)
+  const body = probeBodyRootOf(probe)
+  const scan = body.truncated
+    ? { values: [], truncated: true }
+    : fkLeafValuesOf(body.root, fkLeafPath)
   if (scan.truncated) {
     args.onCounter?.('coding_prove.secondary_fk.leaf_scan_truncated')
     return {
       reasonCode: 'fk_leaf_scan_truncated',
-      hint: 'The probe JSON body exceeds SECONDARY_FK_SCAN_BUDGETS; send a smaller body.',
+      hint: 'The probe body exceeds SECONDARY_FK_SCAN_BUDGETS or the wire parse window; send a smaller body.',
     }
   }
   if (scan.values.length === 0) {
     return {
       reasonCode: 'fk_leaf_path_unresolved',
       hint:
-        `No scalar at fkLeafPath /${fkLeafPath.join('/')} in the probe JSON body (an array-index segment must ` +
-        'name an existing element of an array).',
+        `No scalar at fkLeafPath /${fkLeafPath.join('/')} in the probe body (JSON leaf or verbatim form field ` +
+        'key; an array-index segment must name an existing element of an array).',
     }
   }
   const tagged = exchanges.find(e => e.roleTag === 'victimSetup')
