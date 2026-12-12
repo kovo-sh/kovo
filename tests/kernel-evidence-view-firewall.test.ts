@@ -31,8 +31,11 @@ import { loadLayerMap } from '../scripts/lib/layer-map.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts/check-kernel-evidence-firewall.ts')
-/** Seeded pending size (S1b: 82 + main's later unmigrated protocol-state-mixed-race.ts); only shrinks toward `[]`. */
-const PENDING_CEILING = 83
+/**
+ * Seeded pending size (S1b: 82 + main's later unmigrated protocol-state-mixed-race.ts and protocol-state-reauth.ts);
+ * only shrinks toward `[]`.
+ */
+const PENDING_CEILING = 84
 /** Exempted evidence-view -> oracle edges at S1b (seal.ts normalizeHttpOrigin); only shrinks toward `[]`. */
 const ORACLE_IMPORT_CEILING = 1
 const VIEW_DIR = 'src/server/kernel/evidence-view/'

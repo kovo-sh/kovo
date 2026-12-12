@@ -39,6 +39,7 @@
     "src/server/kernel/oracles/protocol-state-mass-premise.ts",
     "src/server/kernel/oracles/protocol-state-mixed-race.ts",
     "src/server/kernel/oracles/protocol-state-readback.ts",
+    "src/server/kernel/oracles/protocol-state-reauth.ts",
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/query-differential.ts",
     "src/server/kernel/oracles/sca-corroborated-cve.ts",
