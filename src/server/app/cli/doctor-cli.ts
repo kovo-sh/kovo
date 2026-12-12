@@ -181,17 +181,11 @@ export function createDoctorProbes(ports: DoctorProbePorts): DoctorProbe[] {
 }
 
 function labBootSpecFinding(text: string | null): DoctorFinding {
-  if (text === null) {
-    return {
-      status: 'warn',
-      detail: `${LAB_BOOT_SPEC_PATH} not found`,
-      remediation: `Add ${LAB_BOOT_SPEC_PATH} (mode managed or attached) so kovo can boot or attach the lab.`,
-      command: null,
-    }
-  }
+  // The spec is optional and no boot path consumes it yet, so a missing file is not something to remediate.
+  if (text === null) return pass(`${LAB_BOOT_SPEC_PATH} not present (optional)`)
   // Lab boot-spec intake: byte-bounded (`LAB_BOOT_SPEC_MAX_BYTES`) before any parse, typed `LAB_BOOT_SPEC_*` codes.
   try {
-    const { spec } = readLabBootSpec(text)
+    const spec = readLabBootSpec(text)
     return pass(`${LAB_BOOT_SPEC_PATH} is valid (mode ${spec.mode})`)
   } catch (err) {
     if (err instanceof LabBootError) return invalidLabBootSpec(err.message)

@@ -1,7 +1,7 @@
 /**
  * `kovo.agent/v1` shared agent contract (`src/shared/agent-contract/`): bijective `0..9` exit algebra preserving the
- * `kovo scan --fail-on` `0` / `2` CI contract, closed JSON envelope, and closed `.kovo/lab-boot.json` spec + lock
- * schemas (`.strict()` rejection of unknown / privileged fields, root uid/gid rejection, `managed | attached`
+ * `kovo scan --fail-on` `0` / `2` CI contract, closed JSON envelope, and closed `.kovo/lab-boot.json` spec
+ * schema (`.strict()` rejection of unknown / privileged fields, root uid/gid rejection, `managed | attached`
  * exhaustiveness), plus `shared`-layer purity of the module's import graph.
  */
 import assert from 'node:assert/strict'
@@ -16,9 +16,7 @@ import {
   agentEnvelopeSchema,
   buildAgentEnvelope,
   exitCodeForStatus,
-  LAB_BOOT_LOCK_VERSION,
   LAB_BOOT_SPEC_VERSION,
-  labBootLockSchema,
   labBootSpecSchema,
   parseAgentEnvelope,
   statusForExitCode,
@@ -47,18 +45,6 @@ const attached = {
   mode: 'attached',
   origin: 'http://127.0.0.1:8080',
   ready: { path: '/' },
-} as const
-
-const DIGEST = 'a'.repeat(64)
-
-const managedLock = {
-  schemaVersion: LAB_BOOT_LOCK_VERSION,
-  mode: 'managed',
-  specSha256: DIGEST,
-  imageDigest: `sha256:${DIGEST}`,
-  buildEgress: 'none',
-  appPort: 3000,
-  user: { uid: 1000, gid: 1000 },
 } as const
 
 type Equal<A, B> =
@@ -212,38 +198,12 @@ describe('.kovo/lab-boot.json spec', () => {
     assert.equal(modesAreClosed, true)
     const modes = labBootSpecSchema.options.map(option => option.shape.mode.value)
     assert.deepEqual(modes.toSorted(), ['attached', 'managed'])
-    assert.deepEqual(
-      labBootLockSchema.options.map(option => option.shape.mode.value).toSorted(),
-      modes.toSorted(),
-    )
     for (const mode of ['compose', 'privileged', 'host', undefined]) {
       assert.throws(() => labBootSpecSchema.parse({ ...managed, mode }), String(mode))
     }
     assert.equal(describeLab(labBootSpecSchema.parse(managed)), 'managed:.:3000')
     assert.equal(describeLab(labBootSpecSchema.parse(attached)), 'attached:http://127.0.0.1:8080')
     assert.throws(() => labBootSpecSchema.parse({ ...attached, schemaVersion: 'kovo.lab-boot/v0' }))
-  })
-})
-
-describe('LabBootLock', () => {
-  test('pins resolved digests and an effective non-root user', () => {
-    assert.equal(labBootLockSchema.parse(managedLock).mode, 'managed')
-    assert.equal(
-      labBootLockSchema.parse({
-        schemaVersion: LAB_BOOT_LOCK_VERSION,
-        mode: 'attached',
-        specSha256: DIGEST,
-        origin: 'http://127.0.0.1:8080',
-      }).mode,
-      'attached',
-    )
-    const { user: _user, ...withoutUser } = managedLock
-    assert.throws(() => labBootLockSchema.parse(withoutUser))
-    assert.throws(() => labBootLockSchema.parse({ ...managedLock, user: { uid: 0, gid: 0 } }))
-    assert.throws(() => labBootLockSchema.parse({ ...managedLock, imageDigest: DIGEST }))
-    assert.throws(() => labBootLockSchema.parse({ ...managedLock, specSha256: 'A'.repeat(64) }))
-    assert.throws(() => labBootLockSchema.parse({ ...managedLock, privileged: true }))
-    assert.throws(() => labBootLockSchema.parse({ ...managedLock, buildEgress: undefined }))
   })
 })
 

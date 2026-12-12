@@ -5,7 +5,6 @@
  * - `resolveLabConfigBootSource` refuses legacy persisted rows that would need a guessed start command
  *   (`LAB_START_COMMAND_REQUIRED`).
  */
-import { createHash } from 'node:crypto'
 import { labBootSpecSchema } from '../../../shared/agent-contract/lab-boot.ts'
 import type { LabBootSpec } from '../../../shared/agent-contract/lab-boot.ts'
 import { LAB_BOOT_SPEC_MAX_BYTES } from '../../run-safety-budgets.ts'
@@ -16,14 +15,8 @@ import type { LabConfig } from './lab-proxy-spec.ts'
 // Spec intake
 // ---------------------------------------------------------------------------
 
-export interface ReadLabBootSpec {
-  spec: LabBootSpec
-  /** sha256 of the exact bytes read; pinned by the `LabBootLock` so a spec edit is detected on replay. */
-  specSha256: string
-}
-
 /** Byte-bounded spec intake: oversize input is rejected unparsed; malformed JSON / schema fails with a typed code. */
-export function readLabBootSpec(raw: string | Uint8Array): ReadLabBootSpec {
+export function readLabBootSpec(raw: string | Uint8Array): LabBootSpec {
   const bytes = typeof raw === 'string' ? Buffer.from(raw, 'utf8') : Buffer.from(raw)
   if (bytes.byteLength > LAB_BOOT_SPEC_MAX_BYTES) {
     throw new LabBootError(
@@ -47,7 +40,7 @@ export function readLabBootSpec(raw: string | Uint8Array): ReadLabBootSpec {
       `lab boot spec failed validation: ${parsed.error.message}`,
     )
   }
-  return { spec: parsed.data, specSha256: createHash('sha256').update(bytes).digest('hex') }
+  return parsed.data
 }
 
 // ---------------------------------------------------------------------------
