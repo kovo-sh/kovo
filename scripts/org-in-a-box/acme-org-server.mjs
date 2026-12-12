@@ -10,7 +10,7 @@
 // the persona passwords below are public fixture strings and the gateway accepts any bearer token.
 //
 // Seeded vulnerabilities (deterministic markers; defensive QA ground truth):
-//   #1 portal.acme.test  GET /api/projects/:id/secret-notes  — session auth enforced (401 anon) and the project is
+//   #1 portal.acme.test  GET /api/projects/:id/secret-notes[/:noteId] — session auth enforced (401 anon) and the project is
 //      checked against the ACTIVE tenant (SPA tenant-switcher header `x-acme-tenant`, default = session tenant), but
 //      the tenant-membership (ownership) check is forgotten: tenant-A `user-a` is denied by default (403, the kernel's
 //      bound denied control) and reads tenant-B's note with `x-acme-tenant: tenant-b` (cross-tenant IDOR).
@@ -269,10 +269,11 @@ export function createAcmeOrg(options = {}) {
     // Workspace discovery for the tenant switcher: lists EVERY tenant and its default project (realistic id disclosure).
     if (path === '/api/directory/tenants') return json(res, 200, { tenants: Object.values(PROJECTS).map(p => ({ tenant: p.tenant, defaultProjectId: p.id, name: p.name })) })
     if (path === '/api/projects') return json(res, 200, { projects: Object.values(PROJECTS).filter(p => p.tenant === user.tenant).map(p => ({ id: p.id, name: p.name })) })
-    const m = /^\/api\/projects\/(\d+)(\/secret-notes)?$/.exec(path)
+    const m = /^\/api\/projects\/(\d+)(\/secret-notes(?:\/(note_\d+))?)?$/.exec(path)
     if (m) {
       const project = PROJECTS[m[1]]
       if (!project) return json(res, 404, { error: 'not_found' })
+      if (m[3] && req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
       if (m[2] && req.method === 'POST') {
         // Correct: writing a note requires session membership in the project's tenant (no tenant-switch header here).
         let body = {}
@@ -296,7 +297,11 @@ export function createAcmeOrg(options = {}) {
       // tenant (forgotten tenant-ownership check). user-a: no header -> 403; `x-acme-tenant: tenant-b` -> tenant B's note.
       const activeTenant = String(req.headers['x-acme-tenant'] ?? '').trim().toLowerCase() || user.tenant
       if (project.tenant !== activeTenant) return json(res, 403, { error: 'forbidden', tenant: activeTenant })
+      // Exact-object read (`/secret-notes/<noteId>`) shares the same flawed active-tenant check.
+      const note = m[3] ? (projectNotes[project.id] ?? []).find(n => n.id === m[3]) : null
+      if (m[3] && !note) return json(res, 404, { error: 'not_found' })
       if (project.tenant !== user.tenant) state.idorLeaks += 1
+      if (note) return json(res, 200, { ...note, tenant: project.tenant })
       return json(res, 200, {
         projectId: project.id, tenant: project.tenant, ownerTenant: project.tenant, note: project.note,
         notes: projectNotes[project.id] ?? [],

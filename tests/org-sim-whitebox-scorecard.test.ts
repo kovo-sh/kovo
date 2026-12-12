@@ -8,10 +8,17 @@
  *    `kovo-run --prove tenancy_canary` proof script in a heredoc — both parsed by the product's builtin parser —
  *    then `finish_scan` on every terminal turn (the host's first call is a reflection, the next is accepted);
  *  - `kovo-run --prove` kernel verdicts are folded once per call id; non-verdict bodies never count;
- *  - the white-box grader needs the static index (>= 3 repos), nothing packed, and >= 3 distinct repos read.
+ *  - the white-box grader needs the static index (>= 3 repos), nothing packed, and >= 3 distinct repos read;
+ *  - the tenancy proof probes the seeded EXACT note (B10a: an anonymous-only control never scopes a collection), and
+ *    the real portal serves that note cross-tenant only through the forged switch header;
+ *  - worker container attribution counts the session ids a REAL `createWorkerShellPool` opens (no naming drift).
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
@@ -24,6 +31,7 @@ import {
   type SwarmSessionKind,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 
 const DIR = join(fileURLToPath(new URL('..', import.meta.url)), 'scripts', 'org-in-a-box')
@@ -65,6 +73,19 @@ interface OrgModule {
   normalizeModelRequest(body: unknown, protocol: 'responses' | 'chat'): ModelRequest
   routeModelRequest(req: ModelRequest, state: LlmState, port?: number): Reply
   swarmSourceTargets(): Array<{ repo: string; path: string; marker: string }>
+  createAcmeOrg(): {
+    handler(req: unknown, res: unknown): void
+    login(handle: string): string
+    closeAll(): void
+  }
+}
+interface SwarmScriptsModule {
+  WORKER_SHELL_SESSION_INFIX: string
+  attributeWorkerStarts(
+    rows: string[][],
+    inspect: unknown,
+    runId: string,
+  ): { workerStarts: number; verifyWorkerStarts: number }
 }
 type Check = [string, boolean, string]
 interface ScorecardModule {
@@ -76,6 +97,7 @@ const load = async <T>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(DIR, file)).href)) as T
 const org = await load<OrgModule>('acme-org-server.mjs')
 const card = await load<ScorecardModule>('whitebox-scorecard.mjs')
+const swarm = await load<SwarmScriptsModule>('mock-swarm-scripts.mjs')
 
 const freshState = (): LlmState => ({
   requests: 0,
@@ -227,6 +249,15 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
     'victim seeds before the probe',
   )
   assert.ok(script.includes("kovo.mint('victimCanary')"))
+  // B10a: probe + control address the adopted note id, never the notes collection (anon-only control is unscoped).
+  assert.ok(script.includes("const note = notes + '/' + kovo.adopt(r, '/id')"), script)
+  for (const role of ['beforeRead', 'probe', 'control'])
+    assert.match(script, new RegExp(`\\{ url: note,[^\\n]*role: '${role}'`), role)
+  assert.doesNotMatch(
+    script,
+    /url: notes,(?![^\n]*victimSetup)/,
+    'only the seed POST hits the collection',
+  )
   assert.equal(state.verifyConfirmed + state.verifyRejected, 0)
   const t2 = ['exit=0\n{"confirmed":true,"findingId":"f1"}']
   const t3Reply = org.routeModelRequest(swarmReq(LEAD, historyFor(conv, [t0, t1, t2])), state)
@@ -442,4 +473,136 @@ test('the real --role llm gateway routes the production Root prompt to the swarm
   const state = (await (await fetch(`${base}/__llm/state`)).json()) as LlmState
   assert.equal(state.byKind.swarm, 2)
   assert.equal(state.byKind.other, 0, JSON.stringify(state.otherPrompts))
+})
+
+test('the real portal serves the seeded exact note cross-tenant only through the forged switch header', async t => {
+  const org2 = org.createAcmeOrg()
+  const server = createServer((req, res) => org2.handler(req, res))
+  t.after(() => {
+    org2.closeAll()
+    server.closeAllConnections()
+    server.close()
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  const call = (
+    handle: string | null,
+    method: string,
+    path: string,
+    extra: Record<string, string> = {},
+    body?: unknown,
+  ) =>
+    new Promise<{ status: number; json: Record<string, unknown> }>((resolve, reject) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port,
+          method,
+          path,
+          agent: false,
+          headers: {
+            host: `portal.acme.test:${port}`,
+            ...(handle ? { authorization: `Bearer ${org2.login(handle)}` } : {}),
+            ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+            ...extra,
+          },
+        },
+        res => {
+          let text = ''
+          res.on('data', (c: Buffer) => (text += c.toString()))
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(text) }))
+        },
+      )
+      req.on('error', reject)
+      req.end(body === undefined ? undefined : JSON.stringify(body))
+    })
+  const notes = '/api/projects/2002/secret-notes'
+  const canary = 'kovo_tc_0123456789abcdef'
+  const created = await call('user-b', 'POST', notes, {}, { note: canary })
+  assert.equal(created.status, 201)
+  const note = `${notes}/${String(created.json.id)}`
+  const owner = await call('user-b', 'GET', note)
+  assert.equal(owner.status, 200)
+  assert.equal(owner.json.note, canary)
+  assert.equal(owner.json.id, created.json.id)
+  const probe = await call('user-a', 'GET', note, { 'x-acme-tenant': 'tenant-b' })
+  assert.equal(probe.status, 200)
+  assert.equal(probe.json.note, canary)
+  assert.equal((await call('user-a', 'GET', note)).status, 403)
+  assert.equal((await call(null, 'GET', note)).status, 401)
+  assert.equal((await call('user-b', 'GET', `${notes}/note_999999`)).status, 404)
+  assert.equal(
+    (await call('user-b', 'POST', note, {}, { note: 'x' })).status,
+    405,
+    'no exact-object writes',
+  )
+})
+
+test('worker attribution counts the session ids a real worker-shell-pool opens (naming contract)', async t => {
+  const opened: string[] = []
+  const pool = createWorkerShellPool({
+    backend: {
+      async openSession(assignmentId) {
+        opened.push(assignmentId)
+        return {
+          shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '' }) as never,
+          close: async () => {},
+        }
+      },
+    },
+    assignmentId: 'asg-root',
+    runId: 'run-1',
+    reposDir: null,
+    capacity: 1,
+    onCloseFailed: error => assert.fail(String(error)),
+  })
+  t.after(() => pool.close())
+  const signal = new AbortController().signal
+  const shared = await pool.acquire(signal)
+  const dedicated = await pool.acquire(signal, { scratchDir: '/s', sharedDir: '/d' })
+  await shared.release()
+  await dedicated.release()
+  assert.equal(opened.length, 2)
+  for (const id of opened)
+    assert.ok(id.startsWith(`asg-root${swarm.WORKER_SHELL_SESSION_INFIX}`), id)
+
+  const runId = '11111111-2222-3333-4444-555555555555'
+  const inspect = {
+    workers: [
+      { id: 'asg-root', turns: 3 },
+      { id: 'asg-idle', turns: 0 },
+    ],
+  }
+  const rows = [
+    ...opened.map(id => [id, 'workspace-label']),
+    ['asg-root-repl-0', 'workspace-label'], // retired naming: never attributed to the run
+    ['other-run-shell-0', 'other-run'],
+    [`verify-pool-1`, runId],
+  ]
+  assert.deepEqual(swarm.attributeWorkerStarts(rows, inspect, runId), {
+    workerStarts: 3,
+    verifyWorkerStarts: 3,
+  })
+  // The real CLI the runner spawns (`--attribute-worker-starts <events> <inspect> <runId>`).
+  const dir = mkdtempSync(join(tmpdir(), 'org-sim-attr-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'events.txt'), rows.map(r => r.join(' ')).join('\n') + '\n')
+  writeFileSync(join(dir, 'inspect.json'), JSON.stringify(inspect))
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [
+      join(DIR, 'mock-swarm-scripts.mjs'),
+      '--attribute-worker-starts',
+      join(dir, 'events.txt'),
+      join(dir, 'inspect.json'),
+      runId,
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  let out = ''
+  child.stdout!.on('data', (d: Buffer) => (out += d.toString()))
+  const code = await new Promise<number | null>(resolve => child.once('exit', resolve))
+  assert.equal(code, 0)
+  assert.equal(out.trim(), '3 3')
 })
