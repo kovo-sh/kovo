@@ -4,7 +4,7 @@
  *   - `observePin`: the host-observed recipe pin, never trusted from the recipe: `baseTreeSha256` over the git-listed
  *     work tree (tracked + untracked-not-ignored paths, content-hashed as they are on disk), `composeSha256` over the
  *     compose file bytes, and `registryBaseImageDigests` for every compose `image:` from the local Docker image store
- *     (the lab never pulls: a missing image fails the pin).
+ *     (an image missing locally is pulled once before the digest is read; the lab boot itself never pulls).
  *   - `bootFresh`: a fresh sandboxed stack through the shared `LabRunner` (rootless / cap-dropped per SANDBOX-RULE)
  *     under a fresh boot generation id (the lab run id, stamped on every container as `dev.kovo.run`); the recipe's
  *     `boot.env` is the primary service's t=0 env (`$ref(origin:<service>)` resolved by the lab).
@@ -223,16 +223,33 @@ export async function observeBaseTreeSha256(repo: string, signal: AbortSignal): 
 
 const imageInspectSchema = z.tuple([z.array(z.string()).nullable(), z.string()])
 
-/** The local image's registry digest (sorted `RepoDigests`), else its content id; a missing image throws. */
+/**
+ * The local image's registry digest (sorted `RepoDigests`), else its content id. An image absent from the local store
+ * is pulled once through the SANDBOX-RULE-admitted engine runner (the lab boot itself stays `--pull=never`) and then
+ * re-inspected; a failed pull throws with both the inspect and pull errors.
+ */
 async function localImageDigest(
   docker: SeedDockerCli,
   image: string,
   signal: AbortSignal,
 ): Promise<string> {
-  const raw = await docker.output(
-    ['image', 'inspect', '--format', '[{{json .RepoDigests}},{{json .Id}}]', image],
-    signal,
-  )
+  const inspect = ['image', 'inspect', '--format', '[{{json .RepoDigests}},{{json .Id}}]', image]
+  let raw: string
+  try {
+    raw = await docker.output(inspect, signal)
+  } catch (inspectErr) {
+    signal.throwIfAborted()
+    try {
+      await docker.output(['pull', '--quiet', image], signal)
+    } catch (pullErr) {
+      const why = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+      throw new Error(
+        `seed pin: image ${image} is not in the local store (${why(inspectErr)}) and pulling it failed: ${why(pullErr)}`,
+        { cause: pullErr },
+      )
+    }
+    raw = await docker.output(inspect, signal)
+  }
   const [repoDigests, id] = imageInspectSchema.parse(JSON.parse(raw.trim()) as unknown)
   const registry = [...(repoDigests ?? [])]
     .sort()

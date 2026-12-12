@@ -282,6 +282,7 @@ describe('kovo seed CLI cutover', () => {
     assert.equal(help.status, 0, help.stderr)
     assert.match(help.stdout, /kovo seed synthesize/)
     assert.match(help.stdout, /--compose-network <name>/)
+    assert.match(help.stdout, /KOVO_ALLOW_LOCAL_LAB=1/)
 
     type Out = {
       ok: boolean
