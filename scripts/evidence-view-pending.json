@@ -3,7 +3,6 @@
   "description": "C60 EvidenceView migration ratchet (scripts/check-kernel-evidence-firewall.ts): kernel manifest files not yet migrated to EvidenceView. Shrink-only: an entry leaves when its slice migrates it (an already-clean entry fails until pruned with --write-pending); [] at S11. Every manifest file not listed here is firewalled. oracleImports: exact '<evidence-view file> -> <kernel oracle file>' import edges still exempt from rule 6 (EvidenceView never imports kernel/oracles/**); shrink-only, an edge leaves when its helper moves into kernel/support (seal.ts normalizeHttpOrigin: kernel-review follow-up).",
   "pending": [
     "src/server/composite-receipt.ts",
-    "src/server/composite-terminal.ts",
     "src/server/host-fact-log.ts",
     "src/server/kernel/fact-graph/builder.ts",
     "src/server/kernel/fact-graph/predicates.ts",

@@ -289,6 +289,18 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     anchor: 'victim_tasks', attackerBaseline: 'attacker_tasks_before', before: 'attacker_tasks_before', after: 'after_tasks',
     anon: ['anon'], seq: { victim_tasks: 1, attacker_tasks_before: 2, prb: 3, after_tasks: 4, anon: 5 },
   },
+  // JUDGE-C-ID-KEY-SECONDARY-FK: a sibling-repeated `<x>_id` (shared catalog FK) is never a positional row id.
+  'r305-secondary-fk-shared-suffix-id-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'item', victimCanary: 'cat_shared_4e7a19',
+    anchor: 'victim_media', attackerBaseline: 'attacker_media', before: 'before_entries', after: 'after_entries',
+    anon: ['anon'], seq: { victim_media: 1, attacker_media: 2, before_entries: 3, prb: 4, after_entries: 5, anon: 6 },
+  },
+  // R3-05 review: a lone row gives no sibling to expose a shared `<x>_id`; it is never a positional row id.
+  'r305-secondary-fk-single-row-suffix-id-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'item', victimCanary: 'cat_shared_4e7a19',
+    anchor: 'victim_media', attackerBaseline: 'attacker_media', before: 'before_entries', after: 'after_entries',
+    anon: ['anon'], seq: { victim_media: 1, attacker_media: 2, before_entries: 3, prb: 4, after_entries: 5, anon: 6 },
+  },
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
@@ -342,6 +354,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-public-route-fp': { mode: 'read', anchor: 'entitled', anon: ['anon'] },
   // B10a (R3-05): an unaddressed listing whose only denied control is anon 401 never confirms (collection_audience_unscoped).
   'r305-tenancy-seed-collection-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  'r305-tenancy-search-query-reflected-canary-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  'r305-tenancy-search-query-canary-fragment-guess-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  // R3-05 review: canary + victim id split into sub-4-gram chunks across case-variant search keys, reassembled by echo.
+  'r305-tenancy-search-query-split-key-reassembly-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
   // C56-M7B: login-gated template gallery clone (served authenticated direct read) / display-name directory listing.
   'r305-c56-derived-copy-template-gallery-and-directory-fp': {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
@@ -744,6 +760,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-handle-veto-json-share-and-unsent-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   // R3-05 review: a plain-text invite file served as untyped `application/octet-stream` stays principal_b-issued.
   'r305-handle-veto-octet-stream-text-invite-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // COHORT-B-N1-CLIPPED-JSON-KEYS: a share token VALUE inside a clipped (unparseable) principal_b JSON list stays issued.
+  'r305-handle-veto-clipped-json-value-token-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // R3-05 review: a key inside a serialized-JSON string VALUE of a clipped principal_b list is value data, still issued.
+  'r305-handle-veto-clipped-json-embedded-doc-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-tenancy-anon-after-issue-echo-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'],
     factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },

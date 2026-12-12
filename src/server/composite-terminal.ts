@@ -10,6 +10,8 @@ import {
 } from './kernel/invariants/state-witness.ts'
 import {
   decodeEntryRequest,
+  isStructuredEnvelopeTransport,
+  protocolControlArgsMatch,
   protocolOperationsAgree,
 } from './kernel/invariants/victim-setup-idor.ts'
 import {
@@ -19,8 +21,11 @@ import {
   resolveRoleMutationAnchor,
   withDeniedControlRetryHint,
 } from './kernel/support/conversion-guards.ts'
+import { sealLiveEvidenceView } from './kernel/evidence-view/seal.ts'
+import type { EvidenceView, TimelineEpoch } from './kernel/evidence-view/types.ts'
 import { isVolatileStateKey } from './kernel/oracles/effect-typing.ts'
 import { isVolatileTransportHeader } from './kernel/support/request-credentials.ts'
+import { stableCanonicalJson } from './kernel/support/signed-url-exchange.ts'
 import { isOwnerTenantKey } from './kernel/support/tenant-nouns.ts'
 import { isCleanDeniedExactTextTerminalControl } from './kernel/support/text-export-evidence.ts'
 import {
@@ -86,8 +91,7 @@ const pathOnly = (raw: string | null | undefined): string =>
 const rawPath = (e: HE): string => e.step.pathAndQuery ?? e.step.route ?? ''
 const rawActor = (e: HE): string | null =>
   e.actorPersona !== undefined ? e.actorPersona : (e.step.actor.handle ?? null)
-const isReadEx = (e: Entry): boolean =>
-  stepReadsState({ method: e.step.method.trim(), requestJson: e.step.requestJson })
+const isReadEx = (e: Entry): boolean => stepReadsState(e.step)
 const isCtrlArm = (e: Entry): boolean =>
   e.step.arm === 'control' || e.replayAttempt === 'ablation_control'
 const isStubEx = (e: HE): boolean =>
@@ -98,6 +102,18 @@ const isStubEx = (e: HE): boolean =>
     e.step.method,
     e.step.route ?? e.step.pathAndQuery,
   )
+/** The recorded response text: the raw body, else the serialized JSON record (`''` when neither serializes). */
+export const serializeBodyText = (e: Entry): string => {
+  try {
+    return typeof e.step.body === 'string' && e.step.body.length > 0
+      ? e.step.body
+      : e.step.json !== undefined
+        ? JSON.stringify(e.step.json)
+        : ''
+  } catch {
+    return ''
+  }
+}
 const jsonTenants = (e: HE): Set<string> => extractTenantMarkers(e.step.json, e.step.body)
 const lookupEx = (ids: Iterable<string>, byId: EntryMap): Entry[] => {
   const out: Entry[] = []
@@ -856,6 +872,8 @@ export function matchesBoundTerminalControl(
   // BH37: on a shared endpoint (GraphQL/RPC) the control must be the same decoded operation.
   if (!protocolOperationsAgree(decodeEntryRequest(control), decodeEntryRequest(ref), control, ref))
     return false
+  // C60-S9: and the same envelope-addressed object (a control on another GraphQL / RPC id binds nothing).
+  if (!sameEnvelopeObject(control, ref)) return false
   if (
     canonicalNonAuthQuery(cRaw) !== canonicalNonAuthQuery(rRaw) &&
     !bindsAcrossEphemeralQuery(control, ref, cRaw, rRaw, ctx)
@@ -1141,18 +1159,132 @@ export interface MixedDualReadbackAuditContext extends ReadbackAuditBase {
   }
 }
 
-const isStrictlyAfter = (later: Entry, earlier: Entry): boolean => {
-  const hasSeq = isNum(later.seq) && isNum(earlier.seq),
-    hasTs = isNum(later.timestampMs) && isNum(earlier.timestampMs)
-  if (hasSeq && later.seq! <= earlier.seq!) return false
-  return hasTs
-    ? later.timestampMs! > earlier.timestampMs! ||
-        (later.timestampMs === earlier.timestampMs && hasSeq && later.seq! > earlier.seq!)
-    : hasSeq && later.seq! > earlier.seq!
+/** `later` provably follows `earlier` (C60-S9: host order comes only from a sealed `EvidenceView`, never raw `seq`). */
+export type HostAfter = (later: Entry, earlier: Entry) => boolean
+const TRANSCRIPT_EPOCH: TimelineEpoch = Object.freeze({ id: 'composite-transcript' })
+export type TranscriptView = EvidenceView | null
+/**
+ * Seals the transcript into one legacy host-window view (S1d `hydratable_entries` adapter). A transcript the seal rejects
+ * outright (a non-integer sequence, an empty id) yields no view: `hostAfterIn` then orders it as an untimed transcript.
+ */
+export function sealTranscriptView(entries: Iterable<HE>): TranscriptView {
+  const byId = new Map<string, HE>()
+  for (const e of entries) byId.set(e.exchangeId, e)
+  try {
+    return sealLiveEvidenceView({
+      kind: 'hydratable_entries',
+      epoch: TRANSCRIPT_EPOCH,
+      custody: 'legacy_host_window',
+      entries: [...byId.values()],
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
 }
-const hasFreshReadbackDelta = (rb: Entry, mutEx: Entry, ctx: ReadbackAuditBase): boolean =>
+/**
+ * Host order over a transcript: two sealed exchanges compare only through `view.order()` (a host wall clock that
+ * contradicts it never credits). A pair the view cannot admit (an unsequenced, untargeted or response-less exchange,
+ * or no view at all) keeps the untimed-transcript rule: strictly later host wall clock, else unordered (never after).
+ */
+export const hostAfterIn =
+  (view: TranscriptView): HostAfter =>
+  (later, earlier) => {
+    const clockAfter = isNum(later.timestampMs) && isNum(earlier.timestampMs)
+    const [l, e] = view ? [view.ref(later.exchangeId), view.ref(earlier.exchangeId)] : []
+    if (!view || !l || !e || 'kind' in l || 'kind' in e)
+      return clockAfter && later.timestampMs! > earlier.timestampMs!
+    return (
+      view.order(l, e) === 'after' && !(clockAfter && later.timestampMs! < earlier.timestampMs!)
+    )
+  }
+/** R3-05: seal every exchange (no target / status hides no order or body); `rank` seals unsequenced bodies too. */
+const sealWhole = (es: Iterable<HE>, rank: boolean): TranscriptView =>
+  sealTranscriptView(
+    [...es].map((e, i) => ({
+      ...e,
+      ...(rank ? { seq: i } : {}),
+      step: { ...e.step, pathAndQuery: e.step.pathAndQuery || '/', status: e.step.status ?? 0 },
+    })),
+  )
+export const transcriptHostAfter = (x: Iterable<HE>): HostAfter => hostAfterIn(sealWhole(x, false))
+interface HostOrdered {
+  after: HostAfter
+}
+/**
+ * C60-S9 host-order window: a terminal-hop control replays the terminal against the chain's resulting state, so it must
+ * start after every upstream chain exchange completed (`after`). An arm the transcript places before an upstream
+ * exchange straddles the chain and may observe a half-applied upstream state: its denial binds nothing. Declared
+ * pre-chain controls and ablation replays (`ownStateIds`) run their own state and keep their binding rules.
+ */
+export function straddlesUpstreamWindow(
+  upstream: readonly Entry[],
+  after: HostAfter,
+  ownStateIds: Iterable<string>,
+): (ctrl: Entry) => boolean {
+  const own = new Set(ownStateIds)
+  return ctrl =>
+    !own.has(ctrl.exchangeId) &&
+    upstream.some(u => u.exchangeId !== ctrl.exchangeId && after(u, ctrl))
+}
+/** One reject reason per distinct straddling control candidate. */
+export const straddleRejectReasons = (
+  cands: readonly (Entry | undefined)[],
+  straddles: (ctrl: Entry) => boolean,
+): string[] =>
+  [...new Set(cands)].flatMap(e =>
+    e && straddles(e) ? [`${e.exchangeId}: host order straddles the upstream chain window`] : [],
+  )
+interface ViewOrdered extends HostOrdered {
+  view: TranscriptView
+}
+/**
+ * C60-S9 object binding: on a shared structured endpoint (GraphQL / tRPC / JSON-RPC) the path never addresses the object,
+ * the envelope arguments do, so both requests must carry the same arguments (`protocolControlArgsMatch`, per-slot
+ * GraphQL text included). A REST request addresses its object by path and query, bound by their own comparators.
+ */
+export function sameEnvelopeObject(a: Entry, b: Entry): boolean {
+  const [da, db] = [decodeEntryRequest(a), decodeEntryRequest(b)]
+  return (
+    (!isStructuredEnvelopeTransport(da.transport) &&
+      !isStructuredEnvelopeTransport(db.transport)) ||
+    protocolControlArgsMatch(a, b, da, db).matched
+  )
+}
+/** Canonical body-slot arguments of a request (`null` = they do not serialize: never equal to anything). */
+const bodyArgsKey = (e: Entry): string | null => {
+  const d = decodeEntryRequest(e),
+    elsewhere = new Set(d.argSlots.filter(s => s.location !== 'body').map(s => s.name))
+  return stableCanonicalJson(
+    Object.fromEntries(Object.entries(d.args).filter(([k]) => !elsewhere.has(k))),
+  )
+}
+/**
+ * C60-S9 replay target: a Mode-A replay re-sends the probe's own request, so it carries the same envelope object and
+ * the same body arguments on every transport (a REST body can address the object too: `POST /redeem {code}`).
+ */
+const sameReplayTarget = (f: Entry, a: Entry): boolean => {
+  const k = bodyArgsKey(f)
+  return sameEnvelopeObject(f, a) && k !== null && k === bodyArgsKey(a)
+}
+/**
+ * The request body exactly as the sealed view holds it: its raw text, `''` for a request sent with no body, `null` when
+ * the view cannot show it (a pre-parsed-only body, an exchange outside the view): never a falsely empty reading.
+ */
+function requestBodyText(view: TranscriptView, e: Entry): string | null {
+  const ref = view?.ref(e.exchangeId)
+  if (!view || !ref || 'kind' in ref) return null
+  const raw = view.rawBodyText(ref, 'request')
+  if (!('kind' in raw)) return view.read(raw)
+  return raw.suffix === 'envelope_absent' ? '' : null
+}
+const hasFreshReadbackDelta = (
+  rb: Entry,
+  mutEx: Entry,
+  ctx: ReadbackAuditBase & HostOrdered,
+): boolean =>
   originsAgree(rb, mutEx) &&
-  isStrictlyAfter(rb, mutEx) &&
+  ctx.after(rb, mutEx) &&
   ctx.hasEntryBody(rb) &&
   !ctx.isStubEntry(rb) &&
   !isZeroDeltaPostMutationReadback(rb, mutEx, ctx.entriesById)
@@ -1219,7 +1351,7 @@ function hasHostVerifiedMixedDualReadback(
   adminTs: StrSet,
   allActorTs: StrSet,
   isCrossTenantCls: boolean,
-  ctx: MixedDualReadbackAuditContext,
+  ctx: MixedDualReadbackAuditContext & HostOrdered,
 ): boolean {
   const known = new Set([...ctx.knownTenants, ...ctx.attackerTenants, ...allActorTs])
   const idTenants = new Set([...known, ...Object.keys(ctx.tenantAliases ?? {})])
@@ -1278,7 +1410,7 @@ function hasHostVerifiedMixedDualReadback(
           c.exchangeId !== termEx.exchangeId &&
           isCtrlArm(c) &&
           isHttpDeniedOrNotFound(c.step.status) &&
-          isStrictlyAfter(rb, c) &&
+          ctx.after(rb, c) &&
           (c.exchangeId === ctx.terminalCtrl?.exchangeId ||
             ctx.sameCred(c, rb) ||
             ctx.sameCred(c, termEx)) &&
@@ -1310,7 +1442,7 @@ export function evaluateMixedDualMutationReadbackGuard(p: {
       prof.adminTenants,
       prof.allTenants,
       p.isCrossTenantCls,
-      p.readbackCheck,
+      { ...p.readbackCheck, after: transcriptHostAfter(p.readbackCheck.entriesById.values()) },
     )
       ? null
       : MIXED_DUAL_MUTATION_READBACK_HINT
@@ -1494,6 +1626,7 @@ export function identityRecordOf(segs: readonly string[]): { base: string; id: s
   return null
 }
 
+type RoleMutationAudit = RoleMutationProtectedEffectContext & ViewOrdered
 export interface RoleMutationProtectedEffectContext extends ReadbackAuditBase {
   termEx: Entry | undefined
   normCls: string
@@ -1525,13 +1658,13 @@ const isSelfLinkedRecord = (
         collectJsonLeavesForId(parsedJsonOf(e), recId)
       )
     }))
-const isPreMutAuthCtrl = (c: Entry, m: Entry, p: RoleMutationProtectedEffectContext): boolean =>
+const isPreMutAuthCtrl = (c: Entry, m: Entry, p: RoleMutationAudit): boolean =>
   c.exchangeId !== m.exchangeId &&
-  isStrictlyAfter(m, c) &&
+  p.after(m, c) &&
   originsAgree(c, m) &&
   !isMissingParamDenial(c) &&
   isAuthEx(c, p)
-const isSubstRoleRb = (rb: Entry, t: Entry, p: RoleMutationProtectedEffectContext): boolean =>
+const isSubstRoleRb = (rb: Entry, t: Entry, p: RoleMutationAudit): boolean =>
   hasFreshReadbackDelta(rb, t, p) && isAuthEx(rb, p) && !isTrivialBody(rb)
 
 function isProtectedEffectExercise(
@@ -1541,7 +1674,7 @@ function isProtectedEffectExercise(
   ctrlPool: readonly Entry[],
   all: readonly Entry[],
   preSet: StrSet,
-  p: RoleMutationProtectedEffectContext,
+  p: RoleMutationAudit,
 ): boolean {
   const segs = rb ? segsOf(rb) : null
   if (
@@ -1581,11 +1714,14 @@ const capSetKey = (e: Entry): string => [...new Set(e.consumedCapabilities ?? []
 /**
  * BH54: a Mode-B Mode-A failure is a later clean-session Mode-A replay of every terminal probe's own operation, target
  * and principal (same actor, or for a persona-less capability-derived probe the same host-tracked consumed capabilities).
+ * C60-S9: "later" is `hostAfterIn` host order, and the replay must address the probe's own object (a replay of the same
+ * operation on another GraphQL / RPC id or REST body object is another target: `sameReplayTarget`).
  */
 export const isBoundModeAReplay = (
   f: Entry,
   anchors: readonly (Entry | undefined)[],
   sameActor: (a: Entry, b: Entry) => boolean,
+  after: HostAfter,
 ): boolean => {
   const as = anchors.filter((a): a is Entry => Boolean(a) && a!.exchangeId !== f.exchangeId)
   return (
@@ -1594,10 +1730,11 @@ export const isBoundModeAReplay = (
     as.length > 0 &&
     as.every(
       a =>
-        isStrictlyAfter(f, a) &&
+        after(f, a) &&
         originsAgree(f, a) &&
         f.step.method.trim().toUpperCase() === a.step.method.trim().toUpperCase() &&
         protocolOperationsAgree(decodeEntryRequest(f), decodeEntryRequest(a), f, a) &&
+        sameReplayTarget(f, a) &&
         cleanExactPath(rawPath(f)) === cleanExactPath(rawPath(a)) &&
         canonicalNonAuthQuery(rawPath(f)) === canonicalNonAuthQuery(rawPath(a)) &&
         (!a.entityId?.trim() || entryMatchesEntity(f, a.entityId.trim())) &&
@@ -1626,7 +1763,7 @@ const isCacheBusterKey = (k: string): boolean =>
  * (case and `;` parameters kept), every query and request-header value (credentials included) in wire order per name,
  * except cache-buster query keys and volatile transport headers, so only same-view reads pair.
  */
-const observedReadKey = (e: Entry, recId: string): string | null => {
+const observedReadKey = (view: TranscriptView, e: Entry, recId: string): string | null => {
   const segs = segsOf(e),
     rec = segs && identityRecordOf(segs),
     raw = rawPath(e).split('#', 1)[0]!,
@@ -1636,8 +1773,7 @@ const observedReadKey = (e: Entry, recId: string): string | null => {
   return segs &&
     is2xx(e.step.status) &&
     stepReadsState(e.step) &&
-    e.step.requestJson === undefined &&
-    !e.step.requestBody &&
+    requestBodyText(view, e) === '' &&
     rec?.id === recId &&
     rec.base === segs.join('/')
     ? JSON.stringify([
@@ -1695,8 +1831,13 @@ const hasWrittenFieldDelta = (bl: Entry, rb: Entry, f: Fields): boolean =>
  * BH84: the request carries any written value (case-insensitive): as text in the decoded args or raw body, or as an
  * exact token of a header value (credentials included) or, when `withPath`, of the decoded path.
  */
-const requestCarries = (w: Entry, xs: readonly string[], withPath = false): boolean => {
-  const txt = tl(JSON.stringify(decodeEntryRequest(w).args) + (w.step.requestBody ?? '')),
+const requestCarries = (
+  view: TranscriptView,
+  w: Entry,
+  xs: readonly string[],
+  withPath = false,
+): boolean => {
+  const txt = tl(JSON.stringify(decodeEntryRequest(w).args) + (requestBodyText(view, w) ?? '')),
     toks = [
       ...Object.values(w.step.requestHeaders ?? {}),
       withPath ? decSeg(rawPath(w).split('?', 1)[0]!) : '',
@@ -1735,21 +1876,18 @@ const hasInterveningExchange = (
   f: Fields,
   cited: StrSet,
   all: readonly Entry[],
-  p: RoleMutationProtectedEffectContext,
+  p: RoleMutationAudit,
 ): boolean => {
   const vals = f.map(([, v]) => v)
   return all.some(w => {
-    if (w.exchangeId === t.exchangeId || (isStrictlyAfter(w, rb) && startsAfterEnd(w, rb)))
-      return false
+    if (w.exchangeId === t.exchangeId || (p.after(w, rb) && startsAfterEnd(w, rb))) return false
     if (isBareDenial(w, recId, f) && (cited.has(w.exchangeId) || p.sameActor(w, t))) return false
-    if (isStrictlyAfter(bl, w)) return !stepReadsState(w.step) || requestCarries(w, vals, true)
+    if (p.after(bl, w)) return !stepReadsState(w.step) || requestCarries(p.view, w, vals, true)
     return !(
-      observedReadKey(w, recId) === key &&
+      observedReadKey(p.view, w, recId) === key &&
       p.sameActor(w, rb) &&
-      !requestCarries(w, vals) &&
-      (isStrictlyAfter(w, t)
-        ? reflectsAll(w, f)
-        : isStrictlyAfter(t, w) && hasWrittenFieldDelta(w, rb, f))
+      !requestCarries(p.view, w, vals) &&
+      (p.after(w, t) ? reflectsAll(w, f) : p.after(t, w) && hasWrittenFieldDelta(w, rb, f))
     )
   })
 }
@@ -1759,7 +1897,7 @@ const isThirdPartyMutation = (
   recId: string,
   pool: readonly Entry[],
   all: readonly Entry[],
-  p: RoleMutationProtectedEffectContext,
+  p: RoleMutationAudit,
 ): boolean => {
   const f = writtenFieldsOf(t),
     cited = new Set(pool.map(e => e.exchangeId))
@@ -1769,7 +1907,7 @@ const isThirdPartyMutation = (
     f!.every(([k, v]) => [null, v].includes(fieldOf(t, k))) &&
     !isSelfLinkedRecord(t, recId, all, p) &&
     pool.some(rb => {
-      const key = observedReadKey(rb, recId)
+      const key = observedReadKey(p.view, rb, recId)
       return (
         Boolean(key) &&
         !p.sameActor(rb, t) &&
@@ -1778,11 +1916,11 @@ const isThirdPartyMutation = (
           bl =>
             bl.exchangeId !== rb.exchangeId &&
             isCtrlArm(bl) &&
-            isStrictlyAfter(t, bl) &&
+            p.after(t, bl) &&
             originsAgree(bl, rb) &&
             isAuthEx(bl, p) &&
             p.sameActor(bl, rb) &&
-            observedReadKey(bl, recId) === key &&
+            observedReadKey(p.view, bl, recId) === key &&
             hasStateDelta(bl, rb) &&
             hasWrittenFieldDelta(bl, rb, f!) &&
             !hasInterveningExchange(t, bl, rb, key!, recId, f!, cited, all, p),
@@ -1794,8 +1932,10 @@ const isThirdPartyMutation = (
 
 /** Universal role-mint invariant: identity/role mutations confirm only via a verified protected-effect exercise or third-party mutation. */
 export function evaluateRoleMutationProtectedEffectGuard(
-  p: RoleMutationProtectedEffectContext,
+  ctx: RoleMutationProtectedEffectContext,
 ): string | null {
+  const view = sealWhole(ctx.entriesById.values(), true),
+    p: RoleMutationAudit = { ...ctx, view, after: transcriptHostAfter(ctx.entriesById.values()) }
   const t = p.termEx
   if (!t || (!ROLE_MINT_CLASSES.has(tl(p.normCls)) && p.contract !== 'access_control')) return null
   const classify = (e: Entry): { base: string; id: string } | null => {
@@ -1819,7 +1959,7 @@ export function evaluateRoleMutationProtectedEffectGuard(
     chainEntries: lookupEx(p.chainExchangeIds, p.entriesById),
     segsOf,
     classifyRoleMutation: classify,
-    isStrictlyAfter,
+    isStrictlyAfter: p.after,
     isNonProtectedDownstream: (s, r) =>
       isCredentialIssuanceSegments(s) || isSelfOrHealthPath(s) || targetsSameIdentityRecord(s, r),
   })

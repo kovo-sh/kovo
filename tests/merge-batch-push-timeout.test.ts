@@ -2,7 +2,8 @@
  * scripts/merge-batch.mjs --push against a remote that accepts the connection and never answers: the per-landing
  * push, its follow-up fetch and the end-of-run catch-up push are bounded by the registered landing timeout, so a
  * stalled origin can never wedge the merge train (which holds the merge + queue locks while it pushes). The
- * landing stays local and the failure is loud (warning lines + `hooks.push = failed`). Real `git` processes: the
+ * timed-out push is a `transport` landing incident: the landing is refused (local main untouched) and the failure
+ * is loud (`LANDING_PUSH_BLOCKED reason=transport` + an FF_FAILED row). Real `git` processes: the
  * remote is an ssh URL whose `core.sshCommand` execs a long `sleep` (no network).
  */
 import { describe, test, type TestContext } from 'node:test'
@@ -77,7 +78,7 @@ describe('merge-batch landing push against a stalled origin', () => {
   )
 
   test(
-    'a --push batch lands locally, warns, and returns instead of wedging the train',
+    'a --push batch is refused as a transport incident and returns instead of wedging the train',
     { timeout: 20_000 },
     async t => {
       const env = hungOriginRepo(t)
@@ -110,12 +111,13 @@ describe('merge-batch landing push against a stalled origin', () => {
       } finally {
         process.stderr.write = err
       }
-      assert.deepEqual(s.merged, ['b1'])
-      assert.deepEqual(s.hooks, { push: 'failed' })
-      assert.equal(env.git('rev-parse', 'main'), s.baseSha, 'the gated landing stays local')
-      const text = warnings.join('')
-      assert.match(text, /--push: git push origin main timed out after 500ms/)
-      assert.match(text, /--push: git push origin main failed \(timed out after 500ms\)/)
+      const before = env.git('rev-parse', 'main~0')
+      assert.deepEqual(s.merged, [])
+      assert.equal(s.results[0].status, 'FF_FAILED')
+      assert.match(s.results[0].note, /git push origin main timed out after 500ms/)
+      assert.equal(s.baseSha, before)
+      assert.notEqual(before, env.git('rev-parse', 'b1'), 'the gated landing never landed locally')
+      assert.match(warnings.join(''), /^LANDING_PUSH_BLOCKED reason=transport base=main /m)
     },
   )
 

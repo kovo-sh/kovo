@@ -107,6 +107,62 @@ export const hasOwnId = (rec: Rec, id: string): boolean =>
   Object.entries(rec).some(([k, v]) => isIdKey(k) && isSc(v) && String(v).trim() === id)
 export const hasAnyRecordId = (rec: Rec): boolean =>
   Object.entries(rec).some(([k, v]) => isIdKey(k) && isSc(v) && String(v).trim().length > 0)
+// C-ID-KEY (secondary-FK only): Django/Rails `pk` is a self id key, as in host `baselineIdKeyKind`.
+const isSelfIdKey = (k: string): boolean => isIdKey(k) || snakeKey(k) === 'pk'
+const hasOwnSelfId = (rec: Rec, id: string): boolean =>
+  Object.entries(rec).some(([k, v]) => isSelfIdKey(k) && isSc(v) && String(v).trim() === id)
+const hasAnySelfId = (rec: Rec): boolean =>
+  Object.entries(rec).some(([k, v]) => isSelfIdKey(k) && isSc(v) && String(v).trim().length > 0)
+const isSuffixIdKey = (k: string): boolean => {
+  const w = snakeKey(k).split('_')
+  return w.length > 1 && w.at(-1) === 'id' && w.every(x => /^[a-z][a-z0-9]*$/.test(x))
+}
+/**
+ * C-ID-KEY: own id of a collection row with no `ID_KEY_RE` key — its `pk`, else its positional `<x>_id` key (host `ref`
+ * under `refIsPk`): no self key, no nested keyed record, exactly one candidate after dropping tenant markers, keys of
+ * the FK being written (those stay on the stricter FK-ref anchor path), and keys not unique across every sibling row.
+ */
+function altRowId(r: Rec, rows: readonly Rec[], fkKeys: ReadonlySet<string>): string | null {
+  if (Object.keys(r).some(isIdKey)) return null
+  const pk = Object.entries(r).find(([k]) => snakeKey(k) === 'pk')
+  if (pk) return isSc(pk[1]) ? String(pk[1]).trim() : null
+  const keyed = (o: unknown): boolean =>
+    !!o && typeof o === 'object' && Object.keys(o).some(k => isSelfIdKey(k) || isSuffixIdKey(k))
+  if (
+    Object.values(r).some(v =>
+      Array.isArray(v) ? v.some(x => x && typeof x === 'object') : keyed(v),
+    )
+  )
+    return null
+  // R3-05: a lone row / keyless sibling proves nothing; need a total, pairwise-distinct column over >= 2 rows.
+  const uniqueColumn = (k: string): boolean => {
+    const col = rows.map(o => o[k])
+    if (rows.length < 2 || !col.every(x => isSc(x) && String(x).trim().length > 0)) return false
+    return new Set(col.map(x => String(x).trim())).size === rows.length
+  }
+  const c = Object.entries(r).filter(
+    ([k, v]) =>
+      isSuffixIdKey(k) &&
+      !TENANT_MARKER_RE.test(k.toLowerCase()) &&
+      !fkKeys.has(snakeKey(k)) &&
+      isSc(v) &&
+      uniqueColumn(k),
+  )
+  return c.length === 1 ? String(c[0]![1]).trim() : null
+}
+function findAltIdRow(node: unknown, id: string, fkKeys: ReadonlySet<string>, d = 0): Rec | null {
+  if (d > 8 || !node || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    const rows = node.filter((x): x is Rec => !!x && typeof x === 'object' && !Array.isArray(x))
+    const hit = rows.find(r => altRowId(r, rows, fkKeys) === id)
+    if (hit) return hit
+  }
+  for (const v of Object.values(node as Rec)) {
+    const h = v && typeof v === 'object' ? findAltIdRow(v, id, fkKeys, d + 1) : null
+    if (h) return h
+  }
+  return null
+}
 
 export function isHighEntropyTenancyCanary(token: unknown): token is string {
   if (typeof token !== 'string' || !VALID_CANARY_RE.test(token)) return false
@@ -439,7 +495,7 @@ function probeHasSecondaryFkArg(args: Readonly<Rec>, fkField: string, victimFkId
       )
     const t = want[0]!,
       lf = segs[segs.length - 1]!
-    return lf === t || (ID_KEY_RE.test(lf.replace(/[_-]/g, '')) && segs.slice(0, -1).includes(t))
+    return lf === t || (isSelfIdKey(lf) && segs.slice(0, -1).includes(t))
   }
   const walk = (n: unknown, segs: readonly string[], d: number): boolean => {
     if (d > MAX_REL_DEPTH || n == null) return false
@@ -470,7 +526,7 @@ function recordContainsOwnCanary(rec: Rec, canary: string, fkLeaf: string, d = 0
       return true
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       const sub = v as Rec
-      if (hasAnyRecordId(sub) || (!NON_FK_META_RE.test(fkLeaf) && Object.hasOwn(sub, fkLeaf)))
+      if (hasAnySelfId(sub) || (!NON_FK_META_RE.test(fkLeaf) && Object.hasOwn(sub, fkLeaf)))
         continue
       if (recordContainsOwnCanary(sub, canary, fkLeaf, d + 1)) return true
     }
@@ -498,7 +554,7 @@ function relValueBindsVictimId(
   }
   const sub = n as Rec
   if (isPendingObj(sub)) return false
-  if (hasOwnId(sub, vid)) return true
+  if (hasOwnSelfId(sub, vid)) return true
   return Object.entries(sub).some(([sk, sv]) => {
     if (isRelSkipKey(sk)) return false
     const s = snakeKey(sk)
@@ -532,7 +588,7 @@ function objectBoundRelationAttach(
   const { leaf, allowed, outer } = fkExpectedKeys(fkField)
   if (recordContainsOwnCanary(rec, canary, leaf)) {
     for (const [k, v] of Object.entries(rec)) {
-      if (isRelSkipKey(k) || isIdKey(k)) continue
+      if (isRelSkipKey(k) || isSelfIdKey(k)) continue
       const s = snakeKey(k)
       if (allowed.has(s)) {
         if (isSc(v) && String(v).trim() === vid) return true
@@ -573,7 +629,7 @@ function victimParentContainsCanary(n: unknown, vid: string, canary: string, d =
   if (d > 8 || !n || typeof n !== 'object') return false
   if (Array.isArray(n)) return n.some(x => victimParentContainsCanary(x, vid, canary, d + 1))
   const rec = n as Rec
-  if (hasOwnId(rec, vid) && subtreeNonSkippedCanary(rec, canary, d)) return true
+  if (hasOwnSelfId(rec, vid) && subtreeNonSkippedCanary(rec, canary, d)) return true
   return Object.entries(rec).some(
     ([k, v]) =>
       !isRelSkipKey(k) &&
@@ -713,8 +769,11 @@ export function evaluateSecondaryFkWrite(
   const beforeFact = graph.exchangesById.get(beforeKey)!,
     afterFact = graph.exchangesById.get(afterKey)!
   const anchorData = stripErrorSubtrees(anchorFact.responseJson),
-    fkR = fkRow(fkExpectedKeys(fkField).allowed),
-    ownObj = findObjectById(anchorData, victimFkId)
+    fkKeys = fkExpectedKeys(fkField).allowed,
+    fkR = fkRow(fkKeys),
+    idObj = findObjectById(anchorData, victimFkId),
+    altObj = idObj ? null : findAltIdRow(anchorData, victimFkId, fkKeys), // C-ID-KEY: collection rows only
+    ownObj = idObj ?? altObj
   // FK-ref anchor (no parent listing): a victim child row carries the FK; a baseline needs own FK values disjoint from the anchor's
   const fkRef = ownObj ? null : fkR(anchorData, v => v === victimFkId),
     victimObj = ownObj ?? fkRef
@@ -736,7 +795,8 @@ export function evaluateSecondaryFkWrite(
   const anchorIsCollection =
     !targetsExactObject(anchor, victimFkId, anchorFact) &&
     !endsWithDynamicSegment(anchorFact.pathTemplate) &&
-    (fkRef ?? findObjectInCollectionArray(anchorData, r => hasOwnId(r, victimFkId))) !== null
+    (fkRef ?? altObj ?? findObjectInCollectionArray(anchorData, r => hasOwnId(r, victimFkId))) !==
+      null
   const attPool = [
     ...(input.attackerBaselineExchange ? [input.attackerBaselineExchange] : []),
     before,

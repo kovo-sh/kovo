@@ -591,9 +591,9 @@ kovo.note('minted', r.status)`,
       "csrf control/unauthControl/probe/beforeRead/afterRead carrying kovo.mint('mutationCanary'); race = TWO " +
       "twins, each its own freshState (its own kovo.mint('mutationCanary')) < beforeRead < burst of N >= 2 < " +
       'afterRead: the parallel twin sends its N via kovo.burst(spec, N), the serial twin awaits the same N one by one ' +
-      '(args.statePath); mass ' +
-      'assign beforeRead/benignControl/twinRead/probe/afterRead (+capabilityDenied/capabilityGranted premise); ' +
-      'step-up wrongFactor/unauthControl/beforeRead/probe/afterRead (args.effect, args.statePath).',
+      '(args.statePath); mass assign beforeRead/benignControl/twinRead/probe/afterRead; policy premise: a non-probe ' +
+      'request the field gates (e.g. a create refusing it) 403 as capabilityDenied before the probe, byte-identical 2xx ' +
+      'capabilityGranted after; step-up wrongFactor/unauthControl/beforeRead/probe/afterRead (args.effect, args.statePath).',
     modes: [
       {
         spec: 'protocol_state_jwt_oauth_bypass jwt_oauth_bypass | +anon | baseline control probe',
@@ -635,17 +635,16 @@ await kovo.get(a.id, '/fixture-a/coupons/' + c2, { role: 'afterRead' })`,
           p('restrictedWritePath', 'json_path', 'Privileged field the probe writes.'),
           p('restrictedReadPath', 'json_path', 'Where the readbacks expose that field.'),
           p('benignFieldPath', 'json_path', 'Benign field the benign control writes.'),
-          p(
-            'benignReadPath',
-            'json_path',
-            'Where the readbacks expose that benign field (decoded payload; differs from a wrapped write body).',
-          ),
+          p('benignReadPath', 'json_path', 'Readback path of the benign field (decoded payload).'),
         ],
         ex: `await kovo.get(a.id, '/fixture-a/me', { role: 'beforeRead' })
 await kovo.patch(a.id, '/fixture-a/me', { json: { bio: kovo.mint('mutationCanary') }, role: 'benignControl' })
 await kovo.get(a.id, '/fixture-a/me', { role: 'twinRead' })
+const create = { json: { email: 'b@fixture-a.invalid', tier: 'owner' } } // a create path refusing the field
+await kovo.post(a.id, '/fixture-a/members', { ...create, role: 'capabilityDenied' })
 await kovo.patch(a.id, '/fixture-a/me', { json: { tier: 'owner' }, role: 'probe' })
-await kovo.get(a.id, '/fixture-a/me', { role: 'afterRead' })`,
+await kovo.get(a.id, '/fixture-a/me', { role: 'afterRead' })
+await kovo.post(a.id, '/fixture-a/members', { ...create, role: 'capabilityGranted' })`,
       },
       {
         spec: 'protocol_state_step_up_bypass step_up_bypass | +anon | wrongFactor unauthControl > beforeRead > probe > afterRead',

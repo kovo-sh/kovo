@@ -90,6 +90,7 @@ import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPost
   from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
+import { createCycleLanding, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { isManifestOnlyConflict, mergeTreeConflictPaths, resolveManifestConflict, resolveManifestConflictDetached }
   from './lib/merge-train-manifest-conflict.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
@@ -518,7 +519,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const idEnv = identityEnv(repo)
   const warn = (m) => say(`merge-batch: warning: ${m}`)
   const publisher = createLandingPublisher({ repo, base: opts.base, push: opts.push && !opts.dryRun, now, say, warn,
-    timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
+    stateDir: opts.stateDir, timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
     run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
     startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)),
     onLanded: (l) => timing.time(publishing, 'queue_write', () => deps.onLanded?.(l)) })
@@ -827,8 +828,13 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const repo = resolve(o.repo || git(process.cwd(), ['rev-parse', '--show-toplevel']).out)
   const base = o.base || 'main'
   const stateDir = stateDirOf(o)
-  const gate = deps.gate || makeDefaultGate({ repo, base, remoteGate: o.remoteGate || 'auto', stateDir, dryRun: !!o.dryRun },
-    { shardedGate: runShardedRemoteGate })
+  // Consumer-wide opt-ins fold into the tickets' 'default' landing once; each claimed ticket's `landing` decides the rest.
+  const envHooks = consumeMergeHookEnv()
+  const landing = createCycleLanding({ push: (!!o.push || envHooks.push) && process.env.KOVO_MERGE_NO_PUSH !== '1',
+    remoteGate: o.remoteGate || 'auto', syncWarmFarm: envHooks.syncWarmFarm }, (l) => process.stderr.write(`merge-batch: ${l}\n`))
+  let specGate = null // speculative gates run only after the head claim fixed the cycle landing
+  const gate = deps.gate || ((req) => (specGate ??= makeDefaultGate({ repo, base, remoteGate: landing.resolved().remoteGate, stateDir,
+    dryRun: !!o.dryRun }, { shardedGate: runShardedRemoteGate }))(req))
   const treeOf = (r, sha) => git(r, ['rev-parse', '--verify', '--quiet', `${sha}^{tree}`], { allowFail: true }).out
   // A pushed landing is final: early settle errors are deferred; release-on-throw settles contained claims landed.
   const settle = { markLanded, log: (l) => process.stderr.write(`${l}\n`), ...deps.settle }
@@ -837,8 +843,8 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const queue = { applyBatchResults, claimableCount, dequeueReadyBatch: claim, releaseClaims: landedAwareRelease({ ...settle,
     releaseClaims, isAncestor: (a, b) => isAncestor(repo, a, b), baseRef: base }) }
   const settleEarly = (po, pd) => runMergeBatch(po, { ...pd, claimedAt, onLanded: deferringOnLanded(po.pins, queueOpts.file, settle) })
-  const io = { runMergeBatch: settleEarly, gate, buildTip, revParse, treeOf, queue, redLockPath: join(stateDir, 'main-red.lock'),
-    ...deps.speculative }
+  const io = withCycleLanding({ runMergeBatch: settleEarly, gate, buildTip, revParse, treeOf, queue,
+    redLockPath: join(stateDir, 'main-red.lock'), ...deps.speculative }, landing)
   // Adaptive batch ceiling = SOLO_ROUNDS_BUDGET x the solo fan-out slots a red batch splits across (merge-train-batch-size.mts).
   const soloSlots = soloFanoutSlots(await soloHostPicker(deps, o.remoteGate || 'auto')()).length
   const s = await runSpeculativeBatches({ ...o, repo, base }, deps, { ...queueOpts, soloSlots }, io)
