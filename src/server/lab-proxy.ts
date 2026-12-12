@@ -9,6 +9,7 @@ import { MAX_SERVICE_COUNT } from './core/compose/compose-parse-limits.ts'
 import type { ComposeHealthcheckSpec, ParsedComposeDocument } from './compose-parse.ts'
 import { choosePrimaryService, validateComposeServiceSource } from './runtime/lab/lab-proxy-compose.ts'
 import type { LabProxyRunArgsInput } from './runtime/lab/lab-proxy-relay.ts'
+import { labOwnerLabelArgs } from './runtime/lab/lab-proxy-container-args.ts'
 import {
   FORBIDDEN_COMPOSE_KEYS,
   LAB_CONTAINER_USER_ENV,
@@ -286,29 +287,6 @@ export const LAB_PROXY_SCRIPT = [
   "})",
 ].join('\n')
 
-/** `SAFE_LABEL_VALUE` plus `[`/`]`: the owner PID-namespace label is `readlink /proc/self/ns/pid` (`pid:[N]`). */
-const SAFE_OWNER_LABEL_VALUE = /^[a-zA-Z0-9][a-zA-Z0-9._:[\]-]{0,127}$/
-
-/**
- * Owner-identity `--label` argv for the proxy. Fails closed (never drops a label silently): an empty map, a key
- * outside the `dev.kovo.*` namespace, a key shadowing a lab/run/role label, or an unsafe value is rejected,
- * because a proxy without its owner labels reads as ownerless and a sibling `recoverAll()` would reap it.
- */
-function labProxyOwnerLabelArgs(ownerLabels: Readonly<Record<string, string>>): string[] {
-  const entries = Object.entries(ownerLabels)
-  if (entries.length === 0) throw new Error('Lab proxy owner labels are required (ownerExtraLabels() was empty).')
-  const reserved = new Set<string>(Object.values(LAB_LABELS))
-  const args: string[] = []
-  for (const [key, value] of entries) {
-    if (!/^dev\.kovo\.[a-z-]{1,32}$/.test(key) || reserved.has(key)) {
-      throw new Error(`Unsafe lab proxy owner label key "${key}" rejected.`)
-    }
-    if (!SAFE_OWNER_LABEL_VALUE.test(value)) throw new Error(`Unsafe lab proxy owner label value for "${key}" rejected.`)
-    args.push('--label', `${key}=${value}`)
-  }
-  return args
-}
-
 /**
  * Pure builder for the proxy container argv. The proxy is on the same `--internal` user-defined
  * network as the lab services (so it resolves them by container DNS), carries the run label plus
@@ -345,7 +323,7 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
     '--label', `${LAB_LABELS.lab}=1`,
     '--label', `${LAB_LABELS.run}=${input.runId}`,
     '--label', `${LAB_LABELS.role}=proxy`,
-    ...labProxyOwnerLabelArgs(input.ownerLabels),
+    ...labOwnerLabelArgs(input.ownerLabels),
     '--mount', `type=bind,source=${input.proxyDir},target=/kovo-proxy`,
     '-e', 'KOVO_PROXY_SOCKET_MODE=' + input.socketMode,
     '-e', 'KOVO_PROXY_TARGET_HOST=' + input.targetHost,
