@@ -10,6 +10,11 @@
  * values differ (the endpoint answers relative to the CALLER, e.g. a current-identity read). An id the request itself
  * names (path segment or query value) is the requested resource, never the caller, so it is never learned. A value two
  * personas share is not caller-relative and is never learned either.
+ *
+ * Scope: an integer id is a per-table sequence value (row `2` exists in every collection), so it only attests the
+ * principal inside the collection its own record is attested to live in: a top-level link in the caller-relative read
+ * naming the id (a self `url`), or a later read of a path naming the id that returns the same record. Until such
+ * evidence exists the integer id matches anywhere, exactly like a non-integer (collection-unique) id.
  */
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
@@ -38,8 +43,24 @@ function namedValues(pathAndQuery: string): Set<string> {
   return out
 }
 
-/** The top-level scalar `id` of a JSON object body (`null` = no attested identifier). */
-function topLevelId(body: string, mediaType: string): string | null {
+/** A `2xx` JSON object read: its top-level scalar `id` plus every top-level scalar (JSON-encoded) it attests. */
+interface RecordRead {
+  readonly id: string
+  readonly scalars: ReadonlyMap<string, string>
+}
+
+/** One differentially attested own principal id and the collections its record is attested to live in. */
+interface OwnPrincipal {
+  /** The caller-relative read's top-level scalars (the record's identity for read-back matching). */
+  readonly scalars: ReadonlyMap<string, string>
+  /** Path prefixes (decoded segments, `/`-joined) directly followed by the id where the record itself lives. */
+  readonly recordCollections: Set<string>
+  /** Parent paths of the caller-relative reads that attested the id (e.g. `/api/users` for `/api/users/me`). */
+  readonly selfReadParents: Set<string>
+}
+
+/** The top-level `id` + scalars of a JSON object body (`null` = no attested identifier). */
+function readRecord(body: string, mediaType: string): RecordRead | null {
   if (!/json/i.test(mediaType) || !body.trimStart().startsWith('{')) return null
   let parsed: unknown
   try {
@@ -52,14 +73,80 @@ function topLevelId(body: string, mediaType: string): string | null {
   const id = (parsed as Record<string, unknown>).id
   const value =
     typeof id === 'string' ? id : typeof id === 'number' && Number.isFinite(id) ? String(id) : ''
-  return value.length > 0 ? value : null
+  if (value.length === 0) return null
+  const scalars = new Map<string, string>()
+  for (const [k, v] of Object.entries(parsed))
+    if (v === null || typeof v !== 'object') scalars.set(k, JSON.stringify(v))
+  return { id: value, scalars }
+}
+
+/** The path prefix directly preceding every segment of `path` that names `id` (`/` = the root). */
+function collectionsNaming(path: string, id: string): string[] {
+  const out: string[] = []
+  let prefix = ''
+  for (const raw of path.split('/')) {
+    if (!raw) continue
+    const seg = decodeURIComponentSafe(raw)
+    if (raw === id || seg === id) out.push(prefix || '/')
+    prefix += `/${seg}`
+  }
+  return out
+}
+
+/** The decoded parent path of a request path (query dropped; `/` = the root). */
+function parentPath(pathAndQuery: string): string {
+  const qi = pathAndQuery.indexOf('?')
+  const segs = (qi >= 0 ? pathAndQuery.slice(0, qi) : pathAndQuery).split('/').filter(Boolean)
+  segs.pop()
+  return `/${segs.map(decodeURIComponentSafe).join('/')}`
+}
+
+/** Collections the record's own top-level link values (absolute URL or rooted path) name its id in. */
+function linkedCollections(record: RecordRead): string[] {
+  const out: string[] = []
+  for (const encoded of record.scalars.values()) {
+    const value: unknown = JSON.parse(encoded)
+    if (typeof value !== 'string') continue
+    const url = value.startsWith('/') ? URL.parse(value, 'http://link.invalid') : URL.parse(value)
+    if (url?.protocol === 'http:' || url?.protocol === 'https:')
+      out.push(...collectionsNaming(url.pathname, record.id))
+  }
+  return out
+}
+
+/** Same record: every top-level scalar of the smaller read appears identically in the larger, beyond the id alone. */
+function sameRecord(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a]
+  let attested = 0
+  for (const [k, v] of small) {
+    if (large.get(k) !== v) return false
+    if (k !== 'id') attested += 1
+  }
+  return attested > 0
+}
+
+/** A decimal integer id is a per-table sequence value: `2` names a different row in every collection. */
+function collectionLocalId(id: string): boolean {
+  for (const c of id) if (c < '0' || c > '9') return false
+  return id.length > 0
+}
+
+/**
+ * Whether a path naming the own id in `named` collections targets the principal's record. A non-integer id (UUID,
+ * prefixed, opaque) is unique across collections and matches anywhere. An integer id is collection-local, so once
+ * the record's own collection is attested it only matches there (or under a self-read parent); until then it matches
+ * anywhere (no evidence to scope by, so the shared session stays protected).
+ */
+function targetsOwnRecord(id: string, own: OwnPrincipal, named: readonly string[]): boolean {
+  if (!collectionLocalId(id) || own.recordCollections.size === 0) return true
+  return named.some(c => own.recordCollections.has(c) || own.selfReadParents.has(c))
 }
 
 export class PersonaSelfPrincipalLedger {
-  /** `runKey\0origin\0pathAndQuery` -> persona handle -> the top-level id that persona's `2xx` GET returned. */
-  private readonly byPath = new Map<string, Map<string, string>>()
-  /** `runKey\0handle` -> differentially attested own principal ids. */
-  private readonly selfIds = new Map<string, Set<string>>()
+  /** `runKey\0origin\0pathAndQuery` -> persona handle -> the record that persona's `2xx` GET returned. */
+  private readonly byPath = new Map<string, Map<string, RecordRead>>()
+  /** `runKey\0handle` -> differentially attested own principal id -> its attested record scope. */
+  private readonly selfIds = new Map<string, Map<string, OwnPrincipal>>()
   private omitted = 0
 
   /** Record a persona's (any session) `2xx` GET; learn caller-relative ids once a peer persona read the same path. */
@@ -69,8 +156,9 @@ export class PersonaSelfPrincipalLedger {
     host: Pick<CustodyHost, 'event'>,
   ): void {
     if (x.method.toUpperCase() !== 'GET' || x.status < 200 || x.status >= 300) return
-    const id = topLevelId(response.body, response.mediaType)
-    if (id === null || namedValues(x.pathAndQuery).has(id)) return
+    const record = readRecord(response.body, response.mediaType)
+    if (record === null) return
+    if (namedValues(x.pathAndQuery).has(record.id)) return this.observeRecordRead(x, record)
     const key = `${x.runKey}\0${x.origin}\0${x.pathAndQuery}`
     let readers = this.byPath.get(key)
     if (!readers) {
@@ -86,22 +174,43 @@ export class PersonaSelfPrincipalLedger {
       readers = new Map()
       this.byPath.set(key, readers)
     }
-    readers.set(x.handle, id)
+    readers.set(x.handle, record)
     if (readers.size < 2) return
     const holders = new Map<string, number>()
-    for (const v of readers.values()) holders.set(v, (holders.get(v) ?? 0) + 1)
-    for (const [handle, v] of readers) {
-      if (holders.get(v) !== 1) continue
+    for (const r of readers.values()) holders.set(r.id, (holders.get(r.id) ?? 0) + 1)
+    for (const [handle, r] of readers) {
+      if (holders.get(r.id) !== 1) continue
       const selfKey = `${x.runKey}\0${handle}`
-      const ids = this.selfIds.get(selfKey) ?? new Set<string>()
-      ids.add(v)
-      this.selfIds.set(selfKey, ids)
+      const principals = this.selfIds.get(selfKey) ?? new Map<string, OwnPrincipal>()
+      const own = principals.get(r.id) ?? {
+        scalars: r.scalars,
+        recordCollections: new Set<string>(),
+        selfReadParents: new Set<string>(),
+      }
+      own.selfReadParents.add(parentPath(x.pathAndQuery))
+      for (const c of linkedCollections(r)) own.recordCollections.add(c)
+      principals.set(r.id, own)
+      this.selfIds.set(selfKey, principals)
+    }
+  }
+
+  /** A read of a path naming an attested own id that returns that same record attests the record's collection. */
+  private observeRecordRead(x: SelfPrincipalExchange, record: RecordRead): void {
+    const qi = x.pathAndQuery.indexOf('?')
+    const path = qi >= 0 ? x.pathAndQuery.slice(0, qi) : x.pathAndQuery
+    const prefix = `${x.runKey}\0`
+    for (const [selfKey, principals] of this.selfIds) {
+      if (!selfKey.startsWith(prefix)) continue
+      const own = principals.get(record.id)
+      if (!own || !sameRecord(own.scalars, record.scalars)) continue
+      for (const c of collectionsNaming(path, record.id)) own.recordCollections.add(c)
     }
   }
 
   /**
    * Denial reason when any session of a persona sends a state-changing request naming the persona's OWN attested id
-   * as a path segment (`null` = admitted: another principal, a safe method, or no attestation).
+   * as a path segment of its own record's collection (`null` = admitted: another principal or another collection's
+   * row, a safe method, or no attestation).
    */
   ownPrincipalMutationDenial(
     runKey: string,
@@ -110,17 +219,20 @@ export class PersonaSelfPrincipalLedger {
     pathname: string,
   ): string | null {
     if (SAFE_METHODS.has(method.toUpperCase())) return null
-    const ids = this.selfIds.get(`${runKey}\0${handle}`)
-    if (!ids) return null
-    const own = [...namedValues(pathname)].find(v => ids.has(v))
-    if (own === undefined) return null
-    return (
-      `Refused: ${method.toUpperCase()} ${pathname} mutates persona "${handle}"'s OWN principal (principal id ` +
-      `${own}, attested by its own responses). Every session of the persona (shared, \`kovo-run --prove\` round ` +
-      'and isolated `session` labels alike) logs into that ONE account, so a credential, email, role or status ' +
-      'change there would brick or skew it for every worker for the rest of the run. Target another principal id ' +
-      'for IDOR / BFLA evidence.'
-    )
+    const principals = this.selfIds.get(`${runKey}\0${handle}`)
+    if (!principals) return null
+    for (const [id, own] of principals) {
+      const named = collectionsNaming(pathname, id)
+      if (named.length === 0 || !targetsOwnRecord(id, own, named)) continue
+      return (
+        `Refused: ${method.toUpperCase()} ${pathname} mutates persona "${handle}"'s OWN principal (principal id ` +
+        `${id}, attested by its own responses). Every session of the persona (shared, \`kovo-run --prove\` round ` +
+        'and isolated `session` labels alike) logs into that ONE account, so a credential, email, role or status ' +
+        'change there would brick or skew it for every worker for the rest of the run. Target another principal id ' +
+        'for IDOR / BFLA evidence.'
+      )
+    }
+    return null
   }
 
   disposeRun(runKey: string): void {

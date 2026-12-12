@@ -460,6 +460,10 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         entry,
         // The armed nonce is plaintext here (handles resolved): the payload it rides reached live rendered markup.
         renderedMarkupCarriesNonce: nonceInLiveMarkup(result.domHtml, nonce),
+        // Typed-in payloads (handles resolved) deliver the nonce as much as a navigated URL does.
+        stepsCarryNonce: steps.some(
+          s => (s.kind === 'fill' || s.kind === 'selectOption') && s.value.includes(nonce),
+        ),
         persona: target.persona,
         roleTag: valid.role,
         attestationNonce: nonce,

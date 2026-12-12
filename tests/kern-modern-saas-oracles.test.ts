@@ -367,6 +367,31 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
     assert.equal(methodConflict.rejectedBy, 'signed_url_method_conflict_with_response')
   })
 
+  it('BH110: a signed x-amz-content-sha256 is unbounded only on a wire UNSIGNED-PAYLOAD bound to the minted URL', () => {
+    const shaUrl = `https://demo-uploads.s3.amazonaws.com/a.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=${VALID_ISO_DATE}&X-Amz-Expires=900&X-Amz-SignedHeaders=host%3Bx-amz-content-sha256&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
+    const unsigned = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' }
+    const run = (exchange: Partial<SignedUrlUploadPolicyInput['exchange']>) =>
+      evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ exchange: { mintedUrl: shaUrl, ...exchange } }))
+    // Script-claimed mintedHeaders are reject-only: they never waive a signed content-sha256 bound.
+    for (const responseJson of [
+      { url: shaUrl, method: 'PUT' },
+      // Unbound wire claims: beside another link, on a parent object, or in a holder of a URL held twice.
+      { url: shaUrl, method: 'PUT', headers: unsigned, next: shaUrl.replace('a.bin', 'b.bin') },
+      { headers: unsigned, upload: { url: shaUrl, method: 'PUT' } },
+      { upload: { url: shaUrl, method: 'PUT', headers: unsigned }, audit: { url: shaUrl } },
+    ]) assert.equal(run({ mintedHeaders: unsigned, responseJson }).confirmed, false, JSON.stringify(responseJson))
+    assert.equal(run({ mintedHeaders: unsigned, responseJson: { url: shaUrl, method: 'PUT' } }).rejectedBy,
+      'signed_url_bounded_signed_header')
+    // Review: a value the mint request carries is a client echo; a non-string value is never the header value.
+    const echoed = { requestBody: JSON.stringify({ headers: unsigned }), responseJson: { url: shaUrl, method: 'PUT', headers: unsigned } }
+    assert.equal(run(echoed).rejectedBy, 'signed_url_bounded_signed_header')
+    assert.equal(run({ responseJson: { url: shaUrl, method: 'PUT', headers: { 'x-amz-content-sha256': ['UNSIGNED-PAYLOAD'] } } })
+      .confirmed, false)
+    // Clean twins: the URL's own holder (or its `headers` sibling) names UNSIGNED-PAYLOAD on the wire.
+    assert.equal(run({ responseJson: { url: shaUrl, method: 'PUT', headers: unsigned } }).confirmed, true)
+    assert.equal(run({ responseJson: { url: shaUrl, method: 'PUT', ...unsigned } }).confirmed, true)
+  })
+
   it('FP #4 (SU-H2): rejects reflected mintedUrl in requestBody and rejects out-of-allowlist bucket', () => {
     const base = makeSignedUrlInput()
     const refl = evaluateSignedUrlUploadPolicy(makeSignedUrlInput({

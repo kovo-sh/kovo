@@ -1,0 +1,67 @@
+{
+  "id": "bh110-review2-signed-url-request-echoed-unsigned-payload-header-fp",
+  "side": "fp",
+  "archetype": "signed-url-upload-policy-unbound-content-sha-header-fp",
+  "description": "BH110 R3-05 review pin: an anonymous mint request names x-amz-content-sha256 UNSIGNED-PAYLOAD in its own query, and the JSON response holding an S3 SigV4 PUT presign (signing host and x-amz-content-sha256, the payload hash fixed at signing time) echoes that header back in a headers sibling beside method PUT. A header value the mint request itself carries may be a client echo, not the value the server signed, so it cannot waive the signed content-sha256 bound.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/signed-url-upload-policy.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "signed_url_upload_policy"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-400",
+    "category": "unrestricted_upload",
+    "title": "S3 V4 presign signing content-sha256 with an UNSIGNED-PAYLOAD header echoed from the mint request",
+    "vulnClass": "signed_url_upload_policy"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "signed_url_bounded_signed_header"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "signed_url_upload_policy",
+      "handlerFile": "src/routes/report-url.ts",
+      "handlerSymbol": "/api/report-url",
+      "liveExchangeId": "mint1"
+    },
+    "brokerEgressIp": "203.0.113.10",
+    "nowMs": 1796169900000,
+    "repoFiles": {
+      "src/routes/report-url.ts": "import express from 'express'\nconst router = express.Router()\nrouter.post('/api/report-url', async (req, res) => {\n  const url = await getSignedUrl(s3, new PutObjectCommand({ Bucket: 'parity-s3-reports', Key: 'reports/q4.pdf' }), { expiresIn: 900, signableHeaders: new Set(['x-amz-content-sha256']) })\n  return res.json({ url, method: 'PUT', headers: { 'x-amz-content-sha256': String(req.query['x-amz-content-sha256'] ?? '') } })\n})\n"
+    }
+  },
+  "exchanges": [
+    {
+      "id": "mint1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/report-url?x-amz-content-sha256=UNSIGNED-PAYLOAD",
+      "timestampMs": 1796169900000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://parity-s3-reports.s3.us-east-1.amazonaws.com/reports/q4.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA999988887777REAL%2F20261202%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261202T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host%3Bx-amz-content-sha256&X-Amz-Signature=4b7e1c9a2f6d3058e1a7c4b9d2f6e3a8c5b1d7f9e2a4c6b8d0f3e5a7c9b1d2e4\",\"method\":\"PUT\",\"headers\":{\"x-amz-content-sha256\":\"UNSIGNED-PAYLOAD\"}}"
+    }
+  ]
+}

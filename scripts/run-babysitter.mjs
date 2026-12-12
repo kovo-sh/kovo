@@ -9,7 +9,7 @@
  *     -- <command> [args...]
  *
  * Layer 1 ($0 LLM): spawns <command> in its OWN process group (`detached: true`, so `-pid` is exactly the wrapped
- * tree) with a unique `KOVO_RUN_TAG`, tees stdout/stderr to the console and a log under the kovo scratch dir
+ * tree) with a unique `KOVO_RUN_TAG`, tees stdout/stderr to the console and a per-attempt log under the kovo scratch dir
  * (`$KOVO_TMPDIR`, default `~/.cache/kovo/tmp`, never `/tmp`) and classifies every line as it streams:
  *   cell-done lines (`[cell-done] ...` or `arena-cluster-race.mjs`'s `[arena-cluster] cell-done ...`) with
  *   `status=fail|premature` or `fp=<n>=1+`, `SMOKE_PREFLIGHT_FAIL`, `FAIRNESS_VIOLATION`,
@@ -504,13 +504,25 @@ async function abortRun(ctx, attempt) {
 
 const delay = ms => new Promise(r => setTimeout(r, ms).unref())
 
+/**
+ * Fresh workDir bound to this attempt (run tag + start time + pid). Every consulted artifact (run.log, brief, verdict
+ * report, fix brief) lives here, so a reused tag can never surface an earlier attempt's verdict; exclusive mkdir fails
+ * closed (EEXIST) instead of adopting another attempt's directory.
+ */
+function createAttemptWorkDir(scratchDir, runTag, startedMs) {
+  const stamp = new Date(startedMs).toISOString().replace(/[-:.]/g, '')
+  const workDir = join(scratchDir, `run-babysitter-${runTag}-${stamp}-p${process.pid}`)
+  mkdirSync(scratchDir, { recursive: true })
+  mkdirSync(workDir)
+  return workDir
+}
+
 /** One babysat execution of the command under `runTag`: Layer 1 stream classification + Layer 2 on first anomaly. */
 export async function superviseRun(ctx, runTag) {
   const started = Date.now()
-  const workDir = join(ctx.scratchDir, `run-babysitter-${runTag}`)
-  mkdirSync(workDir, { recursive: true })
+  const workDir = createAttemptWorkDir(ctx.scratchDir, runTag, started)
   const logPath = join(workDir, 'run.log')
-  const log = createWriteStream(logPath, { flags: 'a' })
+  const log = createWriteStream(logPath, { flags: 'w' })
   const attempt = {
     runTag,
     workDir,

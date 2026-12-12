@@ -32,7 +32,7 @@
  * pool order. Wait reasons: `no_eligible_node` (every node permanently refused), `nodes_unavailable` (nothing
  * admitted, but some node refused only for a TRANSIENT_REFUSAL_REASONS reason), `pool_saturated` (best capable node
  * below the healthy bar), `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit
- * it now).
+ * it now), `gate_priority` (a fresh merge-gate demand pauses this non-gate job; pool-gate-demand.mts).
  */
 
 import { readFileSync } from 'node:fs'
@@ -41,6 +41,7 @@ import { pathToFileURL } from 'node:url'
 import { HEAVY_KINDS, HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
 import { diskAdmission, dockerAdmission } from './pool-disk-quota.mjs'
 import { JOB_PROFILES, RESERVES } from './pool-profiles.mjs'
+import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 
 export const MIN_HEADROOM = 0.15
 /** A job's predicted cost counts in full until load1 / MemAvailable catch up with it ... */
@@ -93,11 +94,16 @@ export const TRANSIENT_REFUSAL_REASONS = Object.freeze([
  * `nodes_unavailable` (no node scores, but at least one was refused only transiently) carries no `bestNode`,
  * so no progress floor or lightweight force can bypass the refusal; callers just re-probe.
  */
+/**
+ * Gate-first admission pause (pool-gate-demand.mts): a fresh merge-gate demand in the lease ledger holds every
+ * non-gate, non-lightweight job. Like `nodes_unavailable` it carries no `bestNode`, so nothing bypasses it.
+ */
 export const CAPACITY_WAIT_REASONS = Object.freeze([
   'pool_saturated',
   'insufficient_cores',
   'insufficient_ram',
   'nodes_unavailable',
+  GATE_PRIORITY_REASON,
 ])
 
 const KB_PER_GB = 1024 * 1024
@@ -315,14 +321,19 @@ export function admissionRefusal(node, prof) {
 /**
  * Pick the node for one resolved job profile. `inflightByNode` maps node name -> { cores, ramGb, jobs };
  * `lastPlacedAt` maps node name -> epoch ms of its last placement (LRP tie-break).
+ * `gateHold` (pool-gate-demand `gateDemandHold`): the fresh gate demand pausing this job -> `gate_priority` wait.
  * Returns { action: 'place', node, ... } or { action: 'wait', reason, bestHeadroom, bestNode, rejected }.
  */
 export function selectNodeForProfile(
   nodes,
   prof,
   inflightByNode = {},
-  { minHeadroom = MIN_HEADROOM, lastPlacedAt = {} } = {},
+  { minHeadroom = MIN_HEADROOM, lastPlacedAt = {}, gateHold = null } = {},
 ) {
+  if (gateHold) {
+    const pause = { reason: GATE_PRIORITY_REASON, bestHeadroom: null, bestNode: null, rejected: [] }
+    return { action: 'wait', ...pause, gateDemand: gateHold }
+  }
   const rejected = []
   const rows = []
   nodes.forEach((node, order) => {

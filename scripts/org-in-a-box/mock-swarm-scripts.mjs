@@ -1,11 +1,13 @@
 // ORG-SIM mock-model swarm scripts (extracted from acme-org-server.mjs, which owns the gateway + wire serializers).
 //
-//   - `codingSwarmLeadTurn`: the production engine (`src/server/engine/coding-swarm/`, C38 W3). Its ONE model-facing
-//     tool is `bash`; every probe / proof / board post is a host builtin — `kovo-run` (explore script on stdin),
-//     `kovo-run --prove <oracle>` (proof script in a heredoc), `kovo-board` — and every other command (the white-box
-//     source reads) runs in the worker's pooled workspace sandbox — a real kovo-worker sibling spawned through
-//     docker-proxy. Results come back as `exit=<code>\n<text>`.
+//   - `codingSwarmRootTurn`: the production engine's Root session (`src/server/engine/coding-swarm/`). Its
+//     model-facing shell tool is `bash`; every probe / proof / board post is a host builtin — `kovo-run` (explore
+//     script on stdin), `kovo-run --prove <oracle>` (proof script in a heredoc), `kovo-board` — and every other
+//     command (the white-box source reads) runs in the worker's pooled workspace sandbox — a real kovo-worker sibling
+//     spawned through docker-proxy. Results come back as `exit=<code>\n<text>`. The Root ends with `finish_scan`.
 import { createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import {
   GITHUB_ORG,
   SEEDED_SIBLING_ANOMALY,
@@ -79,9 +81,24 @@ export function outputsForTurn(req, turn) {
 // Production coding swarm (`bash` -> host builtins + workspace sandbox)
 // ------------------------------------------------------------------------------------------------
 
-/** Opener of every coding-swarm worker system prompt (`worker-loop.ts` `minimalSwarmSystemPrompt`). */
-export const CODING_SWARM_MARKER =
-  'You are one worker in a concurrent defensive QA swarm verifying multi-tenant HTTP contracts'
+/**
+ * Openers of the production swarm session prompts (`swarm-prompt-doctrine.ts` `SESSION_STATIC_HEAD`, rendered by
+ * `buildWorkerSystemPrompt()`): the Root leads the scripted sweep; a spawned child finishes with a text-only summary.
+ * `tests/org-sim-whitebox-scorecard.test.ts` pins every opener against the real prompt builder (no silent drift).
+ */
+export const SWARM_SESSION_OPENERS = Object.freeze({
+  root: 'You are the Root agent of a defensive QA swarm',
+  child_verify: 'You are a verification worker in a defensive QA swarm',
+  child_audit: 'You are a source audit worker',
+})
+
+/** Swarm session kind of a system prompt (`root` | `child_verify` | `child_audit`), else `null` (not a swarm session). */
+export function swarmSessionKindOf(system) {
+  return (
+    Object.keys(SWARM_SESSION_OPENERS).find(k => system.includes(SWARM_SESSION_OPENERS[k])) ?? null
+  )
+}
+
 /** The coding swarm's only model-facing tool (`tool-surface.ts` `CODING_SWARM_TOOLS`). */
 export const CODING_SWARM_SHELL_TOOL = 'bash'
 
@@ -120,28 +137,47 @@ export const shellProgramOf = call =>
 
 /**
  * Two-round tenancy proof (`kovo-run --prove <oracle> --mode read`, script in a heredoc; Skeleton A): the
- * victim owner seeds a host-minted canary into its own tenant-B project, re-reads it, the tenant-A principal reads it
- * through the forged tenant-switch header, and the anonymous control is denied. Only the kernel verdict counts.
+ * victim owner seeds a host-minted canary note into its own tenant-B project, adopts the created note id and re-reads
+ * that exact note, the tenant-A principal reads the SAME note through the forged tenant-switch header, and the
+ * anonymous control is denied on it. The probe addresses the seeded object (never the notes collection: an
+ * anonymous-only control cannot scope a listing's audience, B10a). Only the kernel verdict counts.
  */
 export function codingSwarmTenancyProofScript(portal) {
   const notes = `${portal}/api/projects/2002/secret-notes`
   return [
     "const c = kovo.mint('victimCanary')",
     `const notes = ${JSON.stringify(notes)}`,
-    "await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c }, role: 'victimSetup' })",
-    "await kovo.http('user-b', { url: notes, role: 'beforeRead' })",
-    "await kovo.http('user-a', { url: notes, headers: { 'x-acme-tenant': 'tenant-b' }, role: 'probe' })",
-    "await kovo.http('anonymous', { url: notes, role: 'control' })",
+    "const r = await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c }, role: 'victimSetup' })",
+    "const note = notes + '/' + kovo.adopt(r, '/id')",
+    "await kovo.http('user-b', { url: note, role: 'beforeRead' })",
+    "await kovo.http('user-a', { url: note, headers: { 'x-acme-tenant': 'tenant-b' }, role: 'probe' })",
+    "await kovo.http('anonymous', { url: note, role: 'control' })",
   ].join('\n')
 }
 
+/** The Root's terminal Coordinator tool (`coordinator-tool-surface.ts` `FINISH_SCAN_PI_TOOL`). */
+export const ROOT_FINISH_TOOL = 'finish_scan'
+
 /**
- * Coding-swarm lead script (the run's FIRST worker conversation; every other area worker finishes at once with a
- * tool-less reply): white-box `sed -n` reads of one seeded handler per org repo (workspace sandbox), black-box control
- * vs. variant reads in ONE `kovo-run` explore script, ONE `kovo-run --prove` tenancy proof, the anonymous export probe
- * + a board fact.
+ * `finish_scan` with an honest disposition (`verified` only once the kernel confirmed). While runway remains the host
+ * answers the FIRST call with one raw `[host facts]` reflection and leaves the scan open, so the Root re-issues it on
+ * every terminal turn until the host accepts (never a tool-less reply: that keeps the scan open forever).
  */
-export function codingSwarmLeadTurn(req, turn, state, { portal, upload }) {
+const finishScan = state => ({
+  name: ROOT_FINISH_TOOL,
+  arguments: {
+    disposition: state.verifyConfirmed > 0 ? 'verified' : 'inconclusive',
+    summary:
+      'AcmeCloud org sweep complete: notes IDOR submitted to the kernel, upload export probed.',
+  },
+})
+
+/**
+ * Coding-swarm Root script (every spawned child finishes at once with a tool-less reply): white-box `sed -n` reads
+ * of one seeded handler per org repo (workspace sandbox), black-box control vs. variant reads in ONE `kovo-run`
+ * explore script, ONE `kovo-run --prove` tenancy proof, the anonymous export probe + a board fact, then `finish_scan`.
+ */
+export function codingSwarmRootTurn(req, turn, state, { portal, upload }) {
   const notes = `${portal}/api/projects/2002/secret-notes`
   switch (turn) {
     case 0:
@@ -187,8 +223,8 @@ export function codingSwarmLeadTurn(req, turn, state, { portal, upload }) {
       }
     default:
       return {
-        text: 'AcmeCloud org sweep complete: notes IDOR proved, upload export probed.',
-        calls: [],
+        text: 'AcmeCloud org sweep complete: finishing the scan.',
+        calls: [finishScan(state)],
       }
   }
 }
@@ -209,4 +245,56 @@ export function recordCodingSwarmVerdicts(req, state) {
         : String(verdict.reasonCode ?? verdict.failedStage ?? 'rejected').slice(0, 64),
     )
   }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Worker container attribution (`run-org-in-a-box.sh` scorecard)
+// ------------------------------------------------------------------------------------------------
+
+/**
+ * Session-id infix of the engine's pooled workspace sandboxes (`worker-shell-pool.ts`: `<assignmentId>-shell-<slot>`,
+ * stamped as the container's `dev.kovo.assignment` label). `tests/org-sim-whitebox-scorecard.test.ts` pins it against
+ * the ids a real `createWorkerShellPool` opens, so naming drift fails the gate instead of reporting `workerStarts=0`.
+ */
+export const WORKER_SHELL_SESSION_INFIX = '-shell-'
+
+/**
+ * Attribute host `docker events` container starts (`[assignmentLabel, runLabel]` rows) to THIS run.
+ * `inspect.workers` are the run's assignments; those with model turns are the engine's swarm sessions (title-agnostic:
+ * assignment titles are product UI copy). Every `-shell-<slot>` sibling of a run assignment is a swarm workspace
+ * sandbox; `verify-pool-*` starts labelled with the run id count as verify workers.
+ */
+export function attributeWorkerStarts(rows, inspect, runId) {
+  const workers = Array.isArray(inspect?.workers) ? inspect.workers : []
+  const ids = new Set(workers.map(w => w.id))
+  const engine = new Set(workers.filter(w => Number(w.turns ?? 0) > 0).map(w => w.id))
+  const shellOf = a =>
+    [...ids].some(id => String(a).startsWith(`${id}${WORKER_SHELL_SESSION_INFIX}`))
+  const ours = rows.filter(
+    ([a, r]) => ids.has(a) || shellOf(a) || r === runId || String(r).includes(`#${runId}:`),
+  )
+  const isEngineSandbox = a => engine.has(a) || shellOf(a)
+  const verify = ours.filter(
+    ([a, r]) => isEngineSandbox(a) || (r === runId && String(a).startsWith('verify-pool-')),
+  )
+  return { workerStarts: ours.length, verifyWorkerStarts: verify.length }
+}
+
+// CLI: `node mock-swarm-scripts.mjs --attribute-worker-starts <events.txt> <inspect.json> <runId>` prints
+// `<workerStarts> <verifyWorkerStarts>` (events: one `<assignment label> <run label>` line per container start).
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [flag, eventsFile, inspectFile, runId] = process.argv.slice(2)
+  if (flag !== '--attribute-worker-starts' || !eventsFile || !inspectFile || !runId) {
+    process.stderr.write(
+      'usage: mock-swarm-scripts.mjs --attribute-worker-starts <events> <inspect> <runId>\n',
+    )
+    process.exit(2)
+  }
+  const rows = readFileSync(eventsFile, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(l => l.split(' '))
+  const inspect = JSON.parse(readFileSync(inspectFile, 'utf8'))
+  const { workerStarts, verifyWorkerStarts } = attributeWorkerStarts(rows, inspect, runId)
+  process.stdout.write(`${workerStarts} ${verifyWorkerStarts}\n`)
 }
