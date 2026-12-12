@@ -1,12 +1,12 @@
 /**
- * Structural anti-forgery form-field harvest (rung-1, <5s, $0).
+ * Anti-forgery form-field harvest without name-keyword ranking (rung-1, <5s, $0).
  *
- * Failure class: the HTML CSRF extractor matched hidden inputs against a field-name allowlist plus a first-stem-wins
- * fallback, so an admin form's `adm_csrf_token` lost to an earlier unrelated `*_token` input and a `nonce` carrier was
- * never harvested. Neither was registered as a run secret, so both stayed unscrubbed in recorded bodies. The harvest
- * is now structural: the name's head segment must denote the token value, an explicit CSRF/XSRF marker outranks a
- * generic token / nonce carrier, and identifier-headed (`*_id`, `*_uuid`, `guid`) or unmarked fields (whatever their
- * UUID value) are never harvested. Harvesting one as a carrier would rewrite object references on every echoed submit.
+ * Failure classes: (1) canonical framework field names (Laravel `_token`) lost their exact-name precedence, so an
+ * earlier unrelated hidden `invite_token` shadowed the real field and urlencoded submits echoed the wrong token (false
+ * 403 denials); (2) substring keyword lists (`csrf|xsrf|token|nonce` on the head, `authenticity|requestverification`
+ * anywhere) guessed which field is a secret, admitting unseparated names like `tokentype`. Canonical names are now an
+ * exact wire-name table; the only generic fallback is a hidden field whose final syntactic segment is exactly `token`
+ * with a non-ordinal value. Single-use nonces ride the jar's structural same-`<form>` companion custody instead.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -34,36 +34,45 @@ const harvest = (html: string) => extractCsrfFromBody('text/html', html, attr)
 
 const ADM_TOKEN = 'Zq8vR2mXk4LpT9wYc1NbG7hD'
 const NONCE = 'a91f0c3e7b'
+const LARAVEL_TOKEN = 'Lq7Vw2nXk9PzR4tYb8McH3sD'
 const RFC_UUID = '550e8400-e29b-41d4-a716-446655440000'
 
-describe('structural anti-forgery hidden-input harvest', () => {
-  it('harvests adm_csrf_token over an earlier generic *_token hidden input', () => {
+describe('anti-forgery hidden-input harvest', () => {
+  it('a canonical framework field (_token) wins over earlier generic hidden token carriers', () => {
     const html =
       '<form>' +
       hidden('invite_token', 'inv-7Hq2') +
-      hidden('adm_csrf_token', ADM_TOKEN) +
+      hidden('_wpnonce', NONCE) +
+      hidden('_token', LARAVEL_TOKEN) +
       '</form>'
     assert.deepEqual(harvest(html), {
-      value: ADM_TOKEN,
+      value: LARAVEL_TOKEN,
       sourceKind: 'hidden_input',
-      detectedName: 'adm_csrf_token',
-      formField: { value: ADM_TOKEN, detectedName: 'adm_csrf_token' },
+      detectedName: '_token',
+      formField: { value: LARAVEL_TOKEN, detectedName: '_token' },
     })
-  })
-
-  it('harvests a bare nonce / _wpnonce hidden carrier', () => {
-    assert.equal(harvest(hidden('nonce', NONCE))?.formField?.detectedName, 'nonce')
-    assert.equal(harvest(hidden('nonce', NONCE))?.value, NONCE)
-    assert.equal(harvest(hidden('_wpnonce', NONCE))?.formField?.value, NONCE)
-  })
-
-  it('splits camelCase / bracketed names into segments', () => {
+    for (const canonical of ['_csrf', 'csrfmiddlewaretoken', 'authenticity_token', 'csrftoken']) {
+      const page = hidden('invite_token', 'inv-7Hq2') + hidden(canonical, 'c-1')
+      assert.equal(harvest(page)?.formField?.detectedName, canonical)
+    }
     assert.equal(
-      harvest(hidden('__RequestVerificationToken', 'rv-Q2'))?.formField?.detectedName,
+      harvest(hidden('item_token', 'it-9') + hidden('__RequestVerificationToken', 'rv-Q2'))
+        ?.formField?.detectedName,
       '__RequestVerificationToken',
     )
-    const nested = hidden('item_token', 'it-9') + hidden('user[adm_csrf_token]', ADM_TOKEN)
-    assert.equal(harvest(nested)?.formField?.detectedName, 'user[adm_csrf_token]')
+  })
+
+  it('generic carriers are not ranked by name keywords: first hidden *token field in document order', () => {
+    const html = hidden('invite_token', 'inv-7Hq2') + hidden('adm_csrf_token', ADM_TOKEN)
+    assert.equal(harvest(html)?.formField?.detectedName, 'invite_token')
+    assert.equal(harvest(hidden('formToken', 'ft-1'))?.formField?.detectedName, 'formToken')
+    assert.equal(harvest(hidden('user[adm_csrf_token]', ADM_TOKEN))?.value, ADM_TOKEN)
+  })
+
+  it('never guesses nonce / unseparated keyword names as carriers', () => {
+    for (const name of ['nonce', '_wpnonce', 'tokentype', 'csrftokenexpiry', 'xsrfstate']) {
+      assert.equal(harvest(hidden(name, NONCE)), null, name)
+    }
   })
 
   it('never harvests entity identifier fields as CSRF carriers (0-FP pin)', () => {
@@ -76,11 +85,10 @@ describe('structural anti-forgery hidden-input harvest', () => {
       hidden('owner_guid', '{' + RFC_UUID.toUpperCase() + '}') +
       hidden('owner', RFC_UUID) +
       hidden('page_token', '40') +
-      hidden('page_nonce', '-17') +
       hidden('token_type', 'bearer')
     assert.equal(harvest(ids), null)
-    const mixed = ids + hidden('nonce', NONCE)
-    assert.deepEqual(harvest(mixed)?.formField, { value: NONCE, detectedName: 'nonce' })
+    const mixed = ids + hidden('form_token', NONCE)
+    assert.deepEqual(harvest(mixed)?.formField, { value: NONCE, detectedName: 'form_token' })
   })
 
   it('generic carriers must be hidden; UUID-rendered per-form tokens stay carriers', () => {
@@ -92,11 +100,12 @@ describe('structural anti-forgery hidden-input harvest', () => {
     })
   })
 
-  it('meta harvest skips carrier descriptors and non-CSRF metas', () => {
+  it('meta harvest takes exact anti-forgery meta names only', () => {
     const rails =
       '<meta name="csrf-param" content="authenticity_token">' +
       '<meta name="_csrf_header" content="X-CSRF-TOKEN">' +
       '<meta name="csp-nonce" content="n0nce">' +
+      '<meta name="adm-csrf-token" content="adm">' +
       '<meta name="csrf-token" content="m-live">'
     assert.deepEqual(harvest(rails), {
       value: 'm-live',
@@ -139,29 +148,22 @@ async function recordedBody(t: TestContext, page: string): Promise<string> {
   return (await send()).body
 }
 
-describe('broker jar scrubs structurally harvested carriers', () => {
-  it('adm_csrf_token is registered and scrubbed; the entity id stays verbatim', async t => {
+describe('broker jar scrubs the canonical anti-forgery field', () => {
+  it('_token is registered and scrubbed over an earlier invite_token; the entity id stays verbatim', async t => {
     const page =
       '<html><body><form method="post">' +
-      hidden('invite_token', 'inv-7Hq2') +
+      hidden('invite_token', 'inv-7Hq2Zk') +
       hidden('record_id', '4182') +
       hidden('user_uuid', RFC_UUID) +
-      hidden('adm_csrf_token', ADM_TOKEN) +
+      hidden('_token', LARAVEL_TOKEN) +
       '</form></body></html>'
     const body = await recordedBody(t, page)
-    assert.ok(!body.includes(ADM_TOKEN), 'the live adm_csrf_token never lands in the recorded body')
+    assert.ok(!body.includes(LARAVEL_TOKEN), 'the live _token never lands in the recorded body')
+    assert.ok(body.includes('inv-7Hq2Zk'), 'the shadowing invite_token is not the harvested field')
     assert.ok(
       body.includes('value="4182"'),
       'the record id is not a carrier, so it is not scrubbed',
     )
     assert.ok(body.includes(RFC_UUID), 'the user uuid is not a carrier, so it is not scrubbed')
-  })
-
-  it('a nonce carrier is registered and scrubbed', async t => {
-    const body = await recordedBody(
-      t,
-      `<html><body><form>${hidden('nonce', NONCE)}</form></body></html>`,
-    )
-    assert.ok(!body.includes(NONCE), 'the live nonce never lands in the recorded body')
   })
 })
