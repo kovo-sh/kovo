@@ -5,7 +5,7 @@
  *   - `brokerLoadEventFeed`: every `BrokerLoadEvent` the broker emits for a run (origin / route breaker opens,
  *     throttles, quiesce waits), so a run's engine reacts to the broker's OWN availability verdicts (an origin breaker
  *     that re-opened after its half-open probe) instead of re-deriving them from tool output.
- *   - `personaAuthHealthFeed` (`persona-auth-custody.ts`) is the same primitive over persona auth health events.
+ *   - `personaAuthHealthFeed` (`persona-auth-health.ts`) is the same primitive over persona auth health events.
  *   - `originRecoveryGates`: the run's ONE `OriginRecoveryGate` (engine origin-liveness monitor -> seam sends + broker).
  */
 import { normalizeRunKey, type BrokerLoadEvent } from './broker-types.ts'

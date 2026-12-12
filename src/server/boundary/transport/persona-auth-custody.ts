@@ -37,7 +37,11 @@ import {
   remintDegradedReason,
   withCarrierCredential,
 } from './persona-credential-carrier.ts'
-import { RunKeyedFeed } from './run-keyed-feed.ts'
+import {
+  type PersonaAuthHealthEvent,
+  type PersonaHealVia,
+  personaAuthHealthFeed,
+} from './persona-auth-health.ts'
 import { PERSONA_DEGRADED_REASON, PersonaDegradedFence } from './persona-degraded-fence.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 import {
@@ -57,6 +61,8 @@ import {
   type SessionConcurrencyMode,
 } from './persona-custody-host.ts'
 import { sameLivenessRequest } from './persona-liveness-request.ts'
+
+export { type PersonaAuthHealthEvent, type PersonaHealVia, personaAuthHealthFeed }
 
 export {
   classifySessionConcurrency,
@@ -86,24 +92,6 @@ export interface RunPersonaCustodyBinding {
     'has' | 'session' | 'rotate' | 'generation' | 'noteSuccess'
   >
 }
-
-export type PersonaHealVia = 'refresh' | 'remint' | 'rotation_escrow' | 'liveness_success'
-export type PersonaAuthHealthEvent =
-  | {
-      readonly kind: 'degraded'
-      readonly persona: string
-      readonly generation: number
-      readonly reason: string
-    }
-  | {
-      readonly kind: 'healed'
-      readonly persona: string
-      readonly generation: number
-      readonly via: PersonaHealVia
-    }
-
-/** Run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`) engines subscribe to by run id. */
-export const personaAuthHealthFeed = new RunKeyedFeed<PersonaAuthHealthEvent>()
 
 /** One persona-bound exchange as the custody sees it (isolated sessions feed only `observeIsolated` + the fence). */
 export interface CustodyExchange {
@@ -143,6 +131,8 @@ export type CustodyRecovery = {
   readonly unconfigured?: true
 }
 const NOT_RECOVERED: CustodyRecovery = { ok: false }
+/** Degrade reason of an account whose isolated re-login failed (healed by its isolated session's next re-login). */
+const ISOLATED_RELOGIN_FAILED = 'isolated_relogin_failed'
 
 /** One persona-bound hop as the pre-wire custody shields see it (`handle` null = the hop carries no persona). */
 export interface CustodyPreWireHop {
@@ -209,7 +199,8 @@ export class PersonaAuthCustody {
   /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
   private readonly lastDegradedProbeAt = new Map<string, number>()
   private okGetsOmitted = 0
-  private readonly degraded = new Set<string>()
+  /** Degraded shared persona key -> its degrade reason. */
+  private readonly degraded = new Map<string, string>()
   private readonly generations = new Map<string, number>()
   /** `host.now()` of the persona's latest heal (generation advance). */
   private readonly healedAt = new Map<string, number>()
@@ -268,8 +259,25 @@ export class PersonaAuthCustody {
     host: CustodyHost,
   ): void {
     const ok = x.status >= 200 && x.status < 300
-    if (ok && credentialDependentResponse(response.headers)) this.fence.noteAuthenticated(x)
+    if (ok && credentialDependentResponse(response.headers)) {
+      this.fence.noteAuthenticated(x)
+      this.healIsolatedDegrade(x, 'liveness_success', host)
+    }
     this.selfPrincipals.observe(x, response, host)
+  }
+
+  /** An isolated session of the account re-logged in: lift the fence; heal a degrade its failed re-login minted. */
+  isolatedReloginSucceeded(x: CustodyExchange, host: CustodyHost): void {
+    this.fence.lift(x)
+    this.healIsolatedDegrade(x, 'isolated_relogin', host)
+  }
+
+  /** The account authenticated again on an isolated session: clear a degrade only an isolated re-login minted. */
+  private healIsolatedDegrade(x: CustodyExchange, via: PersonaHealVia, host: CustodyHost): void {
+    const shared = personaSessionKeeperKey(x.runKey, x.handle, null)
+    if (this.degraded.get(shared) !== ISOLATED_RELOGIN_FAILED) return
+    // The shared credential did not change: no generation advance (no stale-generation retries).
+    this.clearDegraded({ ...x, personaKey: shared }, via, this.generation(shared), host)
   }
 
   /** An isolated session's re-login failed: a previously authenticated account degrades (ONE event / generation). */
@@ -277,7 +285,7 @@ export class PersonaAuthCustody {
     if (!this.fence.previouslyAuthenticated(x)) return
     const shared = personaSessionKeeperKey(x.runKey, x.handle, null)
     if (this.degraded.has(shared)) this.fence.arm(x, host.now())
-    else this.markDegraded({ ...x, personaKey: shared }, 'isolated_relogin_failed', host)
+    else this.markDegraded({ ...x, personaKey: shared }, ISOLATED_RELOGIN_FAILED, host)
   }
 
   /** An expired exchange of a degraded account (its half-open send failed) re-arms the account's fence. */
@@ -666,20 +674,29 @@ export class PersonaAuthCustody {
     const generation = Math.max(this.generation(pk) + 1, poolGeneration ?? 0)
     this.generations.set(pk, generation)
     this.healedAt.set(pk, host.now())
+    this.clearDegraded(x, via, generation, host)
+    return generation
+  }
+
+  private clearDegraded(
+    x: Pick<CustodyExchange, 'runKey' | 'personaKey' | 'handle'>,
+    via: PersonaHealVia,
+    generation: number,
+    host: CustodyHost,
+  ): void {
     this.fence.lift(x)
-    if (!this.degraded.delete(pk)) return generation
+    if (!this.degraded.delete(x.personaKey)) return
     host.event('broker.persona_auth.healed', `Persona "${x.handle}" session healed (${via}).`, {
       persona: x.handle,
       generation,
       via,
     })
     personaAuthHealthFeed.publish(x.runKey, { kind: 'healed', persona: x.handle, generation, via })
-    return generation
   }
 
   private markDegraded(x: CustodyExchange, reason: string, host: CustodyHost): void {
     if (this.degraded.has(x.personaKey)) return
-    this.degraded.add(x.personaKey)
+    this.degraded.set(x.personaKey, reason)
     this.lastDegradedProbeAt.set(x.personaKey, host.now())
     this.fence.arm(x, host.now())
     const generation = this.generation(x.personaKey)
@@ -772,9 +789,10 @@ export class PersonaAuthCustody {
       this.driftReported,
       this.okGets,
       this.lastDegradedProbeAt,
+      this.degraded,
     ])
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
-    for (const store of [this.quarantined, this.degraded, this.demotedLiveness])
+    for (const store of [this.quarantined, this.demotedLiveness])
       for (const key of [...store]) if (key.startsWith(prefix)) store.delete(key)
   }
 }
