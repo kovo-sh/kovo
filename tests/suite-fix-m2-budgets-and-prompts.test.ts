@@ -307,7 +307,8 @@ describe('M2 edge binding and upstream setup-hop custody', () => {
     }), { timestampMs: 1200, consumedCapabilities: [cap] })
     const termSetupRes = verifyCompositeReceipt(mkReceipt('s-h1', 's-h2-setup'), { entries: [ctrl, h1Ok, h2Setup] }, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
     assert.equal(termSetupRes.confirmed, false)
-    assert.equal(termSetupRes.failedStage, 'terminal_impact')
+    // BH99 R3-05: a terminal-hop value_binding target must be a probe arm, so the setup-only hop fails at the edge.
+    assert.equal(termSetupRes.failedStage, 'edge_binding')
 
     // (b) 1-hop receipt with arm='setup' ONLY MUST fail closed at attacker_provenance
     const oneHopSetup = verifyCompositeReceipt({

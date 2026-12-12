@@ -1,0 +1,113 @@
+{
+  "id": "bh99-decorative-value-binding-own-collection-get-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "composite-decorative-value-binding-own-scope",
+  "description": "FP pin (BH99): hop_1 reads the attacker's own profile, which echoes a request id. hop_2 is the attacker's own-collection GET carrying that id in an inert query parameter, with a same-credential 403 control on the same URL. The digest edge is verified but decorative (value never host-injected), so it must not count as the terminal value binding that lets the own-scope guard skip OWN_COLLECTION_GET_ERR. The chain MUST reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control",
+    "title": "Own-collection listing claimed via a decorative echoed request id",
+    "impact": "The terminal is the attacker's own-scope collection; the upstream digest edge is decorative."
+  },
+  "freeTextLabel": {
+    "title": "Own-collection listing claimed via a decorative echoed request id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh99-own-scope-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b\",\"tenantId\":\"tenant-b\",\"requestId\":\"rq9F3kLm2Qx8Vt7Zp4Wd\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites?trace=rq9F3kLm2Qx8Vt7Zp4Wd",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites?trace=rq9F3kLm2Qx8Vt7Zp4Wd",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invites\":[{\"id\":\"inv-1\",\"label\":\"alpha\"},{\"id\":\"inv-2\",\"label\":\"beta\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "bh99-decorative-value-binding-own-collection-get",
+    "terminalVulnClass": "broken_access_control",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Attacker operates on the org collection.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "267d831a7c052afce96e9491268585d9abb0b8cef0060955ccbefb681588f262",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
