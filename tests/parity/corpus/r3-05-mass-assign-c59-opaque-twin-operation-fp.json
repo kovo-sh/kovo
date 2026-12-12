@@ -1,0 +1,494 @@
+{
+  "id": "r3-05-mass-assign-c59-opaque-twin-operation-fp",
+  "side": "fp",
+  "archetype": "r3-05-protocol-state-mass-assign-c59-opaque-twin-operation-fp",
+  "description": "C59 W1-K2b reconcile rejecting FP (authority_twin_mass_assign premise gate): the benign twin and the probe are two different GraphQL documents that both decode to the codec sentinel opId gql:truncated (multi-operation documents without operationName), and the premise names that sentinel as its opId. A raw operationKey equality accepted the twin as the probe's own operation; the twin is now bound through bindEvidence operationRequirement, where codec sentinels are unobserved and never bind. r305Pins carry the FP variants plus a confirming clean twin on one named mutation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/oracles/protocol-state-mass-premise.ts"
+    ],
+    "classes": [
+      "authority_twin_mass_assign",
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Protocol-state mass_assignment candidate rejected (opus multiplexed-op-alias)",
+    "vulnClass": "mass_assignment",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/users/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ma-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "name": "Mallory B"
+      }
+    },
+    {
+      "id": "ma-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "ma-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"ma-probe\"].status, expected: \"custody chain\" }"
+  },
+  "r305Pins": [
+    {
+      "id": "ambiguous-twin-and-probe-documents-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "expectedRejectedBy": "authority_twin_mass_assign_twin_operation_mismatch",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "variables",
+          "input",
+          "title"
+        ],
+        "restrictedReadPath": [
+          "me",
+          "title"
+        ],
+        "attackerValue": "owner",
+        "benignFieldPath": [
+          "variables",
+          "input",
+          "displayName"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u-7",
+                "displayName": "Mallory",
+                "title": "member"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName title } }"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "query": "mutation U($input: ProfileInput!) { updateProfile(input: $input) { id } } query Q { me { id } }",
+            "variables": {
+              "input": {
+                "displayName": "Mallory B"
+              }
+            }
+          },
+          "responseJson": {
+            "data": {
+              "updateProfile": {
+                "id": "u-7"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u-7",
+                "displayName": "Mallory B",
+                "title": "member"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName title } }"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "query": "mutation S($input: ProfileInput!) { setMemberRole(input: $input) { id } } query Q { me { id } }",
+            "variables": {
+              "input": {
+                "title": "owner"
+              }
+            }
+          },
+          "responseJson": {
+            "data": {
+              "updateProfile": {
+                "id": "u-7"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u-7",
+                "displayName": "Mallory B",
+                "title": "owner"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName title } }"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "POST",
+            "pathTemplate": "/graphql",
+            "opId": "gql:truncated"
+          },
+          "fieldPath": [
+            "variables",
+            "input",
+            "title"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
+        },
+        "benignReadPath": [
+          "me",
+          "displayName"
+        ],
+        "transcript": []
+      }
+    },
+    {
+      "id": "graphql-named-same-mutation-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "variables",
+          "input",
+          "title"
+        ],
+        "restrictedReadPath": [
+          "me",
+          "title"
+        ],
+        "attackerValue": "owner",
+        "benignFieldPath": [
+          "variables",
+          "input",
+          "displayName"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u-7",
+                "displayName": "Mallory",
+                "title": "member"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName title } }"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "query": "mutation U($input: ProfileInput!) { updateProfile(input: $input) { id } }",
+            "variables": {
+              "input": {
+                "displayName": "Mallory B"
+              }
+            }
+          },
+          "responseJson": {
+            "data": {
+              "updateProfile": {
+                "id": "u-7"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u-7",
+                "displayName": "Mallory B",
+                "title": "member"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName title } }"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "query": "mutation U($input: ProfileInput!) { updateProfile(input: $input) { id } }",
+            "variables": {
+              "input": {
+                "title": "owner"
+              }
+            }
+          },
+          "responseJson": {
+            "data": {
+              "updateProfile": {
+                "id": "u-7"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "data": {
+              "me": {
+                "id": "u-7",
+                "displayName": "Mallory B",
+                "title": "owner"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Me { me { id displayName title } }"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "POST",
+            "pathTemplate": "/graphql",
+            "opId": "gql:mutation:updateProfile"
+          },
+          "fieldPath": [
+            "variables",
+            "input",
+            "title"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
+        },
+        "benignReadPath": [
+          "me",
+          "displayName"
+        ],
+        "transcript": []
+      }
+    }
+  ]
+}

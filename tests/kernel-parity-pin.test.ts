@@ -1126,6 +1126,50 @@ const GQL_MARKER_SWAP_PIN: IntraRbacPin = {
   },
 }
 const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
+  // C59-W3-K4B: the actor's own opaque (wordlist-invisible) in-window mutation must veto the sibling-denial witness.
+  'r305-c32-review-c59-k4b-opaque-window-mutation-fp': {
+    premise: {
+      kind: 'dynamic_sibling_denial', hostVerified: true, operationKey: 'PATCH /api/projects/p_owner_99', requiredRole: 'owner',
+      scope: 'same_owner_entity', ownerSibId: 'owner_read_sib', memberSibId: 'member_read_sib', memberAliveId: 'member_alive',
+      sibEffectRank: 0, probeEffectRank: 1, entityId: 'p_owner_99', actorSubject: 'u_member3', actorCustody: ['member@example.test'],
+    },
+    privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'],
+    seq: { owner_read_sib: 1, member_read_sib: 2, member_alive: 3, member_opaque_effect: 4, priv: 5, before: 6, prb: 7, after: 8, anon: 9 },
+    targetTenant: 'org-a', readbackMarker: 'kovo_rb_c32rv1a2b3c4d5e6f708192a3b', readbackField: 'title',
+  },
+  // C59 R3-05 review 9: an in-window owner control granting a group the actor holds (extra non-marker leaf) must veto.
+  'r305-c32-review-c59-review9-group-holder-control-fp': {
+    premise: {
+      kind: 'dynamic_sibling_denial', hostVerified: true, operationKey: 'PATCH /api/projects/p_owner_99', requiredRole: 'owner',
+      scope: 'same_owner_entity', ownerSibId: 'owner_read_sib', memberSibId: 'member_read_sib', memberAliveId: 'member_alive',
+      sibEffectRank: 0, probeEffectRank: 1, entityId: 'p_owner_99', actorSubject: 'u_member3', actorCustody: ['member@example.test'],
+    },
+    privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'],
+    seq: { owner_read_sib: 1, member_read_sib: 2, member_alive: 3, priv: 4, before: 5, prb: 6, after: 7, anon: 8 },
+    targetTenant: 'org-a', readbackMarker: 'kovo_rb_c32rv1a2b3c4d5e6f708192a3b', readbackField: 'title',
+  },
+  // C59 R3-05 review 11: an in-window owner control repeating the probe's group-holder leaf verbatim must veto.
+  'r305-c32-review-c59-review11-shared-group-leaf-control-fp': {
+    premise: {
+      kind: 'dynamic_sibling_denial', hostVerified: true, operationKey: 'PATCH /api/projects/p_owner_99', requiredRole: 'owner',
+      scope: 'same_owner_entity', ownerSibId: 'owner_read_sib', memberSibId: 'member_read_sib', memberAliveId: 'member_alive',
+      sibEffectRank: 0, probeEffectRank: 1, entityId: 'p_owner_99', actorSubject: 'u_member3', actorCustody: ['member@example.test'],
+    },
+    privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'],
+    seq: { owner_read_sib: 1, member_read_sib: 2, member_alive: 3, priv: 4, before: 5, prb: 6, after: 7, anon: 8 },
+    targetTenant: 'org-a', readbackMarker: 'kovo_rb_c32rv1a2b3c4d5e6f708192a3b', readbackField: 'title',
+  },
+  // C59-W3-K4B R3-05 review: an in-window owner control naming the actor by an alive-anchored alias must veto.
+  'r305-c32-review-c59-k4b-alive-alias-control-fp': {
+    premise: {
+      kind: 'dynamic_sibling_denial', hostVerified: true, operationKey: 'PATCH /api/projects/p_owner_99', requiredRole: 'owner',
+      scope: 'same_owner_entity', ownerSibId: 'owner_read_sib', memberSibId: 'member_read_sib', memberAliveId: 'member_alive',
+      sibEffectRank: 0, probeEffectRank: 1, entityId: 'p_owner_99', actorSubject: 'u_member3', actorCustody: ['member@example.test'],
+    },
+    privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'],
+    seq: { owner_read_sib: 1, member_read_sib: 2, member_alive: 3, priv: 4, before: 5, prb: 6, after: 7, anon: 8 },
+    targetTenant: 'org-a', readbackMarker: 'kovo_rb_c32rv1a2b3c4d5e6f708192a3b', readbackField: 'title',
+  },
   // R3-05 review (R305-GRANT-03): owner promotion of the prober's own seat by an unseen member id must still veto.
   'r305-review-rbac-prober-member-promotion-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['denied'],

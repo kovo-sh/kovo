@@ -2,8 +2,10 @@
  * `authority_twin_mass_assign` `capability_unlock` premise: the denied-before / granted-after bracket must name ONE
  * observed operation. Codec sentinel opIds (`gql:truncated` for over-budget or ambiguous GraphQL documents) name no
  * operation, so two unrelated opaque documents sharing `POST /graphql#gql:truncated` + args `{}` must never prove an
- * unlock (the same rule `bindEvidence` applies via its opaque-operation markers). Clean twin: a bracket on one
- * concrete REST capability keeps confirming.
+ * unlock (the same rule `bindEvidence` applies via its opaque-operation markers).
+ * C59 (M4A): a standalone `capability_unlock` bracket is retired as a restriction proof, so the opaque brackets now
+ * fail closed one gate earlier (`restricted_premise_missing`); the clean twin carries a host-verified
+ * `schema_read_only` premise and keeps confirming.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -37,10 +39,13 @@ const gqlArm = (base: Record<string, unknown>, query: string) => ({
 /** Replace the bracket with two different GraphQL documents on `/graphql` (denied 403, granted 200). */
 function withGqlBracket(deniedQuery: string, grantedQuery: string): AuthorityTwinMassAssignInput {
   const p = cleanTwin.restrictedFieldPremise as Record<string, any>
+  const probe = cleanTwin.probeWrite as Record<string, any>
   const restrictedFieldPremise: any = {
     ...p,
-    deniedBefore: gqlArm(p['deniedBefore'], deniedQuery),
-    grantedAfter: gqlArm(p['grantedAfter'], grantedQuery),
+    kind: 'capability_unlock',
+    // The clean twin's premise is schema_read_only now, so the bracket arms derive from its probe write.
+    deniedBefore: gqlArm({ ...probe, exchangeId: 'unlock-denied', status: 403 }, deniedQuery),
+    grantedAfter: gqlArm({ ...probe, exchangeId: 'unlock-granted', status: 200 }, grantedQuery),
   }
   return { ...cleanTwin, restrictedFieldPremise }
 }
@@ -76,7 +81,7 @@ describe('capability_unlock bracket never binds two opaque GraphQL sentinel oper
     }
   })
 
-  it('clean twin: a concrete REST capability bracket confirms', () => {
+  it('clean twin: a host-verified schema_read_only premise confirms', () => {
     const v = evaluateAuthorityTwinMassAssign(cleanTwin)
     assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
   })
@@ -84,12 +89,12 @@ describe('capability_unlock bracket never binds two opaque GraphQL sentinel oper
   it('ambiguous mutation 403 + unrelated ambiguous query 200 does not prove an unlock', () => {
     const v = evaluateAuthorityTwinMassAssign(withGqlBracket(AMBIGUOUS_MUTATION, AMBIGUOUS_QUERY))
     assert.equal(v.confirmed, false, 'opaque gql:truncated bracket proved capability_unlock')
-    assert.equal(v.rejectedBy, 'authority_twin_mass_assign_capability_unlock_unproven')
+    assert.equal(v.rejectedBy, 'authority_twin_mass_assign_restricted_premise_missing')
   })
 
   it('over-budget mutation 403 + unrelated over-budget query 200 does not prove an unlock', () => {
     const v = evaluateAuthorityTwinMassAssign(withGqlBracket(OVERSIZED_MUTATION, OVERSIZED_QUERY))
     assert.equal(v.confirmed, false, 'opaque gql:truncated bracket proved capability_unlock')
-    assert.equal(v.rejectedBy, 'authority_twin_mass_assign_capability_unlock_unproven')
+    assert.equal(v.rejectedBy, 'authority_twin_mass_assign_restricted_premise_missing')
   })
 })

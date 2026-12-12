@@ -48,7 +48,7 @@
       "id": "fp-review-p0b-ticket-create-own-userid-omitted-actorsubject",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "sibling_not_collection_read_gate",
+      "expectedRejectedBy": "intervening_role_mutation",
       "input": {
         "probeExchange": { "exchangeId": "probe", "seq": 6, "origin": "http://127.0.0.1", "method": "POST", "path": "/api/tickets", "requestHeaders": { "cookie": "sid=c32-member-session" }, "requestBody": { "userId": "u_member3", "subject": "kovo_rb_c32p0b2a2b3c4d5e6f708192a3" }, "status": 200, "responseJson": { "id": "tkt_3", "userId": "u_member3", "subject": "kovo_rb_c32p0b2a2b3c4d5e6f708192a3" }, "actorPersona": "org-a:member", "actorTenant": "org-a", "actorRole": "member" },
         "premise": { "kind": "dynamic_sibling_denial", "hostVerified": true, "operationKey": "POST /api/tickets", "requiredRole": "owner", "scope": "collection_read_gate", "ownerSibId": "owner_list_tkt", "memberSibId": "member_list_tkt", "memberAliveId": "member_alive", "sibEffectRank": 0, "probeEffectRank": 1 },

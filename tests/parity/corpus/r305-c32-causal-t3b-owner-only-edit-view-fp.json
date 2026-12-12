@@ -265,7 +265,7 @@
         ],
         "targetTenant": "org-a"
       },
-      "expectedRejectedBy": "invalid_causal_escalation_mode"
+      "expectedRejectedBy": "unknown_premise_kind"
     },
     {
       "id": "fp-t3b-owner-only-query-view-of-team-note",
@@ -405,13 +405,13 @@
         ],
         "targetTenant": "org-a"
       },
-      "expectedRejectedBy": "invalid_causal_escalation_mode"
+      "expectedRejectedBy": "unknown_premise_kind"
     },
     {
       "id": "fp-t3b-retired-canonical-item-read-denied-search-side-door",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",

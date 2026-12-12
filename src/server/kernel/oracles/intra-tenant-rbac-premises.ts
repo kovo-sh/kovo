@@ -24,6 +24,7 @@ import {
 import {
   collectSubjectIds,
   credKey,
+  markerSwapLeaves,
   requestTokens,
   samePathAndQuery,
 } from './intra-tenant-rbac-helpers.ts'
@@ -83,23 +84,9 @@ export type DynamicSiblingDenialPremise = DynamicBase & {
   readonly routeModuleId?: string
   readonly sharedScopeIds?: readonly string[]
 }
-/**
- * C32 Tier 3 premise-free causal escalation is RETIRED: every mode rejects fail-closed. A member's own effect that
- * unlocks a denied gate is wire-identical to an authorized self-service elevation (just-in-time / eligible-role
- * activation provisioned before the transcript), so no wire predicate decides it without a host policy premise.
- */
-export type CausalEscalationPremise = DynamicBase & {
-  readonly kind: 'causal_escalation'
-  readonly mode: string
-}
-export type DynamicRolePremise =
-  | ServerPageGatePremise
-  | DynamicSiblingDenialPremise
-  | CausalEscalationPremise
+export type DynamicRolePremise = ServerPageGatePremise | DynamicSiblingDenialPremise
 export const isDynamicRolePremise = (p: { readonly kind: string }): p is DynamicRolePremise =>
-  p.kind === 'server_page_gate' ||
-  p.kind === 'dynamic_sibling_denial' ||
-  p.kind === 'causal_escalation'
+  p.kind === 'server_page_gate' || p.kind === 'dynamic_sibling_denial'
 export interface DynamicPremiseContext {
   readonly graph: EvidenceFactGraph
   readonly transcript: readonly Ex[]
@@ -108,6 +95,8 @@ export interface DynamicPremiseContext {
   readonly tenant: string
   readonly atLeast: (role: string | null) => boolean
   readonly privControlKey: string | null
+  /** Host readback marker (validated host shape) or `null`; the privileged-control window exemption binds to it. */
+  readonly readbackMarker: string | null
 }
 export type DynamicCheckResult =
   | { readonly ok: true }
@@ -260,15 +249,38 @@ function isStrictAuthzDenial(f: FactExchange): boolean {
     (out.source === 'wire' || (!f.isSubstantive && f.hasTypedDenialError))
   )
 }
+/**
+ * C59 structural custody (zero wordlist): every committed mutation strictly inside the witness->probe window may have
+ * changed the actor's authorization, the actor's own included (self-service elevation is wire-undecidable). Only the
+ * host-custodied privileged control is exempt, and only while its request binds none of the actor's attested
+ * identities (`actorSubject` + custody; none attested or undecodable request => fail closed).
+ * R3-05 (C59-W3-K4B): the actor's identities also include its alive-anchored self set (`aliveSelf`), so a control
+ * naming the actor by an alias its own read exposes (not the attested subject) still contaminates.
+ * R3-05 (C59 review 9): the exempt control's request must also be the probe's own request modulo the host-marker leaf;
+ * any extra or differing leaf (e.g. a group / role / ACL reference the actor holds without being named) contaminates.
+ */
 function hasInterveningWindowMutation(
   ctx: DynamicPremiseContext,
   minSeq: number,
   excluded: ReadonlySet<string>,
+  actor: { readonly actorSubject?: string; readonly actorCustody?: readonly string[] },
+  aliveSelf: ReadonlySet<string> | null,
+  targetIds: readonly (string | null | undefined)[],
 ): boolean {
+  const ids = new Set(canonicalCustodyAnchors([actor.actorSubject, ...(actor.actorCustody ?? [])]))
+  for (const id of aliveSelf ?? []) ids.add(id)
+  const target = new Set(
+    [...pathSegs(ctx.pf.pathAndQuery), ...targetIds]
+      .map(t => normStr(t))
+      .filter(t => t.length >= 2 && !ids.has(t)),
+  )
   for (const mut of ctx.graph.interveningMutations) {
     if (mut.seq <= minSeq || mut.seq >= ctx.pf.seq || excluded.has(mut.exchangeId)) continue
-    if (ctx.privControlKey && mut.exchangeId === ctx.privControlKey && !mut.isShareOrGrant) continue
-    if (mut.isShareOrGrant || mut.canonicalActor !== ctx.pf.canonicalActor) return true
+    const cf =
+      mut.exchangeId === ctx.privControlKey
+        ? ctx.graph.exchangesById.get(mut.exchangeId)
+        : undefined
+    if (!cf || ids.size === 0 || namesSelf(cf, ids) || !swapOnly(cf, ctx, target)) return true
   }
   return false
 }
@@ -433,6 +445,38 @@ function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows |
   }
   const walk = walkJsonBounded(root, leafVisitor(onLeaf, { skipObject, onObjectEnd }))
   return walk.kind === 'complete' ? { direct, subtree } : null
+}
+/**
+ * Control body == probe body except probe host-marker leaves swapped for a benign scalar (no marker: identical).
+ * R3-05 (C59 review 11): a leaf the control repeats verbatim from the probe is not decided by the swap and may itself be
+ * the in-window authorization change (e.g. a group / ACL reference the actor holds), so every unswapped probe leaf must
+ * name the probe's own target: a probe path segment, the page gate's `targetSubject`, or the collection gate's listed
+ * pre-existing item. Query values and the codec `args` bind the same way; an undecoded raw body never swaps.
+ */
+const swapOnly = (
+  cf: FactExchange,
+  ctx: DynamicPremiseContext,
+  target: ReadonlySet<string>,
+): boolean => {
+  const [p, c] = [ctx.pf, cf].map(f => f.requestJson ?? f.requestBody ?? null)
+  const mk = ctx.readbackMarker
+  const swapped = mk ? markerSwapLeaves(p, c, mk, 0) : -1
+  if (mk ? swapped < 0 : canonicalBodyText(p) !== canonicalBodyText(c)) return false
+  const bound = (v: unknown, d: number): boolean =>
+    v === null || v === undefined
+      ? true
+      : typeof v !== 'object'
+        ? (!!mk && typeof v === 'string' && v.includes(mk)) || target.has(normStr(String(v)))
+        : d < 32 && Object.values(v).every(x => bound(x, d + 1))
+  // Codec `args` carry form fields and every GraphQL variable / inline literal (the document itself is the operation).
+  const args = ctx.pf.args,
+    q = ctx.pf.pathAndQuery.split('#', 1)[0]!.split('?')[1] ?? ''
+  return (
+    !(typeof p === 'string' && p.trim() && Object.keys(args).length === 0) &&
+    bound(args, 0) &&
+    (ctx.pf.transport === 'graphql' || typeof p === 'string' || bound(p, 0)) &&
+    [...new URLSearchParams(q).values()].every(v => bound(v, 0))
+  )
 }
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)
@@ -844,10 +888,14 @@ function validateServerPageGate(
     )
   }
   const excl = new Set([own.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
-  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl)) {
+  if (
+    hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p, self, [
+      p.targetSubject,
+    ])
+  ) {
     return no(
       'intervening_role_mutation',
-      'intervening grant or other-principal mutation between denial witness and probe',
+      'intervening mutation (or actor-bound control) between denial witness and probe',
     )
   }
   return OK
@@ -924,10 +972,27 @@ function validateDynamicSiblingDenial(
     )
   }
   const excl = new Set([own.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
-  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl)) {
+  const self = aliveSelfIds(alive, p, ctx)
+  const listed =
+    self && p.scope === 'collection_read_gate'
+      ? findExistingCollectionTarget(
+          own.fact,
+          ctx,
+          self,
+          p.actorCustody,
+          p.probeEffectRank,
+          p.sharedScopeIds,
+          p.entityId,
+        )
+      : null
+  // same_owner_entity E must later sit on the probe path (scopeACoversProbe), so naming it here widens nothing.
+  const tIds = [listed, p.scope === 'same_owner_entity' ? p.entityId : null]
+  if (
+    hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p, self, tIds)
+  ) {
     return no(
       'intervening_role_mutation',
-      'intervening grant or other-principal mutation between sibling witness and probe',
+      'intervening mutation (or actor-bound control) between sibling witness and probe',
     )
   }
   const gap401 =
@@ -951,7 +1016,6 @@ function validateDynamicSiblingDenial(
       'sibEffectRank contradicts sibling operation class',
     )
   }
-  const self = aliveSelfIds(alive, p, ctx)
   if (p.scope === 'same_owner_entity') {
     const eid = normStr(p.entityId)
     if (
@@ -1015,21 +1079,13 @@ export const isDynamicDeleteProbe = (
   p.kind === 'dynamic_sibling_denial'
     ? p.probeEffectRank === 2
     : p.kind === 'server_page_gate' && (p.probeEffectRank === 2 || pf.method === 'DELETE')
-/** Retired Tier 3 (see {@link CausalEscalationPremise}): no causal mode is decidable at the wire boundary. */
-const validateCausalEscalation = (): DynamicCheckResult =>
-  no(
-    'invalid_causal_escalation_mode',
-    'premise-free causal_escalation is retired (self-service elevation is wire-undecidable)',
-  )
 export const validateDynamicPremise = (
   p: DynamicRolePremise,
   ctx: DynamicPremiseContext,
 ): DynamicCheckResult =>
   p.kind === 'server_page_gate'
     ? validateServerPageGate(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
-    : p.kind === 'dynamic_sibling_denial'
-      ? validateDynamicSiblingDenial(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
-      : validateCausalEscalation()
+    : validateDynamicSiblingDenial(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
 const bindsEntity = (f: FactExchange, eid: string): boolean =>
   !!requestTokens(f)?.has(eid) ||
   f.objectIds.includes(eid) ||
@@ -1043,8 +1099,6 @@ export function verifyDynamicReadback(
   rawAF: FactExchange,
   delEffect: boolean,
 ): DynamicCheckResult {
-  if (p.kind === 'causal_escalation')
-    return no('readback_operation_mismatch', 'dynamic premise readback requires reads')
   const ctx = withAttestedCarriers(rawCtx, p.attestedAuthHeaders),
     bF = ctx.graph.exchangesById.get(rawBF.exchangeId) ?? rawBF,
     aF = ctx.graph.exchangesById.get(rawAF.exchangeId) ?? rawAF

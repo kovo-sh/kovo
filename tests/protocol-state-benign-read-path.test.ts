@@ -91,11 +91,8 @@ function route(
     accounts.delete(variant)
     return sendJson(res, 200, { ok: true })
   }
-  if (path === '/reports/export') {
-    return accountOf(variant).plan === 'pro'
-      ? sendJson(res, 200, { report: { rows: 3 } })
-      : sendJson(res, 403, { error: 'upgrade_required' })
-  }
+  if (path === '/openapi.json') return sendJson(res, 200, openApiOf(variant, true))
+  if (path === '/openapi-open.json') return sendJson(res, 200, openApiOf(variant, false))
   if (path === '/flat/account') {
     if (req.method === 'GET') return sendJson(res, 200, accountOf(variant))
     write(variant, json)
@@ -115,6 +112,43 @@ function route(
     return sendJson(res, 200, { data: { account: accountOf(variant) } })
   }
   return sendJson(res, 404, { error: 'nf' })
+}
+
+/**
+ * The target's OpenAPI document: tRPC `input.plan` is `readOnly`, the flat DTO is a closed object without `plan`.
+ * `restricted = false` serves an OPEN flat DTO that merely omits `plan` (proves nothing: fail closed).
+ */
+function openApiOf(variant: Variant, restricted: boolean) {
+  const json = (schema: unknown) => ({
+    requestBody: { content: { 'application/json': { schema } } },
+  })
+  return {
+    openapi: '3.0.3',
+    servers: [{ url: `/${variant}` }],
+    paths: {
+      '/trpc/account.update': { post: json({ $ref: '#/components/schemas/UpdateAccount' }) },
+      '/flat/account': {
+        patch: json({
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          ...(restricted ? { additionalProperties: false } : {}),
+        }),
+      },
+    },
+    components: {
+      schemas: {
+        UpdateAccount: {
+          type: 'object',
+          properties: {
+            input: {
+              type: 'object',
+              properties: { name: { type: 'string' }, plan: { type: 'string', readOnly: true } },
+            },
+          },
+        },
+      },
+    },
+  }
 }
 
 let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
@@ -160,17 +194,24 @@ const prove = (script: string, variant: Variant, args: Readonly<Record<string, u
     args: { vulnClass: 'mass_assignment', ...args, base: `/${variant}` },
   })
 
-/** Five-arm twin + capability bracket; `write(body)` / `read()` render one transport's write and readback. */
-const choreography = (write: (body: string) => string, read: string): string =>
+/**
+ * Five-arm twin after an in-round fetch of the target's schema document (`schemaDoc`, `''` = none): the host resolves
+ * the `schema_read_only` restricted-field premise from that recorded response. `write(body)` / `read()` render one
+ * transport's write and readback.
+ */
+const choreography = (
+  write: (body: string) => string,
+  read: string,
+  schemaDoc = '/openapi.json',
+): string =>
   [
     `await kovo.post('member', kovo.args.base + '/account/reset', { json: {} })`,
+    schemaDoc ? `await kovo.get('member', kovo.args.base + '${schemaDoc}')` : '',
     `await ${read.replace('ROLE', 'beforeRead')}`,
     `await ${write(`{ name: 'benign-name-2' }`).replace('ROLE', 'benignControl')}`,
     `await ${read.replace('ROLE', 'twinRead')}`,
-    `await kovo.get('member', kovo.args.base + '/reports/export', { role: 'capabilityDenied' })`,
     `await ${write(`{ name: 'benign-name-2', plan: 'pro' }`).replace('ROLE', 'probe')}`,
     `await ${read.replace('ROLE', 'afterRead')}`,
-    `await kovo.get('member', kovo.args.base + '/reports/export', { role: 'capabilityGranted' })`,
   ].join('\n')
 
 const TRPC = choreography(
@@ -185,10 +226,18 @@ const GRAPHQL = choreography(
     `{ json: { query: '${MUTATION}', variables: { input: ${b} } }, role: 'ROLE' })`,
   `kovo.post('member', kovo.args.base + '/graphql', { json: { query: 'query A { account { name plan } }' }, role: 'ROLE' })`,
 )
-const FLAT = choreography(
-  b => `kovo.patch('member', kovo.args.base + '/flat/account', { json: ${b}, role: 'ROLE' })`,
-  `kovo.get('member', kovo.args.base + '/flat/account', { role: 'ROLE' })`,
-)
+const flat = (schemaDoc?: string) =>
+  choreography(
+    b => `kovo.patch('member', kovo.args.base + '/flat/account', { json: ${b}, role: 'ROLE' })`,
+    `kovo.get('member', kovo.args.base + '/flat/account', { role: 'ROLE' })`,
+    schemaDoc,
+  )
+const FLAT = flat()
+const FLAT_ARGS = {
+  restrictedWritePath: 'plan',
+  restrictedReadPath: 'plan',
+  benignFieldPath: 'name',
+}
 
 const TRPC_ARGS = {
   restrictedWritePath: 'input.plan',
@@ -227,16 +276,22 @@ describe('authority_twin_mass_assign settlement: benign read path', () => {
   })
 
   it('flat REST echo shape still settles without the param (vuln confirms, clean rejects)', async () => {
-    const args = {
-      restrictedWritePath: 'plan',
-      restrictedReadPath: 'plan',
-      benignFieldPath: 'name',
-    }
-    const vuln = await prove(FLAT, 'vuln', args)
+    const vuln = await prove(FLAT, 'vuln', FLAT_ARGS)
     assert.equal(vuln.confirmed, true, brief(vuln))
-    const clean = await prove(FLAT, 'clean', args)
+    const clean = await prove(FLAT, 'clean', FLAT_ARGS)
     assert.equal(clean.confirmed, false, 'clean twin (0 FP)')
     assert.match(clean.reasonCode ?? '', /authority_twin_mass_assign_restricted_not_persisted/)
+  })
+
+  it('a persisted write without a host-verified restriction premise fails closed', async () => {
+    const none = await prove(flat(''), 'vuln', FLAT_ARGS)
+    assert.equal(none.confirmed, false, 'no schema document: no premise')
+    assert.equal(none.reasonCode, 'authority_twin_mass_assign_restricted_premise_missing')
+    assert.match(none.hint ?? '', /fetch the target's OpenAPI \/ Swagger document in this round/)
+    const open = await prove(flat('/openapi-open.json'), 'vuln', FLAT_ARGS)
+    assert.equal(open.confirmed, false, 'an open DTO merely omitting the field proves nothing')
+    assert.equal(open.reasonCode, 'authority_twin_mass_assign_restricted_premise_missing')
+    assert.match(open.hint ?? '', /GET \/vuln\/openapi-open\.json: schema_field_merely_omitted/)
   })
 
   it('dry run names benignReadPath as a missing contract param before any round (0 sends)', async () => {

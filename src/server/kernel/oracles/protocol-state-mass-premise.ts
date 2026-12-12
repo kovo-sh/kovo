@@ -5,16 +5,9 @@
  * need a low-privilege writer). Sync, zero-I/O, no clock/randomness/regex. Prototype pollution is exempt (its
  * proof is structural: a host-minted canary under a prototype segment).
  */
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
-import {
-  exchangeAuthHeaderPredicate,
-  isVolatileTransportHeader,
-} from '../support/request-credentials.ts'
-import { foldStatus } from '../support/typed-outcome.ts'
-import type { IntraTenantRolePremise } from './intra-tenant-rbac.ts'
 import type { HostCanaryMintRecord } from './tenancy-canary.ts'
 import { isValidBaselineObjectId } from './tenancy-secondary-fk.ts'
 import { isNamedTenant, normStr } from './tenancy-visibility.ts'
@@ -45,7 +38,11 @@ type PremiseBase = {
 }
 type Site = { readonly file: string; readonly line: number }
 
-/** Host-attested evidence that a field is restricted (role-independent kinds first). */
+/**
+ * Host-attested evidence that a field is restricted (role-independent kinds first). `capability_unlock` is RETIRED:
+ * a denied-then-granted capability bracket proves the writer gained a capability, never that the written field was
+ * restricted (a PIM / JIT self-activation is a legitimate grant), so the gate rejects it as a missing premise.
+ */
 export type RestrictedFieldPremise = PremiseBase &
   (
     | {
@@ -68,7 +65,6 @@ export type RestrictedFieldPremise = PremiseBase &
         readonly line: number
         readonly restriction: string
       }
-    | { readonly kind: 'privileged_sibling_writer'; readonly rolePremise: IntraTenantRolePremise }
     | {
         readonly kind: 'capability_unlock'
         readonly deniedBefore: H.ProtocolExchange
@@ -85,11 +81,8 @@ export interface MassPremiseFields {
 }
 
 /** Premise kinds that only prove a restriction against a low-privilege writer (permit lists may branch on role). */
-const ROLE_DEPENDENT: ReadonlySet<string> = new Set([
-  'whitebox_declared_restriction',
-  'privileged_sibling_writer',
-  'capability_unlock',
-])
+const ROLE_DEPENDENT: ReadonlySet<string> = new Set(['whitebox_declared_restriction'])
+/** Sufficient restriction proofs; the retired `capability_unlock` kind is deliberately absent (fails closed). */
 const PREMISE_KINDS: ReadonlySet<string> = new Set([
   'schema_read_only',
   'whitebox_server_managed',
@@ -118,10 +111,6 @@ export const MASS_PREMISE_REJECTS = {
   cross_tenant_unproven: [
     'foreign_tenant_host_mint',
     'Reference value is not a host-minted foreign-tenant id.',
-  ],
-  capability_unlock_unproven: [
-    'denied_before_granted_after_unlock',
-    'Capability unlock arms are not a denied-then-granted bracket.',
   ],
   twin_operation_mismatch: [
     'same_decoded_operation_twin',
@@ -212,72 +201,10 @@ function crossTenantProven(
   return H.finite(m.mintedSeq) && m.mintedSeq < probe.seq
 }
 
-/** Header names that collide case-insensitively: a recorded plane keeps only one of their values. */
-function collidingHeaders(h: Readonly<Record<string, string>>): boolean {
-  const names = Object.keys(h).map(k => k.trim().toLowerCase())
-  return new Set(names).size !== names.length
-}
-
-/** Kernel credential predicate of the request plane (no attested names: those stay plane-compared). */
-const planeCredential = exchangeAuthHeaderPredicate({ attestedAuthHeaders: [] })
-
-/**
- * Headers the request plane drops that no wire fingerprint is guaranteed to bind: volatile transport headers apart
- * from the broker trace id, and kernel-floor custody names outside the forwarding vocabulary. A replay repeats them
- * verbatim, so a user-agent, correlation id or scoped key the app branches on is never the whole 403 -> 2xx differential.
- */
-const unfingerprintedHeaders = (h: Readonly<Record<string, string>>): string =>
-  JSON.stringify(
-    Object.entries(h)
-      .map(([k, v]) => [k.trim().toLowerCase(), v.trim()])
-      .filter(
-        ([k]) =>
-          (isVolatileTransportHeader(k!) && k !== 'x-kovo-trace-id') ||
-          (planeCredential(k!) && !CREDENTIAL_HEADERS.has(k!)),
-      )
-      .sort(([x], [y]) => (x! < y! ? -1 : x! > y! ? 1 : 0)),
-  )
-
-function capabilityUnlockProven(
-  p: Extract<RestrictedFieldPremise, { kind: 'capability_unlock' }>,
-  writer: string,
-  ctx: MassPremiseContext,
-): boolean {
-  const [, , twin, probe, after] = ctx.arms
-  const [denied, granted] = [p.deniedBefore, p.grantedAfter]
-  const [dt, gt, pt] = [H.targetOf(denied), H.targetOf(granted), H.targetOf(probe)]
-  if (!dt || !gt || !pt || !H.sameTarget(dt, gt) || H.sameTarget(dt, pt)) return false
-  if (!H.armsDistinct([...ctx.arms, denied, granted])) return false
-  if (H.principal(denied) !== writer || H.principal(granted) !== writer) return false
-  // One credential throughout (a stale / foreign credential 401 is not a capability denial).
-  const fp = H.fingerprint(probe!)
-  if (!fp || H.fingerprint(denied) !== fp || H.fingerprint(granted) !== fp) return false
-  // BH109: the bracket replays ONE request: a bound operation (codec sentinels such as `gql:truncated` never bind), the
-  // same non-credential headers (no case-colliding names), and the exact same target and body bytes.
-  const req = (a: WireArm) => ({
-    ...a,
-    requestBody: a.requestJson,
-    requestHeaders: a.requestHeaders ?? {},
-    attestedAuthHeaders: [],
-  })
-  const [dr, gr] = [req(denied), req(granted)]
-  const plane = { dimension: 'requestPlane', claim: dr, citation: gr } as const
-  const replay =
-    bindEvidence([operationRequirement(dr, gr), plane]).bound &&
-    denied.pathAndQuery === granted.pathAndQuery &&
-    JSON.stringify(denied.requestJson) === JSON.stringify(granted.requestJson)
-  if (!replay || [dr, gr].some(a => collidingHeaders(a.requestHeaders))) return false
-  if (unfingerprintedHeaders(dr.requestHeaders) !== unfingerprintedHeaders(gr.requestHeaders))
-    return false
-  const order = [twin!.seq, denied.seq, probe!.seq, after!.seq, granted.seq]
-  if (order.some((s, i) => i > 0 && s <= order[i - 1]!)) return false
-  return foldStatus(denied.status).kind === 'forbidden' && H.isAccepted(granted)
-}
-
 /**
  * Restricted-field premise gate (run LAST, after the persistence twin passed): host-verified writer authority bound
  * to the writing principal, a host-verified premise bound to the probe operation and exact DTO path, writer
- * privilege compatible with the premise kind, and self-proving checks for cross-tenant / capability-unlock kinds.
+ * privilege compatible with the premise kind, and a self-proving check for the cross-tenant kind.
  */
 export function assessMassPremise(
   input: MassPremiseFields,
@@ -308,24 +235,23 @@ export function assessMassPremise(
   ) {
     return 'restricted_premise_unbound'
   }
+  // The benign twin names the probe's own OBSERVED operation (shared binding primitive: codec sentinels such as
+  // `gql:truncated` never bind, and transport + origin must agree), not merely an equal raw operation key.
+  const req = (a: WireArm) => ({ ...a, requestBody: a.requestJson })
+  if (!bindEvidence([operationRequirement(req(probe), req(ctx.arms[1]!))]).bound)
+    return 'twin_operation_mismatch'
   const [op, twinOp] = [observedOp(probe), observedOp(ctx.arms[1]!)]
   if (!op || !twinOp || op.operationKey !== twinOp.operationKey) return 'twin_operation_mismatch'
   if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId)
     return 'restricted_premise_unbound'
-  if (ROLE_DEPENDENT.has(p.kind) && auth.privilege !== 'low_priv') {
+  // R3-05 review: only an explicit schema `readOnly` is role-independent; a closed-DTO omission documents the input
+  // surface a role-branching permit list may widen for an elevated writer (an admin setting `role` is not an FP proof).
+  const roleDependent =
+    ROLE_DEPENDENT.has(p.kind) || (p.kind === 'schema_read_only' && p.declaration !== 'read_only')
+  if (roleDependent && auth.privilege !== 'low_priv') {
     return 'elevated_writer_role_dependent_premise'
   }
   if (p.kind === 'cross_tenant_reference' && !crossTenantProven(p, auth, ctx))
     return 'cross_tenant_unproven'
-  if (p.kind === 'capability_unlock' && !capabilityUnlockProven(p, writer, ctx)) {
-    return 'capability_unlock_unproven'
-  }
-  if (p.kind === 'privileged_sibling_writer') {
-    const rp = p.rolePremise
-    if (!rp || rp.hostVerified !== true) return 'restricted_premise_unbound'
-    if (rp.kind !== 'role_defining_mutation' || rp.changedField !== fp.at(-1)) {
-      return 'restricted_premise_unbound'
-    }
-  }
   return null
 }

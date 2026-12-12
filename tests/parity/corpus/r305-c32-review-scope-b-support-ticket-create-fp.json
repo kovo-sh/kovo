@@ -48,7 +48,7 @@
       "id": "fp-review-p02-support-ticket-pure-create",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "sibling_not_collection_read_gate",
+      "expectedRejectedBy": "intervening_role_mutation",
       "input": {
         "probeExchange": { "exchangeId": "probe", "seq": 6, "origin": "http://127.0.0.1", "method": "POST", "path": "/api/tickets", "requestHeaders": { "cookie": "sid=c32-member-session" }, "requestBody": { "subject": "kovo_rb_c32p02a1b2c3d4e5f60718293a" }, "status": 200, "responseJson": { "id": "tkt_3", "subject": "kovo_rb_c32p02a1b2c3d4e5f60718293a" }, "actorPersona": "org-a:member", "actorTenant": "org-a", "actorRole": "member" },
         "premise": { "kind": "dynamic_sibling_denial", "hostVerified": true, "operationKey": "POST /api/tickets", "requiredRole": "owner", "scope": "collection_read_gate", "ownerSibId": "owner_list_tkt", "memberSibId": "member_list_tkt", "memberAliveId": "member_alive", "sibEffectRank": 0, "probeEffectRank": 1 },
