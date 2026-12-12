@@ -18,7 +18,6 @@ import {
 import {
   detectShareOrGrantSignals,
   hasReflectionInRequest,
-  hasSubstantiveJson,
   isAuthDenied,
   jsonSubstantiveness,
   isHttp2xx,
@@ -42,9 +41,11 @@ import {
   type ReadbackFact,
 } from './types.ts'
 import {
+  admitsSubstance,
   collectObjectIds,
   payloadSubstantiveness,
   type JsonSubstantiveness,
+  type SubstancePolarity,
 } from './bounded-json-walk.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import {
@@ -173,8 +174,15 @@ export function errorObjMatchesTypedCode(
       : matchStr(t.toUpperCase().replace(/[\s-]+/g, '_'))
   })
 }
-/** Return non-errored substantive root fields from a GraphQL partial-error body, or `null` if none survive safely. */
-export function gqlPartialSurvivingData(responseJson: unknown): Record<string, unknown> | null {
+/**
+ * Return non-errored substantive root fields from a GraphQL partial-error body, or `null` if none survive safely.
+ * `polarity` is required: probe credit needs a `'substantive'` field; controls/vetoes/commit window also count a field
+ * whose walk hit the registered budget (`'truncated'`), so an unseen remainder never reads as "no surviving data".
+ */
+export function gqlPartialSurvivingData(
+  responseJson: unknown,
+  polarity: SubstancePolarity,
+): Record<string, unknown> | null {
   const pick = (item: unknown): Record<string, unknown> | null => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return null
     const rec = item as Record<string, unknown>,
@@ -198,7 +206,7 @@ export function gqlPartialSurvivingData(responseJson: unknown): Record<string, u
     for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
       if (k === '__typename' || errored.has(k) || v == null) continue
       surviving[k] = v
-      if (hasSubstantiveJson(v)) hasSub = true
+      if (admitsSubstance(jsonSubstantiveness(v), polarity)) hasSub = true
     }
     return hasSub ? surviving : null
   }
@@ -223,7 +231,7 @@ export function mutationMayHaveCommitted(f: FactExchange): boolean {
     s < 300 &&
     f.hasTypedDenialError &&
     f.semanticOutcome !== 'error' &&
-    gqlPartialSurvivingData(f.responseJson) === null
+    gqlPartialSurvivingData(f.responseJson, 'control') === null
   )
 }
 
@@ -560,7 +568,8 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
         }),
       )
     const ok2xx = isHttp2xx(ex.status),
-      gqlAnonData = ex.transport === 'graphql' && gqlPartialSurvivingData(ex.responseJson) !== null
+      gqlAnonData =
+        ex.transport === 'graphql' && gqlPartialSurvivingData(ex.responseJson, 'control') !== null
     // Anonymous arm: a truncated payload walk counts as substantive (never proven empty), so it still vetoes.
     const semOk = ex.semanticOutcome === 'ok',
       anonTruncated = semOk && payloads.get(ex) === 'truncated'

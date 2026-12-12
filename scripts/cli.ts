@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --disable-proto=delete --enable-experimental-regexp-engine-on-excessive-backtracks --regexp-backtracks-before-fallback=10000
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -11,7 +11,6 @@ import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
 import { loadKnownAdvisoriesFile, type KnownAdvisoryRecord } from '../src/server/app/export/advisory-export.ts'
 import { loadExportRedactionPolicy } from '../src/server/app/export/export-redaction-policy.ts'
-import { armRunSeedSurface, disarmRunSeedSurface, parseSeedSurfaceLeads, type SeedSurfaceLead } from '../src/server/engine/seed-surface.ts'
 import {
   inspectExternalReport, stampExternalReportIntake, type ExternalReportIntake,
 } from '../src/server/discovery/external-report-intake.ts'
@@ -39,41 +38,6 @@ export { loadPersonaFile, type ParsedPersonaConfig } from './lib/cli-persona-fil
 export { determineExitCode, determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
 export { CLI_LOCAL_REPO_OWNER, cliLocalRepoName, computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
 export { assertCliObjectPrototypeIntegrity, hardenCliProcess, type CliHardeningStatus } from './lib/cli-process-hardening.ts'
-
-/** Max seed-surface file size (the ablation use case is 1-5 routes; `MAX_SEED_SURFACE_LEADS` bounds the parsed array). */
-export const MAX_SEED_SURFACE_FILE_BYTES = 64 * 1024
-
-/**
- * Load + strictly validate a `--seed-surface` file before any SQLite / engine work (missing, non-regular, oversized,
- * malformed JSON, or any invalid lead throws). Leads naming an `origin` must match an approved `--origin`.
- */
-export function loadSeedSurfaceFile(path: string, approvedOrigins: readonly string[]): SeedSurfaceLead[] {
-  let size: number
-  try {
-    const st = statSync(path)
-    if (!st.isFile()) throw new Error('not a regular file')
-    size = st.size
-  } catch (err) {
-    throw new Error(`Invalid --seed-surface "${path}": ${err instanceof Error ? err.message : String(err)}`)
-  }
-  if (size > MAX_SEED_SURFACE_FILE_BYTES) throw new Error(`Invalid --seed-surface "${path}": file exceeds ${MAX_SEED_SURFACE_FILE_BYTES} bytes.`)
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf8'))
-  } catch (err) {
-    throw new Error(`Invalid --seed-surface "${path}": malformed JSON (${err instanceof Error ? err.message : String(err)}).`)
-  }
-  let leads: SeedSurfaceLead[]
-  try {
-    leads = parseSeedSurfaceLeads(raw)
-  } catch (err) {
-    throw new Error(`Invalid --seed-surface "${path}": ${err instanceof Error ? err.message : String(err)}.`)
-  }
-  const approved = new Set(approvedOrigins.map(o => o.replace(/\/$/, '').toLowerCase()))
-  const outside = leads.find(l => l.origin !== undefined && !approved.has(l.origin))
-  if (outside) throw new Error(`Invalid --seed-surface "${path}": lead origin ${outside.origin} is not an approved --origin.`)
-  return leads
-}
 
 /**
  * Operator-requested engine wall-clock budget for an explicit `--timeout-sec`: the timeout minus a finalize margin
@@ -197,21 +161,6 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     return 1
   }
 
-  // Dev-only stage ablation: validate the seed surface fail-fast, before touching SQLite or booting anything.
-  let seedLeads: SeedSurfaceLead[] | null = null
-  if (opts.seedSurfacePath) {
-    if (validatedOrigins.length === 0 && !opts.localLab) {
-      console.error('[kovo] --seed-surface needs a live target to probe (--origin <url> or --local-lab).')
-      return 1
-    }
-    try {
-      seedLeads = loadSeedSurfaceFile(opts.seedSurfacePath, validatedOrigins)
-    } catch (err) {
-      console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
-      return 1
-    }
-  }
-
   // Offline OSV/GHSA dedupe input: validate fail-fast before touching SQLite.
   let knownAdvisories: KnownAdvisoryRecord[] | undefined
   try {
@@ -247,7 +196,6 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     labRunner, deterministicOnly: opts.noLlm, runtime: cliRuntime, ...cliExecutionDurationOptions(opts),
     turnTimeouts: productionTurnTimeouts(),
   })
-  let seededRunId: string | null = null
   let auditorRunId: string | null = null
   let scanSentinel: ScanFsSentinel | undefined
 
@@ -351,11 +299,6 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     if (resume) console.error(`[kovo] --resume-run ${resume.priorRunId}: ${JSON.stringify(hydrateCliResumeRun(storage, runId, resume))}`)
     if (opts.auditorBackend) armRunCodeAuditorBackend((auditorRunId = runId), opts.auditorBackend)
 
-    if (seedLeads) {
-      armRunSeedSurface(runId, { leads: seedLeads, only: opts.seedSurfaceOnly })
-      seededRunId = runId
-    }
-
     storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })
     const allAssetIds = storage.run(runId).candidates.map(c => c.id)
 
@@ -438,9 +381,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       spentUsd: cliSummarySpentUsd(finalRun),
       sarifPath: sarifOut,
       diffScopes,
-      // Stage-ablation runs are NOT full scans; the summary says so explicitly.
       ...(advisory ? { advisory } : {}),
-      ...(seedLeads ? { seedSurface: { leads: seedLeads.length, only: opts.seedSurfaceOnly } } : {}),
     }
     writeFileSync(join(opts.outputDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', { mode: 0o600 })
     console.log(JSON.stringify(summary))
@@ -449,7 +390,6 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     console.error(`[kovo] Scan failed: ${err instanceof Error ? err.message : String(err)}`)
     return 1
   } finally {
-    if (seededRunId) disarmRunSeedSurface(seededRunId)
     if (auditorRunId) disarmRunCodeAuditorBackend(auditorRunId)
     await engine.stop().catch(() => undefined)
     await labRunner.stopAll().catch(() => undefined)

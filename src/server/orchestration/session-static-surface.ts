@@ -47,7 +47,10 @@ import {
   resolveDataAccessObligationScanBudgets,
   resolvePolicyModelScanBudget,
 } from '../run-safety-budgets.ts'
-import { readLabProvisioning } from '../runtime/lab/lab-persona-provisioner.ts'
+import {
+  readLabProvisioning,
+  type LabProvisioningMetadata,
+} from '../runtime/lab/lab-persona-provisioner.ts'
 import type { Run } from '../store.ts'
 import {
   buildHostRolePremisesFromPolicy,
@@ -154,6 +157,8 @@ export function buildSessionStaticSurface(
   reportDegradedStages([routeIrStage, policyStage, dataStage], (message, detail) =>
     event('session.advisory_stage.degraded', message, detail),
   )
+  // Lab provisioning provenance, read ONCE (counts only; `undefined` off-lab or once the lab stopped).
+  const lab = readLabProvisioning(run.id)
   const surface: SessionStaticSurface = {
     routeIr,
     diskSdlOperations,
@@ -164,6 +169,8 @@ export function buildSessionStaticSurface(
     ...repoCoverage(repoDir, routeIr, walkedRels),
     routeIrRecords: routeIr.length,
     routeIrTruncated: (routeIrStage.value?.truncated.length ?? 0) > 0,
+    // Counts-only walk coverage (`emptyReason` tells a no-spec-file repo from a degraded walk); null when degraded.
+    routeIrCoverage: routeIrStage.value?.coverage ?? null,
     obligations: dataStage.value?.obligations.length ?? 0,
     // Obligation-stage truncation and adapter faults (counts + adapter stage ids only, never fault text / repo paths).
     obligationsTruncated: dataStage.value?.truncated ?? false,
@@ -173,8 +180,15 @@ export function buildSessionStaticSurface(
       e.slice(0, e.indexOf(':')),
     ),
     policyLeads: surface.policyLeads.length,
-    ...labProvisioningCounts(run.id),
+    ...labProvisioningCounts(lab),
   })
+  if (lab)
+    event('lab.provisioning.attested_tenants', 'Lab provisioning attested tenants', {
+      tenants: lab.tenants,
+      personas: lab.personas,
+      crossTenantPairs: lab.crossTenantPairs,
+      intraTenantRolePairs: lab.intraTenantRolePairs,
+    })
   return surface
 }
 
@@ -186,8 +200,7 @@ function stageStop(message: string): Error {
 }
 
 /** C27-E14 counts-only lab provisioning provenance (persona topology + FS custody sentinels); `{}` off-lab. */
-function labProvisioningCounts(runId: string): Record<string, number> {
-  const lab = readLabProvisioning(runId)
+function labProvisioningCounts(lab: LabProvisioningMetadata | undefined): Record<string, number> {
   if (!lab) return {}
   return {
     labPersonas: lab.personas,

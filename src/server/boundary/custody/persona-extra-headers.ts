@@ -1,11 +1,14 @@
 /**
- * Operator-supplied extra request headers for static (cookie / bearer / header) personas.
+ * Operator-supplied extra request headers for static (cookie / bearer / header) and login personas.
  *
  * Real SaaS targets often need BOTH a browser session cookie (UI / tRPC / RSC routes) AND an
  * API header (for example `x-api-key` on management endpoints) for the same identity. The
  * primary credential stays in the persona's 0600 credential file; the extra headers live in a
  * sibling 0600 `<credential>.headers` JSON sidecar so the legacy single-secret file format is
  * untouched. Every extra header value is a primary credential for redaction purposes.
+ *
+ * Login personas carry post-login extra headers (for example a workspace-scoping header) the same way; they are
+ * separate from `loginConfig.headers`, which only ride the login request itself.
  *
  * Validation errors name the offending header only — never its value.
  */
@@ -23,12 +26,12 @@ const FORBIDDEN_EXTRA_HEADERS = new Set([
   'te', 'trailer', 'proxy-authorization', 'proxy-connection',
 ])
 
-/** Header name carrying the persona's primary credential, lower-cased. */
-function primaryCredentialHeaderName(authKind: string, headerName?: string | null): string | null {
-  if (authKind === 'cookie') return 'cookie'
-  if (authKind === 'bearer') return 'authorization'
-  if (authKind === 'header') return (headerName || 'X-Api-Key').toLowerCase()
-  return null
+/** Header names carrying the persona's primary credential, lower-cased. */
+function primaryCredentialHeaderNames(authKind: string, headerName?: string | null): string[] {
+  if (authKind === 'cookie') return ['cookie']
+  if (authKind === 'bearer') return ['authorization']
+  if (authKind === 'header') return [(headerName || 'X-Api-Key').toLowerCase()]
+  return []
 }
 
 /**
@@ -47,7 +50,8 @@ export function normalizePersonaExtraHeaders(
   if (entries.length > MAX_PERSONA_EXTRA_HEADERS) {
     throw new Error(`Persona "headers" may declare at most ${MAX_PERSONA_EXTRA_HEADERS} headers.`)
   }
-  const primaryName = primaryCredentialHeaderName(primary.authKind, primary.headerName)
+  // Login personas resolve primary-credential collisions at frame time (vault-login-headers.ts), not here.
+  const primaryNames = primaryCredentialHeaderNames(primary.authKind, primary.headerName)
   const out: Record<string, string> = {}
   const seen = new Set<string>()
   for (const [rawName, rawValue] of entries) {
@@ -57,7 +61,7 @@ export function normalizePersonaExtraHeaders(
       throw new Error(`Persona header name ${JSON.stringify(name.slice(0, 64))} is not a valid HTTP header name.`)
     }
     if (FORBIDDEN_EXTRA_HEADERS.has(lower)) throw new Error(`Persona header "${name}" is not allowed.`)
-    if (lower === primaryName) {
+    if (primaryNames.includes(lower)) {
       throw new Error(`Persona header "${name}" duplicates the persona's primary credential header; put it in "secret".`)
     }
     if (seen.has(lower)) throw new Error(`Persona header "${name}" is declared more than once.`)
@@ -114,3 +118,4 @@ export function staticPersonaFrame(persona: ResolvedPersona, secret: string): Pe
   headers[primaryName] = persona.authKind === 'bearer' ? 'Bearer ' + secret : secret
   return { headers, cookies: [], storage: null }
 }
+

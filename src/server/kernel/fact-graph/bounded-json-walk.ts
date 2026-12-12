@@ -14,6 +14,14 @@ import { walkJsonBounded } from '../support/bounded-json-walk.ts'
 
 export type JsonSubstantiveness = 'substantive' | 'empty' | 'truncated'
 
+/** Consumer side of a verdict: `probe` credit needs `'substantive'`; `control` (anonymous arm, veto, commit window) fails
+ * closed by counting every verdict the walk could not prove `'empty'`. */
+export type SubstancePolarity = 'probe' | 'control'
+
+/** The single polarity rule over a three-state verdict (`'truncated'` never confirms, never clears a control). */
+export const admitsSubstance = (v: JsonSubstantiveness, polarity: SubstancePolarity): boolean =>
+  polarity === 'probe' ? v === 'substantive' : v !== 'empty'
+
 /** Substantiveness vocabulary (owned by `predicates.ts`): metadata keys, leaf content, denial-shaped records. */
 export interface SubstantivenessRules {
   readonly isMetaKey: (key: string) => boolean

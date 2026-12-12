@@ -230,11 +230,13 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   transition_missing_flawed_parameter: I,
   credential_swap_unattested: I,
   credential_cross_actor: I,
+  // A readback request that differs from the baseline request is a deterministic SCRIPT shape defect: the kernel refuses
+  // the same script identically on every re-run, so it is a malformed-input hard drop, never a host-resuppliable retry.
+  readback_shape_mismatch: I,
   custody_out_of_order: F,
   control_after_readback: F,
   control_not_before_transition: F,
   control_transition_gap: F,
-  readback_shape_mismatch: F,
   control_not_paired: F,
   control_carries_flawed_parameter: F,
   foreign_activity_in_window: F,

@@ -48,12 +48,8 @@ export interface CliOptions {
   /** `--no-llm`: run `Execution` with zero LLM (no model profile required): the deterministic Recall v10 matrix sweep
    *  (the sole `--no-llm` path; `KOVO_V10_MATRIX_SWEEP` only gates the agentic sweep). */
   noLlm: boolean
-  /** Dev-only stage ablation: `--seed-surface <json>` leads injected into the Lead Market at T=0 (discovery hints only). */
-  seedSurfacePath?: string
   /** `--resume-run <runId>`: re-owe the OPEN coverage obligations that prior run (same `--output-dir`) saved. */
   resumeRunId?: string
-  /** `--seed-surface-only`: run ONLY the seeded leads (no white-box pre-pass, matrix sweep, browser crawl, or hunters). */
-  seedSurfaceOnly: boolean
   /** `--advisory-out <dir>`: Gate-6 auto-certify + local human-review advisory bundle per confirmed CVSS >= 7.0 finding. */
   advisoryOut?: string
   /** `--known-advisories <file>`: offline OSV/GHSA records for the advisory duplicate check (needs --advisory-out). */
@@ -100,11 +96,6 @@ export function formatCliHelp(): string {
     '                             sweep (the sole --no-llm path).',
     '                             Without it a live scan requires an enabled model profile and fails fast with',
     '                             V9_MODEL_REQUIRED',
-    '  --seed-surface <json>      Dev-only stage ablation: JSON array of leads ({method, path, vulnClass, opId?, origin?,',
-    '                             notes?}) seeded into the Lead Market at T=0. Hints only: every finding still needs live',
-    '                             brokered verification + the confirmation kernel. Not with --no-llm',
-    '  --seed-surface-only        With --seed-surface: probe ONLY the seeded leads (skips white-box pre-pass, matrix sweep,',
-    '                             browser crawl, and background hunters) and finish when they settle',
     '  --advisory-out <dir>       Gate-6 auto-certify + write local GitHub PVR advisory bundles for confirmed',
     '                             CVSS >= 7.0 findings (human review only; never submitted). See "kovo advisory --help"',
     '  --known-advisories <file>  Offline OSV/GHSA JSON records for the advisory duplicate check',
@@ -148,7 +139,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       outputDir: resolve('.kovo', 'cli-run'),
       timeoutSec: 900,
       noLlm: false,
-      seedSurfaceOnly: false,
       help: true,
     }
   } else if (args[0] && !args[0].startsWith('-')) {
@@ -168,7 +158,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     outputDir: resolve('.kovo', `cli-run-${Date.now()}`),
     timeoutSec: 900,
     noLlm: false,
-    seedSurfaceOnly: false,
     help: false,
   }
 
@@ -290,13 +279,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       case '--no-llm':
         opts.noLlm = true
         break
-      case '--seed-surface':
-        opts.seedSurfacePath = resolve(nextValue(arg, i))
-        i++
-        break
-      case '--seed-surface-only':
-        opts.seedSurfaceOnly = true
-        break
       case '--resume-run':
         opts.resumeRunId = nextValue(arg, i++).trim()
         break
@@ -339,11 +321,5 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
   if (opts.knownAdvisoriesPath && !opts.advisoryOut)
     throw new Error('--known-advisories requires --advisory-out <dir>.')
-  if (opts.seedSurfaceOnly && !opts.seedSurfacePath)
-    throw new Error('--seed-surface-only requires --seed-surface <json>.')
-  if (opts.seedSurfacePath && opts.noLlm)
-    throw new Error(
-      "--seed-surface drives the agentic engine's Lead Market; it cannot be combined with --no-llm.",
-    )
   return opts
 }

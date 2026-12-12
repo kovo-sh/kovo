@@ -397,6 +397,7 @@ function judgeCsrf(w: PWorld, probe: Rx, canary: string): void {
       crossOriginProbe: { ...protocolArm(probe), csrfToken: tokenState },
       beforeReadback: protocolArm(before),
       afterReadback: protocolArm(after),
+      transcript: rx.map(protocolArm),
     }
     const v =
       tokenState === null

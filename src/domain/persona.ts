@@ -141,6 +141,65 @@ export type PersonaAuthTestOutcome =
   | 'rejected'
   | 'failed'
 
+/**
+ * The retired per-persona canary marker count cap. Only sizes {@link PERSONA_CANARY_MARKERS_MAX_BYTES} so every
+ * marker list the count cap ever accepted still validates; markers are no longer capped by count.
+ */
+const RETIRED_CANARY_MARKER_COUNT_CAP = 16
+/** Worst-case UTF-8 bytes one UTF-16 code unit encodes to (a BMP code point; a surrogate pair is 4 bytes / 2 units). */
+const UTF8_MAX_BYTES_PER_UTF16_UNIT = 3
+const canaryMarkerMaxChars = shortText.maxLength
+if (canaryMarkerMaxChars === null)
+  throw new Error('shortText must declare a max length (canary byte ceiling).')
+
+/**
+ * Physical byte ceiling on one persona's canary markers (total UTF-8 bytes): the worst-case UTF-8 size of the retired
+ * count envelope (`16 x shortText` = 7,680 bytes), so 24+ ordinary markers fit while the stored list stays bounded.
+ * Registered in `src/server/run-safety-budgets.ts`.
+ */
+export const PERSONA_CANARY_MARKERS_MAX_BYTES =
+  RETIRED_CANARY_MARKER_COUNT_CAP * canaryMarkerMaxChars * UTF8_MAX_BYTES_PER_UTF16_UNIT
+
+/** Markers kept under {@link PERSONA_CANARY_MARKERS_MAX_BYTES}, how many were cut, and the input's total UTF-8 bytes. */
+export interface PersonaCanaryByteCeilingResult {
+  markers: string[]
+  truncatedCount: number
+  totalBytes: number
+}
+
+const canaryUtf8 = new TextEncoder()
+
+/**
+ * Keep the longest marker prefix whose total UTF-8 size fits {@link PERSONA_CANARY_MARKERS_MAX_BYTES}. Never silent:
+ * `truncatedCount` counts every marker past the ceiling and `totalBytes` is the full input size.
+ */
+export function enforcePersonaCanaryByteCeiling(
+  markers: readonly string[],
+): PersonaCanaryByteCeilingResult {
+  const kept: string[] = []
+  let totalBytes = 0
+  let truncatedCount = 0
+  for (const marker of markers) {
+    totalBytes += canaryUtf8.encode(marker).byteLength
+    if (truncatedCount === 0 && totalBytes <= PERSONA_CANARY_MARKERS_MAX_BYTES) kept.push(marker)
+    else truncatedCount += 1
+  }
+  return { markers: kept, truncatedCount, totalBytes }
+}
+
+/** Canary marker list bounded by total UTF-8 bytes; an over-ceiling list fails validation with its truncation counts. */
+export const personaCanaryMarkers = z.array(shortText).superRefine((markers, ctx) => {
+  const { truncatedCount, totalBytes } = enforcePersonaCanaryByteCeiling(markers)
+  if (truncatedCount > 0) {
+    ctx.addIssue({
+      code: 'custom',
+      message:
+        `Canary markers total ${totalBytes} UTF-8 bytes, over the ${PERSONA_CANARY_MARKERS_MAX_BYTES}-byte ceiling; ` +
+        `${truncatedCount} marker(s) would not fit.`,
+    })
+  }
+})
+
 export const personaPrivileges = ['viewer', 'member', 'admin', 'owner'] as const
 export type PersonaPrivilege = (typeof personaPrivileges)[number]
 export const personaTenantRefSchema = z
@@ -165,7 +224,7 @@ export const createPersona = z
     headerName: httpHeaderNameSchema.optional(),
     loginConfig: personaLoginConfigSchema.optional(),
     secret: z.string().min(1).max(4096),
-    canaryMarkers: z.array(shortText).max(16).default([]),
+    canaryMarkers: personaCanaryMarkers.default([]),
   })
   .superRefine((val, ctx) => {
     if (val.authKind === 'login') {
@@ -210,7 +269,7 @@ export const updatePersona = z
     headerName: httpHeaderNameSchema.optional(),
     loginConfig: personaLoginConfigSchema.optional(),
     secret: z.string().max(4096).optional(),
-    canaryMarkers: z.array(shortText).max(16).optional(),
+    canaryMarkers: personaCanaryMarkers.optional(),
   })
   .superRefine((val, ctx) => {
     if (val.authKind === 'login' && !val.loginConfig) {

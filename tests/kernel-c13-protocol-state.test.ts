@@ -97,6 +97,7 @@ function csrfBase() {
       principalId: 'victim',
       responseJson: { displayName: 'Victim', bio: CANARY },
     }),
+    transcript: [] as Ex[],
   }
 }
 
@@ -453,6 +454,31 @@ describe('evaluateCsrfBypass (@kernel)', () => {
     b.validCsrfControl.seq = 6
     b.afterReadback.seq = 7
     rejects(evaluateCsrfBypass(b), 'control_inside_window')
+  })
+  it('BH81 FP: an uncited write inside the readback window vetoes; a missing transcript fails closed', () => {
+    const cited = (i: ReturnType<typeof csrfBase>) => [
+      i.validCsrfControl,
+      i.unauthControl,
+      i.beforeReadback,
+      i.crossOriginProbe,
+      i.afterReadback,
+    ]
+    const mid = (i: ReturnType<typeof csrfBase>, method: string, bio = CANARY) => {
+      i.afterReadback.seq = 6
+      const w = ex('csrf-mid', 5, method, '/api/v1/profile', 200, { requestJson: { bio } })
+      i.transcript = [...cited(i), w]
+      return i
+    }
+    rejects(evaluateCsrfBypass(mid(csrfBase(), 'POST')), 'intervening_mutation')
+    // R3-05 review: an uncited in-window GET carrying the canary may be a side-effect setter: vetoes too.
+    rejects(evaluateCsrfBypass(mid(csrfBase(), 'GET')), 'intervening_mutation')
+    const missing = { ...csrfBase(), transcript: undefined } as unknown as CsrfBypassInput
+    rejects(evaluateCsrfBypass(missing), 'missing_transcript')
+    // Clean positives: the full cited transcript, plus an uncited in-window read, still confirm.
+    const full = csrfBase()
+    full.transcript = cited(full)
+    confirms(evaluateCsrfBypass(full))
+    confirms(evaluateCsrfBypass(mid(csrfBase(), 'GET', 'plain-read')))
   })
   it('fails closed on session custody, weak canary, non-mutating probe, failed valid control', () => {
     const a = csrfBase()

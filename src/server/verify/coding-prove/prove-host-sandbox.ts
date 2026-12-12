@@ -43,6 +43,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
+import { runProveBurst } from './prove-burst.ts'
 import { mintMathChallenge, roundMintApi } from './prove-host-mints.ts'
 import {
   beginScopedSeries,
@@ -221,18 +222,25 @@ export function openRoundSandbox(
   state.deferred.push(() => closeRoundSockets(state))
 
   const normalize = core.wire.byteBodies ? normalizeProveByteHttpCall : normalizeProveHttpCall
+  // Inside a `kovo.storedCompute` phase / `kovo.settle` read: the forced role tag wins; the scopes record it.
+  const normalizeScoped = (...args: unknown[]) => {
+    const call = normalize(...args)
+    assertNoStringifiedPathSegment(call.req.url, state.exchanges)
+    const role = scopedExchangeRole()
+    return role !== null ? { ...call, req: { ...call.req, role } } : call
+  }
+  const frame = (recorded: RecordedRoundExchange) => {
+    recordScopedExchange(recorded)
+    // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
+    const scrub = (t: unknown) => scrubMintedSecretsFromBody(t, state)
+    return frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
+  }
   const http = (...args: unknown[]) =>
     callGate(async () => {
-      const call = normalize(...args)
-      assertNoStringifiedPathSegment(call.req.url, state.exchanges)
-      // Inside a `kovo.storedCompute` phase / `kovo.settle` read: the forced role tag wins; the scopes record it.
-      const role = scopedExchangeRole()
-      const req = role !== null ? { ...call.req, role } : call.req
-      const recorded = await dispatchExchange(core, state, call.persona, req, call.followRedirects)
-      recordScopedExchange(recorded)
-      // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
-      const scrub = (t: unknown) => scrubMintedSecretsFromBody(t, state)
-      return frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
+      const call = normalizeScoped(...args)
+      return frame(
+        await dispatchExchange(core, state, call.persona, call.req, call.followRedirects),
+      )
     })
   const kovoApi = Object.freeze({
     round,
@@ -240,6 +248,8 @@ export function openRoundSandbox(
     ...sandboxScopeMetadataOf(core.targetOrigin, core.allowedOrigins, sandboxPersonasOf(core)),
     http,
     ...kovoHttpVerbs(http, io.bundleArchive ?? null),
+    burst: (...args: unknown[]) =>
+      callGate(() => runProveBurst(core, state, args, { armOf: normalizeScoped, frame })),
     mint: roundMintApi(core, state, usedPlaintexts, input.mode),
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
     defer: (fn: unknown) => {

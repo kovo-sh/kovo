@@ -44,6 +44,17 @@ const RUNTIME_DECLARED_SPEC_PATHS: readonly string[] = Object.freeze([
   '/swagger/v1/swagger.json',
 ])
 
+const RUNTIME_DECLARED_SPEC_PATH_SET: ReadonlySet<string> = new Set(RUNTIME_DECLARED_SPEC_PATHS)
+
+/**
+ * True when `pathTemplate` is one of the host's own spec-discovery probe locations. Every probe exchange is recorded
+ * (and so replayed into the run's wire templates) whether or not its body was a structural spec document; a spec
+ * location is a discovery resource, never an application operation, so consumers of wire templates drop it.
+ */
+export function isRuntimeDeclaredSpecProbePath(pathTemplate: string): boolean {
+  return RUNTIME_DECLARED_SPEC_PATH_SET.has(pathTemplate)
+}
+
 /** Response bytes kept per spec fetch: the declared-spec document ceiling, clamped by the broker's hard body window. */
 const RUNTIME_SPEC_MAX_BODY_BYTES = Math.min(DECLARED_SPEC_MAX_FILE_BYTES, hardMaxBodyBytes)
 

@@ -565,7 +565,7 @@ export class LabRunner extends LabRunnerBase {
         ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),
       })
       const subnetSlot = await createLabNetworkOnSubnetSlot({
-        docker: this.docker, runId: params.runId, networkName, signal: params.signal,
+        docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length, signal: params.signal,
       })
       networkCreated = true
       labRunEvent(params.storage, params.runId, 'lab.network.subnet_allocated', `Lab bridge on ${subnetSlot.subnet}`, { ...subnetSlot })
@@ -630,6 +630,7 @@ export class LabRunner extends LabRunnerBase {
         targetHost: primaryLaunched.containerName,
         targetPort: internalPort,
         socketMode,
+        ownerLabels: this.supervisor.ownerExtraLabels(),
       }), params.signal)
       proxyStarted = true
       this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')

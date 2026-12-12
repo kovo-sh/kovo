@@ -30,6 +30,7 @@ import {
   repoPolicyContextOf,
   type RepoPolicyContext,
 } from './cam-guard-polyglot-linkage.ts'
+import { roleConditionBypassable } from './policy-model-extractor.ts'
 import {
   hasAnyDenyExit,
   isFalsy,
@@ -596,8 +597,12 @@ export function verifyCamGuardAnchor(
     const policy = opts.policyContext?.() ?? repoPolicyContextOf(realRoot)
     const poly = polyglotGuardHits({ policy, relPath, source, line, operationKey: opKey })
     if (poly.kind === 'none') return fail(poly.reason)
-    hits = poly.hits
-    symbol = poly.hits[0]!.symbol
+    // An entity / ownership operand beside the role check (`owner == u or u.access_role == ADMIN`) admits any role.
+    const srcLines = source.split('\n')
+    const sound = poly.hits.filter(h => !roleConditionBypassable(relPath, srcLines, h.line))
+    if (sound.length === 0) return fail('entity_binding_guard')
+    hits = sound
+    symbol = sound[0]!.symbol
   }
   // The guard nearest the anchor line names the role (least privileged it admits, ascending index 0); a caller-named
   // role must be one some guard of the enclosing handler admits, bound to the nearest guard that admits it.

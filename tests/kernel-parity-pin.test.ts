@@ -247,6 +247,8 @@ interface TenancyPin {
   seq?: Readonly<Record<string, number>>
   /** C53 R3-05 review: host fact-log stamps (`TenancyCanaryExchange.factLogSeq`) per exchange id. */
   factLogSeq?: Readonly<Record<string, number>>
+  /** TENANCY-HTML-PRG-CREATED-ID: broker credential fingerprints (`TenancyCanaryExchange.credentialFingerprint`) per exchange id. */
+  fingerprints?: Readonly<Record<string, string>>
   /** pmr-23f69465a817 R3-05 review: a stray runtime `format` key on the victim mint record (the deleted formatted-seed trigger). */
   strayMintFormat?: string
 }
@@ -300,6 +302,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
   },
   'v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
+  // R3-05 review (pmr-9f548e4275c0): 200 partial-error anon control whose surviving sibling root truncates the walk.
+  'v10-tenancy-canary-pmr-gql-partial-deep-surviving-denied-control-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
   },
   // R3-05 review (C-BIND-2E): JSON-only exchanges; the denied control runs another operation.
@@ -391,6 +397,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r3-05-tenancy-created-id-bearer-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-client-slug-echo-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-prior-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // TENANCY-HTML-PRG-CREATED-ID: a server-rendered PRG to an id an earlier owner page already linked never binds.
+  'r305-tenancy-html-prg-existing-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
+  // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
+  'r305-tenancy-html-prg-reissued-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2', member_submit: 'fp-b0' },
+  },
   // TENANCY-HANDLE-SQUAT S1: a predicted Location id stays unbound for tenancy_canary (non-interference pin).
   'tenancy-handle-squat-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: the attacker planted the victim canary into its own same-handle object (provenance tainted).
@@ -589,6 +605,26 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c26-fp-link-role-default-reach-authenticated': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-link-role-sent-by-owner': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-link-role-no-controls': { mode: 'read', anchor: 'setup' },
+  // TENANCY-VISIBILITY-WIRE-CONTROL: anon + attacker-self denials only AFTER the probe never lift the lexical veto.
+  'r305-tenancy-visibility-public-no-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['self_same_object'],
+    seq: { setup: 1, prb: 2, anon_same_object: 3, self_same_object: 4 },
+  },
+  // pmr-f2a0102aa030 R3-05 review: a nested unpublished-style audience with only an anon pre-probe control stays vetoed.
+  'r305-tenancy-visibility-nested-pending-approval-anon-only-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object', 'anon_after_probe'], controls: ['self_same_object'],
+    seq: { setup: 1, anon_same_object: 2, prb: 3, self_same_object: 4, anon_after_probe: 5 },
+  },
+  // pmr-f2a0102aa030 independent R3-05: attacker-self-only pre-probe control + in-review publish status stays vetoed.
+  'r305-tenancy-visibility-self-only-in-review-publish-status-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_after_probe'], controls: ['self_same_object'],
+    seq: { setup: 1, self_same_object: 2, prb: 3, anon_after_probe: 4 },
+  },
+  // R3-05 review: a write-verb method-override self-control never refutes an authenticated-wide audience.
+  'r305-tenancy-visibility-wire-method-override-self-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object', 'anon_after_probe'], controls: ['self_same_object'],
+    seq: { setup: 1, anon_same_object: 2, self_same_object: 3, prb: 4, anon_after_probe: 5 },
+  },
   'c26-fp-role-default-shared-container-pair-strip': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   // pmr-6a621b81fdb4 R3-05 pins: key names never pick strippable role/grant defaults behind the live-control gate.
   'c26-fp-access-level-external-default-strip': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
@@ -1039,7 +1075,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const cfg = TENANCY_PINS[c.id]!
   const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
     const t = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1), fl = cfg.factLogSeq?.[ex.id]
-    return fl === undefined ? t : { ...t, factLogSeq: fl }
+    const fp = cfg.fingerprints?.[ex.id], tf = fp === undefined ? t : { ...t, credentialFingerprint: fp }
+    return fl === undefined ? tf : { ...tf, factLogSeq: fl }
   })
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
   const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
