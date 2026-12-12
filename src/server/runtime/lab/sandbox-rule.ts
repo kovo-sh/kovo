@@ -1,0 +1,648 @@
+/**
+ * SANDBOX-RULE argv monitor: a per-verb, default-deny allowlist grammar for every container-engine argv the lab
+ * spawns. Anything the grammar does not name is rejected (unknown verbs, sub-verbs, global options and flags), so a
+ * new engine capability is denied until it is reviewed into the grammar here.
+ *
+ * Parsing mirrors the engine CLI (pflag): `--flag value` and `--flag=value` normalise to the same check, grouped
+ * short flags (`-it`, `-u0`) expand exactly as the CLI expands them, and `run` / `create` / `exec` stop parsing at
+ * the first positional (the image / container) while every other verb keeps parsing flags after positionals.
+ *
+ * Every `run` / `create` must drop all capabilities, set `no-new-privileges`, run as a non-root numeric `uid:gid` and
+ * name its network explicitly; `relay` containers must also disable the log driver. Bind mounts may never expose a
+ * container-engine control socket (or a directory that contains one).
+ */
+import { posix } from 'node:path'
+
+/** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
+export type SandboxRuleVerb =
+  | 'run'
+  | 'create'
+  | 'start'
+  | 'stop'
+  | 'exec'
+  | 'build'
+  | 'volume'
+  | 'network'
+  | 'rm'
+  | 'inspect'
+  | 'pull'
+  | 'image'
+  | 'container'
+
+/** `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. */
+export type SandboxRuleRole = 'lab' | 'relay'
+
+type ViolationCode =
+  | 'unknown_verb'
+  | 'verb_mismatch'
+  | 'flag_not_allowlisted'
+  | 'forbidden_value'
+  | 'missing_required'
+  | 'malformed'
+
+class SandboxRuleViolation extends Error {
+  readonly code: ViolationCode
+
+  constructor(code: ViolationCode, verb: string, detail: string) {
+    super(`SANDBOX-RULE violation [${code}] ${verb}: ${detail}`)
+    this.name = 'SandboxRuleViolation'
+    this.code = code
+  }
+}
+
+/** A value check returns null when allowed, else the reason the value is forbidden. */
+type ValueCheck = (value: string, role: SandboxRuleRole) => string | null
+
+type FlagSpec = { readonly kind: 'bool' } | { readonly kind: 'value'; readonly check: ValueCheck }
+
+interface ParsedArgv {
+  /** Canonical long flag -> every value seen, in order (`'true'` / `'false'` for booleans). */
+  readonly values: Map<string, string[]>
+  readonly positionals: string[]
+}
+
+type Fail = (code: ViolationCode, detail: string) => never
+
+interface Grammar {
+  /** Canonical long spelling (`--user`) -> spec. */
+  readonly flags: ReadonlyMap<string, FlagSpec>
+  /** Single-letter short spelling (`u`) -> canonical long spelling. */
+  readonly short: ReadonlyMap<string, string>
+  /** False for verbs whose CLI stops parsing flags at the first positional (`run`, `create`, `exec`). */
+  readonly interspersed: boolean
+  readonly finish: (parsed: ParsedArgv, role: SandboxRuleRole, fail: Fail) => void
+}
+
+type VerbGrammar =
+  | { readonly kind: 'leaf'; readonly grammar: Grammar }
+  | { readonly kind: 'group'; readonly sub: ReadonlyMap<string, Grammar> }
+
+// ---------------------------------------------------------------------------
+// Value checks
+// ---------------------------------------------------------------------------
+
+const BOOL: FlagSpec = { kind: 'bool' }
+const ANY: FlagSpec = { kind: 'value', check: () => null }
+
+function oneOf(...allowed: string[]): FlagSpec {
+  return {
+    kind: 'value',
+    check: value => (allowed.includes(value) ? null : `value "${value}" is not allowlisted`),
+  }
+}
+
+function valueFlag(check: ValueCheck): FlagSpec {
+  return { kind: 'value', check }
+}
+
+/** Numeric, non-root `uid[:gid]`; names are refused because the image may map them to uid 0. */
+function nonRootUser(requireGroup: boolean): FlagSpec {
+  return valueFlag(value => {
+    const match = /^(\d+)(?::(\d+))?$/.exec(value)
+    if (!match || (requireGroup && match[2] === undefined)) {
+      return `user "${value}" must be a numeric ${requireGroup ? 'uid:gid' : 'uid[:gid]'}`
+    }
+    const ids = [match[1], match[2]].filter((id): id is string => id !== undefined).map(Number)
+    if (ids.some(id => !Number.isSafeInteger(id) || id === 0)) {
+      return `user "${value}" resolves to uid/gid 0`
+    }
+    return null
+  })
+}
+
+const CONTAINER_NETWORK = valueFlag(value => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value)) {
+    return `network "${value}" is not a plain network name (host/container:/ns: modes are forbidden)`
+  }
+  return value.toLowerCase() === 'host' ? 'host networking is forbidden' : null
+})
+
+const CAP_DROP_ALL = valueFlag(value =>
+  /^all$/i.test(value) ? null : `--cap-drop "${value}" (only ALL is allowlisted)`,
+)
+
+const NO_NEW_PRIVILEGES = oneOf(
+  'no-new-privileges',
+  'no-new-privileges:true',
+  'no-new-privileges=true',
+)
+
+/** `KEY=VALUE` only: a bare `-e KEY` copies the host process value into the container. */
+const ENV_ASSIGNMENT = valueFlag(value =>
+  /^[A-Za-z_][A-Za-z0-9_]*=/.test(value) ? null : `env "${value}" must be an explicit KEY=VALUE`,
+)
+
+const POSITIVE_INT = valueFlag(value =>
+  /^[1-9]\d*$/.test(value) ? null : `"${value}" must be a positive integer`,
+)
+
+const NON_NEGATIVE_INT = valueFlag(value =>
+  /^\d+$/.test(value) ? null : `"${value}" must be a non-negative integer`,
+)
+
+const LOG_DRIVER = valueFlag((value, role) => {
+  if (role === 'relay')
+    return value === 'none' ? null : 'relay containers require --log-driver none'
+  return ['none', 'json-file', 'local'].includes(value)
+    ? null
+    : `log driver "${value}" is not allowlisted`
+})
+
+/** Well-known engine control sockets; a bind of the socket or any ancestor directory exposes the daemon. */
+const ENGINE_SOCKET_PATHS = [
+  '/var/run/docker.sock',
+  '/run/docker.sock',
+  '/run/podman/podman.sock',
+  '/var/run/podman/podman.sock',
+  '/run/containerd/containerd.sock',
+  '/var/run/containerd/containerd.sock',
+  '/run/user/0/docker.sock',
+  '/var/run/user/0/docker.sock',
+]
+
+const ENGINE_SOCKET_ANCESTORS: ReadonlySet<string> = new Set(
+  ENGINE_SOCKET_PATHS.flatMap(path => {
+    const ancestors: string[] = []
+    for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) {
+      ancestors.push(dir)
+      if (dir === '/') return ancestors
+    }
+  }),
+)
+
+function checkBindSource(source: string): string | null {
+  if (!source.startsWith('/') || source.includes('\0')) {
+    return `bind source "${source}" must be an absolute host path`
+  }
+  const segments = source.split('/').filter(segment => segment !== '')
+  if (segments.some(segment => segment === '..' || segment === '.')) {
+    return `bind source "${source}" must be normalised`
+  }
+  const normalised = `/${segments.join('/')}`
+  // Rootless engines keep their socket in `$XDG_RUNTIME_DIR` (`/run/user/<uid>`); `.docker` holds Desktop sockets.
+  if (
+    segments.some(segment => segment.endsWith('.sock') || segment === '.docker') ||
+    ENGINE_SOCKET_ANCESTORS.has(normalised) ||
+    /^\/(?:var\/)?run\/user\/\d+$/.test(normalised)
+  ) {
+    return `bind source "${source}" exposes a container-engine socket`
+  }
+  return null
+}
+
+const MOUNT_KEYS: ReadonlySet<string> = new Set([
+  'type',
+  'source',
+  'src',
+  'target',
+  'destination',
+  'dst',
+  'readonly',
+  'ro',
+  'volume-subpath',
+  'tmpfs-size',
+  'tmpfs-mode',
+])
+
+const MOUNT = valueFlag(spec => {
+  if (spec.includes('"')) return 'quoted --mount fields are not allowlisted'
+  const fields = new Map<string, string>()
+  for (const field of spec.split(',')) {
+    const eq = field.indexOf('=')
+    const key = (eq < 0 ? field : field.slice(0, eq)).trim().toLowerCase()
+    if (!MOUNT_KEYS.has(key)) return `--mount option "${key}" is not allowlisted`
+    if (fields.has(key)) return `--mount option "${key}" is repeated`
+    fields.set(key, eq < 0 ? '' : field.slice(eq + 1))
+  }
+  const type = fields.get('type') ?? 'volume'
+  if (type === 'volume' || type === 'tmpfs') return null
+  if (type !== 'bind') return `--mount type "${type}" is not allowlisted`
+  const source = fields.get('source') ?? fields.get('src')
+  return source === undefined ? 'bind --mount without a source' : checkBindSource(source)
+})
+
+const VOLUME = valueFlag(spec => {
+  const parts = spec.split(':')
+  if (parts.length === 1)
+    return spec.startsWith('/') ? null : `volume "${spec}" must target an absolute path`
+  const [source, target, mode, ...rest] = parts
+  if (rest.length > 0 || !target?.startsWith('/')) return `malformed volume spec "${spec}"`
+  if (mode !== undefined && mode !== 'ro' && mode !== 'rw')
+    return `volume mode "${mode}" is not allowlisted`
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]+$/.test(source) ? null : checkBindSource(source)
+})
+
+// ---------------------------------------------------------------------------
+// Grammars
+// ---------------------------------------------------------------------------
+
+type FlagRow = readonly [long: string, spec: FlagSpec, short?: string]
+
+function grammar(
+  rows: readonly FlagRow[],
+  interspersed: boolean,
+  finish: Grammar['finish'],
+): Grammar {
+  const flags = new Map<string, FlagSpec>()
+  const short = new Map<string, string>()
+  for (const [long, spec, letter] of rows) {
+    flags.set(long, spec)
+    if (letter !== undefined) short.set(letter, long)
+  }
+  return { flags, short, interspersed, finish }
+}
+
+function last(parsed: ParsedArgv, flag: string): string | undefined {
+  return parsed.values.get(flag)?.at(-1)
+}
+
+function requirePositionals(
+  parsed: ParsedArgv,
+  fail: Fail,
+  min: number,
+  max: number,
+  what: string,
+): void {
+  const count = parsed.positionals.length
+  if (count < min) fail('missing_required', `expected ${what}`)
+  if (count > max) fail('malformed', `unexpected positional "${parsed.positionals[max]}"`)
+  for (const positional of parsed.positionals.slice(0, Math.min(count, max))) {
+    if (positional.startsWith('-'))
+      fail('malformed', `positional "${positional}" looks like a flag`)
+  }
+}
+
+function positionals(min: number, max: number, what: string): Grammar['finish'] {
+  return (parsed, _role, fail) => requirePositionals(parsed, fail, min, max, what)
+}
+
+const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
+  ['--name', ANY],
+  ['--network', CONTAINER_NETWORK],
+  ['--network-alias', ANY],
+  ['--user', nonRootUser(true), 'u'],
+  ['--cap-drop', CAP_DROP_ALL],
+  ['--security-opt', NO_NEW_PRIVILEGES],
+  ['--read-only', BOOL],
+  ['--tmpfs', ANY],
+  ['--memory', ANY, 'm'],
+  ['--memory-swap', ANY],
+  ['--cpus', ANY],
+  ['--pids-limit', POSITIVE_INT],
+  ['--label', ANY, 'l'],
+  ['--entrypoint', ANY],
+  ['--env', ENV_ASSIGNMENT, 'e'],
+  ['--mount', MOUNT],
+  ['--volume', VOLUME, 'v'],
+  ['--pull', oneOf('never', 'missing')],
+  ['--log-driver', LOG_DRIVER],
+  ['--workdir', ANY, 'w'],
+  ['--rm', BOOL],
+  ['--interactive', BOOL, 'i'],
+]
+
+const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
+  if (!parsed.values.has('--cap-drop'))
+    fail('missing_required', 'lab containers require --cap-drop=ALL')
+  if (!parsed.values.has('--security-opt')) {
+    fail('missing_required', 'lab containers require --security-opt=no-new-privileges')
+  }
+  if (!parsed.values.has('--user'))
+    fail('missing_required', 'lab containers require a non-root --user uid:gid')
+  if (!parsed.values.has('--network'))
+    fail('missing_required', 'lab containers require an explicit --network')
+  if (role === 'relay' && last(parsed, '--log-driver') !== 'none') {
+    fail('missing_required', 'relay containers require --log-driver none')
+  }
+  if (parsed.positionals.length === 0) fail('missing_required', 'expected an image')
+  const image = parsed.positionals[0]
+  if (image === '' || image.startsWith('-'))
+    fail('malformed', `image "${image}" is not an image reference`)
+}
+
+const RUN = grammar([...CONTAINER_SPEC_ROWS, ['--detach', BOOL, 'd']], false, finishContainerSpec)
+const CREATE = grammar(CONTAINER_SPEC_ROWS, false, finishContainerSpec)
+
+const START = grammar(
+  [
+    ['--attach', BOOL, 'a'],
+    ['--interactive', BOOL, 'i'],
+  ],
+  true,
+  positionals(1, Number.POSITIVE_INFINITY, 'a container'),
+)
+
+const STOP = grammar(
+  [['--time', NON_NEGATIVE_INT, 't']],
+  true,
+  positionals(1, Number.POSITIVE_INFINITY, 'a container'),
+)
+
+const EXEC = grammar(
+  [
+    ['--interactive', BOOL, 'i'],
+    ['--detach', BOOL, 'd'],
+    ['--user', nonRootUser(false), 'u'],
+    ['--env', ENV_ASSIGNMENT, 'e'],
+    ['--workdir', ANY, 'w'],
+  ],
+  false,
+  (parsed, _role, fail) => {
+    if (parsed.positionals.length < 2)
+      fail('missing_required', 'expected a container and a command')
+    if (parsed.positionals[0].startsWith('-')) fail('malformed', 'container name looks like a flag')
+  },
+)
+
+const RM = grammar(
+  [
+    ['--force', BOOL, 'f'],
+    ['--volumes', BOOL, 'v'],
+  ],
+  true,
+  positionals(1, Number.POSITIVE_INFINITY, 'a container'),
+)
+
+const INSPECT = grammar(
+  [
+    ['--format', ANY, 'f'],
+    ['--type', oneOf('container', 'image', 'volume', 'network')],
+    ['--size', BOOL, 's'],
+  ],
+  true,
+  positionals(1, Number.POSITIVE_INFINITY, 'an object'),
+)
+
+const PULL = grammar([['--quiet', BOOL, 'q']], true, positionals(1, 1, 'an image'))
+
+/** Builds are air-gapped (`--network none`) and read a single local context directory. */
+const BUILD = grammar(
+  [
+    ['--pull', BOOL],
+    ['--network', oneOf('none')],
+    ['--file', ANY, 'f'],
+    ['--tag', ANY, 't'],
+    ['--label', ANY],
+    ['--no-cache', BOOL],
+    ['--quiet', BOOL, 'q'],
+    ['--target', ANY],
+  ],
+  true,
+  (parsed, _role, fail) => {
+    if (last(parsed, '--network') !== 'none')
+      fail('missing_required', 'builds require --network none')
+    requirePositionals(parsed, fail, 1, 1, 'one build context')
+    if (!parsed.positionals[0].startsWith('/')) {
+      fail(
+        'forbidden_value',
+        `build context "${parsed.positionals[0]}" must be a local absolute path`,
+      )
+    }
+  },
+)
+
+const FORMAT_ONLY_INSPECT = grammar(
+  [['--format', ANY, 'f']],
+  true,
+  positionals(1, Number.POSITIVE_INFINITY, 'an object'),
+)
+
+const FORCE_RM = grammar(
+  [['--force', BOOL, 'f']],
+  true,
+  positionals(1, Number.POSITIVE_INFINITY, 'an object'),
+)
+
+const LISTING = grammar(
+  [
+    ['--quiet', BOOL, 'q'],
+    ['--filter', ANY, 'f'],
+    ['--format', ANY],
+  ],
+  true,
+  positionals(0, 0, 'no positionals'),
+)
+
+/** Volumes are plain local volumes: no `--driver` / `--opt` (which can bind arbitrary host devices). */
+const VOLUME_CREATE = grammar(
+  [
+    ['--label', ANY, 'l'],
+    ['--name', ANY],
+  ],
+  true,
+  positionals(0, 1, 'at most one volume name'),
+)
+
+/** Lab bridges are `--internal` (no egress) plain bridges. */
+const NETWORK_CREATE = grammar(
+  [
+    ['--driver', oneOf('bridge'), 'd'],
+    ['--internal', BOOL],
+    ['--opt', oneOf('com.docker.network.bridge.inhibit_ipv4=true'), 'o'],
+    ['--subnet', ANY],
+    ['--label', ANY],
+  ],
+  true,
+  (parsed, _role, fail) => {
+    if (last(parsed, '--internal') !== 'true')
+      fail('missing_required', 'lab networks require --internal')
+    requirePositionals(parsed, fail, 1, 1, 'one network name')
+  },
+)
+
+const IMAGE_RM = grammar(
+  [
+    ['--force', BOOL, 'f'],
+    ['--no-prune', BOOL],
+  ],
+  true,
+  positionals(1, Number.POSITIVE_INFINITY, 'an image'),
+)
+
+const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
+  run: { kind: 'leaf', grammar: RUN },
+  create: { kind: 'leaf', grammar: CREATE },
+  start: { kind: 'leaf', grammar: START },
+  stop: { kind: 'leaf', grammar: STOP },
+  exec: { kind: 'leaf', grammar: EXEC },
+  build: { kind: 'leaf', grammar: BUILD },
+  rm: { kind: 'leaf', grammar: RM },
+  inspect: { kind: 'leaf', grammar: INSPECT },
+  pull: { kind: 'leaf', grammar: PULL },
+  volume: {
+    kind: 'group',
+    sub: new Map([
+      ['create', VOLUME_CREATE],
+      ['rm', FORCE_RM],
+      ['inspect', FORMAT_ONLY_INSPECT],
+      ['ls', LISTING],
+    ]),
+  },
+  network: {
+    kind: 'group',
+    sub: new Map([
+      ['create', NETWORK_CREATE],
+      ['rm', FORCE_RM],
+      ['inspect', FORMAT_ONLY_INSPECT],
+      ['ls', LISTING],
+    ]),
+  },
+  image: {
+    kind: 'group',
+    sub: new Map([
+      ['inspect', FORMAT_ONLY_INSPECT],
+      ['rm', IMAGE_RM],
+      ['ls', LISTING],
+      ['pull', PULL],
+    ]),
+  },
+  container: {
+    kind: 'group',
+    sub: new Map([
+      ['run', RUN],
+      ['create', CREATE],
+      ['start', START],
+      ['stop', STOP],
+      ['exec', EXEC],
+      ['rm', RM],
+      ['inspect', INSPECT],
+    ]),
+  },
+}
+
+/** Engine global options accepted before the verb: only an alternate CLI config dir (never `--host` / `--context`). */
+const GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set(['--config'])
+
+// ---------------------------------------------------------------------------
+// Parser
+// ---------------------------------------------------------------------------
+
+function recordFlag(
+  g: Grammar,
+  parsed: ParsedArgv,
+  long: string,
+  value: string,
+  role: SandboxRuleRole,
+  fail: Fail,
+): void {
+  const spec = g.flags.get(long)
+  if (spec === undefined) return fail('flag_not_allowlisted', long)
+  if (spec.kind === 'bool') {
+    if (value !== 'true' && value !== 'false')
+      fail('malformed', `${long} takes no value (got "${value}")`)
+  } else {
+    const reason = spec.check(value, role)
+    if (reason !== null) fail('forbidden_value', `${long}: ${reason}`)
+  }
+  const seen = parsed.values.get(long)
+  if (seen) seen.push(value)
+  else parsed.values.set(long, [value])
+}
+
+function parseArgs(
+  g: Grammar,
+  args: readonly string[],
+  role: SandboxRuleRole,
+  fail: Fail,
+): ParsedArgv {
+  const parsed: ParsedArgv = { values: new Map(), positionals: [] }
+  const takeValue = (i: number, flag: string): string => {
+    if (i >= args.length) fail('malformed', `${flag} requires a value`)
+    return args[i]
+  }
+  let i = 0
+  while (i < args.length) {
+    const token = args[i]
+    i += 1
+    if (token === '--') {
+      parsed.positionals.push(...args.slice(i))
+      break
+    }
+    if (token.startsWith('--')) {
+      const eq = token.indexOf('=')
+      const long = eq < 0 ? token : token.slice(0, eq)
+      const spec = g.flags.get(long)
+      if (spec === undefined) return fail('flag_not_allowlisted', long)
+      if (eq >= 0) recordFlag(g, parsed, long, token.slice(eq + 1), role, fail)
+      else if (spec.kind === 'bool') recordFlag(g, parsed, long, 'true', role, fail)
+      else recordFlag(g, parsed, long, takeValue(i++, long), role, fail)
+      continue
+    }
+    if (token.startsWith('-') && token.length > 1) {
+      // pflag short cluster: booleans chain (`-it`); a value flag consumes the rest of the token or the next arg.
+      for (let c = 1; c < token.length; c += 1) {
+        const long = g.short.get(token[c])
+        if (long === undefined) return fail('flag_not_allowlisted', `-${token[c]} (in "${token}")`)
+        const spec = g.flags.get(long)
+        if (spec?.kind === 'value') {
+          const rest = token.slice(c + 1).replace(/^=/, '')
+          recordFlag(g, parsed, long, rest !== '' ? rest : takeValue(i++, long), role, fail)
+          break
+        }
+        recordFlag(g, parsed, long, 'true', role, fail)
+      }
+      continue
+    }
+    parsed.positionals.push(token)
+    if (!g.interspersed) {
+      parsed.positionals.push(...args.slice(i))
+      break
+    }
+  }
+  return parsed
+}
+
+/**
+ * Throws a `SandboxRuleViolation` unless `argv` (the full engine argv: optional `--config <dir>`, then `verb`, then
+ * its arguments) is admitted by `verb`'s default-deny grammar for a container of `role`.
+ */
+export function assertSandboxRuleArgv(
+  verb: SandboxRuleVerb,
+  argv: readonly string[],
+  role: SandboxRuleRole,
+): void {
+  const verbGrammar: VerbGrammar | undefined = Object.hasOwn(VERB_GRAMMARS, verb)
+    ? VERB_GRAMMARS[verb]
+    : undefined
+  if (verbGrammar === undefined)
+    throw new SandboxRuleViolation('unknown_verb', String(verb), 'no grammar')
+  let label: string = verb
+  const fail: Fail = (code, detail) => {
+    throw new SandboxRuleViolation(code, label, detail)
+  }
+  let i = 0
+  while (i < argv.length && argv[i].startsWith('-')) {
+    const token = argv[i]
+    const eq = token.indexOf('=')
+    const option = eq < 0 ? token : token.slice(0, eq)
+    if (!GLOBAL_VALUE_OPTIONS.has(option)) fail('flag_not_allowlisted', `global option ${option}`)
+    i += eq < 0 ? 2 : 1
+    if (i > argv.length) fail('malformed', `global option ${option} requires a value`)
+  }
+  if (argv[i] !== verb)
+    fail('verb_mismatch', `argv verb "${argv[i] ?? ''}" does not match "${verb}"`)
+  i += 1
+  let g: Grammar
+  switch (verbGrammar.kind) {
+    case 'leaf':
+      g = verbGrammar.grammar
+      break
+    case 'group': {
+      const sub = argv[i] ?? ''
+      label = `${verb} ${sub}`
+      const subGrammar = verbGrammar.sub.get(sub)
+      if (subGrammar === undefined)
+        throw new SandboxRuleViolation('unknown_verb', label, 'sub-verb not allowlisted')
+      g = subGrammar
+      i += 1
+      break
+    }
+    default:
+      return assertNever(verbGrammar)
+  }
+  g.finish(parseArgs(g, argv.slice(i), role, fail), role, fail)
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled sandbox-rule grammar ${JSON.stringify(value)}`)
+}
