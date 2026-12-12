@@ -34,6 +34,12 @@
   repeated-key body. `sameReadTarget` now fails closed on colliding header names and compares `stepRequestBody`.
 - **Third review round.** No veto weakened. In-class pin added: a baseline repeating a scope query key in the other
   order than the readback (`canonicalReadbackRouteKey` sorts the pairs) confirms on base and rejects now.
+- **Fourth review round.** The diff is a strict narrowing: `targetBaselines` is a subset of `baselines`, so the delta
+  credit needs more and the sole-writer window (`lastTs` over a subset) can only start earlier; no veto reads the new set.
+  In-class pin added: a baseline whose query parameter name differs from the readback's only in letter case
+  (`bh107-review4-query-key-case-object-baseline-fp`, confirms on base, rejects now). Residual (pre-existing, same class
+  as the cookie residual): a scope held in server-side session state and switched by a same-actor request on an
+  unrelated route between the baseline and the readback is not bound by an identical request target.
 - **Follow-up (separate predicate, pre-existing on main): readback-to-target object binding.** BH107 binds the baseline
   to the readback. The readback is still bound to the write target by `isReadbackBoundToTarget`, whose
   `routeFamilyBinds` compares `:id` slots lowercased, ignores the query and headers, and whose entity-id fallback
