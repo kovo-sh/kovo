@@ -216,6 +216,47 @@ function twinGap(
   return operationBindingSuffix(bindEvidence([armOperation(ref, ctrl)])) ?? 'target_mismatch'
 }
 
+const HEX = '0123456789abcdefABCDEF'
+const isHex = (c: string | undefined): boolean => !!c && c.length === 1 && HEX.includes(c)
+/**
+ * Percent/`+`-decoded text: each maximal run of `%XX` triplets decodes as UTF-8 and a stray `%` stays literal (so a
+ * benign `50%` never vetoes); `null` when a run is not valid UTF-8 (the caller fails closed).
+ */
+function percentDecoded(t: string): string | null {
+  let out = ''
+  for (let i = 0; i < t.length;) {
+    let j = i
+    while (t[j] === '%' && isHex(t[j + 1]) && isHex(t[j + 2])) j += 3
+    if (j === i) {
+      out += t[i] === '+' ? ' ' : t[i]
+      i += 1
+      continue
+    }
+    try {
+      out += decodeURIComponent(t.slice(i, j))
+    } catch {
+      return null
+    }
+    i = j
+  }
+  return out
+}
+/**
+ * R3-05: the request presents `v` in any carrier (body, target, header name or value), raw, JSON-escaped or
+ * percent/`+`-encoded (a form-urlencoded current password), case-insensitively; an undecodable carrier counts.
+ */
+function presents(x: StepUpArm, v: string): boolean {
+  if (H.requestCarries(x, v)) return true
+  const c = v.toLowerCase()
+  const body = typeof x.requestJson === 'string' ? x.requestJson : H.canonicalJson(x.requestJson)
+  const texts = [body, H.canonicalJson(x.requestJson), x.pathAndQuery]
+  for (const t of [...texts, ...Object.entries(x.requestHeaders ?? {}).flat()]) {
+    const d = percentDecoded(String(t))
+    if (d === null || d.toLowerCase().includes(c)) return true
+  }
+  return false
+}
+
 /** A credential fingerprint any exchange presented or minted before `seq`. */
 const credentialSeenBefore = (
   fp: string,
@@ -280,7 +321,11 @@ export function evaluateCredentialRotation(input: CredentialRotationInput): H.Pr
   const secret = originalSecret(orig, old, neu, canary)
   if (secret === null) return rotationFail('login_twin_mismatch')
   if (!H.requestCarries(probe, canary)) return rotationFail('probe_missing_canary')
-  if (H.requestCarries(probe, secret)) return rotationFail('current_credential_presented')
+  if (presents(probe, secret)) return rotationFail('current_credential_presented')
+  const seen = [...all, ...input.transcript.filter((x): x is StepUpArm => !!x)]
+  // An in-session re-auth step (a credentialed exchange presenting the secret before the probe) satisfies the check.
+  if (seen.some(x => x.seq < probe.seq && !anonymous(x) && presents(x, secret)))
+    return rotationFail('current_credential_presented')
   const ev = {
     probe: probe.exchangeId,
     originalLogin: orig.exchangeId,
@@ -289,7 +334,6 @@ export function evaluateCredentialRotation(input: CredentialRotationInput): H.Pr
     newSessionReadback: rb.exchangeId,
     effect: input.effect,
   }
-  const seen = [...all, ...input.transcript.filter((x): x is StepUpArm => !!x)]
   // The auth-denied anonymous control may replay the probe's own body; its response may not carry the canary.
   const sent = (x: StepUpArm) => x.exchangeId !== unauth.exchangeId && H.requestCarries(x, canary)
   const carriesCanary = (x: StepUpArm) =>

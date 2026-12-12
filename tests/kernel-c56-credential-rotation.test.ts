@@ -165,6 +165,36 @@ describe('credential_rotation (@kernel)', () => {
     rejects(withArm(chain(), 'rotationProbe', { stepUpFactor: 'valid' }), 'factor_tags')
   })
 
+  it('rejects a percent-encoded current credential and a prior in-session re-auth (R3-05 review)', () => {
+    const secret = 'origSecret!Alice#01'
+    const c = chain()
+    const pw = { email: 'alice@example.test', password: secret }
+    const withSecret = withArm(
+      withArm(c, 'originalLogin', { requestJson: pw }),
+      'oldCredentialLogin',
+      { requestJson: pw },
+    )
+    const form = (cur: string) => `newPassword=${CANARY}&currentPassword=${cur}&note=50%`
+    const asForm = (cur: string) =>
+      withArm(withArm(withSecret, 'rotationProbe', { requestJson: form(cur) }), 'unauthControl', {
+        requestJson: form(cur),
+      })
+    assert.equal(evaluateCredentialRotation(asForm('wrong%21factor')).confirmed, true)
+    rejects(asForm(encodeURIComponent(secret)), 'current_credential_presented')
+    rejects(asForm(encodeURIComponent(secret).toLowerCase()), 'current_credential_presented')
+    rejects(asForm('%ff%fe'), 'current_credential_presented')
+    const reauth: Arm = {
+      ...arm('reauth', 0, 'POST', '/api/v1/auth/reauth', 200),
+      principalId: 'alice',
+      credentialFingerprint: 'fp-alice-scan',
+      requestJson: { password: secret },
+    }
+    rejects(
+      { ...withSecret, transcript: [reauth, ...withSecret.transcript] },
+      'current_credential_presented',
+    )
+  })
+
   it('binds the login twins to one credential leaf and the canary to the probe', () => {
     const drift = withArm(chain(), 'newCredentialLogin', {
       requestJson: { email: 'bob@example.test', password: CANARY },
@@ -224,26 +254,26 @@ describe('session-destructive shield: rotation stays off non-rotatable scan pers
 })
 
 describe('credential_rotation R3-05 corpus pins (@kernel)', () => {
-  it('every FP pin rejects with its pinned rejectedBy and every clean twin confirms', () => {
-    const file = join(
-      import.meta.dirname,
-      'parity',
-      'corpus',
-      'r305-c56-credential-rotation-pending-202-fp.json',
-    )
-    const c = JSON.parse(readFileSync(file, 'utf8')) as {
-      side: string
-      expected: { confirmed: boolean }
-      c13Pins: { id: string; side: 'tp' | 'fp'; oracle: string; expectedRejectedBy?: string }[]
-    }
-    assert.equal(c.side, 'fp')
-    assert.equal(c.expected.confirmed, false)
-    assert.ok(c.c13Pins.some(p => p.side === 'tp') && c.c13Pins.some(p => p.side === 'fp'))
-    for (const p of c.c13Pins) {
-      assert.equal(p.oracle, 'step_up_bypass', p.id)
-      const v = evaluateProtocolStateOracle(p as never)
-      if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
-    }
-  })
+  const cases = [
+    'r305-c56-credential-rotation-pending-202-fp.json',
+    'r305-c56-credential-rotation-form-encoded-current-fp.json',
+  ]
+  for (const name of cases)
+    it(`${name}: every FP pin rejects with its pinned rejectedBy and every clean twin confirms`, () => {
+      const file = join(import.meta.dirname, 'parity', 'corpus', name)
+      const c = JSON.parse(readFileSync(file, 'utf8')) as {
+        side: string
+        expected: { confirmed: boolean }
+        c13Pins: { id: string; side: 'tp' | 'fp'; oracle: string; expectedRejectedBy?: string }[]
+      }
+      assert.equal(c.side, 'fp')
+      assert.equal(c.expected.confirmed, false)
+      assert.ok(c.c13Pins.some(p => p.side === 'tp') && c.c13Pins.some(p => p.side === 'fp'))
+      for (const p of c.c13Pins) {
+        assert.equal(p.oracle, 'step_up_bypass', p.id)
+        const v = evaluateProtocolStateOracle(p as never)
+        if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+        else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+      }
+    })
 })
