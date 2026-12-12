@@ -170,7 +170,8 @@ describe('DAG lease overrun auto-enqueue (kovo-dispatch)', () => {
   })
 
   it('a skipped PRE_ENQUEUE_CHECK never auto-enqueues an overrun', async () => {
-    const h = await run({ fx: ['src/mine/a.ts', 'tests/x.test.ts'], sb: [] }, [
+    // A non-companion extra: added tests are companion artifacts (dispatch-companion-lease-auto-admit.test.ts).
+    const h = await run({ fx: ['src/mine/a.ts', 'scripts/lib/x.mts'], sb: [] }, [
       '--no-pre-enqueue-check',
     ])
     assert.notEqual(h.code, 0)
