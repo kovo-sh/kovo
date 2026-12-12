@@ -81,6 +81,7 @@ import {
   type RunOobDrainSummary,
 } from './orchestration/assignments/exec-dispatch.ts'
 export * from './orchestration/assignments/exec-dispatch.ts'
+import { releaseOwnedTaskSlot } from './orchestration/run-revision-ownership.ts'
 import { ExecBoardManager } from './orchestration/frontier/exec-board.ts'
 import { getExecutionRegistry } from './orchestration/execution-run-lifecycle.ts'
 import { ExecutionWake } from './orchestration/execution-wake.ts'
@@ -588,6 +589,7 @@ export class Execution extends ExecutionWake {
     const task: CoordinatorTask = { controller, goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
     this.threatModeling.set(run.id, task)
     const spawned = this.spawnRunTask(run.id, useV9 ? 'v9-option7' : 'v10-matrix-nollm', async signal => {
+      const hardStop = this.runHardStops.get(run.id) // armed by the driver before wake; consumed by this run's one session
       const worldState = openV9RunWorldState(run.id) // run's WireTemplateCatalog registered BEFORE Phase-0 (prepareRunForV9) and adopted by the v9 seam; released on every exit path below
       try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles); await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
@@ -597,7 +599,7 @@ export class Execution extends ExecutionWake {
           explicitOverride: this.workerConcurrencyOverride,
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
-        const deps = this.runComposeDeps(run, profiles, signal, this.runHardStops.get(run.id))
+        const deps = this.runComposeDeps(run, profiles, signal, hardStop)
         const graph = this.runtime.composeRun(deps, prepared)
         if (useV9) await runRunSession(graph, prepared, createLlmTurnSource(concurrency))
         else await runRunSession(graph, prepared, createNullTurnSource())
@@ -611,14 +613,14 @@ export class Execution extends ExecutionWake {
           this.storage.writeReport(this.storage.run(run.id), true)
         })
       } finally {
-        this.threatModeling.delete(run.id)
-        this.runHardStops.delete(run.id) // run-scoped: consumed by this run's one session
+        releaseOwnedTaskSlot(this.threatModeling, run.id, task) // owner-checked: never evict a resumed successor
+        if (hardStop !== undefined) releaseOwnedTaskSlot(this.runHardStops, run.id, hardStop) // run-scoped, owner-checked
         releaseV9RunWorldState(run.id, worldState)
         closeUnsettledRun(this.storage, run.id, controller.signal.aborted || signal.aborted)
         this.scheduleWake()
       }
     }, { controller })
-    if (!spawned.started) this.threatModeling.delete(run.id)
+    if (!spawned.started) releaseOwnedTaskSlot(this.threatModeling, run.id, task)
   }
 
   // --- On-Demand / Opt-In Air-Gapped Verified Patch Workflow (§4.6) ---

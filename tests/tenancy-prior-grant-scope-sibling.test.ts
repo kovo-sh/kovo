@@ -136,7 +136,7 @@ const proberExplore = [
     4,
     'PATCH',
     '/api/user/preferences',
-    { permission: 4, theme: 'dark' },
+    { pageSize: 4, theme: 'dark' },
     { message: 'ok' },
   ),
 ]
@@ -159,6 +159,13 @@ describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scop
     assert.ok(effective(selfAdd), 'precondition: the self-add is an effective owner grant')
     const v = evaluateTenancyCanary(writeInput([selfAdd, ...proberExplore]))
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  })
+
+  it('BH95: a prober-side grant-shaped write vetoes run-wide (one classifier with the in-window scan)', () => {
+    const grantish = { ...proberExplore[1]!, requestBody: { permission: 4, theme: 'dark' } }
+    assert.ok(effective(grantish), 'precondition: the prober write is an effective grant')
+    const v = evaluateTenancyCanary(writeInput([selfAdd, proberExplore[0]!, grantish]))
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('TP: a linked sibling grant whose recipient a pre-grant owner roster attests (prober-unlinked) does not veto', () => {

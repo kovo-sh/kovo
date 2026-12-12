@@ -3,7 +3,8 @@
  *   - open P0s from one review that share a file or an edge function are ONE `fix-p0-<lead>` dispatch whose brief
  *     lists every grouped id with its own `Fixes-post-merge:` line; disjoint and cross-review P0s are not grouped;
  *     rows without a reviewId / file are never grouped (fail closed to standalone dispatch);
- *   - the members are ledgered `p0_grouped` once and never dispatched on their own; `--status` shows the lead stream;
+ *   - members named in the lead's dispatched brief are ledgered `p0_grouped` (bound to that dispatch pid) and never
+ *     dispatched on their own; a member a live lead brief never named is dispatched alone; `--status` shows the lead;
  *   - a grouped fix commit carrying one trailer per id closes every grouped finding on landing.
  * Hermetic: temp git repo + temp state dir; injected spawn or a repo-local stub dispatcher (never a real dispatch).
  */
@@ -245,12 +246,69 @@ describe('grouped dispatch', () => {
     const env = setup(t)
     const file = ledger.ledgerPath(env.stateDir)
     const ts = new Date().toISOString()
-    ledger.appendLedger(file, [{ kind: 'p0_grouped', id: B, lead: A, stream: p0.p0Stream(A), ts }])
+    ledger.appendLedger(file, [
+      { kind: 'p0_grouped', id: B, lead: A, stream: p0.p0Stream(A), leadPid: 1, ts },
+    ])
     assert.equal(ledger.foldLedger(records(env.stateDir)).groups.get(B)?.lead, A)
     ledger.appendLedger(file, [
       { kind: 'p0_claimed', id: B, stream: p0.p0Stream(B), pid: 1, reclaim: false, ts },
     ])
     assert.equal(ledger.foldLedger(records(env.stateDir)).groups.has(B), false)
+  })
+
+  test('a member the live lead brief never named is dispatched on its own, not marked grouped', async t => {
+    const env = setup(t)
+    const sp = fakeSpawn()
+    const deps = { env: ON_ENV, spawn: sp.fn, isAlive: () => true, pollMs: 5, say: () => {} }
+    const [rowA, rowB] = env.rows
+    const run = (findings: ledger.FindingRecord[]) =>
+      p0.dispatchOpenP0s({ repo: env.repo, stateDir: env.stateDir, findings }, deps)
+    // A's stream went live without B (B's earlier standalone dispatch failed / B was deferred).
+    assert.deepEqual(
+      (await run([rowA!])).map(o => o.status),
+      ['dispatched'],
+    )
+    ledger.appendLedger(ledger.ledgerPath(env.stateDir), [
+      { kind: 'p0_dispatch_error', id: B, stream: p0.p0Stream(B), reason: 'x', ts: '' },
+    ])
+    const out = await run([rowA!, rowB!])
+    assert.deepEqual(
+      out.map(o => [o.id, o.status, o.stream]),
+      [
+        [A, 'owned', p0.p0Stream(A)],
+        [B, 'dispatched', p0.p0Stream(B)],
+      ],
+    )
+    assert.equal(sp.calls.length, 2, 'B gets its own worker')
+    assert.equal(records(env.stateDir).filter(r => r.kind === 'p0_grouped').length, 0)
+    const b = p0.collectP0Status(env.stateDir, { isAlive: () => true }).find(r => r.id === B)!
+    assert.deepEqual([b.owner, b.groupLead, b.claim], [p0.p0Stream(B), null, 'live'])
+  })
+
+  test('a pid-less legacy p0_grouped row never binds: status unclaimed, next pass dispatches it', async t => {
+    const env = setup(t)
+    const sp = fakeSpawn()
+    const deps = { env: ON_ENV, spawn: sp.fn, isAlive: () => true, pollMs: 5, say: () => {} }
+    const [rowA, rowB] = env.rows
+    await p0.dispatchOpenP0s({ repo: env.repo, stateDir: env.stateDir, findings: [rowA!] }, deps)
+    const file = ledger.ledgerPath(env.stateDir)
+    appendFileSync(
+      file,
+      `${JSON.stringify({ kind: 'p0_grouped', id: B, lead: A, stream: p0.p0Stream(A), ts: '' })}\n`,
+    )
+    const b = p0.collectP0Status(env.stateDir, { isAlive: () => true }).find(r => r.id === B)!
+    assert.deepEqual([b.owner, b.groupLead, b.claim], [null, null, 'unclaimed'])
+    const out = await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings: [rowA!, rowB!] },
+      deps,
+    )
+    assert.deepEqual(
+      out.map(o => [o.id, o.status]),
+      [
+        [A, 'owned'],
+        [B, 'dispatched'],
+      ],
+    )
   })
 
   test('a grouped fix commit with one trailer per id closes every grouped finding', t => {
