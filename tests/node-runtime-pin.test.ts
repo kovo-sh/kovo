@@ -44,12 +44,22 @@ describe('node runtime pin', () => {
   })
 
   it('a mismatched runtime is NODE_RUNTIME_MISMATCH naming both versions and the binary', () => {
-    const line = nodeRuntimeMismatch({ version: OFF_PIN, execPath: '/opt/node/bin/node', env: fleet })
-    assert.equal(line, `NODE_RUNTIME_MISMATCH running=${OFF_PIN} pinned=${PINNED} node=/opt/node/bin/node`)
+    const line = nodeRuntimeMismatch({
+      version: OFF_PIN,
+      execPath: '/opt/node/bin/node',
+      env: fleet,
+    })
+    assert.equal(
+      line,
+      `NODE_RUNTIME_MISMATCH running=${OFF_PIN} pinned=${PINNED} node=/opt/node/bin/node`,
+    )
   })
 
   it('the pinned runtime passes', () => {
-    assert.equal(nodeRuntimeMismatch({ version: PINNED, execPath: process.execPath, env: fleet }), null)
+    assert.equal(
+      nodeRuntimeMismatch({ version: PINNED, execPath: process.execPath, env: fleet }),
+      null,
+    )
   })
 
   it('the CLI exits 78 with the mismatch line off the pin and 0 on it (real process, copied pin file)', () => {
@@ -62,11 +72,18 @@ describe('node runtime pin', () => {
     const { GITHUB_ACTIONS: _ci, ...env } = process.env
     const run = (pin: string) => {
       writeFileSync(join(fake, 'mise.toml'), `[tools]\nnode = "${pin}"\n`)
-      return spawnSync(process.execPath, ['scripts/lib/node-runtime-pin.mts'], { cwd: fake, env, encoding: 'utf8' })
+      return spawnSync(process.execPath, ['scripts/lib/node-runtime-pin.mts'], {
+        cwd: fake,
+        env,
+        encoding: 'utf8',
+      })
     }
     const off = run('1.2.3')
     assert.equal(off.status, NODE_RUNTIME_MISMATCH_EXIT, off.stderr)
-    assert.match(off.stderr, new RegExp(`^NODE_RUNTIME_MISMATCH running=${process.version} pinned=v1\\.2\\.3 node=`))
+    assert.match(
+      off.stderr,
+      new RegExp(`^NODE_RUNTIME_MISMATCH running=${process.version} pinned=v1\\.2\\.3 node=`),
+    )
     const on = run(process.version.slice(1))
     assert.equal(on.status, 0, on.stderr)
     assert.equal(on.stderr, '')
@@ -105,7 +122,10 @@ describe('pre-enqueue check runtime + docs lane', () => {
       return spawnSync(cmd, args, opts)
     }) as never
     const runtime = { version: PINNED, execPath: process.execPath }
-    const docs = branch('docs', { 'docs/guide.md': '# Guide\n', '.agents/skills/x/SKILL.md': '# Skill\n' })
+    const docs = branch('docs', {
+      'docs/guide.md': '# Guide\n',
+      '.agents/skills/x/SKILL.md': '# Skill\n',
+    })
     const r = runPreEnqueueCheck(
       { repoRoot: repo.repo, branch: docs, skip: false },
       { env: { ...process.env, ...fleet }, runtime, spawnSync: spawn },
@@ -115,7 +135,9 @@ describe('pre-enqueue check runtime + docs lane', () => {
     assert.match(r.selection, /^docs-only: /)
     assert.ok(r.ok && r.tsc === 'skipped:docs-only')
     // Only the commit-trailer guards (every lane) and the gate's lane plan ran: no tsc, no runner.
-    const merged = calls.filter(c => !/scripts\/check-(?:contract-change|verdict-flip|fix-provenance)\.ts /.test(c))
+    const merged = calls.filter(
+      c => !/scripts\/check-(?:contract-change|verdict-flip|fix-provenance)\.ts /.test(c),
+    )
     assert.deepEqual(merged, ['bash scripts/worker-gate.sh --print-plan'])
   })
 })

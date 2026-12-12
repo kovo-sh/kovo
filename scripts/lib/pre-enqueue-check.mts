@@ -429,7 +429,14 @@ function checkMergedTree(
   const output = [t.stdout, t.stderr, t.error?.message].filter(Boolean).join('\n')
   const offPin = output.split('\n').find(l => l.startsWith(NODE_RUNTIME_MISMATCH))
   if (t.status === NODE_RUNTIME_MISMATCH_EXIT && offPin) {
-    return { ok: false, reason: 'node-runtime', detail: offPin, failedFiles: [], firstError: offPin, ...done }
+    return {
+      ok: false,
+      reason: 'node-runtime',
+      detail: offPin,
+      failedFiles: [],
+      firstError: offPin,
+      ...done,
+    }
   }
   return {
     ok: false,
@@ -606,7 +613,9 @@ export function runPreEnqueueTreeCli(
   })
   const offPin = runtimeFailure(processRuntime(), io.env)
   if (offPin) {
-    io.out(`${RESULT_MARKER}${JSON.stringify({ ok: false, ...offPin, ...stats(0, 0, 'node-runtime') })}`)
+    io.out(
+      `${RESULT_MARKER}${JSON.stringify({ ok: false, ...offPin, ...stats(0, 0, 'node-runtime') })}`,
+    )
     return 1
   }
   const changedFiles = branchChanges(defaultGit, io.cwd, main, tip)

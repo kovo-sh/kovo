@@ -47,7 +47,10 @@ export interface PinnedRuntime {
  * The mismatch line for `runtime` against the pin, or null when it runs the pinned version (or under GitHub
  * Actions, whose workflow pins the runtime).
  */
-export function nodeRuntimeMismatch(runtime: PinnedRuntime, pinFile: string = PIN_FILE): string | null {
+export function nodeRuntimeMismatch(
+  runtime: PinnedRuntime,
+  pinFile: string = PIN_FILE,
+): string | null {
   if (runtime.env.GITHUB_ACTIONS === 'true') return null
   const pinned = `v${readNodePin(pinFile)}`
   if (runtime.version === pinned) return null
@@ -56,7 +59,11 @@ export function nodeRuntimeMismatch(runtime: PinnedRuntime, pinFile: string = PI
 
 /** Throws the mismatch line when this process does not run the pinned node. */
 export function assertPinnedNode(
-  runtime: PinnedRuntime = { version: process.version, execPath: process.execPath, env: process.env },
+  runtime: PinnedRuntime = {
+    version: process.version,
+    execPath: process.execPath,
+    env: process.env,
+  },
 ): void {
   const mismatch = nodeRuntimeMismatch(runtime)
   if (mismatch) throw new Error(mismatch)
