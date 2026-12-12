@@ -20,12 +20,15 @@ import {
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { LAB_CACHE_LABEL } from '../sandbox/container-supervisor-contract.ts'
 import { toMountArg } from '../sandbox/mount-manifest.ts'
 import {
   prepareSessionScratchDir,
   resolveDoodScratchConfig,
 } from '../sandbox/worker-backend-docker.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import { validateLabRunId } from './lab-proxy-relay.ts'
+import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabFsSentinelHostView, LabFsSentinelMount } from './lab-runner-types.ts'
 
 /** Fallback container port: the synthetic `PORT` env every lab container receives. */
@@ -54,12 +57,19 @@ export interface LabHttpEndpoint {
  * CLI config (`--config`), and the Dockerfile must first pass {@link validateLabDockerfileForAirgappedBuild}:
  * `--network none` only isolates `RUN` steps, while frontend images, remote `ADD` sources, and `--from` / `FROM`
  * images are fetched daemon-side on the host network with whatever registry credentials the CLI config holds.
+ *
+ * The image is stamped with the owning run's `dev.kovo.run` label at build time, so crash recovery can discover an
+ * image built before the supervisor recorded it (a mid-boot crash has no `builtImages` yet). `dev.kovo.cache` is
+ * pinned to `0`: CLI labels override Dockerfile/base-image `LABEL`s, so a target Dockerfile cannot mark its own
+ * ephemeral image as a spared cache image.
  */
 export function buildLabImageBuildArgs(input: {
   dockerfile: string
   imageName: string
   contextDir: string
+  runId: string
 }): string[] {
+  const runId = validateLabRunId(input.runId)
   const violations = validateLabDockerfileForAirgappedBuild(readFileSync(input.dockerfile, 'utf8'))
   if (violations.length > 0) {
     const detail = violations.map(v => `line ${v.line}: ${v.rule}`).join('; ')
@@ -74,6 +84,12 @@ export function buildLabImageBuildArgs(input: {
     '--pull=false',
     '--network',
     'none',
+    '--label',
+    `${LAB_LABELS.lab}=1`,
+    '--label',
+    `${LAB_LABELS.run}=${runId}`,
+    '--label',
+    `${LAB_CACHE_LABEL}=0`,
     '-f',
     input.dockerfile,
     '-t',
