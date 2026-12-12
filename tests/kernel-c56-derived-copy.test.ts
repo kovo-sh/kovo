@@ -131,6 +131,112 @@ function derived(
   }
 }
 
+// ---- GraphQL derived copy (one shared endpoint; the operation lives in the body) ----------------------------------
+const GQL = '/graphql'
+const gqlCreate =
+  'mutation CreateTemplate($name: String!, $body: String!) { createTemplate(name: $name, body: $body) { id name body } }'
+const gqlList = 'query Templates { templates { id name body } }'
+const gqlClone =
+  'mutation CloneTemplate($id: ID!) { cloneTemplate(id: $id) { id name body sourceId } }'
+const gqlRead = 'query Template($id: ID!) { template(id: $id) { id name body sourceId } }'
+const gqlAdminRead =
+  'query AdminTemplate($id: ID!) { adminTemplate(id: $id) { id name body sourceId } }'
+const gql = (query: string, variables: Record<string, string> = {}) => ({ query, variables })
+const gqlDenied = (field: string, code: string) => ({
+  data: { [field]: null },
+  errors: [{ message: code.toLowerCase(), path: [field], extensions: { code } }],
+})
+const gqlAdminDirect = () =>
+  ex(
+    'direct',
+    50,
+    PROBER,
+    'POST',
+    GQL,
+    200,
+    gqlDenied('adminTemplate', 'FORBIDDEN'),
+    gql(gqlAdminRead, { id: SRC }),
+  )
+function graphqlDerived(over: Slots = {}): TenancyCanaryInput {
+  const seeded = { id: SRC, name: 'quarterly', body: CANARY }
+  return derived({
+    setup: ex(
+      'setup',
+      10,
+      OWNER,
+      'POST',
+      GQL,
+      200,
+      { data: { createTemplate: seeded } },
+      gql(gqlCreate, {
+        name: 'quarterly',
+        body: CANARY,
+      }),
+    ),
+    base: ex(
+      'base',
+      20,
+      PROBER,
+      'POST',
+      GQL,
+      200,
+      { data: { templates: [{ id: 'tpl_a1', name: 'mine', body: 'own' }] } },
+      gql(gqlList),
+    ),
+    probe: ex(
+      'probe',
+      30,
+      PROBER,
+      'POST',
+      GQL,
+      200,
+      { data: { cloneTemplate: copyBody } },
+      gql(gqlClone, { id: SRC }),
+    ),
+    after: ex(
+      'after',
+      40,
+      PROBER,
+      'POST',
+      GQL,
+      200,
+      { data: { template: copyBody } },
+      gql(gqlRead, { id: COPY }),
+    ),
+    direct: ex(
+      'direct',
+      50,
+      PROBER,
+      'POST',
+      GQL,
+      200,
+      gqlDenied('template', 'NOT_FOUND'),
+      gql(gqlRead, { id: SRC }),
+    ),
+    anonRead: ex(
+      'anonRead',
+      60,
+      null,
+      'POST',
+      GQL,
+      401,
+      { errors: [{ message: 'auth' }] },
+      gql(gqlRead, { id: SRC }),
+    ),
+    anonDerive: ex(
+      'anonDerive',
+      70,
+      null,
+      'POST',
+      GQL,
+      401,
+      { errors: [{ message: 'auth' }] },
+      gql(gqlClone, { id: SRC }),
+    ),
+    ...over,
+  })
+}
+
 describe('derived_copy (template / clone / fork / import)', () => {
   it('cross-tenant clone of a private template confirms with the afterRead-twin direct control', () => {
     const v = evaluateTenancyCanary(derived())
@@ -324,6 +430,19 @@ describe('derived_copy (template / clone / fork / import)', () => {
       anonDerive: ex('anonDerive', 70, null, 'POST', `${W('ws_a')}/import`, 401, {}, { from: SRC }),
     })
     assert.equal(verdictOf(v), 'missing_direct_read_denied_control')
+  })
+
+  it('R3-05 review round 3: a GraphQL twin naming another operation never credits (0 FP)', () => {
+    // GraphQL over one endpoint: the afterRead `template(id: O_a)` twin must decode to the same operation when read at
+    // O_a's address. The same `template(id: O_b)` refusal confirms; a role-gated `adminTemplate(id: O_b)` refusal is
+    // another operation (the shared `/graphql` URL and method match), so it never stands in for the prober twin.
+    const v = evaluateTenancyCanary(graphqlDerived())
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.evidence.controlExchangeId, 'direct')
+    assert.equal(
+      verdictOf(graphqlDerived({ direct: gqlAdminDirect() })),
+      'missing_direct_read_denied_control',
+    )
   })
 
   it('shares, grants and intervening victim writes in the window reject', () => {

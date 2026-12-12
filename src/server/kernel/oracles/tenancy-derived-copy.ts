@@ -11,7 +11,6 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { precedes } from '../support/host-window.ts'
 import {
   credentialHeaderEntries,
   isVolatileTransportHeader,
@@ -43,8 +42,8 @@ import {
 } from './tenancy-visibility.ts'
 import { innermostCanaryObjectId, objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
 import { victimIssuedHandle, hostMinted } from './tenancy-handle-veto.ts'
-import { windowGrantVetoes, withGrant } from './tenancy-prior-grant-scope.ts'
-import { hostWindowOf } from './tenancy-probe-window.ts'
+import { windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
+import { hostWindowOf, surelyAfter } from './tenancy-probe-window.ts'
 import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
 import {
   isStaleGenerationEvidence,
@@ -53,8 +52,6 @@ import {
 } from './tenancy-window-soundness.ts'
 
 const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
-const rawCarries = (f: FactExchange, v: string): boolean =>
-  `${f.responseBody ?? ''}${safeSerialize(f.responseJson ?? null)}`.includes(v)
 /** A decoded record whose own id is `id` (`hasOwnId`, bounded like the sibling id walkers). */
 const namesRecord = (node: unknown, id: string): boolean =>
   findObjectById(stripErrorSubtrees(node), id) !== null
@@ -134,6 +131,10 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     pf = fact(probe),
     rf = fact(after)
   const canary = input.victimCanary
+  // Raw wire text or the fact graph's decoded JSON carries the canary (either one, fail closed).
+  const carries = (x: TenancyCanaryExchange): boolean =>
+    rawResponseContainsCanary(x, canary) ||
+    safeSerialize(fact(x).responseJson ?? null).includes(canary)
   const rej = (code: string, why: string, e = {}): TenancyCanaryVerdict => ({
     ...fail(code, why, { ...ev, victimCanaryVerified: true, ...e }),
     transport: pf.transport,
@@ -152,7 +153,8 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   if (normStr(anchor.actorPersona) === attackerP)
     return rej('same_persona_victim_and_attacker', 'same persona')
   if (pf.isReadOperation) return rej('write_delete_probe_is_read_op', 'derivation must mutate')
-  if (!precedes(af, pf)) return rej('probe_precedes_victim_anchor', 'derivation before seed')
+  if (!surelyAfter(probe, pf, anchor, af))
+    return rej('probe_precedes_victim_anchor', 'derivation before seed')
   const reflected = (f: FactExchange) =>
     !!graph.reflectedCanaries.get(f.exchangeId)?.includes(canary) ||
     hasReflectionInRequest(f, canary) ||
@@ -167,7 +169,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // afterRead: principal_a re-reads O_a (never O_b) after the derivation, the canary ON O_a's own record.
   if (isAnonExchange(after) || normStr(after.actorPersona) !== attackerP)
     return rej('after_readback_persona_mismatch', 'afterRead not by principal_a')
-  if (!rf.isReadOperation || !precedes(pf, rf))
+  if (!rf.isReadOperation || !surelyAfter(after, rf, probe, pf))
     return rej('after_readback_precedes_probe', 'afterRead must be a later read')
   if (reflected(rf)) return rej('canary_reflected_from_request', 'victimCanary in afterRead')
   const leaf = stripErrorSubtrees(responseLeaf(rf))
@@ -203,9 +205,10 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   let baseOk = false
   for (const x of pending) {
     const f = fact(x)
-    if (isAnonExchange(x) || normStr(x.actorPersona) !== attackerP || !precedes(f, pf)) continue
-    if (rawCarries(f, canary)) return rej('baseline_object_in_attacker_collection', 'prior leak')
-    if (x === base && f.isReadOperation && isHttp2xx(f.status) && precedes(af, f))
+    if (isAnonExchange(x) || normStr(x.actorPersona) !== attackerP || !surelyAfter(probe, pf, x, f))
+      continue
+    if (carries(x)) return rej('baseline_object_in_attacker_collection', 'prior leak')
+    if (x === base && f.isReadOperation && isHttp2xx(f.status) && surelyAfter(x, f, anchor, af))
       baseOk = !isDeniedOrNotFoundFact(f) && !f.hasTypedDenialError
   }
   if (!baseOk) return rej('missing_attacker_baseline_control', 'canary-free attacker prior')
@@ -217,13 +220,12 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       (prober ? !isAnonExchange(x) && normStr(x.actorPersona) === attackerP : isAnonExchange(x)) &&
       f.isReadOperation &&
       sameOrigin(pf, f) &&
-      precedes(af, f) &&
+      surelyAfter(x, f, anchor, af) &&
       targetsExactObject(x, victimId, f, true) &&
       !targetsExactObject(x, copyId, f)
     )
   }
-  const refused = (x: TenancyCanaryExchange) =>
-    isDeniedOrNotFoundFact(fact(x)) && !rawCarries(fact(x), canary)
+  const refused = (x: TenancyCanaryExchange) => isDeniedOrNotFoundFact(fact(x)) && !carries(x)
   // The prober's credited control is the afterRead's own request with O_a swapped for O_b: the operation that serves
   // principal_a its copy refuses the original (never a role-gated or other-route denial).
   // R3-05 review: it keeps the victim create's whole request context (every path segment, every query pair and every
@@ -248,13 +250,19 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       anchorCtx.every(([k, v]) => h.get(k) === v)
     )
   }
+  // R3-05 review round 3: the twin read at O_a's address decodes to the afterRead's own operation (the anonymous
+  // derivation's binding). A REST twin's swapped URL is the afterRead's route; a GraphQL / RPC twin naming another
+  // operation over the shared endpoint (a role-gated admin query) is never the afterRead's refusal. Only the URL is
+  // swapped: a body-carried id is an argument value, never part of the decoded operation key.
+  const atCopy = (f: FactExchange): string => f.pathAndQuery.split(victimId).join(copyId)
   const twinOfAfter = (x: TenancyCanaryExchange) => {
     const f = fact(x)
     return (
       sameOrigin(rf, f) &&
       keepsAnchorContext(f) &&
       f.method === rf.method &&
-      f.pathAndQuery.split(victimId).join(copyId) === rf.pathAndQuery
+      atCopy(f) === rf.pathAndQuery &&
+      bound(rf, { ...f, pathAndQuery: atCopy(f) })
     )
   }
   for (const [prober, missing, served] of [
@@ -290,10 +298,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       ),
     )
     .find(h => h !== null)
-  if (handle) {
-    const v = rej('intervening_share_or_grant', `victim-issued handle ${handle}`)
-    return withGrant(v, pending, input.priorRunGrants ?? [], handle)
-  }
+  if (handle) return rej('intervening_share_or_grant', `victim-issued handle ${handle}`)
   // anchor -> afterRead window: no effective grant, no other mutation that may have committed.
   const inWin = hostWindowOf(graph, anchor, after, probe),
     seen = new Set([af, pf, rf])
@@ -311,12 +316,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
         targetsExactObject(x, victimId, f),
       )
     )
-      return withGrant(
-        rej('intervening_share_or_grant', `grant ${x.exchangeId}`),
-        [x],
-        [],
-        f.exchangeId,
-      )
+      return rej('intervening_share_or_grant', `grant ${x.exchangeId}`)
     if (inWin(x) && !f.isReadOperation && mutationMayHaveCommitted(f))
       return rej('intervening_mutation', `mutation ${x.exchangeId}`)
   }
@@ -343,14 +343,11 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // (round 2) every derived view of O_a too: the afterRead record and the derivation's own body. Each is presented as a
   // created record, because this oracle already proved O_a is a new object (`copyId !== victimId`, bound through the
   // derivation), whatever status the clone answered (200, bodyless 201 + Location, 204 import). This is a veto only.
-  const created = (view: TenancyCanaryExchange): TenancyCanaryInput => {
-    const { responseBody: _probeBody, ...rest } = probe
-    const body = view.responseBody === undefined ? {} : { responseBody: view.responseBody }
-    return {
-      ...input,
-      probeExchange: { ...rest, status: 201, ...body, responseJson: view.responseJson },
-    }
-  }
+  // The view's decoded leaf (JSON, or Next Flight data decoded off its body) rides as the created record's JSON.
+  const created = (view: TenancyCanaryExchange): TenancyCanaryInput => ({
+    ...input,
+    probeExchange: { ...probe, status: 201, responseJson: responseLeaf(fact(view)) },
+  })
   for (const vi of [input, created(after), created(probe)]) {
     const sub = sanitizedSubsetVeto(vi, { ...ok, mode: 'read' })
     if (!sub.confirmed) return { ...sub, mode: 'derived_copy' }

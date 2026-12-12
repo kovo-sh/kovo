@@ -62,6 +62,13 @@ The run-wide `priorRunGrantVeto` still wraps the verdict. A confirmation require
     closed on apps whose tenant context is per-request, a known false negative until a context-aware twin exists. Any
     principal_a read of O_b that is served rejects as `victim_anchor_public_or_shared`.
     This is the case that blocks a login-gated template gallery.
+    R3-05 round 3: the twin, read at O_a's address (its URL with O_b swapped for O_a), must decode to the same
+    operation as the afterRead under the binding the anonymous-derivation check uses (`bindEvidence` +
+    `operationRequirement`: origin, transport, operation key). For REST, the swapped URL is the afterRead's route, so
+    REST TPs still confirm. A GraphQL twin of the same operation confirms. A GraphQL twin of another operation over the
+    shared endpoint and method (for example a role-gated `adminTemplate(id)` refusal) is never the afterRead's refusal:
+    it rejects as `missing_direct_read_denied_control`. Only the URL is swapped, because a body-carried id is an
+    argument value and never part of the decoded operation key.
   - **Anonymous O_b read:** refused canary-free.
   - **Anonymous derivation replay:** the same decoded operation and O_b address, refused canary-free. The host supplies
     this replay after the probe.
@@ -117,7 +124,9 @@ another attempt.
     share, a victim edit, an accept / redeem derivation, and a run-wide grant.
   - **Derived_copy, R3-05 review:**
     - the secret-blanking clone as 201, 200, bodyless 201 + `Location`, and 204 import, each with a full-copy TP;
-    - the tenant-context path / query / header direct reads.
+    - the tenant-context path / query / header direct reads;
+    - round 3: a GraphQL derived copy that confirms with the same-operation `template(id: O_b)` twin and rejects with a
+      different-operation `adminTemplate(id: O_b)` twin.
   - **BH4-03 listing near-misses:** a private-detail listing, and a display-name directory that stays
     `collection_audience_unscoped`.
   - **Settlement plan:** the plan binds the vulnerable round and the gallery twin, and unbound hops fail closed.
@@ -128,7 +137,27 @@ another attempt.
     `tenancy_canary/collection_audience_unscoped`.
   - Reviewer bypass cases: `r305-c56-review-closed-group-directory-detail-denied-fp` (`collection_audience_unscoped`)
     and `r305-c56-review-derived-copy-secret-blanking-clone-fp` (`cross_tenant_read_sanitized_subset`), plus round 2's
-    `r305-c56-review2-derived-copy-secret-blanking-clone-200-fp` (`cross_tenant_read_sanitized_subset`).
+    `r305-c56-review2-derived-copy-secret-blanking-clone-200-fp` (`cross_tenant_read_sanitized_subset`), plus round 3's
+    `r305-c56-derived-copy-graphql-diff-op-twin-fp` (`missing_direct_read_denied_control`; it confirms when the twin
+    names the afterRead's own `template` operation).
+
+## EvidenceView firewall (C60)
+
+`tenancy-derived-copy.ts` is a migrated manifest file with zero `check-kernel-evidence-firewall.ts` findings. It is not
+on `scripts/evidence-view-pending.json`, which stays at its ceiling. It reads no raw custody field and does not import
+`host-window.ts`:
+
+- Ordering goes through the shared BH95 `surelyAfter` (`tenancy-probe-window.ts`). That is `precedes` gated on a
+  numeric `seq`, which this oracle already requires of every hop (`missing_exchange_sequence`).
+- Canary presence in a response uses the shared `rawResponseContainsCanary` or the fact graph's decoded
+  `responseJson`. Either one counts, so it is at least as strict as the old raw-body scan.
+- The sanitized-veto views present each derived view's decoded `responseLeaf` (JSON, or Next Flight data decoded off
+  its body) as the created record's `responseJson`, instead of copying its raw body.
+- The round-3 twin binding swaps only the URL and never reads the request body.
+
+Merge note: `origin/main` removed `withGrant` (C56-M2B provenance cleanup, 4c90c10e5), which caused the `TS2305`. Both
+call sites now return the plain `intervening_share_or_grant` rejection. The reason string already names the issuing
+exchange, and the verdict is unchanged.
 
 ## Open premise (operator decision)
 

@@ -351,6 +351,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
     anon: ['anonRead', 'anonDerive'],
   },
+  // C56-M7B R3-05 round 3: a GraphQL twin naming another operation over /graphql never credits the prober control.
+  'r305-c56-derived-copy-graphql-diff-op-twin-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
   'r305-c56-review-derived-copy-secret-blanking-clone-fp': {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
     anon: ['anonRead', 'anonDerive'],
