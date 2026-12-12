@@ -19,7 +19,9 @@
  * Each sticky container also gets the builtin sandbox relay (`builtin-sandbox-relay.ts`): a `/kovo-scratch` Unix socket
  * plus `kovo-run` / `kovo-board` shims first on the container `PATH`, opened with the first lease and closed on
  * release; every (re)opened lease rotates its capability token. A relay that cannot open is counted
- * (`workspace.relay_unavailable.<code>`) and the shell runs on the image `PATH` alone.
+ * (`workspace.relay_unavailable.<code>`) and the shell runs on the image `PATH` alone. The relay serves the worker
+ * session bound with `bindBuiltinRelayDispatcher` (its host builtins, under host auth custody); before that bind and
+ * after its unbind every in-container builtin is refused fail-closed (`refuseInContainerBuiltin`, exit 2).
  *
  * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent); the shared
  * plane is prepared on the first `openWorkspace` and cleaned up by `dispose()` after every workspace released.
@@ -47,10 +49,12 @@ import {
 import {
   type BuiltinSandboxRelay,
   openBuiltinSandboxRelay,
+  type RelayDispatch,
   refuseInContainerBuiltin,
 } from './builtin-sandbox-relay.ts'
 import { KOVO_SDK_DOCS } from './kovo-run-render.ts'
 import { writeSharedPlaneReadme } from './shared-plane-readme.ts'
+import { type CodingSwarmToolHandlers, dispatchCodingSwarmBuiltin } from './tool-surface.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
 import type { RunSharedPlane, SwarmWorkspace } from './run-artifacts.ts'
 
@@ -83,6 +87,18 @@ export interface SeamSandbox {
   readonly port: RuntimeSandboxPort
   openWorkspace(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
   dispose(): Promise<void>
+}
+
+/**
+ * A worker session's host builtins behind the workspace relay: the SAME builtin table a direct `bash` builtin call
+ * dispatches through (role refusals, `last-run.out` staging, counters). The relay's close signal is not threaded: each
+ * builtin is bounded by the session's own run signal / budget, exactly like a direct call.
+ */
+function relayBuiltinDispatch(h: CodingSwarmToolHandlers): RelayDispatch {
+  return async call => {
+    const r = await dispatchCodingSwarmBuiltin(call.builtin, [...call.argv], call.stdin, h)
+    return { outcome: 'relay_builtin', exitCode: r.exitCode, text: r.text }
+  }
 }
 
 /** One `shell_exec` on a leased session; a session that threw is reported broken so the pool never reuses it. */
@@ -195,6 +211,8 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     let lease: Promise<SeamSandboxLease> | null = null
     let released: Promise<void> | null = null
     let relay: Promise<BuiltinSandboxRelay | null> | null = null
+    // The bound session's host builtins; fail-closed refusal while no session is bound.
+    let dispatch: RelayDispatch = refuseInContainerBuiltin
     // Never (re)opened once released: `closeRelay` owns the one relay this workspace ever opened.
     const relayOf = (): Promise<BuiltinSandboxRelay | null> =>
       released
@@ -202,7 +220,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         : (relay ??= openBuiltinSandboxRelay({
             scratchDir: scratch.scratchDir,
             mountedAt: WORKER_SCRATCH_MOUNT_TARGET,
-            dispatch: refuseInContainerBuiltin,
+            dispatch: (call, signal) => dispatch(call, signal),
             bump,
           }).catch((err: unknown) => {
             const code = (err as { code?: unknown } | null)?.code
@@ -280,6 +298,21 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
           if (out.res) return out.res
           throw out.err
         },
+      },
+      bindBuiltinRelayDispatcher(handlers) {
+        if (dispatch !== refuseInContainerBuiltin)
+          throw new Error(
+            `coding-swarm workspace ${workerId} relay already serves a bound session.`,
+          )
+        // A per-bind identity: a stale handle never unbinds a later session's binding.
+        const bound = relayBuiltinDispatch(handlers)
+        dispatch = bound
+        bump('workspace.relay.dispatcher_bound')
+        return () => {
+          if (dispatch !== bound) return
+          dispatch = refuseInContainerBuiltin
+          bump('workspace.relay.dispatcher_unbound')
+        }
       },
       release() {
         released ??= openScratchForHost()
