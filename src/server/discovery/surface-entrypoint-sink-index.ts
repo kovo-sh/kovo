@@ -7,8 +7,9 @@
  * handler last argument, a `/`-path annotation / decorator, or a GraphQL root-type resolver map member; `chain` = the
  * registration's middle arguments as written, `siblingOnlyChain` = chain entries a same-file sibling carries and this
  * one lacks), `guard`, `unguarded_sibling`, `id_refs` (identifier-shaped keys per symbol) and `sink` (import-resolved
- * high-impact API call sites). Advisory only: rows never seed obligations or premises. Bounded by the registered
- * `ENTRYPOINT_SINK_INDEX_MAX_BYTES` (a `truncated` trailer row) and the caller's deadline (`filesSkipped`).
+ * high-impact API call sites). Advisory only: rows never seed obligations or premises. Bounded by the caller's
+ * `maxBytes` (the registered `ENTRYPOINT_SINK_INDEX_MAX_BYTES` in `core/budgets/run-safety-budgets-whitebox.ts`; a
+ * `truncated` trailer row) and the caller's deadline (`filesSkipped`).
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,11 +21,6 @@ import type { Expr, ParsedSyntaxFile } from './syntax/polyglot-ir.ts'
 
 /** The index doc name (staged in the run scratch root, published onto the run-shared plane). */
 export const ENTRYPOINT_SINK_INDEX_DOC = 'entrypoint-sink-index.jsonl'
-/**
- * Physical disk / agent-read ceiling of the doc (4 MiB, the run-shared plane's per-doc bound beside
- * `PROBE_COVERAGE_PLANE_MAX_BYTES`): rows past it are dropped in sorted order and counted (`truncated` row).
- */
-export const ENTRYPOINT_SINK_INDEX_MAX_BYTES = 4 * 1024 * 1024
 
 type Fam = 'js' | ParsedSyntaxFile['lang']
 const SINK_TABLE: Readonly<Record<string, string>> = {

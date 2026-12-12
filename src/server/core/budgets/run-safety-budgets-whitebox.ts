@@ -218,3 +218,11 @@ export function resolvePolicyModelScanBudget(
     ),
   }
 }
+
+/**
+ * Physical disk / agent-read ceiling of the Track d `/kovo-shared/entrypoint-sink-index.jsonl` doc (4 MiB, the
+ * run-shared plane's per-doc bound beside `PROBE_COVERAGE_PLANE_MAX_BYTES`). `discovery/surface-entrypoint-sink-index.ts`
+ * drops rows past it in sorted order and counts them in a `truncated` trailer row (`droppedRows` telemetry).
+ */
+// kovo-cap: physical:ENTRYPOINT_SINK_INDEX_DOC_OOM_GUARD
+export const ENTRYPOINT_SINK_INDEX_MAX_BYTES = 4 * 1024 * 1024
