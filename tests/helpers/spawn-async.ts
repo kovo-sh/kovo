@@ -6,12 +6,22 @@
 import type { TestContext } from 'node:test'
 import { spawnDisposable } from './disposable.ts'
 
-export interface SpawnAsyncOptions {
+interface SpawnAsyncBase {
   readonly cwd: string
   readonly env?: NodeJS.ProcessEnv
-  /** Kill the child with `SIGTERM` after this many ms (the result then carries `status: null`, like `spawnSync`). */
-  readonly timeout: number
 }
+
+/**
+ * The child's lifetime bound, exactly one of:
+ * - `timeout`: kill the child with `SIGTERM` after this many ms (the result then carries `status: null`, like
+ *   `spawnSync`).
+ * - `signal`: the owning test's `t.signal`, so the test harness's own case budget (`--test-timeout`, scaled on CI)
+ *   is the only clock. node:test aborts it when it times the test out or cancels it; the child's partial
+ *   stdout/stderr is then written to stderr and the promise rejects with it, so a wedged child surfaces its output. Use it for CPU-bound
+ *   real-process chains whose wall time grows with host load (a fixed `timeout` kills a still-progressing child).
+ */
+export type SpawnAsyncOptions = SpawnAsyncBase &
+  ({ readonly timeout: number } | { readonly signal: AbortSignal })
 
 export interface SpawnAsyncResult {
   /** Exit code, or `null` when a signal (including the timeout kill) ended the child. */
@@ -32,14 +42,22 @@ export function spawnAsync(
     const { child } = spawnDisposable(t, file, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      timeout: options.timeout,
+      ...('signal' in options ? { signal: options.signal } : { timeout: options.timeout }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stdout = ''
     let stderr = ''
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
     child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk))
-    child.once('error', reject)
+    child.once('error', error => {
+      if (error.name !== 'AbortError') return reject(error)
+      const report =
+        `${file} ${args.join(' ')} was aborted with its test (still running):\n` +
+        `--- stdout ---\n${stdout}\n--- stderr ---\n${stderr}\n`
+      // The harness already failed the test (timeout/cancel), so a late rejection is dropped: write it out too.
+      process.stderr.write(report)
+      reject(new Error(report, { cause: error }))
+    })
     child.once('close', (status, signal) => resolve({ status, signal, stdout, stderr }))
   })
 }
