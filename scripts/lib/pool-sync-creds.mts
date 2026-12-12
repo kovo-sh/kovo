@@ -6,12 +6,16 @@
  * Remote side: `REMOTE_CREDS_PROGRAM`, a self-contained program (serialized with `Function#toString`) that reads
  * the JSON payload from ssh STDIN and mirrors `MIRRORED_ROW_FIELDS` + credential files through the product Store.
  * Credentials named `*.pat` / `github*`, or under ~/.config/guardian-git, are structurally refused on both sides.
+ * Per-node Google/Antigravity (`agy`) sign-in roots (`~/.gemini/**`, `~/.config/antigravity/**`) are local-only:
+ * any data dir / credential path resolving into them (lexically or via symlinks) fails closed with
+ * `AGY_AUTH_LOCAL_ONLY_REFUSED` on both sides, so one node's sign-in is never mirrored onto another.
  *
  * Zero dependencies beyond node: builtins.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
+import * as nodePath from 'node:path'
 import { join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -24,6 +28,84 @@ export class PoolSyncError extends Error {
     super(message)
     this.code = code
   }
+}
+
+export const AGY_AUTH_REFUSED = 'AGY_AUTH_LOCAL_ONLY_REFUSED'
+type AgyFs = Pick<typeof import('node:fs'), 'realpathSync' | 'lstatSync' | 'readlinkSync'>
+type AgyPath = Pick<typeof import('node:path'), 'resolve' | 'dirname' | 'basename' | 'join' | 'sep'>
+
+/**
+ * True when `target` lies in or under a per-node Google/Antigravity sign-in root (`<home>/.gemini`,
+ * `<home>/.config/antigravity`) of any `homes` entry, lexically or after resolving symlinks (dangling links and
+ * not-yet-created tails included). Non-ENOENT fs errors propagate (callers fail closed). Self-contained: it is
+ * serialized into `REMOTE_CREDS_PROGRAM` so the remote side runs the same check.
+ */
+function agyAuthPathHit(target: string, homes: readonly string[], fs: AgyFs, p: AgyPath): boolean {
+  const canonical = (abs: string): string => {
+    const tail: string[] = []
+    let cur = abs
+    for (;;) {
+      try {
+        return p.join(fs.realpathSync.native(cur), ...tail)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
+      }
+      let link = false
+      try {
+        link = fs.lstatSync(cur).isSymbolicLink()
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
+      }
+      if (link) {
+        cur = p.resolve(p.dirname(cur), fs.readlinkSync(cur)) // dangling link: follow its target lexically
+        continue
+      }
+      const parent = p.dirname(cur)
+      if (parent === cur) return abs
+      tail.unshift(p.basename(cur))
+      cur = parent
+    }
+  }
+  const within = (x: string, root: string) =>
+    x === root || x.startsWith(root.endsWith(p.sep) ? root : root + p.sep)
+  const abs = p.resolve(target)
+  const forms = [abs, canonical(abs)]
+  for (const home of homes)
+    for (const rel of [['.gemini'], ['.config', 'antigravity']]) {
+      const root = p.resolve(home, ...rel)
+      const roots = [root, canonical(root)]
+      if (forms.some(f => roots.some(r => within(f, r)))) return true
+    }
+  return false
+}
+
+/**
+ * Local guard: expands `~` / `$HOME` / `${HOME}`, resolves relative and `..` segments, follows symlinks, and throws
+ * `AGY_AUTH_LOCAL_ONLY_REFUSED` for any path inside `~/.gemini/**` or `~/.config/antigravity/**` of either the
+ * configured `home` or the process home. Returns the absolute path when syncable.
+ */
+export function assertNotAgyAuthPath(path: string, { home = homedir() } = {}): string {
+  const expanded = path.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, () => home)
+  let hit: boolean
+  try {
+    hit = agyAuthPathHit(
+      expanded,
+      [...new Set([home, homedir()])],
+      { realpathSync, lstatSync, readlinkSync },
+      nodePath,
+    )
+  } catch (err) {
+    const code = String((err as NodeJS.ErrnoException)?.code ?? 'error')
+    throw new PoolSyncError('credential_path_unresolvable', `cannot resolve ${path} (${code})`)
+  }
+  if (hit)
+    throw new PoolSyncError(
+      AGY_AUTH_REFUSED,
+      `${AGY_AUTH_REFUSED}: ${path} is a per-node Google/Antigravity sign-in path (local-only, never synced)`,
+    )
+  return resolve(expanded)
 }
 
 /**
@@ -94,7 +176,11 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
     const fs = await import('node:fs')
     const { join: joinPath } = await import('node:path')
     const { pathToFileURL: toUrl } = await import('node:url')
+    const pathMod = await import('node:path')
+    const { homedir: remoteHome } = await import('node:os')
     const [dataDir, mode] = process.argv.slice(1)
+    if (agyAuthPathHit(dataDir, [remoteHome()], fs, pathMod))
+      return emit({ error: 'AGY_AUTH_LOCAL_ONLY_REFUSED' }) // never write into this node's own sign-in
     const chunks: Buffer[] = []
     for await (const c of process.stdin) chunks.push(c as Buffer)
     let payload
@@ -204,7 +290,7 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
 }
 
 const REMOTE_ARGS = [CREDS_RESULT_MARKER, MIRRORED_ROW_FIELDS].map(a => JSON.stringify(a)) // Array#toString joins with ','
-export const REMOTE_CREDS_PROGRAM = `await (${remoteCredsMain.toString()})(${REMOTE_ARGS})\n`
+export const REMOTE_CREDS_PROGRAM = `${agyAuthPathHit.toString()}\nawait (${remoteCredsMain.toString()})(${REMOTE_ARGS})\n`
 
 export function parseCredsResult(stdout: string): CredsResult {
   const line = String(stdout)
@@ -256,6 +342,7 @@ function ownerOnlyFile(path: string): 'ok' | 'unconfigured' | 'unsafe' | 'local_
 
 /** Local profiles (read-only SQLite) + credential digests. Key bytes are re-read only when a node needs them. */
 export function readLocalProfiles(dataDir: string, { home = homedir() } = {}): LocalProfiles {
+  assertNotAgyAuthPath(dataDir, { home })
   const dbPath = join(dataDir, 'kovo.sqlite')
   if (!existsSync(dbPath))
     throw new PoolSyncError('local_store_missing', `no kovo.sqlite in ${dataDir}`)
@@ -263,6 +350,7 @@ export function readLocalProfiles(dataDir: string, { home = homedir() } = {}): L
   const dirSt = lstatSync(credDir, { throwIfNoEntry: false })
   if (!dirSt?.isDirectory() || dirSt.isSymbolicLink())
     throw new PoolSyncError('local_credentials_dir_unsafe', `${credDir} is not a plain directory`)
+  assertNotAgyAuthPath(credDir, { home })
   const patDir = join(home, '.config', 'guardian-git')
   const realCred = realpathSync(credDir)
   const realPat = existsSync(patDir) ? realpathSync(patDir) : resolve(patDir)
@@ -292,7 +380,7 @@ export function readLocalProfiles(dataDir: string, { home = homedir() } = {}): L
     const enabled = Boolean(raw.enabled)
     const row: ProfileRow = { ...raw, id: String(raw.id), name, credentialId, enabled }
     row.cooldownUntil = raw.cooldownUntil ?? null
-    const credPath = join(credDir, credentialId)
+    const credPath = assertNotAgyAuthPath(join(credDir, credentialId), { home })
     const state = ownerOnlyFile(credPath)
     if (state !== 'ok') {
       skipped.push({ name, reason: state })
@@ -317,6 +405,7 @@ export function buildCredsPayload(
 ): string {
   const profiles = local.profiles.map(p => {
     assertSyncableCredential(p.row.credentialId)
+    assertNotAgyAuthPath(p.credPath)
     const key = withKeys?.has(p.row.id) ? { keyB64: readKeyB64(p.credPath) } : {}
     return { row: p.row, sha256: p.sha256, ...key }
   })
