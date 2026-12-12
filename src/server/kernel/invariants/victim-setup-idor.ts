@@ -824,20 +824,12 @@ function matchesIdQuerySlotControl(
   return diffs === 1
 }
 
-function collectJsonLeaves(
-  node: unknown,
-  out: Set<string>,
-  nonMetaOnly: boolean,
-): BoundedJsonWalk['kind'] {
+function collectJsonLeaves(node: unknown, out: Set<string>): BoundedJsonWalk['kind'] {
   return walkJson(
     node,
     (val, parentKey) => {
-      if (typeof val !== 'string' && (nonMetaOnly || typeof val !== 'number')) return
-      const t = String(val).trim().toLowerCase()
-      if (!nonMetaOnly) {
-        if (t.length >= 3) out.add(t)
-        return
-      }
+      if (typeof val !== 'string') return
+      const t = val.trim().toLowerCase()
       if (
         t.length >= 4 &&
         !DENIAL_STRING_VAL_RE.test(t) &&
@@ -851,12 +843,12 @@ function collectJsonLeaves(
     },
     {
       skipObj: isErrorOrDenialJsonObject,
-      skipKey: k => ECHO_RESPONSE_KEY_RE.test(k) || (nonMetaOnly && CREDENTIAL_KEY_RE.test(k)),
+      skipKey: k => ECHO_RESPONSE_KEY_RE.test(k) || CREDENTIAL_KEY_RE.test(k),
     },
   )
 }
 
-/** Item 1 + N1b + B3: Prove GET response positively contains >=1 non-meta victim-unique setup value absent from prior attacker reads & request. */
+/** Item 1 + N1b + B3 + BH93: decoded GET response contains >=1 non-meta victim-unique setup value unseen in prior attacker reads & request. */
 function readResponseProvesVictimResource(
   termEx: HostTranscriptEntry,
   setupEx: HostTranscriptEntry,
@@ -866,21 +858,26 @@ function readResponseProvesVictimResource(
   allEntries: readonly HostTranscriptEntry[],
   sameAccount: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean,
 ): boolean {
-  const priorAttacker = new Set<string>()
+  // BH93: everything a prior same-account 2xx read served counts as seen (substring): every decoded leaf, unpruned,
+  // or the raw body when it does not decode. A truncated prior walk never proves a victim value unseen.
+  const priorText: string[] = []
   for (const other of allEntries) {
     if (other.exchangeId === termEx.exchangeId || other.exchangeId === setupEx.exchangeId) continue
-    // Prior-visibility FP guard: a truncated prior read never proves a victim value unseen.
     if (
-      is2xx(other.step.status) &&
-      isStrictlyBefore(other, termEx) &&
-      sameAccount(other, termEx) &&
-      collectJsonLeaves(parseJsonBody(other), priorAttacker, false) === 'budget_exhausted'
+      !is2xx(other.step.status) ||
+      !isStrictlyBefore(other, termEx) ||
+      !sameAccount(other, termEx)
     )
+      continue
+    const parsed = parseJsonBody(other)
+    if (parsed === undefined && typeof other.step.body === 'string')
+      priorText.push(other.step.body.toLowerCase())
+    if (walkJson(parsed, v => priorText.push(String(v).toLowerCase())) === 'budget_exhausted')
       return false
   }
   const victimContent = new Set<string>()
-  collectJsonLeaves(parseJsonBody(setupEx), victimContent, true)
-  collectJsonLeaves(setupEx.step.requestJson, victimContent, true)
+  collectJsonLeaves(parseJsonBody(setupEx), victimContent)
+  collectJsonLeaves(setupEx.step.requestJson, victimContent)
   const termReqValues = collectNonCredRequestValues(termEx, true)
   if (termReqValues.walk === 'budget_exhausted') return false
   const termReq = new Set<string>([...termReqValues.values].map(v => v.toLowerCase()))
@@ -889,18 +886,18 @@ function readResponseProvesVictimResource(
   for (const v of termReq) if (v.length >= 4 && isDynamicResourceIdSegment(v)) dropSubs.add(v)
   const uniqueVictim = new Set<string>(
     [...victimContent].filter(
-      v => !priorAttacker.has(v) && !termReq.has(v) && ![...dropSubs].some(sub => v.includes(sub)),
+      v =>
+        !termReq.has(v) &&
+        !priorText.some(t => t.includes(v)) &&
+        ![...dropSubs].some(sub => v.includes(sub)),
     ),
   )
-  if (uniqueVictim.size === 0) return false
+  // BH93: only a fully decoded, fully walked body proves served victim data; anything else is missing evidence.
   const termParsed = parseJsonBody(termEx)
-  if (termParsed !== undefined) {
-    const termData = new Set<string>()
-    collectJsonLeaves(termParsed, termData, true)
-    return [...uniqueVictim].some(v => termData.has(v))
-  }
-  const rawBody = typeof termEx.step.body === 'string' ? termEx.step.body.toLowerCase() : ''
-  return Boolean(rawBody) && [...uniqueVictim].some(v => rawBody.includes(v))
+  if (uniqueVictim.size === 0 || termParsed === undefined) return false
+  const termData = new Set<string>()
+  if (collectJsonLeaves(termParsed, termData) === 'budget_exhausted') return false
+  return [...uniqueVictim].some(v => termData.has(v))
 }
 
 function collectWrittenMutationValues(
