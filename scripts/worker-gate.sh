@@ -193,6 +193,9 @@ doc_hygiene_checks_declare() {
 }
 static_checks_declare() {
   static_check "Neon-only agent docs" node scripts/check-agent-docs-author.mts --base "${KOVO_GATE_BASE_REF-main}"
+  if fixture_ships scripts/check-provider-secrets.mts; then
+    static_check "provider secret shapes (GitHub push protection)" node scripts/check-provider-secrets.mts --base "${KOVO_GATE_BASE_REF-main}"
+  fi
   if [[ "${SCOPE_MODE:-full}" != "full" ]]; then
     static_check "confirmation-kernel review" node scripts/check-kernel-review.ts --root . --base "$SCOPE_BASE"
   fi

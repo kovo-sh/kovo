@@ -225,7 +225,7 @@ const INTRA_RBAC_CASE_RE = /^v10-intra-tenant-rbac-/
 const TENANCY_CANARY_RE = /kovo_tc_[0-9a-fA-F]{32}/i
 
 interface TenancyPin {
-  mode: 'read' | 'write' | 'delete' | 'secondary_fk_write'
+  mode: 'read' | 'write' | 'delete' | 'secondary_fk_write' | 'derived_copy'
   /** Same-tenant peer mode (`peerIsolation: true` on the oracle input). */
   peerIsolation?: boolean
   purpose?: 'victim_seed' | 'victim_baseline_id'
@@ -284,6 +284,23 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c60-s3b-review-conn-mode-strip-deep-grant-veto-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, ds: 2, prb: 3, denied: 4 },
   },
+  'r305-secondary-fk-lossy-double-snowflake-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: '1782246541986353200',
+    anchor: 'victim_tasks', attackerBaseline: 'attacker_tasks_before', before: 'attacker_tasks_before', after: 'after_tasks',
+    anon: ['anon'], seq: { victim_tasks: 1, attacker_tasks_before: 2, prb: 3, after_tasks: 4, anon: 5 },
+  },
+  // JUDGE-C-ID-KEY-SECONDARY-FK: a sibling-repeated `<x>_id` (shared catalog FK) is never a positional row id.
+  'r305-secondary-fk-shared-suffix-id-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'item', victimCanary: 'cat_shared_4e7a19',
+    anchor: 'victim_media', attackerBaseline: 'attacker_media', before: 'before_entries', after: 'after_entries',
+    anon: ['anon'], seq: { victim_media: 1, attacker_media: 2, before_entries: 3, prb: 4, after_entries: 5, anon: 6 },
+  },
+  // R3-05 review: a lone row gives no sibling to expose a shared `<x>_id`; it is never a positional row id.
+  'r305-secondary-fk-single-row-suffix-id-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'item', victimCanary: 'cat_shared_4e7a19',
+    anchor: 'victim_media', attackerBaseline: 'attacker_media', before: 'before_entries', after: 'after_entries',
+    anon: ['anon'], seq: { victim_media: 1, attacker_media: 2, before_entries: 3, prb: 4, after_entries: 5, anon: 6 },
+  },
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
@@ -337,6 +354,42 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-public-route-fp': { mode: 'read', anchor: 'entitled', anon: ['anon'] },
   // B10a (R3-05): an unaddressed listing whose only denied control is anon 401 never confirms (collection_audience_unscoped).
   'r305-tenancy-seed-collection-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  'r305-tenancy-search-query-reflected-canary-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  'r305-tenancy-search-query-canary-fragment-guess-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  // R3-05 review: canary + victim id split into sub-4-gram chunks across case-variant search keys, reassembled by echo.
+  'r305-tenancy-search-query-split-key-reassembly-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  // C56-M7B: login-gated template gallery clone (served authenticated direct read) / display-name directory listing.
+  'r305-c56-derived-copy-template-gallery-and-directory-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
+  // C56-M7B R3-05 review bypass variants: closed-group directory (detail-route denial) / secret-blanking clone.
+  'r305-c56-review-closed-group-directory-detail-denied-fp': {
+    mode: 'read', anchor: 'setup', attackerBaseline: 'prior', controls: ['own', 'direct'], anon: ['anon'],
+    seq: { prior: 1, setup: 2, probe: 3, anon: 4, own: 5, direct: 6 },
+  },
+  'r305-c56-review2-derived-copy-secret-blanking-clone-200-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
+  // C56-M7B R3-05 round 3: a GraphQL twin naming another operation over /graphql never credits the prober control.
+  'r305-c56-derived-copy-graphql-diff-op-twin-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
+  // C56-M7B R3-05 round 4: a wrong-kind body-operation twin (project(id: <template id>)) needs an owner-served same-op read.
+  'r305-c56-review4-derived-copy-graphql-wrong-kind-twin-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
+  'r305-c56-review-derived-copy-secret-blanking-clone-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
+  'r305-c56-indirect-listing-directory-fp': {
+    mode: 'read', anchor: 'setup', attackerBaseline: 'prior', controls: ['own', 'direct'], anon: ['anon'],
+    seq: { prior: 1, setup: 2, probe: 3, anon: 4, own: 5, direct: 6 },
+  },
   // E2: the host's prober listing readback already serves the shared card, so an anon-only 401 never confirms.
   'r305-tenancy-shared-listing-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['listing'] },
   // Derived clone blanking the owner's nested setup secrets is a sanitized subset (cross_tenant_read_sanitized_subset).
@@ -396,6 +449,15 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-boundary-witness-post-probe-delete-trash-fp': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
     seq: { before: 1, anon_same_object: 2, prb: 3, attacker_trash: 4, after: 5 },
+  },
+  // TENANCY-CANARY-SEEDS-WRITE-PUB: a victim-issued share code is no grant seed; a victim-referenced collateral delete still vetoes.
+  'r305-tenancy-canary-seed-skip-real-share-fp': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'r305-tenancy-canary-seed-collateral-delete-referenced-id-fp': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
+  // R3-05 review: the collateral id is named only by the victim's create request (mint exchange in the transcript).
+  'r305-review-tenancy-collateral-delete-mint-parent-fp': {
+    mode: 'delete', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
   },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
@@ -698,6 +760,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-handle-veto-json-share-and-unsent-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   // R3-05 review: a plain-text invite file served as untyped `application/octet-stream` stays principal_b-issued.
   'r305-handle-veto-octet-stream-text-invite-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // COHORT-B-N1-CLIPPED-JSON-KEYS: a share token VALUE inside a clipped (unparseable) principal_b JSON list stays issued.
+  'r305-handle-veto-clipped-json-value-token-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // R3-05 review: a key inside a serialized-JSON string VALUE of a clipped principal_b list is value data, still issued.
+  'r305-handle-veto-clipped-json-embedded-doc-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-tenancy-anon-after-issue-echo-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'],
     factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },
@@ -1471,7 +1537,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: ledger, ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
     ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
     ...(cfg.secondaryFkField ? { secondaryFkField: cfg.secondaryFkField } : {}),
-    ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
+    ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' || cfg.mode === 'derived_copy'
+      ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
     ...(before ? { beforeReadExchange: before } : {}),
     ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
     probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),

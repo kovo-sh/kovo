@@ -5,9 +5,14 @@
  * strict-scope / prod-deps / tsc / unwired phases only on shard 1 (fast-test shard k everywhere), and
  * `remote-sharded-gate.mjs` owns the exact-disjoint-cover plan (`planGateShards`) and the fail-closed
  * per-shard verdict/count aggregation (`aggregateGateShards`). This adapter only:
- *   1. leases EVERY online headless pool node passing pool-headroom SHARD_GATE_MIN_HEADROOM (K = their count,
- *      K < 2 => `null`: the caller's single-node gate runs unchanged; a ledger throw while placing releases what
- *      it picked), recording each pick's probed free capacity (effective free ratio x usable cores);
+ *   1. leases EVERY online headless pool node passing pool-headroom SHARD_GATE_MIN_HEADROOM (K = their count),
+ *      recording each pick's probed free capacity (effective free ratio x usable cores). K < 2 of >= 2 online
+ *      headless nodes records the merge-gate `gateDemand` (pool-gate-demand, GATE-CAPACITY=a) in the SAME locked
+ *      placement transaction (pool-leases `transactPlacement`), so non-gate heavy admissions pause; the gate then
+ *      re-probes every merge-gate placement poll for the merge-gate placement wait capped by GATE_DEMAND_TTL_MS
+ *      (no new constant) and logs `SHARD_GATE_DEMAND nodes= waited_ms= outcome=sharded|single` in the gate
+ *      header and GATE_TIMING. Still K < 2 => `null`: the caller's single-node gate runs unchanged (a ledger
+ *      throw while placing releases what it picked and never waits);
  *   2. resolves the authoritative gate scope (`worker-gate.sh --print-plan`) in a temp tip worktree and
  *      shards every scope whose fast suites run (full, or a scoped graph / scripts selection; a docs-only
  *      scope runs no fast suites and stays on one node). That is the gate's ONE lane decision: shards get no
@@ -36,6 +41,7 @@ import {
 import { join } from 'node:path'
 import { balanceShardsByCapacity, readGateTimings } from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
+import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { DEFAULT_GATE_CMD } from './merge-batch-landing.mts'
@@ -87,14 +93,32 @@ export type ShardPlan =
     }
   | { readonly kind: 'fallback'; readonly reason: string }
   | { readonly kind: 'invalid'; readonly reason: string }
+/** One shard-node placement round: the leased picks, and whether its final pick recorded a gate demand. */
+export interface ShardPlacement {
+  readonly nodes: ShardNode[]
+  /**
+   * The round ended below SHARD_MIN_NODES of >= SHARD_MIN_NODES online headless nodes and its wait recorded the
+   * merge-gate `gateDemand` in the placement ledger (non-gate heavy admissions pause, so a re-probe may shard).
+   */
+  readonly demand: boolean
+}
+/** Gate-demand re-probe bounds: re-place every `pollMs` while `elapsed + pollMs <= maxMs`. */
+export interface ShardDemandWait {
+  readonly maxMs: number
+  readonly pollMs: number
+}
 export interface ShardHandle {
   readonly done: Promise<number>
   cancel(): void
 }
 /** Every seam is required; `defaultShardedGateDeps()` is the production wiring. */
 export interface ShardedGateDeps {
-  /** Lease every online headless node passing SHARD_GATE_MIN_HEADROOM, best first. */
-  placeNodes(): Promise<ShardNode[]>
+  /** Lease every online headless node passing SHARD_GATE_MIN_HEADROOM, best first (< 2 records a gate demand). */
+  placeNodes(): Promise<ShardPlacement>
+  /** The merge-gate placement wait / poll (merge-gate-placement `placementTunables`), max capped by GATE_DEMAND_TTL_MS. */
+  demandWait(): Promise<ShardDemandWait>
+  sleep(ms: number): Promise<void>
+  now(): number
   release(node: ShardNode): void
   heartbeat(node: ShardNode): () => void
   /** Plan K = capacities.length shards; shard i's predicted ms is weighted by capacities[i]. */
@@ -137,10 +161,15 @@ interface PoolLibs {
   loadPoolConfig(): PoolNode[]
   selectNode(nodes: PoolNode[], job: string, inflight: unknown, o: object): object
   leaseTtlMs(job: string): number
+  /** pool-leases: the file ledger is off (KOVO_POOL_LEASES_OFF / test runner): no gate demand is ever recorded. */
+  leasesDisabled(): boolean
+  /** merge-gate-placement: the single-node gate's bounded placement wait / poll, in seconds. */
+  placementTunables(): { maxSec: number; pollSec: number }
   JOB_PROFILES: Record<string, { cores: number; ramGb: number; containers: number }>
   transactPlacement(o: {
     jobKind: string
     now: number
+    trackGateDemand: boolean
     select: (s: PlacementState) => object
     lease: () => object
   }): { decision: object; lease: { id: string } | null }
@@ -198,44 +227,51 @@ function releaseLease(lib: Pick<PoolLibs, 'releasePlacementLease'>, leaseId: str
 }
 
 /**
- * Leased picks of every distinct online headless node passing SHARD_GATE_MIN_HEADROOM, best first. A ledger
- * throw (or a pick without a probed capacity) mid-placement releases every lease taken and returns [] (single-node gate).
+ * Leased picks of every distinct online headless node passing SHARD_GATE_MIN_HEADROOM, best first. With >= 2 online
+ * headless nodes and a live ledger, a pick that waits while fewer than SHARD_MIN_NODES are held records the gate
+ * demand in its own placement transaction (pool-gate-demand `nextGateDemand`; any remote place clears it). A probe
+ * failure, a ledger throw, or a pick without a probed capacity releases every lease taken and returns no nodes
+ * and no demand (single-node gate, no wait).
  */
-async function placeHeadlessNodes(lib: PoolLibs): Promise<ShardNode[]> {
+async function placeHeadlessNodes(lib: PoolLibs): Promise<ShardPlacement> {
   let nodes: PoolNode[]
   try {
     nodes = (await lib.probePool({ nodes: lib.loadPoolConfig() })).nodes
   } catch (err) {
     say(`merge-batch: sharded gate pool probe failed (${errLine(err)})`)
-    return []
+    return { nodes: [], demand: false }
   }
   const headless = nodes.filter(n => n?.online && !n.local && !n.interactive)
   const prof = lib.JOB_PROFILES['merge-gate']
+  const track = headless.length >= SHARD_MIN_NODES && !lib.leasesDisabled()
   const picked: ShardNode[] = []
   try {
-    placeInto(lib, headless, prof, picked)
+    return { nodes: picked, demand: placeInto(lib, headless, prof, picked, track) }
   } catch (err) {
     say(
       `merge-batch: sharded gate placement failed (${errLine(err)}); releasing ${picked.length} lease(s)`,
     )
     for (const p of picked) releaseLease(lib, p.leaseId)
-    return []
+    return { nodes: [], demand: false }
   }
-  return picked
 }
 
+/** Fill `picked`; true when the final pick waited with gate-demand tracking on (the ledger recorded a demand). */
 function placeInto(
   lib: PoolLibs,
   headless: readonly PoolNode[],
   prof: { cores: number; ramGb: number; containers: number },
   picked: ShardNode[],
-): void {
+  track: boolean,
+): boolean {
   while (picked.length < headless.length) {
     const taken = new Set(picked.map(p => p.name))
     const now = Date.now()
+    const tracked = track && picked.length < SHARD_MIN_NODES
     const { decision, lease } = lib.transactPlacement({
       jobKind: 'merge-gate',
       now,
+      trackGateDemand: tracked,
       select: ({ lastPlacedAt, leases, inflightByNode }) =>
         lib.selectNode(
           lib.withContainerReservations(
@@ -262,7 +298,7 @@ function placeInto(
     )
     if (d.action !== 'place' || !d.host || taken.has(d.node)) {
       if (d.leaseId) releaseLease(lib, d.leaseId)
-      break
+      return tracked && d.action !== 'place'
     }
     let capacity: number
     try {
@@ -272,6 +308,38 @@ function placeInto(
       throw err
     }
     picked.push({ name: d.node, host: d.host, leaseId: d.leaseId, capacity })
+  }
+  return false
+}
+
+/**
+ * Place shard nodes; a round that recorded a gate demand releases its picks and re-places every `pollMs` while
+ * `elapsed + pollMs <= maxMs` (the paused admissions let headroom drain back). `demand` is the
+ * `SHARD_GATE_DEMAND` line when a demand was recorded, else null.
+ */
+async function placeWithDemandWait(
+  deps: ShardedGateDeps,
+): Promise<{ nodes: ShardNode[]; demand: string | null }> {
+  const first = await deps.placeNodes()
+  if (!first.demand || first.nodes.length >= SHARD_MIN_NODES)
+    return { nodes: first.nodes, demand: null }
+  const { maxMs, pollMs } = await deps.demandWait()
+  const t0 = deps.now()
+  let round = first
+  while (
+    round.demand &&
+    round.nodes.length < SHARD_MIN_NODES &&
+    deps.now() - t0 + pollMs <= maxMs
+  ) {
+    for (const n of round.nodes) deps.release(n)
+    await deps.sleep(pollMs)
+    round = await deps.placeNodes()
+  }
+  const outcome = round.nodes.length >= SHARD_MIN_NODES ? 'sharded' : 'single'
+  const waited = Math.max(0, Math.round(deps.now() - t0))
+  return {
+    nodes: round.nodes,
+    demand: `SHARD_GATE_DEMAND nodes=${first.nodes.length} waited_ms=${waited} outcome=${outcome}`,
   }
 }
 
@@ -463,6 +531,12 @@ export function spawnShardProcess(argv: readonly string[], logPath: string): Sha
 export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs): ShardedGateDeps {
   return {
     placeNodes: async () => placeHeadlessNodes(await libs()),
+    demandWait: async () => {
+      const t = (await libs()).placementTunables()
+      return { maxMs: Math.min(t.maxSec * 1000, GATE_DEMAND_TTL_MS), pollMs: t.pollSec * 1000 }
+    },
+    sleep: ms => new Promise(resolveP => setTimeout(resolveP, ms)),
+    now: () => Date.now(),
     release: node => {
       if (!node.leaseId) return
       libs().then(
@@ -510,7 +584,11 @@ export async function runShardedRemoteGate(
   deps: ShardedGateDeps = defaultShardedGateDeps(),
 ): Promise<ShardedGateResult | null> {
   if (req.gateCmd !== DEFAULT_GATE_CMD) return null
-  const nodes = await deps.placeNodes()
+  const { nodes, demand } = await placeWithDemandWait(deps)
+  if (demand) {
+    deps.log(`merge-batch: ${demand} for ${req.label}`)
+    appendFileSync(req.logPath, `[sharded-gate] ${demand}\n`)
+  }
   const fallback = (why: string) => {
     deps.log(`merge-batch: sharded gate skipped for ${req.label} (${why}); single-node gate`)
     return null
@@ -563,7 +641,7 @@ export async function runShardedRemoteGate(
       selected: plan.files,
       total: plan.total,
       shardsMs: (timing?.shardFastS ?? []).map(sec => sec * 1000),
-    })} ${weights}`
+    })} ${weights}${demand ? ` ${demand}` : ''}`
     deps.log(`merge-batch: ${timingLine}`)
     appendFileSync(req.logPath, `${timingLine}\n`)
     const section = (i: number) => {

@@ -8,13 +8,17 @@
  * `readRuntimeConfig()` is rebuilt from the LIVE env on every call (no memoization), so tests that
  * flip `process.env.KOVO_ALLOW_LOCAL_LAB` between cases keep their exact semantics.
  */
+import { statSync } from 'node:fs'
+import { dirname } from 'node:path'
 import {
+  buildCanaryRelayConfig,
   buildEngineRunConfig,
   buildKovoConfig,
   buildModelEnvBootstrapConfig,
   buildSafetyConfig,
 } from './schema.ts'
 import type {
+  CanaryRelayConfig,
   ConfigEnv,
   EngineRunConfig,
   KovoConfig,
@@ -62,6 +66,27 @@ export function readEngineRunConfig(env?: ConfigEnv): Readonly<EngineRunConfig> 
 /** Env model-bootstrap slice from `env`, else the live env (rebuilt per call; secrets stay `EnvSecret`-wrapped). */
 export function readModelEnvBootstrapConfig(env?: ConfigEnv): Readonly<ModelEnvBootstrapConfig> {
   return buildModelEnvBootstrapConfig(env ?? runtimeEnv())
+}
+
+/**
+ * OOB canary relay slice from `env`, else the live env (rebuilt per call). A set `KOVO_CANARY_RELAY_SOCKET` must be
+ * a valid absolute AF_UNIX path whose parent directory exists; anything else throws (fail closed, never ignored).
+ */
+export function readCanaryRelayConfig(env?: ConfigEnv): Readonly<CanaryRelayConfig> {
+  const config = buildCanaryRelayConfig(env ?? runtimeEnv())
+  if (config.relaySocketPath === null) return config
+  const parent = dirname(config.relaySocketPath)
+  let isDir: boolean
+  try {
+    isDir = statSync(parent).isDirectory()
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'unknown'
+    const why = `parent directory ${parent} is not accessible (${code})`
+    throw new Error(`KOVO_CANARY_RELAY_SOCKET is invalid: ${why}.`, { cause: err })
+  }
+  if (!isDir)
+    throw new Error(`KOVO_CANARY_RELAY_SOCKET is invalid: parent ${parent} is not a directory.`)
+  return config
 }
 
 /** A fresh frozen `KovoConfig` built from the live runtime env. */

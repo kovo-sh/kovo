@@ -315,3 +315,17 @@ another route, and custody attesting another identifier. It also holds the `/me`
   without losing that TP class. The closure that ignores key names is the session-principal witness named in review
   #8 (a credential-bound attested `sub`). For opaque-session apps it turns every current TP into
   `confirmed: false`, and that coverage trade needs human sign-off.
+
+## Residual Heuristic (Debt): IDENT_KEYS (pmr-f1869044544c)
+
+- **Authority:** `DECISION: PMR-F1869044544C-IDENT-KEYS: a`. This closes the open `pmr-f1869044544c` item above as
+  reviewed debt. No code or kernel file changes.
+- **Scope:** `IDENT_KEYS` (`src/server/kernel/oracles/identity-binding.ts`, set at line 66) as the principal-key gate in
+  single-read `identityDisplaced` (around line 357).
+- **Why kept:** two independent workers showed that the single-read `/me {id, email, bio: c}` TP and the review #9 FP
+  `/current-org {id, ownerEmail, name: c}` have wire-identical value transitions on every key. No rule that ignores key
+  names can separate them. `IDENT_KEYS` only narrows: it can only veto a displacement, never confirm one. That means
+  0.0% FP risk. The cost is false negatives on identity keys that are not listed (for example `principal`).
+- **Deletion trigger:** retire `IDENT_KEYS` and single-read `identityDisplaced` together once a multi-session,
+  login-attested identity witness replaces the 15 single-read corpus fixtures. That witness is the credential-bound
+  session-principal `sub` named in review #8.

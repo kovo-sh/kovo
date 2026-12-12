@@ -55,6 +55,7 @@ function fakeHost(verdicts: Verdict[]) {
     },
     registerSecret: () => {},
     event: (kind, _message, detail) => void events.push({ kind, detail }),
+    probeAnonymous: async () => 401,
     reauthSignal: () => new AbortController().signal,
     now: () => 10_000,
   }
@@ -79,6 +80,7 @@ function exchange(
     status: opts.status,
     startedAt: opts.startedAt,
     wireCookies: { sent: new Map(), jarAdopts: false },
+    callerAuthHeaders: [],
   }
 }
 

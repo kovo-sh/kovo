@@ -64,6 +64,8 @@ import {
   usageError,
   type CodingSwarmToolHandlers,
   type ShellHostBuiltins,
+  type ShellTimeoutClass,
+  shellTimeoutMsOf,
   type CodingSwarmToolOutput,
   type ToolCallBatch,
 } from './tool-surface.ts'
@@ -226,7 +228,7 @@ class MinimalCodingWorker {
     kovoRun: async (argv, stdin) =>
       this.scratch.stageKovoRun(await this.kovoRun(argv, stdin), n => this.counter(n)),
     kovoBoard: (argv, stdin) => this.kovoBoard(argv, stdin),
-    shell: (command, argv, stdin, hostBuiltins) => this.shell(command, argv, stdin, hostBuiltins),
+    shell: (...call) => this.shell(...call),
     counter: name => this.counter(name),
   }
 
@@ -521,6 +523,7 @@ class MinimalCodingWorker {
     argv: string[],
     stdin: string | undefined,
     hostBuiltins: ShellHostBuiltins,
+    timeout: ShellTimeoutClass,
   ): Promise<ToolOutput> {
     const { rt, workspace } = this.o
     if (hostBuiltins === 'relayed' && !workspace) {
@@ -537,7 +540,9 @@ class MinimalCodingWorker {
       }
       this.counter('tool.sandbox_exec')
       try {
-        const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratch.shownRoot } })
+        const timeoutMs = shellTimeoutMsOf(timeout, this.o.deadlineMs, this.now())
+        const env = { KOVO_SCRATCH: this.scratch.shownRoot }
+        const r = await sandbox.execBash({ command, env, timeoutMs })
         this.progress?.noteExplore() // an executed command (source read / probe) counts toward [host progress]
         this.activity.noteCommand()
         return { exitCode: r.exitCode, text: renderSandboxResult(r) }

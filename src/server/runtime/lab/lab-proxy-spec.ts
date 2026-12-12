@@ -27,6 +27,20 @@ export interface LabServiceSpec {
   pidsLimit?: number
   dependsOn?: string[]
   networkAliases?: string[]
+  /** Compose `user:` as declared (root is rejected at parse); resolved to a non-root numeric uid:gid at launch. */
+  user?: string
+  /** Compose-declared stack-private named volumes (each lowered to a fresh per-run labelled Docker volume). */
+  namedVolumes?: LabNamedVolumeMount[]
+}
+
+/**
+ * A compose `name:/target` volume lowered under SANDBOX-RULE: the lab creates a fresh labelled local volume per run and
+ * removes it at teardown, so the compose name never resolves to a host path or a pre-existing Docker volume.
+ */
+export interface LabNamedVolumeMount {
+  readonly name: string
+  readonly target: string
+  readonly readOnly: boolean
 }
 
 export interface LabConfig {
@@ -57,7 +71,7 @@ export type DockerRunner = (
   role?: SandboxRuleRole,
 ) => Promise<string>
 
-export const SAFE_ENV_KEY = /^[A-Z_][A-Z0-9_]{0,63}$/
+export const SAFE_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const SAFE_SERVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 export const SAFE_LABEL_VALUE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/
 
@@ -197,6 +211,70 @@ export function validateVolumeSpec(raw: unknown, serviceName: string): void {
       `Forbidden unsafe volume bind mount "${value}" rejected on lab service "${serviceName}".`,
     )
   }
+}
+
+const SAFE_NAMED_VOLUME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+/** Absolute container path: plain segments only, so it can never inject `--mount` CSV fields (`,` / `=`). */
+const SAFE_VOLUME_TARGET = /^(?:\/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}){1,16}$/
+/**
+ * Container system mount points a stack volume may never shadow (the lab owns `/tmp` and `/app`). `/etc` itself is
+ * reserved but an application config directory below it (`/etc/<app>`) is admitted, except the engine-managed and
+ * account-database files a volume would shadow.
+ */
+const RESERVED_VOLUME_TARGET_ROOTS: ReadonlySet<string> = new Set([
+  'app',
+  'bin',
+  'boot',
+  'dev',
+  'lib',
+  'lib32',
+  'lib64',
+  'libx32',
+  'proc',
+  'run',
+  'sbin',
+  'sys',
+  'tmp',
+  'usr',
+])
+const RESERVED_ETC_ENTRIES: ReadonlySet<string> = new Set([
+  'hostname',
+  'hosts',
+  'resolv.conf',
+  'passwd',
+  'shadow',
+  'gshadow',
+  'group',
+  'sudoers',
+  'sudoers.d',
+])
+
+/** Fail-closed admission of one stack-private named volume mount (never a host path, never `/` or a system root). */
+export function assertSafeLabNamedVolumeMount(
+  mount: LabNamedVolumeMount,
+  serviceName: string,
+): LabNamedVolumeMount {
+  if (!SAFE_NAMED_VOLUME.test(mount.name)) {
+    throw new Error(
+      `Forbidden unsafe compose volume source "${mount.name}" rejected on lab service "${serviceName}": ` +
+        'only stack-private named volumes are supported (no host bind mounts).',
+    )
+  }
+  const segments = mount.target.split('/').slice(1)
+  if (
+    !SAFE_VOLUME_TARGET.test(mount.target) ||
+    segments.some(segment => segment === '.' || segment === '..') ||
+    RESERVED_VOLUME_TARGET_ROOTS.has(segments[0] ?? '') ||
+    (segments[0] === 'etc' &&
+      (segments.length < 2 || RESERVED_ETC_ENTRIES.has(segments[1] ?? ''))) ||
+    (segments[0] === 'var' && segments[1] === 'run')
+  ) {
+    throw new Error(
+      `Forbidden unsafe compose volume target "${mount.target}" rejected on lab service "${serviceName}": ` +
+        'targets must be a clean absolute data path outside / and container system directories.',
+    )
+  }
+  return { name: mount.name, target: mount.target, readOnly: mount.readOnly }
 }
 
 export function composeHealthcheckToSpec(

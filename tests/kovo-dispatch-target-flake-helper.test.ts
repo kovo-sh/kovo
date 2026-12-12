@@ -2,8 +2,11 @@
  * `--target-branch` preflight flake triage (`classifyTargetBranchPreflightFlake`): a failed preflight gate is
  * retryable only when every failing test sits outside the branch's touched/import closure AND passes one
  * isolated head re-run or fails identically on the base ref. Branch-caused failures, closure hits, static /
- * typecheck phases and inconclusive re-runs all fail closed. The closure cases use the real reverse-import
- * graph of this repo (`testImpactClosure`); isolated re-runs are scripted (<5s).
+ * typecheck phases and inconclusive re-runs all fail closed. Classifier cases inject a hermetic closure so
+ * the verdicts never depend on which files the checked-out branch modifies (the real graph's `opaqueTests`
+ * are repo-global: one unresolvable import on a cutover branch can make any test "opaque"). A separate case
+ * pins the branch-independent facts of the real reverse-import graph (`testImpactClosure`). Isolated re-runs
+ * are scripted (<5s).
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -26,12 +29,10 @@ const UNRELATED = 'tests/prove-prg-and-stored-compute-expr.test.ts'
 const TOUCHED_SRC = 'scripts/lib/kovo-dispatch-unrelated-flake.mts'
 /** Imports TOUCHED_SRC through kovo-dispatch-repair-brief.mts: inside the real closure. */
 const CLOSURE_TEST = 'tests/kovo-dispatch-repair-unrelated-flake.test.ts'
-const scanRepo = mod.testImpactClosure(REPO_ROOT)
-const scans = new Map<string, Rec>() // one real graph scan per touched set (~0.8s each)
-const realClosure = (touched: string[]) => {
-  const key = touched.join(',')
-  if (!scans.has(key)) scans.set(key, scanRepo(touched))
-  return scans.get(key)
+/** Hermetic closure dep: CLOSURE_TEST inside, UNRELATED outside, independent of the checked-out branch. */
+const hermeticClosure = (touched: readonly string[]): Rec => {
+  assert.deepEqual(touched, [TOUCHED_SRC], 'classifier passes the branch files to the closure dep')
+  return { kind: 'scoped', closureTests: [CLOSURE_TEST], opaqueTests: [] }
 }
 
 const phases = (...labels: string[]) =>
@@ -58,7 +59,7 @@ const input = (over: Rec): Rec => ({
   failedPhases: phases(FAST_PHASE),
   touchedFiles: mod.branchFilesFrom([TOUCHED_SRC]),
   baseRef: BASE,
-  closure: realClosure,
+  closure: hermeticClosure,
   ...over,
 })
 
@@ -118,19 +119,20 @@ describe('classifyTargetBranchPreflightFlake', () => {
     const t = await mod.classifyTargetBranchPreflightFlake(
       input({
         touchedFiles: mod.branchFilesFrom([TOUCHED_SRC, UNRELATED]),
+        closure: () => ({ kind: 'scoped', closureTests: [], opaqueTests: [] }),
         runIsolatedCheck: touchedTest.run,
       }),
     )
     assert.equal(t.retryable, false)
     assert.deepEqual(touchedTest.calls, [])
-    // A FULL closure (storage-layer diff) covers every test; unknown branch files prove nothing.
-    for (const touchedFiles of [
-      mod.branchFilesFrom(['src/server/storage/repos/findings.ts']),
-      mod.branchFilesFrom(null),
+    // A FULL closure covers every test; unknown branch files prove nothing.
+    for (const over of [
+      { closure: () => ({ kind: 'full', reason: 'touches storage layer' }) },
+      { touchedFiles: mod.branchFilesFrom(null) },
     ]) {
       const iso = scripted({ kind: 'pass' })
       const r = await mod.classifyTargetBranchPreflightFlake(
-        input({ touchedFiles, runIsolatedCheck: iso.run }),
+        input({ ...over, runIsolatedCheck: iso.run }),
       )
       assert.equal(r.retryable, false)
       assert.deepEqual(iso.calls, [])
@@ -142,6 +144,18 @@ describe('classifyTargetBranchPreflightFlake', () => {
       }),
     )
     assert.equal(opaque.retryable, false, 'an opaque-closure test counts as inside the closure')
+  })
+
+  it('real reverse-import graph: CLOSURE_TEST is in the scoped closure; a storage diff is FULL', () => {
+    // Only branch-independent facts: whether UNRELATED is outside depends on the checked-out branch.
+    const scan = mod.testImpactClosure(REPO_ROOT)
+    const scoped = scan([TOUCHED_SRC])
+    assert.equal(scoped.kind, 'scoped', scoped.reason)
+    assert.ok(
+      scoped.closureTests.includes(CLOSURE_TEST),
+      'import chain via kovo-dispatch-repair-brief.mts',
+    )
+    assert.equal(scan(['src/server/storage/repos/findings.ts']).kind, 'full')
   })
 
   it('(d) a static / tsc phase failure, or no named test, is NOT retryable', async () => {

@@ -26,7 +26,8 @@ import { deferRunCleanup, settleOrReportAsync } from '../run-disposers.ts'
 import { closeOwnedScopedBrowser, releaseScopedBrowserForRun } from './browser-lifecycle.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { LinuxWorkerBackend } from '../runtime/sandbox/worker-backend.ts'
-import { isLocalLabAllowed } from '../core/config/index.ts'
+import { isLocalLabAllowed, readCanaryRelayConfig } from '../core/config/index.ts'
+import { probeAndCleanupStaleUnixSocket } from '../runtime/lab/lab-socket-dir.ts'
 import type { LabTargetHandle } from '../lab-runner.ts'
 import type { Execution, ExecutionCheckpoint } from '../execution.ts'
 import { resolve } from 'node:path'
@@ -355,6 +356,8 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
    * opt-in) or an explicitly configured listener binds BEFORE the first wake, so no dispatched run ever mints an
    * unreachable canary. The broker binds `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` when set,
    * else strict loopback `127.0.0.1:0`. A local-lab bind failure rejects and never starts the scheduler (fail closed).
+   * `KOVO_CANARY_RELAY_SOCKET` also binds the attested AF_UNIX relay listener (`af_unix_relay`); an invalid value
+   * rejects before anything starts, and a live foreign holder of the path is a bind failure.
    */
   start(): Promise<void> {
     if (this.startup) return this.startup
@@ -365,27 +368,45 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     } catch {
       /* pragmas are best-effort */
     }
+    let relaySocketPath: string | null
+    try {
+      relaySocketPath = readCanaryRelayConfig().relaySocketPath
+    } catch (err) {
+      this.startup = Promise.reject(err instanceof Error ? err : new Error(String(err)))
+      return this.startup
+    }
     const localLab = isLocalLabAllowed()
-    if (!localLab && !this.isCanaryListenerConfigured()) {
+    if (!localLab && !this.isCanaryListenerConfigured() && relaySocketPath === null) {
       this.startScheduler()
       this.startup = Promise.resolve()
       return this.startup
     }
-    this.startup = this.canaryBroker
-      .startListener({ enableDns: this.isCanaryDnsConfigured() })
-      .then(
-        () => this.startScheduler(),
-        (err: unknown) => {
-          const reason = err instanceof Error ? err.message : String(err)
-          if (localLab)
-            throw new Error(`local-lab OOB canary listener failed to bind: ${reason}`, {
-              cause: err,
-            })
-          console.error(`[kovo] configured OOB canary listener failed to bind: ${reason}`)
-          this.startScheduler()
-        },
-      )
+    this.startup = this.bindCanaryListeners(relaySocketPath).then(
+      () => this.startScheduler(),
+      (err: unknown) => {
+        const reason = err instanceof Error ? err.message : String(err)
+        if (localLab)
+          throw new Error(`local-lab OOB canary listener failed to bind: ${reason}`, {
+            cause: err,
+          })
+        console.error(`[kovo] configured OOB canary listener failed to bind: ${reason}`)
+        this.startScheduler()
+      },
+    )
     return this.startup
+  }
+
+  /** Bind the canary listeners, first reclaiming a dead holder's stale relay socket (a live holder fails the bind). */
+  private async bindCanaryListeners(relaySocketPath: string | null): Promise<void> {
+    const enableDns = this.isCanaryDnsConfigured()
+    if (relaySocketPath === null) {
+      await this.canaryBroker.startListener({ enableDns })
+      return
+    }
+    const probe = await probeAndCleanupStaleUnixSocket(relaySocketPath)
+    if (probe.kind === 'live')
+      throw new Error(`OOB relay socket ${relaySocketPath} is held by another live listener`)
+    await this.canaryBroker.startListener({ enableDns, relaySocketPath })
   }
 
   /** Wake subscription, safety / reclaim timers and the first wake (a stop that raced the bind starts nothing). */

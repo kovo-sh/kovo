@@ -432,7 +432,7 @@ interface KovoFetchPageBundlesResult {
 
 type KovoBrowserStep =
   | { kind: 'fill' | 'selectOption'; selector: string; value: string; timeoutMs?: number }
-  | { kind: 'click'; selector: string; timeoutMs?: number }
+  | { kind: 'click' | 'hover'; selector: string; timeoutMs?: number }
   | { kind: 'waitForSelector'; selector: string; timeoutMs?: number }
   | { kind: 'waitForXhr'; urlPattern?: string; timeoutMs?: number }
   | { kind: 'navigate'; url: string; timeoutMs?: number }

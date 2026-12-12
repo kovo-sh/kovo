@@ -11,6 +11,10 @@ import type {
 } from '../sandbox/container-supervisor.ts'
 import { validateLabRunId, waitForHealthCheck, writeLabProxyTarget } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import { z } from 'zod'
+import { labDataVolumeName } from './lab-proxy-container-args.ts'
+import { LAB_LABELS, assertSafeLabNamedVolumeMount } from './lab-proxy-spec.ts'
+import type { LabServiceSpec } from './lab-proxy-spec.ts'
 import { withLabExclusiveLease } from './lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from './lab-runner-repo-sandbox.ts'
 import type {
@@ -103,6 +107,8 @@ export type LabPrimaryData =
       readonly volumeNonce: string
       readonly dataDir: string
       readonly baselineVolume: string | null
+      /** Non-root uid:gid the primary runs as: it owns the volume's data, so a clone copies it as the same user. */
+      readonly user: string
     }
   | { readonly kind: 'tmpfs'; readonly dataDir: string }
 
@@ -492,4 +498,111 @@ export abstract class LabRunnerBase {
   stopAll(): Promise<void> {
     return this.supervisor.stopAll()
   }
+}
+
+/**
+ * Creates one fresh labelled local volume per compose-declared stack-private mount (pushed onto `volumes` as soon as
+ * it exists, so the caller's run-scoped cleanup removes it) and returns the `--mount` args. A mount onto the DB data
+ * dir the lab already provisions (`overlayTargets`) IS lowered by that per-run overlay, so it is never double-mounted.
+ */
+export async function provisionLabNamedVolumes(
+  docker: DockerRunner,
+  input: {
+    readonly runId: string
+    readonly service: LabServiceSpec
+    readonly overlayTargets: readonly string[]
+    readonly volumes: string[]
+    readonly signal: AbortSignal | undefined
+  },
+): Promise<string[]> {
+  const { runId, service } = input
+  const mountArgs: string[] = []
+  for (const raw of service.namedVolumes ?? []) {
+    const mount = assertSafeLabNamedVolumeMount(raw, service.name)
+    if (input.overlayTargets.includes(mount.target)) continue
+    const volumeName = labDataVolumeName(runId, `${service.name}-${mount.name}`)
+    await docker(
+      [
+        'volume',
+        'create',
+        '--label',
+        `${LAB_LABELS.lab}=1`,
+        '--label',
+        `${LAB_LABELS.run}=${runId}`,
+        '--label',
+        `${LAB_LABELS.service}=${service.name}`,
+        volumeName,
+      ],
+      input.signal,
+    )
+    input.volumes.push(volumeName)
+    const readonly = mount.readOnly ? ',readonly' : ''
+    mountArgs.push('--mount', `type=volume,source=${volumeName},target=${mount.target}${readonly}`)
+  }
+  return mountArgs
+}
+
+/** Physical bound on the container-state excerpt folded into a boot failure (healthcheck output can be large). */
+const LAB_EXIT_DIAGNOSTIC_BYTES = 4_096
+/** Wall-clock bound on the post-failure `docker inspect` (the boot signal may already be spent). */
+const LAB_EXIT_INSPECT_TIMEOUT_MS = 5_000
+
+const labContainerStateSchema = z.object({
+  Status: z.string(),
+  ExitCode: z.number(),
+  OOMKilled: z.boolean(),
+  Error: z.string().optional(),
+  Health: z
+    .object({
+      Status: z.string(),
+      Log: z
+        .array(z.object({ ExitCode: z.number(), Output: z.string() }))
+        .nullable()
+        .optional(),
+    })
+    .nullable()
+    .optional(),
+})
+
+/**
+ * Rewraps a lab container boot failure with the container's `State` (status, exit code, OOM kill, engine error, last
+ * healthcheck output) read BEFORE the container is removed, so an early exit is never an opaque bridge-IP error.
+ * An inspect failure is reported in the message instead of being swallowed.
+ */
+export async function withLabContainerExitDiagnostics(
+  docker: DockerRunner,
+  containerName: string,
+  err: unknown,
+): Promise<Error> {
+  const message = err instanceof Error ? err.message : String(err)
+  let detail: string
+  try {
+    const raw = await docker(
+      ['inspect', '--type', 'container', '--format', '{{json .State}}', containerName],
+      AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS),
+    )
+    const state = labContainerStateSchema.parse(JSON.parse(raw.trim()) as unknown)
+    const parts = [
+      `status=${state.Status}`,
+      `exitCode=${state.ExitCode}`,
+      `oomKilled=${state.OOMKilled}`,
+    ]
+    if (state.Error) parts.push(`error=${JSON.stringify(state.Error)}`)
+    const lastProbe = state.Health?.Log?.at(-1)
+    if (state.Health) parts.push(`health=${state.Health.Status}`)
+    if (lastProbe)
+      parts.push(
+        `lastHealthcheck(exit=${lastProbe.ExitCode})=${JSON.stringify(lastProbe.Output.trim())}`,
+      )
+    detail = parts.join(' ')
+  } catch (inspectErr) {
+    detail = `state unavailable: ${inspectErr instanceof Error ? inspectErr.message : String(inspectErr)}`
+  }
+  const bytes = Buffer.from(detail, 'utf8')
+  if (bytes.length > LAB_EXIT_DIAGNOSTIC_BYTES) {
+    detail =
+      `${bytes.subarray(0, LAB_EXIT_DIAGNOSTIC_BYTES).toString('utf8')}` +
+      `… [truncated ${bytes.length - LAB_EXIT_DIAGNOSTIC_BYTES} bytes]`
+  }
+  return new Error(`${message} (lab container ${containerName}: ${detail})`, { cause: err })
 }

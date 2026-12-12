@@ -67,6 +67,11 @@ export interface CustodyHost {
     liveness: LivenessTemplate,
     headers: Record<string, string> | null,
   ): Promise<LivenessProbeOutcome>
+  /**
+   * Credential-free GET of the template (no persona, no redirect following): the anonymous control that keeps a
+   * public route out of the liveness witnesses. Answers the status, `null` when the probe failed (reported).
+   */
+  probeAnonymous(liveness: LivenessTemplate): Promise<number | null>
   registerSecret(label: string, value: string): void
   event(kind: string, message: string, detail: Record<string, unknown>): void
   reauthSignal(): AbortSignal
@@ -95,19 +100,19 @@ export function createCustodyHost(io: {
   now(): number
 }): CustodyHost {
   const { request } = io
+  const probeOf = (liveness: LivenessTemplate): BrokerHttpRequest => ({
+    origin: liveness.origin,
+    method: 'GET',
+    pathAndQuery: liveness.pathAndQuery,
+    disableAutoReauth: true,
+    probeClass: PERSONA_LIVENESS_PROBE_CLASS,
+    ...(request.runId !== undefined ? { runId: request.runId } : {}),
+    ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
+    ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
+  })
   return {
     probe: async (liveness, headers) => {
-      const probe: BrokerHttpRequest = {
-        origin: liveness.origin,
-        method: 'GET',
-        pathAndQuery: liveness.pathAndQuery,
-        personaHandle: io.personaHandle,
-        disableAutoReauth: true,
-        probeClass: PERSONA_LIVENESS_PROBE_CLASS,
-        ...(request.runId !== undefined ? { runId: request.runId } : {}),
-        ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
-        ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
-      }
+      const probe: BrokerHttpRequest = { ...probeOf(liveness), personaHandle: io.personaHandle }
       try {
         return livenessProbeOutcome((await io.send(probe, headers)).status, true)
       } catch (err) {
@@ -120,6 +125,18 @@ export function createCustodyHost(io: {
           },
         )
         return 'inconclusive'
+      }
+    },
+    probeAnonymous: async liveness => {
+      try {
+        return (await io.send({ ...probeOf(liveness), followRedirects: false }, null)).status
+      } catch (err) {
+        io.event(
+          'broker.persona_liveness_anonymous_probe_failed',
+          'Persona liveness anonymous control failed; witness untrusted.',
+          { persona: io.personaHandle, errorClass: reauthErrorClass(err) },
+        )
+        return null
       }
     },
     registerSecret: io.registerSecret,

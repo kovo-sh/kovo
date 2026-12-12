@@ -16,6 +16,11 @@
  * structured tool error (exit 2).
  */
 import type { Tool } from '@earendil-works/pi-ai'
+import {
+  DEFAULT_SHELL_TIMEOUT_MS,
+  MAX_SHELL_TIMEOUT_MS,
+  MIN_SHELL_TIMEOUT_MS,
+} from '../../core/budgets/run-safety-budgets-shell.ts'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   renderKovoRunExploreArgs,
@@ -26,6 +31,7 @@ import {
   hasProveStep,
   isProveArgv,
   parseCodingSwarmCommand,
+  type ParsedCodingSwarmCommand,
   stripHeredocBodies,
 } from './builtin-command-parser.ts'
 import { renderKovoRunDiscoveryLine } from './kovo-run-render.ts'
@@ -41,6 +47,37 @@ export const usageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 
  * invocations only reach the host through the workspace relay shims (no workspace, no relay).
  */
 export type ShellHostBuiltins = 'none' | 'relayed'
+
+/**
+ * The shell deadline class of one command: `relayed_prove` = a relayed command whose visible steps include a
+ * `kovo-run --prove` (`hasProveStep`: two kernel-settled rounds served host-side while the sandbox shell waits).
+ */
+export type ShellTimeoutClass = 'default' | 'relayed_prove'
+
+/**
+ * The explicit `timeoutMs` of one sandbox shell call. A `relayed_prove` command gets the registered shell ceiling
+ * (`MAX_SHELL_TIMEOUT_MS`) capped by the run's remaining wall time (`deadlineMs`, epoch ms; absent = unbounded) and
+ * floored at `MIN_SHELL_TIMEOUT_MS`, so the shell is not killed at the plain default while its relayed prove still
+ * runs host-side; every other command keeps `DEFAULT_SHELL_TIMEOUT_MS`.
+ */
+export function shellTimeoutMsOf(
+  timeout: ShellTimeoutClass,
+  deadlineMs: number | undefined,
+  nowMs: number,
+): number {
+  switch (timeout) {
+    case 'default':
+      return DEFAULT_SHELL_TIMEOUT_MS
+    case 'relayed_prove': {
+      const remainingMs = deadlineMs === undefined ? MAX_SHELL_TIMEOUT_MS : deadlineMs - nowMs
+      return Math.max(MIN_SHELL_TIMEOUT_MS, Math.min(MAX_SHELL_TIMEOUT_MS, Math.floor(remainingMs)))
+    }
+    default: {
+      const unhandled: never = timeout
+      throw new Error(`unhandled shell timeout class: ${String(unhandled)}`)
+    }
+  }
+}
 
 /** The refusal of a `relayed` command on a worker without a workspace sandbox (no relay shims to serve it). */
 export const NO_RELAY_USAGE =
@@ -59,6 +96,7 @@ export interface CodingSwarmToolHandlers {
     argv: string[],
     stdin: string | undefined,
     hostBuiltins: ShellHostBuiltins,
+    timeout: ShellTimeoutClass,
   ): Promise<CodingSwarmToolOutput>
   counter(name: string): void
 }
@@ -156,7 +194,8 @@ async function dispatchBash(
       const argv = splitCommandLine(stripHeredocBodies(a.command.trim()))
       if (argv === null) return usageError('bash: unbalanced quotes')
       if (argv.length === 0) return usageError('bash: empty command')
-      return h.shell(a.command, argv, a.stdin, parsed.kind === 'relay' ? 'relayed' : 'none')
+      const hostBuiltins = parsed.kind === 'relay' ? 'relayed' : 'none'
+      return h.shell(a.command, argv, a.stdin, hostBuiltins, timeoutClassOf(parsed))
     }
     default: {
       const unhandled: never = parsed
@@ -164,6 +203,10 @@ async function dispatchBash(
     }
   }
 }
+
+/** Only a relay parse carries builtin steps, so `hasProveStep` alone marks a relayed prove here. */
+const timeoutClassOf = (parsed: ParsedCodingSwarmCommand): ShellTimeoutClass =>
+  hasProveStep(parsed) ? 'relayed_prove' : 'default'
 
 type BashArgs =
   | { readonly command: string; readonly stdin: string | undefined }
@@ -189,8 +232,10 @@ function readBashArgs(rawArgs: string): BashArgs {
  * earlier call settled and before any later one starts — a `kovo-run --prove` (its kernel rounds see exactly the
  * live state the calls before it left; cross-worker proves are serialized host-side by the route-family lease) and a
  * compound command invoking a host builtin through the relay (its builtins run mid-shell and may read the worker's one
- * shared `last-run.out` file a sibling would overwrite). Every other call — including a malformed one, which settles
- * as a usage error without side effects — is `concurrent`.
+ * shared `last-run.out` file a sibling would overwrite). Every relay parse invokes a stateful builtin: every `kovo-run`
+ * (help included) stages `last-run.out` and `kovo-board` writes the board, so no relay call is safely concurrent. A
+ * compound command with no visible builtin is a `shell` parse and already `concurrent`. Every other call — including a
+ * malformed one, which settles as a usage error without side effects — is `concurrent`.
  */
 export type ToolCallScheduling = 'concurrent' | 'ordered'
 

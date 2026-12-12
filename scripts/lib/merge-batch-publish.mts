@@ -10,13 +10,17 @@
  *   - `pushLanding()` pushes the gated landing commit as a plain fast-forward of origin's <base> (never force)
  *     BEFORE the local CAS fast-forward, so a rejected push never leaves a local-only landing. A rejection where
  *     origin really moved (fetched origin tip not contained in the landing) is `rejected`: merge-batch re-gates
- *     the group on top of that origin tip through its moved-base path (`solve`). Any other push failure (offline,
- *     auth) is `failed`: the landing stays local, warns, and the end-of-run push retries it.
+ *     the group on top of that origin tip through its moved-base path (`solve`). Any other push failure (push
+ *     protection, non-fast-forward, auth / offline / timeout) is `failed`: a typed landing incident
+ *     (lib/merge-batch-push-incident.mts) — the landing is refused (FF_FAILED, local <base> untouched), printed once
+ *     as `LANDING_PUSH_BLOCKED reason=<class>`, ledgered for `merge-queue-daemon.mjs --status`, and every later
+ *     landing of the run is refused without a push. Local landings never stack up behind a refusing origin.
  *   - `createLandingPublisher().landed()` runs after the local fast-forward: logs `LANDING_PUSHED`, starts the
  *     async pool sync (`sync-remote-main.mjs --async`), and settles the landed tickets (`onLanded`) so dispatcher
  *     waits see `landed` within one gate of the pass.
- *   - `finish()` is the end-of-run housekeeping: a catch-up push only for unpushed landings, one pool sync when the
- *     final base was not synced yet, and the opt-in post-landing hooks (`runPostLandingHooks`).
+ *   - `finish()` is the end-of-run housekeeping: a catch-up push only for unpushed landings (skipped while blocked;
+ *     a failed catch-up push is an incident too), one pool sync when the final base was not synced yet, and the
+ *     opt-in post-landing hooks (`runPostLandingHooks`).
  * Every hook child runs under a registered timeout (`LANDING_GIT_TIMEOUT_MS` for push / fetch,
  * `WARM_FARM_SYNC_TIMEOUT_MS` for the warm-farm sync): merge-batch holds the merge + queue locks while it publishes,
  * so a stalled remote must fail the hook loudly (`timed out after <n>ms`) instead of wedging the merge train.
@@ -27,6 +31,15 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import type { FastForwardResult, LandingStage } from './merge-batch-landing.mts'
+import {
+  type LandingPushIncident,
+  type PushBlockReason,
+  classifyPushFailure,
+  clearLandingPushIncident,
+  formatLandingPushBlockedLine,
+  readLandingPushIncident,
+  recordLandingPushIncident,
+} from './merge-batch-push-incident.mts'
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -76,7 +89,7 @@ function hookAbort(r: HookResult, timeoutMs: number): string | null {
 export type PushOutcome =
   | { readonly kind: 'pushed' }
   | { readonly kind: 'rejected'; readonly originTip: string }
-  | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'failed'; readonly reason: string; readonly block: PushBlockReason }
 
 export interface PushIo {
   readonly run: RunHook
@@ -96,14 +109,15 @@ export function pushLanding(repo: string, base: string, sha: string, io: PushIo)
   if (p.status === 0) return { kind: 'pushed' }
   const pushWhy = hookAbort(p, io.timeoutMs) ?? `rc=${p.status}: ${lastLine(p.stderr)}`
   const why = `git push origin ${base} ${pushWhy}`
+  const block = classifyPushFailure(`${p.stdout ?? ''}\n${p.stderr ?? ''}`)
   const tracking = `refs/remotes/origin/${base}`
   const f = io.run('git', ['fetch', '--quiet', 'origin', `+refs/heads/${base}:${tracking}`], o)
   if (f.status !== 0) {
     const fetchWhy = hookAbort(f, io.timeoutMs) ?? `failed: ${lastLine(f.stderr)}`
-    return { kind: 'failed', reason: `${why}; fetch ${fetchWhy}` }
+    return { kind: 'failed', reason: `${why}; fetch ${fetchWhy}`, block }
   }
   const originTip = io.revParse(tracking)
-  if (!originTip || io.isAncestor(originTip, sha)) return { kind: 'failed', reason: why }
+  if (!originTip || io.isAncestor(originTip, sha)) return { kind: 'failed', reason: why, block }
   return { kind: 'rejected', originTip }
 }
 
@@ -139,6 +153,8 @@ export interface HookDeps {
   readonly gitTimeoutMs?: number
   readonly warn?: (m: string) => void
   readonly info?: (m: string) => void
+  /** A failed push (default: warn "push manually"); the landing publisher turns it into a landing incident. */
+  readonly onPushFailed?: (f: { readonly block: PushBlockReason; readonly detail: string }) => void
 }
 export interface HookOutcome {
   push?: 'ok' | 'failed'
@@ -161,8 +177,13 @@ export function runPostLandingHooks(opts: HookOpts, deps: HookDeps = {}): HookOu
     out.push = p.status === 0 ? 'ok' : 'failed'
     const abort = hookAbort(p, timeoutMs)
     const why = abort ? `(${abort})` : `(rc=${p.status}): ${lastLine(p.stderr)}`
-    if (p.status !== 0)
-      warn(`--push: git push origin ${opts.base} failed ${why}; landed locally — push manually`)
+    const detail = `git push origin ${opts.base} failed ${why}`
+    if (p.status !== 0 && deps.onPushFailed)
+      deps.onPushFailed({
+        block: classifyPushFailure(`${p.stdout ?? ''}\n${p.stderr ?? ''}`),
+        detail,
+      })
+    else if (p.status !== 0) warn(`--push: ${detail}; landed locally — push manually`)
   }
   if (opts.syncWarmFarm) {
     const bin = process.env.KOVO_SYNC_WARM_FARM_BIN || join(SCRIPTS_DIR, 'sync-warm-farm.sh')
@@ -193,6 +214,8 @@ export interface Landing {
 
 export interface PublisherIo extends PushIo {
   readonly repo: string
+  /** Gate state dir: holds the landing push incident ledger (`LANDING_PUSH_INCIDENT_FILE`). */
+  readonly stateDir: string
   readonly base: string
   /** --push in effect (never on --dry-run). */
   readonly push: boolean
@@ -215,16 +238,50 @@ export type LandOutcome =
 export function createLandingPublisher(io: PublisherIo) {
   let pushedSha = ''
   let syncedSha = ''
+  /** This run's incident: once set, every later landing is refused without a push. */
+  let blocked: LandingPushIncident | null = null
+  /** An incident ledgered by an earlier run: the next landing that reaches origin resolves it. */
+  let carried = readLandingPushIncident(io.stateDir)
+  const refusal = (i: LandingPushIncident): LandOutcome => ({
+    kind: 'refused',
+    ff: {
+      ok: false,
+      status: 'FF_FAILED',
+      reason: `${formatLandingPushBlockedLine(i)}: ${i.detail}`,
+    },
+  })
+  const block = (l: Pick<Landing, 'sha' | 'branches'>, reason: PushBlockReason, detail: string) => {
+    const i: LandingPushIncident = {
+      reason,
+      base: io.base,
+      sha: l.sha,
+      branches: l.branches,
+      detail,
+      at: new Date(io.now()).toISOString(),
+    }
+    blocked = i
+    io.say(formatLandingPushBlockedLine(i))
+    try {
+      recordLandingPushIncident(io.stateDir, i)
+    } catch (err) {
+      io.warn(
+        `landing push incident not ledgered (${err instanceof Error ? err.message : String(err)}); landings halted`,
+      )
+    }
+    return i
+  }
   return {
     /** One landing: `prepare` -> push -> `follow` with --push, else the single `full` flocked fast-forward. */
     land(l: Landing, ff: (stage: LandingStage) => FastForwardResult): LandOutcome {
+      if (blocked) return refusal(blocked) // never a second landing behind a refusing origin
       const pre = ff(io.push ? 'prepare' : 'full')
       if (!pre.ok) return { kind: 'refused', ff: pre }
       const pushed = this.push(l)
       if (pushed?.kind === 'rejected') return { kind: 'rejected', originTip: pushed.originTip }
+      if (pushed?.kind === 'failed')
+        return refusal(blocked ?? block(l, pushed.block, pushed.reason))
       if (pushed) {
-        const r = ff(pushed.kind === 'pushed' ? 'follow' : 'full')
-        if (!r.ok && pushed.kind !== 'pushed') return { kind: 'refused', ff: r }
+        const r = ff('follow')
         const lag = r.ok
           ? ''
           : r.status === 'BASE_MOVED'
@@ -244,10 +301,7 @@ export function createLandingPublisher(io: PublisherIo) {
     push(l: Landing): PushOutcome | null {
       if (!io.push) return null
       const r = pushLanding(io.repo, io.base, l.sha, io)
-      if (r.kind === 'failed')
-        io.warn(
-          `--push: ${r.reason}; landing ${l.sha.slice(0, 8)} stays local until the end-of-run push`,
-        )
+      if (r.kind === 'failed') block(l, r.block, r.reason)
       if (r.kind === 'rejected')
         io.say(
           `LANDING_PUSH_REJECTED group=${l.group} sha=${l.sha} origin=${r.originTip} (re-gating on origin)`,
@@ -265,22 +319,36 @@ export function createLandingPublisher(io: PublisherIo) {
             msSincePass: io.now() - l.passedAt,
           }),
         )
+        if (carried) {
+          clearLandingPushIncident(io.stateDir)
+          io.say(
+            `LANDING_PUSH_UNBLOCKED reason=${carried.reason} sha=${l.sha} (landing reached origin)`,
+          )
+          carried = null
+        }
         io.startSync()
         syncedSha = l.sha
       }
-      // Final once it reached origin (or when nothing is pushed at all); a failed push settles at cycle end.
+      // Final once it reached origin, or when nothing is pushed at all.
       if (!io.push || pushed?.kind === 'pushed') io.onLanded({ branches: l.branches, sha: l.sha })
     },
     /** End-of-run housekeeping over the final landed base. */
     finish(finalSha: string, opts: HookOpts, deps: HookDeps): HookOutcome {
       if (syncedSha !== finalSha) io.startSync()
-      // Nothing to catch up when the final local base is contained in the last pushed landing (a lagging follow).
+      // Nothing to catch up when the final local base is contained in the last pushed landing (a lagging follow);
+      // never push past an open incident of this run.
       const catchUp =
-        io.push && pushedSha !== finalSha && !(pushedSha && io.isAncestor(finalSha, pushedSha))
+        io.push &&
+        !blocked &&
+        pushedSha !== finalSha &&
+        !(pushedSha && io.isAncestor(finalSha, pushedSha))
+      const onPushFailed = (f: { block: PushBlockReason; detail: string }) =>
+        void block({ sha: finalSha, branches: [] }, f.block, f.detail)
       const out = runPostLandingHooks(
         { ...opts, push: catchUp },
-        { ...deps, gitTimeoutMs: io.timeoutMs },
+        { ...deps, gitTimeoutMs: io.timeoutMs, onPushFailed },
       )
+      if (blocked) return { ...out, push: 'failed' }
       return io.push && !catchUp ? { push: 'ok', ...out } : out // every landing already reached origin
     },
   }

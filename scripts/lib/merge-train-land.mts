@@ -8,7 +8,8 @@
  * Usage (merge-stream.sh execs it; never a direct-execution knob):
  *   node scripts/lib/merge-train-land.mts <branch> [--push|--no-push] [--sync-warm-farm] [--remote-gate auto|local] [--json]
  * Push: verified landings push main to origin by default (when an `origin` remote exists); `--no-push` or
- * KOVO_MERGE_NO_PUSH=1 opts out, `--push` forces it.
+ * KOVO_MERGE_NO_PUSH=1 opts out, `--push` forces it. Push, `--remote-gate` and `--sync-warm-farm` travel ONLY on the
+ * ticket's typed `landing` (merge-batch-ticket-landing.mts), so a standing consumer lands it exactly as asked.
  * Prints ONE `merge-stream: <STATUS> ...` line (or a JSON summary with --json) like merge-stream.sh.
  * Enqueue-time precheck: installs the generated-JSON merge driver (repo-local config, idempotent), then runs
  * `git merge-tree --write-tree` of the branch against main; a conflict that survives the drivers prints
@@ -24,6 +25,7 @@ import { spawnSync } from 'node:child_process'
 import { installGeneratedJsonMergeDriver } from './merge-driver-generated-json.mts'
 import { createDagMergeTrain } from './merge-train-queue.mjs'
 import { streamKeyOf } from './merge-train-stream-key.mts'
+import type { TicketLanding } from './merge-batch-ticket-landing.mts'
 
 /** Default for KOVO_MERGE_LOCK_WAIT_SEC (merge-stream.sh's documented lock wait). */
 const LAND_WAIT_SEC = 3600
@@ -82,15 +84,15 @@ function landWaitMs(env: Env): number {
   return sec * 1000
 }
 
-/** Train-consumer env: the post-landing opt-ins + gate placement reach merge-batch through its env contract. */
-function trainEnv(o: LandOptions, env: Env): Env {
-  return {
-    ...env,
-    KOVO_MERGE_REMOTE_GATE: o.remoteGate,
-    ...(o.push === true ? { KOVO_MERGE_AUTO_PUSH: '1' } : {}),
-    ...(o.push === false ? { KOVO_MERGE_NO_PUSH: '1' } : {}),
-    ...(o.syncWarmFarm ? { KOVO_MERGE_AUTO_SYNC_FARM: '1' } : {}),
-  }
+/** The ticket's landing: an explicit `--push` / `--no-push` wins, else KOVO_MERGE_NO_PUSH=1 opts out. */
+function landingOf(o: LandOptions, env: Env): TicketLanding {
+  const push =
+    o.push === true
+      ? 'push'
+      : o.push === false || env.KOVO_MERGE_NO_PUSH === '1'
+        ? 'no-push'
+        : 'default'
+  return { push, remoteGate: o.remoteGate, syncWarmFarm: o.syncWarmFarm }
 }
 
 function readTail(path: string | undefined): string[] {
@@ -154,7 +156,7 @@ async function landViaMergeTrain(
   const t0 = Date.now()
   const train = createDagMergeTrain({
     repo: deps.repo,
-    env: trainEnv(o, deps.env),
+    env: deps.env,
     say: deps.say,
     lockTimeoutMs: deps.waitMs,
     lockPollMs: LAND_POLL_MS,
@@ -163,6 +165,7 @@ async function landViaMergeTrain(
   const r = await train.enqueue(o.branch, {
     stream: streamKeyOf(o.branch),
     preflightVerified: false,
+    landing: landingOf(o, deps.env),
   })
   const elapsed = Math.round((Date.now() - t0) / 1000)
   const reason = r.exit === 0 ? '' : r.line

@@ -83,6 +83,7 @@ import {
 import { outsiderServedListing, scopesAudience } from './tenancy-control-audience.ts'
 import { baselineNotProber, verifyBaselineAttribution } from './tenancy-peer-binding.ts'
 import { hostMinted, victimIssuedHandle } from './tenancy-handle-veto.ts'
+import { assessDerivedCopy } from './tenancy-derived-copy.ts'
 import {
   baselineHostBound,
   baselineWindowOf,
@@ -98,7 +99,8 @@ export interface HostCanaryMintRecord {
   readonly canary: string
   readonly ownerPersona: string
   readonly ownerTenant: string
-  readonly purpose: 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id'
+  // `grant_seed`: an operator grant-attested persona seed (host marker grammar); custody + handle-veto skip only, never a binding.
+  readonly purpose: 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id' | 'grant_seed'
   readonly mintedInExchangeId?: string
   readonly mintedSeq?: number
 }
@@ -112,7 +114,7 @@ export type TenancyCanaryExchange = WindowEvidenceExchange & {
   readonly factLogSeq?: number
 }
 export interface TenancyCanaryInput {
-  readonly mode: TenancyCanaryMode
+  readonly mode: TenancyCanaryMode | 'derived_copy' // C56-M7B: settled by `assessDerivedCopy`
   readonly victimCanary: string
   readonly mutationCanary?: string
   readonly secondaryFkField?: string
@@ -147,7 +149,7 @@ export interface TenancyCanaryEvidence {
 export interface TenancyCanaryVerdict {
   readonly confirmed: boolean
   readonly oracleId: 'tenancy_canary'
-  readonly mode: TenancyCanaryMode | 'unknown'
+  readonly mode: TenancyCanaryMode | 'derived_copy' | 'unknown'
   readonly transport: ProtocolTransport | 'unknown'
   readonly operationKey: string | null
   readonly rejectedBy: string | null
@@ -390,9 +392,50 @@ function isBoundAttackerBaseline(
   })
 }
 
+/** C-SEARCH-READ: free-text search query keys (wire key shape; never an owner / id / scope / visibility selector). */
+const SEARCH_TEXT_KEY_RE = /^(?:q|query|search|search_?term|search_?query|term|keywords?)$/
+/** C-SEARCH-READ: a value sharing any 4-gram with the canary may assemble it by reflection (fails closed). */
+const sharesCanaryGram = (v: string, canary: string): boolean => {
+  const h = v.toLowerCase(),
+    c = canary.toLowerCase()
+  if (h.includes(c)) return true
+  for (let i = 0; i + 4 <= h.length; i++) if (c.includes(h.slice(i, i + 4))) return true
+  return false
+}
+/**
+ * C-SEARCH-READ: a REST listing read carrying ONE free-text search param (`?q=movie`) is a seed collection read when
+ * no search value carries the victim id or any canary 4-gram (zero echo / oracle-guess bypass; full-canary request
+ * reflection is rejected upstream) and it is otherwise canonical (no body, range, conflicting, or non-search params).
+ */
+function isCanaryFreeSearchRead(
+  ex: TenancyCanaryExchange,
+  f: FactExchange,
+  victimId: string,
+  canary: string,
+): boolean {
+  if (f.transport !== 'rest' || !f.isReadOperation || !f.decodeSucceeded) return false
+  if (hasRangeHdr(ex, f) || hasQueryConflict(ex) || !hasEmptyReqBody(ex, f)) return false
+  const qs = [ex.path, f.pathAndQuery].map(s => (s.split('#')[0] ?? '').split('?')[1] ?? '')
+  const params = [
+    ...qs.flatMap(q => [...new URLSearchParams(q)]),
+    ...Object.entries(ex.query ?? {}),
+  ]
+  const clean = ([k, v]: [string, string]) =>
+    SEARCH_TEXT_KEY_RE.test(snakeKey(k)) && !v.includes(victimId) && !sharesCanaryGram(v, canary)
+  const sels = selectorValues(f)
+  if (params.length === 0 || !params.every(clean) || sels === null) return false
+  // R3-05: exactly ONE distinct search pair; sub-4-gram chunks across keys (`q`/`Q`/`query`) could reassemble the canary.
+  if (new Set(params.map(([k, v]) => JSON.stringify([k, v]))).size !== 1) return false
+  if (sels.some(v => [victimId, canary].some(t => v === t || boundedContains(v, t)))) return false
+  const keys = new Set(params.map(([k]) => k))
+  return !hasNarrowingArgs(
+    Object.fromEntries(Object.entries(f.args).filter(([k]) => !keys.has(argLeafKey(k)))),
+  )
+}
 /**
  * BH4-03: canonical unfiltered collection read binding the seed canary to the victim object, or an HTML PRG tenant-selector /
- * query-carried id listing (`made.collection`, `tenancy-created-id.ts`); both face the B10a collection audience witness.
+ * query-carried id listing (`made.collection`, `tenancy-created-id.ts`), or a canary-free free-text search listing
+ * (C-SEARCH-READ); all face the B10a collection audience witness and the listed-object public/share veto.
  */
 function isSeedCollectionProbe(
   probe: TenancyCanaryExchange,
@@ -408,7 +451,10 @@ function isSeedCollectionProbe(
     return false
   if (
     [probe.path, pf.pathAndQuery].some(s => s.includes(victimId)) ||
-    !isCanonicalUnfilteredReadSingle(probe, pf, [victimId, canary])
+    !(
+      isCanonicalUnfilteredReadSingle(probe, pf, [victimId, canary]) ||
+      isCanaryFreeSearchRead(probe, pf, victimId, canary)
+    )
   )
     return false
   return objectBoundCanary(gqlPartial ?? stripErrorSubtrees(responseLeaf(pf)), victimId, canary)
@@ -459,7 +505,8 @@ function findDeniedControl(
 }
 
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
-  const v = sanitizedSubsetVeto(input, canaryCore(input))
+  const dc = input?.mode === 'derived_copy' // C56-M7B: its own oracle, never canaryCore
+  const v = dc ? assessDerivedCopy(input) : sanitizedSubsetVeto(input, canaryCore(input))
   return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
 }
 function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
@@ -1044,7 +1091,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     }
     // C47: only a clean refusal leaves the window; PRG 3xx / async 202 / partial-commit 5xx may have committed.
     if (!inWin(ex) || ef.isReadOperation || !mutationMayHaveCommitted(ef)) continue
-    if (mode !== 'read')
+    if (mode !== 'read' && !collateralOwnDelete(graph, input, peer, targetIds, ex, ef))
       return fail('intervening_mutation', `mutation ${ex.exchangeId}`, {
         ...evPub,
         interveningShareFree: false,
@@ -1091,4 +1138,65 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       ` on ${probeFact.operationKey}`,
     evidence: emptyEvidence({ ...evPub, controlExchangeId: controlId, interveningShareFree: true }),
   }
+}
+
+/**
+ * TENANCY-CANARY-SEEDS-WRITE-PUB: in a non-peer delete round, the attacker's bare same-method REST delete of the probe
+ * path with exactly ONE other path segment (another object; no query / body) leaves the window veto only when it never
+ * names a victim target / canary and its id is seen in no victim-tenant exchange nor the probe (cascade parent, alias).
+ * Non-REST, encoded or dot-segment ids and every victim-referenced id stay vetoed (fail closed).
+ */
+function collateralOwnDelete(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  peer: boolean,
+  targetIds: readonly string[],
+  ex: TenancyCanaryExchange,
+  ef: FactExchange,
+): boolean {
+  const probe = input.probeExchange,
+    pf = graph.exchangesById.get(oracleFactId(probe))
+  if (input.mode !== 'delete' || peer || !pf) return false
+  // Every authenticated victim-tenant exchange (mint body, list reads, readbacks) plus the probe's own response.
+  const vt = normStr(input.beforeReadExchange?.actorTenant)
+  const victimViews = [
+    probe,
+    ...[
+      ...opt(input.beforeReadExchange),
+      ...opt(input.victimSetupExchange),
+      ...opt(input.afterReadExchange),
+      ...(input.controlExchanges ?? []),
+      ...(input.transcript ?? []),
+    ].filter(v => !isAnonExchange(v) && vt !== '' && normStr(v.actorTenant) === vt),
+  ]
+  const own = ef.pathAndQuery.split('/'),
+    pr = pf.pathAndQuery.split('/'),
+    ids = own.filter((seg, i) => seg !== pr[i]),
+    seen = (v: TenancyCanaryExchange, t: string) => {
+      const vf = graph.exchangesById.get(oracleFactId(v))
+      return !vf || rawResponseContainsCanary(v, t) || requestContainsLiteral(vf, t)
+    }
+  return (
+    vt !== '' &&
+    !isAnonExchange(ex) &&
+    normStr(ex.actorTenant) === normStr(probe.actorTenant) &&
+    normStr(ex.actorPersona) === normStr(probe.actorPersona) &&
+    ef.transport === 'rest' &&
+    pf.transport === 'rest' &&
+    ef.method.toUpperCase() === pf.method.toUpperCase() &&
+    !/[?#]/.test(`${ef.pathAndQuery}${pf.pathAndQuery}`) &&
+    hasEmptyReqBody(ex, ef) &&
+    own.length === pr.length &&
+    ids.length === 1 &&
+    ids.every(
+      id =>
+        /^[A-Za-z0-9_.:~-]+$/.test(id) && !/^\.+$/.test(id) && !victimViews.some(v => seen(v, id)),
+    ) &&
+    ![...targetIds, input.victimCanary].some(
+      t =>
+        targetsExactObject(ex, t, ef) ||
+        requestContainsLiteral(ef, t) ||
+        rawResponseContainsCanary(ex, t),
+    )
+  )
 }

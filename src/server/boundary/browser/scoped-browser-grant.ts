@@ -148,6 +148,8 @@ function toAction(step: RuntimeBrowserStep): BrowserInteractiveAction {
   switch (step.kind) {
     case 'click':
       return { type: 'click', selector: step.selector }
+    case 'hover':
+      return { type: 'hover', selector: step.selector }
     case 'fill':
       return { type: 'fill', selector: step.selector, value: step.value }
     case 'selectOption':

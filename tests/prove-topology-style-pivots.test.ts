@@ -1,6 +1,7 @@
 /**
  * Rung-1 (`<5s`, `$0`, real loopback) pins for three prove-host pivots:
- *   (a) a < 2-tenant run with no equal-rank peer pair refuses tenancy write / delete / secondary_fk_write at preflight
+ *   (a) a < 2-tenant run with no equal-rank peer pair refuses tenancy write / delete / secondary_fk_write /
+ *       derived_copy at preflight
  *       (`topology_incompatible_oracle`, no request sent) while `cross_tenant_read` stays open
  *       (`c49_fp_single_tenant_unauth_vs_same_tenant`: anonymous single-tenant disclosure still reaches the kernel);
  *   (b) a `query_differential` round whose minted quote style trips `identical_error_envelopes` on a 2xx baseline is
@@ -53,12 +54,13 @@ describe('(a) 1-tenant topology preflight refusal', () => {
     assert.equal(tenantCountOf([]), 0)
   })
 
-  test('write / delete / secondary_fk_write are refused below 2 tenants with a pivot', () => {
+  test('write / delete / secondary_fk_write / derived_copy are refused below 2 tenants with a pivot', () => {
     for (const [oracle, mode] of [
       ['cross_tenant_write', undefined],
       ['cross_tenant_write', 'delete'],
       ['singleton_subresource_write', undefined],
       ['cross_tenant_read', 'secondary_fk_write'],
+      ['tenancy_canary', 'derived_copy'],
     ] as const) {
       for (const tenants of [0, 1]) {
         const out = lint(oracle, tenants, mode)
@@ -83,6 +85,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
   test('2 tenants (and non-tenancy oracles) are never refused on topology', () => {
     assert.equal(lint('cross_tenant_write', 2), null)
     assert.equal(lint('cross_tenant_write', 2, 'delete'), null)
+    assert.equal(lint('tenancy_canary', 2, 'derived_copy'), null) // pmr-bc7858561b15: a registered mode
     assert.equal(lint('intra_tenant_rbac', 1), null)
     assert.equal(lint('missing_authentication', 1), null)
   })
