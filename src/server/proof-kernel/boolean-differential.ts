@@ -163,7 +163,7 @@ const SQL_BREAKOUT_CLOSE_PARENS_RE = /^\)*$/
 const SQL_BREAKOUT_CAST_TYPE_RE = /^[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*$/
 const SQL_BREAKOUT_CAST_SUFFIX_RE = /::[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*$/
 const SQL_BREAKOUT_COMMENT_TAIL_RE = /^(?:|-- ?|#|\/\*)$/
-const HOST_PAIR_OPERAND_RE = /^[1-9][0-9]*$/
+const HOST_PAIR_OPERAND_RE = /^[1-9][0-9]{3}$/
 const STANDALONE_EMPTY_BASE_PRED_RE =
   /^\s*(?:['")]*\s*(?:AND|OR|&&|\|\|)\s*)?(?:NOT\s+)?\(?\s*(?:\d+\s*(?:==|=|!=|<>)\s*\d+(?:\s*[+-]\s*\d+)?|['"][^'"]*['"]\s*(?:==|=|!=|<>)\s*['"][^'"]*['"]?|(?:TRUE|FALSE))\s*\)?\s*(?:--[^\r\n]*|#[^\r\n]*|\/\*[\s\S]*?\*\/)?\s*$/i
 const XML_TAG_RE = /^[a-z_][\w:.-]*$/
@@ -274,7 +274,7 @@ export function buildBooleanPairChallengeBase(
           : {}),
       })
     : undefined
-  let d1: number, d2: number, d3: number, challengeId: string
+  let lead: number, x: number, y: number, tail: number, challengeId: string
   const mintedAtMs = 0
   if (options.deterministicKey) {
     const breakoutKey = breakout
@@ -286,23 +286,25 @@ export function buildBooleanPairChallengeBase(
         'utf8',
       )
       .digest()
-    d1 = (digest[0]! % 9) + 1
-    d2 = ((d1 + (digest[1]! % 8)) % 9) + 1
-    d3 = digest[2]! % 10
+    lead = (digest[0]! % 9) + 1
+    x = digest[1]! % 10
+    y = (x + 1 + (digest[2]! % 9)) % 10
+    tail = digest[3]! % 100
     challengeId = `bool_${digest.subarray(0, 16).toString('hex')}`
   } else {
-    d1 = randomInt(1, 10)
-    d2 = ((d1 + randomInt(0, 8)) % 9) + 1
-    d3 = randomInt(0, 10)
+    lead = randomInt(1, 10)
+    x = randomInt(0, 10)
+    y = (x + randomInt(1, 10)) % 10
+    tail = randomInt(0, 100)
     challengeId = `bool_${randomUUID()}`
   }
-  // Token-symmetric arms (Run 3 CWE-89 FP): true `hi>=lo`, false `hi=lo`; see `verifyHostBooleanPairShape`.
-  const [a, b] = [d1 * 100 + d2 * 10 + d3, d2 * 100 + d1 * 10 + d3]
-  const [hi, lo] = a > b ? [`${a}`, `${b}`] : [`${b}`, `${a}`]
+  // Pattern-symmetric arms (Run 3 CWE-89 FP v3): true `a=a AND b=b`, false `a=b AND b=a`; see `verifyHostBooleanPairShape`.
+  const t2 = `${tail}`.padStart(2, '0')
+  const [a, b] = [`${lead}${x}${t2}`, `${lead}${y}${t2}`]
   const frame = hostPairFrame(style, breakout)
   if (!frame) throw new Error('mintBooleanPair requires a supported style.')
-  const trueSuffix = hostPairSuffix(frame, hi, lo, '>=')
-  const falseSuffix = hostPairSuffix(frame, hi, lo, '=')
+  const trueSuffix = hostPairSuffix(frame, [a, a, b, b])
+  const falseSuffix = hostPairSuffix(frame, [a, b, b, a])
   return {
     challengeId,
     baseValue,
@@ -323,7 +325,7 @@ interface HostPairFrame {
   readonly tail: string
 }
 
-/** Breakout: framing / bare operands / comment tail; quoted: `' AND 'a'<op>'b'--`; numeric: ` AND a<op>b`. */
+/** Breakout: framing / bare operands / comment tail; quoted: `' AND 'a'='b' AND 'c'='d'--`; numeric: ` AND a=b AND c=d`. */
 function hostPairFrame(
   style: BooleanPairStyle | undefined,
   breakout: NormalizedSqlBooleanBreakout | null,
@@ -334,15 +336,19 @@ function hostPairFrame(
   return q === null ? null : { lead: q, quote: q, tail: '--' }
 }
 
-const hostPairSuffix = (f: HostPairFrame, a: string, b: string, op: '>=' | '='): string =>
-  `${f.lead} AND ${f.quote}${a}${f.quote}${op}${f.quote}${b}${f.quote}${f.tail}`
+type HostPairOperands = readonly [string, string, string, string]
+const hostPairSuffix = (f: HostPairFrame, [w, x, y, z]: HostPairOperands): string => {
+  const q = f.quote
+  return `${f.lead} AND ${q}${w}${q}=${q}${x}${q} AND ${q}${y}${q}=${q}${z}${q}${f.tail}`
+}
 
 /**
- * Exact host-minted pair shape (Run 3 CWE-89 FP): ONE comparison over the same two operands in the same order on both
- * arms (identical word-token multiset, token order and trigram set), true `a>=b` vs false `a=b` with `a > b` of equal
- * width. Every false-arm character also occurs in the true arm, which is one byte longer, so a character / length
- * filter that refuses the false arm refuses the true arm too (no confirmation). Re-derives both arms byte-for-byte from
- * the stored style / breakout; any other layout (legacy `a=a` / `a=b`, swapped or repeated operands) fails closed.
+ * Exact host-minted pair shape (Run 3 CWE-89 FP v3): two equalities over two 4-digit operands `a != b` that share the
+ * leading digit and the trailing two digits (they differ only in the second digit); true `a=a AND b=b`, false
+ * `a=b AND b=a`. Both arms carry the same byte length, character multiset, word-token multiset, `pg_trgm` trigram
+ * multiset (also across the `=` / ` AND ` boundaries) and operator adjacency (two operand-equals-operand comparisons,
+ * one ` AND `, no `<` / `>` / `-`), so no character, token, trigram or comparison-pattern filter can refuse one arm
+ * only. Re-derives both arms byte-for-byte from the stored style / breakout; any other layout fails closed.
  */
 export function verifyHostBooleanPairShape(
   pair: HostMintedBooleanPairLike,
@@ -352,17 +358,23 @@ export function verifyHostBooleanPairShape(
     pair.sqlBreakout !== undefined ? resolveSqlBooleanBreakout(pair.style, pair.sqlBreakout) : null
   const frame = hostPairFrame(pair.style ?? 'numeric', breakout)
   if (!frame || (pair.sqlBreakout !== undefined && !breakout) || !pair.baseValue.trim()) return bad
-  const head = `${pair.baseValue}${frame.lead} AND ${frame.quote}`
-  const foot = `${frame.quote}${frame.tail}`
+  const q = frame.quote
+  const head = `${pair.baseValue}${frame.lead} AND ${q}`
+  const foot = `${q}${frame.tail}`
   const t = pair.trueValue
   if (!t.startsWith(head) || !t.endsWith(foot) || t.length < head.length + foot.length) return bad
-  const ops = t.slice(head.length, t.length - foot.length).split(`${frame.quote}>=${frame.quote}`)
-  const [a = '', b = ''] = ops
-  if (ops.length !== 2 || a.length !== b.length || !(a > b)) return bad
+  const conj = t.slice(head.length, t.length - foot.length).split(`${q} AND ${q}`)
+  if (conj.length !== 2) return bad
+  const [[a = '', a2 = '', ...ra] = [], [b = '', b2 = '', ...rb] = []] = conj.map(c =>
+    c.split(`${q}=${q}`),
+  )
+  if (ra.length || rb.length || a !== a2 || b !== b2 || a === b) return bad
   if (!HOST_PAIR_OPERAND_RE.test(a) || !HOST_PAIR_OPERAND_RE.test(b)) return bad
+  if (a[0] !== b[0] || a.slice(2) !== b.slice(2)) return bad
   const ok =
-    t === `${pair.baseValue}${hostPairSuffix(frame, a, b, '>=')}` &&
-    pair.falseValue === `${pair.baseValue}${hostPairSuffix(frame, a, b, '=')}`
+    t === `${pair.baseValue}${hostPairSuffix(frame, [a, a, b, b])}` &&
+    pair.falseValue === `${pair.baseValue}${hostPairSuffix(frame, [a, b, b, a])}` &&
+    hasEqualLengthAndCharMultiset(t, pair.falseValue)
   return ok ? { ok: true } : bad
 }
 export function stepToBooleanArm(s: ImpactStep): BooleanDifferentialArm {

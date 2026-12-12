@@ -494,7 +494,7 @@
             "requestHeaders": {
               "content-type": "multipart/form-data; boundary=kovoQA"
             },
-            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '740'>='470'--\r\n--kovoQA--\r\n",
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7404' AND '7904'='7904'--\r\n--kovoQA--\r\n",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
@@ -509,7 +509,7 @@
             "requestHeaders": {
               "content-type": "multipart/form-data; boundary=kovoQA"
             },
-            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '740'='470'--\r\n--kovoQA--\r\n",
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7904' AND '7904'='7404'--\r\n--kovoQA--\r\n",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
@@ -526,7 +526,7 @@
             "requestHeaders": {
               "content-type": "multipart/form-data; boundary=kovoQA"
             },
-            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '512'>='152'--\r\n--kovoQA--\r\n",
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5126' AND '5826'='5826'--\r\n--kovoQA--\r\n",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
@@ -541,7 +541,7 @@
             "requestHeaders": {
               "content-type": "multipart/form-data; boundary=kovoQA"
             },
-            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '512'='152'--\r\n--kovoQA--\r\n",
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5826' AND '5826'='5126'--\r\n--kovoQA--\r\n",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"

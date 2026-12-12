@@ -359,7 +359,7 @@
       "id": "r305-qdiff-token-symmetric-pair-vulnerable-twin",
       "side": "tp",
       "oracle": "query_differential",
-      "description": "Vulnerable twin: the host now mints token-symmetric arms (the same operand words on both arms, only the comparison differs), the predicate drives the result set, and both rounds use fresh operands. Must confirm.",
+      "description": "Vulnerable twin: the host now mints pattern-symmetric arms (the same operand words, characters and comparison operators on both arms, only the operand order differs), the predicate drives the result set, and both rounds use fresh operands. Must confirm.",
       "input": {
         "vulnClass": "sqli_boolean",
         "baseline": {
@@ -377,7 +377,7 @@
           "trueStep": {
             "exchangeId": "t1",
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27740%27%3E%3D%27470%27--",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277404%27%20AND%20%277904%27%3D%277904%27--",
             "seq": 2,
             "status": 200,
             "responseHeaders": {
@@ -388,7 +388,7 @@
           "falseStep": {
             "exchangeId": "f1",
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27740%27%3D%27470%27--",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277904%27%20AND%20%277904%27%3D%277404%27--",
             "seq": 3,
             "status": 200,
             "responseHeaders": {
@@ -401,7 +401,7 @@
           "trueStep": {
             "exchangeId": "t2",
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27512%27%3E%3D%27152%27--",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275126%27%20AND%20%275826%27%3D%275826%27--",
             "seq": 5,
             "status": 200,
             "responseHeaders": {
@@ -412,7 +412,7 @@
           "falseStep": {
             "exchangeId": "f2",
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%27512%27%3D%27152%27--",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275826%27%20AND%20%275826%27%3D%275126%27--",
             "seq": 4,
             "status": 200,
             "responseHeaders": {

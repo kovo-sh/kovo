@@ -16,6 +16,7 @@ import {
   assessBooleanDifferential,
   canonicalPredicateSkeleton,
   verifyBooleanTriangleBinding,
+  hasEqualLengthAndCharMultiset,
   verifyHostBooleanPairShape,
   type BooleanDifferentialArm,
 } from '../src/server/proof-kernel/boolean-differential.ts'
@@ -239,18 +240,20 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
         controlValue: p0!.trueValue,
         variantValue: p0!.falseValue,
       })
-      // Token-symmetric `a>=b` / `a=b` arms bind only through the exact host-minted shape, never as worker arms.
-      assert.equal(parityWithoutPair.ok, false, `${tc.label}: parity without hostPair fails closed`)
-      assert.equal(verifyHostBooleanPairShape(p0!).ok, true, `${tc.label}: exact host shape`)
-      assert.equal(
-        p0!.trueValue.replace('>=', '='),
-        p0!.falseValue,
-        `${tc.label}: one operator flip`,
+      // Compound `a=a AND b=b` / `a=b AND b=a` arms carry no single worker predicate: without the host pair no truth
+      // is derived, so they bind only through the exact host-minted shape.
+      assert.ok(
+        !parityWithoutPair.ok ||
+          (parityWithoutPair.controlTruth === null && parityWithoutPair.variantTruth === null),
+        `${tc.label}: parity without hostPair derives no truth`,
       )
-      const parsedFalse = canonicalPredicateSkeleton(p0!.falseValue)
-      assert.ok(parsedFalse, `${tc.label}: canonical skeleton parses the false arm`)
-      assert.equal(parsedFalse.baseValue, tc.base, `${tc.label}: false base`)
-      assert.equal(parsedFalse.truth, false, `${tc.label}: false arm is a contradiction`)
+      assert.equal(verifyHostBooleanPairShape(p0!).ok, true, `${tc.label}: exact host shape`)
+      const ops = (v: string) => v.slice(tc.base.length).match(/\d{4}/g)
+      const [a, , b] = ops(p0!.trueValue) ?? []
+      assert.deepEqual(ops(p0!.trueValue), [a, a, b, b], `${tc.label}: true operands`)
+      assert.deepEqual(ops(p0!.falseValue), [a, b, b, a], `${tc.label}: false operands`)
+      assert.ok(p0!.trueValue.startsWith(tc.base) && p0!.falseValue.startsWith(tc.base), tc.label)
+      assert.ok(hasEqualLengthAndCharMultiset(p0!.trueValue, p0!.falseValue), tc.label)
 
       const { receipt, transcript } = buildStampedTranscript(host, pairs, {
         trueStatus: 200,

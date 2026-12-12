@@ -76,9 +76,10 @@ function evaluateNumericFilter(rawId: string): readonly Doc[] {
   const plain = /^(\d+)$/.exec(rawId.trim())
   if (plain) return DOCS.filter(d => d.id === Number(plain[1]))
   if (state.clean) return []
-  const inj = /^(\d+)\s+AND\s+(\d+)\s*(>?=)\s*(\d+)$/i.exec(rawId.trim())
+  // `N AND a=b AND c=d` (host-minted pattern-symmetric conjunction).
+  const inj = /^(\d+)((?:\s+AND\s+\d+\s*=\s*\d+)+)$/i.exec(rawId.trim())
   if (!inj) return []
-  const holds = inj[3] === '=' ? inj[2] === inj[4] : Number(inj[2]) >= Number(inj[4])
+  const holds = [...inj[2]!.matchAll(/(\d+)\s*=\s*(\d+)/g)].every(m => m[1] === m[2])
   return holds ? DOCS.filter(d => d.id === Number(inj[1])) : []
 }
 

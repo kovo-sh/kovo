@@ -51,7 +51,7 @@ function mkStep(overrides: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' |
 // 1. R4-C-1: Mandatory host-minted stamped boolean pairs on boolean & status_differential
 // ============================================================================
 
-test('R4-C-1: HostMintedOracle.mintBooleanPair enforces non-empty base, one operator flip, and false-arm char subset', () => {
+test('R4-C-1: HostMintedOracle.mintBooleanPair enforces non-empty base and pattern-symmetric arms', () => {
   const oracle = new HostMintedOracle()
   const runId = 'run-r4-c1-unit'
   assert.throws(() => oracle.mintBooleanPair('', { binding: { runId } }), /non-empty baseValue/i)
@@ -59,13 +59,17 @@ test('R4-C-1: HostMintedOracle.mintBooleanPair enforces non-empty base, one oper
 
   for (const style of ['numeric', 'single_quote', 'double_quote'] as const) {
     const pair = oracle.mintBooleanPair('42', { style, param: 'id', binding: { runId } })
-    // Token-symmetric arms: true `a>=b`, false `a=b` (same operands, same order); the true arm is one `>` longer.
-    assert.equal(pair.trueValue.replace('>=', '='), pair.falseValue, `${style}: one operator flip`)
-    assert.equal(pair.trueValue.length, pair.falseValue.length + 1)
+    // Pattern-symmetric arms: true `a=a AND b=b`, false `a=b AND b=a` (same length, chars, tokens, operators).
+    const [a, , b] = pair.trueValue.match(/\d{4}/g) ?? []
+    assert.ok(a && b && a !== b && a[0] === b[0] && a.slice(2) === b.slice(2), `${style}: operands`)
+    assert.deepEqual(pair.trueValue.match(/\d{4}/g), [a, a, b, b])
+    assert.deepEqual(pair.falseValue.match(/\d{4}/g), [a, b, b, a], `${style}: swapped operands`)
+    assert.equal(pair.falseValue.replace(/\d{4}/g, '#'), pair.trueValue.replace(/\d{4}/g, '#'))
+    assert.equal(pair.trueValue.length, pair.falseValue.length)
     assert.equal(
-      [...pair.trueValue.replace('>', '')].sort().join(''),
+      [...pair.trueValue].sort().join(''),
       [...pair.falseValue].sort().join(''),
-      `${style}: false-arm characters are a subset of the true arm's`,
+      `${style}: one character multiset on both arms`,
     )
     assert.ok(pair.trueValue.startsWith('42'))
     assert.ok(pair.falseValue.startsWith('42'))

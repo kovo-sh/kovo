@@ -113,12 +113,49 @@ describe('query_differential operand token asymmetry (@kernel)', () => {
       const { pairs, input } = mintedRound(style, breakout)
       for (const p of pairs) {
         assert.equal(sortedTokens(p.trueSuffix), sortedTokens(p.falseSuffix), `${style} tokens`)
-        // Same operands in the same order; only the operator flips (no arithmetic, no repeated operand).
-        assert.equal(p.trueSuffix.replace('>=', '='), p.falseSuffix)
+        // `a=a AND b=b` vs `a=b AND b=a`: same operators and characters, only the operand order differs.
+        assert.equal([...p.trueSuffix].sort().join(''), [...p.falseSuffix].sort().join(''), style)
+        const ops = (v: string) => v.match(/\d{4}/g)
+        const [a, , b] = ops(p.trueSuffix) ?? []
+        assert.deepEqual(ops(p.trueSuffix), [a, a, b, b])
+        assert.deepEqual(ops(p.falseSuffix), [a, b, b, a])
         assert.equal(verifyHostBooleanPairShape(p).ok, true)
       }
       const v = evaluateQueryDifferentialOracle(input)
       assert.equal(v.confirmed, true, `${style}${breakout ? '+breakout' : ''}: ${v.reasonCode}`)
+    }
+  })
+
+  it('host-minted arms share length, chars, word tokens, raw 3-grams and operators (no < > -)', () => {
+    const grams = (v: string) =>
+      JSON.stringify(
+        [...v]
+          .map((_, i) => v.slice(i, i + 3))
+          .filter(g => g.length === 3)
+          .sort(),
+      )
+    const breakouts = [undefined, { closeParens: '))', castType: 'int', commentTail: '#' }] as const
+    for (const style of ['numeric', 'single_quote', 'double_quote'] as const) {
+      for (const sqlBreakout of breakouts) {
+        for (let i = 0; i < 40; i += 1) {
+          const p = buildBooleanPairChallengeBase('7', {
+            style,
+            ...(sqlBreakout ? { sqlBreakout } : {}),
+          })
+          const [t, f] = [p.trueValue, p.falseValue]
+          assert.equal(t.length, f.length)
+          assert.equal([...t].sort().join(''), [...f].sort().join(''))
+          assert.equal(sortedTokens(t), sortedTokens(f))
+          assert.equal(grams(t), grams(f), `${style}: 3-gram multiset`)
+          const tail = sqlBreakout?.commentTail ?? (style === 'numeric' ? '' : '--')
+          for (const sfx of [p.trueSuffix, p.falseSuffix]) {
+            const body = sfx.slice(0, sfx.length - tail.length)
+            assert.doesNotMatch(body, /[<>-]/)
+            assert.equal(body.split('=').length, 3)
+            assert.equal(body.split(' AND ').length, 3)
+          }
+        }
+      }
     }
   })
 
@@ -136,24 +173,56 @@ describe('query_differential operand token asymmetry (@kernel)', () => {
     assert.equal(v.witnessExchangeId, 'f2')
   })
 
-  it('legacy a=a / a=b and subtraction-shaped pairs are no longer valid host mints', () => {
+  it('legacy, operator-flip and subtraction-shaped pairs are no longer valid host mints', () => {
     for (const sqlBreakout of [{ closeParens: ')' }, undefined]) {
       const p = buildBooleanPairChallengeBase('7', sqlBreakout ? { sqlBreakout } : {})
-      const [a, b] = p.trueSuffix.match(/\d{3}/g) ?? []
-      assert.ok(a && b && a > b)
+      const [a, , b] = p.trueSuffix.match(/\d{4}/g) ?? []
+      assert.ok(a && b && a !== b && a[0] === b[0] && a.slice(2) === b.slice(2))
+      // `c`: another leading digit; `d`: another trailing digit (both always differ from `a` / `b`).
+      const [c, d] = [
+        `${(Number(a[0]) % 9) + 1}${a.slice(1)}`,
+        `${b.slice(0, 3)}${(Number(b[3]) + 1) % 10}`,
+      ]
       const pre = sqlBreakout ? '7)' : '7'
       for (const [t, f] of [
         [`${a}=${a}`, `${a}=${b}`],
-        [`${a}>=${b}`, `${b}=${a}`],
-        [`${b}>=${a}`, `${b}=${a}`],
-        [`${a}<>${b}`, `${a}=${b}`],
-        [`${a}>=${a}`, `${a}=${a}`],
-        [`${b}=${a}-1`, `${a}=${b}-1`],
+        [`${a}>=${b}`, `${a}=${b}`],
+        [`${a}=${a} AND ${b}=${b}`, `${a}=${b} AND ${a}=${b}`],
+        [`${a}=${a} AND ${b}=${b}`, `${b}=${a} AND ${a}=${b}`],
+        [`${a}=${a} AND ${b}=${b}`, `${a}<>${b} AND ${b}=${a}`],
+        [`${a}>=${a} AND ${b}=${b}`, `${a}>=${b} AND ${b}=${a}`],
+        [`${a}=${a} AND ${a}=${a}`, `${a}=${a} AND ${a}=${a}`],
+        [`${a}=${a} AND ${c}=${c}`, `${a}=${c} AND ${c}=${a}`],
+        [`${a}=${a} AND ${d}=${d}`, `${a}=${d} AND ${d}=${a}`],
+        [`${a}=${a} OR ${b}=${b}`, `${a}=${b} OR ${b}=${a}`],
+        [`${b}=${a}-1 AND ${b}=${b}`, `${a}=${b}-1 AND ${b}=${a}`],
       ]) {
         const forged = { ...p, trueValue: `${pre} AND ${t}`, falseValue: `${pre} AND ${f}` }
         assert.equal(verifyHostBooleanPairShape(forged).ok, false, `${t} / ${f}`)
       }
+      assert.equal(verifyHostBooleanPairShape(p).ok, true)
     }
+  })
+
+  it('a pinned >= / = operator-pattern asymmetric pair rejects in the kernel (fail closed)', () => {
+    const { input } = mintedRound('numeric')
+    const flip = (e: QueryDiffExchange, v: string): QueryDiffExchange => ({
+      ...e,
+      pathAndQuery: `/api/v1/catalog/search?q=${encodeURIComponent(v)}`,
+    })
+    const v = evaluateQueryDifferentialOracle({
+      ...input,
+      pair1: {
+        trueStep: flip(input.pair1.trueStep, '7 AND 7404>=7904'),
+        falseStep: flip(input.pair1.falseStep, '7 AND 7404=7904'),
+      },
+      pair2: {
+        trueStep: flip(input.pair2.trueStep, '7 AND 5826>=5126'),
+        falseStep: flip(input.pair2.falseStep, '7 AND 5826=5126'),
+      },
+    })
+    assert.equal(v.confirmed, false)
+    assert.equal(v.reasonCode, 'operand_token_asymmetry')
   })
 
   it('review pin: a token delta inside a JSON-in-string carrier or JSON body field rejects; its twin confirms', () => {

@@ -343,7 +343,7 @@
             },
             "requestJson": {
               "query": {
-                "text": "drill' AND '740'>='470'--"
+                "text": "drill' AND '7404'='7404' AND '7904'='7904'--"
               }
             }
           },
@@ -362,7 +362,7 @@
             },
             "requestJson": {
               "query": {
-                "text": "drill' AND '740'='470'--"
+                "text": "drill' AND '7404'='7904' AND '7904'='7404'--"
               }
             }
           }
@@ -383,7 +383,7 @@
             },
             "requestJson": {
               "query": {
-                "text": "drill' AND '512'>='152'--"
+                "text": "drill' AND '5126'='5126' AND '5826'='5826'--"
               }
             }
           },
@@ -402,7 +402,7 @@
             },
             "requestJson": {
               "query": {
-                "text": "drill' AND '512'='152'--"
+                "text": "drill' AND '5126'='5826' AND '5826'='5126'--"
               }
             }
           }

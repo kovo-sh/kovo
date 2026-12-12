@@ -65,7 +65,7 @@ const REASONS = {
   same_request_repeats:
     'an operand separating the true and false arms recurs across arms (each round needs freshly minted operands)',
   operand_token_asymmetry:
-    'true and false arms carry different word-token multisets (a token search can rank them apart without a predicate)',
+    'true and false arms differ in word-token, character or operator-pattern multisets (a search or input filter splits them)',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
   intentional_query_dsl_slot: 'baseline carrier is absent, ambiguous, or a query-DSL expression',
   baseline_error: 'baseline outcome is error / non-2xx / error envelope',
@@ -415,17 +415,42 @@ function operandsRepeat(
   return separating.some(g => new Set(arms.map(a => a.get(g) ?? null)).size !== arms.length)
 }
 
+const WORD_CHAR_RE = /^[\p{L}\p{N}]$/u
+const charClass = (c: string | undefined): string =>
+  c === undefined ? '^' : WORD_CHAR_RE.test(c) ? (/^\p{N}$/u.test(c) ? '0' : 'a') : c
+
 /**
- * Group -> sorted word-token multiset of its concrete values. A body the REST decoder does not turn into arg leaves
- * (opaque text / XML, or a non-REST envelope such as a GraphQL document with inline literals) is one more group: its
- * whole text. null over cap.
+ * Symmetry sample of one concrete value: its word tokens, its characters and its operator pattern (every non-word
+ * character with its class-abstracted neighbours, so `digit=digit` and `digit>=digit` stay apart).
+ */
+function pushSymmetry(into: string[][], value: string): void {
+  const [tokens, chars, pattern] = into as [string[], string[], string[]]
+  tokens.push(...unicodeTokens(value))
+  const cs = [...value]
+  chars.push(...cs)
+  cs.forEach((c, i) => {
+    if (!WORD_CHAR_RE.test(c)) pattern.push(`${charClass(cs[i - 1])}${c}${charClass(cs[i + 1])}`)
+  })
+}
+
+/**
+ * Group -> sorted word-token, character and operator-pattern multisets of its concrete values. A body the REST
+ * decoder does not turn into arg leaves (opaque text / XML, or a non-REST envelope such as a GraphQL document with
+ * inline literals) is one more group: its whole text. null over cap.
  */
 function tokenPlane(
   e: OperandRequest,
   leaves: readonly ConcreteLeaf[],
 ): Map<string, string> | null {
-  const byGroup = new Map<string, string[]>()
-  for (const l of leaves) for (const t of unicodeTokens(l.value)) pushTo(byGroup, l.group, t)
+  const byGroup = new Map<string, string[][]>()
+  const sample = (g: string): string[][] => {
+    const got = byGroup.get(g)
+    if (got) return got
+    const fresh: string[][] = [[], [], []]
+    byGroup.set(g, fresh)
+    return fresh
+  }
+  for (const l of leaves) pushSymmetry(sample(l.group), l.value)
   const { body } = protocolRequest(e)
   const text = typeof body === 'string' ? body : body === undefined ? '' : safeJson(body, '')
   if (text) {
@@ -433,15 +458,20 @@ function tokenPlane(
     const bare = wireArgLeaves({ ...e, requestBody: null, requestJson: undefined })
     if (!withBody || !bare) return null
     const rest = decodeProtocolRequest(protocolRequest(e)).transport === 'rest'
-    if (!rest || withBody.length === bare.length) byGroup.set('\u0000body', unicodeTokens(text))
+    if (!rest || withBody.length === bare.length) {
+      byGroup.delete('\u0000body')
+      pushSymmetry(sample('\u0000body'), text)
+    }
   }
-  return new Map([...byGroup].map(([g, ts]) => [g, JSON.stringify(ts.sort())]))
+  return new Map([...byGroup].map(([g, ms]) => [g, JSON.stringify(ms.map(m => [...m].sort()))]))
 }
 
 /**
  * Run 3 CWE-89 FP: a token / trigram / full-text search ranks `x a a` above `x a b` because the true arm carries fewer
- * distinct words, so `true ≈ baseline`, `true ≠ false` holds with no predicate evaluated. Every arg group (absent = no
- * tokens) must hold the same word-token multiset on both arms; over cap counts as asymmetric (fail closed).
+ * distinct words, and a naive input filter refusing one comparison adjacency (`digit=digit`) refuses only the arm that
+ * carries it, so `true ≈ baseline`, `true ≠ false` holds with no predicate evaluated. Every arg group (absent = empty)
+ * must hold the same word-token, character and operator-pattern multisets on both arms; over cap counts as asymmetric
+ * (fail closed).
  */
 function operandTokenAsymmetric(
   t: OperandRequest,
@@ -452,7 +482,7 @@ function operandTokenAsymmetric(
   const [tp, fp] = [tokenPlane(t, ct), tokenPlane(f, cf)]
   if (!tp || !fp) return true
   return [...new Set([...tp.keys(), ...fp.keys()])].some(
-    g => (tp.get(g) ?? '[]') !== (fp.get(g) ?? '[]'),
+    g => (tp.get(g) ?? '[[],[],[]]') !== (fp.get(g) ?? '[[],[],[]]'),
   )
 }
 
