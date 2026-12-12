@@ -10,10 +10,22 @@
  *
  * Pipelining: each job row is repaired the moment its own merge result is `merge-failed`, never after
  * the slowest sibling settles. Concurrency stays bounded by the pool scheduler admission in runBatch.
+ *
+ * Holder record: a fresh claim writes `<lock>.holder` (`pid=<n>`), which outlives the in-process release. One
+ * owner process releases and re-takes the claim between its passes (timeout -> auto-resume, escalation hops), so a
+ * free flock alone is NOT "owner done": only a free flock whose recorded holder process has ended is (that process
+ * can run no further pass). A free flock with a live or unrecorded holder is inconclusive (merge-infra-verdict.mts).
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  type InfraVerdict,
+  conclusive,
+  foldInfraVerdict,
+  inconclusive,
+} from './merge-infra-verdict.mts'
+import { pidAlive } from './pid-claim.mts'
 import type { WaitTicket } from './merge-train-dag-wait.mts'
 import { followFreshMergeWait } from './merge-train-fresh-wait.mts'
 
@@ -37,7 +49,7 @@ const { WAIT_EXIT_CODE } = (await import(sibling('../pool-scheduler.mjs'))) as {
 }
 
 export const REPAIR_OWNED_DETAIL = 'repair-owned'
-/** A repair-owned node whose owner released the claim without a merge-train ticket for the branch tip. */
+/** A repair-owned node whose owner process ended without a merge-train ticket for the branch tip. */
 export const REPAIR_NO_LANDING_DETAIL = 'repair-owned-no-landing'
 
 export interface ClaimDeps {
@@ -76,6 +88,55 @@ export function repairClaimOwner(lockPath: string): string {
   return /^pid=(\d+)$/m.exec(text)?.[1] ?? 'unknown'
 }
 
+/** Persist this process as the claim's last holder (read by `repairOwnerDone`; never removed on release). */
+function recordHolder(lockPath: string, say: Say): void {
+  try {
+    writeFileSync(`${lockPath}.holder`, `pid=${process.pid}\n`)
+  } catch (err) {
+    // No record: waiters treat a later release as inconclusive and keep waiting to their deadline (fail closed).
+    say(
+      `[kovo-dispatch] notice — repair claim holder record not written: ${(err as Error).message}`,
+    )
+  }
+}
+
+/** The recorded last holder pid; a missing / unreadable / malformed record is inconclusive. */
+function recordedHolder(lockPath: string): InfraVerdict<number> {
+  let text
+  try {
+    text = readFileSync(`${lockPath}.holder`, 'utf8')
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException
+    return inconclusive(
+      'no_verdict',
+      `claim released with no holder record (${e.code ?? e.message})`,
+    )
+  }
+  const pid = Number(/^pid=(\d+)$/m.exec(text)?.[1])
+  return Number.isSafeInteger(pid) && pid > 0
+    ? conclusive(pid)
+    : inconclusive('no_verdict', 'claim released with a malformed holder record')
+}
+
+/**
+ * Waiter-side owner probe (never records a holder) -> conclusive(false) while the claim is held, conclusive(true)
+ * once it is free AND its recorded holder process has ended, else inconclusive (released between passes).
+ */
+function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
+  if (held.has(stream)) return conclusive(false)
+  const path = repairClaimPath(stream, env)
+  const lock = acquireQueueLock(path, 0)
+  if (!lock) return conclusive(false)
+  lock.release()
+  return foldInfraVerdict(recordedHolder(path), {
+    conclusive: pid =>
+      pidAlive(pid)
+        ? inconclusive('no_verdict', `claim released by live owner pid=${pid} (between passes)`)
+        : conclusive(true),
+    inconclusive,
+  })
+}
+
 function claimHandle(stream: string): RepairClaim {
   let released = false
   return {
@@ -111,6 +172,7 @@ export function acquireRepairClaim(stream: string, deps: ClaimDeps = {}): Repair
     return null
   }
   held.set(stream, { count: 1, lock })
+  recordHolder(path, say)
   return claimHandle(stream)
 }
 
@@ -253,7 +315,7 @@ export interface RepairLandingDeps {
 /**
  * A `repair-owned` DAG node is a pending handoff, not a failure: wait (merge-train-dag-wait.mts
  * waitForRepairLanding) until the owner's merge-train ticket for `branch` settles. Landed / superseded -> ok;
- * failed, a released claim with no ticket (REPAIR_NO_LANDING_DETAIL) or the deadline -> failed with that reason.
+ * failed, an ended owner with no ticket (REPAIR_NO_LANDING_DETAIL) or the deadline -> failed with that reason.
  * Passive: the owner's own ticket waiter and the merge-queue daemon drive the sweeps.
  */
 export async function awaitRepairOwnedLanding(
@@ -267,6 +329,7 @@ export async function awaitRepairOwnedLanding(
   say(`[kovo-dispatch] DAG_WAIT_REPAIR id=${id} branch=${branch}`)
   const file = queuePath(env)
   const ctx = { lockTimeoutMs: deps.lockTimeoutMs, now: deps.now, say }
+  let lastInconclusive = ''
   const result = await followFreshMergeWait(ctx, step =>
     step.impl.waitForRepairLanding<RepairLanding>(branch, REPAIR_NO_LANDING_DETAIL, {
       ...deps,
@@ -295,12 +358,18 @@ export async function awaitRepairOwnedLanding(
         })
         return r.status === 0 ? r.stdout.trim() : null
       },
-      claimReleased: () => {
-        const probe = probeRepairClaim(stream, { env })
-        if (!('claim' in probe)) return false
-        probe.claim.release()
-        return true
-      },
+      // Owner done only with a recorded final outcome (holder process ended); a release between the owner's
+      // passes is inconclusive: keep waiting to the existing deadline (STILL_QUEUED), never REPAIR_NO_LANDING.
+      claimReleased: () =>
+        foldInfraVerdict(repairOwnerDone(stream, env), {
+          conclusive: done => done,
+          inconclusive: (_fault, detail) => {
+            if (detail !== lastInconclusive)
+              say(`[kovo-dispatch] DAG_WAIT_REPAIR id=${id} owner ${detail}`)
+            lastInconclusive = detail
+            return false
+          },
+        }),
     }),
   )
   say(

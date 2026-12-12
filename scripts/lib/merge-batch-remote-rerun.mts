@@ -5,21 +5,22 @@
  *
  * The remote command prints `KOVO_BASE_RERUN_EXIT=<rc>` after the scoped runner and always exits 0, so a test
  * failure (runner rc 1) is told apart from a killed / timed-out run (no sentinel, or rc 124/137 from `timeout`):
- * only a completed run is conclusive. No eligible pool node / an unreachable one (exit 75) falls back to the local
- * worktree re-run (`rerunTestsOnBase`); every other remote fault is inconclusive (never memoized, never blame).
+ * only a completed run is conclusive, and a non-zero rc that names no per-file verdict for some file is not
+ * (merge-infra-verdict.mts). No eligible pool node / an unreachable one (exit 75) falls back to the local worktree
+ * re-run (`rerunTestsOnBase`); every other remote fault is inconclusive (never memoized, never blame).
  */
 import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
 import {
   type BaseRerun,
+  type FailedCases,
   type RerunOnBase,
-  onlyFiles,
-  reproducedFailures,
+  scopedRerunCases,
 } from './merge-batch-main-red.mts'
+import { childVerdict, conclusive, inconclusive, shellExit } from './merge-infra-verdict.mts'
 import { shellQuote } from './pool-remote-run.mts'
 
 export const BASE_RERUN_SENTINEL = 'KOVO_BASE_RERUN_EXIT='
 const UNREACHABLE_EXIT = 75
-const KILLED_RCS = new Set([124, 137, 143])
 
 export interface RemoteJobResult {
   readonly ok: boolean
@@ -49,15 +50,9 @@ export function remoteRerunCmd(files: readonly string[]): string {
 export function parseRemoteRerun(out: string, files: readonly string[], host: string): BaseRerun {
   const m = new RegExp(`^${BASE_RERUN_SENTINEL}(\\d+)$`, 'm').exec(out)
   if (!m)
-    return {
-      ok: false,
-      failedCases: {},
-      error: `remote re-run @${host} ended without a completion sentinel`,
-    }
-  const rc = Number(m[1])
-  if (KILLED_RCS.has(rc))
-    return { ok: false, failedCases: {}, error: `remote re-run @${host} killed (rc=${rc})` }
-  return { ok: true, failedCases: onlyFiles(reproducedFailures(out), files), error: '' }
+    return inconclusive('no_verdict', `remote re-run @${host} ended without a completion sentinel`)
+  const label = `remote re-run @${host}`
+  return childVerdict(shellExit(Number(m[1])), label, rc => scopedRerunCases(rc, out, files))
 }
 
 export function makeRemoteRerunOnBase(deps: {
@@ -73,7 +68,7 @@ export function makeRemoteRerunOnBase(deps: {
     if (!host) return deps.local(req)
     // A file absent on base (added by the batch) can never reproduce there.
     const present = req.files.filter(f => deps.exists(req.repo, req.baseSha, f))
-    if (!present.length) return { ok: true, failedCases: {}, error: '' }
+    if (!present.length) return conclusive<FailedCases>({})
     const chunks: string[] = []
     const sink = {
       write: (c: string | Uint8Array) =>
@@ -92,11 +87,12 @@ export function makeRemoteRerunOnBase(deps: {
         stderr: sink,
       })
     } catch (err) {
-      return {
-        ok: false,
-        failedCases: {},
-        error: `remote re-run @${host}: ${(err as Error)?.message ?? err}`,
-      }
+      const message = String((err as Error)?.message ?? err)
+      return childVerdict<FailedCases>(
+        { kind: 'spawn_error', message },
+        `remote re-run @${host}`,
+        () => null,
+      )
     }
     if (res.exitCode === UNREACHABLE_EXIT) {
       deps.say(
@@ -105,11 +101,10 @@ export function makeRemoteRerunOnBase(deps: {
       return deps.local(req)
     }
     if (!res.ok)
-      return {
-        ok: false,
-        failedCases: {},
-        error: `remote re-run @${host} ${res.reason ?? 'failed'}: ${res.error ?? ''}`,
-      }
+      return inconclusive(
+        'crash',
+        `remote re-run @${host} ${res.reason ?? 'failed'}: ${res.error ?? ''}`,
+      )
     return parseRemoteRerun(chunks.join(''), present, host)
   }
 }

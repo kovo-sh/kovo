@@ -55,6 +55,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { isTrainSpecialPath } from './lib/kovo-dispatch-kernel-review.mjs'
 import { reviewCandidateRange, reviewLandingTip } from './lib/merge-train-kernel-review.mts'
 import { partitionKernelMembers } from './lib/merge-batch-kernel-isolation.mts'
+import { blameVerdict } from './lib/merge-infra-verdict.mts'
 import {
   existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync, unlinkSync,
 } from 'node:fs'
@@ -637,14 +638,14 @@ async function runBatch(rawOpts, deps, buildCache) {
     // R3-05 bound to the exact landing tip: manifest + kernel range read from res.tip's tree on res.baseSha.
     const kr = await reviewLandingTip({ repo, base: res.baseSha, tip: res.tip,
       review: (worktree) => kernelReview({ repo, worktree, base: res.baseSha, branch: branches.join(',') }) })
-    if (!kr.ok) { // block only kernel-lane members; the rest are not to blame and re-gate solo
+    if (!kr.ok) { // block only kernel-lane members (solo or group alike); the rest are not to blame and re-gate solo
       const tickets = res.group.filter((b) => !b.carry)
-      const iso = tickets.length > 1 ? partitionKernelMembers({ repo, baseSha: res.baseSha, tip: res.tip, members: tickets })
-        : { kernel: tickets, clean: [], failClosed: '' }
+      const iso = partitionKernelMembers({ repo, baseSha: res.baseSha, tip: res.tip, members: tickets })
       const note = `landing tip ${short(res.tip)} on ${short(res.baseSha)}: ${kr.note || 'R3-05 review required'}`
       // No kernel-lane member: the review itself faulted (nobody to blame) -> transient, never a re-roll loop.
-      if (!iso.kernel.length) { for (const b of tickets) set(b.name, 'GATE_UNAVAILABLE', b.sha, note); return }
-      for (const b of iso.kernel) set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, iso.failClosed ? `${note}; ${iso.failClosed}` : note)
+      const blame = blameVerdict(iso.kernel, 'no member touches the kernel lane')
+      if (blame.kind === 'inconclusive') { for (const b of tickets) set(b.name, 'GATE_UNAVAILABLE', b.sha, note); return }
+      for (const b of blame.value) set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, iso.failClosed ? `${note}; ${iso.failClosed}` : note)
       return iso.clean.length ? soloFanout(iso.clean, externalRetries) : undefined
     }
     // merge-stream.sh parity: Docker boundary fidelity + `--integration` early Layer-1 on the gated tip, pre-landing.

@@ -62,7 +62,7 @@ async function runBatch(
   env: Env,
   branches: string[],
   landingChecks: (r: LandingReq) => Promise<LandingResult>,
-  rerunOnBase = async () => ({ ok: true, failedCases: {}, error: '' }),
+  rerunOnBase = async () => ({ kind: 'conclusive', value: {} }),
 ) {
   const s = await mb.runMergeBatch(
     {
@@ -155,9 +155,8 @@ describe('merge-batch isolates landing-check failures per member', () => {
         return lane('docker boundary fidelity exited 1', log)
       },
       async () => ({
-        ok: true,
-        failedCases: { 'tests/docker-boundary-fidelity.test.ts': [] },
-        error: '',
+        kind: 'conclusive',
+        value: { 'tests/docker-boundary-fidelity.test.ts': [] },
       }),
     )
     for (const b of ['a', 'b']) assert.equal(row(b).status, 'MAIN_RED')
