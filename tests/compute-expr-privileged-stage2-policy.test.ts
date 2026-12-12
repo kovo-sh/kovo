@@ -80,10 +80,11 @@ describe('compute_expr privileged-actor Stage-2 policy corpus pins (@kernel)', (
   })
 })
 
-// R3-05 review cases; BH85: the lower replay must bind the probe's decoded operation (Next-Action / origin variants).
+// R3-05 review cases; BH85: only a contradicting decoded operation lifts the veto (Next-Action / origin / opaque).
 const REVIEW_IDS = [
   'r305-fp-compute-expr-privileged-stored-login-sink',
   'bh85-compute-expr-privileged-replay-operation-binding-fp',
+  'bh85-r305-compute-expr-opaque-replay-decode-fp',
 ]
 for (const REVIEW_ID of REVIEW_IDS) {
   const review = JSON.parse(
