@@ -84,7 +84,13 @@ import { groupP0s } from './post-merge-p0-group.mts'
 import { type P0Chain, buildP0Brief, p0ChainLine, p0ChainOf } from './post-merge-p0-brief.mts'
 
 export { p0Stream }
-export { FIXES_TRAILER, type P0Chain, buildP0Brief, p0ChainLine, p0ChainOf } from './post-merge-p0-brief.mts'
+export {
+  FIXES_TRAILER,
+  type P0Chain,
+  buildP0Brief,
+  p0ChainLine,
+  p0ChainOf,
+} from './post-merge-p0-brief.mts'
 
 interface BriefLint {
   ok: boolean
@@ -125,7 +131,17 @@ export interface P0DispatchOutcome {
 }
 type P0Finding = Pick<
   FoldedFinding,
-  'id' | 'reviewId' | 'ruleId' | 'file' | 'line' | 'edge' | 'proof' | 'branch' | 'blame' | 'base' | 'head'
+  | 'id'
+  | 'reviewId'
+  | 'ruleId'
+  | 'file'
+  | 'line'
+  | 'edge'
+  | 'proof'
+  | 'branch'
+  | 'blame'
+  | 'base'
+  | 'head'
 >
 
 const message = (err: unknown): string => String((err as Error)?.message ?? err)
