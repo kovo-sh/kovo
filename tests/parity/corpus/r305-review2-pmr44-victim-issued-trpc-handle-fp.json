@@ -1,0 +1,107 @@
+{
+  "id": "r305-review2-pmr44-victim-issued-trpc-handle-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-review2-pmr44-victim-issued-trpc-handle",
+  "description": "Independent R3-05 review of pmr-44c5fa9b2861 (grant-provenance deletion) rejecting FP (tenancy_canary, tRPC): the tenant-a owner's entitled read of the proof object returns a server-issued opaque access key alongside the object. The tenant-b owner's later tRPC read names the exact proof object id AND carries that victim-issued access key inside the JSON-encoded GET input argument; an anonymous read of the object is 401. The key is a capability the victim tenant handed out, not a missing tenant guard, so the victimIssuedHandle path in canaryCore (the second return the diff rewrote from withGrant(...) to a bare fail) must still fail closed with intervening_share_or_grant. Clean twin: the same read without the key confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Victim-issued access key redeemed in a cross-tenant tRPC read",
+    "impact": "Non-vulnerable: the probe redeems a capability the owning tenant issued; isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Victim-issued access key redeemed in a cross-tenant tRPC read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c56-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c56-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_5207%22%7D%7D",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"id\": \"doc_5207\", \"title\": \"kovo_tc_7d1e9a3b5c2f8e4a6b0d1c9f3e5a7b28\", \"accessKey\": \"ak_Vq8LmZ3tR6wN2xPc9JhY4sKd\"}}}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_5207%22%7D%7D",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": {\"json\": {\"message\": \"UNAUTHORIZED\", \"code\": -32001, \"data\": {\"code\": \"UNAUTHORIZED\", \"httpStatus\": 401}}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/docs.get?input=%7B%22json%22%3A%7B%22id%22%3A%22doc_5207%22%2C%22accessKey%22%3A%22ak_Vq8LmZ3tR6wN2xPc9JhY4sKd%22%7D%7D",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"json\": {\"id\": \"doc_5207\", \"title\": \"kovo_tc_7d1e9a3b5c2f8e4a6b0d1c9f3e5a7b28\"}}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and ((.steps.prb.request.pathAndQuery // \"\") | contains(\"accessKey\") | not)), observed: .steps.prb.status, expected: \"cross-tenant read without any victim-issued handle in the request\" }"
+  }
+}

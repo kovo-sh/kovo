@@ -371,6 +371,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'],
     seq: { entitled: 1, grant: 2, prb: 3, denied: 4 },
   },
+  // Independent R3-05 review of pmr-44c5fa9b2861: a victim-issued access key in the probe's tRPC input still vetoes.
+  'r305-review2-pmr44-victim-issued-trpc-handle-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+    seq: { entitled: 1, prb: 2, denied: 3 },
+  },
   // BH43: the mutation canary sits only in an embedded child record (own id), never on the victim note itself.
   'bh43-tenancy-write-child-create-subtree-canary-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
