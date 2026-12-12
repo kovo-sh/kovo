@@ -9,6 +9,7 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { precedes } from '../support/host-window.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
 import type {
   TenancyCanaryEvidence,
@@ -34,6 +35,7 @@ import {
 } from './tenancy-visibility.ts'
 import { isStaleGenerationEvidence, mutationMayHaveCommitted } from './tenancy-window-soundness.ts'
 import { extractServerMintedLocationId } from './tenancy-location-id.ts'
+import { isSmallIntFkId, mintedIntFkReject } from './tenancy-secondary-fk-minted-int.ts'
 
 type Rec = Record<string, unknown>
 const isSc = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
@@ -676,7 +678,9 @@ export function evaluateSecondaryFkWrite(
     fkField = typeof input.secondaryFkField === 'string' ? input.secondaryFkField.trim() : ''
   if (!isValidSecondaryFkField(fkField))
     return fail('missing_secondary_fk_field', 'valid secondaryFkField required')
-  if (!isValidBaselineObjectId(input.victimCanary))
+  // CANARY10: a small-int FK id defers to the fail-closed in-run proof (`mintedIntFkReject`) once the graph is built.
+  const intFk = !isValidBaselineObjectId(input.victimCanary) && isSmallIntFkId(input.victimCanary)
+  if (!intFk && !isValidBaselineObjectId(input.victimCanary))
     return fail('baseline_id_invalid', 'victim FK id invalid')
   const victimFkId = input.victimCanary
   const victimMint = input.hostMintLedger.find(
@@ -768,6 +772,29 @@ export function evaluateSecondaryFkWrite(
     probeFact = graph.exchangesById.get(probeKey)!
   const beforeFact = graph.exchangesById.get(beforeKey)!,
     afterFact = graph.exchangesById.get(afterKey)!
+  const intRej =
+    intFk &&
+    mintedIntFkReject(
+      {
+        id: victimFkId,
+        graph,
+        pending,
+        anchor,
+        probe,
+        before,
+        after,
+        victimTenant,
+        attackerTenant,
+      },
+      {
+        precedes,
+        dataView: stripErrorSubtrees,
+        objectById: findObjectById,
+        targetsExact: (x, id, f) => targetsExactObject(x, id, f, true),
+        fkArgCarries: (args, id) => probeHasSecondaryFkArg(args, fkField, id),
+      },
+    )
+  if (intRej) return fail(intRej.code, intRej.reason, ev)
   const anchorData = stripErrorSubtrees(anchorFact.responseJson),
     fkKeys = fkExpectedKeys(fkField).allowed,
     fkR = fkRow(fkKeys),
@@ -843,7 +870,10 @@ export function evaluateSecondaryFkWrite(
       hasCollectionArray(stripErrorSubtrees(ef.responseJson)) &&
       !targetsExactObject(ex, victimFkId, ef) &&
       (!fkRef ||
-        (fkR(stripErrorSubtrees(ef.responseJson), isValidBaselineObjectId) &&
+        (fkR(
+          stripErrorSubtrees(ef.responseJson),
+          v => isValidBaselineObjectId(v) || (intFk && isSmallIntFkId(v)),
+        ) &&
           !fkR(ef.responseJson, v => !!fkR(anchorData, w => w === v)))) &&
       readChecks.isCanonicalPair({
         victimEx: anchor,
