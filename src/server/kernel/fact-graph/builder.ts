@@ -48,6 +48,7 @@ import {
   type SubstancePolarity,
 } from './bounded-json-walk.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { hostOrderOf } from '../support/host-window.ts'
 import {
   canonicalAttestedAuthHeaders,
   exchangeAuthHeaderPredicate,
@@ -444,6 +445,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
       typeof raw.timestampMs === 'number' && Number.isFinite(raw.timestampMs)
         ? raw.timestampMs
         : null,
+    hostOrder: hostOrderOf(raw.sentOrder, raw.doneOrder),
     origin,
     method,
     pathAndQuery,

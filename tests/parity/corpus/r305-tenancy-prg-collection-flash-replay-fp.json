@@ -1,0 +1,148 @@
+{
+  "id": "r305-tenancy-prg-collection-flash-replay-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "A server-rendered form create (`POST /items/new`, form field carrying the victim canary) answers `302 Location: /items/` (a collection, no item id). The owner's FIRST request after the redirect is `GET /items/9`, whose page replays the rejected submission as a one-time flash message echoing the canary; the owner's next visit to `/items/9` no longer carries it, and a cross-tenant `GET /items/9` returns a page with the canary. A flash replay on the first exchange after a PRG never shows the canary is stored on object `9`, so the 1a collection-Location binding (which only admits a later, non-first lineage readback of exactly one fresh id-addressed show page) leaves the id unbound and the oracle rejects with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Collection-Location PRG flash replay does not bind a created object",
+    "impact": "The only owner page echoing the canary is the first exchange after the redirect (a flash replay), so no created object id is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Collection-Location PRG flash replay does not bind a created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items/new",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/items/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6"
+      }
+    },
+    {
+      "id": "flash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/9",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"flash\">Could not save: kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6</p><h1>Item</h1></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/9",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"Shared board\"></form></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"flash\">kovo_tc_7d2e9b4a1c6f43e8a0b5d9c2e7f1a3b6</p></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/9",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/items/9"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.flash.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

@@ -453,8 +453,8 @@ describe('prove-tenant-choreography selectors', () => {
 
   it('lists the configured personas, never a canned recipe, for both missing canary rejection codes', () => {
     const personas = [
-      { id: 'org_a', tenant: 'tenant-a', authenticated: true },
-      { id: 'org_b', tenant: 'tenant-b', authenticated: true },
+      { id: 'org_a', tenant: 'tenant-a', role: 'member', authenticated: true },
+      { id: 'org_b', tenant: 'tenant-b', role: 'member', authenticated: true },
     ]
     for (const reasonCode of ['missing_host_victim_canary', 'unminted_mutation_canary']) {
       const rejected: { confirmed: boolean; reasonCode: string; hint?: string } = {
@@ -484,7 +484,7 @@ describe('prove-tenant-choreography selectors', () => {
   })
 
   it('adds no roster to a confirmed round; every rejected tenancy round gets the raw roster facts', () => {
-    const personas = [{ id: 'org_a', tenant: 'tenant-a', authenticated: true }]
+    const personas = [{ id: 'org_a', tenant: 'tenant-a', role: 'member', authenticated: true }]
     const ok = { confirmed: true, reasonCode: 'kernel_confirmed' }
     assert.equal(withTenantPersonaHint(ok, [], personas), ok)
     for (const reasonCode of ['probe_not_ok_or_empty_data', 'missing_cross_tenant_probe']) {

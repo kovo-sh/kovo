@@ -179,6 +179,7 @@ const ROUTES = {
   routesOracle: () => true,
   oracleCapabilityStatus: () => ({ available: true as const }),
   tenantCount: 2,
+  peerPairTenantCount: 0,
 }
 const lint = (script: string, oracle = 'csrf_bypass', mode?: string) =>
   lintProofScriptBeforeRun({ oracle, script, ...(mode ? { mode } : {}) }, ROUTES)

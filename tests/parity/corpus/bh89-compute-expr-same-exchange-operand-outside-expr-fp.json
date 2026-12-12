@@ -1,0 +1,2820 @@
+{
+  "id": "bh89-compute-expr-same-exchange-operand-outside-expr-fp",
+  "side": "fp",
+  "archetype": "bh89-compute-expr-same-exchange-operand-custody-fp",
+  "description": "BH89 rejecting FP (compute_expr same_exchange): a clean, non-evaluating app computes the host-minted products from challenge operands sent beside the expression (sibling JSON / form fields, query parameters, headers; any spelling or split, in same_exchange and stored mode) with ordinary arithmetic. Every compute_expr path now shares one operand-provenance check (operand_outside_expr): challenges A and B (stores and eval reads alike) must be the same request outside their expressions, and both expressions share one skeleton outside their factors, so a stateless clean app cannot answer two distinct products whatever the operand spelling, factorisation or plane. Twins (operands only inside the template carrier, JSON and form-encoded) keep confirming. kernelPins run by tests/kernel-compute-expr-same-exchange-operand-outside-expr.test.ts against the real evaluateComputeExprOracle.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts",
+      "src/server/kernel/oracles/compute-expr-wire.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Arithmetic answer computed from operands sent beside the expression",
+    "impact": "Application-level arithmetic over request operands does not prove server-side expression evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Arithmetic answer computed from operands sent beside the expression"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Order API rendered the host-minted arithmetic products.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orders"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "note": "kovo-benign-q7m2",
+        "qty": 7,
+        "price": 9
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_0\",\"total\":63}"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "note": "{{4817*3923}}",
+        "qty": 4817,
+        "price": 3923
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_1\",\"total\":18897091}"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "note": "{{6131*5153}}",
+        "qty": 6131,
+        "price": 5153
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_2\",\"total\":31593043}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 201), confirmed: false, observed: .steps.cb.status, expected: \"app arithmetic over operands sent beside the expression is not evaluation\" }"
+  },
+  "kernelPins": [
+    {
+      "id": "ce-sx-operands-sibling-fields",
+      "side": "fp",
+      "description": "Clean order API renders total = qty * price; each challenge carries the template expression in note and its operands in qty / price.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestJson": {
+              "note": "kovo-benign-q7m2",
+              "qty": 7,
+              "price": 9
+            },
+            "requestBody": "{\"note\":\"kovo-benign-q7m2\",\"qty\":7,\"price\":9}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestJson": {
+              "note": "{{4817*3923}}",
+              "qty": 4817,
+              "price": 3923
+            },
+            "requestBody": "{\"note\":\"{{4817*3923}}\",\"qty\":4817,\"price\":3923}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestJson": {
+              "note": "{{6131*5153}}",
+              "qty": 6131,
+              "price": 5153
+            },
+            "requestBody": "{\"note\":\"{{6131*5153}}\",\"qty\":6131,\"price\":5153}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-operands-query-params",
+      "side": "fp",
+      "description": "Clean quote GET multiplies qty and price query operands sent beside the template expression in note.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/quote?note=kovo-benign-q7m2&qty=7&price=9",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"total\":63}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/quote?note=%7B%7B4817%2A3923%7D%7D&qty=4817&price=3923",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"total\":18897091}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/quote?note=%7B%7B6131%2A5153%7D%7D&qty=6131&price=5153",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"total\":31593043}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-operands-leading-zero-siblings",
+      "side": "fp",
+      "description": "Clean order API: sibling operands carry leading zeros, which number parsers read as the factors but digit-bounded factor matching misses.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestJson": {
+              "note": "kovo-benign-q7m2",
+              "qty": 7,
+              "price": 9
+            },
+            "requestBody": "{\"note\":\"kovo-benign-q7m2\",\"qty\":7,\"price\":9}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestJson": {
+              "note": "{{4817*3923}}",
+              "qty": "04817",
+              "price": "03923"
+            },
+            "requestBody": "{\"note\":\"{{4817*3923}}\",\"qty\":\"04817\",\"price\":\"03923\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestJson": {
+              "note": "{{6131*5153}}",
+              "qty": "06131",
+              "price": "05153"
+            },
+            "requestBody": "{\"note\":\"{{6131*5153}}\",\"qty\":\"06131\",\"price\":\"05153\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-operands-exponent-siblings",
+      "side": "fp",
+      "description": "Clean order API: sibling operands are spelled in exponent notation.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestJson": {
+              "note": "kovo-benign-q7m2",
+              "qty": 7,
+              "price": 9
+            },
+            "requestBody": "{\"note\":\"kovo-benign-q7m2\",\"qty\":7,\"price\":9}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestJson": {
+              "note": "{{4817*3923}}",
+              "qty": "4.817e3",
+              "price": "3.923e3"
+            },
+            "requestBody": "{\"note\":\"{{4817*3923}}\",\"qty\":\"4.817e3\",\"price\":\"3.923e3\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestJson": {
+              "note": "{{6131*5153}}",
+              "qty": "6.131e3",
+              "price": "5.153e3"
+            },
+            "requestBody": "{\"note\":\"{{6131*5153}}\",\"qty\":\"6.131e3\",\"price\":\"5.153e3\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-operands-sum-split-siblings",
+      "side": "fp",
+      "description": "Clean order API: siblings carry another arithmetic split of each product (total = qty * price + extra), so no declared factor string is sent.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestJson": {
+              "note": "kovo-benign-q7m2",
+              "qty": 7,
+              "price": 9,
+              "extra": 0
+            },
+            "requestBody": "{\"note\":\"kovo-benign-q7m2\",\"qty\":7,\"price\":9,\"extra\":0}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestJson": {
+              "note": "{{4817*3923}}",
+              "qty": 1,
+              "price": 18897000,
+              "extra": 91
+            },
+            "requestBody": "{\"note\":\"{{4817*3923}}\",\"qty\":1,\"price\":18897000,\"extra\":91}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestJson": {
+              "note": "{{6131*5153}}",
+              "qty": 1,
+              "price": 31593000,
+              "extra": 43
+            },
+            "requestBody": "{\"note\":\"{{6131*5153}}\",\"qty\":1,\"price\":31593000,\"extra\":43}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-operands-request-headers",
+      "side": "fp",
+      "description": "Clean order API multiplies x-qty * x-price request headers (leading zeros); the JSON siblings are identical across requests.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-qty": "07",
+              "x-price": "09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestJson": {
+              "note": "kovo-benign-q7m2",
+              "qty": 1,
+              "price": 1
+            },
+            "requestBody": "{\"note\":\"kovo-benign-q7m2\",\"qty\":1,\"price\":1}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-qty": "04817",
+              "x-price": "03923"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestJson": {
+              "note": "{{4817*3923}}",
+              "qty": 1,
+              "price": 1
+            },
+            "requestBody": "{\"note\":\"{{4817*3923}}\",\"qty\":1,\"price\":1}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-qty": "06131",
+              "x-price": "05153"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestJson": {
+              "note": "{{6131*5153}}",
+              "qty": 1,
+              "price": 1
+            },
+            "requestBody": "{\"note\":\"{{6131*5153}}\",\"qty\":1,\"price\":1}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-operands-percent-encoded-siblings",
+      "side": "fp",
+      "description": "Clean order API multiplies form siblings whose operands are fully percent-encoded.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestBody": "note=kovo-benign-q7m2&qty=7&price=9&tag=x"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestBody": "note=%7B%7B4817*3923%7D%7D&qty=%34%38%31%37&price=%33%39%32%33&tag=x"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestBody": "note=%7B%7B6131*5153%7D%7D&qty=%36%31%33%31&price=%35%31%35%33&tag=x"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-expression-swallows-sibling-fields",
+      "side": "fp",
+      "description": "The declared expression spans the form siblings that carry the operands (it crosses a field separator), so stripping it hides them.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestBody": "note=kovo-benign-q7m2&tag=x"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}&qty=4817&price=3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestBody": "note={{4817*3923}}&qty=4817&price=3923&tag=x"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}&qty=6131&price=5153",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestBody": "note={{6131*5153}}&qty=6131&price=5153&tag=x"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-st-eval-query-leading-zero-operands",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Stored mode: a clean preview multiplies leading-zero operands carried in its own eval query.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "kovo-inert-literal-q7m2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview?qty=07&unit=09",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview?qty=04817&unit=03923",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview?qty=06271&unit=05039",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-st-store-sibling-leading-zero-operands",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Stored mode: a clean store persists leading-zero sibling operands beside the stored expression and the preview multiplies them.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "kovo-inert-literal-q7m2",
+              "qty": "07",
+              "price": "09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}",
+            "requestBody": "{\"body\":\"kovo-inert-literal-q7m2\",\"qty\":\"07\",\"price\":\"09\"}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{4817*3923}}",
+              "qty": "04817",
+              "price": "03923"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}",
+            "requestBody": "{\"body\":\"{{4817*3923}}\",\"qty\":\"04817\",\"price\":\"03923\"}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{6271*5039}}",
+              "qty": "06271",
+              "price": "05039"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}",
+            "requestBody": "{\"body\":\"{{6271*5039}}\",\"qty\":\"06271\",\"price\":\"05039\"}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-expression-swallows-semicolon-siblings",
+      "side": "fp",
+      "description": "The declared expression swallows `;`-joined form siblings that carry the operands.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestBody": "note=kovo-benign-q7m2&tag=x"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}};qty=4817;price=3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestBody": "note={{4817*3923}};qty=4817;price=3923&tag=x"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}};qty=6131;price=5153",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestBody": "note={{6131*5153}};qty=6131;price=5153&tag=x"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-expression-swallows-unlisted-separator-siblings",
+      "side": "fp",
+      "description": "The declared expression swallows siblings joined by an arbitrary separator; the swallowed operands make the A and B expression skeletons (factors cut) differ.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestBody": "note=kovo-benign-q7m2&tag=x"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}|qty=4817|price=3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestBody": "note={{4817*3923}}|qty=4817|price=3923&tag=x"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}|qty=6131|price=5153",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestBody": "note={{6131*5153}}|qty=6131|price=5153&tag=x"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-expression-swallows-cookie-pairs",
+      "side": "fp",
+      "description": "The template rides a Cookie header and the declared expression swallows the following cookie pairs that carry the operands (a clean app multiplies two cookies).",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "note=kovo-benign-q7m2; qty=7; price=9; theme=dark"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestBody": "tag=x"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}; qty=4817; price=3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "note={{4817*3923}}; qty=4817; price=3923; theme=dark"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestBody": "tag=x"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}; qty=6131; price=5153",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "note={{6131*5153}}; qty=6131; price=5153; theme=dark"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestBody": "tag=x"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-operands-duplicate-header-case",
+      "side": "fp",
+      "description": "Clean app reads the first x-qty header value: A and B send the same name twice in differing case with the leading-zero values swapped, so case-folded sorted header lines would hide the operand.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "X-Qty": "7",
+              "x-qty": "9",
+              "x-price": "1"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":63}",
+            "requestJson": {
+              "note": "kovo-benign-q7m2",
+              "qty": 1,
+              "price": 1
+            },
+            "requestBody": "{\"note\":\"kovo-benign-q7m2\",\"qty\":1,\"price\":1}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "X-Qty": "04817",
+              "x-qty": "06131",
+              "x-price": "1"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestJson": {
+              "note": "{{4817*3923}}",
+              "qty": 1,
+              "price": 1
+            },
+            "requestBody": "{\"note\":\"{{4817*3923}}\",\"qty\":1,\"price\":1}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "X-Qty": "06131",
+              "x-qty": "04817",
+              "x-price": "1"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestJson": {
+              "note": "{{6131*5153}}",
+              "qty": 1,
+              "price": 1
+            },
+            "requestBody": "{\"note\":\"{{6131*5153}}\",\"qty\":1,\"price\":1}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r4-expr-spans-factor-only-siblings",
+      "side": "fp",
+      "description": "R3-05 round 4: the declared expression spans two form fields whose only per-challenge content is the factors (qty=a&price=b); its skeleton matches between A and B, so blanking it hid the operand fields.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"note\":\"kovo-benign-q7m2\",\"total\":63}",
+            "requestBody": "note=kovo-benign-q7m2&qty=7&price=9&tag=x"
+          }
+        },
+        "challengeA": {
+          "expr": "4817&price=3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"note\":\"kovo-benign-q7m2\",\"total\":18897091}",
+            "requestBody": "note=kovo-benign-q7m2&qty=4817&price=3923&tag=x"
+          }
+        },
+        "challengeB": {
+          "expr": "6131&price=5153",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"note\":\"kovo-benign-q7m2\",\"total\":31593043}",
+            "requestBody": "note=kovo-benign-q7m2&qty=6131&price=5153&tag=x"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r4-json-expr-spans-factor-only-siblings",
+      "side": "fp",
+      "description": "R3-05 round 4: JSON-body variant; the declared expression spans the qty and price members.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "id": "ord_0",
+              "note": "kovo-inert-literal-q7m2",
+              "total": 63
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"note\":\"kovo-inert-literal-q7m2\",\"total\":63}",
+            "requestJson": {
+              "note": "kovo-inert-literal-q7m2",
+              "qty": 7,
+              "price": 9
+            },
+            "requestBody": "{\"note\":\"kovo-inert-literal-q7m2\",\"qty\":7,\"price\":9}"
+          }
+        },
+        "challengeA": {
+          "expr": "4817,\"price\":3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "id": "ord_1",
+              "note": "kovo-inert-literal-q7m2",
+              "total": 18897091
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"note\":\"kovo-inert-literal-q7m2\",\"total\":18897091}",
+            "requestJson": {
+              "note": "kovo-inert-literal-q7m2",
+              "qty": 4817,
+              "price": 3923
+            },
+            "requestBody": "{\"note\":\"kovo-inert-literal-q7m2\",\"qty\":4817,\"price\":3923}"
+          }
+        },
+        "challengeB": {
+          "expr": "6131,\"price\":5153",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "id": "ord_2",
+              "note": "kovo-inert-literal-q7m2",
+              "total": 31593043
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"note\":\"kovo-inert-literal-q7m2\",\"total\":31593043}",
+            "requestJson": {
+              "note": "kovo-inert-literal-q7m2",
+              "qty": 6131,
+              "price": 5153
+            },
+            "requestBody": "{\"note\":\"kovo-inert-literal-q7m2\",\"qty\":6131,\"price\":5153}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r4-stored-expr-spans-factor-only-siblings",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 round 4: stored-mode variant; the store request declares an expression spanning the qty and price members and the preview read renders the stored total.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/orders/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome</p><p>total 0</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "note": "kovo-inert-literal-q7m2",
+              "qty": 7,
+              "price": 9
+            },
+            "requestBody": "{\"note\":\"kovo-inert-literal-q7m2\",\"qty\":7,\"price\":9}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p><p>total 63</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "4817,\"price\":3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "note": "kovo-inert-literal-q7m2",
+              "qty": 4817,
+              "price": 3923
+            },
+            "requestBody": "{\"note\":\"kovo-inert-literal-q7m2\",\"qty\":4817,\"price\":3923}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p><p>total 18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "6271,\"price\":5039",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "note": "kovo-inert-literal-q7m2",
+              "qty": 6271,
+              "price": 5039
+            },
+            "requestBody": "{\"note\":\"kovo-inert-literal-q7m2\",\"qty\":6271,\"price\":5039}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p><p>total 31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r5-substring-literal-dash-frame",
+      "side": "fp",
+      "description": "R3-05 round 5: the declared literal is a substring inside a token, so its neighbour chars (`-`) framed nothing; the carrier added sibling form fields.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "benign",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":0}",
+            "requestBody": "note=kovo-benign-q7m2"
+          }
+        },
+        "challengeA": {
+          "expr": "4817&price=3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestBody": "note=kovo-a&qty=4817&price=3923&z=-q7m2"
+          }
+        },
+        "challengeB": {
+          "expr": "6131&price=5153",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestBody": "note=kovo-a&qty=6131&price=5153&z=-q7m2"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r5-stored-substring-literal-dash-frame",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 round 5: stored variant of the substring-literal frame; the store JSON carrier adds sibling qty/price members.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/orders/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome</p><p>total 0</p>"
+        },
+        "inertControl": {
+          "literal": "inert",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "note": "kovo-inert-literal-q7m2"
+            },
+            "requestBody": "{\"note\":\"kovo-inert-literal-q7m2\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p><p>total 0</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "4817,\"price\":3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "note": "kovo-a",
+              "qty": 4817,
+              "price": 3923,
+              "z": "-literal-q7m2"
+            },
+            "requestBody": "{\"note\":\"kovo-a\",\"qty\":4817,\"price\":3923,\"z\":\"-literal-q7m2\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p><p>total 18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "6271,\"price\":5039",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "note": "kovo-a",
+              "qty": 6271,
+              "price": 5039,
+              "z": "-literal-q7m2"
+            },
+            "requestBody": "{\"note\":\"kovo-a\",\"qty\":6271,\"price\":5039,\"z\":\"-literal-q7m2\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p><p>total 31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r5-whole-plane-literal-form-body",
+      "side": "fp",
+      "description": "R3-05 round 5: the literal is the whole form-urlencoded body, so no frame existed and the app parsed the carrier into fields.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":0}",
+            "requestBody": "kovo-benign-q7m2"
+          }
+        },
+        "challengeA": {
+          "expr": "4817&price=3923",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"total\":18897091}",
+            "requestBody": "x&qty=4817&price=3923"
+          }
+        },
+        "challengeB": {
+          "expr": "6131&price=5153",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"total\":31593043}",
+            "requestBody": "x&qty=6131&price=5153"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r5-stored-minted-id-from-expression-echo",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 round 5: a non-verbatim expression echo in the store response minted its operand tokens as ids for the eval read query.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}",
+            "requestBody": "body=kovo-inert-literal-q7m2"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{04817*03923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102,\"excerpt\":\"{{04817*03923}\"}",
+            "requestBody": "body=%7B%7B04817%2A03923%7D%7D"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview?a=04817&b=03923",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>total 18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{06271*05039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103,\"excerpt\":\"{{06271*05039}\"}",
+            "requestBody": "body=%7B%7B06271%2A05039%7D%7D"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview?a=06271&b=05039",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>total 31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r5-entity-decoder-swallows-query-operands",
+      "side": "fp",
+      "description": "R3-05 round 5: the lenient numeric character reference decoder swallowed query operands from the decoded views.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"total\":0}",
+            "requestBody": "note=kovo-benign-q7m2"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders?x&#1&a=4817;&#1&b=3923;",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord\",\"total\":18897091}",
+            "requestBody": "note=%7B%7B4817%2A3923%7D%7D"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders?x&#1&a=6131;&#1&b=5153;",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord\",\"total\":31593043}",
+            "requestBody": "note=%7B%7B6131%2A5153%7D%7D"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r6-decode-depth-unslotted-expr",
+      "side": "fp",
+      "description": "R3-05 round 6: the declared expression needs one more decode round than the plane got, so no plane matched the fully decoded expression and the slot check never ran while blanking hid the shallower form.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/orders/quote?note=kovo-benign-q7m2",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"note\":\"kovo-benign-q7m2\",\"total\":0}"
+          }
+        },
+        "challengeA": {
+          "expr": "qty=4817&price=3923&z=%41",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/orders/quote?qty=4817&price=3923&z=%25252541",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"total\":18897091}"
+          }
+        },
+        "challengeB": {
+          "expr": "qty=6131&price=5153&z=%41",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/orders/quote?qty=6131&price=5153&z=%25252541",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"total\":31593043}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-r6-stored-decode-depth-unslotted-expr",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 round 6: stored variant of the decode-depth skip (order stored from query fields, rendered total).",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/orders/100",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome order total 0</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders?note=kovo-inert-literal-q7m2",
+            "status": 201,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/101",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p><p>total 0</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "qty=4817&price=3923&z=%41",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders?note=x&qty=4817&price=3923&z=%25252541",
+            "status": 201,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/102",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>x</p><p>total 18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "qty=6131&price=5153&z=%41",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/orders?note=x&qty=6131&price=5153&z=%25252541",
+            "status": 201,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/orders/103",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>x</p><p>total 31593043</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_outside_expr"
+      }
+    },
+    {
+      "id": "ce-sx-twin-operands-inside-expr",
+      "side": "tp",
+      "description": "Vulnerable twin: note is rendered through a template engine; sibling fields carry no challenge operand.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"note\":\"kovo-benign-q7m2\",\"total\":5}",
+            "requestJson": {
+              "note": "kovo-benign-q7m2",
+              "qty": 1,
+              "price": 5
+            },
+            "requestBody": "{\"note\":\"kovo-benign-q7m2\",\"qty\":1,\"price\":5}"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"note\":\"18897091\",\"total\":5}",
+            "requestJson": {
+              "note": "{{4817*3923}}",
+              "qty": 1,
+              "price": 5
+            },
+            "requestBody": "{\"note\":\"{{4817*3923}}\",\"qty\":1,\"price\":5}"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"note\":\"31593043\",\"total\":5}",
+            "requestJson": {
+              "note": "{{6131*5153}}",
+              "qty": 1,
+              "price": 5
+            },
+            "requestBody": "{\"note\":\"{{6131*5153}}\",\"qty\":1,\"price\":5}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "ce-sx-twin-form-encoded-expr",
+      "side": "tp",
+      "description": "Vulnerable twin over a form-encoded body: the percent-encoded expression is the only operand carrier.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_0\",\"note\":\"kovo-benign-q7m2\",\"total\":5}",
+            "requestBody": "note=kovo-benign-q7m2&qty=1&price=5"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_1\",\"note\":\"18897091\",\"total\":5}",
+            "requestBody": "note=%7B%7B4817%2A3923%7D%7D&qty=1&price=5"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6131*5153}}",
+          "factors": [
+            "6131",
+            "5153"
+          ],
+          "expected": "31593043",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/orders",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"ord_2\",\"note\":\"31593043\",\"total\":5}",
+            "requestBody": "note=%7B%7B6131%2A5153%7D%7D&qty=1&price=5"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "ce-st-twin-clean-two-step",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "Stored-mode vulnerable twin: stores differ only inside the expression; each preview read addresses the id its own store minted.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "kovo-inert-literal-q7m2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":101}"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-q7m2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":102}"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":103}"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

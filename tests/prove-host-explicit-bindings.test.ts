@@ -443,6 +443,7 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
         scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
+        hostOrder: () => ({ sentOrder: null, doneOrder: null }),
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       [mk('x1', order[0], 1), mk('x2', order[1], 2, untagged ? undefined : 'probe')],

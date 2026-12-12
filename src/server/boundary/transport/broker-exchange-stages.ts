@@ -17,7 +17,8 @@ import { buildPersonaHeader } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
-import { PERSONA_LIVENESS_PROBE_CLASS, runPersonaSessionSentinel } from './persona-auth-custody.ts'
+import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-auth-custody.ts'
+import { runPersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx } from './spi.ts'
@@ -78,7 +79,7 @@ import {
 import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 
-export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-auth-custody.ts'
+export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-session-sentinel.ts'
 export { projectRequestBody }
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
@@ -319,6 +320,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     grant: Grant,
     method: BrokerHttpRequest['method'],
     message: string,
+    reasonCode?: string,
   ): never {
     this.auditDenied(
       grant,
@@ -332,7 +334,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       },
       req.secrets,
     )
-    throw new BrokerDenied(message)
+    throw new BrokerDenied(message, reasonCode)
   }
 
   /**
@@ -460,26 +462,21 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     })
     const scopeRunKey = this.resolveScopeRunKey(req, grant)
     s.telemetryRunId = scopeRunKey === 'default' ? null : scopeRunKey
-    // A mutation that preceded a confirmed death of this shared persona session stays quarantined for the run.
-    const shared =
-      s.includePersona && !s.effectivePersona.isolatedKey && !req.allowSessionDestructive
-    const brickKey =
-      shared && s.personaHandle ? personaSessionKeeperKey(scopeRunKey, s.personaHandle, null) : null
-    const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
-    const brick = this.authCustody.selfBrickDenial(brickKey, lease.method, template)
-    if (brick) this.denyExchangeHop(s, req, grant, lease.method, brick)
-    // Own-principal mutation on the shared session (another principal / isolated session stays admitted).
-    const selfIds = this.authCustody.selfPrincipals
-    const ownCred =
-      brickKey && s.personaHandle && !req.authMutation
-        ? selfIds.ownPrincipalMutationDenial(
-            scopeRunKey,
-            s.personaHandle,
-            lease.method,
-            s.url.pathname,
-          )
-        : null
-    if (ownCred) this.denyExchangeHop(s, req, grant, lease.method, ownCred)
+    // Self-brick quarantine (shared session), own-principal mutation (any session of the account), degraded fence.
+    const custodyDenial = this.authCustody.preWireDenial(
+      {
+        ...{ runKey: scopeRunKey, handle: s.includePersona ? (s.personaHandle ?? null) : null },
+        ...{ isolated: s.effectivePersona.isolatedKey !== null, method: lease.method },
+        ...{
+          template: routeCircuitKey(s.url.origin, s.hopRouteTemplate),
+          pathname: s.url.pathname,
+        },
+      },
+      req,
+      this.now(),
+    )
+    const { message: denied, reasonCode } = custodyDenial ?? {}
+    if (denied) this.denyExchangeHop(s, req, grant, lease.method, denied, reasonCode)
     // Effective-isolation re-check: admission saw only the DECLARED isolated session; a failed isolated mint rides the
     // shared persona headers, so its session end is denied here; a minted one proves every carrier against custody.
     const ended = sessionDestructiveLogoutDenial(

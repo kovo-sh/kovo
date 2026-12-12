@@ -65,7 +65,8 @@ const input = (
   control = rss(LIT, `${ROUTE}?q=${LIT}`),
 ): ComputeExprInput => ({
   vulnClass: 'ssti',
-  benignControl: { literal: LIT, exchange: ex('ctl', 1, `q=${LIT}`, control) },
+  // The control is the challenges' request with the literal in the expression slot (BH89 slot binding).
+  benignControl: { literal: LIT, exchange: ex('ctl', 1, query.replaceAll('$', LIT), control) },
   challengeA: challenge(A, 'ca', 2, bodyA, query),
   challengeB: challenge(B, 'cb', 3, bodyB, query),
 })
@@ -166,10 +167,13 @@ describe('compute_expr encoded URL self-link vs raw_expression_echoed (@kernel)'
     const dense: Body = c => evaluatedRss(c) + `<a href="${ROUTE}?q=${enc(c)}">n</a>`.repeat(20_000)
     const runs: Body = c => evaluatedRss(c) + '<p>' + '?q=%41'.repeat(150_000) + '</p>'
     const pairs = Array.from({ length: 2000 }, (_, k) => `q=$${k}`).join('&') + '&q=$'
+    const siblings = Array.from({ length: 2000 }, (_, k) => `p${k}=v${k}`).join('&') + '&q=$'
     const t0 = performance.now()
     assert.equal(verdictOf(input(dense)), 'confirmed')
     assert.equal(verdictOf(input(runs)), 'confirmed')
-    assert.equal(verdictOf(input(runs, runs, pairs)), 'confirmed')
+    assert.equal(verdictOf(input(runs, runs, siblings)), 'confirmed')
+    // 2001 expression copies fill more than the control literal's one slot (BH89).
+    assert.equal(verdictOf(input(runs, runs, pairs)), 'operand_outside_expr')
     assert.ok(performance.now() - t0 < 2000, 'self-link masking must stay linear')
   })
 })

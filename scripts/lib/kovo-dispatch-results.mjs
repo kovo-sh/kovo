@@ -735,6 +735,25 @@ export async function runJobDone(argv, deps = {}) {
   return 0
 }
 
+/** Merge outcome word: a merge attempt landed / is still queued / failed; `-` when the job never reached a merge. */
+function outcomeFields(r) {
+  const merge = !r.merge
+    ? '-'
+    : r.merge.exit === 0
+      ? 'landed'
+      : r.detail === STILL_QUEUED
+        ? 'queued'
+        : 'failed'
+  const checks = r.exit === 0 || r.merge ? 'ok' : 'fail' // a merge attempt means the post-job checks passed
+  const sha = r.sha ? `sha=${String(r.sha).slice(0, 8)}` : ''
+  return [
+    r.merge || r.branch ? `merge=${merge}` : '',
+    `checks=${checks}`,
+    r.branch ? `branch=${r.branch}` : '',
+    sha,
+  ]
+}
+
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
 export function formatSummary(rows, exitCode) {
@@ -748,7 +767,7 @@ export function formatSummary(rows, exitCode) {
   for (const r of rows) {
     const status = [
       r.detail ?? statusForExit(r.exit),
-      r.merge ? `merge=${r.merge.exit}` : '',
+      ...outcomeFields(r), // compact facts: merge=landed|queued|failed checks=ok|fail branch=<b> sha=<sha8>
       r.repaired ? `repaired=${r.repaired}` : '',
       r.out ? `out=${r.out}` : '',
       r.worktree ? `worktree=${r.worktree}` : '',
@@ -756,7 +775,7 @@ export function formatSummary(rows, exitCode) {
       .filter(Boolean)
       .join(' ')
     lines.push(
-      `${r.stream} | ${r.mode} | ${r.model} | ${r.node ?? '-'} | ${r.exit} | ${clip(status, 240)} | ${r.log ?? '-'}`,
+      `${r.stream} | ${r.mode} | ${r.model} | ${r.node ?? '-'} | ${r.exit} | ${clip(status, 320)} | ${r.log ?? '-'}`,
     )
     if (r.exit !== 0 && r.tail) {
       const tail = r.tail

@@ -133,8 +133,9 @@ const WIRED_EXERCISES: readonly {
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge');
-        // Separate the evaluated <title> output from the raw <link>?q= echo by >64 chars across XML tags.
-        const suffix = '-' + 'x'.repeat(28);
+        // Separate the evaluated <title> output from the raw <link>?q= echo by >64 chars across XML tags; a space (not
+        // a token char like '-') keeps the literal token-bounded, so the expression refills its slot (BH89).
+        const suffix = ' ' + 'x'.repeat(28);
         await kovo.http('anonymous', {
           method: 'GET', url: '/api/search?format=rss&q=' + encodeURIComponent(m.benign + suffix),
         });

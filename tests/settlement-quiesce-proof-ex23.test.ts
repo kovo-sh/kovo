@@ -291,6 +291,7 @@ describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', 
         scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
+        hostOrder: () => ({ sentOrder: null, doneOrder: null }),
         originQuiesce: (window, mode) => {
           seen = { window: window.map(e => e.exchangeId), mode }
           const proof = {

@@ -597,7 +597,7 @@ export async function repairMergeFailedRow(row, deps) {
         ...mergeDeps,
         requireBatch,
       })
-      return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : 'merge-failed' }
+      return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : mergeFailureDetail(m) }
     })
   const tipOf = () => {
     const r = git(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${row.branch}^{commit}`])

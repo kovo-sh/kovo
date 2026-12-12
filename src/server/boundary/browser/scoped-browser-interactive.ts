@@ -5,6 +5,7 @@
  */
 import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { runSetInputFilesAction } from './scoped-browser-file-inputs.ts'
 import { runDomSnapshotAction, runNavigateAction } from './scoped-browser-nav-actions.ts'
 import type {
   BrowserActionOutcome,
@@ -163,6 +164,8 @@ export async function runInteractiveActions(
         }
       } else if (action.type === 'navigate') {
         actionResults.push(await runNavigateAction(page, action.url, remainingMs, ctx.secrets))
+      } else if (action.type === 'set_input_files') {
+        actionResults.push(await runSetInputFilesAction(page, action, remainingMs, ctx.secrets))
       } else if (action.type === 'dom_snapshot') {
         actionResults.push(await runDomSnapshotAction(page, ctx.secrets))
       } else if (action.type === 'evaluate_builtin') {

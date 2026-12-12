@@ -45,6 +45,7 @@ import {
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 
@@ -228,6 +229,7 @@ export function settleAuthStateMachine(
       requestBody: fact?.rawRequestBody ?? ex.requestBody ?? null,
       responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
       responseBody: fact?.rawResponseBody ?? ex.responseBody,
+      ...roundHostOrder(state, ex.exchangeId),
     }
   })
   const verdict = evaluateAuthStateMachineOracle({

@@ -60,6 +60,7 @@ import {
 } from './seam-contracts.ts'
 import type { SeamProveSend } from './seam-kernel-port.ts'
 import { createSeamSandbox, type SeamSandbox } from './seam-workspace.ts'
+import { personaLabelOf } from './seam-surface.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
@@ -116,12 +117,16 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
   const prove = sorted.map((id): CodingProvePersonaInfo => {
     const p = principals.get(id)
     const tenant = p && p.tenantId !== 'unresolved' ? p.tenantId : null
-    const seedMarkers = seedMarkersOf(grantPersonas?.get(id)?.handle, tenant)
+    const grant = grantPersonas?.get(id)
+    const seedMarkers = seedMarkersOf(grant?.handle, tenant)
+    // The operator's role label, sanitized ONCE here for both `kovo.personas` and `/kovo-shared/personas.json`.
+    const label = personaLabelOf(grant?.roleLabel, [grant?.secret, ...(grant?.secretHistory ?? [])])
     return {
       id,
       tenant,
       role: p?.role ?? null,
       authenticated: true,
+      label,
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
     }
   })

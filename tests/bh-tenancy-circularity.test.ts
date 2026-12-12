@@ -249,9 +249,13 @@ const LIST = [
   { id: '1041', orgId: 'org-a', name: CANARY },
   { id: '2002', orgId: 'org-b', name: 'own-team' },
 ]
+const THIRD: Who = { persona: 'org-c:owner', tenant: 'org-c', role: 'owner' }
 test('BH4-03: seed-mode canonical unfiltered collection probe binding the canary to the victim object confirms', () => {
   const probe = ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, { teams: LIST })
-  assert.equal(verdict(seedRead({ probe })), 'confirmed')
+  const third = ex('third', 21, THIRD, 'GET', '/api/teams', 403, { error: 'forbidden' })
+  assert.equal(verdict({ ...seedRead({ probe }), controlExchanges: [third] }), 'confirmed')
+  // B10a: the anon 401 alone never scopes a listing's audience (login-gated shared collection).
+  assert.equal(verdict(seedRead({ probe })), 'collection_audience_unscoped')
 })
 
 test('BH4-03 twins: scoped list, filtered search, unbound canary, anon list leak, and public listing still reject', () => {
