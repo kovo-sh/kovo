@@ -71,6 +71,8 @@
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/runtime/disposable-handles.ts::spawnDisposable",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
+    "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
+    "src/server/runtime/lab/seed-param-minter.ts::mintRecipeParams",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -318,6 +320,18 @@
       "owner": "r3s-20-del-oss-dead",
       "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
+      "owner": "c57-w0-recipe-contract",
+      "ticket": "C57-W1-SEED-RECIPE-APPLY-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/seed-param-minter.ts::mintRecipeParams",
+      "owner": "c57-w0-recipe-contract",
+      "ticket": "C57-W1-SEED-RECIPE-APPLY-WIRING",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
