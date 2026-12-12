@@ -1,8 +1,11 @@
 /**
  * C# / ASP.NET Core attribute grammar for the policy model extractor (framework grammar only, no target-app identifiers).
  *
- * A structural scan (comments / string literals masked, brace and bracket balanced, Allman-safe) splits every `.cs` file
- * into classes and methods with their attribute groups, then resolves authorization the way ASP.NET Core does:
+ * Every `.cs` file is read from the polyglot syntax IR (`Decl.annotations` / `bases` / members, call arguments with
+ * exact source spans) in ONE traversal per file: classes (nested ok) with their methods and attributes, the repo's
+ * `AddPolicy(..)` registrations, and the live body text the line-local guard grammar reads (statement spans only, so
+ * comments and attribute text never count, while string literals stay intact). Authorization resolves the way
+ * ASP.NET Core does:
  *
  *   - `[Authorize(Roles = "A,B")]` is an allow set (every token privileged, else no role: 0-FP direction);
  *   - `[Authorize(Policy = X)]` / `[Authorize(X)]` binds the repo's own `AddPolicy(X, p => p.RequireRole(..))`; an
@@ -15,17 +18,46 @@
  * Attributes inherit through in-repo base classes; an ambiguous base (two declarations) inherits nothing and marks its
  * actions ambiguous (fail closed). In-repo custom attributes deriving `AuthorizeAttribute` resolve their own
  * `Roles` / `Policy` assignments; in-repo authorization filters (`IAuthorizationFilter`) stay opaque permission guards.
- * `[Http*]` / `[Route]` templates (with `[controller]` / `[action]` tokens) become `METHOD /path` route hints.
+ * `[Http*]` / `[Route]` templates (with `[controller]` / `[action]` tokens) become `METHOD /path` route hints. A file
+ * the grammar cannot lower yields no units (fail closed).
+ *
+ * Residual Heuristic (Debt): the IR keeps no attribute target specifier, so a `[return: X]` / `[assembly: X]` target is
+ * read from the source character before the attribute span (`[` opens a target-less group, `<id>:` names the group's
+ * target, `,` continues the previous attribute's group). Retire once `Annotation` carries its target. Each call opens
+ * its own polyglot index (disposed on return) until `parseCsharpFiles` receives the run-scoped syntax reader (ticket
+ * C61-W2-PHP-CS-CONTEXT-SYNTAX).
  */
 import { identifiersIn, type RepoSourceFile } from './data-access-obligations.ts'
 import { lineGuardContext } from './policy-role-sets.ts'
 import { joinPath } from './policy-surface-cohorts.ts'
 import type { Guard, ParsedFile, Unit } from './policy-model-types.ts'
 import { bodyMutatesRole, type PolicyUnitParseHost } from './policy-unit-parse.ts'
+import { walkDecl, walkStmts } from '../syntax/flow.ts'
+import { createPolyglotSyntaxIndex } from '../syntax/index.ts'
+import { createPolyglotLowerFn } from '../syntax/polyglot-client.ts'
+import type {
+  Annotation,
+  Arg,
+  Decl,
+  Expr,
+  ParsedSyntaxFile,
+  Span,
+  Stmt,
+} from '../syntax/polyglot-ir.ts'
 
+/** One attribute argument: its exact source text and its IR expression. */
+interface CsArg {
+  readonly text: string
+  readonly expr: Expr
+}
+/** Named (`Roles = ..`) and positional arguments of an attribute (or a custom attribute's own assignments). */
+interface CsArgs {
+  readonly named: ReadonlyMap<string, CsArg>
+  readonly positional: readonly CsArg[]
+}
 interface CsAttr {
   readonly name: string
-  readonly args: string
+  readonly args: CsArgs
   readonly line: number
   readonly text: string
 }
@@ -43,13 +75,16 @@ interface CsClass {
   readonly bases: readonly string[]
   readonly attrs: readonly CsAttr[]
   readonly methods: CsMethod[]
-  readonly bodyText: string
+  /** `Roles` / `Policy` assignments and `: base(..)` arguments of the type's own members. */
+  readonly ownArgs: CsArgs
 }
 interface CsFile {
   readonly file: RepoSourceFile
   readonly classes: readonly CsClass[]
-  /** `[...]` attribute group offsets: read structurally only, never by the line-local guard grammar. */
-  readonly attrSpans: ReadonlyArray<readonly [number, number]>
+  /** Live-code lines: method signatures and body statement spans only (comments / attributes blanked). */
+  readonly lines: readonly string[]
+  /** `AddPolicy(name, builder)` registrations: policy key and the `RequireRole(..)` argument texts of its builder. */
+  readonly policies: ReadonlyArray<{ readonly key: string; readonly roleArgs: readonly string[] }>
 }
 /** Resolved authorization of an attribute set: anonymous bypass, or the guards it imposes. */
 type CsAuthz =
@@ -58,105 +93,16 @@ type CsAuthz =
 
 const ATTRIBUTE_SUFFIX = 'Attribute'
 const HTTP_VERB_ATTR_RE = /^Http(Get|Post|Put|Patch|Delete|Head|Options)$/
-const TYPE_DECL_RE = /\b(?:class|record|struct|interface)\s+([A-Za-z_]\w*)/
-const ADD_POLICY_RE = /\bAddPolicy\s*\(/g
-const REQUIRE_ROLE_RE = /\bRequireRole\s*\(/g
-const NAMED_ARG_RE = /^([A-Za-z_]\w*)\s*=(?!=)\s*([\s\S]*)$/
 const AUTHZ_FILTER_IFACE_RE = /^I(?:Async)?AuthorizationFilter$/
 const CS_DENY_RE = /\b(?:Forbid|Challenge)\s*\(/
 const ACCESS_EXCEPTION = 'UnauthorizedAccessException'
-const ASSIGNED_ARG_RE = /\b([A-Z][a-z]+)\s*=(?!=)/g
 const ROUTE_PARAM_RE = /\{\*{0,2}([A-Za-z_]\w*)[^}]*\}/g
-
-/** Length-preserving mask: comments always, string / char literals unless `keepStrings` (newlines survive). */
-function maskCsharp(text: string, keepStrings: boolean): string {
-  const out = text.split('')
-  const blank = (from: number, to: number): void => {
-    for (let k = from; k < to; k += 1) if (out[k] !== '\n') out[k] = ' '
-  }
-  let i = 0
-  while (i < text.length) {
-    const c = text[i],
-      n = text[i + 1]
-    if (c === '/' && (n === '/' || n === '*')) {
-      const e = n === '/' ? text.indexOf('\n', i) : text.indexOf('*/', i + 2)
-      const end = e < 0 ? text.length : n === '/' ? e : e + 2
-      blank(i, end)
-      i = end
-      continue
-    }
-    if (c === '"' || c === "'") {
-      const end = literalEnd(text, i)
-      if (!keepStrings) blank(i, end)
-      i = end
-      continue
-    }
-    i += 1
-  }
-  // Preprocessor directives (`#region`, `#if DEBUG`) are never part of a declaration header.
-  return out
-    .join('')
-    .split('\n')
-    .map(l => (/^\s*#/.test(l) ? ' '.repeat(l.length) : l))
-    .join('\n')
-}
-
-/** Exclusive end offset of the string / char literal opening at `i` (raw `"""`, verbatim `@"`, regular, char). */
-function literalEnd(text: string, i: number): number {
-  if (text[i] === "'") {
-    for (let k = i + 1; k < text.length; k += 1) {
-      if (text[k] === '\\') k += 1
-      else if (text[k] === "'" || text[k] === '\n') return k + 1
-    }
-    return text.length
-  }
-  let q = 0
-  while (text[i + q] === '"') q += 1
-  if (q >= 3) {
-    const close = text.indexOf('"'.repeat(q), i + q)
-    return close < 0 ? text.length : close + q
-  }
-  if (q === 2) return i + 2 // empty literal `""`
-  const verbatim = text[i - 1] === '@' || (text[i - 1] === '$' && text[i - 2] === '@')
-  for (let k = i + 1; k < text.length; k += 1) {
-    if (verbatim) {
-      if (text[k] === '"' && text[k + 1] === '"') k += 1
-      else if (text[k] === '"') return k + 1
-    } else if (text[k] === '\\') k += 1
-    else if (text[k] === '"' || text[k] === '\n') return k + 1
-  }
-  return text.length
-}
-
-/** Offset of the bracket closing the one opened at `open` (masked text), else the text end. */
-function matchClose(masked: string, open: number): number {
-  const o = masked[open],
-    c = o === '(' ? ')' : o === '[' ? ']' : '}'
-  let depth = 0
-  for (let k = open; k < masked.length; k += 1) {
-    if (masked[k] === o) depth += 1
-    else if (masked[k] === c && (depth -= 1) === 0) return k
-  }
-  return masked.length - 1
-}
-
-/** Top-level comma split of `text` (bracket depth read on the aligned `masked` copy). */
-function topLevelSplit(text: string, masked: string): string[] {
-  const out: string[] = []
-  let depth = 0,
-    from = 0
-  for (let k = 0; k < masked.length; k += 1) {
-    const ch = masked[k]
-    if (ch === '(' || ch === '[' || ch === '{' || ch === '<') depth += 1
-    else if (ch === ')' || ch === ']' || ch === '}' || ch === '>') depth -= 1
-    else if (ch === ',' && depth === 0) {
-      out.push(text.slice(from, k))
-      from = k + 1
-    }
-  }
-  out.push(text.slice(from))
-  return out.map(s => s.trim()).filter(Boolean)
-}
+const IDENT_RE = /^[A-Za-z_]\w*$/
+/** Attribute targets that decorate the declaration itself (`[return: X]` / `[assembly: X]` never do). */
+const DECLARATION_TARGETS = new Set(['method', 'type'])
+const ASSIGNABLE_ARGS = new Set(['Roles', 'Policy'])
+const TYPE_FORMS = new Set(['class', 'struct', 'interface', 'record'])
+const EMPTY_ARGS: CsArgs = { named: new Map(), positional: [] }
 
 const simpleName = (qualified: string): string => {
   const last = qualified.trim().split('.').pop() ?? ''
@@ -166,210 +112,211 @@ const simpleName = (qualified: string): string => {
     : bare
 }
 
-/** Attributes of one `[...]` group (`[return: X]` / `[assembly: X]` targets never decorate a declaration). */
-function parseAttrGroup(
-  text: string,
-  masked: string,
-  from: number,
-  lineAt: (o: number) => number,
-): CsAttr[] {
-  const target = /^\s*([A-Za-z_]\w*)\s*:(?!:)/.exec(masked)
-  if (target && target[1] !== 'method' && target[1] !== 'type') return []
-  const skip = target ? target[0].length : 0
-  const out: CsAttr[] = []
-  let at = skip
-  for (const part of topLevelSplit(text.slice(skip), masked.slice(skip))) {
-    const pos = text.indexOf(part, at)
-    at = pos + part.length
-    const paren = part.indexOf('(')
-    const name = simpleName(paren < 0 ? part : part.slice(0, paren))
-    if (!/^[A-Za-z_]\w*$/.test(name)) continue
-    const args =
-      paren < 0
-        ? ''
-        : part.slice(paren + 1, part.lastIndexOf(')') > paren ? part.lastIndexOf(')') : undefined)
-    out.push({ name, args, line: lineAt(from + Math.max(0, pos)), text: `[${part}]` })
-  }
-  return out
-}
+const textOf = (text: string, span: Span): string => text.slice(span.startOffset, span.endOffset)
 
-/** Base type list of a type declaration header (`class A : B<T>, IC where T : D`), simple names only. */
-function baseTypes(header: string): string[] {
-  const decl = TYPE_DECL_RE.exec(header)
-  if (!decl) return []
-  let rest = header.slice(decl.index + decl[0].length)
-  if (rest.trimStart().startsWith('<'))
-    rest = rest.slice(matchClose(rest.replace(/</g, '(').replace(/>/g, ')'), rest.indexOf('<')) + 1)
-  if (rest.trimStart().startsWith('(')) rest = rest.slice(matchClose(rest, rest.indexOf('(')) + 1) // record primary ctor
-  const colon = /^\s*:/.exec(rest)
-  if (!colon) return []
-  const list = rest.slice(colon[0].length).split(/\bwhere\b/)[0] ?? ''
-  return topLevelSplit(list, list).map(simpleName).filter(Boolean)
-}
-
-/** Structural scan of one masked file: type declarations (nested ok) with their methods and attribute groups. */
-function scanFile(f: RepoSourceFile): CsFile {
-  const masked = maskCsharp(f.text, false)
-  const starts = [0]
-  for (let k = 0; k < f.text.length; k += 1) if (f.text[k] === '\n') starts.push(k + 1)
-  const lineAt = (o: number): number => {
-    let lo = 0,
-      hi = starts.length - 1
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1
-      if (starts[mid]! <= o) lo = mid
-      else hi = mid - 1
-    }
-    return lo + 1
-  }
-  const classes: CsClass[] = [],
-    stack: Array<CsClass | null> = [],
-    attrSpans: Array<readonly [number, number]> = []
-  const isMethodHeader = (header: string, open: number): boolean =>
-    open > 0 && !/=(?!>)/.test(header.slice(0, open)) && !/\boperator\b/.test(header)
-  let pending: CsAttr[] = [],
-    declStart = -1,
-    paren = 0
-  const reset = (): void => {
-    pending = []
-    declStart = -1
-    paren = 0
-  }
-  for (let i = 0; i < masked.length; i += 1) {
-    const ch = masked[i]!
-    if (/\s/.test(ch)) continue
-    if (ch === '[' && declStart < 0) {
-      const close = matchClose(masked, i)
-      attrSpans.push([i, close + 1])
-      pending.push(
-        ...parseAttrGroup(f.text.slice(i + 1, close), masked.slice(i + 1, close), i + 1, lineAt),
-      )
-      i = close
-      continue
-    }
-    if (declStart < 0) declStart = i
-    if (ch === '(') paren += 1
-    else if (ch === ')') paren -= 1
-    else if (ch === ';' && paren === 0) {
-      const header = masked.slice(declStart, i),
-        cls = stack.at(-1)
-      const arrow = header.indexOf('=>'),
-        open = header.indexOf('(')
-      if (cls && arrow > open && isMethodHeader(header, open)) {
-        cls.methods.push(methodOf(header, declStart, i, pending, lineAt))
-      }
-      reset()
-    } else if (ch === '}' && paren === 0) {
-      stack.pop()
-      reset()
-    } else if (ch === '{' && paren === 0) {
-      const header = masked.slice(declStart, i),
-        cls = stack.at(-1),
-        decl = TYPE_DECL_RE.exec(header),
-        open = header.indexOf('(')
-      if (decl && (open < 0 || decl.index < open)) {
-        const close = matchClose(masked, i)
-        const c: CsClass = {
-          name: decl[1]!,
-          file: f.rel,
-          bases: baseTypes(header),
-          attrs: pending,
-          methods: [],
-          bodyText: f.text.slice(i, close + 1),
-        }
-        classes.push(c)
-        stack.push(c)
-        reset()
-        continue
-      }
-      if (/\bnamespace\b/.test(header)) {
-        stack.push(null)
-        reset()
-        continue
-      }
-      const close = matchClose(masked, i)
-      if (cls && isMethodHeader(header, open))
-        cls.methods.push(methodOf(header, declStart, close, pending, lineAt))
-      i = close // method / property / enum bodies are skipped whole
-      reset()
-    }
-  }
-  return { file: f, classes, attrSpans }
-}
-
-function methodOf(
-  header: string,
-  declStart: number,
-  endOffset: number,
-  attrs: readonly CsAttr[],
-  lineAt: (o: number) => number,
-): CsMethod {
-  const open = header.indexOf('('),
-    ids = identifiersIn(header.slice(0, open).replace(/<[^<>]*>/g, ' '))
-  const name = ids.at(-1) ?? '(anonymous)',
-    nameAt = header.lastIndexOf(name, open)
-  const line = lineAt(declStart + Math.max(0, nameAt))
-  return {
-    name,
-    attrs,
-    deco: attrs.length ? Math.min(line, ...attrs.map(a => a.line)) : line,
-    line,
-    end: lineAt(endOffset),
-    isPublic: /\bpublic\b/.test(header.slice(0, open)),
-  }
-}
-
-/** Value expression of a named attribute / policy argument (`Roles = "A,B"`), positional arguments otherwise. */
-function attrArgs(args: string): {
-  readonly named: ReadonlyMap<string, string>
-  readonly positional: readonly string[]
-} {
-  const named = new Map<string, string>(),
-    positional: string[] = []
-  for (const a of topLevelSplit(args, maskCsharp(args, false))) {
-    const m = NAMED_ARG_RE.exec(a)
-    if (m) named.set(m[1]!, m[2]!.trim())
-    else positional.push(a.replace(/^[A-Za-z_]\w*\s*:(?!:)\s*/, ''))
+/** Named (`X = v`) and positional arguments; a `name: v` named parameter reads as positional (constructor order). */
+function argsOf(text: string, args: readonly Arg[]): CsArgs {
+  const named = new Map<string, CsArg>(),
+    positional: CsArg[] = []
+  for (const a of args) {
+    const v = a.value
+    if (v.kind === 'binary' && v.op === '=' && v.left.kind === 'ident')
+      named.set(v.left.name, { text: textOf(text, v.right.span), expr: v.right })
+    else positional.push({ text: textOf(text, v.span), expr: v })
   }
   return { named, positional }
 }
 
+/** Attribute target of each annotation (`null`: none), read from the source just before its span (module doc). */
+function annotationTargets(text: string, anns: readonly Annotation[]): (string | null)[] {
+  let group: string | null = null
+  return anns.map(a => {
+    let k = a.span.startOffset - 1
+    while (k >= 0 && /\s/.test(text[k]!)) k -= 1
+    if (text[k] === ':' && text[k - 1] !== ':') {
+      let s = k - 1
+      while (s >= 0 && /\s/.test(text[s]!)) s -= 1
+      const end = s + 1
+      while (s >= 0 && /\w/.test(text[s]!)) s -= 1
+      group = text.slice(s + 1, end)
+    } else if (text[k] !== ',') group = null
+    return group
+  })
+}
+
+/** Attributes of a declaration that decorate it (target-less, `method:` or `type:`). */
+function attrsOf(text: string, anns: readonly Annotation[]): CsAttr[] {
+  const targets = annotationTargets(text, anns)
+  return anns.flatMap((a, k) => {
+    const target = targets[k] ?? null
+    const name = simpleName(a.name)
+    if ((target !== null && !DECLARATION_TARGETS.has(target)) || !IDENT_RE.test(name)) return []
+    const at = a.span
+    return [{ name, args: argsOf(text, a.args), line: at.startLine, text: `[${textOf(text, at)}]` }]
+  })
+}
+
+/** `Roles = <expr>` / `Policy = <expr>` assignments and `: base(..)` arguments in a type's own members. */
+function ownArgsOf(text: string, members: readonly Decl[]): CsArgs {
+  const named = new Map<string, CsArg>(),
+    positional: CsArg[] = []
+  for (const m of members) {
+    if (m.kind === 'variable' && ASSIGNABLE_ARGS.has(m.name) && m.value !== null)
+      named.set(m.name, { text: textOf(text, m.value.span), expr: m.value })
+    if (m.kind !== 'function' || m.body === null) continue
+    for (const s of m.body) {
+      if (s.kind === 'assign')
+        for (const t of s.targets) {
+          const name = t.kind === 'ident' ? t.name : t.kind === 'member' ? t.property : ''
+          if (ASSIGNABLE_ARGS.has(name))
+            named.set(name, { text: textOf(text, s.value.span), expr: s.value })
+        }
+      const call = s.kind === 'expr' && s.expr.kind === 'call' ? s.expr : null
+      if (call?.callee.kind === 'ident' && call.callee.name === 'base')
+        positional.push(...argsOf(text, call.args).positional)
+    }
+  }
+  return { named, positional }
+}
+
+const calleeName = (e: Expr): string | null =>
+  e.kind === 'ident' ? e.name : e.kind === 'member' ? e.property : null
+const argListText = (text: string, args: readonly Arg[]): string =>
+  args.length === 0 ? '' : text.slice(args[0]!.span.startOffset, args.at(-1)!.span.endOffset)
+
 /** Policy key of a name expression: string literal contents, else the expression text (`Policies.Admin`, `nameof(X)`). */
-const policyKey = (expr: string): string =>
-  /^@?"([^"]*)"$/.exec(expr.trim())?.[1] ?? expr.replace(/\s+/g, '')
+const policyKey = (a: CsArg): string =>
+  a.expr.kind === 'string' ? a.expr.value : a.text.replace(/\s+/g, '')
+
+/** Source ranges of a statement list the line-local guard grammar reads (compound headers, never their bodies). */
+function stmtRanges(
+  text: string,
+  stmts: readonly Stmt[],
+  out: Array<readonly [number, number]>,
+): void {
+  const header = (s: Stmt, head: Expr | null): void => {
+    if (head === null) return
+    let end = head.span.endOffset
+    while (/[\s)]/.test(text[end] ?? '') && text[end] !== '\n') end += 1
+    out.push([s.span.startOffset, end])
+  }
+  for (const s of stmts) {
+    if (s.kind === 'if') {
+      header(s, s.test)
+      stmtRanges(text, [...s.then, ...s.otherwise], out)
+    } else if (s.kind === 'loop') {
+      header(s, s.head)
+      stmtRanges(text, s.body, out)
+    } else if (s.kind === 'try')
+      stmtRanges(text, [...s.body, ...s.handlers.flat(), ...s.finalizer], out)
+    else out.push([s.span.startOffset, s.span.endOffset])
+  }
+}
+
+/** Live text of a file: only `ranges` survive, minus `blanks`; line count and every live offset are unchanged. */
+function liveText(
+  text: string,
+  ranges: ReadonlyArray<readonly [number, number]>,
+  blanks: ReadonlyArray<readonly [number, number]>,
+): string {
+  const keep = new Uint8Array(text.length)
+  for (const [from, to] of ranges) keep.fill(1, from, to)
+  for (const [from, to] of blanks) keep.fill(0, from, to)
+  let out = ''
+  for (let k = 0; k < text.length; k += 1) out += keep[k] || text[k] === '\n' ? text[k] : ' '
+  return out
+}
+
+type CsFunction = Extract<Decl, { kind: 'function' }>
+
+/** One traversal of a parsed file: classes, methods, policy registrations and live body lines. */
+function scanFile(f: RepoSourceFile, sf: ParsedSyntaxFile): CsFile {
+  const { text } = f
+  const classes: CsClass[] = [],
+    ranges: Array<readonly [number, number]> = [],
+    blanks: Array<readonly [number, number]> = []
+  const lineStart = (offset: number): number => text.lastIndexOf('\n', offset - 1) + 1
+  const methodOf = (m: CsFunction): CsMethod => {
+    const attrs = attrsOf(text, m.annotations)
+    const sigEnd = m.params.at(-1)?.span.endOffset ?? m.nameSpan.endOffset
+    ranges.push([lineStart(m.nameSpan.startOffset), sigEnd])
+    let close = sigEnd
+    while (/[\s()]/.test(text[close] ?? '') && text[close] !== '\n') close += 1
+    ranges.push([sigEnd, close])
+    stmtRanges(text, m.body ?? [], ranges)
+    const line = m.nameSpan.startLine
+    return {
+      name: m.name,
+      attrs,
+      deco: m.annotations.length
+        ? Math.min(line, ...m.annotations.map(a => a.span.startLine))
+        : line,
+      line,
+      end: m.span.endLine,
+      isPublic: m.modifiers.includes('public'),
+    }
+  }
+  /** Called by `walkDecl` for every declaration, nested and function-local types included. */
+  const visitType = (d: Decl): void => {
+    if (d.kind !== 'type') return
+    for (const a of d.annotations) blanks.push([a.span.startOffset, a.span.endOffset])
+    if (TYPE_FORMS.has(d.form)) {
+      const methods: CsMethod[] = []
+      classes.push({
+        name: d.name,
+        file: f.rel,
+        bases: d.bases.map(b => simpleName(textOf(text, b.span))).filter(Boolean),
+        attrs: attrsOf(text, d.annotations),
+        methods,
+        ownArgs: ownArgsOf(text, d.members),
+      })
+      for (const m of d.members) {
+        if (m.kind !== 'function' || m.body === null || !IDENT_RE.test(m.name)) continue
+        for (const a of m.annotations) blanks.push([a.span.startOffset, a.span.endOffset])
+        methods.push(methodOf(m))
+      }
+    }
+  }
+  const policies: Array<{ key: string; roleArgs: string[] }> = []
+  const visitExpr = (e: Expr): void => {
+    if (e.kind !== 'call' || calleeName(e.callee) !== 'AddPolicy') return
+    const [nameArg, ...rest] = e.args
+    if (nameArg === undefined) return
+    const roleArgs: string[] = []
+    const collect = {
+      expr: (x: Expr): void => {
+        if (x.kind === 'call' && calleeName(x.callee) === 'RequireRole')
+          roleArgs.push(argListText(text, x.args))
+      },
+      decl: (): void => undefined,
+    }
+    walkStmts(
+      rest.map((a): Stmt => ({ kind: 'expr', expr: a.value, span: a.span })),
+      collect,
+    )
+    const [key] = argsOf(text, [nameArg]).positional
+    if (key !== undefined) policies.push({ key: policyKey(key), roleArgs })
+  }
+  const visitor = { expr: visitExpr, decl: visitType }
+  for (const d of sf.decls) walkDecl(d, visitor)
+  walkStmts(sf.topLevel, visitor)
+  return { file: f, classes, lines: liveText(text, ranges, blanks).split('\n'), policies }
+}
 
 /** `AddPolicy(name, builder)` -> the privileged roles its `RequireRole(..)` calls demand; `null` = role-free or conflicting. */
 function collectPolicyRoles(
-  files: readonly RepoSourceFile[],
+  files: readonly CsFile[],
   allowSet: (s: string) => string[],
 ): Map<string, string[] | null> {
   const out = new Map<string, string[] | null>()
-  for (const f of files) {
-    if (!f.text.includes('AddPolicy')) continue
-    const masked = maskCsharp(f.text, false)
-    for (const m of masked.matchAll(ADD_POLICY_RE)) {
-      const open = m.index + m[0].length - 1,
-        close = matchClose(masked, open)
-      const [nameExpr, ...rest] = topLevelSplit(
-        f.text.slice(open + 1, close),
-        masked.slice(open + 1, close),
-      )
-      if (!nameExpr) continue
-      const body = rest.join(','),
-        bodyMasked = maskCsharp(body, false),
-        roles: string[] = []
-      for (const r of bodyMasked.matchAll(REQUIRE_ROLE_RE)) {
-        const o = r.index + r[0].length - 1
-        roles.push(...allowSet(body.slice(o + 1, matchClose(bodyMasked, o))))
-      }
-      const key = policyKey(nameExpr),
-        prev = out.get(key)
-      const next = roles.length ? [...new Set(roles)] : null
-      out.set(
-        key,
-        prev === undefined ? next : prev && next && prev.join() === next.join() ? prev : null,
-      )
-    }
+  for (const { key, roleArgs } of files.flatMap(f => f.policies)) {
+    const roles = roleArgs.flatMap(allowSet)
+    const prev = out.get(key)
+    const next = roles.length ? [...new Set(roles)] : null
+    out.set(
+      key,
+      prev === undefined ? next : prev && next && prev.join() === next.join() ? prev : null,
+    )
   }
   return out
 }
@@ -396,27 +343,6 @@ function derives(
   return cls.bases.some(b => test(b) || declsOf(idx, b).some(c => derives(idx, c, test, seen)))
 }
 
-/** `Roles = <expr>` / `Policy = <expr>` assignments in a custom `AuthorizeAttribute` subclass (ctor or initializer). */
-function customAuthorizeArgs(cls: CsClass): string {
-  const masked = maskCsharp(cls.bodyText, false),
-    parts: string[] = []
-  for (const m of masked.matchAll(ASSIGNED_ARG_RE)) {
-    if (m[1] !== 'Roles' && m[1] !== 'Policy') continue
-    const from = m.index + m[0].length,
-      semi = masked.indexOf(';', from)
-    parts.push(`${m[1]} = ${cls.bodyText.slice(from, semi < 0 ? undefined : semi).trim()}`)
-  }
-  const base = /:\s*base\s*\(/.exec(masked)
-  if (base)
-    parts.push(
-      cls.bodyText.slice(
-        base.index + base[0].length,
-        matchClose(masked, base.index + base[0].length - 1),
-      ),
-    )
-  return parts.join(', ')
-}
-
 /** Opaque restriction we cannot read as a privileged role set: a permission guard (never a premise, never unguarded). */
 const opaqueGuard = (a: CsAttr, action: string): Guard => ({
   kind: 'permission_decorator',
@@ -426,24 +352,25 @@ const opaqueGuard = (a: CsAttr, action: string): Guard => ({
   action,
 })
 
+const hasArgs = (args: CsArgs): boolean => args.named.size > 0 || args.positional.length > 0
+
 /**
  * Guards of one `[Authorize(..)]`-shaped attribute (roles allow set + policy binding); authn-only yields none. A `Roles`
  * list that is not an all-privileged allow set (`"User,Admin"`, an unresolved constant) still restricts: opaque guard.
  */
-function authorizeGuards(idx: CsIndex, a: CsAttr, args: string): Guard[] {
-  const { named, positional } = attrArgs(args)
+function authorizeGuards(idx: CsIndex, a: CsAttr, args: CsArgs): Guard[] {
   const out: Guard[] = []
-  const rolesExpr = named.get('Roles')
+  const rolesExpr = args.named.get('Roles')
   if (rolesExpr !== undefined) {
-    const roles = idx.allowSet(rolesExpr)
+    const roles = idx.allowSet(rolesExpr.text)
     out.push(
       roles.length
         ? { kind: 'role_decorator', roles, line: a.line, text: a.text }
-        : opaqueGuard(a, `roles:${rolesExpr}`),
+        : opaqueGuard(a, `roles:${rolesExpr.text}`),
     )
   }
-  const policyExpr = named.get('Policy') ?? positional[0]
-  if (policyExpr !== undefined && policyExpr.trim()) {
+  const policyExpr = args.named.get('Policy') ?? args.positional[0]
+  if (policyExpr !== undefined && policyExpr.text.trim()) {
     const key = policyKey(policyExpr),
       roles = idx.policies.get(key)
     out.push(
@@ -461,6 +388,21 @@ function authorizeGuards(idx: CsIndex, a: CsAttr, args: string): Guard[] {
   return out
 }
 
+/** `typeof(X)` operand of a `[TypeFilter]` / `[ServiceFilter]` attribute. */
+function filterTypeOf(a: CsAttr): string | undefined {
+  if (a.name !== 'TypeFilter' && a.name !== 'ServiceFilter') return undefined
+  for (const arg of [...a.args.positional, ...a.args.named.values()]) {
+    const e = arg.expr
+    if (
+      e.kind === 'unary' &&
+      e.op === 'typeof' &&
+      (e.operand.kind === 'ident' || e.operand.kind === 'member')
+    )
+      return simpleName(arg.text.replace(/^typeof\s*\(\s*/, '').replace(/\)\s*$/, ''))
+  }
+  return undefined
+}
+
 /** Authorization of an attribute set: any `[AllowAnonymous]` bypasses every `[Authorize]` (ASP.NET Core semantics). */
 function resolveAttrs(idx: CsIndex, attrs: readonly CsAttr[]): CsAuthz {
   if (attrs.some(a => a.name === 'AllowAnonymous')) return { kind: 'anonymous' }
@@ -470,10 +412,8 @@ function resolveAttrs(idx: CsIndex, attrs: readonly CsAttr[]): CsAuthz {
       guards.push(...authorizeGuards(idx, a, a.args))
       continue
     }
-    const filterType = /^(?:Type|Service)Filter$/.test(a.name)
-      ? /typeof\s*\(\s*([\w.]+)/.exec(a.args)?.[1]
-      : undefined
-    const decl = declsOf(idx, filterType ? simpleName(filterType) : a.name)
+    const filterType = filterTypeOf(a)
+    const decl = declsOf(idx, filterType ?? a.name)
     const authzFilter = decl.some(c => derives(idx, c, b => AUTHZ_FILTER_IFACE_RE.test(b)))
     if (
       decl.length > 1 &&
@@ -485,11 +425,15 @@ function resolveAttrs(idx: CsIndex, attrs: readonly CsAttr[]): CsAuthz {
     const cls = decl[0]
     if (!cls) continue // framework / unknown attributes carry no authorization
     const authorizeSubclass = !filterType && derives(idx, cls, b => b === 'Authorize'),
-      own = authorizeSubclass ? customAuthorizeArgs(cls) : ''
-    const gs = authorizeSubclass ? authorizeGuards(idx, a, own || a.args) : []
+      own = authorizeSubclass ? cls.ownArgs : EMPTY_ARGS
+    const gs = authorizeSubclass ? authorizeGuards(idx, a, hasArgs(own) ? own : a.args) : []
     // A subclass whose `Roles` / `Policy` we cannot read, or any in-repo authorization filter, stays opaque.
     guards.push(
-      ...(gs.length ? gs : own || authzFilter ? [opaqueGuard(a, `attribute:${cls.name}`)] : []),
+      ...(gs.length
+        ? gs
+        : hasArgs(own) || authzFilter
+          ? [opaqueGuard(a, `attribute:${cls.name}`)]
+          : []),
     )
   }
   return { kind: 'guards', guards }
@@ -518,9 +462,8 @@ function classChainAttrs(
 
 /** First string-literal template argument of a routing attribute. */
 const routeTemplate = (a: CsAttr): string | undefined => {
-  const { named, positional } = attrArgs(a.args)
-  const expr = named.get('Template') ?? positional[0]
-  return expr === undefined ? undefined : /^@?"([^"]*)"$/.exec(expr.trim())?.[1]
+  const arg = a.args.named.get('Template') ?? a.args.positional[0]
+  return arg?.expr.kind === 'string' ? arg.expr.value : undefined
 }
 
 /** `METHOD /path` of an action from its `[Http*]` / `[Route]` attributes and the class route prefix. */
@@ -541,6 +484,21 @@ function routeHintOf(cls: CsClass, classAttrs: readonly CsAttr[], m: CsMethod): 
   return `${verb} ${joinPath(path)}`
 }
 
+/** Parsed IR of every `.cs` file through one call-scoped polyglot index (disposed on return); unparsed files drop. */
+function scanCsharpFiles(files: readonly RepoSourceFile[]): CsFile[] {
+  const index = createPolyglotSyntaxIndex(
+    createPolyglotLowerFn({ deadlineAtMs: Number.POSITIVE_INFINITY }),
+  )
+  try {
+    return files.flatMap(f => {
+      const sf = index.syntaxOf({ rel: f.rel, realpath: f.rel, text: f.text })
+      return sf.kind === 'parsed' ? [scanFile(f, sf)] : []
+    })
+  } finally {
+    index.dispose()
+  }
+}
+
 /**
  * Parse every `.cs` file of the index into policy units. Attribute guards (class chain + action) are folded into each
  * unit here, so `classGuards` stays empty and `[AllowAnonymous]` cleanly removes them; body lines keep the shared
@@ -551,23 +509,12 @@ export function parseCsharpFiles(
   allowSet: (argsText: string) => string[],
   files: readonly RepoSourceFile[],
 ): ParsedFile[] {
-  const csFiles = files.filter(f => f.ext === '.cs').map(scanFile)
+  const csFiles = scanCsharpFiles(files.filter(f => f.ext === '.cs'))
   const classesByName = new Map<string, CsClass[]>()
   for (const c of csFiles.flatMap(x => x.classes))
     classesByName.set(c.name, [...(classesByName.get(c.name) ?? []), c])
-  const idx: CsIndex = {
-    classesByName,
-    policies: collectPolicyRoles(
-      files.filter(f => f.ext === '.cs'),
-      allowSet,
-    ),
-    allowSet,
-  }
-  return csFiles.map(({ file, classes, attrSpans }) => {
-    const live = maskCsharp(file.text, true).split('')
-    for (const [from, to] of attrSpans)
-      for (let k = from; k < to; k += 1) if (live[k] !== '\n') live[k] = ' '
-    const lines = live.join('').split('\n')
+  const idx: CsIndex = { classesByName, policies: collectPolicyRoles(csFiles, allowSet), allowSet }
+  return csFiles.map(({ file, classes, lines }) => {
     const units: Unit[] = []
     for (const cls of classes) {
       const chain = classChainAttrs(idx, cls)
