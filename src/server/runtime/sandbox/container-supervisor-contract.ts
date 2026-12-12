@@ -4,6 +4,7 @@
  */
 import type { Server as TcpServer } from 'node:net'
 import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts'
+import type { LabExternalSidecarRecord } from '../lab/lab-external-sidecar.ts'
 import type { SeededPersonaSummary } from '../lab/lab-runner-types.ts'
 
 export const LAB_OWNER_PID_LABEL = 'dev.kovo.owner-pid'
@@ -62,6 +63,8 @@ export interface LabRunRecord {
   volumes: string[]
   sanitizedRepoDir?: string
   proxyDir?: string
+  /** c57 `kovo-ext` sidecar (container, socket dir, network ownership) still owned by the run. */
+  externalSidecar?: LabExternalSidecarRecord
   startedAt: number
   updatedAt: number
   pid: number

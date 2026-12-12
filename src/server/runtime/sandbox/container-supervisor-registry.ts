@@ -21,6 +21,7 @@ import type {
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
 import { removeLabRunRecord, writeLabRunRecord } from './container-supervisor-records.ts'
+import type { LabExternalSidecarRecord } from '../lab/lab-external-sidecar.ts'
 
 const SUPERVISOR_SESSION_ID = randomUUID()
 
@@ -43,6 +44,8 @@ export abstract class ContainerSupervisorRegistry {
   readonly ownerStartTime: string | null
   protected readonly active = new Map<string, SupervisedTargetState>()
   protected readonly inFlightBootIds = new Set<string>()
+  /** Per-run `kovo-ext` sidecars; entries are dropped by `stopRun` / `reapSyncAll` with the run. */
+  protected readonly externalSidecars = new Map<string, LabExternalSidecarRecord>()
 
   constructor(init: ContainerSupervisorRegistryInit) {
     this.docker = init.docker
@@ -94,6 +97,7 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   private recordFor(runId: string, state: SupervisedTargetState): LabRunRecord {
+    const externalSidecar = this.externalSidecars.get(runId)
     return {
       version: 1,
       runId,
@@ -104,6 +108,7 @@ export abstract class ContainerSupervisorRegistry {
       volumes: [...state.volumes],
       sanitizedRepoDir: state.handle.sanitizedRepoDir,
       proxyDir: state.proxyDir,
+      ...(externalSidecar ? { externalSidecar } : {}),
       startedAt: state.handle.startedAt,
       updatedAt: Date.now(),
       pid: this.ownerPid,
@@ -181,7 +186,10 @@ export abstract class ContainerSupervisorRegistry {
   settleRunRecord(
     runId: string,
     residual: LabRunResidual,
-    base: Pick<LabRunRecord, 'sanitizedRepoDir' | 'proxyDir' | 'startedAt'> | null,
+    base: Pick<
+      LabRunRecord,
+      'sanitizedRepoDir' | 'proxyDir' | 'externalSidecar' | 'startedAt'
+    > | null,
   ): LabRecoveryResult['residual'] {
     const containers = new Set(residual.containerNames)
     const volumes = new Set(residual.volumes)
@@ -211,6 +219,7 @@ export abstract class ContainerSupervisorRegistry {
         volumes: [...volumes],
         ...(base?.sanitizedRepoDir ? { sanitizedRepoDir: base.sanitizedRepoDir } : {}),
         ...(base?.proxyDir ? { proxyDir: base.proxyDir } : {}),
+        ...(base?.externalSidecar ? { externalSidecar: base.externalSidecar } : {}),
         startedAt: base?.startedAt ?? Date.now(),
         updatedAt: Date.now(),
         pid: 0,
