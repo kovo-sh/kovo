@@ -104,12 +104,14 @@ async function runHook(
   }
 }
 
-// The job-done hooks run in child processes, so they progress while the in-process (synchronous) checks below run.
+// Two serial lanes overlap: the job-done hooks run in child processes, so they progress while the in-process
+// (synchronous) checks below run. Each lane is serial because every hook / check runs a full pre-enqueue pipeline
+// (trailer guards + tsc + the real gate runner); fanning all of them out at once times out on a loaded gate node.
 describe('pre-enqueue fast check', { concurrency: true }, () => {
-  // Each case owns its fixture repo and spawns the hook asynchronously, so the four real-process hooks overlap.
+  // Each case owns its fixture repo, so this lane never shares git checkouts or scratch worktrees with the other.
   describe(
     'kovo-dispatch job-done: pre-enqueue check gates the merge train',
-    { concurrency: true },
+    { concurrency: 1 },
     () => {
       it('a pulled-back (remote) branch gets the same merged-tree check and leaves no scratch worktree', async t => {
         const own = ownRepo(t)
