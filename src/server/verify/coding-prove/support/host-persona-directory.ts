@@ -5,13 +5,14 @@
  * so the live seam's `host-tenancy-helpers.ts` keeps one authoritative persona-directory / own-scope builder.
  */
 import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
+import { rankRole } from '../../../core/auth/persona-rank.ts'
 import { isRealTenant } from '../../../core/auth/unauthenticated-persona.ts'
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import type { RecordedRequestExchange } from '../../../core/ports/recorded-exchange.ts'
+import { resolvePersonaIdentity } from '../../../oracle-invariants.ts'
 import { classifyPersonaMetadata } from '../../../persona-privilege.ts'
 import type { BaselineOwnScopeOf } from '../../inline/live-tenancy-baseline-helpers.ts'
 import { personaCredentialFingerprint } from '../../inline/live-dynamic-role-premises.ts'
-import { resolveHostRole } from '../../inline/persona-role-order.ts'
 
 export interface HostPersonaIdentity {
   readonly handle: string
@@ -25,6 +26,17 @@ export interface HostPersonaIdentity {
 export { HOST_MARKER_RE } from '../../../../domain/seed-recipe.ts'
 const norm = (s: string | null | undefined): string =>
   typeof s === 'string' ? s.trim().toLowerCase() : ''
+
+/**
+ * Declared host role of one vault persona on the ONE host role order (`core/auth/persona-rank.ts`, kernel-parity
+ * pinned): the typed vault `privilege` when ranked, else its role-label membership; a handle spelling never confers one.
+ */
+function resolveHostRole(p: ResolvedPersona): { role: string | null; roleRank: number } {
+  const priv = norm(p.privilege)
+  if (rankRole(priv) >= 0) return { role: priv, roleRank: rankRole(priv) }
+  const { role } = resolvePersonaIdentity({ roleLabel: p.roleLabel, tenantRef: p.tenantRef ?? null })
+  return role ? { role, roleRank: rankRole(role) } : { role: null, roleRank: -1 }
+}
 
 export function buildPersonaDirectory(
   personas: ReadonlyMap<string, ResolvedPersona>,
