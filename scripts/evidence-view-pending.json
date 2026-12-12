@@ -82,7 +82,6 @@
     "src/server/proof-kernel/reflection.ts",
     "src/server/proof-receipt.ts",
     "src/server/terminal-oracle-registry.ts",
-    "src/server/v8-oracle-families.ts",
     "src/server/v8-oracle-hydrate.ts",
     "src/server/verify-claims.ts"
   ],
