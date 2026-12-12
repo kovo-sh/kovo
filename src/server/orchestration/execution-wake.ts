@@ -76,11 +76,11 @@ export abstract class ExecutionWake extends ExecutionScheduling {
       try {
         const current = this.storage.run(runId)
         if (current.status !== 'running' || current.phase === 'complete') {
-          this.personaAuth.stopRunRefreshers(runId)
+          this.personaAuth.stopRunRefreshers(runId, 'run')
           this.runAuthStarted.delete(runId)
         }
       } catch {
-        this.personaAuth.stopRunRefreshers(runId)
+        this.personaAuth.stopRunRefreshers(runId, 'run')
         this.runAuthStarted.delete(runId)
       }
     }

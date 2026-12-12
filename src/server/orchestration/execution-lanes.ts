@@ -20,6 +20,7 @@ import {
   mergeRunSecretsWithCustody,
 } from '../boundary/custody/principal.ts'
 import { prefetchScanStartRepoSync } from './startup-parallel.ts'
+import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import {
   PHASE_A_FLOOR_MAX_WALL_CLOCK_MS,
@@ -142,6 +143,9 @@ export abstract class ExecutionLanes extends ExecutionGrants {
     const key = this.runAuthKey(run),
       controller = new AbortController()
     this.runAuthInFlight.set(run.id, controller)
+    // A task that outlived its run's disposal (drain timeout) no longer owns the slot: it must not record the auth
+    // key, stop refreshers, pause the run, or evict the resumed successor that now holds the slot.
+    const ownsSlot = () => this.runAuthInFlight.get(run.id) === controller
     if (run.phase === 'threat_model' && !this.threatModeling.has(run.id))
       prefetchScanStartRepoSync(
         this.storage,
@@ -161,18 +165,20 @@ export abstract class ExecutionLanes extends ExecutionGrants {
             run.approvedPersonaIds,
             signal,
           )
+          if (!ownsSlot()) return
           try {
             const current = this.storage.run(run.id)
             if (current.status === 'running' && this.runAuthKey(current) === key) {
               this.runAuthStarted.set(run.id, key)
             } else {
-              this.personaAuth.stopRunRefreshers(run.id)
+              this.personaAuth.stopRunRefreshers(run.id, signal)
             }
           } catch {
-            this.personaAuth.stopRunRefreshers(run.id)
+            this.personaAuth.stopRunRefreshers(run.id, signal)
           }
         } catch (error) {
-          this.personaAuth.stopRunRefreshers(run.id)
+          if (!ownsSlot()) return
+          this.personaAuth.stopRunRefreshers(run.id, signal)
           if (signal.aborted) return
           let secrets: NamedSecret[] = []
           try {
@@ -217,15 +223,13 @@ export abstract class ExecutionLanes extends ExecutionGrants {
             // Ignore if run/storage closed
           }
         } finally {
-          this.runAuthInFlight.delete(run.id)
+          releaseOwnedTaskSlot(this.runAuthInFlight, run.id, controller)
           this.scheduleWake()
         }
       },
       { controller },
     )
-    if (!spawned.started) {
-      this.runAuthInFlight.delete(run.id)
-    }
+    if (!spawned.started) releaseOwnedTaskSlot(this.runAuthInFlight, run.id, controller)
   }
 
   /**
