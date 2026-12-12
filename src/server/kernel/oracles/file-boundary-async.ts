@@ -12,7 +12,9 @@
  * Every read is a sealed host-witnessed exchange of the variant's origin and principal binding, a fully recorded read
  * method request that never carries the sentinel. Each series re-issues ONE request (same surface, bound operation);
  * both series share the route shape (concrete id segments folded, query exact) and decoded operation, so a static,
- * cached or unrelated surface cannot stand in for the triggered job's output.
+ * cached or unrelated surface cannot stand in for the triggered job's output. An id segment where the variant readback
+ * differs from the control readback must be handed back by the variant trigger's response and named by no earlier arm
+ * or control readback response, so another (e.g. pre-arm) job's output cannot stand in for the variant's.
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import {
@@ -26,6 +28,7 @@ import {
   exchangeSurface,
   isReadMethod,
   normalizeWireOrigin,
+  wireHeaderValues,
   witnessedExchangesError,
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
@@ -102,6 +105,55 @@ function operationUnbound(
     : 'control_operation_unobserved'
 }
 
+/** Path segments as `normalizePathTemplate` splits them (query / fragment dropped, empty segments skipped). */
+const pathSegments = (ex: WitnessedWireExchange): string[] =>
+  ex.path.split('?', 1)[0]!.split('#', 1)[0]!.split('/').filter(Boolean)
+
+/** Lowercased response body + header values: the planes a trigger hands its job / result id back on. */
+const responseText = (ex: WitnessedWireExchange): string =>
+  [ex.responseBody ?? '', ...[...wireHeaderValues(ex.responseHeaders).values.values()].flat()]
+    .join('\n')
+    .toLowerCase()
+
+const isAlnum = (code: number): boolean =>
+  (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+
+/** `id` occurs in `text` as a whole token (no ASCII letter / digit on either side). */
+function hasToken(text: string, id: string): boolean {
+  for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
+    const end = at + id.length
+    if (
+      (at === 0 || !isAlnum(text.charCodeAt(at - 1))) &&
+      (end >= text.length || !isAlnum(text.charCodeAt(end)))
+    )
+      return true
+  }
+  return false
+}
+
+/**
+ * A variant readback id segment that differs from the control readback's (same route shape) must name the job the
+ * variant trigger handed back, and no earlier arm / control readback response may already name it: otherwise the
+ * witness may be an unrelated (e.g. pre-arm) job's output. Returns the first unbound id, else `null`.
+ */
+function readbackIdUnbound(
+  c0: WitnessedWireExchange,
+  v0: WitnessedWireExchange,
+  variant: WitnessedWireExchange,
+  earlier: readonly WitnessedWireExchange[],
+): string | null {
+  const [cSeg, vSeg] = [pathSegments(c0), pathSegments(v0)]
+  if (cSeg.length !== vSeg.length) return vSeg.join('/')
+  const handedBack = responseText(variant),
+    before = earlier.map(responseText)
+  for (const [k, seg] of vSeg.entries()) {
+    if (seg === cSeg[k]) continue
+    const id = seg.toLowerCase()
+    if (!hasToken(handedBack, id) || before.some(t => hasToken(t, id))) return seg
+  }
+  return null
+}
+
 /** Strictly increasing issue order starting after `floor`. */
 const inOrderAfter = (floor: number, series: readonly WitnessedWireExchange[]): boolean =>
   series.every((r, k) => (k === 0 ? floor : series[k - 1]!.seq) < r.seq)
@@ -169,6 +221,9 @@ export function assessFileBoundaryAsyncReadback(
     operationUnbound(probes, c0, v0) === null
   if (!sameReadback) return no('control_surface_mismatch', { seq: v0.seq })
   if (!reads.every(probes.bodyRecorded)) return no('response_unrecorded')
+  const unboundId = readbackIdUnbound(c0, v0, v, [b, c, ...cs])
+  if (unboundId !== null)
+    return no('control_surface_mismatch', { seq: v0.seq, detail: 'readback_id_not_from_variant' })
   const leaked = cs.find(probes.leaks)
   if (leaked) return no('sentinel_in_baseline', { seq: leaked.seq })
   const settledControl = cs[cs.length - 1]!

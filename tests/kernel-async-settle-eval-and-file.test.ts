@@ -121,7 +121,7 @@ describe('async settle readbacks: witness and synchronous-path parity (@kernel)'
     const raw = tpInput('file_boundary')
     const ar = raw.asyncReadback as { variantSeries: Rec[] }
     const sentinel = (raw.sentinel as Rec).value as string
-    ;(raw.variant as Rec).responseBody = sentinel
+    ;(raw.variant as Rec).responseBody = `{"job": 102, "preview": "${sentinel}"}`
     for (const r of ar.variantSeries) r.responseBody = 'benign export body'
     assert.equal(runFile(raw).rejectedBy, 'sentinel_absent_from_variant')
   })
@@ -156,4 +156,30 @@ describe('async settle readbacks: witness and synchronous-path parity (@kernel)'
     ctl.evalExchange.seq = 6
     assert.equal(runCompute(raw).rejectedBy, 'order_violation')
   })
+})
+
+describe('async settle readbacks: R3-05 foreign-job readback pins (@kernel)', () => {
+  const review = JSON.parse(
+    readFileSync(
+      CASE_PATH.replace('async-settle-preexisting-witness', 'async-readback-foreign-job'),
+      'utf8',
+    ),
+  ) as AsyncCase
+
+  it('is a rejecting FP case covering file-boundary-async.ts with a clean TP twin', () => {
+    assert.equal(review.id, 'r305-async-readback-foreign-job-fp')
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.ok(review.covers.files.includes('src/server/kernel/oracles/file-boundary-async.ts'))
+    assert.ok(review.kernelPins.some(p => p.side === 'tp' && p.expected.confirmed))
+    assert.ok(review.kernelPins.some(p => p.side === 'fp'))
+  })
+
+  for (const p of review.kernelPins) {
+    it(`${p.side} ${p.oracle} ${p.id} -> ${p.expected.reasonCode}`, () => {
+      const v = runFile(structuredClone(p.input))
+      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
+      assert.equal(v.confirmed, p.expected.confirmed, p.id)
+    })
+  }
 })
