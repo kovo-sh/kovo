@@ -108,6 +108,16 @@ describe('control legitimacy: permit-all witness', () => {
     assert.equal(res.rejectedBy, 'missing_anonymous_ablation')
   })
 
+  test('FP pin: a header the denied control sent with another value is a value swap, still a witness', () => {
+    const prb = ex('prb', 200, {
+      requestHeaders: { [DIFF_HEADER]: 'synthetic-admin', 'x-client-build': '7' },
+    })
+    const sib = ex('sib', 200, { requestHeaders: { [DIFF_HEADER]: 'synthetic-admin' } })
+    const res = ablation(ex('ctl', 401, { requestHeaders: { [DIFF_HEADER]: 'guest' } }), prb, [sib])
+    assert.equal(res.ok, false)
+    assert.equal(res.rejectedBy, 'missing_anonymous_ablation')
+  })
+
   test('FP pin: the differential header name with a different value is not a re-carry', () => {
     const prb = ex('prb', 200, { requestHeaders: { [DIFF_HEADER]: 'synthetic-admin' } })
     const res = ablation(ctl, prb, [ex('sib', 200, { requestHeaders: { [DIFF_HEADER]: 'other' } })])
@@ -185,12 +195,26 @@ describe('publicness: anonymous same-route witness', () => {
   })
   const mPrb = step({ id: 'prb', arm: 'probe', actor: member, requestHeaders: hdr })
 
-  test('assessPublicness: an anonymous read re-carrying the probe-differential header is not public', () => {
+  test('FP pin: assessPublicness with an authenticated probe keeps an anonymous re-carrying read public', () => {
     const res = assessPublicness({
       steps: [mCtl, mPrb, step({ id: 'anon', requestHeaders: hdr })],
       probe: mPrb,
     })
-    assert.equal(res.public, false, res.reason)
+    assert.equal(res.public, true, res.reason)
+  })
+
+  test('FP pin: assessPublicness keeps an anonymous read of the same query-addressed object public', () => {
+    const sel = { pathAndQuery: `${ROUTE}?id=aud-901` }
+    const prbSel = { ...mPrb, ...sel, requestHeaders: null }
+    const res = assessPublicness({
+      steps: [
+        { ...mCtl, pathAndQuery: `${ROUTE}?id=aud-404` },
+        prbSel,
+        step({ id: 'anon', ...sel }),
+      ],
+      probe: prbSel,
+    })
+    assert.equal(res.public, true, res.reason)
   })
 
   test('FP pin: assessPublicness with a bare anonymous read of the same payload is public', () => {
@@ -233,6 +257,26 @@ describe('probe-differential values', () => {
         { requestHeaders: { 'x-forwarded-user': 'synthetic-admin' } },
         diff,
       ),
+      true,
+    )
+  })
+
+  test('a key a denied control also sent with another value (value swap) is never differential', () => {
+    const diff = probeDifferentialValues(probe, [
+      {
+        pathAndQuery: `${ROUTE}?access=other`,
+        requestJson: { role: 'member' },
+        requestHeaders: { 'x-forwarded-user': 'guest' },
+      },
+    ])
+    assert.deepEqual(diff.size, 2)
+    assert.equal(
+      recarriesProbeDifferentialValue({ pathAndQuery: `${ROUTE}?access=a1` }, diff),
+      false,
+    )
+    assert.equal(recarriesProbeDifferentialValue({ requestJson: { role: 'admin' } }, diff), false)
+    assert.equal(
+      recarriesProbeDifferentialValue({ pathAndQuery: `${ROUTE}?view=full` }, diff),
       true,
     )
   })

@@ -21,3 +21,14 @@
   anonymous `GET 200` with no probe-differential value still rejects as permit-all (`0` FP).
 - The claim's own anonymous probe stays a public witness in `assessPublicness`. Share-capability reads on non-bypass
   specs keep their veto.
+
+## R3-05 review (claude-opus-5-5)
+
+- Defect: `assessPublicness` also excluded anonymous reads re-carrying a probe-differential value. For an
+  authenticated probe on a query-addressed object, the object selector (`?id=x`) differs from a denied control on
+  another object (`?id=y`), so a bare anonymous read of the same object stopped proving publicness and a public
+  cross-tenant read confirmed (FP).
+- Fix: `assessPublicness` keeps its anonymous witnesses unchanged. `hasAnonymousSameRoutePublicAccess` computes
+  differential values only for a credential-free probe. `probeDifferentialValues` treats an element key (header name,
+  query key, body field) that any denied control sent as a value swap, never as differential.
+- Pin: `tests/parity/corpus/r305-vbcf-query-selector-anon-public-read-fp.json`.

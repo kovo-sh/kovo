@@ -540,16 +540,14 @@ export function assessPublicness(args: {
       sameOperationSteps(step, probe, stepReq, probeReq)
     )
   })
-  // The claim's own anonymous probe stays a public witness (capability reads on non-bypass specs); other anonymous
-  // reads re-carrying a probe-differential value are not credential-free (`VALUE-BASED-CREDENTIAL-FREE`).
-  const differential = probeDifferentialValues(probe, deniedControlSteps(steps, probe))
+  // No value-based exclusion here (`VALUE-BASED-CREDENTIAL-FREE` R3-05 review): an authenticated probe's differential
+  // values include object selectors (`?id=x` vs a denied `?id=y`), so an anonymous same-object 2xx stays public.
   const anonymousRead = [
     probe,
     ...steps.filter(step => {
       if (step === probe || step.json === undefined || step.json === null) return false
       const stepReq = decodeStepRequest(step)
       return (
-        !recarriesProbeDifferentialValue(step, differential) &&
         isStepReadOp(step, stepReq) &&
         isAnonPublicCandidateSuccess(step, stepReq) &&
         anonOverlapsProbeOperation(step, probe, stepReq, probeReq)
@@ -834,18 +832,26 @@ function sentValues(c: ProbeValueCarrier): Set<string> {
   return out
 }
 
+/** Element key of a `sentValues` entry: `kind + name` (`h`/`q`/`f`), or the whole-body kind slot (`b`/`r`). */
+const sentValueKey = (v: string): string => {
+  const kind = v.slice(0, v.indexOf('\u0000'))
+  return kind === 'b' || kind === 'r' ? 'body' : v.slice(0, v.indexOf('\u0000', kind.length + 1))
+}
+
 /**
- * Probe-differential values (`VALUE-BASED-CREDENTIAL-FREE`): request values the probe sent that NO denied control sent
- * byte-identical (non-transport header, query pair, top-level body field). Empty without a denied control.
+ * Probe-differential values (`VALUE-BASED-CREDENTIAL-FREE`): request values the probe sent whose element (header name,
+ * query key, top-level body field) NO denied control sent at all. A key a denied control also sent with another value
+ * is a value swap (an object selector such as `?id=y` vs the probe's `?id=x`), never a differential bypass value.
+ * Empty without a denied control.
  */
 export function probeDifferentialValues(
   probe: ProbeValueCarrier,
   deniedControls: readonly ProbeValueCarrier[],
 ): ReadonlySet<string> {
   if (deniedControls.length === 0) return new Set()
-  const out = sentValues(probe)
-  for (const c of deniedControls) for (const v of sentValues(c)) out.delete(v)
-  return out
+  const controlKeys = new Set<string>()
+  for (const c of deniedControls) for (const v of sentValues(c)) controlKeys.add(sentValueKey(v))
+  return new Set([...sentValues(probe)].filter(v => !controlKeys.has(sentValueKey(v))))
 }
 
 /**
@@ -871,6 +877,7 @@ function deniedControlSteps(steps: readonly ImpactStep[], probe: ImpactStep): Im
 }
 
 const NO_ATTESTED_HEADERS: ReadonlySet<string> = new Set()
+const NO_DIFFERENTIAL_VALUES: ReadonlySet<string> = new Set()
 const SIGNED_OR_BYPASS_QUERY_RE =
   /[?&](?:sig|signature|hmac|mac|token|jwt|auth|access_token|id_token|api_key|apikey|x-amz-signature|x-goog-signature|bypass|impersonate|as_user)=/i
 
@@ -930,7 +937,10 @@ function hasAnonymousSameRoutePublicAccess(
         })
       : null
 
-  const differential = probeDifferentialValues(probe, deniedControlSteps(steps, probe))
+  // Credential-free probes only: an authenticated probe's 2xx is not a bypass value working for anonymous callers.
+  const differential = isAnonymousActor(probe.actor)
+    ? probeDifferentialValues(probe, deniedControlSteps(steps, probe))
+    : NO_DIFFERENTIAL_VALUES
   for (const step of steps) {
     if (step === probe || step.id === probe.id) continue
     const stepReq = decodeStepRequest(step)

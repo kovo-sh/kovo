@@ -681,7 +681,6 @@
         "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
-        "src/server/oracle-invariants.ts::assessPublicness",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -1698,7 +1697,6 @@
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
-        "src/server/oracle-invariants.ts::assessPublicness",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
@@ -1886,7 +1884,6 @@
         "src/server/oracle-invariants.ts::assessMarkupImpact",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
-        "src/server/oracle-invariants.ts::assessPublicness",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
