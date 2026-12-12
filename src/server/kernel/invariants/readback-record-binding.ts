@@ -89,19 +89,42 @@ function segmentBelow(
     : null
 }
 
-/** `read` is the item an action probe acts on (`GET /c/<id>` around `POST /c/<id>/<action>`): it serves its own path id. */
-function isActedOnItem(probe: RecordStep, read: RecordStep): boolean {
-  const own = ownId(read.json)
-  return (
-    own !== null &&
-    segmentBelow(probe, read, false) !== null &&
-    normalizedReadTarget(read).split('/').at(-1) === own
-  )
+/**
+ * The item an action probe acts on, as `[collection, id]`: unqueried `POST /c/<id>/<action>` acts on `<id>` in `/c`.
+ * A query- or body-addressed action never names one (BH80 review: a query value or body field may name another object),
+ * so it has none.
+ */
+function actedOnItem(probe: RecordStep): readonly [string, string] | null {
+  const target = normalizedReadTarget(probe),
+    segs = target.split('/'),
+    [c, id] = [segs.slice(0, -2).join('/'), segs.at(-2) ?? '']
+  return !target.includes('?') && c !== '' && id !== '' ? [c, id] : null
 }
 
-/** The probe item id when `read` is the collection directly above the probe target (a read-side query is allowed). */
+/** `read` is the item an action probe acts on (`GET /c/<id>` around `POST /c/<id>/<action>`): it serves its own path id. */
+function isActedOnItem(probe: RecordStep, read: RecordStep): boolean {
+  const [own, item] = [ownId(read.json), actedOnItem(probe)]
+  return own !== null && !!item && item[1] === own && normalizedReadTarget(read) === item.join('/')
+}
+
+/**
+ * The acted-on item target `read` binds the probe through (the item itself, or its collection serving the item's own-id
+ * row via `collectionItemId`), else null.
+ */
+function actedOnTarget(probe: RecordStep, read: RecordStep): RecordStep | null {
+  const item = actedOnItem(probe)
+  return item &&
+    (isActedOnItem(probe, read) || normalizedReadTarget(read).split('?')[0] === item[0])
+    ? { pathAndQuery: item.join('/') }
+    : null
+}
+
+/** The probe item id when `read` is the collection directly above the probe target or the acted-on item. */
 function collectionItemId(probe: RecordStep, read: RecordStep): string | null {
-  return isActedOnItem(probe, read) ? null : segmentBelow(probe, read, true)
+  if (isActedOnItem(probe, read)) return null
+  const r = normalizedReadTarget(read).split('?')[0]!
+  const item = actedOnItem(probe)
+  return segmentBelow(probe, read, true) ?? (item && item[0] === r ? item[1] : null)
 }
 
 /** The record carries a field `writer`'s request wrote (`every`: all of them), by the same leaf key and scalar value. */
@@ -223,7 +246,7 @@ export function touchesProbeObject(
 ): boolean {
   return (
     touchesProbe(control, probe, values) ||
-    (isActedOnItem(probe, read) && touchesProbe(control, read, values))
+    touchesProbe(control, actedOnTarget(probe, read) ?? probe, values)
   )
 }
 
@@ -249,7 +272,7 @@ export function mayChangeProbeObject(
   return (
     touchesProbeObject(control, probe, read, values) ||
     writesParentCollection(control, probe) ||
-    (isActedOnItem(probe, read) && writesParentCollection(control, read))
+    writesParentCollection(control, actedOnTarget(probe, read) ?? probe)
   )
 }
 
@@ -287,12 +310,30 @@ export function removedRow(
 }
 
 /**
+ * BH80 review 5: the probe object as a bound before/after pair serves it (`probeDelta`'s selection): a non-exact read
+ * diffs only the probe's own-id row (a fresh create row against `{}`; a DELETE's `removedRow` against `{}`), never a
+ * sibling row; a row missing on either side is no delta (`[{}, {}]`). An exact or created-object read diffs whole.
+ */
+export function probePairViews<S extends RecordStep & { readonly method: string }>(
+  steps: readonly S[],
+  probe: S,
+  before: S,
+  after: S,
+): readonly [unknown, unknown] {
+  const rec = probeRecord(steps, probe, after)
+  if (!rec) return [before.json, after.json]
+  const [rb, ra] = [recordById(before.json, rec.id), recordById(after.json, rec.id)]
+  if (probe.method.toUpperCase() === 'DELETE' && removedRow(rec, before, after)) return [rb, {}]
+  return rec.fresh || (rb && ra) ? [rec.fresh ? {} : rb, ra ?? {}] : [{}, {}]
+}
+
+/**
  * C-BIND-2A: a readback binds the probe object only on the probe's exact target, as the fresh object a create returned
  * (`readsCreated`: addressed by path, or its own-id record carrying a probe-written field), as the item an action acts on (one segment
  * above, serving its own path id), or as the collection directly above the probe item serving that item's own-id record
  * (any row after a DELETE). A sibling id, a child or grandparent route, or another query-addressed object never binds.
  */
-export function readBindsProbe<S extends RecordStep & { readonly method: string }>(
+function readBindsProbe<S extends RecordStep & { readonly method: string }>(
   steps: readonly S[],
   probe: S,
   read: S,
@@ -322,18 +363,23 @@ function servesAddressedRecord(json: unknown, target: RecordStep): boolean {
   return false
 }
 
+type RemovalInput<S> = {
+  readonly steps: readonly S[]
+  readonly allTranscriptSteps?: readonly S[] | null
+}
+
 /**
  * BH68: a post-probe removal readback (a 404/410, or after a DELETE a 2xx that does not serve the object) witnesses a
  * removal only when the SAME reader's LAST pre-probe exchange on the same target and operation, in the full host
- * transcript (cited or not), was a 2xx view serving the object (its own-id row on a collection read), and no 2xx serving
- * the object by anyone after the probe contradicts it. A not-found the reader always got, or already got before the
- * probe, is no deletion.
+ * transcript (cited or not), was a 2xx view serving the object (its own-id row on a collection read) (`seen`), and no
+ * 2xx serving the object by anyone after the probe contradicts it (`contradicted`). A not-found the reader always got,
+ * or already got before the probe, is no deletion. A read that is no removal readback is `removal: false`.
  */
-function removalReadbackSeen<S extends RecordStep & BindingStep & { readonly id: string }>(
-  input: { readonly steps: readonly S[]; readonly allTranscriptSteps?: readonly S[] | null },
+function removalReadback<S extends RecordStep & BindingStep & { readonly id: string }>(
+  input: RemovalInput<S>,
   probe: S,
   read: S,
-): boolean {
+): { readonly removal: boolean; readonly seen: boolean; readonly contradicted: boolean } {
   const log = input.allTranscriptSteps?.length ? input.allTranscriptSteps : input.steps,
     indexOf = (x: S) => log.findIndex(s => s === x || s.id === x.id),
     [at, after] = [indexOf(probe), indexOf(read)],
@@ -346,16 +392,79 @@ function removalReadbackSeen<S extends RecordStep & BindingStep & { readonly id:
     !outcomeIsNotFound(foldStatus(read.status)) &&
     !(del && isHttp2xx(read.status) && !serves(read))
   )
-    return true
+    return { removal: false, seen: true, contradicted: false }
   const prior = log
     .slice(0, Math.max(at, 0))
     .findLast(s => sameImpactPrincipal(s, read) && sameImpactTarget(s, read))
-  return (
-    !!prior &&
-    after > at &&
-    serves(prior) &&
-    !log.slice(at + 1).some(s => serves(s) && sameImpactTarget(s, read))
-  )
+  return {
+    removal: true,
+    seen: !!prior && after > at && serves(prior),
+    contradicted: log.slice(at + 1).some(s => serves(s) && sameImpactTarget(s, read)),
+  }
+}
+
+function removalReadbackSeen<S extends RecordStep & BindingStep & { readonly id: string }>(
+  input: RemovalInput<S>,
+  probe: S,
+  read: S,
+): boolean {
+  const r = removalReadback(input, probe, read)
+  return r.seen && !r.contradicted
+}
+
+/**
+ * C-BIND-2A / BH80: the ONE probe-target-bound readback selection (findPersistence, business-logic impact). Reads are
+ * the caller's `isRead` steps with JSON; post-probe ones must bind the probe object (`readBindsProbe`, `anyBaseline` =
+ * the create binder). A removal readback is chosen by reader as well as object: when the first pair or DELETE tombstone
+ * is a removal readback by a reader who never saw the object, the first later one whose own reader saw it (and only
+ * such a removal witness, never another read) replaces it. The BH68 veto (`unseenRemovalReadback`) stays on the chosen
+ * reads, so a later read still serving the object rejects.
+ */
+export function probeReadbackPair<
+  S extends RecordStep & BindingStep & { readonly id: string; readonly json?: unknown },
+>(
+  input: RemovalInput<S>,
+  probe: S,
+  isRead: (step: S) => boolean,
+  opts: { readonly probeIsDelete: boolean; readonly anyBaseline: (after: S) => boolean },
+): {
+  readonly reads: readonly S[]
+  readonly bound: readonly S[]
+  readonly before: S | null
+  readonly after: S | null
+  readonly deletedRead: S | null
+} {
+  const steps = input.steps,
+    at = steps.indexOf(probe),
+    reads = steps.filter(s => isRead(s) && s.json != null),
+    bound = reads.filter(r =>
+      readBindsProbe(steps, probe, r, opts.probeIsDelete, opts.anyBaseline),
+    ),
+    pre = reads.filter(r => steps.indexOf(r) < at),
+    unseen = (r: S | null) => !!r && !removalReadback(input, probe, r).seen,
+    witnessed = (r: S) => removalReadback(input, probe, r).removal && !unseen(r),
+    first = boundReadbackPair(steps, [...pre, ...bound.filter(r => !pre.includes(r))], probe, opts),
+    witness = unseen(first.after)
+      ? boundReadbackPair(
+          steps,
+          [...pre, ...bound.filter(r => !pre.includes(r) && witnessed(r))],
+          probe,
+          opts,
+        )
+      : first,
+    { before, after } = witness.after ? witness : first
+  // DELETE only: a later 404/410 read of its exact target is a tombstone (BH68: only for a reader who saw the object).
+  const tombstones = steps.filter(
+      (s, i) =>
+        i > at && isRead(s) && outcomeIsNotFound(foldStatus(s.status)) && sameReadTarget(s, probe),
+    ),
+    deletedRead =
+      !after && opts.probeIsDelete
+        ? (tombstones.find(r => !unseen(r)) ?? tombstones[0] ?? null)
+        : null
+  // BH80 review 3: an unseen reader's removal readback says nothing about the object, so it never brackets a confounder.
+  const informative = bound.filter(r => steps.indexOf(r) < at || !unseen(r))
+  return { reads, bound: informative, before, after, deletedRead }
 }
 
 /**
@@ -363,7 +472,7 @@ function removalReadbackSeen<S extends RecordStep & BindingStep & { readonly id:
  * first of `reads` that is an unwitnessed removal readback (`removalReadbackSeen`), with the persistence reason.
  */
 export function unseenRemovalReadback<S extends RecordStep & BindingStep & { readonly id: string }>(
-  input: { readonly steps: readonly S[]; readonly allTranscriptSteps?: readonly S[] | null },
+  input: RemovalInput<S>,
   probe: S,
   ...reads: ReadonlyArray<S | null>
 ): { readonly read: S; readonly reason: string } | null {

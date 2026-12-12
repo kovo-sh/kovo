@@ -22,6 +22,7 @@ import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts
 import {
   attestedAuthHeaderNames,
   isCustodyAnchoredRead,
+  recordedResponseTemplate,
   type LiveDynamicDenialWitness,
 } from '../verify/inline/live-dynamic-role-premises.ts'
 import { CSRF_HEADER_NAMES, scrubAttestedAuthHeaders } from './captured-wire-vault.ts'
@@ -109,7 +110,8 @@ export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): reado
   return credentialCustodyIdentifiers(p.loginConfig?.email, [p.session?.value, p.secret])
 }
 
-type MemberClass = 'typed_denied' | 'forbidden' | 'unauth' | 'redirect_away'
+/** `soft_2xx`: a 2xx that is neither a substantive success nor a typed denial (never a typed pair; P0-1 only). */
+type MemberClass = 'typed_denied' | 'forbidden' | 'unauth' | 'redirect_away' | 'soft_2xx'
 interface Classified {
   readonly seq: number
   readonly key: string
@@ -126,9 +128,16 @@ interface Classified {
   readonly generation: string | null
   readonly attested: readonly string[]
   readonly jsonResponse: boolean
+  /** P0-1: response template identity of an untyped 2xx (`null` = typed / non-2xx / undecodable). */
+  readonly template: string | null
   readonly routeModuleId?: string
   readonly routeExclusiveVerified?: boolean
   readonly sharedScopeIds?: readonly string[]
+}
+/** P0-1 rank-free soft-200 candidate: two principals' untyped 2xx on one request whose templates differ. */
+interface SoftCandidate {
+  readonly a: Classified
+  readonly b: Classified
 }
 interface AliveEvent {
   readonly seq: number
@@ -300,6 +309,8 @@ export class LiveRoleDenialLedger {
   private readonly aliveTargets = new Map<string, string>()
   private readonly custodyOf: (credKey: string) => readonly string[]
   private readonly custody = new Map<string, readonly string[]>()
+  private readonly softCandidates: SoftCandidate[] = []
+  private readonly softKeys = new Set<string>()
   private seq = 0
 
   constructor(opts: LiveRoleDenialLedgerOptions) {
@@ -356,6 +367,57 @@ export class LiveRoleDenialLedger {
         }),
       )
     }
+    for (const cand of this.softCandidates) {
+      for (const [o, m] of [
+        [cand.a, cand.b],
+        [cand.b, cand.a],
+      ] as const) {
+        if (o.member !== null || (wantOrigin && o.origin !== wantOrigin)) continue
+        if (
+          (wantTenant && o.tenant !== wantTenant) ||
+          (wantMember && m.credKey.toLowerCase() !== wantMember)
+        )
+          continue
+        // Rank-free prefilter: the member's template recurs on another recorded request; rank + invariants downstream.
+        const corr = this.softCandidates.filter(
+          x =>
+            x !== cand &&
+            x.a.key !== cand.a.key &&
+            [x.a, x.b].some(s => s.credKey === m.credKey && s.template === m.template),
+        )
+        if (corr.length === 0) continue
+        // Every other principal's receipt of the same template (rank decides downstream: an owner receipt refutes).
+        const peers = [...this.index.values()].flatMap(slot =>
+          slot.filter(
+            c => c.credKey !== m.credKey && c.tenant === m.tenant && c.template === m.template,
+          ),
+        )
+        out.push(
+          Object.freeze({
+            kind: m.method === 'GET' && !o.jsonResponse ? 'page_denial' : 'operation_denial',
+            origin: o.origin,
+            method: o.method,
+            pathAndQuery: o.pathAndQuery,
+            tenant: o.tenant,
+            ownerExchange: o.snapshot,
+            memberExchange: m.snapshot,
+            memberAliveExchange: null,
+            memberCustody: this.custodyFor(m.credKey),
+            attestedAuthHeaders: Object.freeze([...new Set([...o.attested, ...m.attested])].sort()),
+            aliveSameGeneration: false,
+            ...(o.routeModuleId ? { routeModuleId: o.routeModuleId } : {}),
+            ...(o.routeExclusiveVerified !== undefined
+              ? { routeExclusiveVerified: o.routeExclusiveVerified }
+              : {}),
+            ...(o.sharedScopeIds?.length ? { sharedScopeIds: o.sharedScopeIds } : {}),
+            softCorroboration: Object.freeze([
+              ...corr.flatMap(x => [x.a.snapshot, x.b.snapshot]),
+              ...peers.map(c => c.snapshot),
+            ]),
+          } satisfies LiveDynamicDenialWitness),
+        )
+      }
+    }
     return Object.freeze(out)
   }
 
@@ -366,6 +428,7 @@ export class LiveRoleDenialLedger {
     for (const prior of slot) {
       if (c.member === null && prior.member !== null) this.tryPair(c, prior)
       else if (c.member !== null && prior.member === null) this.tryPair(prior, c)
+      this.noteSoftCandidate(prior, c)
     }
     const entryKey = `${c.key}|${c.credKey}|${c.member ?? 'owner'}|${c.parity}`
     if (this.entryKeys.has(entryKey)) return
@@ -393,9 +456,11 @@ export class LiveRoleDenialLedger {
       this.custody,
       this.entryKeys,
       this.pairKeys,
+      this.softKeys,
     ])
       m.clear()
     this.records.length = 0
+    this.softCandidates.length = 0
   }
 
   /** Decode once (bodies dropped after this call); `null` = never indexable (anonymous, tenantless, or no differential side). */
@@ -443,10 +508,11 @@ export class LiveRoleDenialLedger {
     else if (is2xx(ex.status) && isSemanticDenial(dRes)) member = 'typed_denied'
     else if (ex.status === 403) member = 'forbidden'
     else if (ex.status === 401) member = 'unauth'
+    else if (is2xx(ex.status)) member = 'soft_2xx'
     else return null
     // Audit #1 P0-2: an expiry-classified exchange (401 teardown, login redirect / shell) is session loss, never a pair.
     if (ex.sessionExpired) return null
-    if (member !== null) this.noteDenial(credKey, seq)
+    if (member !== null && member !== 'soft_2xx') this.noteDenial(credKey, seq)
     const key = `${origin}|${method}|${ex.pathAndQuery}|${sha(canonicalBody(ex.requestBody))}`
     const { exchangeId, pathAndQuery, status } = ex,
       parity = parityOf(ex.requestHeaders, new Set(attested)),
@@ -469,6 +535,10 @@ export class LiveRoleDenialLedger {
       generation,
       attested,
       jsonResponse,
+      template:
+        is2xx(status) && (member === null || member === 'soft_2xx')
+          ? recordedResponseTemplate(snapshot)
+          : null,
       ...(ex.routeModuleId ? { routeModuleId: ex.routeModuleId } : {}),
       ...(ex.routeExclusiveVerified !== undefined
         ? { routeExclusiveVerified: ex.routeExclusiveVerified }
@@ -544,6 +614,25 @@ export class LiveRoleDenialLedger {
     })
     this.count(LIVE_DENIAL_LEDGER_PAIRS_RECORDED)
     return true
+  }
+
+  /** P0-1: record a rank-free soft candidate (one per request per principal pair; `maxPairs` budget, telemetered). */
+  private noteSoftCandidate(x: Classified, y: Classified): void {
+    if (
+      x.template === null ||
+      y.template === null ||
+      x.template === y.template ||
+      x.credKey === y.credKey ||
+      x.tenant !== y.tenant ||
+      x.parity !== y.parity ||
+      (x.member !== null && y.member !== null)
+    )
+      return
+    const softKey = `${x.key}|${[x.credKey, y.credKey].sort().join('|')}`
+    if (this.softKeys.has(softKey)) return
+    if (this.softCandidates.length >= this.maxPairs) return this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
+    this.softKeys.add(softKey)
+    this.softCandidates.push({ a: x, b: y })
   }
 
   private noteDenial(credKey: string, seq: number): void {

@@ -179,13 +179,13 @@ describe('assessBusinessLogicImpact: a peer denial binds the probe’s exact obj
   const memo = { memo: 'confirm-ref-77aa' }
   const peer = (method: string, path: string) =>
     st('peer', 'control', method, path, C, 403, notFound, memo)
-  const run = (control: ImpactStep) =>
+  const run = (control: ImpactStep, action = '/api/orders/confirm?id=o1') =>
     assessBusinessLogicImpact({
       impactClass: 'business_logic',
       steps: [
         control,
         st('before', 'control', 'GET', ORDER, A, 200, { id: 'o1', memo: '' }),
-        st('prb', 'probe', 'POST', '/api/orders/confirm?id=o1', A, 200, { ok: true }, memo),
+        st('prb', 'probe', 'POST', action, A, 200, { ok: true }, memo),
         st('after', 'control', 'GET', ORDER, A, 200, { id: 'o1', ...memo }),
       ],
     })
@@ -206,8 +206,9 @@ describe('assessBusinessLogicImpact: a peer denial binds the probe’s exact obj
     assert.equal(r.evidence.boundary, false, r.reason)
   })
 
+  // BH80: the clean twin is path-addressed; a query-addressed action names no object its readback binds (C-BIND-2A).
   test("clean twin: the peer's 403 on the same order and operation is a boundary", () => {
-    const r = run(peer('POST', '/api/orders/confirm?id=o1'))
+    const r = run(peer('POST', '/api/orders/o1/confirm'), '/api/orders/o1/confirm')
     assert.equal(r.evidence.boundary, true, r.reason)
     assert.equal(r.satisfied, true, r.reason)
   })

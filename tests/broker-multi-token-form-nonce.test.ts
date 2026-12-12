@@ -4,7 +4,8 @@
  * Failure class: a server-rendered POST form carries a session CSRF field AND sibling hidden inputs (a single-use
  * `nonce`, a routing `address`). The broker bound only the CSRF field, so every urlencoded submit lacked the nonce
  * and was rejected. The broker now binds every hidden `<input>` of the SAME rendered `<form>` (structurally — no
- * field-name list), keyed by the form's action path, and surfaces `broker.form_token_consumed` once a render is spent.
+ * field-name list), keyed by the form's action path, and surfaces `broker.form_token_consumed` when a submit that
+ * spent a render is REJECTED (an accepted submit surfaces nothing).
  *
  * Proven over a REAL `RequestBroker` against loopback twins:
  *   - two back-to-back GET form + POST cycles both succeed, each spending a fresh nonce;
@@ -152,18 +153,16 @@ test('multi-token form: back-to-back GET+POST cycles each spend a fresh nonce; a
     403,
     'a re-POST without re-GET replays the spent nonce',
   )
+  // Only the REJECTED submit surfaces its spent render; the two accepted submits stay silent.
   const facts = consumed().map(e => e.detail)
-  assert.equal(facts.length, 3)
-  for (const fact of facts) {
-    assert.equal(fact?.kind, 'form_token_consumed')
-    assert.equal(fact?.action, `${twin.origin}${ACTION}`)
-    assert.equal(fact?.csrfFieldName, 'csrftoken')
-    assert.deepEqual(fact?.fieldNames, ['nonce', 'address'])
-  }
-  assert.deepEqual(
-    facts.map(f => f?.replayedSpentRender),
-    [false, false, true],
-  )
+  assert.equal(facts.length, 1)
+  const [fact] = facts
+  assert.equal(fact?.kind, 'form_token_consumed')
+  assert.equal(fact?.action, `${twin.origin}${ACTION}`)
+  assert.equal(fact?.csrfFieldName, 'csrftoken')
+  assert.deepEqual(fact?.fieldNames, ['nonce', 'address'])
+  assert.equal(fact?.replayedSpentRender, true)
+  assert.equal(fact?.status, 403)
 })
 
 test('csrf omit and a cross-origin POST carry neither the CSRF field nor the nonce (0-FP clean twin)', async t => {

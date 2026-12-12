@@ -35,6 +35,7 @@ import {
   selfIdNorm,
   withAttestedCarriers,
 } from './intra-tenant-rbac-principal.ts'
+import { assessFactSoftDenial, softTemplateOf } from './intra-tenant-rbac-soft-denial.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import {
   canonicalBodyText,
@@ -290,6 +291,17 @@ function hasContradictingMemberSuccess(
     if (outcomeIsOk(foldOutcome(f)) && isSubstantiveSuccess(f)) return true
   }
   return false
+}
+/** P0-1: the witness's differentially derived soft-200 refusal template (`null` = no soft denial). */
+function softDeniedTemplate(mem: TxEntry, ctx: DynamicPremiseContext): string | null {
+  const txCred = buildTxCredMap(ctx)
+  const v = assessFactSoftDenial(
+    mem.fact,
+    ctx.graph.exchanges,
+    f => txCred.get(f.exchangeId) ?? credKey(f),
+    f => f.tenant === ctx.tenant && ctx.atLeast(f.role) && !ctx.atLeast(ctx.probe.actorRole),
+  )
+  return v.ok ? v.skeleton : null
 }
 function resolveAlive(
   tx: ReadonlyMap<string, TxEntry | null>,
@@ -748,6 +760,7 @@ function validateServerPageGate(
     )
   }
   const mem = getTx(tx, p.memberDeniedPageId, ctx.probe.exchangeId)
+  const soft = mem && !isPageGateDenied(mem.fact) ? softDeniedTemplate(mem, ctx) : null
   if (
     !mem ||
     mem.ex.exchangeId === own.ex.exchangeId ||
@@ -761,7 +774,7 @@ function validateServerPageGate(
     mem.fact.tenant !== ctx.tenant ||
     mem.fact.canonicalActor !== ctx.pf.canonicalActor ||
     !sameCred(mem, ctx.probe, ctx.pf) ||
-    !isPageGateDenied(mem.fact)
+    (soft === null && !isPageGateDenied(mem.fact))
   ) {
     return no(
       'page_gate_member_not_denied',
@@ -780,7 +793,8 @@ function validateServerPageGate(
     f.exchangeId !== mem.fact.exchangeId &&
     f.isReadOperation &&
     samePathAndQuery(f, mem.fact) &&
-    !isPageGateDenied(f)
+    !isPageGateDenied(f) &&
+    (soft === null || softTemplateOf(f) !== soft)
   if (hasContradictingMemberSuccess(ctx, pageOk)) {
     return no(
       'page_gate_member_not_denied',
@@ -813,6 +827,8 @@ function validateDynamicSiblingDenial(
     mem = getTx(tx, p.memberSibId, ctx.probe.exchangeId)
   if (!own || !mem || own.ex.exchangeId === mem.ex.exchangeId)
     return no('sibling_witness_not_found', 'ownerSibId and memberSibId required')
+  const typedDenial = isStrictAuthzDenial(mem.fact) || isWire401Denial(mem.fact)
+  const soft = typedDenial ? null : softDeniedTemplate(mem, ctx)
   if (
     own.fact.origin !== ctx.pf.origin ||
     mem.fact.origin !== ctx.pf.origin ||
@@ -845,11 +861,11 @@ function validateDynamicSiblingDenial(
     mem.fact.tenant !== ctx.tenant ||
     mem.fact.canonicalActor !== ctx.pf.canonicalActor ||
     !sameCred(mem, ctx.probe, ctx.pf) ||
-    (!isStrictAuthzDenial(mem.fact) && !isWire401Denial(mem.fact))
+    (!typedDenial && soft === null)
   ) {
     return no(
       'sibling_witness_not_authz_denied',
-      'memberSib must be strict 403, 200 typed FORBIDDEN, or a guarded wire 401',
+      'memberSib must be strict 403, 200 typed FORBIDDEN, a guarded wire 401, or a soft-200 denial',
     )
   }
   if (own.fact.seq >= ctx.pf.seq || mem.fact.seq >= ctx.pf.seq) {
@@ -857,7 +873,9 @@ function validateDynamicSiblingDenial(
   }
   const alive = resolveAlive(tx, p.memberAliveId, mem.fact, ctx)
   if (!alive) return no('denial_witness_session_unproven', 'post-denial memberAlive 2xx required')
-  if (hasContradictingMemberSuccess(ctx, f => f.operationKey === mem.fact.operationKey)) {
+  const contradicts = (f: FactExchange): boolean =>
+    f.operationKey === mem.fact.operationKey && (soft === null || softTemplateOf(f) !== soft)
+  if (hasContradictingMemberSuccess(ctx, contradicts)) {
     return no(
       'sibling_witness_not_authz_denied',
       'transcript contains contradicting substantive 2xx on sibling operation',
@@ -870,9 +888,10 @@ function validateDynamicSiblingDenial(
       'intervening grant or other-principal mutation between sibling witness and probe',
     )
   }
-  const gap401 = isStrictAuthzDenial(mem.fact)
-    ? null
-    : guarded401DenialGap(own.fact, mem.fact, alive.fact, ctx.pf, ctx.graph.exchanges)
+  const gap401 =
+    isStrictAuthzDenial(mem.fact) || soft !== null
+      ? null
+      : guarded401DenialGap(own.fact, mem.fact, alive.fact, ctx.pf, ctx.graph.exchanges)
   if (gap401) return no('sibling_401_denial_unguarded', gap401)
   if (
     p.scope === 'collection_read_gate' &&
