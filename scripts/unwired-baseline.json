@@ -72,6 +72,7 @@
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/runtime/disposable-handles.ts::spawnDisposable",
+    "src/server/runtime/lab/lab-ext-resolver.ts::LabExtResolverMap",
     "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
@@ -84,6 +85,7 @@
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
+    "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
     "src/server/runtime/sandbox/worker-backend.ts::dockerCliRunner",
     "src/server/runtime/sandbox/worker-backend.ts::workerProcessSessionId",
@@ -405,6 +407,18 @@
       "key": "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
       "owner": "c57-w0-ext-host",
       "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-ext-resolver.ts::LabExtResolverMap",
+      "owner": "c57-w1-resolver-auth",
+      "ticket": "c57-w2-lab-runner-resolver-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
+      "owner": "c57-w1-resolver-auth",
+      "ticket": "c57-w2-lab-runner-resolver-wire",
       "expires": "2026-12-25"
     }
   ]
