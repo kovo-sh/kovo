@@ -11,8 +11,14 @@
  * Errors name the header and capture slot only — never a header or capture value.
  */
 import type { PersonaLoginConfig } from '../../../domain.ts'
-import { normalizePersonaExtraHeaders } from './persona-extra-headers.ts'
-import type { SecretNeedleBuilder } from './vault-secret-needles.ts'
+import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
+import { enforcePersonaCanaryByteCeiling } from '../../run-safety-budgets.ts'
+import {
+  normalizePersonaExtraHeaders,
+  readPersonaExtraHeadersFile,
+} from './persona-extra-headers.ts'
+import type { MintedPersonaSession } from './vault-bundle.ts'
+import type { SecretNeedleProvenance } from './vault-secret-needles.ts'
 
 const CAPTURE_REF_RE = /\$ref\(capture:([A-Za-z0-9_.-]{1,64})\)/g
 const REF_OPEN_MARKER = '$ref('
@@ -134,13 +140,144 @@ export function resolvePostLoginHeaders(input: {
   return { headers: { ...secretHeaders, ...input.primaryHeaders }, secretHeaders }
 }
 
+/** The needle-builder member {@link registerLoginHeaderNeedles} feeds (structural: no builder import cycle). */
+interface LoginHeaderNeedleSink {
+  addHeader(
+    placeholder: string,
+    headerName: string,
+    headerValue: string,
+    provenance: SecretNeedleProvenance,
+  ): void
+}
+
 /** Register every resolved extra-header value as a primary-credential exact-secret needle. */
 export function registerLoginHeaderNeedles(
-  builder: SecretNeedleBuilder,
+  builder: LoginHeaderNeedleSink,
   placeholder: string,
-  resolved: ResolvedLoginHeaders,
+  resolved: Pick<ResolvedLoginHeaders, 'secretHeaders'>,
 ): void {
   for (const [name, value] of Object.entries(resolved.secretHeaders)) {
     builder.addHeader(placeholder, name, value, 'primary_credential')
   }
+}
+
+type PersonaTelemetrySink = Pick<BoundaryStore, 'event'>
+
+/**
+ * A login persona's canary markers with its login email appended, bounded by the registered physical byte ceiling
+ * (`PERSONA_CANARY_MARKERS_MAX_BYTES`): the email counts toward the ceiling, and a cut emits
+ * `persona.canary_markers.truncated` instead of silently dropping the email.
+ */
+export function withLoginEmailCanary(
+  storage: PersonaTelemetrySink,
+  handle: string,
+  markers: readonly string[],
+  email: string,
+): string[] {
+  if (!email || markers.some(m => m.toLowerCase() === email.toLowerCase())) return [...markers]
+  const bounded = enforcePersonaCanaryByteCeiling([...markers, email])
+  if (bounded.truncatedCount > 0) {
+    storage.event(
+      null,
+      'persona.canary_markers.truncated',
+      `Persona ${handle} canary markers hit the physical byte ceiling; ${bounded.truncatedCount} marker(s) not stored.`,
+      {
+        handle,
+        truncatedCount: bounded.truncatedCount,
+        totalBytes: bounded.totalBytes,
+        source: 'login_email',
+      },
+    )
+  }
+  return bounded.markers
+}
+
+/**
+ * Validate a login persona's post-login extra-header templates before they are persisted: header grammar and
+ * forbidden names via the shared normalizer, and every `$ref(...)` slot must be a well-formed capture reference.
+ */
+export function loginHeaderTemplates(
+  extraHeaders: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  const templates = normalizePersonaExtraHeaders(extraHeaders, { authKind: 'login' })
+  for (const [name, value] of Object.entries(templates)) captureRefNames(name, value)
+  return templates
+}
+
+/**
+ * Named values the minted login session exposes to `$ref(capture:<name>)` slots: the session's response headers and
+ * cookies (bundle cookies, plus the pairs of a cookie-typed session value). First declaration of a name wins.
+ */
+function loginSessionCaptures(session: MintedPersonaSession): Record<string, string> {
+  const captures: Record<string, string> = {}
+  const add = (name: string, value: string) => {
+    if (name && value && !Object.hasOwn(captures, name)) captures[name] = value
+  }
+  for (const [name, value] of Object.entries(session.bundle?.headers ?? {})) add(name, value)
+  for (const cookie of session.bundle?.cookies ?? []) add(cookie.name, cookie.value)
+  if (session.headerType === 'cookie') {
+    for (const pair of session.value.split(';')) {
+      const eq = pair.indexOf('=')
+      if (eq > 0) add(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim())
+    }
+  }
+  return captures
+}
+
+function sessionPrimaryHeaders(session: MintedPersonaSession): Record<string, string> {
+  switch (session.headerType) {
+    case 'cookie':
+      return { Cookie: session.value }
+    case 'bearer':
+      return { Authorization: `Bearer ${session.value}` }
+    case 'header':
+      return { [session.headerName || 'X-Api-Key']: session.value }
+    default: {
+      const unknownType: never = session.headerType
+      throw new Error(`Unknown minted session header type: ${JSON.stringify(unknownType)}`)
+    }
+  }
+}
+
+/**
+ * Post-login extra headers for one login persona: its 0600 `.headers` templates resolved against the captures of the
+ * minted session ({@link resolvePostLoginHeaders}; an unresolved slot throws `LoginHeaderRefError`). Without a minted
+ * session only slot-free headers resolve (no session frame attaches extras anyway); slot-bearing headers are counted
+ * as `deferredCaptureHeaders` in the `vault.login_extra_headers.attached` telemetry, never sent as literal `$ref(...)`.
+ */
+export function resolveLoginPersonaExtraHeaders(
+  storage: PersonaTelemetrySink,
+  persona: { readonly id: string; readonly handle: string },
+  credentialPath: string,
+  session: MintedPersonaSession | null,
+): Record<string, string> | undefined {
+  const templates = readPersonaExtraHeadersFile(credentialPath)
+  if (!templates) return undefined
+  const slotted = Object.entries(templates).filter(
+    ([name, value]) => captureRefNames(name, value).length > 0,
+  )
+  const resolvable = session
+    ? templates
+    : Object.fromEntries(
+        Object.entries(templates).filter(([name]) => !slotted.some(([s]) => s === name)),
+      )
+  const { secretHeaders } = resolvePostLoginHeaders({
+    extraHeaders: resolvable,
+    captures: session ? loginSessionCaptures(session) : {},
+    primaryHeaders: session ? sessionPrimaryHeaders(session) : {},
+  })
+  const attached = Object.keys(secretHeaders).length
+  storage.event(
+    null,
+    'vault.login_extra_headers.attached',
+    `Persona ${persona.handle}: ${attached} post-login extra header(s) attached.`,
+    {
+      personaId: persona.id,
+      handle: persona.handle,
+      attached,
+      shadowedByPrimary: Object.keys(resolvable).length - attached,
+      deferredCaptureHeaders: session ? 0 : slotted.length,
+    },
+  )
+  return attached > 0 ? secretHeaders : undefined
 }

@@ -32,8 +32,6 @@
   "baselinedExports": [
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
-    "src/server/boundary/custody/vault-login-headers.ts::registerLoginHeaderNeedles",
-    "src/server/boundary/custody/vault-login-headers.ts::resolvePostLoginHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -77,8 +75,6 @@
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
     "src/server/runtime/lab/lab-socket-dir.ts::createLabSocketDir",
     "src/server/runtime/lab/lab-socket-dir.ts::probeAndCleanupStaleUnixSocket",
-    "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
-    "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
     "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
     "src/server/runtime/lab/seed-param-minter.ts::mintRecipeParams",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
@@ -100,6 +96,12 @@
       "owner": "c51-w0-custody-facts",
       "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
       "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
@@ -318,58 +320,16 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
+      "owner": "c57-w0-ext-host",
+      "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
       "key": "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
       "owner": "r3s-20-del-oss-dead",
       "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
-      "owner": "c55-w0-priv",
-      "ticket": "C55-E8B-STORED-WRITER-CONSUMER",
-      "expires": "2027-01-11"
-    },
-    {
-      "key": "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
-      "owner": "c57-w0-vault-login-headers",
-      "ticket": "c57-w1-vault-bundle-wire",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/boundary/custody/vault-login-headers.ts::registerLoginHeaderNeedles",
-      "owner": "c57-w0-vault-login-headers",
-      "ticket": "c57-w1-vault-bundle-wire",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/boundary/custody/vault-login-headers.ts::resolvePostLoginHeaders",
-      "owner": "c57-w0-vault-login-headers",
-      "ticket": "c57-w1-vault-bundle-wire",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
-      "owner": "c57-w0-vault-login-headers",
-      "ticket": "c57-w1-vault-bundle-wire",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
-      "owner": "c57-w0-vault-login-headers",
-      "ticket": "c57-w1-vault-bundle-wire",
-      "expires": "2026-12-25"
     },
     {
       "key": "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
@@ -402,10 +362,22 @@
       "expires": "2026-12-25"
     },
     {
-      "key": "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
-      "owner": "c57-w0-ext-host",
-      "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
-      "expires": "2026-12-25"
+      "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
+      "owner": "del-legacy-w2a1",
+      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
+      "owner": "c55-w0-priv",
+      "ticket": "C55-E8B-STORED-WRITER-CONSUMER",
+      "expires": "2027-01-11"
+    },
+    {
+      "key": "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
+      "owner": "dlv-w1-del-preswarm-and-autorize",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
+      "expires": "2027-01-10"
     }
   ]
 }

@@ -115,8 +115,8 @@ test('malformed login persona files fail closed with value-free errors', t => {
       /invalid "loginConfig" \(adapter: /,
     ],
     [
-      { authKind: 'login', secret: PASSWORD, loginConfig: LOGIN_CONFIG, headers: { 'x-k': 'v' } },
-      /not supported with authKind "login"/,
+      { authKind: 'login', secret: PASSWORD, loginConfig: LOGIN_CONFIG, headerName: 'X-K' },
+      /"headerName" is not valid with authKind "login"/,
     ],
     [
       { authKind: 'bearer', secret: PASSWORD, loginConfig: LOGIN_CONFIG },
