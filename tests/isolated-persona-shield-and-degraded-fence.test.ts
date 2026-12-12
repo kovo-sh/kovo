@@ -294,6 +294,46 @@ for (const [label, mints, via, wireTokens] of [
     assert.equal(h.events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 1)
   })
 
+test('isolated degrade -> heal -> degrade at ONE generation posts a second [auth_degraded] note', async t => {
+  const h = harness()
+  const board = new SwarmBoard(() => undefined)
+  const counters = new Map<string, number>()
+  const notes = bindPersonaAuthNotes(
+    { runId: h.runId } as MinimalSwarmRuntime,
+    board,
+    (name, d = 1) => void counters.set(name, (counters.get(name) ?? 0) + d),
+  )
+  t.after(() => (notes.unbind(), board.dispose(), h.dispose()))
+  await degradeViaIsolatedRelogin(h)
+  h.enableLogin(OWNER_ISO, OWNER_ISO_RELOGIN)
+  h.advance(PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs)
+  const isoGet = { method: 'GET', pathAndQuery: '/api/orders', ...ISOLATED } as const
+  assert.equal((await h.send('owner', isoGet)).status, 200)
+  assert.equal(notes.degradedActive(), 0)
+  // The re-logged-in session is revoked too and its re-login refused: a second isolated degrade.
+  h.dead.add(OWNER_ISO_RELOGIN)
+  h.disableLogin()
+  h.advance(PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs)
+  assert.equal((await h.send('owner', isoGet)).status, 401)
+  const health = h.events.filter(e => e.kind.startsWith('broker.persona_auth.'))
+  assert.deepEqual(
+    health.map(e => [e.kind, e.detail.generation]),
+    [
+      ['broker.persona_auth.degraded', 0],
+      ['broker.persona_auth.healed', 0],
+      ['broker.persona_auth.degraded', 0],
+    ],
+    'the isolated heal keeps the generation',
+  )
+  const posted = board
+    .readDeltaSince(0)
+    .events.filter(e => e.kind === 'note')
+    .map(e => /\[auth_(degraded|healed)\]/.exec(JSON.stringify(e))?.[1])
+  assert.deepEqual(posted, ['degraded', 'healed', 'degraded'])
+  assert.equal(counters.get('persona_auth.degraded'), 2)
+  assert.equal(notes.degradedActive(), 1, 'the re-degraded persona counts as degraded at run end')
+})
+
 test('an expected 401 (disableAutoReauth) on a degraded account never re-arms its half-open fence', async t => {
   const h = harness()
   t.after(h.dispose)
