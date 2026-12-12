@@ -271,8 +271,11 @@ export async function runToolCallBatch<T>(
   }
 }
 
-/** Host builtin table: each builtin is documented in the `bash` schema; `parseCodingSwarmCommand` classified it. */
-function dispatchCodingSwarmBuiltin(
+/**
+ * Host builtin table: each builtin is documented in the `bash` schema; `parseCodingSwarmCommand` classified it (or the
+ * workspace relay received it from an in-container shim, `seam-workspace.ts`).
+ */
+export function dispatchCodingSwarmBuiltin(
   head: string,
   argv: string[],
   stdin: string | undefined,

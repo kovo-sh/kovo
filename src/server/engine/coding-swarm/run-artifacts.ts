@@ -32,7 +32,12 @@ import { ensureWorkerReadablePath } from '../../runtime/sandbox/worker-backend-m
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { KOVO_RUN_EXIT, KOVO_SDK_DIR, KOVO_SDK_DOCS } from './kovo-run-render.ts'
 import { KOVO_SHARED_DIR, listSharedPlaneDir, readSharedPlaneFile } from './shared-plane-readme.ts'
-import { renderSandboxResult, usageError, type CodingSwarmToolOutput } from './tool-surface.ts'
+import {
+  renderSandboxResult,
+  usageError,
+  type CodingSwarmToolHandlers,
+  type CodingSwarmToolOutput,
+} from './tool-surface.ts'
 
 /** The run-shared, host-written plane (read-only in every workspace): wire index + archived page bundles. */
 export interface RunSharedPlane {
@@ -52,14 +57,23 @@ export interface SwarmWorkspace {
   readonly shared: RunSharedPlane
   /** Shell on the worker's own container (scratch mounted read/write). */
   readonly sandbox: RuntimeSandboxPort
+  /**
+   * Serve the workspace relay's in-container `kovo-run` / `kovo-board` calls with a worker session's host builtins (the
+   * same builtin table as a direct `bash` call); until bound and after unbinding they are refused (exit 2). One session
+   * at a time: a second bind throws. Returns the idempotent unbind.
+   */
+  bindBuiltinRelayDispatcher(handlers: CodingSwarmToolHandlers): () => void
   /** Dispose the container and remove the scratch dir (idempotent). */
   release(): Promise<void>
 }
 
+/** The mount facts a `WorkerScratch` renders paths against (the shell / relay / lifecycle members are not read). */
+type SwarmWorkspaceMounts = Pick<SwarmWorkspace, 'mountedAt' | 'shared'>
+
 /** The run-shared plane a worker scratch writes into: the workspace's mounted plane, else host-only `<scratch>/shared`. */
 export function sharedPlaneOf(
   hostDir: string,
-  workspace: SwarmWorkspace | undefined,
+  workspace: SwarmWorkspaceMounts | undefined,
 ): RunSharedPlane {
   if (workspace) return workspace.shared
   const dir = join(resolve(hostDir), 'shared')
@@ -117,7 +131,7 @@ export class WorkerScratch {
   readonly shared: RunSharedPlane
   private readonly mounted: boolean
 
-  constructor(hostDir: string, workspace: SwarmWorkspace | undefined) {
+  constructor(hostDir: string, workspace: SwarmWorkspaceMounts | undefined) {
     this.root = resolve(hostDir)
     this.shownRoot = workspace?.mountedAt ?? this.root
     this.shared = sharedPlaneOf(this.root, workspace)

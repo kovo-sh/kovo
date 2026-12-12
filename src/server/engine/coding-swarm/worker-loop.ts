@@ -220,7 +220,7 @@ class MinimalCodingWorker {
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
 
   private readonly o: MinimalWorkerOptions
-  private readonly toolHandlers: CodingSwarmToolHandlers = {
+  readonly toolHandlers: CodingSwarmToolHandlers = {
     kovoRun: async (argv, stdin) =>
       this.scratch.stageKovoRun(await this.kovoRun(argv, stdin), n => this.counter(n)),
     kovoBoard: (argv, stdin) => this.kovoBoard(argv, stdin),
@@ -794,5 +794,7 @@ class MinimalCodingWorker {
 export async function runMinimalCodingWorker(
   opts: MinimalWorkerOptions,
 ): Promise<MinimalWorkerResult> {
-  return new MinimalCodingWorker(opts).run()
+  const worker = new MinimalCodingWorker(opts) // its host builtins serve in-container shims while it runs
+  const unbindRelay = opts.workspace?.bindBuiltinRelayDispatcher(worker.toolHandlers)
+  return worker.run().finally(unbindRelay)
 }
