@@ -431,6 +431,14 @@ export function assessResourceRestrictionPremise(
             : []
       if (!base || !rb || !overwritten(base, rb, p.canary, r2))
         return { err: 'premise_overwrite_unbound' }
+      // R3-05 review 6: a read denial never excludes a write-only seat (an overwrite grant that keeps R2 unreadable). A
+      // pre-probe write by another principal naming principal_a's host token is such a grant: fail closed.
+      const seat = (x: Fx): boolean =>
+        !by(x, c.a) &&
+        write(x) &&
+        precedes(x, c.probe) &&
+        c.i.inferiorSelfTokens.some(t => mentions(x, t))
+      if (c.g.exchanges.some(seat)) return { err: 'premise_canonical_seat_granted' }
       if (!precedes(ow, rd) || !precedes(rd, c.probe)) return { err: 'premise_canonical_order' }
       return { anchor: ow, cited: [rd] }
     }
