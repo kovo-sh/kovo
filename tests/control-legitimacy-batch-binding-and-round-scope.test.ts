@@ -93,9 +93,32 @@ test('object-address primitives are structural', () => {
   assert.equal(isCollectionLevelRoute('/api/v1/docs/:id', '/api/v1/docs'), true)
   assert.equal(isCollectionLevelRoute('/api/v1/docs/:id', '/api/v1/docs/:id'), false)
   assert.equal(isCollectionLevelRoute('/:id', '/batch'), false)
-  assert.equal(bodyTargetsOnlyObject({ ids: [7] }, '7'), true)
-  assert.equal(bodyTargetsOnlyObject({ ids: [7], folder: 9 }, '7'), true)
-  assert.equal(bodyTargetsOnlyObject({ ids: [7, 9] }, '7'), false)
+  assert.equal(bodyTargetsOnlyObject({ ids: [7] }, '7', 'forbidden'), true)
+  assert.equal(bodyTargetsOnlyObject({ ids: [7], folder: 9 }, '7', 'forbidden'), true)
+  assert.equal(bodyTargetsOnlyObject({ ids: [7, 9] }, '7', 'forbidden'), false)
+  assert.equal(bodyTargetsOnlyObject({ ids: [7, 9] }, '7', 'allowed'), true)
+  assert.equal(bodyTargetsOnlyObject({ ids: [9] }, '7', 'allowed'), false)
+})
+
+test('a request_payload control contract binds a mixed id list that still names the denied object', () => {
+  const dualTenant = DEFAULT_ORACLE_SPEC_REGISTRY.get('v8:dual_tenant_abac')!
+  const verdict = (probe: ControlLegitimacyExchange) =>
+    assertLegitimateControl({
+      spec: dualTenant,
+      control: deniedRead,
+      probe,
+      allEntries: [deniedRead, probe],
+    })
+  const mixed = verdict(bulk('/api/v1/docs/batch', { ids: ['doc_own_1', DOC] }))
+  assert.doesNotMatch(mixed.reason, /does not match probe route/)
+  for (const probe of [
+    bulk('/api/v1/docs/batch', { ids: ['doc_own_1', 'doc_000111'] }),
+    bulk('/api/v1/docs/batch', { ids: ['doc_own_1', DOC] }, { actorHandle: 'member_b' }),
+  ]) {
+    const res = verdict(probe)
+    assert.equal(res.ok, false)
+    assert.match(res.reason, /does not match probe route/)
+  }
 })
 
 // --- prior-issued credential check -------------------------------------------------------------------------------

@@ -18,7 +18,10 @@ Apps 15-23 P0-2 (bulk route-name regex) and Distilled Waves A-F P1 (whole-run pr
   binds a mutating probe on `/<collection>` or `/<collection>/<one static segment>` only when all of these hold:
   - same principal (normalized persona handle and host session jar);
   - the denied object's verbatim id (its percent-decoded last path segment) equals >= 1 scalar leaf of the probe body;
-  - every leaf that shares an addressing-slot shape with a hit (array indices generalized) equals that id as well.
+  - every leaf that shares an addressing-slot shape with a hit (array indices generalized) equals that id as well,
+    unless the control contract's `differsOnlyIn` admits `request_payload` (e.g. `v8:dual_tenant_abac`
+    `batch_partial_authz`, whose canonical probe mixes own and foreign ids). There the denied id must still appear
+    verbatim, and the family evaluator attributes the response per item.
 
   A filter without the id, another object id, a mixed id list, another principal, a deeper route, or a non-JSON body
   never binds (`r317` route mismatch). The regex is deleted.

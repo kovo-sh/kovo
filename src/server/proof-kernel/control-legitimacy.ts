@@ -903,7 +903,11 @@ function checkControlContractParity(
       deniedObjectId !== null &&
       isSamePrincipal(control, probe) &&
       isCollectionLevelRoute(ctlRoute, prbRoute) &&
-      bodyTargetsOnlyObject(probe.requestJson, deniedObjectId)
+      bodyTargetsOnlyObject(
+        probe.requestJson,
+        deniedObjectId,
+        allowed.has('request_payload') ? 'allowed' : 'forbidden',
+      )
     const routeMatches =
       ctlRoute === prbRoute ||
       isSameObjectBulkMutation ||

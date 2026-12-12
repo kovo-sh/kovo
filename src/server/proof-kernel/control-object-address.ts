@@ -78,11 +78,20 @@ function parsedBody(requestJson: unknown): unknown {
 }
 
 /**
- * The probe body targets exactly `objectId`: >= 1 scalar leaf equals it verbatim, and every leaf sharing an
- * addressing slot shape with such a hit equals it too (no other object rides the same target list).
+ * The probe body targets `objectId`: >= 1 scalar leaf equals it verbatim. Unless `siblingTargets` is set (the control
+ * contract lets the arms differ in request payload, e.g. a partial-authz batch mixing own and foreign ids), every leaf
+ * sharing an addressing slot shape with such a hit equals it too (no other object rides the same target list).
  */
-export function bodyTargetsOnlyObject(requestJson: unknown, objectId: string): boolean {
+export function bodyTargetsOnlyObject(
+  requestJson: unknown,
+  objectId: string,
+  siblingTargets: 'allowed' | 'forbidden',
+): boolean {
   const leaves = bodyLeaves(parsedBody(requestJson))
   const hitShapes = new Set(leaves.filter(l => l.value === objectId).map(l => l.shape))
-  return hitShapes.size > 0 && leaves.every(l => !hitShapes.has(l.shape) || l.value === objectId)
+  if (hitShapes.size === 0) return false
+  return (
+    siblingTargets === 'allowed' ||
+    leaves.every(l => !hitShapes.has(l.shape) || l.value === objectId)
+  )
 }
