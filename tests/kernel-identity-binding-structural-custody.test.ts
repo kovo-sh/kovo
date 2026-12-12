@@ -35,6 +35,7 @@ import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-h
 import { roundMintedCanaries } from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
 import { settleAuthStateMachine } from '../src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const C = 'kovo_c55k2_5d2e8b1f7a3c9e60'
@@ -369,6 +370,8 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-attested-principal-displacement-fp',
     'r305-c55k2-shared-context-principal-ref-fp',
     'r305-c55k2-session-selected-principal-fp',
+    'r305-pmr0824-identity-binding-walk-budget-fp',
+    'r305-pmr0824-identity-binding-attacker-ident-walk-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(
@@ -541,14 +544,31 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
     assert.deepEqual(receipt?.['exchangeIds'], ['ib-ex-1', 'ib-ex-3', 'ib-ex-4'])
   })
   test('R3-05 review #8: without host login custody of the displacing identity the settlement fails closed', () => {
-    for (const log of [
-      new HostFactLog(),
-      custodyLog(['u_mallory_c5']),
-      custodyLog(['org_alice']),
-    ]) {
+    for (const log of [custodyLog(['u_mallory_c5']), custodyLog(['org_alice'])]) {
       const r = settle(HOPS, log)
       assert.equal(r.confirmed, false)
       assert.equal(r.reasonCode, 'binding_not_identity_flow', JSON.stringify(r))
+    }
+  })
+  test('a host custody gap (unobserved / digest-free custody, unbound fact log) is never a refutation', () => {
+    const unbound = round(HOPS)
+    const core = { ...unbound.core, evidence: { kind: 'unbound' } } as unknown as ProveHostCore
+    const gaps = [
+      [settle(HOPS, new HostFactLog()), 'principal_custody_unattested'],
+      [settle(HOPS, custodyLog([])), 'principal_custody_unattested'],
+      [
+        settleAuthStateMachine(core, unbound.state, {
+          oracle: 'auth_state_machine',
+          mode: 'state_transition',
+          script: '',
+        }),
+        'fact_log_unbound',
+      ],
+    ] as const
+    for (const [r, code] of gaps) {
+      assert.equal(r?.confirmed, false)
+      assert.equal(r?.reasonCode, code, JSON.stringify(r))
+      assert.notEqual(classifyKernelRejectCode(code), 'refuted', code)
     }
   })
   test('an argument-free binding step is rejected by the kernel through the settlement', () => {
@@ -561,5 +581,53 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
     const r = settle(HOPS.filter(h => h.role !== 'probe'))
     assert.equal(r.confirmed, false)
     assert.equal(r.reasonCode, 'missing_identity_binding_steps', JSON.stringify(r))
+  })
+})
+
+describe('identity_binding: JSON walks fail closed over the registered kernel walk budget', () => {
+  const issue = ex(
+    'issue',
+    1,
+    'mallory',
+    'POST',
+    '/v2/pair',
+    200,
+    { start: true },
+    { code: 'ZXQWRT' },
+  )
+  const submit = (codes: readonly unknown[]) =>
+    ex('submit', 2, 'alice', 'POST', '/v2/pair/accept', 200, { codes }, { ok: true })
+  const handed = (d: Ex): boolean => {
+    const graph = buildEvidenceFactGraph({ exchanges: [issue, d], mintedCanaries: [] })
+    return identityBindingModule.handedCode(graph, graph.exchangesById.get('submit')!, 'mallory')
+  }
+  test('a short code handed past any fixed array prefix is still seen', () => {
+    const pad = Array.from({ length: 64 }, (_, i) => `pad${i}`)
+    assert.equal(handed(submit(['ZXQWRT'])), true)
+    assert.equal(handed(submit([...pad, 'ZXQWRT'])), true)
+    assert.equal(handed(submit(pad)), false)
+  })
+  test('a request JSON beyond the walk budget vetoes as a possible hand-off, classified as a host gap', () => {
+    const over = submit(Array.from({ length: 5000 }, (_, i) => i))
+    assert.equal(handed(over), true)
+    const graph = buildEvidenceFactGraph({ exchanges: [issue, over], mintedCanaries: [] })
+    assert.equal(identityBindingModule.codesUnwalkable(graph.exchangesById.get('submit')!), true)
+    assert.equal(identityBindingModule.codesUnwalkable(graph.exchangesById.get('issue')!), false)
+  })
+  test('a victim JSON body beyond the walk budget rejects before any identity judgement', () => {
+    const big = ex(
+      'mint',
+      1,
+      'alice',
+      'PATCH',
+      '/me',
+      200,
+      { bio: C, pad: Array.from({ length: 5000 }, (_, i) => i) },
+      { id: 'u_alice_c5', bio: C },
+    )
+    const res = ib([big, ctlEx(), bindEx(), readEx()])
+    assert.equal(res.confirmed, false)
+    assert.equal(res.rejectedBy, 'json_walk_budget_exhausted', res.reason)
+    assert.equal(classifyKernelRejectCode('json_walk_budget_exhausted'), 'inconclusive')
   })
 })

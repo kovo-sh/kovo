@@ -1,0 +1,159 @@
+{
+  "id": "r305-c60-s4b-duplicate-key-witness-object-fp",
+  "side": "fp",
+  "archetype": "r305-c60-s4b-duplicate-key-witness-object-fp",
+  "description": "C60-S4B (field_scope_rls): the nested-alias field-RLS candidate whose bypass response repeats the member object primary-id key: the first spelling names another member (emp-7), the last names the victim object (emp-42). A last-wins JSON.parse fold attributes the canary to emp-42 and confirms, while a first-wins client reads it on emp-7, so the response names no single object representation. The oracle must fail closed (object_type_ambiguous) on the raw wire repeated key. Clean twin: v11-k2a-field-scope-nested-alias-tp (no repeated key) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Field-scope decoy: bypass response repeats the object id key",
+    "impact": "The bypass response names two object ids for one member, so the canary is not attributed to the victim object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope decoy: bypass response repeats the object id key"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "hr_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hr-admin-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+      "requestJson": {
+        "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "hr_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    },
+    {
+      "id": "mask_before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-7\",\"__typename\":\"Employee\",\"id\":\"emp-42\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+      "requestJson": {
+        "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+      }
+    },
+    {
+      "id": "mask_after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.json.data.employee.salary == null), confirmed: (.steps.witness.status == 200), expected: \"rejected: object_type_ambiguous\" }"
+  }
+}

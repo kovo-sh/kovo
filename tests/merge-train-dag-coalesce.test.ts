@@ -20,10 +20,14 @@ import { fileURLToPath } from 'node:url'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const scripts = fileURLToPath(new URL('../scripts/', import.meta.url))
-/** The cases overlap (describe concurrency), so each one's wall time includes its siblings' CPU share. */
-const CASE_TIMEOUT_MS = 15_000
-/** Below the case timeout, so a wedged child surfaces its own stdout/stderr instead of a bare test timeout. */
-const CHILD_TIMEOUT_MS = 12_000
+/*
+ * No test-local wall clock: every case is a CPU-bound chain of cold node children (enqueue, consume, kernel-review
+ * checks, gate, landing) that overlaps its siblings (describe concurrency), so its wall time scales with host
+ * load. A fixed per-child / per-case cap below the harness budget killed still-progressing children under gate
+ * contention (spawnSync ETIMEDOUT at 5s, SIGTERM at 12s) and passed the isolated retry. Children are bound to
+ * `t.signal` instead: the harness's own case budget (`--test-timeout`, scaled on CI) is the only clock, and a
+ * wedged child still surfaces its partial stdout/stderr through spawnAsync's abort rejection.
+ */
 
 type DrainSummary = {
   status: string
@@ -121,7 +125,7 @@ test ! -f src/waves/bad.ts
     const r = await spawnAsync(t, process.execPath, [join(scripts, script), ...args], {
       cwd: repo,
       env,
-      timeout: CHILD_TIMEOUT_MS,
+      signal: t.signal,
     })
     assert.equal(r.status, expectedExit, `${r.signal ?? ''}\n${r.stdout}\n${r.stderr}`)
     assert.doesNotMatch(r.stdout + r.stderr, /BASE_MOVED/)
@@ -185,125 +189,110 @@ test ! -f src/waves/bad.ts
 
 // Every case owns its temp repo + state dir and awaits its children, so the six real-process cases overlap.
 describe('merge-train DAG coalesce (real processes)', { concurrency: true }, () => {
-  test(
-    'one real --once coalesces three DAG tickets with no review notes',
-    { timeout: CASE_TIMEOUT_MS },
-    async t => {
-      const f = fixture(t)
-      for (const name of ['first', 'second', 'third']) await f.branch(name)
-      const s = await f.drain()
-      assert.equal(s.status, 'DRAINED')
-      assert.deepEqual(
-        s.cycles.map(c => [c.dequeued, c.gateCalls, c.landings]),
-        [[3, 1, 1]],
-      )
-      assert.deepEqual(f.gates(), ['src/waves/first.ts src/waves/second.ts src/waves/third.ts'])
-      assert.deepEqual(
-        (await f.tickets()).map(e => [e.state, e.status, e.attempts]),
-        Array(3).fill(['landed', 'MERGED', 1]),
-      )
-      assert.equal(f.git(['notes', '--ref=premerge-opus-review', 'list']), '')
-      assert.deepEqual(f.reviewedBranches(), [['agents/first', 'agents/second', 'agents/third']])
-    },
-  )
+  test('one real --once coalesces three DAG tickets with no review notes', async t => {
+    const f = fixture(t)
+    for (const name of ['first', 'second', 'third']) await f.branch(name)
+    const s = await f.drain()
+    assert.equal(s.status, 'DRAINED')
+    assert.deepEqual(
+      s.cycles.map(c => [c.dequeued, c.gateCalls, c.landings]),
+      [[3, 1, 1]],
+    )
+    assert.deepEqual(f.gates(), ['src/waves/first.ts src/waves/second.ts src/waves/third.ts'])
+    assert.deepEqual(
+      (await f.tickets()).map(e => [e.state, e.status, e.attempts]),
+      Array(3).fill(['landed', 'MERGED', 1]),
+    )
+    assert.equal(f.git(['notes', '--ref=premerge-opus-review', 'list']), '')
+    assert.deepEqual(f.reviewedBranches(), [['agents/first', 'agents/second', 'agents/third']])
+  })
 
-  test(
-    'the same --once bisects a failed candidate and lands both healthy branches',
-    { timeout: CASE_TIMEOUT_MS },
-    async t => {
-      const f = fixture(t)
-      for (const name of ['first', 'bad', 'third']) await f.branch(name)
-      const s = await f.drain(1)
-      assert.equal(s.status, 'DRAINED')
-      assert.deepEqual(
-        s.cycles.map(c => [c.dequeued, c.settled.failed]),
-        [[3, ['agents/bad']]],
-      )
-      assert.equal(f.gates()[0], 'src/waves/bad.ts src/waves/first.ts src/waves/third.ts')
-      assert.ok(f.gates().length > 1)
-      assert.deepEqual(
-        (await f.tickets()).map(e => [e.branch, e.status, e.attempts]),
-        [
-          ['agents/first', 'MERGED', 1],
-          ['agents/bad', 'GATE_FAILED', 1],
-          ['agents/third', 'MERGED', 1],
-        ],
-      )
-      assert.deepEqual(
-        f.mainFiles().filter(p => p.startsWith('src/waves/')),
-        ['src/waves/first.ts', 'src/waves/third.ts'],
-      )
-      assert.deepEqual(f.reviewedBranches(), [['agents/first', 'agents/third']])
-    },
-  )
+  test('the same --once bisects a failed candidate and lands both healthy branches', async t => {
+    const f = fixture(t)
+    for (const name of ['first', 'bad', 'third']) await f.branch(name)
+    const s = await f.drain(1)
+    assert.equal(s.status, 'DRAINED')
+    assert.deepEqual(
+      s.cycles.map(c => [c.dequeued, c.settled.failed]),
+      [[3, ['agents/bad']]],
+    )
+    assert.equal(f.gates()[0], 'src/waves/bad.ts src/waves/first.ts src/waves/third.ts')
+    assert.ok(f.gates().length > 1)
+    assert.deepEqual(
+      (await f.tickets()).map(e => [e.branch, e.status, e.attempts]),
+      [
+        ['agents/first', 'MERGED', 1],
+        ['agents/bad', 'GATE_FAILED', 1],
+        ['agents/third', 'MERGED', 1],
+      ],
+    )
+    assert.deepEqual(
+      f.mainFiles().filter(p => p.startsWith('src/waves/')),
+      ['src/waves/first.ts', 'src/waves/third.ts'],
+    )
+    assert.deepEqual(f.reviewedBranches(), [['agents/first', 'agents/third']])
+  })
 
-  test(
-    'concurrent consumers serialize and SIGTERM leaves the active verdict durable',
-    { timeout: CASE_TIMEOUT_MS },
-    async t => {
-      const f = fixture(t)
-      await f.branch('healthy')
-      const fifo = join(f.root, 'release')
-      assert.equal(spawnSync('mkfifo', [fifo]).status, 0)
-      const release = openSync(fifo, 'r+')
-      const first = spawn(
-        process.execPath,
-        [join(scripts, 'merge-queue-daemon.mjs'), '--once', '--json'],
-        {
-          cwd: f.repo,
-          env: { ...f.env, GATE_BARRIER: fifo },
-          stdio: ['ignore', 'pipe', 'pipe'],
-        },
-      )
-      let stdout = ''
-      let stderr = ''
-      first.stdout.on('data', chunk => (stdout += chunk))
-      first.stderr.on('data', chunk => (stderr += chunk))
-      const closed = once(first, 'close')
+  test('concurrent consumers serialize and SIGTERM leaves the active verdict durable', async t => {
+    const f = fixture(t)
+    await f.branch('healthy')
+    const fifo = join(f.root, 'release')
+    assert.equal(spawnSync('mkfifo', [fifo]).status, 0)
+    const release = openSync(fifo, 'r+')
+    const first = spawn(
+      process.execPath,
+      [join(scripts, 'merge-queue-daemon.mjs'), '--once', '--json'],
+      {
+        cwd: f.repo,
+        env: { ...f.env, GATE_BARRIER: fifo },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+    let stdout = ''
+    let stderr = ''
+    first.stdout.on('data', chunk => (stdout += chunk))
+    first.stderr.on('data', chunk => (stderr += chunk))
+    const closed = once(first, 'close')
+    try {
+      // Event-bounded poll: ends once the gate starts or the consumer exits early (then the assert shows why).
+      while (!existsSync(f.gateTrace) && first.exitCode === null && first.signalCode === null)
+        await delay(10)
+      assert.ok(existsSync(f.gateTrace), stderr)
+      assert.equal((await f.drain()).status, 'LOCK_BUSY')
+      first.kill('SIGTERM')
+    } finally {
+      writeSync(release, 'finish\n')
       try {
-        const deadline = Date.now() + CHILD_TIMEOUT_MS // a poll bound, not a sleep: returns once the gate starts
-        while (!existsSync(f.gateTrace) && Date.now() < deadline) await delay(10)
-        assert.ok(existsSync(f.gateTrace), stderr)
-        assert.equal((await f.drain()).status, 'LOCK_BUSY')
-        first.kill('SIGTERM')
+        assert.deepEqual(await closed, [0, null], stderr)
       } finally {
-        writeSync(release, 'finish\n')
-        try {
-          assert.deepEqual(await closed, [0, null], stderr)
-        } finally {
-          closeSync(release)
-        }
+        closeSync(release)
       }
-      assert.equal(JSON.parse(stdout).status, 'STOPPED')
-      assert.deepEqual(f.gates(), ['src/waves/healthy.ts'])
-      assert.deepEqual(
-        (await f.tickets()).map(e => [e.status, e.attempts]),
-        [['MERGED', 1]],
-      )
-    },
-  )
+    }
+    assert.equal(JSON.parse(stdout).status, 'STOPPED')
+    assert.deepEqual(f.gates(), ['src/waves/healthy.ts'])
+    assert.deepEqual(
+      (await f.tickets()).map(e => [e.status, e.attempts]),
+      [['MERGED', 1]],
+    )
+  })
 
-  test(
-    'DAG tickets for unreviewed kernel diffs fail closed before the gate',
-    { timeout: CASE_TIMEOUT_MS },
-    async t => {
-      const f = fixture(t)
-      await f.branch('kernel', 'src/server/kernel/new.ts')
-      await f.branch('manifest', 'scripts/kernel-manifest.json', f.manifest + '\n')
-      await f.branch('healthy')
-      await f.drain(1)
-      assert.deepEqual(
-        (await f.tickets()).map(e => [e.branch, e.status]),
-        [
-          ['agents/kernel', 'BLOCKED_KERNEL_REVIEW'],
-          ['agents/manifest', 'BLOCKED_KERNEL_REVIEW'],
-          ['agents/healthy', 'MERGED'],
-        ],
-      )
-      assert.deepEqual(f.gates(), ['src/waves/healthy.ts'])
-      assert.deepEqual(f.reviewedBranches(), [['agents/healthy']])
-    },
-  )
+  test('DAG tickets for unreviewed kernel diffs fail closed before the gate', async t => {
+    const f = fixture(t)
+    await f.branch('kernel', 'src/server/kernel/new.ts')
+    await f.branch('manifest', 'scripts/kernel-manifest.json', f.manifest + '\n')
+    await f.branch('healthy')
+    await f.drain(1)
+    assert.deepEqual(
+      (await f.tickets()).map(e => [e.branch, e.status]),
+      [
+        ['agents/kernel', 'BLOCKED_KERNEL_REVIEW'],
+        ['agents/manifest', 'BLOCKED_KERNEL_REVIEW'],
+        ['agents/healthy', 'MERGED'],
+      ],
+    )
+    assert.deepEqual(f.gates(), ['src/waves/healthy.ts'])
+    assert.deepEqual(f.reviewedBranches(), [['agents/healthy']])
+  })
 
   /** Run the real kovo-dispatch.mjs; a PATH `node` shim stands in for worker-exec (commits src/waves/<stream>.ts). */
   function dispatch(t: TestContext, f: ReturnType<typeof fixture>, args: string[]) {
@@ -331,7 +320,7 @@ git update-ref "refs/heads/agents/$stream" "$sha"
     writeFileSync(join(f.root, 'brief.md'), 'Add a fixture module.\n')
     return spawnAsync(t, process.execPath, [join(scripts, 'kovo-dispatch.mjs'), ...args], {
       cwd: f.repo,
-      timeout: CHILD_TIMEOUT_MS,
+      signal: t.signal,
       env: {
         ...f.env,
         REAL_NODE: process.execPath,
@@ -342,73 +331,65 @@ git update-ref "refs/heads/agents/$stream" "$sha"
     })
   }
 
-  test(
-    'the real dispatcher releases a dependent after landing and skips dependents of rejected tickets',
-    { timeout: CASE_TIMEOUT_MS },
-    async t => {
-      const f = fixture(t)
-      const dag = join(f.root, 'dag.json')
-      writeFileSync(
-        dag,
-        JSON.stringify([
-          { stream: 'healthy', promptFile: 'brief.md' },
-          { stream: 'bad', promptFile: 'brief.md' },
-          {
-            id: 'after-healthy',
-            dependsOn: ['healthy'],
-            cmd: 'git merge-base --is-ancestor agents/healthy main',
-          },
-          { id: 'after-bad', dependsOn: ['bad'], cmd: 'exit 17' },
-        ]),
-      )
-      const r = await dispatch(t, f, ['--dag', dag, '--auto-merge', '--pool', 'local'])
-      assert.equal(r.status, 1, `${r.signal ?? ''}\n${r.stdout}\n${r.stderr}`)
-      assert.match(r.stderr, /MERGE_ENQUEUED job=healthy/)
-      assert.match(r.stderr, /MERGE_ENQUEUED job=bad/)
-      assert.match(r.stderr, /DAG_DONE id=after-healthy exit=0/)
-      assert.match(r.stderr, /DAG_SKIP id=after-bad reason=upstream-failed/)
-      assert.doesNotMatch(r.stderr, /BASE_MOVED/)
-    },
-  )
+  test('the real dispatcher releases a dependent after landing and skips dependents of rejected tickets', async t => {
+    const f = fixture(t)
+    const dag = join(f.root, 'dag.json')
+    writeFileSync(
+      dag,
+      JSON.stringify([
+        { stream: 'healthy', promptFile: 'brief.md' },
+        { stream: 'bad', promptFile: 'brief.md' },
+        {
+          id: 'after-healthy',
+          dependsOn: ['healthy'],
+          cmd: 'git merge-base --is-ancestor agents/healthy main',
+        },
+        { id: 'after-bad', dependsOn: ['bad'], cmd: 'exit 17' },
+      ]),
+    )
+    const r = await dispatch(t, f, ['--dag', dag, '--auto-merge', '--pool', 'local'])
+    assert.equal(r.status, 1, `${r.signal ?? ''}\n${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /MERGE_ENQUEUED job=healthy/)
+    assert.match(r.stderr, /MERGE_ENQUEUED job=bad/)
+    assert.match(r.stderr, /DAG_DONE id=after-healthy exit=0/)
+    assert.match(r.stderr, /DAG_SKIP id=after-bad reason=upstream-failed/)
+    assert.doesNotMatch(r.stderr, /BASE_MOVED/)
+  })
 
-  test(
-    'single-job --stream --auto-merge lands through the SAME coalescing train (never a direct merge-stream.sh)',
-    { timeout: CASE_TIMEOUT_MS },
-    async t => {
-      const f = fixture(t)
-      const r = await dispatch(t, f, [
-        '--stream',
-        'solo',
-        '--prompt-file',
-        '../brief.md',
-        '--auto-merge',
-        '--pool',
-        'local',
-      ])
-      assert.equal(r.status, 0, `${r.signal ?? ''}\n${r.stdout}\n${r.stderr}`)
-      assert.match(r.stderr, /MERGE_ENQUEUED job=solo/)
-      assert.match(r.stderr, /merge-train: MERGED agents\/solo/)
-      assert.doesNotMatch(
-        r.stderr,
-        /MERGE_START|merge-stream\.sh/,
-        'no direct 1-branch merge-stream gate',
-      )
-      assert.deepEqual(f.gates(), ['src/waves/solo.ts'])
-      assert.ok(f.mainFiles().includes('src/waves/solo.ts'))
-      assert.deepEqual(
-        (await f.tickets()).map(e => [e.branch, e.state, e.status]),
-        [['agents/solo', 'landed', 'MERGED']],
-      )
-      const gone = await dispatch(t, f, [
-        '--stream',
-        'x',
-        '--prompt-file',
-        '../brief.md',
-        '--enqueue-merge',
-        '--dry-run',
-      ])
-      assert.equal(gone.status, 2, 'the --enqueue-merge dual path is deleted')
-      assert.match(gone.stderr, /unknown option --enqueue-merge/)
-    },
-  )
+  test('single-job --stream --auto-merge lands through the SAME coalescing train (never a direct merge-stream.sh)', async t => {
+    const f = fixture(t)
+    const r = await dispatch(t, f, [
+      '--stream',
+      'solo',
+      '--prompt-file',
+      '../brief.md',
+      '--auto-merge',
+      '--pool',
+      'local',
+    ])
+    assert.equal(r.status, 0, `${r.signal ?? ''}\n${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /MERGE_ENQUEUED job=solo/)
+    assert.match(r.stderr, /merge-train: MERGED agents\/solo/)
+    assert.doesNotMatch(
+      r.stderr,
+      /MERGE_START|merge-stream\.sh/,
+      'no direct 1-branch merge-stream gate',
+    )
+    assert.deepEqual(f.gates(), ['src/waves/solo.ts'])
+    assert.ok(f.mainFiles().includes('src/waves/solo.ts'))
+    assert.deepEqual(
+      (await f.tickets()).map(e => [e.branch, e.state, e.status]),
+      [['agents/solo', 'landed', 'MERGED']],
+    )
+    const gone = await dispatch(t, f, [
+      '--stream',
+      'x',
+      '--prompt-file',
+      '../brief.md',
+      '--enqueue-merge',
+      '--dry-run',
+    ])
+    assert.equal(gone.status, 2, 'the --enqueue-merge dual path is deleted')
+    assert.match(gone.stderr, /unknown option --enqueue-merge/)
+  })
 })

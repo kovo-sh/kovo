@@ -125,7 +125,8 @@ import {
 } from './lib/kovo-dispatch-timeout-rescue.mjs'
 
 import {
-  classifyDispatchOutcome, exitCodeForOutcome, handoffOutcomeFields, isTransientViolation, makeViolation, SYNTHETIC_MODEL, violationSignal,
+  classifyDispatchOutcome, exitCodeForOutcome, HANDOFF_FILENAME, handoffOutcomeFields, isTransientViolation, makeViolation, SYNTHETIC_MODEL,
+  violationSignal,
 } from './lib/dispatch-outcome.mts'
 import { AUTH_MISSING, AUTH_MISSING_EXIT_CODE, claudeAuthWarning, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
@@ -134,9 +135,8 @@ export { createSubagentInvocationCounter }
 export { buildVelocityPreamble, computePromptHeadroom, countSourceLines, formatHeadroomLine } from './lib/dispatch-velocity-preamble.mts'
 export { classifyDispatchOutcome, isTransientViolation }
 
-export { HANDOFF_EXIT_CODE }
+export { HANDOFF_EXIT_CODE, HANDOFF_FILENAME }
 export const USAGE_EXIT_CODE = 2
-export const HANDOFF_FILENAME = '.kovo-handoff.json'
 export const DEFAULT_EXPECTED_MODEL = 'claude-opus-5-5'
 /**
  * Tier-1.5 cyber-verified Claude proxies (`--model opus-cyber|fable-cyber`): custody, model pins and auth parsing live

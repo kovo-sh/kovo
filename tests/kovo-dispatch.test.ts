@@ -112,6 +112,18 @@ describe('kovo-dispatch CLI', { concurrency: true }, () => {
     assert.equal(alias.code, dag.code)
     assert.equal(alias.stdout, dag.stdout)
     assert.equal(alias.stderr, `${BATCH_NOTICE}\n${dag.stderr}`)
+    // A titled-object manifest plans the same jobs as the bare array (plus waveTitle) under --dag and --batch alike.
+    const titled = join(root, 'titled.json')
+    writeFileSync(titled, JSON.stringify({ title: 'Eager landing', jobs: [{ stream: 'legacy', promptFile: 'brief.md' }] }))
+    const [dagTitled, aliasTitled] = await Promise.all([
+      cli(t, ['--dag', titled, '--dry-run', '--json'], { cwd: repo }),
+      cli(t, ['--batch', titled, '--dry-run'], { cwd: repo }),
+    ])
+    assert.equal(dagTitled.code, 0, dagTitled.stderr)
+    assert.equal(aliasTitled.stdout, dagTitled.stdout)
+    const { waveTitle, ...titledPlan } = JSON.parse(dagTitled.stdout)
+    assert.equal(waveTitle, 'Eager landing')
+    assert.deepEqual(titledPlan.jobs, JSON.parse(dag.stdout).jobs)
   })
 
   it('usage errors exit 2', async t => {
@@ -625,16 +637,13 @@ process.stdin.on('end', () => {
     assert.doesNotMatch(stderr, /MERGE_(DEFERRED|ENQUEUED)/)
   })
 
-  for (const { flag, wrapped } of [
-    { flag: '--dag', wrapped: false },
-    { flag: '--dag', wrapped: true },
-    { flag: '--batch', wrapped: true },
-  ]) {
-    const shape = wrapped ? 'titled object' : 'array'
-    it(`${flag} --auto-merge lands the fast branch before its sibling finishes (${shape})`, async () => {
-      const { root, repo } = makeRepo({
-        // The pre-enqueue lane probe (--print-plan) is no gate run: no plan, so the check takes its full lane.
-        workerGate: `set -eu
+  // ONE real merge-train run (~15 node children + 2 serial merge sweeps). Manifest shape (array vs titled object)
+  // and the --batch alias are parse-only and pinned by the --batch dry-run plan-equality case above; running this
+  // e2e once per shape tripled concurrent child spawns and starved the case past the 25s budget under gate load.
+  it('--dag --auto-merge lands the fast branch before its sibling finishes (titled object)', async () => {
+    const { root, repo } = makeRepo({
+      // The pre-enqueue lane probe (--print-plan) is no gate run: no plan, so the check takes its full lane.
+      workerGate: `set -eu
 [ "\${1:-}" = --print-plan ] && exit 1
 test -f feature-bm-fast.txt
 if [ -f feature-bm-slow.txt ]; then
@@ -643,38 +652,37 @@ else
   printf 'fast gated\\n' >> "$FAKE_MERGE_TRACE"
 fi
 `,
-      })
-      const jobs = ['bm-fast', 'bm-slow'].map(stream => ({ stream, promptFile: 'brief.md' }))
-      writeFileSync(join(root, 'jobs.json'), JSON.stringify(wrapped ? { title: 'Eager landing', jobs } : jobs))
-      const trace = join(root, 'merge-trace')
-      const env = fakeEnv(root, {
-        FAKE_MERGE_TRACE: trace,
-        KOVO_GATE_STATE_DIR: join(root, 'state'),
-        KOVO_MERGE_AUTO_PUSH: '0',
-        KOVO_MERGE_AUTO_SYNC_FARM: '0',
-        KOVO_MERGE_BATCH_GATE_CMD: 'bash scripts/worker-gate.sh',
-        KOVO_MERGE_REMOTE_GATE: 'local',
-        KOVO_NO_OPUS_REVIEW: '1',
-        KOVO_POOL_LEASES_OFF: '1',
-        KOVO_TMPDIR: join(root, 'scratch'),
-      })
-      const { code, stdout, stderr } = await dispatch([`${flag}=../jobs.json`, '--auto-merge', '--pool', 'local'], env, repo)
-      assert.equal(code, 0, `${stdout}\n${stderr}`)
-      const notices = stderr.split('\n').filter(line => line.startsWith('[kovo-dispatch] notice:'))
-      assert.deepEqual(notices, flag === '--batch' ? [BATCH_NOTICE] : [])
-      assert.deepEqual(readFileSync(trace, 'utf8').trim().split('\n'), [
-        'fast gated', 'slow finished', 'slow gated',
-      ])
-      assert.deepEqual(git(repo, 'ls-tree', '--name-only', 'main').split('\n').filter(f => f.startsWith('feature-')), [
-        'feature-bm-fast.txt', 'feature-bm-slow.txt',
-      ])
-      assert.match(stderr, /MERGE_ENQUEUED job=bm-fast/)
-      assert.match(stderr, /MERGE_ENQUEUED job=bm-slow/)
-      assert.doesNotMatch(stderr, /BASE_MOVED|DAG_LEASE_VIOLATION/)
-      assert.match(stdout, /DAG_DONE exit=0 jobs=2 ok=2/)
-      if (wrapped) assert.match(stderr, /wave_title="Eager landing"/)
     })
-  }
+    const jobs = ['bm-fast', 'bm-slow'].map(stream => ({ stream, promptFile: 'brief.md' }))
+    writeFileSync(join(root, 'jobs.json'), JSON.stringify({ title: 'Eager landing', jobs }))
+    const trace = join(root, 'merge-trace')
+    const env = fakeEnv(root, {
+      FAKE_MERGE_TRACE: trace,
+      KOVO_GATE_STATE_DIR: join(root, 'state'),
+      KOVO_MERGE_AUTO_PUSH: '0',
+      KOVO_MERGE_AUTO_SYNC_FARM: '0',
+      KOVO_MERGE_BATCH_GATE_CMD: 'bash scripts/worker-gate.sh',
+      KOVO_MERGE_REMOTE_GATE: 'local',
+      KOVO_NO_OPUS_REVIEW: '1',
+      KOVO_POOL_LEASES_OFF: '1',
+      KOVO_TMPDIR: join(root, 'scratch'),
+    })
+    const { code, stdout, stderr } = await dispatch(['--dag=../jobs.json', '--auto-merge', '--pool', 'local'], env, repo)
+    assert.equal(code, 0, `${stdout}\n${stderr}`)
+    const notices = stderr.split('\n').filter(line => line.startsWith('[kovo-dispatch] notice:'))
+    assert.deepEqual(notices, [])
+    assert.deepEqual(readFileSync(trace, 'utf8').trim().split('\n'), [
+      'fast gated', 'slow finished', 'slow gated',
+    ])
+    assert.deepEqual(git(repo, 'ls-tree', '--name-only', 'main').split('\n').filter(f => f.startsWith('feature-')), [
+      'feature-bm-fast.txt', 'feature-bm-slow.txt',
+    ])
+    assert.match(stderr, /MERGE_ENQUEUED job=bm-fast/)
+    assert.match(stderr, /MERGE_ENQUEUED job=bm-slow/)
+    assert.doesNotMatch(stderr, /BASE_MOVED|DAG_LEASE_VIOLATION/)
+    assert.match(stdout, /DAG_DONE exit=0 jobs=2 ok=2/)
+    assert.match(stderr, /wave_title="Eager landing"/)
+  })
 })
 
 describe('kovo-dispatch remote rescue (exit 42 on a remote node keeps a preserved worktree)', () => {

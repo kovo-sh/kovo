@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, mock } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -36,6 +36,17 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+
+/**
+ * Deterministic dose latency: the settlement times every trial with the global monotonic `performance.now()`, so the
+ * vulnerable fixture's delay construct advances a test-owned clock instead of sleeping on the wall clock. A real
+ * 150 ms sleep raced host-pipeline / GC stalls under gate concurrency (one stalled dose-0 trial outran the unit-dose
+ * trials and lifted the Mann-Whitney p above 0.01). Real time folds in at a 1 ms-per-second grain, so the clock stays
+ * monotonic and real-time-bounded loops still progress, while load stalls stay far below the 150 ms dose unit.
+ */
+let doseClockOffsetMs = 0
+const realPerfNow = performance.now.bind(performance)
+const doseClockNow = (): number => Math.floor(realPerfNow() / 1000) + doseClockOffsetMs
 
 /** `alg:none` / unsigned token accepted (vuln) vs HMAC-verified (clean). */
 function jwtSubject(variant: Variant, auth: string | undefined): string | null {
@@ -76,7 +87,7 @@ async function route(
       : ms
         ? Number(ms[1]) * 3600 + Number(ms[2]) * 60 + Number(`${ms[3]}.${ms[4]}`)
         : 0
-    if (variant === 'vuln' && secs > 0) await sleep(secs * 1000)
+    if (variant === 'vuln' && secs > 0) doseClockOffsetMs += secs * 1000
     return sendJson(res, 200, { rows: [{ id: 1 }] })
   }
   if (path === '/me') {
@@ -210,6 +221,12 @@ function assertRejected(out: ProofScriptOutcome, label: string, reasons: readonl
 }
 
 describe('timing_dose settlement (host-timed interleaved dose schedule -> evaluateTimingDose)', () => {
+  before(() => {
+    mock.method(performance, 'now', doseClockNow)
+  })
+  after(() => {
+    mock.restoreAll()
+  })
   const script = (literal: (dose: string) => string, unit: number) => `
     const dose = kovo.mint('timingDose', { unitSeconds: ${unit} })
     await kovo.get('anonymous', kovo.args.base + '/items?id=1')
@@ -222,9 +239,10 @@ describe('timing_dose settlement (host-timed interleaved dose schedule -> evalua
     'timing_dose_baseline_drift',
   ]
 
-  // 60 ms dose unit: wide enough that a loaded gate's scheduler stalls on dose-0 trials keep full separation.
+  // 150 ms dose unit on the dose clock: with 6 samples per dose, ONE dose-0 trial slower than every unit-dose trial
+  // already pushes the one-sided Mann-Whitney p to ~0.03 (> 0.01); the dose clock keeps real stalls out of the trials.
   it('mssql_waitfor_delay: vulnerable confirms; constant-latency clean twin rejects (0 FP)', async () => {
-    const s = script(d => `"1; WAITFOR DELAY '" + ${d} + "'"`, 0.06)
+    const s = script(d => `"1; WAITFOR DELAY '" + ${d} + "'"`, 0.15)
     assertConfirmed(await prove('timing_dose', 'mssql_waitfor_delay', s, 'vuln'), 'mssql vuln')
     assertRejected(
       await prove('timing_dose', 'mssql_waitfor_delay', s, 'clean'),

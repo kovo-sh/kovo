@@ -17,10 +17,9 @@
  *      explicit `releaseCooldown(lease)`) drops it the moment cleanup finishes (the TTL is only a crash backstop).
  */
 
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { extractCitedPaths, indexTrackedFiles, resolveCitedPath } from './dispatch-preflight.mts'
-import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { buildMergeCommand } from './kovo-dispatch-results.mjs'
 import { leasesDisabled, releasePlacementLease, transactPlacement } from './pool-leases.mjs'
 import { billedProfile } from './pool-headroom.mjs'
@@ -227,63 +226,9 @@ export function formatTargetBranchPlan({ ref, autoMerge, promoteMain, jobCount, 
 // 2. Transient <synthetic> frame retry classifier
 // ---------------------------------------------------------------------------------------------
 
-/** Clock skew allowed between the dispatcher and a handoff record's `createdAt`. */
-const HANDOFF_SKEW_MS = 5000
-
-/**
- * Classify a `.kovo-handoff.json` record via the v2 `stopKind` union (`parseHandoffRecord`). `{ retry, verdict }`
- * where verdict is one of `transient-synthetic` (retry once), `genuine-safety-stop`, `fallback-credit`,
- * `not-synthetic` (any other variant), `no-handoff`, or `invalid-handoff` (legacy v1 / corrupt: never retried).
- */
-export function classifySyntheticHandoff(record) {
-  const parsed = parseHandoffRecord(record)
-  if (!parsed.ok)
-    return {
-      retry: false,
-      verdict: parsed.why === 'handoff-missing' ? 'no-handoff' : 'invalid-handoff',
-    }
-  switch (parsed.stopKind) {
-    case 'transient_synthetic':
-      return { retry: true, verdict: 'transient-synthetic' }
-    case 'safety_stop':
-      return { retry: false, verdict: 'genuine-safety-stop' }
-    case 'fallback_credit':
-      return { retry: false, verdict: 'fallback-credit' }
-    default:
-      return { retry: false, verdict: 'not-synthetic' }
-  }
-}
-
-/**
- * Read a handoff record written at/after `notBefore` (epoch ms); null when absent, unparsable, or stale
- * (a leftover record from an earlier run must never trigger a retry).
- */
-export function readFreshHandoff(
-  path,
-  {
-    notBefore = 0,
-    readFile = p => readFileSync(p, 'utf8'),
-    mtimeMs = p => statSync(p).mtimeMs,
-  } = {},
-) {
-  if (!path) return null
-  let record
-  try {
-    record = JSON.parse(readFile(path))
-  } catch {
-    return null
-  }
-  if (!record || typeof record !== 'object') return null
-  let at = Date.parse(record.createdAt ?? '')
-  if (!Number.isFinite(at)) {
-    try {
-      at = mtimeMs(path)
-    } catch {
-      return null
-    }
-  }
-  return at + HANDOFF_SKEW_MS >= notBefore ? record : null
-}
+// classifySyntheticHandoff / readFreshHandoff live in the cycle-free handoff schema module (dispatch-outcome.mts) so
+// the R3-05 reviewer hop (kernel-review-cyber-hop.mts) shares them without importing this module's dispatcher graph.
+export { classifySyntheticHandoff, readFreshHandoff } from './dispatch-outcome.mts'
 
 // ---------------------------------------------------------------------------------------------
 // 3. File-size headroom preflight

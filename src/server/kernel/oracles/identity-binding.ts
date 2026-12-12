@@ -14,6 +14,7 @@ import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
 import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { mayLieInWindow, precedes } from '../support/host-window.ts'
 
@@ -53,9 +54,7 @@ const MIN_CANARY_LEN = 12,
   MIN_ATOM_LEN = 8,
   STRONG_ATOM_LEN = 12,
   MIN_IDENT_LEN = 4,
-  MAX_IDENT_LEN = 128,
-  MAX_DEPTH = 6,
-  MAX_ITEMS = 64
+  MAX_IDENT_LEN = 128
 export const CRED_HDRS: readonly string[] = ['authorization', 'cookie', 'x-api-key', 'x-auth-token']
 const TOKEN_HDRS: readonly string[] = [...CRED_HDRS, 'origin', 'referer']
 const SELF_READ_HDRS: ReadonlySet<string> = new Set(
@@ -176,21 +175,29 @@ function correlationHeader(graph: EvidenceFactGraph, ex: FactExchange, h: string
         ),
   )
 }
-/** Identifier-keyed (IDENT_KEYS / `*id`) string or number leaves of a JSON value, depth- and width-bounded. */
-function walkIdents(node: unknown, out: Set<string>, key = '', depth = 0): void {
-  if (depth > MAX_DEPTH || node === null || node === undefined) return
-  if (typeof node === 'string' || typeof node === 'number') {
-    const k = keyNorm(key)
-    if (IDENT_KEYS.has(k) || k.endsWith('id')) out.add(String(node).trim())
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const x of node.slice(0, MAX_ITEMS)) walkIdents(x, out, key, depth + 1)
-    return
-  }
-  if (isRec(node)) for (const [k, v] of Object.entries(node)) walkIdents(v, out, k, depth + 1)
+/** String / number leaves of a JSON value with their nearest object key, over the registered kernel walk budget
+ * (`walkJsonBounded`); `null` when the budget ran out, so callers fail closed (the unseen rest is never proven absent). */
+function jsonLeaves(node: unknown): Array<readonly [key: string, value: string]> | null {
+  const out: Array<readonly [string, string]> = []
+  const walk = walkJsonBounded(
+    node,
+    leafVisitor((v, k) => {
+      if (typeof v !== 'boolean') out.push([k, String(v).trim()])
+    }),
+  )
+  return walk.kind === 'complete' ? out : null
 }
-/** Consent exchanges on F's target: name the attacker or victim object, hit F's operation, or hand F an artifact. */
+/** Identifier-keyed (IDENT_KEYS / `*id`) string or number leaves of a JSON value; `false` when the walk budget ran out. */
+function walkIdents(node: unknown, out: Set<string>): boolean {
+  const leaves = jsonLeaves(node)
+  for (const [key, v] of leaves ?? []) {
+    const k = keyNorm(key)
+    if (IDENT_KEYS.has(k) || k.endsWith('id')) out.add(v)
+  }
+  return leaves !== null
+}
+/** Consent exchanges on F's target: name the attacker or victim object, hit F's operation, or hand F an artifact. Fails
+ * closed (every exchange is on target) when an attacker response exceeds the kernel walk budget. */
 export function bindingTargets(
   graph: EvidenceFactGraph,
   attacker: string,
@@ -203,7 +210,7 @@ export function bindingTargets(
     if (ex.canonicalActor !== attacker || ex.seq >= f.seq) continue
     for (const oid of ex.objectIds) idents.add(oid)
     // Nested too: an attacker email / id under {data:{user:{email}}} is as much a binding target as a top-level one.
-    walkIdents(ex.responseJson, idents)
+    if (!walkIdents(ex.responseJson, idents)) return (): boolean => true
   }
   const ids = new Set([...idents].filter(t => t.length > 0 && t.length <= MAX_IDENT_LEN))
   return (ex: FactExchange): boolean =>
@@ -236,29 +243,31 @@ export function untracedArtifact(graph: EvidenceFactGraph, ex: FactExchange): bo
     (raw.match(DNS_NAME_RE) ?? []).some(d => !issued(d))
   )
 }
-/** Code-shaped (`[\w-]{6,128}`) scalar leaves an exchange submits in its JSON body, query or form body. */
-function submittedCodes(ex: FactExchange): string[] {
-  const out: string[] = []
-  const walk = (n: unknown, depth: number): void => {
-    if (depth > MAX_DEPTH || n === null || n === undefined) return
-    if (typeof n === 'string' || typeof n === 'number') out.push(String(n).trim())
-    else if (Array.isArray(n)) for (const x of n.slice(0, MAX_ITEMS)) walk(x, depth + 1)
-    else if (isRec(n)) for (const v of Object.values(n)) walk(v, depth + 1)
-  }
-  walk(ex.requestJson, 0)
+/** Code-shaped (`[\w-]{6,128}`) scalar leaves an exchange submits in its JSON body, query or form body; `null` when the
+ * request JSON exceeds the registered kernel walk budget (pmr-0824aeea0bf1: never a silent prefix). */
+function submittedCodes(ex: FactExchange): string[] | null {
+  const leaves = jsonLeaves(ex.requestJson)
+  if (leaves === null) return null
+  const out = leaves.map(([, v]) => v)
   const q = ex.pathAndQuery.split('#', 1)[0] ?? ''
   const qs = q.includes('?') ? q.slice(q.indexOf('?') + 1) : ''
   for (const v of [qs, ex.requestBody ?? ''])
     for (const [, x] of new URLSearchParams(v)) out.push(x.trim())
   return out.filter(v => /^[\w-]{6,128}$/.test(v))
 }
+/** `ex`'s request JSON exceeds the kernel walk budget, so `handedCode` cannot judge it (callers reject
+ * `json_walk_budget_exhausted`, a host gap, before the `cross_principal_handoff` refutation). */
+export const codesUnwalkable = (ex: FactExchange): boolean => submittedCodes(ex) === null
 const responseTokens = (ex: FactExchange): Set<string> => new Set(responseText(ex).split(/[^\w-]+/))
 /** R3-05 c55-k2 review #3: hand-off of a code too short or digit-free to be one of `artifacts` (an RFC 8628 device user
  * code is letters only; a pairing / join code may be 6 characters). `ex` submits a code-shaped leaf that an exchange on
  * the other side of `attacker` was issued (not after `ex`) and that `ex`'s own actor never was. */
 export function handedCode(graph: EvidenceFactGraph, ex: FactExchange, attacker: string): boolean {
   const side = (y: FactExchange): boolean => y.canonicalActor === attacker
-  return submittedCodes(ex).some(
+  const codes = submittedCodes(ex)
+  // Fail closed: a request too large to walk whole may hand over a code the walk never reached.
+  if (codes === null) return true
+  return codes.some(
     t =>
       !graph.mintedCanaries.some(m => m.value === t) &&
       !graph.exchanges.some(
@@ -273,20 +282,21 @@ export function handedCode(graph: EvidenceFactGraph, ex: FactExchange, attacker:
 export const artifacts = (ex: FactExchange): Set<string> =>
   new Set([...credAtoms(ex), ...(responseText(ex).match(/[\w-]{8,}/g) ?? [])].filter(isArtifact))
 
+/** Victim identifiers (claim custody, host-ledger ids, identifier-keyed victim JSON leaves); `null` when a victim JSON
+ * body exceeds the kernel walk budget (the caller fails closed). */
 function victimIdentifiers(
   graph: EvidenceFactGraph,
   victim: string,
   c: string,
   extra: readonly string[],
   objectId: string | null,
-): Set<string> {
+): Set<string> | null {
   const out = new Set<string>([c, victim, ...(objectId ? [objectId] : [])])
   for (const x of extra) if (typeof x === 'string') out.add(x.trim())
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor !== victim) continue
     for (const oid of ex.objectIds) out.add(oid)
-    walkIdents(ex.responseJson, out)
-    walkIdents(ex.requestJson, out)
+    if (!walkIdents(ex.responseJson, out) || !walkIdents(ex.requestJson, out)) return null
   }
   return new Set([...out].filter(t => t.length > 0 && t.length <= MAX_IDENT_LEN))
 }
@@ -510,6 +520,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
 
   // (b) Selector-free self-read returning c; C never issued to a request naming the victim (e.g. login as the victim).
   const idents = victimIdentifiers(graph, victim, c, extra, mint.objectId)
+  if (!idents)
+    return reject('json_walk_budget_exhausted', 'victim JSON exceeds the walk budget', ctx)
   const sel = selectorViolation(r, idents)
   if (sel) return reject(sel, 'R carries a selector', ctx)
   if (!READ_METHODS.has(r.method) || !r.isReadOperation)
@@ -611,6 +623,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       if (hit) return reject('cross_principal_handoff', 'artifact handed across principals', ctx)
     }
   }
+  if (graph.exchanges.some(codesUnwalkable))
+    return reject('json_walk_budget_exhausted', 'request JSON exceeds the walk budget', ctx)
   if (graph.exchanges.some(d => handedCode(graph, d, attacker)))
     return reject(
       'cross_principal_handoff',

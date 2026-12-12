@@ -27,6 +27,7 @@ import {
   CRED_HDRS,
   credAtoms,
   credKey,
+  codesUnwalkable,
   handedCode,
   isInertRead,
   pathOnly,
@@ -526,6 +527,12 @@ export function evaluateAuthStateMachineOracle(
     )
   }
   // Zero hand-off: no non-attacker artifact reaches a custody request unless the attacker was issued it first.
+  if ([t, n, r].some(codesUnwalkable))
+    return reject(
+      'json_walk_budget_exhausted',
+      'custody-step request JSON exceeds the walk budget',
+      ctx,
+    )
   if ([t, n, r].some(y => handedCode(graph, y, attacker)))
     return reject(
       'cross_principal_handoff',

@@ -4,13 +4,24 @@
  * post-merge P0 dispatch's start-marker handshake (post-merge-p0-dispatch.mts awaitStart). Dedupe is the flaky
  * ledger (flaky-test-ledger.mts; merge-batch runs under the batch merge lock, so one writer):
  *
- *   owner recorded, fix not landed      -> `owned` (no second worker)
+ *   live owner, fix not landed          -> `owned` (no second worker). Live = the claim holder (else the ledger
+ *                                          owner pid) is alive, or its `agents/<stream>` branch has commits past
+ *                                          the merge-batch base tip (flaky-owner-claim.mts).
+ *   dead owner without branch commits   -> reclaimable: competes for a dispatch slot like an unowned test
  *   fix landed, test FLAKY again        -> `structural`: one `FLAKY_STRUCTURAL` ticket line in
  *                                          `<state>/merge-logs/flaky-structural-tickets.log` + `flaky_structural` row
  *                                          (AGENTS.md rule 6: a repeat after a point fix needs a structural ticket)
  *   structural line already written     -> `structural_open`
  *   otherwise                           -> dispatch; any lint / spawn / start failure ledgers `flaky_dispatch_error`
  *                                          and the next flaky row retries.
+ *
+ * Dispatch candidates (fresh tests plus tests still `flaky_deferred` from an earlier run) are ranked by recurrence
+ * (distinct base SHAs since the latest landed fix, then newest flaky row first) and paced by real pool headroom
+ * (flaky-pool-headroom.mts: how many `coding-worker` jobs pool-scheduler admits right now). Candidates past the
+ * admitted count are ledgered `flaky_deferred` with the scheduler's wait reason (shown by `--status`) and retried
+ * on the next merge-batch run. Each dispatch holds the shared single-owner pid claim (pid-claim.mts) at
+ * `<state>/flaky-dispatch/<stream>.pid`: claimed by merge-batch, moved to the dispatcher pid once it starts,
+ * released on failure.
  *
  * `KOVO_FLAKY_AUTODISPATCH=0` disables the spawn only (tests / offline; default ON, mirrors the P0 switch).
  */
@@ -28,6 +39,15 @@ import {
   readFlakyRows,
 } from './flaky-test-ledger.mts'
 import { type AttemptLog, P0_START_TIMEOUT_MS, awaitStart } from './post-merge-p0-dispatch.mts'
+import { type IsAlive, pidAlive, releasePidLock, transferPidLock } from './pid-claim.mts'
+import { type FlakyHeadroom, probeFlakyHeadroom } from './flaky-pool-headroom.mts'
+import {
+  type FlakyOwnerCtx,
+  claimFlakyStream,
+  flakyClaimPaths,
+  flakyOwnerLive,
+  rankFlakyCandidates,
+} from './flaky-owner-claim.mts'
 
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
 const { lintWorkerBrief } = (await import(sibling('../check-worker-brief.mjs'))) as {
@@ -36,22 +56,30 @@ const { lintWorkerBrief } = (await import(sibling('../check-worker-brief.mjs')))
 
 export const FLAKY_AUTODISPATCH_ENV = 'KOVO_FLAKY_AUTODISPATCH'
 
+type LedgerOwner = { readonly stream: string; readonly pid: number }
 export type FlakyAction =
-  | { readonly kind: 'dispatch' }
+  | { readonly kind: 'dispatch'; readonly reclaim: LedgerOwner | null }
   | { readonly kind: 'owned'; readonly stream: string }
   | { readonly kind: 'structural'; readonly fixedBy: string }
   | { readonly kind: 'structural_open' }
 
-/** Pure decision for a test that was just ledgered FLAKY (its flaky_test row is already in `rows`). */
-export function planFlakyAction(rows: readonly FlakyRow[], test: string): FlakyAction {
+/**
+ * Decision for a test with a flaky_test row already in `rows`. `ownerLive` decides whether the recorded owner still
+ * owns it (flaky-owner-claim.mts `flakyOwnerLive`); a dead owner is reclaimed through a fresh dispatch.
+ */
+export function planFlakyAction(
+  rows: readonly FlakyRow[],
+  test: string,
+  ownerLive: (owner: LedgerOwner) => boolean,
+): FlakyAction {
   const s = foldFlakyLedger(rows).get(test)
   if (s?.fixLanded && s.repeatsAfterFix > 0) {
     return s.structural
       ? { kind: 'structural_open' }
       : { kind: 'structural', fixedBy: s.fixLanded.sha }
   }
-  if (s?.owner) return { kind: 'owned', stream: s.owner.stream }
-  return { kind: 'dispatch' }
+  if (s?.owner && ownerLive(s.owner)) return { kind: 'owned', stream: s.owner.stream }
+  return { kind: 'dispatch', reclaim: s?.owner ?? null }
 }
 
 export function flakyDispatchArgv(stream: string, promptFile: string): string[] {
@@ -77,30 +105,67 @@ export function flakyDispatchArgv(stream: string, promptFile: string): string[] 
 
 /** Worker brief with the ledger evidence. Pure. */
 export function buildFlakyBrief(row: FlakyTestRow, stream: string): string {
+  const byOrigin = flakyBriefByOrigin(row)
   return [
     `# Fix flaky test ${row.test}`,
     '',
-    'Goal: make this test deterministic. It failed a merge-batch gate and then failed ' +
-      `${row.fails}/${row.runs} re-runs on the unchanged base, so merge-batch classified it FLAKY, landed the batch ` +
-      'and auto-quarantined the failing case(s) for 24h (tests/QUARANTINE.json). Expired quarantine entries fail ' +
-      'the gate and any quarantine entry blocks releases.',
+    byOrigin.goal,
     '',
     '## Evidence (flaky ledger)',
     `- test: ${row.test}`,
     `- failing case(s): ${row.cases.length ? row.cases.join(' | ') : '(not named by the gate log)'}`,
     `- base sha: ${row.baseSha}`,
-    `- base re-runs failed: ${row.fails}/${row.runs}`,
-    `- gate log: ${row.log || '-'}`,
+    byOrigin.tally,
+    `- ${byOrigin.logLabel}: ${row.log || '-'}`,
     `- ledger row: ${row.id}`,
     '',
     '## Required',
     '- Find the nondeterminism class (timing, ordering, shared state, port/clock races) and fix it at the source;',
     '  never add retries or sleeps that hide it.',
-    `- Remove the auto-quarantine entries for ${row.test} from tests/QUARANTINE.json in the same change.`,
+    ...byOrigin.required,
     '- Prove it: run the test file in a loop (>= 20 runs) and report the pass count in the commit message.',
     `- Stay on branch agents/${stream}; one narrow change.`,
     '',
   ].join('\n')
+}
+
+function flakyBriefByOrigin(row: FlakyTestRow): {
+  goal: string
+  tally: string
+  logLabel: string
+  required: string[]
+} {
+  switch (row.origin) {
+    case 'gate_rerun':
+      return {
+        goal:
+          'Goal: make this test deterministic. It failed a merge-batch gate and then failed ' +
+          `${row.fails}/${row.runs} re-runs on the unchanged base, so merge-batch classified it FLAKY, landed the ` +
+          'batch and auto-quarantined the failing case(s) for 24h (tests/QUARANTINE.json). Expired quarantine ' +
+          'entries fail the gate and any quarantine entry blocks releases.',
+        tally: `- base re-runs failed: ${row.fails}/${row.runs}`,
+        logLabel: 'gate log',
+        required: [
+          `- Remove the auto-quarantine entries for ${row.test} from tests/QUARANTINE.json in the same change.`,
+        ],
+      }
+    case 'flake_ledger':
+      return {
+        goal:
+          'Goal: make this test deterministic. It keeps failing under gate concurrency and passing its isolated ' +
+          'retry (FLAKY_PASS in flake-ledger.jsonl) on more than one base commit, so the gate stays green while ' +
+          'the flake recurs; it is not quarantined.',
+        tally: `- FLAKY_PASS rows on this base: ${row.fails} (each: 1 concurrent fail + 1 isolated pass)`,
+        logLabel: 'flake ledger',
+        required: [],
+      }
+    default:
+      return assertNeverOrigin(row.origin)
+  }
+}
+
+function assertNeverOrigin(x: never): never {
+  throw new Error(`unhandled flaky_test origin: ${JSON.stringify(x)}`)
 }
 
 export interface FlakyDispatchDeps {
@@ -110,6 +175,10 @@ export interface FlakyDispatchDeps {
   readonly pollMs: number
   readonly say: (m: string) => void
   readonly now: () => Date
+  /** Owner pid liveness (default `kill(pid, 0)`). */
+  readonly isAlive: IsAlive
+  /** Fix workers the pool admits right now, at most `wanted` (default: flaky-pool-headroom.mts). */
+  readonly headroom: (wanted: number) => Promise<FlakyHeadroom>
 }
 export const defaultFlakyDispatchDeps = (say: (m: string) => void): FlakyDispatchDeps => ({
   env: process.env,
@@ -118,34 +187,97 @@ export const defaultFlakyDispatchDeps = (say: (m: string) => void): FlakyDispatc
   pollMs: 250,
   say,
   now: () => new Date(),
+  isAlive: pidAlive,
+  headroom: probeFlakyHeadroom,
 })
 
 export interface FlakyDispatchOutcome {
   readonly test: string
-  readonly action: FlakyAction['kind'] | 'disabled' | 'error'
+  readonly action: FlakyAction['kind'] | 'disabled' | 'error' | 'deferred'
   readonly stream: string
   readonly pid?: number
   readonly reason?: string
 }
 
-/** Act on freshly ledgered flaky rows (one action per test). */
+/**
+ * Act on freshly ledgered flaky rows (one action per test). Tests deferred by an earlier run for pool headroom are
+ * candidates again even without a fresh row. `ctx.baseSha` = the merge-batch base tip (owner branch progress).
+ */
 export async function handleFlakyRows(
-  ctx: { readonly repo: string; readonly stateDir: string },
+  ctx: FlakyOwnerCtx,
   fresh: readonly FlakyTestRow[],
   deps: FlakyDispatchDeps,
 ): Promise<FlakyDispatchOutcome[]> {
   const out: FlakyDispatchOutcome[] = []
-  for (const test of [...new Set(fresh.map(r => r.test))]) {
-    const row = fresh.filter(r => r.test === test).at(-1) as FlakyTestRow
+  const rows = readFlakyRows(ctx.stateDir)
+  const latest = new Map<string, FlakyTestRow>()
+  for (const r of fresh) latest.set(r.test, r)
+  for (const s of foldFlakyLedger(rows).values())
+    if (s.deferred && s.last && !latest.has(s.test)) latest.set(s.test, s.last)
+  const candidates: Array<{ row: FlakyTestRow; stream: string; reclaim: LedgerOwner | null }> = []
+  for (const [test, row] of latest) {
     const stream = flakyStream(test)
-    const plan = planFlakyAction(readFlakyRows(ctx.stateDir), test)
+    const plan = planFlakyAction(rows, test, o => flakyOwnerLive(ctx, o, deps.isAlive))
     if (plan.kind === 'owned') out.push({ test, action: 'owned', stream: plan.stream })
     else if (plan.kind === 'structural_open') out.push({ test, action: 'structural_open', stream })
     else if (plan.kind === 'structural')
       out.push(writeStructural(ctx.stateDir, row, plan.fixedBy, deps))
-    else out.push(await dispatchFix(ctx, row, stream, deps))
+    else candidates.push({ row, stream, reclaim: plan.reclaim })
+  }
+  if (!candidates.length) return out
+  if (deps.env[FLAKY_AUTODISPATCH_ENV] === '0') {
+    for (const { row, stream } of candidates) {
+      deps.say(`FLAKY_UNOWNED test=${row.test} stream=${stream} reason=${FLAKY_AUTODISPATCH_ENV}=0`)
+      out.push({ test: row.test, action: 'disabled', stream })
+    }
+    return out
+  }
+  const ranked = rankFlakyCandidates(rows, candidates)
+  const headroom = await deps.headroom(ranked.length).catch((err: unknown): FlakyHeadroom => ({
+    slots: 0,
+    reason: `headroom probe failed: ${(err as Error)?.message ?? err}`,
+  }))
+  let started = 0
+  for (const [i, c] of ranked.entries()) {
+    const rank = `${i + 1}/${ranked.length} distinct_shas=${c.distinctShas}`
+    if (started >= headroom.slots) {
+      out.push(
+        deferFix(
+          ctx.stateDir,
+          c,
+          `pool headroom: ${headroom.reason || 'no free slot'}`,
+          rank,
+          deps,
+        ),
+      )
+      continue
+    }
+    if (c.reclaim)
+      deps.say(
+        `FLAKY_RECLAIM test=${c.row.test} stream=${c.stream} dead_pid=${c.reclaim.pid} (no branch commits)`,
+      )
+    const o = await dispatchFix(ctx, c.row, c.stream, deps)
+    if (o.action === 'dispatch') started += 1
+    out.push(o)
   }
   return out
+}
+
+function deferFix(
+  stateDir: string,
+  c: { readonly row: FlakyTestRow; readonly stream: string },
+  reason: string,
+  rank: string,
+  deps: FlakyDispatchDeps,
+): FlakyDispatchOutcome {
+  const test = c.row.test
+  // One row per reason change: re-deferring every run for the same reason adds no evidence.
+  if (foldFlakyLedger(readFlakyRows(stateDir)).get(test)?.deferred?.reason !== reason)
+    appendFlakyRows(stateDir, [
+      { kind: 'flaky_deferred', test, stream: c.stream, reason, ts: deps.now().toISOString() },
+    ])
+  deps.say(`FLAKY_DEFERRED test=${test} stream=${c.stream} rank=${rank} reason=${reason}`)
+  return { test, action: 'deferred', stream: c.stream, reason }
 }
 
 function writeStructural(
@@ -170,16 +302,16 @@ function writeStructural(
 }
 
 async function dispatchFix(
-  ctx: { readonly repo: string; readonly stateDir: string },
+  ctx: FlakyOwnerCtx,
   row: FlakyTestRow,
   stream: string,
   deps: FlakyDispatchDeps,
 ): Promise<FlakyDispatchOutcome> {
-  if (deps.env[FLAKY_AUTODISPATCH_ENV] === '0') {
-    deps.say(`FLAKY_UNOWNED test=${row.test} stream=${stream} reason=${FLAKY_AUTODISPATCH_ENV}=0`)
-    return { test: row.test, action: 'disabled', stream }
-  }
+  const claim = claimFlakyStream(ctx, stream, deps.isAlive)
+  if (claim.kind === 'held') return { test: row.test, action: 'owned', stream, pid: claim.holder }
+  const paths = flakyClaimPaths(ctx.stateDir, stream)
   const fail = (reason: string): FlakyDispatchOutcome => {
+    releasePidLock(paths, { pid: process.pid })
     const clean = reason.replace(/\s+/g, ' ').trim()
     appendFlakyRows(ctx.stateDir, [
       {
@@ -227,6 +359,8 @@ async function dispatchFix(
   child.unref()
   if (!started.ok) return fail(started.reason)
   if (!child.pid) return fail('dispatcher started without a pid')
+  if (!transferPidLock(paths, { from: process.pid, to: child.pid }))
+    return fail(`claim file changed hands before transfer to dispatcher pid ${child.pid}`)
   appendFlakyRows(ctx.stateDir, [
     {
       kind: 'flaky_dispatched',

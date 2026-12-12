@@ -623,8 +623,9 @@ export function mintBooleanOperandsRecord(
 }
 
 const BOOLEAN_PAIR_USAGE =
-  'kovo.mint("booleanPair", { baseValue: "42", style: "numeric" | "single_quote" | "double_quote", param?, ' +
-  'sqlBreakout?: { closeParens?: ")", castType?: "text", commentTail?: "--" } })'
+  'kovo.mint("booleanPair", { baseValue: <a real existing value whose baseline returns non-empty rows>, ' +
+  'style: "numeric" | "single_quote" | "double_quote", param?, ' +
+  'sqlBreakout?: { closeParens?: ")", castType?: "text", commentTail?: "--" | "" } })'
 const SQL_BREAKOUT_KEYS: ReadonlySet<string> = new Set(['closeParens', 'castType', 'commentTail'])
 
 /**

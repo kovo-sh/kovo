@@ -5,7 +5,8 @@
  * kernel, through the kernel's existing contracts:
  * - v8 families: `rawInput` role-field bindings (the script's declared `role` tag naming a kernel role
  *   field, bound to the recorded exchange id), the caller's `--mode` when it names a registered `mode_forwarded`
- *   row (the kernel's exact sub-rule value), plus `econCtx` (denied pre-chain controls, terminal hops,
+ *   row (the kernel's exact sub-rule value), plus `econCtx` (denied pre-chain controls, terminal hops minus any
+ *   `setup` / `cleanup`-declared hop (the pointer carries no arm overrides),
  *   post-chain readbacks, cited ids, configured persona role labels);
  * - single-hop: `armOverrides` (denied controls -> `control`, declared probes -> `probe`) and
  *   `expectControlDenied` when at least one genuine denied control was recorded.
@@ -430,6 +431,16 @@ function registeredV8KernelMode(family: string, mode: string | undefined): strin
   return row?.kernelSubRule === 'mode_forwarded' ? row.mode : null
 }
 
+/**
+ * The v8 terminal hops with the round's arm overrides applied. A `v8_family` pointer carries no arm overrides (its
+ * transcript keeps every hop's recorded default `probe` arm), so a hop the script declared `setup` / `cleanup` is
+ * dropped here instead: the kernel reads `termHopExchangeIds` as its probe-arm terminal candidates, and a 2xx setup
+ * hop must never stand as the probe (it re-scopes the control route and masks the real verdict).
+ */
+function v8TerminalHopIds(ev: TerminalEvidence): readonly string[] {
+  return ev.termHopIds.filter(id => (ev.armOverrides.get(id) ?? 'probe') === 'probe')
+}
+
 /** Settle a terminal-routed oracle strictly through the confirmation kernel. */
 export function settleTerminalOracle(
   deps: TerminalSettlementDeps,
@@ -514,7 +525,7 @@ export function settleTerminalOracle(
         },
         econCtx: {
           preChainControlExchangeIds: ev.negativeControlIds,
-          termHopExchangeIds: ev.termHopIds,
+          termHopExchangeIds: v8TerminalHopIds(ev),
           postChainReadbackExchangeIds: ev.readbackIds,
           citedExchangeIds: refs,
           personaRoleLabels: ev.personaRoleLabels,

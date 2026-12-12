@@ -37,6 +37,21 @@ export const cyberBaseModel = (model: string): string | null =>
 /** The cyber tier proxying plain alias `model` (`fable` -> `fable-cyber`), else null. */
 export const cyberTierFor = (model: string): string | null =>
   CYBER_MODELS.find(m => CYBER_TIERS[m].base === model) ?? null
+/** The one exit-42 trigger (`classifySyntheticHandoff` verdict) that takes the Tier-1.5 hop. */
+export const CYBER_HOP_REASON = 'genuine-safety-stop'
+/**
+ * The Tier-1.5 hop (the single rule every exit-42 caller shares: kovo-dispatch-escalation `nextEscalationModel`, the
+ * R3-05 reviewer kernel-review-cyber-hop.mts): `model`'s cyber tier ONLY for a genuine safety stop while the cyber
+ * custody file is provisioned (`cyberReady`, consulted only then), else null.
+ */
+export function cyberHopTier(
+  model: string,
+  reason: string,
+  cyberReady: () => boolean,
+): string | null {
+  const cyber = cyberTierFor(model)
+  return cyber && reason === CYBER_HOP_REASON && cyberReady() ? cyber : null
+}
 
 const AUTH_KEYS = Object.freeze(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'])
 /** Inherited credentials dropped from a cyber child env before the file's own auth lands (no host-login mixing). */

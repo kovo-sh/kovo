@@ -501,8 +501,9 @@ function loginCustody(
   const rb = [t.enrollmentWitness, t.wrongFactorReadback, t.before, t.after]
   const views = readGroup([enroll, wrongRb, before!, after!], rb, origin)
   if (!views) return 'readback_mismatch'
-  const leads = enroll.seq < Math.min(wrong!.seq, unauth!.seq)
-  if (!leads || wrongRb.seq <= wrong!.seq || wrongRb.seq >= probe!.seq) return 'ordering'
+  const leads = H.spanPrecedes(enroll, wrong) && H.spanPrecedes(enroll, unauth)
+  if (!leads || !H.spanPrecedes(wrong, wrongRb) || !H.spanPrecedes(wrongRb, probe))
+    return 'ordering'
   const sessionless = (x: StepUpArm) => !H.principal(x) && !H.fingerprint(x)
   return [wrong!, wrongRb, before!, probe!].every(sessionless) ? views : 'session_custody'
 }
@@ -583,17 +584,15 @@ export function evaluateStepUpFactorBypass(
   if (H.principal(unauth) || H.fingerprint(unauth)) return fail('unauth_control_has_session')
   if (wrong.stepUpFactor !== 'invalid' || probe.stepUpFactor !== 'omitted')
     return fail('factor_tags')
-  if (
-    [wrong, unauth].some(c => c.seq >= before.seq) ||
-    before.seq >= probe.seq ||
-    probe.seq >= after.seq
-  ) {
+  // C60-S5: a denied control still in flight when `before` read could commit the effect the probe is credited with.
+  if (![wrong, unauth].every(c => H.spanPrecedes(c, before)) || before.seq >= probe.seq) {
     return fail('ordering')
   }
+  if (probe.seq >= after.seq) return fail('ordering')
   const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : []
   const all = [before, wrong, unauth, probe, after, ...extra]
   const start = login ? login.enrollmentWitness! : before
-  const mid = H.windowMutation(input.transcript, all, start, after, false)
+  const mid = H.windowMutation(input.transcript, all, start, after, all.some(H.isSpanned))
   if (mid) return H.midFail(fail, mid)
   const ev = {
     probe: probe.exchangeId,
