@@ -18,6 +18,9 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     restricted_premise_missing: 'premise_gap',
     restricted_premise_unbound: 'premise_gap',
     twin_operation_mismatch: 'flash_suppliable',
+    // Distilled v4 Gate-2: the script's own twin requests differ (fields / wrapped mints) - a deterministic script-shape
+    // defect (an unchanged re-run is refused identically), never a verdict on the target: coach the repair, never pivot.
+    twin_request_mismatch: 'integrity',
     missing_batch: 'flash_suppliable',
     missing_timing: 'flash_suppliable',
     parallel_not_overlapping: 'flash_suppliable',
@@ -131,7 +134,6 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     tampered_rejected: true,
     tampered_shape_mismatch: true,
     twin_baseline_mismatch: true,
-    twin_request_mismatch: true,
     twin_size_mismatch: true,
     unauth_control_has_session: true,
     unauth_control_not_denied: true,
