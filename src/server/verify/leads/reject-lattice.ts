@@ -152,7 +152,7 @@ const UNKNOWN_CODE_CLASS: LeadRejectClass = 'inconclusive'
 /**
  * Total, closed, fail-safe classification. Unknown / empty codes ALWAYS return `'inconclusive'` (a hard drop that never
  * poisons the lead escrow); `'refuted'` requires an explicit `refuted` table entry. Pinned in
- * tests/settlement-reject-code-totality.
+ * tests/settlement-reject-code-registration-guard.
  */
 export function classifyKernelRejectCode(
   code: string,

@@ -23,6 +23,8 @@ export const OOB_REJECT_CODES: OracleRejectCodes = {
     // OOB settlement: the host drain observed >= 1 broker callback on the round's canaries that the kernel probe carrier
     // never bound (or a kernel-confirmed callback the carrier re-drain lost). Unattributed evidence, never a refutation.
     oob_callback_unattributed: 'integrity',
+    // OOB custody settlement relay without a kernel machine code (`prove-host-settlement.ts`): never judged, never refuted.
+    oob_custody_rejected: 'inconclusive',
   },
   refuted: {
     oob_control_not_independent: true,

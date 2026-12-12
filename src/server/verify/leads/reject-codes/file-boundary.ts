@@ -40,6 +40,13 @@ export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
     // variant download has no complete broker byte capture (UTF-8 / secret-bearing / truncated body): a host gap.
     missing_archive_entry_canary: 'flash_suppliable',
     archive_entry_custody_unavailable: 'inconclusive',
+    // file_boundary settlement (`prove-file-boundary-settlement.ts`, `prove-nonauthz-extra-settlement.ts`): missing arms,
+    // fs sentinel or snapshots, an unknown mode, or a kernel relay without a machine code; never judged, never refuted.
+    missing_file_boundary_arms: 'inconclusive',
+    missing_fs_sentinel: 'inconclusive',
+    missing_fs_snapshots: 'inconclusive',
+    unknown_file_boundary_mode: 'inconclusive',
+    file_boundary_rejected: 'inconclusive',
   },
   refuted: {
     // C54-K4-ZIP file_boundary archive_entry_traversal: the download is no valid ZIP, has no canary-bound escaping entry,

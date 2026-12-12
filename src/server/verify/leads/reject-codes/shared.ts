@@ -1,4 +1,21 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
+
+/**
+ * Settlement codes shared across families or with no owning registry: the generic kernel-relay fallback
+ * (`machineCode('custody_oracle_rejected', ...)`), an unresolved settlement kernel class, unrecorded fact-log evidence,
+ * and the missing_authentication relay fallback. The kernel never judged the claim: `inconclusive`, never `refuted`
+ * (bh-proof-9499a8723-12).
+ */
+const HOST = {
+  custody_oracle_rejected: 'inconclusive',
+  kernel_class_unresolved: 'inconclusive',
+  evidence_not_in_fact_log: 'inconclusive',
+  missing_authentication_rejected: 'inconclusive',
+} as const satisfies Record<string, NonRefutedRejectClass>
+
+/** Shared settlement reject codes (closed union): a settlement typing its fallback against it cannot emit an
+ * unregistered code. */
+export type SharedSettlementRejectCode = keyof typeof HOST
 
 /** Reject codes emitted by more than one oracle family (or by shared kernel support / v8 family glue), plus
  * refuted pins with no single owning oracle. Codes owned by exactly one family belong in that family's module. */
@@ -42,7 +59,7 @@ export const SHARED_REJECT_CODES: OracleRejectCodes = {
     // or a non-substantive readback is missing evidence; malformed field / state paths are a malformed declaration.
     intervening_mutation: 'flash_suppliable',
   },
-  host: {},
+  host: HOST,
   refuted: {
     after_readback_not_ok: true,
     after_readback_persona_mismatch: true,

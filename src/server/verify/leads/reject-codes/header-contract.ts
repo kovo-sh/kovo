@@ -28,6 +28,13 @@ export const HEADER_CONTRACT_REJECT_CODES: OracleRejectCodes = {
     // site-wide redirect looks the same) never plants the target; resend the write credential-free.
     redirect_stored_writer_undeclared: 'flash_suppliable',
   },
-  host: {},
+  host: {
+    // header_contract settlement (`prove-nonauthz-extra-settlement.ts`): missing arms or host-minted redirect / CORS
+    // canary, or a kernel relay without a machine code; never judged (never a refutation).
+    header_contract_rejected: 'inconclusive',
+    missing_header_contract_arms: 'inconclusive',
+    missing_redirect_canary: 'inconclusive',
+    missing_cors_canary_origin: 'inconclusive',
+  },
   refuted: {},
 }
