@@ -12,12 +12,15 @@
  *   - `reanchor_retry`        a refutation of the proof SETUP (an effective share/grant reached the attacker in the
  *                             window): re-run with a fresh isolated principal_b canary / never-shared resource; a
  *                             RUN-WIDE grant (kernel `run-wide grant <id>`, recorded outside the round) instead pivots
- *   - `target_refuted`        an explicitly classified kernel refutation (the target behaved safely)
+ *   - `target_refuted`        an explicitly classified kernel refutation (the target behaved safely); never on a 5xx
+ *                             probe (the server errored before the claim was tested) nor on an owner seed the host
+ *                             never saw persisted (both read `evidence_gap`)
  *   - `evidence_gap`          premise / custody / integrity evidence missing with no host-derivable correction
  */
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../run-status.ts'
 import { classifyKernelRejectCode, isKernelRefutation } from '../leads/reject-lattice.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { PUBLIC_ANCHOR_PIVOT, type VisibilityLeaf, wrongOraclePivotOf } from './prove-wire-diff.ts'
 
 export type ProveNextMoveClass =
@@ -41,6 +44,20 @@ export interface ProveNextMoveFacts {
   readonly probe: { readonly status: number } | undefined
   /** The round result's kernel / host hint (`RejectedRoundResult.hint`; absent when the settlement gave none). */
   readonly hint?: string | undefined
+  /** The rejecting round's host-recorded exchanges + mint scrub (absent: the caller holds no round record). */
+  readonly round?: ProveNextMoveRound | undefined
+}
+
+/** Exchange facts the owner-seed persistence check reads (statuses, actors, mint handles, scrubbed bodies). */
+type ProveNextMoveExchange = Pick<
+  RecordedProveExchange,
+  'seq' | 'method' | 'status' | 'actorPersona' | 'usedHandles' | 'responseBody'
+>
+
+interface ProveNextMoveRound {
+  readonly exchanges: readonly ProveNextMoveExchange[]
+  /** The round's exact-value mint scrub (plaintext -> handle). */
+  readonly scrub: (text: string) => string
 }
 
 export interface ProveNextMove {
@@ -108,6 +125,47 @@ const PRIVILEGED_CONTROL_MOVES: Readonly<Record<string, string>> = Object.freeze
 })
 
 /**
+ * Deterministic script-shape defects (lattice `integrity`): the kernel compares the script's own requests, so an
+ * unchanged re-run is refused identically. Coach the concrete request fix, never an unchanged retry.
+ */
+const SCRIPT_SHAPE_MOVES: Readonly<Record<string, string>> = Object.freeze({
+  readback_shape_mismatch:
+    'the readback request differs from the baseline request (method, path, query, body or non-credential ' +
+    'headers); an unchanged re-run is refused identically. Send the readback as the exact baseline request ' +
+    '(only the credential may differ) and extract the readback from that response, then re-run',
+})
+
+/**
+ * Kernel refutations that the probe's data lacked the owner's seeded canary: a refutation only when the host saw the
+ * owner seed persist. An owner seed write that returned 2xx (e.g. a form re-render) with no later owner exchange
+ * echoing its canary never put the canary in the target, so the probe could not have read it.
+ */
+const OWNER_SEED_ABSENCE_CODES: ReadonlySet<string> = new Set(['canary_absent_from_probe_data'])
+
+/** Request methods that only read (a seed write is any other method). */
+const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+const is2xx = (status: number): boolean => status >= 200 && status < 300
+
+/**
+ * True when the round holds >= 1 owner seed write (non-read method, 2xx, carrying a minted handle) and NO later
+ * exchange by that seed's persona echoes any of its handles in the scrubbed response body (the seed's own response
+ * never counts: a validation re-render echoes the submitted value without persisting it).
+ */
+function ownerSeedUnpersisted(round: ProveNextMoveRound): boolean {
+  const seeds = round.exchanges.filter(
+    e => !READ_METHODS.has(e.method.toUpperCase()) && is2xx(e.status) && e.usedHandles.length > 0,
+  )
+  const persisted = (seed: ProveNextMoveExchange): boolean =>
+    round.exchanges.some(e => {
+      if (e.seq <= seed.seq || e.actorPersona !== seed.actorPersona) return false
+      const body = round.scrub(e.responseBody)
+      return seed.usedHandles.some(h => body.includes(h))
+    })
+  return seeds.length > 0 && !seeds.some(persisted)
+}
+
+/**
  * The kernel's run-wide prior-grant veto marker (`tenancy-prior-grant-scope.ts`, R305-GRANT-01): the named grant was
  * recorded OUTSIDE the proof window, so it seats the shared persona pair for every resource of the run.
  */
@@ -148,6 +206,8 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     return deniedOr(facts, move('evidence_gap', `${code}: ${PREMISE_CITATION_MOVES[c]}`))
   if (Object.hasOwn(PRIVILEGED_CONTROL_MOVES, c))
     return deniedOr(facts, move('evidence_gap', `${code}: ${PRIVILEGED_CONTROL_MOVES[c]}`))
+  if (Object.hasOwn(SCRIPT_SHAPE_MOVES, c))
+    return deniedOr(facts, move('evidence_gap', `${code}: ${SCRIPT_SHAPE_MOVES[c]}`))
   switch (cls) {
     case 'flash_suppliable':
       if (REANCHORABLE_SETUP_CODES.has(c)) {
@@ -181,16 +241,10 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     case 'taxonomy_unclassified':
       return { category: 'wrong_oracle_pivot', line: NO_ORACLE_PIVOT }
     case 'refuted':
-      if (isKernelRefutation(code)) {
-        return deniedOr(
-          facts,
-          move(
-            'target_refuted',
-            `the kernel refuted the claim (${code}); pivot to another operation`,
-          ),
-        )
-      }
-      return deniedOr(facts, evidenceGap(code))
+      return deniedOr(
+        facts,
+        isKernelRefutation(code) ? refutationMoveOf(code, facts) : evidenceGap(code),
+      )
     case 'integrity':
     case 'premise_gap':
     case 'unseedable_custody':
@@ -198,6 +252,35 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     default:
       return assertNever(cls, 'LeadRejectClass')
   }
+}
+
+/**
+ * An explicitly classified kernel refutation is `target_refuted` only when the target actually answered the claim: a
+ * 5xx probe errored before the claim was tested, and an unpersisted owner seed never put the canary in the target.
+ */
+function refutationMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMove {
+  const status = facts.probe?.status
+  if (status !== undefined && status >= 500)
+    return move(
+      'evidence_gap',
+      `${code}: the probe returned ${status}, so the server errored before the claim was tested; fix the ` +
+        'request / carrier shape (method, content type, body fields) until the probe answers non-5xx, then re-run',
+    )
+  if (
+    OWNER_SEED_ABSENCE_CODES.has(code.trim().toLowerCase()) &&
+    facts.round !== undefined &&
+    ownerSeedUnpersisted(facts.round)
+  )
+    return move(
+      'evidence_gap',
+      `${code}: owner seed not persisted: the owner setup write returned 2xx but no later owner read echoed ` +
+        'its canary; make the setup persist (submit every required field, follow the form flow) and ' +
+        'read it back as the owner before the probe, then re-run',
+    )
+  return move(
+    'target_refuted',
+    `the kernel refuted the claim (${code}); pivot to another operation`,
+  )
 }
 
 /** A run-wide grant seats the shared persona pair: every fresh-resource re-anchor on that pair repeats the veto. */
