@@ -36,6 +36,7 @@ import type { BrowserHarvestMode } from './scoped-browser-types.ts'
 import { isFrameworkRpcPost } from './scoped-browser-request-policy.ts'
 import { BROWSER_PLACEHOLDER_MARKER } from './scoped-browser-wire-vault.ts'
 import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
+import { admitVisitSecrets, pageResponseOf, type PageResponse, type RawUpstreamResponse } from './wire-tap-page-response.ts'
 
 /** Per-visit ceiling for captured XHR/fetch JSON bodies used by route-map/navigation discovery. */
 const maxXhrBodyCharsPerVisit = 262_144
@@ -198,10 +199,11 @@ export interface WireTapSite {
   readonly brokerScope: WireTapBrokerScope
   /** Every subrequest's origin quiesce admission: a proof round's held lease ({@link HOP_LEASE_ONLY} outside a round). */
   readonly quiesceOf: BrowserQuiesceOf
-  /** Redaction set for records, ledger rows, and the broker request. */
+  /**
+   * The visit's redaction collector for records, ledger rows, the broker request, and DOM egress: grows with mirrored
+   * jar cookies and every secret the broker redacted a page-served exchange with ({@link admitVisitSecrets}).
+   */
   readonly secrets: NamedSecret[]
-  /** Collector for mirrored jar-cookie values (defaults to `secrets`). */
-  readonly jarSecrets?: NamedSecret[]
   readonly timeoutMs: number
   readonly signal: AbortSignal
   readonly xhrBodyBudget: { chars: number }
@@ -273,33 +275,6 @@ function captureXhrJsonBody(
   const bodyPreview = redacted.substring(0, limit)
   budget.chars += bodyPreview.length
   return { mediaType: exchange.mediaType, bodyPreview, ...(bodyPreview.length < redacted.length ? { bodyPreviewTruncated: true } : {}) }
-}
-
-/** The broker's host-only, in-process pre-redaction capture of one exchange (`BrokerHttpRequest.onRawResponse`). */
-interface RawUpstreamResponse {
-  readonly body: string
-  readonly headers: Record<string, string>
-}
-
-/** What Chromium executes for one exchange: upstream headers (fulfill-filtered later) and exact upstream body. */
-interface PageResponse {
-  readonly headers: Record<string, string>
-  readonly body: string | Buffer
-}
-
-/**
- * C-REDACT-DOM: redaction is a persistence / LLM projection, and rewriting JS/HTML/CSS bytes with `[redacted]` breaks
- * page syntax (`password: /re/` -> `password: [redacted]`), so the page is fulfilled from the broker's pre-redaction
- * capture and clean binary from its exact custody bytes. The page response is never recorded: every LLM-facing browser
- * output (records, frames, chunks, XHR previews) reads the redacted `exchange`, and DOM reads re-redact at egress.
- * A broker that delivers no capture (`onRawResponse` is optional on the port) is served its redacted projection.
- */
-function pageResponseOf(exchange: BrokerExchangeResult, raw: RawUpstreamResponse | null): PageResponse {
-  const headers = raw?.headers ?? exchange.respHeaders
-  if (exchange.rawResponseBodyBase64 !== undefined) {
-    return { headers, body: Buffer.from(exchange.rawResponseBodyBase64, 'base64') }
-  }
-  return { headers, body: raw?.body ?? exchange.body }
 }
 
 /**
@@ -376,10 +351,8 @@ async function mirrorJarCookies(
       for (const name of jarDeletedMirrorCookieNames(exchange.setCookies ?? [], cookies)) await context.clearCookies({ name })
     }
     if (cookies.length === 0 || !context.addCookies) return
-    const collector = site.jarSecrets ?? site.secrets
-    for (const cookie of cookies) {
-      if (cookie.value && cookie.value.length >= 6) collector.push({ value: cookie.value, placeholder: `[redacted:cookie:${cookie.name}]` })
-    }
+    const mirrored = cookies.filter(c => c.value && c.value.length >= 6)
+    admitVisitSecrets(site.secrets, mirrored.map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })))
     const seeded = cookies.flatMap(cookie => toPlaywrightSeedCookie({ ...alignSeedCookieDomain(cookie, origin), httpOnly: false }, origin) ?? [])
     if (seeded.length) await context.addCookies(seeded)
   } catch {
@@ -472,6 +445,8 @@ interface CachedStaticChunk {
   readonly headers: Record<string, string>
   readonly body: string
   readonly pageBody: string | Buffer
+  /** The broker redaction set for `pageBody`, re-admitted into each replaying visit's collector. */
+  readonly pageSecrets: readonly NamedSecret[]
 }
 
 interface StaticChunkCache {
@@ -534,6 +509,7 @@ function rememberStaticChunk(grant: Grant, key: StaticChunkKey, exchange: Broker
   const headers = safeFulfillHeaders(page.headers)
   cache.entries.set(key.entry, {
     status: exchange.status, mediaType: exchange.mediaType, headers, body: exchange.body, pageBody: page.body,
+    pageSecrets: page.secrets,
   })
 }
 
@@ -544,6 +520,7 @@ async function serveCachedStaticChunk(
   const hit = key ? staticChunkCacheFor(site.grant, key.runId, false)?.entries.get(key.entry) : undefined
   if (!hit) return false
   emitJsChunk(site, req, hit)
+  admitVisitSecrets(site.secrets, hit.pageSecrets)
   await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.mediaType, body: hit.pageBody }).catch(() => undefined)
   return true
 }
@@ -672,13 +649,15 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
       secrets: site.secrets,
       timeoutMs: site.timeoutMs,
-      onRawResponse: raw => { capture.raw = raw },
+      // Fail closed: raw bytes without their redaction set could never be re-redacted at DOM egress.
+      onRawResponse: raw => { capture.raw = Array.isArray(raw.redactionSecrets) ? raw : null },
     }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
     if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange)
     if (exchange.bodyTruncated) failTruncatedResponse(req, exchange)
     tap?.('sent', persona)
     const page = pageResponseOf(exchange, capture.raw)
+    admitVisitSecrets(site.secrets, page.secrets)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange, page)
     const redirectTarget = documentRedirectTarget(site, req, exchange.status, page)
     const previewEligible = url.origin === site.pageOrigin || (!assetHydration && site.grant.canRead(url.origin))
