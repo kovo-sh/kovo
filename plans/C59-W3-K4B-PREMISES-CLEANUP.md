@@ -57,7 +57,7 @@ because the wordlist missed them. They are the bypass this change closes.
 
 ## Firewall + metamorphic guard
 
-`tests/c59-zero-wordlist-metamorphic.test.ts` (about 1s, $0, worker-gate) has three parts:
+`tests/kernel-zero-wordlist-metamorphic.test.ts` (about 1s, $0, worker-gate) has three parts:
 
 - **AST firewall.**
   - The pure c59 kernel files (`self-role-grant.ts`, `resource-scoped-rbac.ts`, `scoped-capability-lattice.ts`,
@@ -70,3 +70,6 @@ because the wordlist missed them. They are the bypass this change closes.
 - **Metamorphic invariance.** 20 seeded opaque renamings are crossed with 4 structural self-grant permutations:
   path-segment role token `POST /roles/{id}/members`, integer bitmask `flags: 7`, role array, and a separate membership
   resource. `self_role_grant` keeps a 100% TP rate, and structurally ablated clean twins keep a 0.0% FP rate.
+
+The stream brief named this file `tests/c59-zero-wordlist-metamorphic.test.ts`. It was renamed because the
+`check-test-shape` ratchet rejects new test files with a sprint-ticket prefix such as `c59-`.
