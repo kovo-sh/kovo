@@ -253,25 +253,29 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
       integration ? '1' : '0',
       ...refs,
     ]
-    const { code, out, log } = await new Promise<{ code: number; out: string; log: string }>(done => {
-      let buf = ''
-      let log = ''
-      const child = spawn('bash', args, {
-        cwd: wt,
-        env: ensureKovoTmpEnv({ ...process.env, STATE_DIR: stateDir }),
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      child.stdout.setEncoding('utf8').on('data', (d: string) => {
-        buf += d
-        log += d
-      })
-      child.stderr.setEncoding('utf8').on('data', (d: string) => {
-        process.stderr.write(d)
-        log += d
-      })
-      child.on('error', err => done({ code: 127, out: `BROKEN could not start: ${err.message}`, log }))
-      child.on('close', c => done({ code: c ?? 1, out: buf, log }))
-    })
+    const { code, out, log } = await new Promise<{ code: number; out: string; log: string }>(
+      done => {
+        let buf = ''
+        let log = ''
+        const child = spawn('bash', args, {
+          cwd: wt,
+          env: ensureKovoTmpEnv({ ...process.env, STATE_DIR: stateDir }),
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        child.stdout.setEncoding('utf8').on('data', (d: string) => {
+          buf += d
+          log += d
+        })
+        child.stderr.setEncoding('utf8').on('data', (d: string) => {
+          process.stderr.write(d)
+          log += d
+        })
+        child.on('error', err =>
+          done({ code: 127, out: `BROKEN could not start: ${err.message}`, log }),
+        )
+        child.on('close', c => done({ code: c ?? 1, out: buf, log }))
+      },
+    )
     const last = out.trim().split('\n').pop() || ''
     if (code === 0 && last === 'OK') return { ok: true, reason: '' }
     mkdirSync(logDir, { recursive: true })

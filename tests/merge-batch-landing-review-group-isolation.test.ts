@@ -62,9 +62,20 @@ function setup(t: TestContext, branches: Record<string, string>): Env {
   return { repo, stateDir, git }
 }
 
-async function runBatch(env: Env, branches: string[], review: (r: ReviewReq) => { ok: boolean; note?: string }) {
+async function runBatch(
+  env: Env,
+  branches: string[],
+  review: (r: ReviewReq) => { ok: boolean; note?: string },
+) {
   const s = await mb.runMergeBatch(
-    { repo: env.repo, base: 'main', remoteGate: 'off', stateDir: env.stateDir, branches, opusReview: false },
+    {
+      repo: env.repo,
+      base: 'main',
+      remoteGate: 'off',
+      stateDir: env.stateDir,
+      branches,
+      opusReview: false,
+    },
     {
       gate: async () => ({ ok: true }),
       kernelReview: review,
@@ -103,12 +114,30 @@ describe('merge-batch landing-tip kernel review isolates group members', () => {
   })
 
   test('src/server/kernel/** and the manifest itself count as kernel lane', async t => {
-    const env = setup(t, { kdir: 'src/server/kernel/new-oracle.ts', man: MANIFEST, plain: 'src/p.ts' })
+    const env = setup(t, {
+      kdir: 'src/server/kernel/new-oracle.ts',
+      man: MANIFEST,
+      plain: 'src/p.ts',
+    })
     const base = env.git('rev-parse', 'main')
-    const members = ['kdir', 'man', 'plain'].map(name => ({ name, sha: env.git('rev-parse', name) }))
-    const iso = partitionKernelMembers({ repo: env.repo, baseSha: base, tip: members[0]!.sha, members })
-    assert.deepEqual(iso.kernel.map(m => m.name), ['kdir', 'man'])
-    assert.deepEqual(iso.clean.map(m => m.name), ['plain'])
+    const members = ['kdir', 'man', 'plain'].map(name => ({
+      name,
+      sha: env.git('rev-parse', name),
+    }))
+    const iso = partitionKernelMembers({
+      repo: env.repo,
+      baseSha: base,
+      tip: members[0]!.sha,
+      members,
+    })
+    assert.deepEqual(
+      iso.kernel.map(m => m.name),
+      ['kdir', 'man'],
+    )
+    assert.deepEqual(
+      iso.clean.map(m => m.name),
+      ['plain'],
+    )
     assert.equal(iso.failClosed, '')
   })
 
@@ -124,7 +153,10 @@ describe('merge-batch landing-tip kernel review isolates group members', () => {
       tip: env.git('rev-parse', 'nomanifest'),
       members,
     })
-    assert.deepEqual(iso.kernel.map(m => m.name), ['a', 'b'])
+    assert.deepEqual(
+      iso.kernel.map(m => m.name),
+      ['a', 'b'],
+    )
     assert.match(iso.failClosed, /kernel manifest unreadable/)
   })
 
@@ -133,7 +165,8 @@ describe('merge-batch landing-tip kernel review isolates group members', () => {
     const { review } = groupRejects()
     const { s, row } = await runBatch(env, ['a', 'b'], review)
     assert.deepEqual(s.merged, [])
-    for (const b of ['a', 'b']) assert.equal(row(b).status, 'GATE_UNAVAILABLE', `${b}: ${row(b).note}`)
+    for (const b of ['a', 'b'])
+      assert.equal(row(b).status, 'GATE_UNAVAILABLE', `${b}: ${row(b).note}`)
   })
 
   test('clean twin: a passing group review lands every member together', async t => {

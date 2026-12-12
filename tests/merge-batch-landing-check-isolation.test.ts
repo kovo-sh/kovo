@@ -65,7 +65,14 @@ async function runBatch(
   rerunOnBase = async () => ({ ok: true, failed: [] as string[], error: '' }),
 ) {
   const s = await mb.runMergeBatch(
-    { repo: env.repo, base: 'main', remoteGate: 'off', stateDir: env.stateDir, branches, opusReview: false },
+    {
+      repo: env.repo,
+      base: 'main',
+      remoteGate: 'off',
+      stateDir: env.stateDir,
+      branches,
+      opusReview: false,
+    },
     {
       gate: async () => ({ ok: true }),
       kernelReview: () => ({ ok: true }),
@@ -79,7 +86,12 @@ async function runBatch(
   return { s, row }
 }
 
-const lane = (reason: string, logPath = ''): LandingResult => ({ ok: false, fault: 'lane', reason, logPath })
+const lane = (reason: string, logPath = ''): LandingResult => ({
+  ok: false,
+  fault: 'lane',
+  reason,
+  logPath,
+})
 
 describe('merge-batch isolates landing-check failures per member', () => {
   test('a lane failure caused by one member blames only that member; the rest land', async t => {
@@ -87,13 +99,18 @@ describe('merge-batch isolates landing-check failures per member', () => {
     const calls: string[][] = []
     const { s, row } = await runBatch(env, ['good', 'bad'], async ({ refs }) => {
       calls.push(refs)
-      return refs.includes('bad') ? lane('docker boundary fidelity exited 1') : { ok: true, reason: '' }
+      return refs.includes('bad')
+        ? lane('docker boundary fidelity exited 1')
+        : { ok: true, reason: '' }
     })
     assert.deepEqual(s.merged, ['good'])
     assert.equal(row('bad').status, 'GATE_FAILED')
     assert.match(row('bad').note, /docker boundary fidelity/)
     assert.deepEqual(calls[0], ['good', 'bad'], 'the group landing check ran first')
-    assert.ok(calls.some(c => c.length === 1 && c[0] === 'bad'), 'bad was blamed on its own solo landing')
+    assert.ok(
+      calls.some(c => c.length === 1 && c[0] === 'bad'),
+      'bad was blamed on its own solo landing',
+    )
   })
 
   test('a transient infra fault on the group never blames: members re-gate and land', async t => {
@@ -101,7 +118,12 @@ describe('merge-batch isolates landing-check failures per member', () => {
     let n = 0
     const { s } = await runBatch(env, ['a', 'b'], async () =>
       ++n === 1
-        ? { ok: false, fault: 'infra', reason: 'landing checks: cannot check out deadbeef', logPath: '' }
+        ? {
+            ok: false,
+            fault: 'infra',
+            reason: 'landing checks: cannot check out deadbeef',
+            logPath: '',
+          }
         : { ok: true, reason: '' },
     )
     assert.deepEqual([...s.merged].sort(), ['a', 'b'])
@@ -115,7 +137,8 @@ describe('merge-batch isolates landing-check failures per member', () => {
       reason: 'landing checks: BROKEN loader',
       logPath: '',
     }))
-    for (const b of ['a', 'b']) assert.equal(row(b).status, 'GATE_UNAVAILABLE', `${b}: ${row(b).note}`)
+    for (const b of ['a', 'b'])
+      assert.equal(row(b).status, 'GATE_UNAVAILABLE', `${b}: ${row(b).note}`)
     assert.equal(env.git('log', '-1', '--format=%s', 'main'), 'base')
   })
 

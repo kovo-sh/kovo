@@ -31,22 +31,34 @@ export function partitionKernelMembers<B extends { readonly sha: string }>(req: 
   readonly tip: string
   readonly members: readonly B[]
 }): KernelIsolation<B> {
-  const show = spawnSync('git', ['-C', req.repo, 'show', `${req.tip}:${lane.KERNEL_MANIFEST_REL}`], {
-    encoding: 'utf8',
-    maxBuffer: 16 << 20,
-  })
+  const show = spawnSync(
+    'git',
+    ['-C', req.repo, 'show', `${req.tip}:${lane.KERNEL_MANIFEST_REL}`],
+    {
+      encoding: 'utf8',
+      maxBuffer: 16 << 20,
+    },
+  )
   let manifest: Set<string>
   try {
-    if (show.status !== 0) throw new Error((show.stderr || '').trim() || `git show rc=${show.status}`)
+    if (show.status !== 0)
+      throw new Error((show.stderr || '').trim() || `git show rc=${show.status}`)
     manifest = lane.parseKernelManifest(show.stdout)
   } catch (err) {
-    return { kernel: [...req.members], clean: [], failClosed: `kernel manifest unreadable at tip: ${(err as Error).message}` }
+    return {
+      kernel: [...req.members],
+      clean: [],
+      failClosed: `kernel manifest unreadable at tip: ${(err as Error).message}`,
+    }
   }
   const kernel: B[] = []
   const clean: B[] = []
   for (const m of req.members) {
     const changed = lane.branchChangedFiles(req.repo, m.sha, { base: req.baseSha })
-    ;(changed === null || lane.kernelLaneFilesTouched(changed, manifest).length ? kernel : clean).push(m)
+    ;(changed === null || lane.kernelLaneFilesTouched(changed, manifest).length
+      ? kernel
+      : clean
+    ).push(m)
   }
   return { kernel, clean, failClosed: '' }
 }
