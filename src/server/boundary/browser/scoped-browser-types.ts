@@ -1,4 +1,5 @@
 import type { BrowserBuiltinCheck, CsrfBind } from '../../../replay-spec.ts'
+import type { RuntimeBrowserShortAlias } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -235,7 +236,12 @@ export interface BrowserExecutionAttestation {
    * absent only on a snapshot re-derived from recorded custody (which keeps no per-callback tuples).
    */
   callbacks?: BrowserAttestedCallback[]
+  /** The C-8 short alias outcome; a `collided` alias voids even nonce-matching alias calls (`voidedCalls`). */
+  shortAlias: RuntimeBrowserShortAlias
 }
+
+/** C-8 short-alias collision-check state (see {@link RuntimeBrowserShortAlias}). */
+export type ShortBindingStatus = RuntimeBrowserShortAlias['status']
 
 /** One verified C-8 binding callback: the invoking frame's URL and the origin its script actually executed in. */
 export interface BrowserAttestedCallback {

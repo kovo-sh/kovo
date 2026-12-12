@@ -26,6 +26,7 @@ import type {
   AssetOriginScope,
   BrowserVisitResult,
   ScopedBrowserOptions,
+  ShortBindingStatus,
 } from './scoped-browser-types.ts'
 import { isBrowserConnectPortAllowed } from './scoped-browser-launch-guards.ts'
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
@@ -34,7 +35,6 @@ import type {
   IsolatedBrowserHost,
   ScopedBrowserVisitHelpers,
   ShortAliasHostExecutionAttestor,
-  ShortBindingStatus,
   VisitLoopbackProxyParams,
 } from './scoped-browser-isolated-visit.ts'
 
@@ -303,6 +303,8 @@ export function createHostExecutionAttestor(options: {
   let sinkTagsOmitted = 0
   const callbacks: BrowserAttestedCallback[] = []
   let shortStatus: ShortBindingStatus = 'unattached'
+  /** Nonce-matching, frame-admitted alias calls a `collided` check voided: the payload ran, the host refused it. */
+  let shortVoidedCalls = 0
   /** Alias calls judged at arrival, awaiting the collision check (bounded by the registered callback-tuple ceiling). */
   const pendingShort: JudgedBindingCall[] = []
 
@@ -375,6 +377,7 @@ export function createHostExecutionAttestor(options: {
       return { attested: false }
     }
     rejectedAttempts += 1
+    if (shortStatus === 'collided' && call.kind === 'accepted') shortVoidedCalls += 1
     return { attested: false }
   }
 
@@ -389,6 +392,10 @@ export function createHostExecutionAttestor(options: {
     frameOrigin,
     attestedAt,
     callbacks: callbacks.map(c => ({ ...c })),
+    shortAlias:
+      shortStatus === 'collided'
+        ? { status: 'collided', voidedCalls: shortVoidedCalls }
+        : { status: shortStatus },
   })
 
   return {
@@ -423,8 +430,8 @@ export function createHostExecutionAttestor(options: {
       }
       return true
     },
-    async settleShortBinding(page: Pick<PlaywrightPage, 'evaluate'>): Promise<ShortBindingStatus> {
-      if (shortStatus !== 'pending' || shortBindingName === null) return shortStatus
+    async settleShortBinding(page: Pick<PlaywrightPage, 'evaluate'>): Promise<void> {
+      if (shortStatus !== 'pending' || shortBindingName === null) return
       let intact: unknown = false
       try {
         intact = await page.evaluate(shortBindingIntactInPage, [shortBindingName, bindingName] as const)
@@ -436,10 +443,13 @@ export function createHostExecutionAttestor(options: {
       shortStatus = intact === true ? 'intact' : 'collided'
       const queued = pendingShort.splice(0)
       for (const call of queued) {
-        if (shortStatus === 'intact') commitBindingCall(call)
-        else rejectedAttempts += 1
+        if (shortStatus === 'intact') {
+          commitBindingCall(call)
+          continue
+        }
+        rejectedAttempts += 1
+        if (call.kind === 'accepted') shortVoidedCalls += 1
       }
-      return shortStatus
     },
     snapshot,
     verifySinks(input = {}): string[] {

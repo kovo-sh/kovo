@@ -259,6 +259,7 @@ function plainAttestation(a: RuntimeBrowserAttestation): RuntimeBrowserAttestati
   return Object.freeze({
     ...a,
     callbacks: Object.freeze(a.callbacks.map(c => Object.freeze({ ...c }))),
+    shortAlias: Object.freeze({ ...a.shortAlias }),
   })
 }
 
@@ -446,6 +447,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         callback,
         callbackCount: a?.callbackCount ?? 0,
         rejectedAttempts: a?.rejectedAttempts ?? 0,
+        shortAlias: a?.shortAlias ?? { status: 'unattached' },
         startedAtMs,
         endedAtMs: Date.now(),
         priorExchangeCount,
