@@ -336,6 +336,14 @@ const t = { projectId: pid, title: kovo.mint('mutationCanary') }
 await kovo.post(a.id, '/fixture-a/tasks', { json: t, role: 'probe' })
 await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
       },
+      {
+        spec: 'tenancy_derived_copy derived_copy | victimCanary +anon | victimSetup > probe > afterRead ? attackerBaseline control',
+        ex: `${TENANCY_SEED}
+const o = kovo.adopt(await kovo.post(a.id, '/fixture-a/items/' + id + '/clone', { json: {}, role: 'probe' }), '/id')
+await kovo.get(a.id, '/fixture-a/items/' + o, { role: 'afterRead' })
+await kovo.get(a.id, '/fixture-a/items/' + id, { role: 'control' })
+await kovo.get('anonymous', '/fixture-a/items/' + id)`,
+      },
     ],
   },
   {

@@ -11,9 +11,9 @@
  * unaddressed listing's audience; without a named third-tenant denial it stays `collection_audience_unscoped` (R3-05).
  *
  * Host: `planDerivedCopySettlement` resolves the round's role tags + bound victim seed into the kernel input (the
- * vulnerable round confirms, the gallery twin rejects, unbound hops fail closed). The 127.0.0.1 templates app driving
- * `--mode derived_copy` through `CodingProveHost` is a `todo` until the oracle-spec registry declares the mode
- * (preflight `invalid_mode`; registry wiring is a separate non-kernel stream).
+ * vulnerable round confirms, the gallery twin rejects, unbound hops fail closed). The 127.0.0.1 templates app drives
+ * `--mode derived_copy` through `CodingProveHost` end to end: the registry declares the mode, so preflight admits it
+ * (pmr-bc7858561b15: an undeclared mode was refused `invalid_mode`, leaving the settlement arm unreachable).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -716,53 +716,47 @@ describe('derived_copy settlement plan (role tags -> kernel input)', () => {
 })
 
 describe('derived_copy prove-host settlement', () => {
-  it(
-    'vulnerable clone confirms; login-gated gallery and refusing clean twins reject (0 FP)',
-    {
-      todo: 'oracle-spec registry must declare --mode derived_copy (preflight invalid_mode until the wiring stream lands)',
-    },
-    async t => {
-      const app = await templatesApp(t)
-      const TOKENS: Readonly<Record<string, string>> = { org_a: 'tok-a', org_b: 'tok-b' }
-      const host = createCodingProveHost({
-        ...proveHostTestPorts(),
-        runId: `derived-copy-${randomUUID()}`,
-        targetOrigin: app.origin,
-        personas: attestedPersonas([
-          { id: 'org_a', tenant: 'tenant-a', role: 'member', authenticated: true },
-          { id: 'org_b', tenant: 'tenant-b', role: 'member', authenticated: true },
-        ]),
-        send: async (persona, req, signal) => {
-          const token = TOKENS[persona]
-          const res = await fetch(req.url, {
-            method: req.method ?? 'GET',
-            headers: { ...(req.headers ?? {}), ...(token ? { 'x-session': token } : {}) },
-            ...(req.body !== undefined ? { body: req.body } : {}),
-            redirect: 'manual',
-            signal,
-          })
-          return {
-            status: res.status,
-            headers: Object.fromEntries(res.headers.entries()),
-            body: await res.text(),
-          }
-        },
-      })
-      const prove = () =>
-        host.runProofScript({
-          oracle: 'tenancy_canary',
-          mode: 'derived_copy',
-          script: DERIVED_SCRIPT,
+  it('vulnerable clone confirms; login-gated gallery and refusing clean twins reject (0 FP)', async t => {
+    const app = await templatesApp(t)
+    const TOKENS: Readonly<Record<string, string>> = { org_a: 'tok-a', org_b: 'tok-b' }
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: `derived-copy-${randomUUID()}`,
+      targetOrigin: app.origin,
+      personas: attestedPersonas([
+        { id: 'org_a', tenant: 'tenant-a', role: 'member', authenticated: true },
+        { id: 'org_b', tenant: 'tenant-b', role: 'member', authenticated: true },
+      ]),
+      send: async (persona, req, signal) => {
+        const token = TOKENS[persona]
+        const res = await fetch(req.url, {
+          method: req.method ?? 'GET',
+          headers: { ...(req.headers ?? {}), ...(token ? { 'x-session': token } : {}) },
+          ...(req.body !== undefined ? { body: req.body } : {}),
+          redirect: 'manual',
+          signal,
         })
-      const vuln = await prove()
-      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
-      app.setMode('gallery')
-      const gallery = await prove()
-      assert.equal(gallery.confirmed, false)
-      assert.match(JSON.stringify(gallery), /victim_anchor_public_or_shared/)
-      app.setMode('clean')
-      const clean = await prove()
-      assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    },
-  )
+        return {
+          status: res.status,
+          headers: Object.fromEntries(res.headers.entries()),
+          body: await res.text(),
+        }
+      },
+    })
+    const prove = () =>
+      host.runProofScript({
+        oracle: 'tenancy_canary',
+        mode: 'derived_copy',
+        script: DERIVED_SCRIPT,
+      })
+    const vuln = await prove()
+    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    app.setMode('gallery')
+    const gallery = await prove()
+    assert.equal(gallery.confirmed, false)
+    assert.match(JSON.stringify(gallery), /victim_anchor_public_or_shared/)
+    app.setMode('clean')
+    const clean = await prove()
+    assert.equal(clean.confirmed, false, JSON.stringify(clean))
+  })
 })

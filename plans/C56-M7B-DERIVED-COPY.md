@@ -179,10 +179,9 @@ fact, or a twin where the same create without the flag refuses the clone.
   derived view, with no 201 / `ownIds` creation gate) to replace the created-record presentation in
   `assessDerivedCopy`.
 
-- `oracle-spec-registry.ts`: declare the `derived_copy` mode contract on the tenancy write route. Until then the prove
-  preflight refuses `--mode derived_copy` as `invalid_mode`. The real-host loopback test in
-  `tests/kernel-c56-derived-copy.test.ts` is a `todo` until this lands.
-- `prove-preflight-linter.ts` `MODE_NEEDS_SECOND_PRINCIPAL`: add `derived_copy: true` and fold `'derived_copy'` into
-  `TenancyCanaryMode`. Today the kernel widens only `TenancyCanaryInput.mode` / `TenancyCanaryVerdict.mode`, so this
-  exhaustive record still compiles.
+- Done (pmr-bc7858561b15 fix-forward): `oracle-spec-registry.ts` declares the `derived_copy` mode contract on the tenancy
+  write route, so preflight admits `--mode derived_copy` (it was refused as `invalid_mode`, leaving the settlement arm
+  unreachable). `prove-preflight-linter.ts` `MODE_NEEDS_SECOND_PRINCIPAL` keys on `TenancyCanaryInput['mode']` and
+  lists `derived_copy: true`. The real-host loopback test in `tests/kernel-c56-derived-copy.test.ts` runs for real.
+- Still open: fold `'derived_copy'` into the kernel `TenancyCanaryMode` (a kernel change, R3-05 review).
 - `kernel-input-snapshot.ts`: treat `derived_copy` as victim-setup-anchored for replay snapshots.
