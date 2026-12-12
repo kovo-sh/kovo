@@ -52,23 +52,20 @@ interface ReplaySpec {
   readonly anon: readonly string[]
   readonly pins: readonly ReplayPin[]
 }
-const CASE = JSON.parse(
-  readFileSync(
-    join(
-      ROOT,
-      'tests/parity/corpus/r305-secondary-fk-minted-int-principal-a-owned-collision-fp.json',
-    ),
-    'utf8',
-  ),
-) as {
+interface MintedIntCase {
   readonly personas: readonly CorpusPersona[]
   readonly exchanges: readonly CorpusExchange[]
   readonly mintedIntReplay: ReplaySpec
 }
+const loadCase = (id: string): MintedIntCase =>
+  JSON.parse(readFileSync(join(ROOT, `tests/parity/corpus/${id}.json`), 'utf8')) as MintedIntCase
+const CASE = loadCase('r305-secondary-fk-minted-int-principal-a-owned-collision-fp')
+/** R3-05 review pin: victim-minted project 42, prober-side readback of `team_id: 42` (prober's own unsurfaced team 42). */
+const CROSS_TYPE = loadCase('r305-secondary-fk-minted-int-cross-type-prober-readback-fp')
 const SPEC = CASE.mintedIntReplay
 
-function toExchange(e: CorpusExchange, seq: number): TenancyCanaryExchange {
-  const p = CASE.personas.find(x => x.handle === e.persona)
+function toExchange(e: CorpusExchange, seq: number, c: MintedIntCase): TenancyCanaryExchange {
+  const p = c.personas.find(x => x.handle === e.persona)
   const responseJson: unknown = JSON.parse(e.body)
   return {
     exchangeId: e.id,
@@ -91,9 +88,14 @@ function toExchange(e: CorpusExchange, seq: number): TenancyCanaryExchange {
 
 type Edit = (xs: TenancyCanaryExchange[]) => TenancyCanaryExchange[]
 /** The corpus transcript (seq = corpus order) as oracle input, after dropping ids / applying an edit. */
-function replayInput(drop: readonly string[], edit: Edit = xs => xs): TenancyCanaryInput {
+function replayInput(
+  drop: readonly string[],
+  edit: Edit = xs => xs,
+  c: MintedIntCase = CASE,
+): TenancyCanaryInput {
+  const SPEC = c.mintedIntReplay
   const all = edit(
-    CASE.exchanges.map((e, i) => toExchange(e, i + 1)).filter(x => !drop.includes(x.exchangeId)),
+    c.exchanges.map((e, i) => toExchange(e, i + 1, c)).filter(x => !drop.includes(x.exchangeId)),
   )
   const get = (id: string): TenancyCanaryExchange => {
     const x = all.find(y => y.exchangeId === id)
@@ -101,7 +103,7 @@ function replayInput(drop: readonly string[], edit: Edit = xs => xs): TenancyCan
     return x
   }
   const anchor = get(SPEC.anchor),
-    victim = CASE.personas.find(p => p.handle === anchor.actorPersona)!,
+    victim = c.personas.find(p => p.handle === anchor.actorPersona)!,
     probe = get(SPEC.probe)
   const roles = new Set([SPEC.anchor, SPEC.attackerBaseline, SPEC.before, SPEC.after, SPEC.probe])
   const anon = all.filter(x => SPEC.anon.includes(x.exchangeId))
@@ -168,7 +170,6 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
   })
 
   it('clean twin: the prober owns object 42 / 42 sits in its own baseline listing -> rejects', () => {
-    const ownTeam = { id: 42, name: 'Infra', organization_id: 'org-b' }
     rejects(
       replayInput(
         CLEAN,
@@ -183,18 +184,28 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
       'baseline_object_in_attacker_collection',
       'baseline listing carries 42',
     )
-    rejects(
-      replayInput(
-        CLEAN,
-        patch('after_tasks', x => {
-          const j = x.responseJson as { tasks: unknown[] }
-          const responseJson = { tasks: [...j.tasks, ownTeam] }
-          return { ...x, responseJson, responseBody: JSON.stringify(responseJson) }
-        }),
-      ),
-      'baseline_object_in_attacker_collection',
-      'afterRead carries a prober object with own id 42',
-    )
+  })
+
+  it('prober-side readback of fk = 42 never binds a small int (cross-type / per-tenant same-digit parent) -> rejects', () => {
+    for (const p of CROSS_TYPE.mintedIntReplay.pins)
+      rejects(
+        replayInput(p.drop, xs => xs, CROSS_TYPE),
+        p.expectedRejectedBy!,
+        'cross-type pin',
+      )
+    const proberReadback = (xs: TenancyCanaryExchange[]): TenancyCanaryExchange[] =>
+      xs.map(x =>
+        x.exchangeId === 'victim_team_tasks_before' || x.exchangeId === 'victim_team_tasks_after'
+          ? {
+              ...x,
+              path: '/api/tasks',
+              actorPersona: 'org_b_owner',
+              actorTenant: 'org-b',
+              requestHeaders: { authorization: 'Bearer parity-r305-secfk-minted-int-owner-b' },
+            }
+          : x,
+      )
+    rejects(replayInput(CLEAN, proberReadback), 'baseline_id_invalid', 'prober readback')
   })
 
   it('unminted / guessed 42: no create, client-chosen id, or id seen before the create -> rejects', () => {

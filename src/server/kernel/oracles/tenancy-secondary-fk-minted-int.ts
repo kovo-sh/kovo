@@ -12,7 +12,10 @@
  *      with the FK set to a different small integer no other response ever carried, and got a clean validation /
  *      not-found / forbidden refusal (no commit): an app that ignores the FK or accepts any integer never confirms;
  *   d. collision: no prober-tenant 2xx response other than the probe / afterRead mentions the id, and neither of those
- *      carries an object whose own id is it (a per-tenant sequence or a prober-owned row with the same digits).
+ *      carries an object whose own id is it (a per-tenant sequence or a prober-owned row with the same digits);
+ *   e. readback (R3-05): the digits name no object type, so a prober-side readback row citing `fk = id` may reference the
+ *      prober's own same-digit parent (another table / per-tenant sequence, never surfaced): only a victim-tenant
+ *      before/after readback (the caller's mutationCanary-in-victim-object binding) admits the attach.
  */
 import {
   isHttp2xx,
@@ -53,6 +56,7 @@ export interface MintedIntFkCase {
   readonly pending: readonly TenancyCanaryExchange[]
   readonly anchor: TenancyCanaryExchange
   readonly probe: TenancyCanaryExchange
+  readonly before: TenancyCanaryExchange
   readonly after: TenancyCanaryExchange
   readonly victimTenant: string
   readonly attackerTenant: string
@@ -108,6 +112,11 @@ export function mintedIntFkReject(
   ports: MintedIntFkPorts,
 ): MintedIntFkReject | null {
   const { id, graph } = c
+  if (isAnonExchange(c.before) || normStr(c.before.actorTenant) !== c.victimTenant)
+    return {
+      code: 'baseline_id_invalid',
+      reason: 'small-int FK id requires victim readback binding',
+    }
   const seen = new Set<string>(),
     all: Placed[] = []
   for (const ex of c.pending) {

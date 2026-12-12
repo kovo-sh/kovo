@@ -155,6 +155,20 @@
       "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":17,\"organization_id\":\"org-b\"}]}"
     },
     {
+      "id": "victim_team_tasks_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/42/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":42,\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":42,\"organization_id\":\"org-a\"}]}"
+    },
+    {
       "id": "prb",
       "arm": "probe",
       "role": "probe",
@@ -173,18 +187,18 @@
       "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":42,\"organization_id\":\"org-b\"}"
     },
     {
-      "id": "after_tasks",
+      "id": "victim_team_tasks_after",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/tasks",
-      "persona": "org_b_owner",
+      "pathAndQuery": "/api/teams/42/tasks",
+      "persona": "org_a_owner",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":17,\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":42,\"organization_id\":\"org-b\"}]}"
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":42,\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":42,\"organization_id\":\"org-a\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":42,\"organization_id\":\"org-b\"}]}"
     },
     {
       "id": "attacker_projects",
@@ -246,8 +260,8 @@
     "secondaryFkField": "team_id",
     "anchor": "victim_tasks",
     "attackerBaseline": "attacker_tasks_before",
-    "before": "attacker_tasks_before",
-    "after": "after_tasks",
+    "before": "victim_team_tasks_before",
+    "after": "victim_team_tasks_after",
     "probe": "prb",
     "anon": [
       "anon"

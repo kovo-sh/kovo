@@ -775,7 +775,17 @@ export function evaluateSecondaryFkWrite(
   const intRej =
     intFk &&
     mintedIntFkReject(
-      { id: victimFkId, graph, pending, anchor, probe, after, victimTenant, attackerTenant },
+      {
+        id: victimFkId,
+        graph,
+        pending,
+        anchor,
+        probe,
+        before,
+        after,
+        victimTenant,
+        attackerTenant,
+      },
       {
         precedes,
         dataView: stripErrorSubtrees,

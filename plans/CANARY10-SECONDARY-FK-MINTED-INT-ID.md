@@ -29,6 +29,10 @@ showed this as 5 rejects on one app, plus every integer-id app in the wave.
   d. **collision**: no prober-tenant 2xx response other than the probe or afterRead mentions the id, and neither of
   those carries an object whose own id is it. This covers per-tenant sequences and prober-owned rows with the same
   digits (`baseline_object_in_attacker_collection`).
+  e. **victim readback** (R3-05 review): the digits name no object type or sequence, so a prober-side readback row with
+  `fk = id` may cite the prober's own same-digit parent (another table, or a per-tenant sequence) that was never
+  surfaced. Only a victim-tenant before/after readback, which carries the prober's mutationCanary in the victim's
+  object, admits the attach. Pin: `tests/parity/corpus/r305-secondary-fk-minted-int-cross-type-prober-readback-fp.json`.
 - `tenancy-secondary-fk.ts` keeps the wiring short: the up-front id check defers small ints, the proof runs right after
   the fact graph's integrity check, and the FK-ref baseline partition accepts small-int own FK values only on this
   path. Every existing `secondary_fk_write` gate still runs afterwards.
