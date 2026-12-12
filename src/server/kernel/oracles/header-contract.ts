@@ -649,28 +649,48 @@ const triggerKey = (e: WitnessedWireExchange): string | null => {
   )
 }
 
+/** Values a request may bind a session with, in any slot (apps read a session id from a cookie, a header, a query or
+ * `;jsessionid=` path parameter or the body alike): cookie values, non-shaping header words past a leading auth scheme
+ * (anti-forgery tokens are session-bound), query / path-parameter values, body leaves, and with `jar` the response's
+ * `Set-Cookie` values. Case-folded; `null` when the header set or body is unreadable. */
+function sessionValues(e: WitnessedWireExchange, jar: boolean): Set<string> | null {
+  const slots = headerSlots(e),
+    body = bodyPairs(e),
+    out = new Set<string>()
+  if (!slots || !body) return null
+  const shaping = (h: string) =>
+    isNonCredentialShapingHeader(h) && !ANTI_FORGERY_HEADER_NAMES.includes(h)
+  for (const [k, l] of slots)
+    if (!(k.startsWith('hdr:') && shaping(k.slice(4))))
+      for (const x of l) {
+        const words = x.split(/[\s,]+/).filter(Boolean)
+        for (const y of words.length > 1 ? words.slice(1) : words) out.add(y)
+      }
+  const pathParams = e.path
+    .split('?')[0]!
+    .split('/')
+    .flatMap(s => s.split(';').slice(1))
+    .map(p => p.slice(p.indexOf('=') + 1))
+  for (const x of pathParams) out.add(decodeLoose(x, () => {}) ?? x)
+  for (const [, x] of [...queryPairs(e), ...body]) out.add(x!)
+  if (jar)
+    for (const l of extractWireLeafSet({ headers: e.responseHeaders ?? null }).leaves)
+      if (l.format === 'cookie') out.add(l.value)
+  return new Set([...out].map(x => x.trim().toLowerCase()).filter(Boolean))
+}
+
 /** The write and the trigger may share client state: one principal (or both anonymous), one credential binding, or a
- * non-empty cookie / non-shaping header value (anti-forgery tokens are session-bound) the trigger repeats from the
- * write's request or `Set-Cookie`. An unreadable header set counts as shared. */
+ * non-empty session value (`sessionValues`, the write's `Set-Cookie` included) both requests carry in any slots. An
+ * unreadable header set or body counts as shared. */
 function sharesSession(w: WitnessedWireExchange, v: WitnessedWireExchange): boolean {
-  const ws = headerSlots(w),
-    vs = headerSlots(v)
-  if (
+  const ws = sessionValues(w, true),
+    vs = sessionValues(v, false)
+  return (
     !ws ||
     !vs ||
     who(w) === who(v) ||
-    (fingerprint(w) !== '' && fingerprint(w) === fingerprint(v))
-  )
-    return true
-  const sent = new Set([...ws].flatMap(([k, l]) => l.map(x => `${k}=${x}`)))
-  for (const l of extractWireLeafSet({ headers: w.responseHeaders ?? null }).leaves)
-    if (l.format === 'cookie') sent.add(`cookie:${l.key}=${l.value}`)
-  const shaping = (h: string) =>
-    isNonCredentialShapingHeader(h) && !ANTI_FORGERY_HEADER_NAMES.includes(h)
-  return [...vs].some(
-    ([k, l]) =>
-      !(k.startsWith('hdr:') && shaping(k.slice(4))) &&
-      l.some(x => x !== '' && sent.has(`${k}=${x}`)),
+    (fingerprint(w) !== '' && fingerprint(w) === fingerprint(v)) ||
+    [...vs].some(x => ws.has(x))
   )
 }
 
