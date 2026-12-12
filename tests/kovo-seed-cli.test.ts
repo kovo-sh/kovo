@@ -1,6 +1,7 @@
 /**
  * c57 `kovo seed` CLI: fail-closed argv contract, and `runSeedCli` apply -> verify end to end against a real
- * 127.0.0.1 multi-tenant app (fake lab port; real ext host, orchestrator, applier, verifier, and atomic publish).
+ * 127.0.0.1 multi-tenant app (fake lab port; real ext host, orchestrator, applier, verifier, and atomic publish), and
+ * `synthesize` end to end through the production synth port (real Store, shared live turn driver, mock provider).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -12,7 +13,13 @@ import { describe, it, type TestContext } from 'node:test'
 import { containsHostMarkerLiteral, HOST_MARKER_RE } from '../src/domain/seed-recipe.ts'
 import { parseSeedCliArgs } from '../src/server/app/cli/seed-cli-args.ts'
 import { runSeedCli, type SeedCliDeps, type SeedLabStack } from '../src/server/app/cli/seed-cli.ts'
+import { createSeedSynthPort } from '../src/server/app/cli/seed-cli-ports.ts'
+import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { withEnv } from './helpers/with-env.ts'
+import { createMockResponsesServer } from './sim/mock-provider.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -507,5 +514,126 @@ describe('kovo seed CLI', () => {
     assert.match(h.stdout.at(-1) ?? '', /needs a model profile/)
     assert.equal(h.disposed(), 0)
     assert.deepEqual(await readdir(h.parent), [])
+  })
+
+  it('synthesize drives the shared live turn driver to a clean-room verified recipe (mock provider)', async t => {
+    const app = await startApp(t)
+    const h = await harness(t, app.origin)
+    const env = withEnv({
+      KOVO_DATA_DIR: join(h.root, 'data'),
+      KOVO_OFFLINE: undefined,
+      KOVO_ALLOW_LOCAL_LAB: '1',
+      KOVO_ALLOW_LOCAL_MODEL: '1',
+    })
+    t.after(() => env[Symbol.dispose]())
+    const { boot, personas, objects } = recipe()
+    const note = {
+      kind: 'http',
+      id: 'note',
+      as: 'alice',
+      method: 'POST',
+      path: '/notes',
+      body: { body: '$ref(mint:canary:acme:note-a)' },
+      expectStatus: 201,
+      capture: { 'note-a.id': '/id' },
+    }
+    const explored = [signup('alice', 'acme'), signup('bob', 'globex'), note]
+    const provider = await createMockResponsesServer({
+      strategy: ctx => {
+        if (ctx.sessionStep === 0)
+          return {
+            kind: 'tool_calls',
+            calls: [
+              { name: 'set_draft', arguments: { boot, personas, objects } },
+              ...explored.map(step => ({ name: 'run_step', arguments: { step } })),
+            ],
+          }
+        if (ctx.sessionStep === 1)
+          return {
+            kind: 'tool_calls',
+            calls: [{ name: 'propose_recipe', arguments: { stepIds: explored.map(s => s.id) } }],
+          }
+        return { kind: 'text', text: 'unexpected extra turn' }
+      },
+    })
+    const storage = new Store(join(h.root, 'store'), { autoRecover: false })
+    t.after(async () => {
+      await provider.close()
+      for (const run of storage.listRunsForTenant('default')) runAllRunDisposers(run.id)
+      storage.close()
+    })
+    const fixture: ResolvedModelProfile = {
+      id: 'seed-cli-synth',
+      name: 'seed-cli-synth',
+      endpoint: provider.baseUrl,
+      model: 'seed-cli-synth-model',
+      protocol: 'responses',
+      key: 'sk-seed-cli-synth-0123456789abcdef',
+      enabled: true,
+      priority: 100,
+      contextWindow: 128_000,
+      maxTokens: 2048,
+      thinkingLevel: 'off',
+      roleAffinity: 'any',
+      inputCostPerMtok: 0,
+      cachedInputCostPerMtok: 0,
+      outputCostPerMtok: 0,
+      healthState: 'closed',
+      cooldownUntil: null,
+      lastError: null,
+    }
+    const synth = createSeedSynthPort({
+      openStore: () => storage,
+      profiles: () => [fixture],
+      signal: h.deps.signal,
+      observedPin: () => PIN,
+    })
+    const outDir = join(h.parent, 'synth')
+    const argv = [
+      'synthesize',
+      '--repo',
+      h.root,
+      '--compose-file',
+      h.composePath,
+      '--out-dir',
+      outDir,
+    ]
+    const code = await runSeedCli([...argv, '--budget-usd', '1', '--timeout-sec', '30', '--json'], {
+      ...h.deps,
+      synth,
+    })
+    assert.equal(code, 0, h.stdout.join('\n'))
+    const report = lastJson(h)
+    assert.equal((report.outcome as { kind: string }).kind, 'accepted', JSON.stringify(report))
+    assert.equal((report.kvPrefix as { mutations: number }).mutations, 0)
+
+    // The provider saw exactly the synthesizer's tool schemas, and replayed tool results on turn 2.
+    const turns = provider.telemetry.requests
+    assert.equal(turns.length, 2)
+    assert.deepEqual(turns[0]!.toolNames, [
+      'set_draft',
+      'run_step',
+      'declare_need',
+      'propose_recipe',
+    ])
+    assert.equal(turns[1]!.toolOutputs.length, 4)
+    assert.ok(
+      turns[1]!.toolOutputs.every(out => !out.includes('TOOL_')),
+      turns[1]!.toolOutputs.join('\n'),
+    )
+
+    const written = JSON.parse(await readFile(join(outDir, 'seed-recipe.json'), 'utf8')) as {
+      steps: { id: string }[]
+    }
+    assert.deepEqual(
+      written.steps.map(s => s.id),
+      explored.map(s => s.id),
+    )
+    assert.equal(containsHostMarkerLiteral(JSON.stringify(written)), false)
+    // The synthesis spend ledger is a real run row in the store, budgeted at the operator budget.
+    const [run] = storage.listRunsForTenant('default')
+    assert.equal(run?.budgetUsd, 1)
+    // Dirty exploratory stack + one clean-room replay, both disposed.
+    assert.equal(h.disposed(), 2)
   })
 })
