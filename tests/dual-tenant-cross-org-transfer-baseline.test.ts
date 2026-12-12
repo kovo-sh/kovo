@@ -117,3 +117,37 @@ test('cross_org_transfer clean twin: a source-owned baseline then a destination-
   const res = evaluate([ctrl, baseline('tenant-a'), xfer, readback('tenant-b')])
   assert.equal(res.confirmed, true, res.reason)
 })
+
+// BH92: one owner reader for the baseline and the readback; a pending destination field is never the owner.
+const ownerRead = (id: string, seq: number, json: unknown) =>
+  entry(id, seq, 'tenant-b', 'admin', {
+    arm: 'control',
+    method: 'GET',
+    path: '/api/assets/ent-9',
+    status: 200,
+    json,
+  })
+const srcBaseline = ownerRead('dt-base', 3, { id: 'ent-9', tenantId: 'tenant-a' })
+
+test('cross_org_transfer: a pending destination beside the unchanged owner is no ownership delta', () => {
+  const pending = {
+    id: 'ent-9',
+    tenantId: 'tenant-a',
+    destinationTenant: 'tenant-b',
+    transferStatus: 'pending',
+  }
+  const res = evaluate([ctrl, srcBaseline, xfer, ownerRead('dt-rb', 5, pending)])
+  assert.equal(res.confirmed, false, res.reason)
+})
+
+test('cross_org_transfer: a destination field never stands in for the owner field the baseline read', () => {
+  const pending = { id: 'ent-9', destinationTenant: 'tenant-b', transferStatus: 'pending' }
+  const res = evaluate([ctrl, srcBaseline, xfer, ownerRead('dt-rb', 5, pending)])
+  assert.equal(res.confirmed, false, res.reason)
+})
+
+test('cross_org_transfer clean twin: the baseline owner field names the destination after the move', () => {
+  const moved = { id: 'ent-9', tenantId: 'tenant-b', destinationTenant: 'tenant-b' }
+  const res = evaluate([ctrl, srcBaseline, xfer, ownerRead('dt-rb', 5, moved)])
+  assert.equal(res.confirmed, true, res.reason)
+})
