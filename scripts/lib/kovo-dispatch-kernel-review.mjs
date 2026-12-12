@@ -59,6 +59,7 @@ import {
 import { runPostJobSession } from './post-job-placement.mts'
 import { OPUS_CYBER_MODEL } from './dispatch-cyber-env.mts'
 import { reviewerCyberHop } from './kernel-review-cyber-hop.mts'
+import { recordReviewerSession } from './kernel-reviewer-sessions.mts'
 import { HANDOFF_EXIT_CODE } from './worker-registry.mjs'
 import { join } from 'node:path'
 
@@ -547,7 +548,10 @@ function runReviewPass(job, prompt, passDeps, headMoved, fixesTrailers) {
     if (hostFailure) return failed(hostFailure)
   }
   const gates = kernelGatesFailure(job, passDeps)
-  return gates ? failed(gates) : null
+  if (gates) return failed(gates)
+  // Host custody: the landing gate's reviewer/worker split anchors on this range, never on commit trailers.
+  recordReviewerSession(env, { branch: job.branch, from: before, to: head() }, say)
+  return null
 }
 
 /** The host commit for a `pass` verdict (kovo-dispatch-review-commit.mts); the failure detail or null. */
