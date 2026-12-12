@@ -254,6 +254,7 @@ describe('classifyLeaseOverrun', () => {
     stream: 'a',
     siblings: [{ stream: 'b', lease: ['src/b/**'] }],
     kernelCleared: false,
+    added: new Set<string>(),
     inLease,
   }
 
