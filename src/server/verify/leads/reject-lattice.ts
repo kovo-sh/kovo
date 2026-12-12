@@ -87,6 +87,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control.
   collection_audience_unscoped: F,
   missing_attacker_baseline_control: F,
+  // The script sent no benign request carrying the dose arg's data value: a control it re-supplies on retry.
+  missing_timing_dose_baseline: F,
   missing_before_readback: F,
   missing_publicness_control: F,
   missing_valid_control: F,

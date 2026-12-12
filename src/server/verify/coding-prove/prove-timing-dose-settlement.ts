@@ -4,12 +4,13 @@
  * mint's randomized interleaved dose schedule, swapping in a fresh dose literal per trial and timing every trial
  * itself, then relays the untouched kernel `evaluateTimingDose` verdict. The mechanism is the mint's catalog mode,
  * never a default; each trial's dose wire provenance is the decoded request arg that varied across the replays.
+ * The baseline carrier is that arg's value in a host-recorded benign request (same method + path, no mint handle).
  * The script's return value and any script-measured timing are never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
-import { timingDoseTrials } from '../inline/timing-dose-carriers.ts'
+import { timingDoseBaselineCarrier, timingDoseTrials } from '../inline/timing-dose-carriers.ts'
 import { mintTimingDoseHandle, nonAuthzMintLedgerOf } from './prove-host-mints.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -27,7 +28,19 @@ type ProveReplayExchange = (
 
 const TIMING_DOSE_HINT =
   "Mint kovo.mint('timingDose', { unitSeconds }) with mode = the delay mechanism and send the returned handle as " +
-  'the delay argument of ONE request; the host replays it over its own interleaved dose schedule.'
+  'the delay argument of ONE request; the host replays it over its own interleaved dose schedule. Also send the same ' +
+  'request without the handle, the delay argument set to its ordinary data value, which every dose must extend.'
+
+/** The script's raw dose request (mint handles in place, before host substitution). */
+function rawDoseRequest(ex: RecordedRoundExchange) {
+  const url = new URL(ex.rawRequestUrl, ex.origin)
+  return {
+    method: ex.method,
+    pathAndQuery: `${url.pathname}${url.search}`,
+    requestHeaders: ex.rawRequestHeaders,
+    requestBody: ex.rawRequestBody,
+  }
+}
 
 /** `timing_dose` -> host-timed interleaved dose trials -> `evaluateTimingDose`. */
 export async function settleTimingDose(
@@ -48,6 +61,11 @@ export async function settleTimingDose(
   const carrier = state.exchanges.find(e => e.usedHandles.includes(mint.handle))
   if (!carrier) return reject('missing_timing_dose_carrier')
   const resolvedPath = normalizePathTemplate(carrier.path)
+  const baselines = state.exchanges.filter(
+    e => e.usedHandles.length === 0 && e.method === carrier.method && e.path === carrier.path,
+  )
+  const baselineCarrier = timingDoseBaselineCarrier(rawDoseRequest(carrier), mint.handle, baselines)
+  if (baselineCarrier === null) return reject('missing_timing_dose_baseline')
 
   // Sequential host-timed trials: each replay is awaited before the next is sent, in schedule order.
   const trials: { seq: number; doseSeconds: number; latencyMs: number; exchangeId: string }[] = []
@@ -66,6 +84,7 @@ export async function settleTimingDose(
     family: 'timing_dose',
     input: {
       mechanism: mint.mechanism,
+      baselineCarrier,
       trials: timingDoseTrials(
         trials.map(({ seq, doseSeconds, latencyMs }, i) => ({
           seq,

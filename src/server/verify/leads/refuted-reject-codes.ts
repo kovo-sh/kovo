@@ -468,6 +468,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   timing_dose_baseline_drift: true,
   timing_dose_insufficient_doses: true,
   timing_dose_insufficient_samples: true,
+  timing_dose_intentional_code_slot: true,
   timing_dose_missing_zero_baseline: true,
   timing_dose_non_interleaved_order: true,
   timing_dose_non_monotonic_medians: true,

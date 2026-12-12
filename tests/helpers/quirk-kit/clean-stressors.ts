@@ -205,7 +205,7 @@ const contract = (echo: boolean) =>
 
 // FP-03 timing-dose: documented ?wait_ms= long-poll hold (doseSeconds = wait_ms / 1000). `carrierArgs` is the
 // host-decoded request arg that varied across trials: the bare documented scalar, or (vulnerable twin) the dose
-// numeral embedded in an expression-language call.
+// numeral embedded in an expression-language call injected after the arg's benign baseline value `1`.
 const PERMS = [0, 2, 4, 4, 0, 2, 2, 4, 0, 0, 4, 2, 2, 0, 4, 4, 2, 0]
 const JITTER = [3, 17, 9, 24, 6, 13, 21, 1, 15, 11, 19, 4, 8, 23, 2, 16, 10, 14]
 type Served = (waitMs: number) => number
@@ -216,13 +216,14 @@ const trial = (served: Served, carrier: Carrier) => (d: number, p: number) => {
 }
 const longPoll = (served: Served, carrier: Carrier) => ({
   mechanism: 'server_js_sleep',
+  baselineCarrier: '1',
   trials: PERMS.map(trial(served, carrier)),
 })
 const poll = (served: Served, carrier: Carrier = String): Thunk =>
   k(evaluateTimingDose, () => longPoll(served, carrier))
 const exact: Served = w => w
 const clamp: Served = w => Math.min(w, 1000)
-const embedded: Carrier = w => `avg(latency_ms) + sleep(${w / 1000})`
+const embedded: Carrier = w => `1;avg(latency_ms) + sleep(${w / 1000})`
 const withinWait = (served: Served, carrier: Carrier = String) =>
   fact(
     'the dose rides a ?wait_ms= scalar and every latency stays within that requested hold',
