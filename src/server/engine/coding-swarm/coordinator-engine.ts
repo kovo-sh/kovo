@@ -525,8 +525,9 @@ function renderPersonaAuthNote(e: PersonaAuthHealthEvent): string {
     case 'degraded':
       return (
         `[auth_degraded] persona=${e.persona} generation=${e.generation} reason=${e.reason}: its session is confirmed ` +
-        'dead (its known-good liveness endpoint now answers 401/419/440) and could not be healed; its requests now ' +
-        'fail authentication, so their denials are NOT authorization evidence.'
+        'dead (its known-good liveness endpoint answers 401/419/440, or its re-login failed) and could not be healed; ' +
+        'its sends are refused pre-wire (`persona_degraded`, retried once per refresh interval) and any 401 it got is ' +
+        'NOT authorization evidence.'
       )
     case 'healed':
       return `[auth_healed] persona=${e.persona} generation=${e.generation} via=${e.via}: its session is live again.`
