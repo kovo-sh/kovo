@@ -98,15 +98,25 @@
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
+    "src/server/runtime/lab/container-engine-runner.ts::runEngineArgv",
+    "src/server/runtime/lab/container-engine-runner.ts::spawnEngineArgv",
+    "src/server/runtime/lab/lab-doctor.ts::labDoctorProbes",
+    "src/server/runtime/lab/lab-doctor.ts::runDoctorChecks",
     "src/server/runtime/lab/lab-ext-resolver.ts::LabExtResolverMap",
     "src/server/runtime/lab/lab-ext-transport.ts::describeLabExtTransportError",
     "src/server/runtime/lab/lab-ext-transport.ts::openLabExtTransport",
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
+    "src/server/runtime/lab/sandbox-rule.ts::assertSandboxRuleArgv",
     "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
+    "src/server/runtime/sandbox/container-runtime-profile.ts::labBridgeIpv4Policy",
+    "src/server/runtime/sandbox/container-runtime-profile.ts::probeContainerRuntimeProfile",
+    "src/server/runtime/sandbox/container-runtime-profile.ts::productionRuntimeProfileDeps",
+    "src/server/runtime/sandbox/container-runtime-profile.ts::resolveEngineEndpoint",
+    "src/server/runtime/sandbox/container-runtime-profile.ts::unixSocketEngineTransport",
     "src/server/runtime/sandbox/public-egress-proxy.ts::startPublicEgressProxy",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
@@ -588,6 +598,66 @@
       "owner": "c58-w0-public-egress-proxy",
       "ticket": "c58-w1-repo-exec-mux",
       "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/container-engine-runner.ts::runEngineArgv",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/lab/container-engine-runner.ts::spawnEngineArgv",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-doctor.ts::labDoctorProbes",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-doctor.ts::runDoctorChecks",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/lab/sandbox-rule.ts::assertSandboxRuleArgv",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/sandbox/container-runtime-profile.ts::labBridgeIpv4Policy",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/sandbox/container-runtime-profile.ts::probeContainerRuntimeProfile",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/sandbox/container-runtime-profile.ts::productionRuntimeProfileDeps",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/sandbox/container-runtime-profile.ts::resolveEngineEndpoint",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/runtime/sandbox/container-runtime-profile.ts::unixSocketEngineTransport",
+      "owner": "c58",
+      "ticket": "C58-WAVE1",
+      "expires": "2026-12-20"
     }
   ]
 }
