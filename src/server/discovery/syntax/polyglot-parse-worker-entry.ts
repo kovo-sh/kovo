@@ -33,8 +33,18 @@ import { RUBY_SYNTAX_SPEC } from './specs/ruby.ts'
 
 type TreeSitter = typeof treeSitterModule
 type TreeSitterParser = InstanceType<TreeSitter['Parser']>
+
+const isTreeSitter = (value: unknown): value is TreeSitter =>
+  typeof value === 'object' && value !== null && 'Parser' in value && 'Language' in value
+
 /** The package ships a CommonJS UMD bundle, so Node exposes its exports object as the ESM default export. */
-const treeSitter = (treeSitterModule as unknown as { readonly default: TreeSitter }).default
+function treeSitterRuntime(): TreeSitter {
+  const exported: unknown =
+    'default' in treeSitterModule ? treeSitterModule.default : treeSitterModule
+  if (!isTreeSitter(exported))
+    throw new TypeError('@vscode/tree-sitter-wasm exports no Parser / Language runtime')
+  return exported
+}
 
 const GRAMMARS: Readonly<Record<SyntaxLang, PolyglotSyntaxSpec & { readonly grammar: string }>> = {
   go: GO_SYNTAX_SPEC,
@@ -61,6 +71,7 @@ function parserFor(lang: SyntaxLang): Promise<TreeSitterParser> {
   const cached = parsers.get(lang)
   if (cached !== undefined) return cached
   const loading = (async () => {
+    const treeSitter = treeSitterRuntime()
     await (runtimeReady ??= treeSitter.Parser.init({ locateFile: () => wasmPath('tree-sitter') }))
     const language = await treeSitter.Language.load(
       readFileSync(wasmPath(`tree-sitter-${GRAMMARS[lang].grammar}`)),
