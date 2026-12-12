@@ -72,7 +72,7 @@
     "src/server/kernel/oracles/protocol-state-helpers.ts::sameRequest": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/protocol-state-helpers.ts::sameTarget": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/protocol-state-jwt.ts::evaluateJwtOauthBypass": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
-    "src/server/kernel/oracles/protocol-state-mass-premise.ts::assessMassPremise": "BH86-KERNEL-SELECTION-BINDING: 3 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
+    "src/server/kernel/oracles/protocol-state-mass-premise.ts::assessMassPremise": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/protocol-state-readback.ts::sameRoute": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/protocol-state.ts::controlOp": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/protocol-state.ts::evaluateAuthorityTwinMassAssign": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",

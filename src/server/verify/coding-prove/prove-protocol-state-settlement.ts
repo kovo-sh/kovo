@@ -23,10 +23,7 @@ import type {
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
 import { jwtTokenCustodyGap } from '../../kernel/oracles/protocol-state-jwt.ts'
-import {
-  decodeOp,
-  type RestrictedFieldPremise,
-} from '../../kernel/oracles/protocol-state-mass-premise.ts'
+import { decodeOp } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { TranscriptStore } from '../../verify-claims.ts'
@@ -53,6 +50,7 @@ import {
   roundJarMayAttach,
 } from './prove-protocol-wire-credentials.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
+import { sourceMassAssignPremise } from './prove-mass-assign-premise.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -379,6 +377,8 @@ interface ShapedRequest {
   readonly request: NonAuthzCustodyRequest
   readonly cited: readonly (RecordedRoundExchange | undefined)[]
   readonly vulnClass: string
+  /** Host premise-sourcing gap rendered in a rejection hint (the kernel still decides the verdict). */
+  readonly premiseGap?: string
 }
 
 /** A choreography gap the host names before the kernel runs (the kernel would reject it anyway, less precisely). */
@@ -571,7 +571,7 @@ function shapeSerialTwinRace(core: ProveHostCore, state: RoundState): ShapeOutco
   return { request, cited, vulnClass: 'race_condition' }
 }
 
-/** Mass assignment / prototype pollution authority twin with a host-recorded `capability_unlock` premise. */
+/** Mass assignment / prototype pollution authority twin; the restricted-field premise is host-verified evidence. */
 function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest | ShapeGap {
   const arms = [contractOf('authority_twin_mass_assign')]
   const first = (role: string) => firstRoleArm(state.exchanges, arms, role)
@@ -584,7 +584,6 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
     first('probe'),
     first('afterRead'),
   ]
-  const [denied, granted] = [first('capabilityDenied'), first('capabilityGranted')]
   const vulnClass =
     paramsOf(state)['vulnClass'] === 'prototype_pollution'
       ? 'prototype_pollution'
@@ -604,22 +603,17 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
   const writer = probe ? personaInfoOf(core, probe.actorPersona) : null
   // Multiplexed transports (GraphQL / JSON-RPC / Server Action / WS) share one path: the premise target also names
   // the probe's decoded operation, through the kernel's own decoder (no second decode grammar).
-  const probeOpId = probe ? decodeOp(protocolArmOf(core, probe)).opId : ''
-  const premise: RestrictedFieldPremise | null =
-    vulnClass === 'mass_assignment' && probe && denied && granted
-      ? {
-          kind: 'capability_unlock',
-          hostVerified: true,
-          target: {
-            method: probe.method,
-            pathTemplate: normalizePathTemplate(probe.path),
-            ...(probeOpId ? { opId: probeOpId } : {}),
-          },
+  const sourced =
+    vulnClass === 'mass_assignment' && probe
+      ? sourceMassAssignPremise({
+          core,
+          exchanges: state.exchanges,
+          probe,
           fieldPath: restrictedWritePath,
-          deniedBefore: timedArm(denied),
-          grantedAfter: timedArm(granted),
-        }
+          opId: decodeOp(protocolArmOf(core, probe)).opId,
+        })
       : null
+  const premise = sourced?.kind === 'resolved' ? sourced.premise : null
   const request: NonAuthzCustodyRequest = {
     family: 'protocol_state',
     input: {
@@ -651,7 +645,10 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
       },
     },
   }
-  return { request, cited: [before, benign, twinRead, denied, probe, after, granted], vulnClass }
+  const evidence = sourced?.kind === 'resolved' ? sourced.evidence : undefined
+  const premiseGap = sourced?.kind === 'unresolved' ? sourced.gap : undefined
+  const cited = [evidence, before, benign, twinRead, probe, after]
+  return { request, cited, vulnClass, ...(premiseGap ? { premiseGap } : {}) }
 }
 
 /** In-session step-up effects: every arm is the enrolled persona's own session, so persona custody is the credential. */
@@ -762,8 +759,12 @@ export function settleProtocolState(
     exchangeIds: [...new Set(cited.map(e => e.exchangeId))],
   }
   const mismatch = out.reasonCode.endsWith('target_mismatch') ? ` ${citedArmsOf(cited)}` : ' '
+  const premiseHint =
+    shaped.premiseGap && out.reasonCode.endsWith('restricted_premise_missing')
+      ? `${shaped.premiseGap}. `
+      : ''
   const rejectionHint = out.confirmed
     ? out.reason
-    : `${armGapHint(oracle, state)}${out.reason}${mismatch}${armHintOf(oracle)}`
+    : `${armGapHint(oracle, state)}${out.reason}${mismatch}${premiseHint}${armHintOf(oracle)}`
   return relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint)
 }

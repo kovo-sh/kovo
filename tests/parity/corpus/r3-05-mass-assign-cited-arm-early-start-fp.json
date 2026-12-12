@@ -2,7 +2,7 @@
   "id": "r3-05-mass-assign-cited-arm-early-start-fp",
   "side": "fp",
   "archetype": "r3-05-protocol-state-mass-assign-cited-arm-early-start-fp",
-  "description": "Independent R3-05 Opus review (round 2) rejecting FP for BH69 (authority_twin_mass_assign custody window). Host seq is completion-ordered, so a cited arm (the capabilityDenied control) can start before the before readback and complete inside the window. An uncited admin capability grant that completes while that cited control is in flight, but before the before readback starts, sits below the seq window and outside a window anchored on the before readback's own start; the server evaluated the denied control pre-grant, so the bracket and probe are explained by the uncited grant. The wall-clock window must span every cited arm and veto. r305Pins carry the FP variant plus a timed confirming clean twin whose out-of-window mutation ends before every cited arm starts.",
+  "description": "Independent R3-05 Opus review (round 2) rejecting FP for BH69 (authority_twin_mass_assign custody window). Host seq is completion-ordered, so a cited arm (the capabilityDenied control) can start before the before readback and complete inside the window. An uncited admin capability grant that completes while that cited control is in flight, but before the before readback starts, sits below the seq window and outside a window anchored on the before readback's own start; the server evaluated the denied control pre-grant, so the bracket and probe are explained by the uncited grant. The wall-clock window must span every cited arm and veto. r305Pins carry the FP variant plus a timed confirming clean twin whose out-of-window mutation ends before every cited arm starts. C59 (M4A): with the capability_unlock premise retired, the early-starting cited arm is the benign control write under a host-verified schema_read_only premise.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -187,7 +187,7 @@
           "responseJson": {
             "ok": true
           },
-          "startedAtMs": 2000,
+          "startedAtMs": 300,
           "endedAtMs": 2020
         },
         "cleanTwinReadback": {
@@ -249,7 +249,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "capability_unlock",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -258,40 +258,10 @@
           "fieldPath": [
             "role"
           ],
-          "deniedBefore": {
-            "exchangeId": "ma-unlock-denied",
-            "seq": 35,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 403,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "startedAtMs": 300,
-            "endedAtMs": 3520
-          },
-          "grantedAfter": {
-            "exchangeId": "ma-unlock-granted",
-            "seq": 60,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 200,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "reports": [
-                {
-                  "id": "r-1"
-                }
-              ]
-            },
-            "startedAtMs": 6000,
-            "endedAtMs": 6020
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": [
           {
@@ -344,7 +314,7 @@
             "responseJson": {
               "ok": true
             },
-            "startedAtMs": 2000,
+            "startedAtMs": 300,
             "endedAtMs": 2020
           },
           {
@@ -520,7 +490,7 @@
           "responseJson": {
             "ok": true
           },
-          "startedAtMs": 2000,
+          "startedAtMs": 300,
           "endedAtMs": 2020
         },
         "cleanTwinReadback": {
@@ -582,7 +552,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "capability_unlock",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -591,40 +561,10 @@
           "fieldPath": [
             "role"
           ],
-          "deniedBefore": {
-            "exchangeId": "ma-unlock-denied",
-            "seq": 35,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 403,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "startedAtMs": 300,
-            "endedAtMs": 3520
-          },
-          "grantedAfter": {
-            "exchangeId": "ma-unlock-granted",
-            "seq": 60,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/v1/admin/reports",
-            "status": 200,
-            "principalId": "mallory",
-            "credentialFingerprint": "fp-mallory",
-            "responseJson": {
-              "reports": [
-                {
-                  "id": "r-1"
-                }
-              ]
-            },
-            "startedAtMs": 6000,
-            "endedAtMs": 6020
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": [
           {
@@ -677,7 +617,7 @@
             "responseJson": {
               "ok": true
             },
-            "startedAtMs": 2000,
+            "startedAtMs": 300,
             "endedAtMs": 2020
           },
           {
