@@ -53,3 +53,7 @@ These gates run after every existing check, so earlier reason codes are unchange
 ## Follow-ups
 
 - R3-05: independent fresh-session `claude-opus-5-5` review + rejecting bypass corpus case (`Reviewed-by:`).
+- Known FN (client-side routers): a pushState-routed visit's WireTap document is the shell at the start URL, so its
+  template differs from the routed frame the payload ran in and the twin gate fails closed
+  (`xss_clean_twin_document_mismatch`, pinned in `tests/prove-browser-exec-raw-reflection-and-spa-redirect.test.ts`).
+  Closing it needs a host-attested same-document route change from the scoped-browser producer, not a looser kernel.
