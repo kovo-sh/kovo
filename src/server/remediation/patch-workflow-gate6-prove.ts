@@ -3,8 +3,9 @@
  * and bind the retest's prove host to the Gate-6 trial's own scoped broker + grant. The host mints fresh custody every
  * round and the untouched kernel settles it; this module only adapts transport and persona identity.
  *
- * Personas are projected with the seam principal projection's tenant / role rule (`classifyPersonaMetadata`), so a
- * changed tenant / role / auth binding surfaces as `role_binding_drift` (inconclusive), never a false `fixed`.
+ * Personas come from the ONE retest projection (`provePersonasOfGrant`: the seam's tenant / role rule plus the grant's
+ * host-attested seed markers), so a changed tenant / role / auth binding surfaces as `role_binding_drift`
+ * (inconclusive), never a false `fixed`, and a grant-seed-bound finding re-settles exactly as at confirmation.
  *
  * Every retest hop is recorded into the trial's own `HostFactLog` (bound as `recorded` evidence), so terminal oracles
  * settle through the kernel exactly as at confirmation instead of failing as an unbound fact log. The trial binds its
@@ -17,10 +18,10 @@ import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import {
   responseCredentialAttestationOf,
   responseHeaderCustodyOf,
+  responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
-import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
 import type { Store } from '../store.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../verify/coding-prove/persona-aliases.ts'
@@ -28,7 +29,6 @@ import {
   validatePersistedProveArtifact,
   type PersistedProveArtifact,
 } from '../verify/coding-prove/prove-artifact.ts'
-import type { CodingProvePersonaInfo } from '../verify/coding-prove/prove-host.ts'
 import {
   bindRecordedEvidence,
   createProveHostFactLog,
@@ -37,6 +37,7 @@ import {
   NO_SESSION_JARS,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import type { RetestProveScriptDeps } from '../verify/coding-prove/retest-prove-script.ts'
+import { provePersonasOfGrant } from '../verify/replay/replay-prove-retest.ts'
 
 /** The finding's stored prove artifact (`null` for findings confirmed without one); a malformed row throws. */
 export function loadGate6ProveArtifact(
@@ -46,31 +47,6 @@ export function loadGate6ProveArtifact(
 ): PersistedProveArtifact | null {
   const row = storage?.findingsRepo.proveArtifact(runId, findingId) ?? null
   return row ? validatePersistedProveArtifact(JSON.parse(row.artifactJson)) : null
-}
-
-/**
- * Credentialed run personas as the confirming seam saw them: the grant personas with the seam principal projection's
- * tenant / role rule (`classifyPersonaMetadata`; tenant `tenantRef` else the classified tenant, role `privilege` else
- * `roleLabel` else elevated `owner` / `member`), anonymous aliases excluded.
- */
-function grantProvePersonas(grant: Grant): CodingProvePersonaInfo[] {
-  return [...(grant.personas?.values() ?? [])]
-    .filter(p => canonicalPersonaId(p.handle) !== ANONYMOUS_PERSONA)
-    .map(p => {
-      const cls = classifyPersonaMetadata({
-        handle: p.handle,
-        roleLabel: p.roleLabel,
-        privilege: p.privilege,
-        tenantRef: p.tenantRef,
-      })
-      return {
-        id: p.handle,
-        tenant: p.tenantRef?.trim() || cls.tenants[0] || null,
-        role: p.privilege || p.roleLabel?.trim() || (cls.elevated ? 'owner' : 'member'),
-        authenticated: true,
-      }
-    })
-    .sort((a, b) => a.id.localeCompare(b.id))
 }
 
 /**
@@ -121,7 +97,11 @@ function brokerProveSend(
       startedAt,
     })
     const headers = { ...res.respHeaders, 'x-kovo-exchange-id': exchangeId }
-    const custody = { ...responseHeaderCustodyOf(res), ...responseCredentialAttestationOf(res) }
+    const custody = {
+      ...responseHeaderCustodyOf(res),
+      ...responseCredentialAttestationOf(res),
+      ...responseWireRequestAttestationOf(req.headers, brokerReq, res),
+    }
     return { status: res.status, headers, body: res.body, ...custody }
   }
 }
@@ -137,7 +117,7 @@ export function gate6ProveRetestDeps(input: {
   sanitizedRepoDir: string | null
   onCounter?: (name: string) => void
 }): RetestProveScriptDeps {
-  const personas = grantProvePersonas(input.grant)
+  const personas = provePersonasOfGrant(input.grant)
   const tenants = new Map(personas.map(p => [p.id, p.tenant]))
   const factLog = createProveHostFactLog()
   const scope = {

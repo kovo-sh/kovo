@@ -12,6 +12,7 @@ import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broke
 import {
   responseCredentialAttestationOf,
   responseHeaderCustodyOf,
+  responseWireRequestAttestationOf,
 } from '../../boundary/transport/broker-response-custody.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
@@ -32,6 +33,7 @@ import {
   retestProveScript,
   type RetestProveScriptDeps,
 } from '../coding-prove/retest-prove-script.ts'
+import { grantSeedMarkersOf } from '../coding-prove/support/host-tenancy-helpers.ts'
 import type {
   ReplayVerificationResult,
   RetestReplayResult,
@@ -48,11 +50,13 @@ export const payloadSha256 = (payload: unknown): string =>
 
 /**
  * The run's credentialed prove personas, projected from the grant exactly as the live coding-swarm seam binds them
- * at confirmation (handle id; host tenant ref, else the metadata tenant; privilege, else role label, else tier):
- * a persona whose identity changed since confirmation drifts and the retest is `inconclusive`.
+ * at confirmation (handle id; host tenant ref, else the metadata tenant; privilege, else role label, else tier; the
+ * grant's host-attested seed markers): a persona whose identity changed since confirmation drifts and the retest is
+ * `inconclusive`. The ONE retest projection: Gate-6 (`patch-workflow-gate6-prove.ts`) binds it too.
  */
 export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProvePersonaInfo[] {
   const out: CodingProvePersonaInfo[] = []
+  const seedMarkersOf = grantSeedMarkersOf(grant.personas)
   for (const [id, p] of grant.personas ?? new Map()) {
     if (canonicalPersonaId(id) === ANONYMOUS_PERSONA) continue
     const cls = classifyPersonaMetadata({
@@ -63,7 +67,14 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
     })
     const tenant = p.tenantRef?.trim() || cls.tenants[0] || null
     const role = p.privilege || p.roleLabel?.trim() || (cls.elevated ? 'owner' : 'member')
-    out.push({ id, tenant, role, authenticated: true })
+    const seedMarkers = seedMarkersOf(p.handle, tenant)
+    out.push({
+      id,
+      tenant,
+      role,
+      authenticated: true,
+      ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
+    })
   }
   return out.sort((a, b) => a.id.localeCompare(b.id))
 }
@@ -138,6 +149,7 @@ function brokerProveSend(
         body: res.body,
         ...responseHeaderCustodyOf(res),
         ...responseCredentialAttestationOf(res),
+        ...responseWireRequestAttestationOf(req.headers, brokerReq, res),
       }
     },
     { byteBodies: true as const },

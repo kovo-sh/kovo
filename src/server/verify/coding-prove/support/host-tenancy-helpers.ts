@@ -135,6 +135,20 @@ export function seedHostMintLedgerFromGrant(
   return { mints, dropped }
 }
 
+/**
+ * `CodingProvePersonaInfo.seedMarkers` for one grant persona handle: its host-attested seed mints' markers. The ONE
+ * source every prove-persona projection binds (live seam, Gate-6 retest, replay retest), so a finding confirmed through
+ * the read-mode grant-seed victim binding re-settles identically when retested. Personas without a tenant get none.
+ */
+export function grantSeedMarkersOf(
+  personas?: ReadonlyMap<string, ResolvedPersona>,
+): (handle: string | undefined, tenant: string | null) => readonly string[] {
+  const byHandle = new Map<string, string[]>()
+  for (const m of seedHostMintLedgerFromGrant(personas).mints)
+    byHandle.set(m.ownerPersona, [...(byHandle.get(m.ownerPersona) ?? []), m.canary])
+  return (handle, tenant) => (tenant && handle ? (byHandle.get(handle) ?? []) : [])
+}
+
 /** The run-session statics the lead tap reads (structural: the verify layer never imports engine session types). */
 export interface SessionLeadTapSource {
   readonly reviewLeadEscrow: LeadRejectionTapDeps['escrow']

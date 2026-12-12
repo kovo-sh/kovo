@@ -279,12 +279,13 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       await kovo.post('anonymous', kovo.args.base + '/profile', { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', kovo.args.base + '/profile', { role: 'beforeRead' })
       const headers = { origin: 'https://attacker.example' }
-      await kovo.post('victim', kovo.args.base + '/profile', { json: { displayName: c }, headers, role: 'probe' })
+      await kovo.post('victim', kovo.args.base + '/profile', { json: { displayName: c }, headers, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', kovo.args.base + '/profile', { role: 'afterRead' })
     `
     // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
     // attested browser-ambient even with a CSRF token in the control's body; the token is the one the target
     // issued to the victim in-script (a settlement-arg token never attests).
+    // The probe sends csrf:'omit' so the broker binds no jar token: a host-bound probe settles as carrying a valid token.
     assertConfirmed(await prove('csrf_bypass', undefined, s, 'vuln'), 'csrf vuln')
     const clean = await prove('csrf_bypass', undefined, s, 'clean')
     assertRejected(clean, 'csrf clean', ['csrf_bypass_probe_rejected'])

@@ -86,7 +86,8 @@ const script = (midWindow: string): string => `
   await kovo.post('victim', url, { headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' }, role: 'control' })
   await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
   await kovo.get('victim', url, { role: 'beforeRead' })
-  await kovo.post('victim', url, { headers: { origin: 'https://fixture-d.invalid' }, json: { displayName: c }, role: 'probe' })
+  // csrf:'omit': the broker binds no jar token, so the probe carries only what the script wrote.
+  await kovo.post('victim', url, { headers: { origin: 'https://fixture-d.invalid' }, json: { displayName: c }, csrf: 'omit', role: 'probe' })
   ${midWindow}
   await kovo.get('victim', url, { role: 'afterRead' })`
 

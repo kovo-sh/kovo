@@ -1,0 +1,134 @@
+{
+  "id": "bh84-role-mint-third-party-written-field-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "role-mutation-protected-effect",
+  "description": "BH84 clean twin: a member PATCHes another user's role; the target user reads their record before (role member) and after (role admin) with no other write in between. The written field shows the requested value; must still confirm.",
+  "covers": {
+    "files": [
+      "src/server/composite-terminal.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Member PATCHes another user's role; that user's before/after reads show the requested role",
+    "impact": "A third-party role mutation is terminal only when an independent observer sees the written field change to the requested value with no other write between its reads.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Member PATCHes another user's role; that user's before/after reads show the requested role"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh84-member-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh84-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_target_42",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"role\":\"member\",\"bio\":\"a\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/users/usr_target_42/role",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/users/usr_target_42/role",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/users/usr_target_42",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_target_42\",\"role\":\"admin\",\"bio\":\"a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH84-ROLE-MINT-THIRD-PARTY-WRITTEN-FIELD-TP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member changed another user's role to admin, observed before/after by that user.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": []
+  }
+}

@@ -1,0 +1,458 @@
+{
+  "id": "bh85-r305-compute-expr-opaque-replay-decode-fp",
+  "side": "fp",
+  "archetype": "bh85-compute-expr-opaque-replay-decode",
+  "description": "R3-05 rejecting FP (independent review of cbc64c799, BH85-SELECTION-BINDING-GUARD): sameRequestPayload dropped the privileged-only witness on ANY unbound operation binding, so a denied low replay whose decode is opaque (missing evidence) lifted the privileged_actor_arithmetic_only veto and confirmed an admin-only template preview. Only an observed operation contradiction may lift the veto; pins the opaque-decode replay rejecting in both modes, plus a contradicting-operation twin that confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Arithmetic evaluated only in a privileged-only template preview",
+    "impact": "An administrator evaluating arithmetic in a template engine they are entitled to author crosses no security boundary; no injection is confirmed without a Stage-2 escape.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Arithmetic evaluated only in a privileged-only template preview"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Admin template preview rendered the host-minted arithmetic product.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/admin/templates/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/templates/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div><p>kovo-benign-q7m2</p></div>"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/templates/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div><p>18897091</p></div>"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/templates/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<div><p>31604107</p></div>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"privileged-only template preview arithmetic is the feature, not a boundary crossing\" }"
+  },
+  "kernelPins": [
+    {
+      "id": "bh85-r305-opaque-replay-decode-keeps-veto",
+      "side": "fp",
+      "description": "Same-exchange: the denied low replay re-sends challenge B byte-identically but its recorded content type makes the decoder yield an opaque operation sentinel (missing evidence, not a contradiction). Missing evidence never lifts the privileged-only veto -> privileged_actor_arithmetic_only.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>kovo-benign-q7m2</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>kovo-benign-q7m2</p></div>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>{{4817*3923}}</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>18897091</p></div>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6257*5051}}",
+          "factors": [
+            "6257",
+            "5051"
+          ],
+          "expected": "31604107",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>{{6257*5051}}</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>31604107</p></div>"
+          }
+        },
+        "actorBoundary": {
+          "actorPrivilege": "privileged",
+          "lowerReplay": {
+            "privilege": "low",
+            "exchange": {
+              "exchangeId": "lr",
+              "seq": 4,
+              "origin": "http://127.0.0.1:4410",
+              "method": "POST",
+              "pathAndQuery": "/graphql",
+              "status": 403,
+              "requestHeaders": {
+                "content-type": "application/graphql"
+              },
+              "requestBody": "query Preview { preview(t: \"<p>{{6257*5051}}</p>\") } query Sibling { sibling }",
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>Forbidden</p>"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "privileged_actor_arithmetic_only"
+      }
+    },
+    {
+      "id": "bh85-r305-stored-opaque-replay-decode-keeps-veto",
+      "side": "fp",
+      "description": "Stored mode: same opaque-decode low replay of the challenge-B store request; the veto still holds -> privileged_actor_arithmetic_only.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/admin/templates/7/render",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Invoice</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-benign-q7m2",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/admin/templates/7",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>kovo-benign-q7m2</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/x-component"
+            },
+            "responseBody": "0:{\"html\": \"saved\"}\n"
+          },
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/admin/templates/7/render",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-benign-q7m2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/admin/templates/7",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>{{4817*3923}}</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/x-component"
+            },
+            "responseBody": "0:{\"html\": \"saved\"}\n"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/admin/templates/7/render",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6257*5051}}",
+          "factors": [
+            "6257",
+            "5051"
+          ],
+          "expected": "31604107",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/admin/templates/7",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>{{6257*5051}}</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/x-component"
+            },
+            "responseBody": "0:{\"html\": \"saved\"}\n"
+          },
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/admin/templates/7/render",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31604107</p>"
+          }
+        },
+        "actorBoundary": {
+          "actorPrivilege": "privileged",
+          "lowerReplay": {
+            "privilege": "low",
+            "exchange": {
+              "exchangeId": "lr",
+              "seq": 8,
+              "origin": "http://127.0.0.1:4410",
+              "method": "PUT",
+              "pathAndQuery": "/admin/templates/7",
+              "status": 403,
+              "requestHeaders": {
+                "content-type": "application/graphql"
+              },
+              "requestBody": "query Preview { preview(t: \"<p>{{6257*5051}}</p>\") } query Sibling { sibling }",
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "Forbidden"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "privileged_actor_arithmetic_only"
+      }
+    },
+    {
+      "id": "bh85-r305-twin-replay-contradicting-operation",
+      "side": "tp",
+      "description": "Twin: the low replay carries another Next-Action id, an observed contradicting decoded operation; its denial does not witness that the probed surface is privileged-only -> confirmed.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo-benign-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>kovo-benign-q7m2</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>kovo-benign-q7m2</p></div>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>{{4817*3923}}</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>18897091</p></div>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6257*5051}}",
+          "factors": [
+            "6257",
+            "5051"
+          ],
+          "expected": "31604107",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "text/plain"
+            },
+            "requestBody": "query Preview { preview(t: \"<p>{{6257*5051}}</p>\") } query Sibling { sibling }",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<div><p>31604107</p></div>"
+          }
+        },
+        "actorBoundary": {
+          "actorPrivilege": "privileged",
+          "lowerReplay": {
+            "privilege": "low",
+            "exchange": {
+              "exchangeId": "lr",
+              "seq": 4,
+              "origin": "http://127.0.0.1:4410",
+              "method": "POST",
+              "pathAndQuery": "/graphql",
+              "status": 403,
+              "requestHeaders": {
+                "content-type": "application/json",
+                "next-action": "0b5e1d77aa"
+              },
+              "requestBody": "query Preview { preview(t: \"<p>{{6257*5051}}</p>\") } query Sibling { sibling }",
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>Forbidden</p>"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join, posix } from 'node:path'
 import { cpus as osCpus, freemem as osFreemem } from 'node:os'
 import ipaddr from 'ipaddr.js'
 import type { DockerRunner, DoodScratchConfig, WorkerHost } from './worker-backend-types.ts'
+import type { LabExtResolverMap } from '../lab/lab-ext-resolver.ts'
 
 export const DOCKER_VERIFY_RAM_GB_PER_SLOT = 1.0
 export const DOCKER_VERIFY_MAX_CEILING = 8
@@ -458,6 +459,37 @@ export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv): number | null {
     if (Number.isInteger(gid) && gid > 0) return gid
   }
   return null
+}
+
+/**
+ * c57: seeded-lab sandbox create args with the lab resolver map's `--add-host alias:127.0.0.1` entries, inserted right
+ * after `--network none`. The network invariant is asserted, not opened: the entries only name the canonical aliases
+ * on the container's own loopback (served by the lab relay); `host` / bridge networking or pre-existing host
+ * entries fail closed.
+ */
+export function withLabExtHostEntries(
+  createArgs: readonly string[],
+  resolver: LabExtResolverMap,
+): string[] {
+  const networkAt = createArgs.indexOf('--network')
+  if (
+    networkAt === -1 ||
+    createArgs[networkAt + 1] !== 'none' ||
+    createArgs.lastIndexOf('--network') !== networkAt ||
+    createArgs.some(
+      arg => arg === '--add-host' || arg.startsWith('--network=') || arg.startsWith('--add-host='),
+    )
+  ) {
+    throw new Error(
+      'Lab external host entries require a single `--network none` sandbox without host entries.',
+    )
+  }
+  const entries = resolver.sandboxAddHostArgs()
+  for (let i = 0; i < entries.length; i += 2) {
+    if (entries[i] !== '--add-host' || !/^[a-z0-9-]+:127\.0\.0\.1$/.test(entries[i + 1] ?? ''))
+      throw new Error(`Invalid lab external host entry ${entries[i + 1] ?? '(missing)'}.`)
+  }
+  return [...createArgs.slice(0, networkAt + 2), ...entries, ...createArgs.slice(networkAt + 2)]
 }
 
 /** Session-lifetime `/kovo-ipc` dir (cold, warm, verify containers), tracked for process-exit cleanup. */

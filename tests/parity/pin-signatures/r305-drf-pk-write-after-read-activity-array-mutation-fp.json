@@ -1,0 +1,4 @@
+{
+  "id": "r305-drf-pk-write-after-read-activity-array-mutation-fp",
+  "signature": "tenancy_canary/mutation_canary_not_in_bound_object"
+}

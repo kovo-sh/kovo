@@ -35,6 +35,7 @@ import {
   type HostEvidence,
   type HostSanitizedReceipt,
 } from './evidence-provenance.ts'
+import { bindEvidence, entryOperationRequirement } from './kernel/support/evidence-binding.ts'
 import {
   NonceLedger,
   hashNoncePayload,
@@ -81,6 +82,7 @@ import {
 } from './proof-kernel/boolean-differential.ts'
 import { jsonParamHits, parseIndexedJsonPath } from './proof-kernel/json-leaf-path.ts'
 import {
+  bodyProbeAdditions,
   carrierEchoesSignedUrlNeedles,
   carrierReflectsExpressionOutput,
   extractSignedUrlNeedlesFromResponse,
@@ -3413,32 +3415,6 @@ function parseQueryMap(pathAndQuery: string | undefined): Record<string, string>
   return out
 }
 
-function collectBodyEntries(
-  value: unknown,
-  prefix = '',
-  depth = 0,
-  out: Record<string, string> = {},
-): Record<string, string> {
-  if (depth > 4 || value === null || value === undefined) return out
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    out[prefix || '$'] = String(value)
-    return out
-  }
-  if (Array.isArray(value)) {
-    value
-      .slice(0, 16)
-      .forEach((item, idx) => collectBodyEntries(item, `${prefix}[${idx}]`, depth + 1, out))
-    return out
-  }
-  if (typeof value === 'object') {
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      const next = prefix ? `${prefix}.${k.toLowerCase()}` : k.toLowerCase()
-      collectBodyEntries(v, next, depth + 1, out)
-    }
-  }
-  return out
-}
-
 /**
  * Strict probe additions over `ctl` (`C-4`, structural): `null` once the control carries a non-empty element the probe
  * changes or drops (a resource-ID swap such as `?id=bob` -> `?id=alice`, or a sabotaged control), else whether the probe
@@ -3460,7 +3436,7 @@ function strictProbeAdditions(
 /**
  * `auth_bypass` request differential (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`, no header-name or param-key wordlist):
  * the probe ADDS or MUTATES a non-empty non-cookie non-transport header (`canonicalRequestHeaderMap`; never merely
- * removes one sent on the control), or strictly adds query pairs / body leaves.
+ * removes one sent on the control), or strictly adds query pairs / top-level body carriers (`bodyProbeAdditions`).
  */
 function authBypassRequestDifferential(
   control: ImpactStep,
@@ -3470,10 +3446,7 @@ function authBypassRequestDifferential(
     parseQueryMap(control.pathAndQuery),
     parseQueryMap(probe.pathAndQuery),
   )
-  const body = strictProbeAdditions(
-    collectBodyEntries(control.requestJson),
-    collectBodyEntries(probe.requestJson),
-  )
+  const body = bodyProbeAdditions(control, probe)
   if (query === null || body === null) return null
   const controlHeaders = canonicalRequestHeaderMap(control.requestHeaders)
   const probeHeaders = canonicalRequestHeaderMap(probe.requestHeaders)
@@ -3550,41 +3523,24 @@ function verifyAuthBypassReceipt(
   allEntries: readonly ReceiptTranscriptEntry[] = [...entriesById.values()],
 ): ReceiptVerification {
   const rule = 'auth_bypass' as const
-  if (receipt.exchangeIds.length < 2) {
-    return reject(
-      receipt,
-      rule,
-      'An auth_bypass receipt requires a denied (401/403) control and a bypassing 2xx probe exchange.',
-    )
-  }
+  const no = (why: string): ReceiptVerification => reject(receipt, rule, why)
+  if (receipt.exchangeIds.length < 2)
+    return no('An auth_bypass receipt needs a denied (401/403) control and a bypassing 2xx probe.')
   const cited = receipt.exchangeIds.map(id => entriesById.get(id)!)
   const controls = cited.filter(entry => entry.step.arm === 'control')
   const probes = cited.filter(entry => entry.step.arm === 'probe')
-  if (controls.length === 0 || probes.length === 0) {
-    return reject(
-      receipt,
-      rule,
-      'An auth_bypass receipt requires at least one control arm and one probe arm.',
-    )
-  }
+  if (controls.length === 0 || probes.length === 0)
+    return no('An auth_bypass receipt requires at least one control arm and one probe arm.')
 
   const deniedControls = controls.filter(c => probes.some(p => authBypassDenies(c, p)))
-  if (deniedControls.length === 0) {
-    return reject(
-      receipt,
-      rule,
+  if (deniedControls.length === 0)
+    return no(
       'Auth bypass rejected: no 401 or 403 or anon path-leaving 3xx control on the target route (ungated routes are no bypass).',
     )
-  }
 
   const okProbes = probes.filter(entry => is2xxStatus(entry.step.status))
-  if (okProbes.length === 0) {
-    return reject(
-      receipt,
-      rule,
-      'Auth bypass rejected: no probe exchange succeeded with a 2xx status.',
-    )
-  }
+  if (okProbes.length === 0)
+    return no('Auth bypass rejected: no probe exchange succeeded with a 2xx status.')
 
   let matchedPair: {
     control: ReceiptTranscriptEntry
@@ -3610,10 +3566,11 @@ function verifyAuthBypassReceipt(
       control =>
         authBypassDenies(control, probe) &&
         routeOf(control.step) === probeRoute &&
-        control.step.method.toUpperCase() === probeMethod,
+        control.step.method.toUpperCase() === probeMethod &&
+        bindEvidence([entryOperationRequirement(probe, control)]).bound,
     )
     if (sameRouteControls.length === 0) {
-      lastRejection = `No 401/403 or anon path-leaving 3xx control on the same route and method (${probeMethod} ${probeRoute}).`
+      lastRejection = `No 401/403 or anon path-leaving 3xx control on the same route, method and operation (${probeMethod} ${probeRoute}).`
       continue
     }
     for (const control of sameRouteControls) {
@@ -3715,9 +3672,7 @@ function verifyAuthBypassReceipt(
     if (matchedPair) break
   }
 
-  if (!matchedPair) {
-    return reject(receipt, rule, lastRejection)
-  }
+  if (!matchedPair) return reject(receipt, rule, lastRejection)
 
   return {
     confirmed: true,

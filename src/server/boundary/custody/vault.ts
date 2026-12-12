@@ -17,9 +17,8 @@ import { loadKeyring, type KeyringLoad } from '../../core/result/stage-result.ts
 import {
   isIpLiteralHost, isMultiTenantPublicSuffix, normalizeHostname, registrableApex,
 } from '../../public-suffix.ts'
-import {
-  readPersonaExtraHeadersFile, writePersonaExtraHeadersFile,
-} from './persona-extra-headers.ts'
+import { readPersonaExtraHeadersFile, writePersonaExtraHeadersFile } from './persona-extra-headers.ts'
+import { loginHeaderTemplates, resolveLoginPersonaExtraHeaders, withLoginEmailCanary } from './vault-login-headers.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
@@ -134,7 +133,7 @@ function writeProjectPersona(
     const credentialId = 'persona-' + randomUUID()
     const path = join(dir, credentialId)
 
-    const canaryMarkers = [...input.canaryMarkers]
+    let canaryMarkers = [...input.canaryMarkers]
     let fileBody: string
     let storedLoginConfig: PersonaLoginConfig | null = null
     let initialBrowserBundle: BrowserStorageBundle | null = null
@@ -168,9 +167,7 @@ function writeProjectPersona(
           ...restLoginConfig,
           ...(email ? { email } : {}),
         }
-        if (email && !canaryMarkers.some(m => m.toLowerCase() === email.toLowerCase()) && canaryMarkers.length < 16) {
-          canaryMarkers.push(email)
-        }
+        canaryMarkers = withLoginEmailCanary(storage, input.handle, canaryMarkers, email)
         const payload: LoginCredentialFilePayload = {
           v: 1,
           email,
@@ -182,9 +179,10 @@ function writeProjectPersona(
       fileBody = input.secret.trim()
     }
 
+    const headerTemplates = input.authKind === 'login' ? loginHeaderTemplates(extraHeaders) : extraHeaders
     writeFileSync(path, fileBody, { mode: 0o600, flag: 'wx' })
     chmodSync(path, 0o600)
-    if (input.authKind !== 'login') writePersonaExtraHeadersFile(path, extraHeaders)
+    writePersonaExtraHeadersFile(path, headerTemplates)
     const dedupedAllowlist = [...new Set(input.originAllowlist)]
     if (initialBrowserBundle) {
       try {
@@ -286,7 +284,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
       )
     }
 
-    const canaryMarkers = [...(input.canaryMarkers ?? existing.canaryMarkers)]
+    let canaryMarkers = [...(input.canaryMarkers ?? existing.canaryMarkers)]
     let storedLoginConfig: PersonaLoginConfig | null = null
     let newFileBody: string | null = null
     let nextBrowserBundle: BrowserStorageBundle | null = null
@@ -314,9 +312,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
           ...restLoginConfig,
           ...(email ? { email } : {}),
         }
-        if (email && !canaryMarkers.some(m => m.toLowerCase() === email.toLowerCase()) && canaryMarkers.length < 16) {
-          canaryMarkers.push(email)
-        }
+        canaryMarkers = withLoginEmailCanary(storage, existing.handle, canaryMarkers, email)
         if (hasNewSecret) {
           let password = rawSecret
           if (nextIsImported) {
@@ -645,6 +641,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
             if (tok && !history.includes(tok)) history.push(tok)
           }
         }
+        const extraHeaders = resolveLoginPersonaExtraHeaders(storage, row, path, sessionRead?.session ?? null)
         map.set(row.handle, {
           id: row.id,
           handle: row.handle,
@@ -655,6 +652,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
           authKind: row.authKind,
           headerName: row.headerName,
           loginConfig: row.loginConfig ?? null,
+          ...(extraHeaders ? { extraHeaders } : {}),
           ...(bundle.livenessCalibration ? { livenessCalibration: bundle.livenessCalibration } : {}),
           credentialId: row.credentialId,
           secret: sessionRead?.session.value ?? history[0] ?? 'browser_session',
@@ -674,6 +672,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
       const allowEmptyEmail = canonicalPersonaLoginAdapter(row.loginConfig?.adapter) === 'imported'
       const { password, mtimeMs, ino } = readLoginCredentialFile(path, { allowEmptyEmail })
       const history: string[] = [password]
+      const extraHeaders = resolveLoginPersonaExtraHeaders(storage, row, path, sessionRead?.session ?? null)
       if (sessionRead) {
         if (sessionRead.session.value && !history.includes(sessionRead.session.value)) {
           history.push(sessionRead.session.value)
@@ -706,6 +705,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
         sessionMtimeMs: sessionRead?.mtimeMs,
         sessionIno: sessionRead?.ino,
         session: sessionRead?.session ?? null,
+        ...(extraHeaders ? { extraHeaders } : {}),
       })
       continue
     }

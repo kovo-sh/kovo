@@ -52,6 +52,9 @@ interface ModuleIr {
   readonly imports: ReadonlyMap<string, string>
   readonly reexports: ReadonlyMap<string, string>
   readonly fns: readonly FnNode[]
+  /** Top-level function-like nodes by name (class methods as `Class.method`), for the per-selection scan. */
+  readonly nodes: ReadonlyMap<string, ts.Node>
+  readonly sf: ts.SourceFile
   readonly importsBindingModule: boolean
 }
 type SourceOf = (file: string) => string | null
@@ -132,6 +135,10 @@ function moduleIr(file: string, text: string): ModuleIr {
           (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))
         )
           locals.set(d.name.text, d.initializer)
+    } else if (ts.isClassDeclaration(stmt) && stmt.name) {
+      for (const m of stmt.members)
+        if (ts.isMethodDeclaration(m) && m.body && ts.isIdentifier(m.name))
+          locals.set(`${stmt.name.text}.${m.name.text}`, m)
     }
   }
   const fns: FnNode[] = []
@@ -153,7 +160,7 @@ function moduleIr(file: string, text: string): ModuleIr {
     ts.forEachChild(node, visit)
     fns.push({ id: `${file}::${name}`, name, cites, refs })
   }
-  return { imports, reexports, fns, importsBindingModule }
+  return { imports, reexports, fns, nodes: locals, sf, importsBindingModule }
 }
 
 /** Imported predicates whose call result decides a branch (if / ternary / `!` / `&&` / `||`) in a closure. */
@@ -202,11 +209,215 @@ function decisionDelegates(file: string, text: string, rootFn: string): Set<stri
   return out
 }
 
+/**
+ * Per-selection scan (BH85). A selection is a raw comparison (`===` / `!==` / `==` / `!=`) of two request-identity
+ * projections drawn from distinct roots (two exchanges, steps or facts): a read of a `method` / `route` /
+ * `pathAndQuery` / `operationKey` / `opId` field, a call, normalizer or local that carries one, or a helper whose
+ * returned value projects one. A raw comparator (a helper whose returned value is such an unbound comparison, e.g.
+ * `sameRoute`) makes every call of it a selection too. A selection binds only when a sibling `&&` conjunct reaches the
+ * binding layer; an `||` alternative or a binding elsewhere in the function never does (the per-function gap).
+ */
+const IDENTITY_FIELD_RE = /^(?:method|route|pathAndQuery|operationKey|opId)$/
+const EQUALITY_OPS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+])
+interface Selection {
+  readonly fn: string
+  readonly line: number
+  readonly bound: boolean
+}
+const unwrap = (e: ts.Node): ts.Node =>
+  ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)
+    ? unwrap(e.expression)
+    : e
+const rootOf = (e: ts.Node): string => {
+  let n = unwrap(e)
+  while (
+    ts.isPropertyAccessExpression(n) ||
+    ts.isElementAccessExpression(n) ||
+    ts.isCallExpression(n)
+  )
+    n = unwrap(n.expression)
+  return ts.isIdentifier(n) ? n.text : ''
+}
+const isLogical = (n: ts.Node, op: ts.SyntaxKind): n is ts.BinaryExpression =>
+  ts.isBinaryExpression(n) && n.operatorToken.kind === op
+
+function scanSelections(
+  files: readonly string[],
+  irOf: (file: string) => ModuleIr | null,
+  canonical: (id: string) => string,
+  reachesLayer: (id: string) => boolean,
+  skip: (id: string) => boolean,
+): Selection[] {
+  const refOf = (file: string, name: string): string | null => {
+    const ir = irOf(file)
+    if (!ir) return null
+    const raw = ir.nodes.has(name) ? `${file}::${name}` : ir.imports.get(name)
+    return raw ? canonical(raw) : null
+  }
+  const nodeOf = (id: string): ts.Node | undefined => {
+    const sep = id.lastIndexOf('::')
+    return irOf(id.slice(0, sep))?.nodes.get(id.slice(sep + 2))
+  }
+  const fileOf = (id: string): string => id.slice(0, id.lastIndexOf('::'))
+  const projectorMemo = new Map<string, boolean>()
+  /** Root of a request-identity projection (`''` = unknown root), `null` when `e` projects none. */
+  const project = (
+    file: string,
+    e0: ts.Node,
+    locals: ReadonlyMap<string, string>,
+  ): string | null => {
+    const e = unwrap(e0)
+    if (ts.isPropertyAccessExpression(e))
+      return IDENTITY_FIELD_RE.test(e.name.text) ? rootOf(e.expression) : null
+    if (ts.isElementAccessExpression(e)) return project(file, e.expression, locals)
+    if (
+      isLogical(e, ts.SyntaxKind.QuestionQuestionToken) ||
+      isLogical(e, ts.SyntaxKind.BarBarToken)
+    )
+      return project(file, e.left, locals) ?? project(file, e.right, locals)
+    if (ts.isIdentifier(e))
+      return locals.get(e.text) ?? (IDENTITY_FIELD_RE.test(e.text) ? '' : null)
+    if (!ts.isCallExpression(e)) return null
+    if (ts.isPropertyAccessExpression(e.expression)) {
+      const receiver = project(file, e.expression.expression, locals)
+      if (receiver !== null) return receiver
+    }
+    for (const arg of e.arguments) {
+      const r = project(file, arg, locals)
+      if (r !== null) return r
+    }
+    const ref = ts.isIdentifier(e.expression) ? refOf(file, e.expression.text) : null
+    return ref && isProjector(ref) ? (e.arguments[0] ? rootOf(e.arguments[0]) : '') : null
+  }
+  const localsOf = (file: string, fn: ts.Node): Map<string, string> => {
+    const decls: Array<readonly [string, ts.Expression]> = []
+    const out = new Map<string, string>()
+    const visit = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) && n.initializer) {
+        if (ts.isIdentifier(n.name)) decls.push([n.name.text, n.initializer])
+        else
+          for (const el of n.name.elements) {
+            if (!ts.isBindingElement(el) || !ts.isIdentifier(el.name)) continue
+            const key =
+              el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName : el.name
+            if (IDENTITY_FIELD_RE.test(key.text)) out.set(el.name.text, rootOf(n.initializer))
+          }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(fn)
+    for (let grew = true; grew;) {
+      grew = false
+      for (const [name, init] of decls) {
+        const r = out.has(name) ? null : project(file, init, out)
+        if (r !== null) grew = Boolean(out.set(name, r))
+      }
+    }
+    return out
+  }
+  /** Returned expressions of a function-like node (its concise body, or each `return` outside nested functions). */
+  const returnsOf = (fn: ts.Node): ts.Node[] => {
+    const body = (fn as ts.FunctionLikeDeclaration).body
+    if (!body) return []
+    if (!ts.isBlock(body)) return [body]
+    const out: ts.Node[] = []
+    const visit = (n: ts.Node): void => {
+      if (ts.isFunctionLike(n)) return
+      if (ts.isReturnStatement(n) && n.expression) out.push(n.expression)
+      ts.forEachChild(n, visit)
+    }
+    ts.forEachChild(body, visit)
+    return out
+  }
+  function isProjector(id: string): boolean {
+    if (!projectorMemo.has(id)) {
+      projectorMemo.set(id, false)
+      const node = nodeOf(id)
+      const locals = node ? localsOf(fileOf(id), node) : new Map<string, string>()
+      const hit = node ? returnsOf(node).some(r => project(fileOf(id), r, locals) !== null) : false
+      projectorMemo.set(id, hit)
+    }
+    return projectorMemo.get(id)!
+  }
+  /** Climb `!` / parens / `&&` / `||`: bound only when a sibling `&&` conjunct reaches the binding layer. */
+  const climb = (file: string, n: ts.Node): { bound: boolean; top: ts.Node } => {
+    const binds = (e: ts.Node): boolean => {
+      let hit = false
+      const visit = (x: ts.Node): void => {
+        if (hit) return
+        const ref = ts.isIdentifier(x) ? refOf(file, x.text) : null
+        if (ref && reachesLayer(ref)) hit = true
+        else ts.forEachChild(x, visit)
+      }
+      visit(e)
+      return hit
+    }
+    let cur = n
+    for (;;) {
+      const p = cur.parent
+      const and = isLogical(p, ts.SyntaxKind.AmpersandAmpersandToken)
+      if (and && binds(p.left === cur ? p.right : p.left)) return { bound: true, top: p }
+      if (
+        and ||
+        isLogical(p, ts.SyntaxKind.BarBarToken) ||
+        ts.isParenthesizedExpression(p) ||
+        (ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken)
+      )
+        cur = p
+      else return { bound: false, top: cur }
+    }
+  }
+  const ids = files.flatMap(f => [...(irOf(f)?.nodes.keys() ?? [])].map(n => `${f}::${n}`))
+  const comparators = new Set<string>()
+  const scan = (): Selection[] => {
+    const out: Selection[] = []
+    for (const id of ids.filter(x => !skip(x))) {
+      const file = fileOf(id),
+        node = nodeOf(id)!,
+        locals = localsOf(file, node),
+        returned = new Set(returnsOf(node))
+      const visit = (n: ts.Node): void => {
+        let hit = false
+        if (ts.isBinaryExpression(n) && EQUALITY_OPS.has(n.operatorToken.kind)) {
+          const l = project(file, n.left, locals)
+          const r = l === null ? null : project(file, n.right, locals)
+          hit = l !== null && r !== null && (l === '' || r === '' || l !== r)
+        } else if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+          const ref = refOf(file, n.expression.text)
+          hit = ref !== null && comparators.has(ref)
+        }
+        if (hit) {
+          const { bound, top } = climb(file, n)
+          if (!bound && returned.has(top)) comparators.add(id)
+          const line = irOf(file)!.sf.getLineAndCharacterOfPosition(n.getStart()).line + 1
+          out.push({ fn: id, line, bound })
+        }
+        ts.forEachChild(n, visit)
+      }
+      visit(node)
+    }
+    return out
+  }
+  for (let size = -1; size !== comparators.size;) {
+    size = comparators.size
+    scan()
+  }
+  return scan()
+}
+
 interface Coverage {
   readonly layer: ReadonlySet<string>
   readonly sites: readonly string[]
   readonly bound: ReadonlySet<string>
   readonly oracleFilesWithoutImport: readonly string[]
+  readonly selections: readonly Selection[]
+  /** Functions holding at least one selection that does not bind (sorted, unique). */
+  readonly unboundSelections: readonly string[]
 }
 
 /** Derive sites, the binding layer and reachability over `files` (plus any file their imports name). */
@@ -252,6 +463,21 @@ function analyzeCoverage(
   const sites = new Set(registeredEvaluators)
   for (const fn of fnById.values()) if (SITE_NAME_RE.test(fn.name) && fn.cites) sites.add(fn.id)
   const sorted = [...sites].sort()
+  // The binding implementation (layer members and everything they call) and the primitive's own module are no sites.
+  const implementation = new Set<string>()
+  const pending = [...layer]
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    if (implementation.has(id)) continue
+    implementation.add(id)
+    pending.push(...[...(fnById.get(id)?.refs ?? [])].map(ref => canonical(ref)))
+  }
+  const selections = scanSelections(
+    files,
+    irOf,
+    canonical,
+    id => reaches(id, new Set()),
+    id => implementation.has(id) || id.startsWith(`${BINDING_MODULE}::`),
+  )
   return {
     layer,
     sites: sorted,
@@ -259,6 +485,8 @@ function analyzeCoverage(
     oracleFilesWithoutImport: files
       .filter(f => f.startsWith(ORACLE_DIR) && irOf(f)?.importsBindingModule === false)
       .sort(),
+    selections,
+    unboundSelections: [...new Set(selections.filter(x => !x.bound).map(x => x.fn))].sort(),
   }
 }
 
@@ -347,15 +575,41 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
       'citation sites that neither reach bindEvidence nor carry an exemption reason (bind them)',
     )
     assert.deepEqual(
-      exempt.filter(id => !unbound.includes(id)),
+      exempt.filter(id => !unbound.includes(id) && !cov.unboundSelections.includes(id)),
       [],
       `stale ${BASELINE_REL} exemptions (now bound, renamed or deleted): prune them`,
     )
+  })
+
+  it('every request-identity selection binds through the layer, is exempt, or is a ticketed residual (exact)', () => {
+    const exempt = new Set(Object.keys(baseline.exempt))
     const residual = Object.keys(baseline.residualSelections).sort()
+    assert.ok(cov.selections.length >= 150, `derived only ${cov.selections.length} selections`)
+    assert.ok(
+      cov.selections.some(x => x.bound),
+      'no bound selection derived',
+    )
     assert.deepEqual(
-      residual.filter(id => !cov.bound.has(id)),
+      cov.unboundSelections.filter(id => !exempt.has(id) && !residual.includes(id)),
       [],
-      'residualSelections must name bound sites (an unbound site needs a binding or an exemption)',
+      'raw method/route/path/operation selections outside bindEvidence: bind them, or exempt / ticket them',
+    )
+    assert.deepEqual(
+      residual.filter(id => exempt.has(id) || !cov.unboundSelections.includes(id)),
+      [],
+      `stale or doubly listed ${BASELINE_REL} residualSelections (now bound, renamed or exempt): prune them`,
+    )
+    // Residual and exemption reasons pin the exact count, so a new raw selection inside a listed function still fails.
+    const reasonOf = (id: string): string =>
+      baseline.residualSelections[id] ?? baseline.exempt[id] ?? ''
+    const counted = cov.unboundSelections.filter(id => {
+      const n = cov.selections.filter(x => x.fn === id && !x.bound).length
+      return !reasonOf(id).includes(`${n} raw selection${n === 1 ? '' : 's'} `)
+    })
+    assert.deepEqual(
+      counted,
+      [],
+      'residual / exempt reasons must state the exact unbound selection count',
     )
   })
 
@@ -425,5 +679,43 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
     )
     assert.ok(got.bound.has(ids(`${SUPPORT}fixture-transitive.ts`, 'selectFixtureReadback')))
     assert.deepEqual(got.oracleFilesWithoutImport, [`${ORACLE_DIR}fixture-unbound.ts`])
+  })
+
+  it('the per-selection scan flags raw request-identity selections even in a function that binds elsewhere', () => {
+    const file = `${ORACLE_DIR}fixture-selection.ts`
+    const fixture = new Map<string, string>([
+      [BINDING_MODULE, repoSource(BINDING_MODULE)!],
+      [
+        file,
+        "import { bindEvidence } from '../support/evidence-binding.ts'\n" +
+          'const routeOf = s => s.route ?? s.pathAndQuery\n' +
+          'const sameRouteRaw = (a, b) => routeOf(a) === routeOf(b)\n' +
+          // Reaches bindEvidence once, but selects the denial by a raw comparator: the per-function guard passed it.
+          'export function selectFixtureDenial(r) {\n' +
+          '  return bindEvidence([]).bound && r.steps.find(s => sameRouteRaw(s, r.claim))\n}\n' +
+          'export function findFixtureMethod(r) { return r.steps.find(s => s.method === r.claim.method || r.loose) }\n' +
+          'export function findFixtureBound(r) {\n' +
+          '  return r.steps.find(s => s.method === r.claim.method && bindEvidence([]).bound)\n}\n' +
+          "export function findFixtureLiteral(r) { return r.steps.find(s => s.method === 'GET' && s.route === s.route) }\n",
+      ],
+    ])
+    const got = analyzeCoverage([file], f => fixture.get(f) ?? null, [])
+    const fns = (bound: boolean) => [
+      ...new Set(got.selections.filter(x => x.bound === bound).map(x => x.fn.split('::')[1])),
+    ]
+    assert.deepEqual(got.unboundSelections, [
+      `${file}::findFixtureMethod`,
+      `${file}::sameRouteRaw`,
+      `${file}::selectFixtureDenial`,
+    ])
+    assert.ok(
+      got.bound.has(`${file}::selectFixtureDenial`),
+      'the per-function guard alone passes it',
+    )
+    assert.deepEqual(fns(true), ['findFixtureBound'])
+    assert.ok(
+      !fns(false).includes('findFixtureLiteral'),
+      'a literal or same-root comparison selects nothing',
+    )
   })
 })

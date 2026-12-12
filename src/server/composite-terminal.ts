@@ -19,6 +19,8 @@ import {
   resolveRoleMutationAnchor,
   withDeniedControlRetryHint,
 } from './kernel/support/conversion-guards.ts'
+import { isVolatileStateKey } from './kernel/oracles/effect-typing.ts'
+import { isVolatileTransportHeader } from './kernel/support/request-credentials.ts'
 import { isOwnerTenantKey } from './kernel/support/tenant-nouns.ts'
 import { isCleanDeniedExactTextTerminalControl } from './kernel/support/text-export-evidence.ts'
 import {
@@ -1608,13 +1610,43 @@ export const isBoundModeAReplay = (
   )
 }
 
+/** Stable by name only: a repeated key keeps its wire order (first-value servers read a different view). */
+const sortedPairs = (
+  es: Iterable<[string, string]>,
+  isVolatile: (k: string) => boolean,
+): string[][] =>
+  [...es]
+    .map(([k, v]) => [tl(k), isVolatile(tl(k)) ? '' : v.trim()])
+    .sort(([a = ''], [b = '']) => (a < b ? -1 : a > b ? 1 : 0))
+/** Cache-buster query key: volatile state AND dropped from the non-auth query (never a view selector like `version`). */
+const isCacheBusterKey = (k: string): boolean =>
+  isVolatileStateKey(k) && canonicalNonAuthQuery(`?${encodeURIComponent(k)}=1`) === ''
+/**
+ * BH84: a body-less read of the bare record (never a sub-resource), keyed on its exact view: origin, method, raw path
+ * (case and `;` parameters kept), every query and request-header value (credentials included) in wire order per name,
+ * except cache-buster query keys and volatile transport headers, so only same-view reads pair.
+ */
 const observedReadKey = (e: Entry, recId: string): string | null => {
-  const segs = segsOf(e)
+  const segs = segsOf(e),
+    rec = segs && identityRecordOf(segs),
+    raw = rawPath(e).split('#', 1)[0]!,
+    qi = raw.includes('?') ? raw.indexOf('?') : raw.length,
+    path = raw.slice(0, qi),
+    q = raw.slice(qi + 1)
   return segs &&
     is2xx(e.step.status) &&
     stepReadsState(e.step) &&
-    identityRecordOf(segs)?.id === recId
-    ? epKeyOf(e, segs)
+    e.step.requestJson === undefined &&
+    !e.step.requestBody &&
+    rec?.id === recId &&
+    rec.base === segs.join('/')
+    ? JSON.stringify([
+        e.origin ?? '',
+        e.step.method.trim().toUpperCase(),
+        path,
+        sortedPairs(new URLSearchParams(q).entries(), isCacheBusterKey),
+        sortedPairs(Object.entries(e.step.requestHeaders ?? {}), isVolatileTransportHeader),
+      ])
     : null
 }
 
@@ -1628,6 +1660,99 @@ const hasStateDelta = (a: Entry, b: Entry): boolean => {
     fb = stateFpOf(b)
   return fa !== null && fb !== null && fa !== fb && respTextOf(a) !== respTextOf(b)
 }
+type Fields = ReadonlyArray<readonly [string, string]>
+/**
+ * BH84: the scalar members `t`'s decoded request body wrote; null (fail closed) when none, any is non-scalar, or any
+ * argument sits outside the body (query) or past the codec's slot ceiling.
+ */
+const writtenFieldsOf = (t: Entry): Fields | null => {
+  const d = decodeEntryRequest(t),
+    es = Object.entries(d.args),
+    slots = d.argSlots.filter(s => s.location !== 'path')
+  return es.length > 0 &&
+    slots.length === es.length &&
+    slots.every(s => s.location === 'body') &&
+    es.every(([, v]) => v !== null && typeof v !== 'object')
+    ? es.map(([k, v]) => [k, String(v)] as const)
+    : null
+}
+const objOf = (v: unknown): Record<string, unknown> | null =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+const fieldOf = (e: Entry, k: string): string | null => {
+  const r = objOf(parsedJsonOf(e)),
+    v = r && Object.hasOwn(r, k) ? r[k] : null
+  return v !== null && typeof v !== 'object' && v !== undefined ? String(v) : null
+}
+const reflectsAll = (e: Entry, f: Fields): boolean => f.every(([k, v]) => fieldOf(e, k) === v)
+/** BH84: `bl` showed every written field with another value (case/space-insensitive), `rb` each at its requested one. */
+const hasWrittenFieldDelta = (bl: Entry, rb: Entry, f: Fields): boolean =>
+  reflectsAll(rb, f) &&
+  f.every(([k, v]) => {
+    const b = fieldOf(bl, k)
+    return b !== null && tl(b) !== tl(v)
+  })
+/**
+ * BH84: the request carries any written value (case-insensitive): as text in the decoded args or raw body, or as an
+ * exact token of a header value (credentials included) or, when `withPath`, of the decoded path.
+ */
+const requestCarries = (w: Entry, xs: readonly string[], withPath = false): boolean => {
+  const txt = tl(JSON.stringify(decodeEntryRequest(w).args) + (w.step.requestBody ?? '')),
+    toks = [
+      ...Object.values(w.step.requestHeaders ?? {}),
+      withPath ? decSeg(rawPath(w).split('?', 1)[0]!) : '',
+    ].flatMap(v => tl(v).split(/[\s/;=,&]/))
+  return xs.some(x => txt.includes(tl(x)) || toks.includes(tl(x)))
+}
+/** BH84: `w` started at or after `rb`'s host-recorded end (no end recorded: ordering alone decides). */
+const startsAfterEnd = (w: Entry, rb: Entry): boolean => {
+  const { startedAt: s0, endedAt: e1, durationMs: d } = rb.step,
+    end = isNum(e1) ? e1 : isNum(s0) && isNum(d) ? s0 + d : null,
+    ws = w.step.startedAt
+  return end === null || (isNum(ws) && ws >= end)
+}
+/** BH84: a trivial-bodied denial whose response text names neither the record nor any written value. */
+const isBareDenial = (w: Entry, recId: string, f: Fields): boolean => {
+  const txt = tl(respTextOf(w))
+  return (
+    isHttpDeniedOrNotFound(w.step.status) &&
+    isTrivialBody(w) &&
+    [recId, ...f.map(([, v]) => v)].every(x => !txt.includes(tl(x)))
+  )
+}
+/**
+ * BH84: any exchange other than `t` in (or unordered against) the bl..rb window may own the delta (a read method can
+ * still write), unless it is a cited (or `t`'s actor's) bare denial or an observer re-read (`bl` and `rb` included)
+ * carrying no written value and consistent with `t` causing the change (pre-`t`: still the old values; post-`t`:
+ * already the requested ones). Before `bl`, any write (it may be queued and land late, in any value form) or a read
+ * carrying a written value owns it too.
+ */
+const hasInterveningExchange = (
+  t: Entry,
+  bl: Entry,
+  rb: Entry,
+  key: string,
+  recId: string,
+  f: Fields,
+  cited: StrSet,
+  all: readonly Entry[],
+  p: RoleMutationProtectedEffectContext,
+): boolean => {
+  const vals = f.map(([, v]) => v)
+  return all.some(w => {
+    if (w.exchangeId === t.exchangeId || (isStrictlyAfter(w, rb) && startsAfterEnd(w, rb)))
+      return false
+    if (isBareDenial(w, recId, f) && (cited.has(w.exchangeId) || p.sameActor(w, t))) return false
+    if (isStrictlyAfter(bl, w)) return !stepReadsState(w.step) || requestCarries(w, vals, true)
+    return !(
+      observedReadKey(w, recId) === key &&
+      p.sameActor(w, rb) &&
+      !requestCarries(w, vals) &&
+      (isStrictlyAfter(w, t)
+        ? reflectsAll(w, f)
+        : isStrictlyAfter(t, w) && hasWrittenFieldDelta(w, rb, f))
+    )
+  })
+}
 
 const isThirdPartyMutation = (
   t: Entry,
@@ -1635,28 +1760,37 @@ const isThirdPartyMutation = (
   pool: readonly Entry[],
   all: readonly Entry[],
   p: RoleMutationProtectedEffectContext,
-): boolean =>
-  Boolean(recId) &&
-  !isSelfLinkedRecord(t, recId, all, p) &&
-  pool.some(rb => {
-    const key = observedReadKey(rb, recId)
-    return (
-      Boolean(key) &&
-      !p.sameActor(rb, t) &&
-      isSubstRoleRb(rb, t, p) &&
-      pool.some(
-        bl =>
-          bl.exchangeId !== rb.exchangeId &&
-          isCtrlArm(bl) &&
-          isStrictlyAfter(t, bl) &&
-          originsAgree(bl, rb) &&
-          isAuthEx(bl, p) &&
-          p.sameActor(bl, rb) &&
-          observedReadKey(bl, recId) === key &&
-          hasStateDelta(bl, rb),
+): boolean => {
+  const f = writtenFieldsOf(t),
+    cited = new Set(pool.map(e => e.exchangeId))
+  return (
+    Boolean(recId && f) &&
+    is2xx(t.step.status) &&
+    f!.every(([k, v]) => [null, v].includes(fieldOf(t, k))) &&
+    !isSelfLinkedRecord(t, recId, all, p) &&
+    pool.some(rb => {
+      const key = observedReadKey(rb, recId)
+      return (
+        Boolean(key) &&
+        !p.sameActor(rb, t) &&
+        isSubstRoleRb(rb, t, p) &&
+        pool.some(
+          bl =>
+            bl.exchangeId !== rb.exchangeId &&
+            isCtrlArm(bl) &&
+            isStrictlyAfter(t, bl) &&
+            originsAgree(bl, rb) &&
+            isAuthEx(bl, p) &&
+            p.sameActor(bl, rb) &&
+            observedReadKey(bl, recId) === key &&
+            hasStateDelta(bl, rb) &&
+            hasWrittenFieldDelta(bl, rb, f!) &&
+            !hasInterveningExchange(t, bl, rb, key!, recId, f!, cited, all, p),
+        )
       )
-    )
-  })
+    })
+  )
+}
 
 /** Universal role-mint invariant: identity/role mutations confirm only via a verified protected-effect exercise or third-party mutation. */
 export function evaluateRoleMutationProtectedEffectGuard(

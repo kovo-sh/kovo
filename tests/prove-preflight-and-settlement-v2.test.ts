@@ -407,7 +407,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       await kovo.post('anonymous', url, { form: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
       const headers = { origin: 'https://fixture-d.invalid' }
-      await kovo.post('victim', url, { form: { displayName: c }, headers, role: 'probe' })
+      await kovo.post('victim', url, { form: { displayName: c }, headers, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
     // attested browser-ambient even with a CSRF token in the control's body; the token is the one the target

@@ -19,6 +19,7 @@ import {
   isPrincipalCredentialHeader,
 } from '../core/http/credential-headers.ts'
 import {
+  bodyProbeAdditions,
   isNonTransportRequestHeader,
   normalizeRequestCarrier,
   swapsQueryObjectId,
@@ -308,11 +309,11 @@ export const specDeclaresDeniedControl = (spec: OracleSpec): boolean =>
 /** `entry` carries no actor, session, capability or host wire credential (persona, jar, vault, caller auth, cookie). */
 function isCredentialFreeOn(
   entry: ControlLegitimacyExchange,
-  method: string,
-  route: string,
+  targetMethod: string,
+  targetRoute: string,
 ): boolean {
-  if ((entry.method ?? '').toUpperCase() !== method.toUpperCase()) return false
-  if (normalizeRoutePath(entry.route ?? entry.pathAndQuery) !== normalizeRoutePath(route))
+  if ((entry.method ?? '').toUpperCase() !== targetMethod.toUpperCase()) return false
+  if (normalizeRoutePath(entry.route ?? entry.pathAndQuery) !== normalizeRoutePath(targetRoute))
     return false
   if (normalizedAuthHandle(entry.actorHandle) !== null) return false
   if (entry.sessionId || capsOf(entry).length > 0) return false
@@ -365,8 +366,9 @@ function dropsProbeElement(
 /**
  * True when `entry` is a bare anonymous request on `method + route` (`R3-17`, structural, wordlist-free): credential-free,
  * zero non-transport request headers (any name outside `TRANSPORT_HEADERS` / volatile trace headers may carry a
- * credential or bypass, even when shared with the probe), and every query pair and body it sends is also sent,
- * byte-identical, by `probe`. With no `probe` it sends no query pair or body at all.
+ * credential or bypass, even when shared with the probe), and every query pair it sends is also sent, byte-identical, by
+ * `probe`; its body is `probe`'s, or `probe`'s minus top-level carriers (`bodyProbeAdditions`). With no `probe` it sends
+ * no query pair or body at all.
  */
 export function isBareAnonymousAblationExchange(
   entry: ControlLegitimacyExchange,
@@ -383,7 +385,11 @@ export function isBareAnonymousAblationExchange(
     pq.splice(i, 1)
   }
   const eb = requestBodyKey(entry)
-  return eb === '' || eb === requestBodyKey(probe)
+  return (
+    eb === '' ||
+    eb === requestBodyKey(probe) ||
+    (probe !== null && bodyProbeAdditions(entry, probe) === true)
+  )
 }
 
 /** Ablation arm of `probe`: a bare anonymous request that drops >= 1 probe element (never the probe replayed). */

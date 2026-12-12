@@ -872,3 +872,48 @@ export function isBooleanDifferentialEchoOnly(
     (probeRaw.includes(param) && controlRaw.includes(param))
   )
 }
+
+/** Request payload arms compared by `bodyProbeAdditions` (`requestBody` is the raw wire text when not JSON). */
+export interface RequestPayload {
+  readonly requestJson?: unknown
+  readonly requestBody?: string | null
+}
+
+/** Recursively key-sorted JSON (key order is no request difference; every leaf, at any depth, is compared). */
+const sortedJson = (v: unknown): string =>
+  JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0)))
+      : x,
+  )
+
+/**
+ * Body probe additions (`BH85`, structural, key-name free): `null` unless the probe payload equals the control's after
+ * dropping probe-added top-level carriers (a key the control lacks or leaves empty whose value is a primitive or a flat
+ * object of them). Nested wrappers, a changed subtree, raw form / GraphQL text or a leaf past any walk never hide another
+ * operation; JSON never matches raw. Else whether the probe adds >= 1 non-empty carrier value.
+ */
+export function bodyProbeAdditions(control: RequestPayload, probe: RequestPayload): boolean | null {
+  const raw = (st: RequestPayload): string | null =>
+    st.requestJson === undefined && st.requestBody ? st.requestBody : null
+  if (raw(control) !== null || raw(probe) !== null)
+    return raw(control) === raw(probe) ? false : null
+  const ctl = control.requestJson ?? {}
+  const prb = probe.requestJson ?? {}
+  const plain = (v: unknown): v is Record<string, unknown> =>
+    v !== null && typeof v === 'object' && !Array.isArray(v)
+  if (!plain(ctl) || !plain(prb)) return sortedJson(ctl) === sortedJson(prb) ? false : null
+  const filled = (v: unknown): boolean => v !== null && String(v).trim().length > 0
+  const leaf = (v: unknown): boolean => v === null || typeof v !== 'object'
+  const ctlRest = { ...ctl }
+  const prbRest = { ...prb }
+  let added = false
+  for (const [k, v] of Object.entries(prb)) {
+    if (Object.hasOwn(ctl, k) && !(leaf(ctl[k]) && !filled(ctl[k]))) continue
+    if (!leaf(v) && !(plain(v) && Object.values(v).every(leaf))) return null
+    added ||= (plain(v) ? Object.values(v) : [v]).some(filled)
+    delete ctlRest[k]
+    delete prbRest[k]
+  }
+  return sortedJson(ctlRest) === sortedJson(prbRest) ? added : null
+}

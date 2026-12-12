@@ -28,7 +28,7 @@ import {
   CLI_DEFAULT_BUDGET_REQUESTS, CLI_DEFAULT_LAB_HEALTH_PATH, CLI_DEFAULT_LAB_PORT, CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS,
   formatCliHelp, parseCliArgs, validateOriginForCli, type CliOptions,
 } from './lib/cli-args.ts'
-import { cliPersonaCreateInput, loadPersonaFile, type ParsedPersonaConfig } from './lib/cli-persona-file.ts'
+import { cliPersonaCreateInput, loadPersonaSpecs, type ParsedPersonaConfig } from './lib/cli-persona-file.ts'
 import { determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
 import { assertCliObjectPrototypeIntegrity, hardenCliProcess } from './lib/cli-process-hardening.ts'
@@ -155,7 +155,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
   // Validate personas upfront (strict 0600 check before touching SQLite).
   let parsedPersonas: ParsedPersonaConfig[]
   try {
-    parsedPersonas = opts.personas.map(p => loadPersonaFile(p, validatedOrigins, opts.localLab))
+    parsedPersonas = opts.personas.flatMap(p => loadPersonaSpecs(p, validatedOrigins, opts.localLab))
   } catch (err) {
     console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
     return 1
