@@ -120,6 +120,49 @@ describe('followFreshMergeWait', () => {
       w.lines.join('\n'),
     )
   })
+  test(
+    'a fresh module that keeps failing to import never hot-loops: one retry per poll, wait still lands',
+    { timeout: 5_000 },
+    async () => {
+      let loads = 0
+      let sleeps = 0
+      let reads = 0
+      const follow = createFreshMergeWait({
+        fingerprint: () => 'f'.repeat(40),
+        load: async () => {
+          if (++loads > 50) throw new Error('hot loop: reload retried without a poll in between')
+          throw new Error('fresh module mid-write')
+        },
+        initial: { fingerprint: 'e'.repeat(40), impl: staticDagWait },
+      })
+      const out = await follow({ lockTimeoutMs: 60_000, now: () => 0, say: () => {} }, step =>
+        step.impl.waitForTicket(BRANCH, SHA, {
+          readTicket: (): WaitTicket => ({
+            sha: SHA,
+            state: ++reads > 5 ? 'landed' : 'queued',
+            status: reads > 5 ? 'MERGED' : null,
+            reason: '',
+            logPath: null,
+          }),
+          kick: async () => ({ status: 'IDLE' }),
+          redLock: () => null,
+          sweepDriver: () => 'standing consumer pid=1',
+          backoffCapMs: 1,
+          outcome: (_b: string, status: string, exit: number): Outcome => ({ status, exit }),
+          say: () => {},
+          checkCode: step.checkCode,
+          now: () => 0,
+          sleep: async () => {
+            sleeps++
+          },
+          lockTimeoutMs: step.lockTimeoutMs,
+          lockPollMs: 1,
+        }),
+      )
+      assert.deepEqual(out, { status: 'MERGED', exit: 0 })
+      assert.ok(loads <= sleeps + 1, `${loads} reload attempts across ${sleeps} polls`)
+    },
+  )
 })
 
 describe('static guard: merge waits run only with the freshness check', () => {
