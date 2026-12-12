@@ -496,7 +496,7 @@ export function runBatch(opts, deps = {}) {
   const stdout = deps.stdout ?? process.stdout
   const stderr = deps.stderr ?? process.stderr
   const killGraceMs = deps.killGraceMs ?? KILL_GRACE_MS
-  const hooks = new Set()
+  const hooks = new Map() // in-flight --on-job-done hook promise -> job name
   const groups = new ProcessGroupSet(killGraceMs) // jobs + hooks: leader exit sweeps same-group stragglers
   const signalTarget = deps.signalTarget ?? process
   const logDir = resolveLogDir(opts, env)
@@ -542,7 +542,9 @@ export function runBatch(opts, deps = {}) {
       if (hooks.size > 0) {
         // Signals only get a short grace for in-flight hooks; a normal end waits up to HOOK_DRAIN_MS.
         const drainMs = reason === 'SIGTERM' || reason === 'SIGINT' ? killGraceMs : deps.hookDrainMs ?? HOOK_DRAIN_MS
-        await Promise.race([Promise.all([...hooks]), new Promise((r) => setTimeout(r, drainMs).unref?.())])
+        await Promise.race([Promise.all([...hooks.keys()]), new Promise((r) => setTimeout(r, drainMs).unref?.())])
+        // A hook still running here is reaped below: say so (its job otherwise just has no result).
+        for (const name of hooks.values()) stderr.write(`[run-batch] HOOK_DRAIN_TIMEOUT job=${name} drain_ms=${drainMs} (reaping)\n`)
       }
       await groups.reapAll() // undrained hooks + any grandchild still in a job/hook group: TERM -> grace -> KILL
       let exitCode = batchExitCode(jobs)
@@ -786,7 +788,7 @@ export function runBatch(opts, deps = {}) {
           r()
         })
       })
-      hooks.add(done)
+      hooks.set(done, job.name)
       done.then(() => hooks.delete(done))
     }
 
