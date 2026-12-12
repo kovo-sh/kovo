@@ -38,6 +38,13 @@ const { enqueueBranch } = await import(
   pathToFileURL(join(scripts, 'lib', 'merge-train-queue.mjs')).href
 )
 const NO_PUSH_LOCAL = { push: 'no-push', remoteGate: 'local', syncWarmFarm: false } as const
+/**
+ * Hang guard for the real merge-train subprocesses below (two full landings: preflight + kernel review + gate +
+ * push, plus the waiter's 2s ticket re-read). It only bounds a hang: correctness is asserted on queue/git state,
+ * never on latency, because that work takes ~2-6s idle and several times longer on a contended merge gate.
+ */
+const LIVENESS_MS = 45_000
+const TEST_TIMEOUT_MS = 2 * LIVENESS_MS
 
 test('ticketLanding: legacy tickets are defaults, malformed landings throw', () => {
   assert.deepEqual(ticketLanding(undefined), DEFAULT_LANDING)
@@ -211,7 +218,7 @@ function fixture(t: TestContext) {
 
 test(
   'standing consumer: a KOVO_MERGE_NO_PUSH + --remote-gate local ticket lands unpushed on a local gate; a default ticket still pushes',
-  { timeout: 5000 },
+  { timeout: TEST_TIMEOUT_MS },
   async t => {
     const f = fixture(t)
     const { child: daemon } = spawnDisposable(
@@ -228,7 +235,7 @@ test(
     daemon.stderr!.setEncoding('utf8').on('data', c => (daemonErr += c))
     const closed = once(daemon, 'exit')
     const standing = standingConsumerPath(f.state)
-    const registered = performance.now() + 2000
+    const registered = performance.now() + LIVENESS_MS
     while (liveStandingConsumer(standing)?.pid !== daemon.pid) {
       assert.ok(
         daemon.exitCode === null && performance.now() < registered,
@@ -256,12 +263,14 @@ test(
     const land = { stdout: '', stderr: '' }
     lander.stdout!.setEncoding('utf8').on('data', c => (land.stdout += c))
     lander.stderr!.setEncoding('utf8').on('data', c => (land.stderr += c))
-    const landTimer = setTimeout(() => lander.kill('SIGKILL'), 4000)
+    const landTimer = setTimeout(() => lander.kill('SIGKILL'), LIVENESS_MS)
+    t.after(() => clearTimeout(landTimer))
     const landed = once(lander, 'close')
     const until = async (what: string, ok: () => boolean) => {
-      const deadline = performance.now() + 3500
+      const deadline = performance.now() + LIVENESS_MS
       while (!ok()) {
-        assert.ok(performance.now() < deadline, `${what}: ${land.stderr}\n${daemonErr}`)
+        const live = daemon.exitCode === null && performance.now() < deadline
+        assert.ok(live, `${what} (daemon exit=${daemon.exitCode}): ${land.stderr}\n${daemonErr}`)
         await delay(25)
       }
     }
@@ -296,7 +305,6 @@ test(
       `the default ticket keeps the consumer's auto placement: ${placements()}`,
     )
     const [status] = (await landed) as [number]
-    clearTimeout(landTimer)
     assert.equal(status, 0, `${land.stdout}\n${land.stderr}`)
     assert.match(land.stdout, /"status":"MERGED"/)
     assert.match(
@@ -311,7 +319,7 @@ test(
 
 test(
   'one queue, mixed landings: the cycle splits; the default ticket pushes, the no-push ticket does not',
-  { timeout: 5000 },
+  { timeout: TEST_TIMEOUT_MS },
   t => {
     const f = fixture(t)
     const file = join(f.state, 'merge-train-queue.json')
@@ -327,7 +335,7 @@ test(
         cwd: f.repo,
         env: f.env,
         encoding: 'utf8',
-        timeout: 4500,
+        timeout: LIVENESS_MS,
       },
     )
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}\n${readFileSync(file, 'utf8')}`)
