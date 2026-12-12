@@ -69,6 +69,8 @@ const GATE_CHECK_STUBS = [
   'check-unwired.ts',
 ] as const
 
+const STUB_SLOW_MS = 30_000
+
 type TestCtx = { after: (fn: () => void) => void }
 
 function makeTempDir(t: TestCtx, prefix: string): string {
@@ -122,7 +124,8 @@ function isAlive(pid: number): boolean {
 /**
  * Mini repo carrying the REAL worker-gate.sh plus stub checks. Stubs honour:
  *   STUB_FAIL=<script>  -> that stub exits 1
- *   STUB_SLOW=<script>  -> that stub sleeps 30s before passing
+ *   STUB_SLOW=<script>  -> that stub sleeps STUB_SLOW_MS (30s) before passing
+ *   STUB_FAIL_AT_FILE=<path> -> the failing stub writes its Date.now() there just before exiting 1
  * The fast-suite stub records `<bash pid> <sleep pid>` into FAST_PID_FILE then sleeps FAST_SLEEP_S.
  */
 function createGateRepo(t: TestCtx) {
@@ -139,8 +142,12 @@ function createGateRepo(t: TestCtx) {
     writeFileSync(
       join(repo, 'scripts', name),
       `const me = ${JSON.stringify(name)}\n` +
-        `if (process.env.STUB_SLOW === me) await new Promise((r) => setTimeout(r, 30000))\n` +
-        `if (process.env.STUB_FAIL === me) { console.log('STUB_FAILURE: ' + me); process.exit(1) }\n` +
+        `if (process.env.STUB_SLOW === me) await new Promise((r) => setTimeout(r, ${STUB_SLOW_MS}))\n` +
+        `if (process.env.STUB_FAIL === me) {\n` +
+        `  const at = process.env.STUB_FAIL_AT_FILE\n` +
+        `  if (at) (await import('node:fs')).writeFileSync(at, String(Date.now()))\n` +
+        `  console.log('STUB_FAILURE: ' + me); process.exit(1)\n` +
+        `}\n` +
         `console.log('PASS: ' + me)\n`,
     )
   }
@@ -166,6 +173,16 @@ function createGateRepo(t: TestCtx) {
   return { repo, git }
 }
 
+/**
+ * Fail-fast latency: ms from the failing stub's own failure timestamp to gate exit. Gate boot (scope detection,
+ * forking 22 node stubs) scales with host load and is not what fail-fast bounds; the reaction to the first
+ * failure (kill fast suites, grace, abort stragglers, report) is.
+ */
+function failFastLatencyMs(failAtFile: string, gateEndedAt: number): number {
+  assert.ok(existsSync(failAtFile), 'the failing stub must have recorded its failure timestamp')
+  return gateEndedAt - Number(readFileSync(failAtFile, 'utf8').trim())
+}
+
 async function runGate(repo: string, args: string[], env: Record<string, string>) {
   const fullEnv: NodeJS.ProcessEnv = { ...process.env, KOVO_GATE_FIXTURE_REPO: '1', KOVO_TSC_INCREMENTAL: '0', ...env }
   delete fullEnv.KOVO_GATE_FULL
@@ -177,17 +194,21 @@ async function runGate(repo: string, args: string[], env: Record<string, string>
     env: fullEnv,
     timeout: 90_000,
   })
-  return { ...res, ms: Date.now() - started, out: `${res.stdout}\n${res.stderr}` }
+  const endedAt = Date.now()
+  return { ...res, endedAt, ms: endedAt - started, out: `${res.stdout}\n${res.stderr}` }
 }
 
 describe('VELOCITY c: worker-gate fail-fast + --preflight', { concurrency: true }, () => {
   test('static failure kills the 60s fast-suite process group and FAILs in < 5s, printing every sibling result', async (t) => {
     const { repo } = createGateRepo(t)
-    const pidFile = join(makeTempDir(t, 'vel-pid-'), 'fast.pid')
-    const res = await runGate(repo, [], { STUB_FAIL: 'check-clones.ts', FAST_PID_FILE: pidFile })
+    const scratch = makeTempDir(t, 'vel-pid-')
+    const pidFile = join(scratch, 'fast.pid')
+    const failAtFile = join(scratch, 'fail.at')
+    const res = await runGate(repo, [], { STUB_FAIL: 'check-clones.ts', FAST_PID_FILE: pidFile, STUB_FAIL_AT_FILE: failAtFile })
 
     assert.notEqual(res.status, 0, `gate must FAIL:\n${res.out}`)
-    assert.ok(res.ms < 5000, `fail-fast must return in < 5s, took ${res.ms}ms:\n${res.out}`)
+    const latency = failFastLatencyMs(failAtFile, res.endedAt)
+    assert.ok(latency < 5000, `fail-fast must return < 5s after the failure, took ${latency}ms (total ${res.ms}ms):\n${res.out}`)
     assert.match(res.out, /mode=full/)
     assert.match(res.out, /FAILED: clone & safety-primitive dedup ratchet/)
     assert.match(res.out, /STUB_FAILURE: check-clones\.ts/)
@@ -209,15 +230,23 @@ describe('VELOCITY c: worker-gate fail-fast + --preflight', { concurrency: true 
 
   test('a sibling static check outliving the fail-fast grace is ABORTED (never reported as PASS)', async (t) => {
     const { repo } = createGateRepo(t)
-    const pidFile = join(makeTempDir(t, 'vel-pid-'), 'fast.pid')
+    const scratch = makeTempDir(t, 'vel-pid-')
+    const pidFile = join(scratch, 'fast.pid')
+    const failAtFile = join(scratch, 'fail.at')
     const res = await runGate(repo, [], {
       STUB_FAIL: 'check-v8-contamination.ts',
       STUB_SLOW: 'check-exhaustive.ts',
       KOVO_GATE_FAILFAST_GRACE_S: '1',
       FAST_PID_FILE: pidFile,
+      STUB_FAIL_AT_FILE: failAtFile,
     })
     assert.notEqual(res.status, 0)
-    assert.ok(res.ms < 5000, `grace-bounded fail-fast must return in < 5s, took ${res.ms}ms:\n${res.out}`)
+    // 1s grace + kill/report must stay far below the straggler's 30s sleep, measured from the failure itself.
+    const latency = failFastLatencyMs(failAtFile, res.endedAt)
+    assert.ok(
+      latency < 5000,
+      `grace-bounded fail-fast must return < 5s after the failure, took ${latency}ms (total ${res.ms}ms):\n${res.out}`,
+    )
     assert.match(res.out, /FAILED: v8 anti-contamination lint/)
     assert.match(res.out, /ABORTED \(fail-fast\): exhaustive union switch lint/)
     assert.ok(!res.out.includes('PASS: check-exhaustive.ts'))
