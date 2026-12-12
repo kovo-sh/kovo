@@ -899,6 +899,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -1663,6 +1664,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -1697,6 +1699,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]

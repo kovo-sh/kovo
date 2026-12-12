@@ -275,6 +275,28 @@ export const operationRequirement = (
   citation: requestOperation(citation),
 })
 
+/** A transcript entry's recorded request: its origin plus the step's method, target, headers and decoded body. */
+export interface RecordedStepEntry {
+  readonly origin?: string | null
+  readonly step: Pick<
+    BindingStep,
+    'method' | 'route' | 'pathAndQuery' | 'requestHeaders' | 'requestJson' | 'requestBody'
+  >
+}
+const recordedStep = ({ origin, step }: RecordedStepEntry): RecordedRequest => ({
+  origin: origin ?? '',
+  method: step.method,
+  pathAndQuery: step.pathAndQuery ?? step.route ?? '/',
+  requestHeaders: step.requestHeaders ?? null,
+  requestBody: step.requestJson ?? step.requestBody,
+})
+
+/** BH85: `operation` requirement over two transcript entries (one GraphQL / RPC path never stands in for another op). */
+export const entryOperationRequirement = (
+  claim: RecordedStepEntry,
+  citation: RecordedStepEntry,
+): EvidenceBindingRequirement => operationRequirement(recordedStep(claim), recordedStep(citation))
+
 /** A host transcript record as the structured-claims evaluator keeps it: request headers, no request body. */
 export interface HeaderedTranscriptRecord {
   readonly exchangeId: string

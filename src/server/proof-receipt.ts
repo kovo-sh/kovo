@@ -35,6 +35,7 @@ import {
   type HostEvidence,
   type HostSanitizedReceipt,
 } from './evidence-provenance.ts'
+import { bindEvidence, entryOperationRequirement } from './kernel/support/evidence-binding.ts'
 import {
   NonceLedger,
   hashNoncePayload,
@@ -3472,6 +3473,22 @@ function authBypassRequestDifferential(
     if (!AUTH_BYPASS_PARAM_KEY_RE.test(leafKey)) return null
     if ((prbBody[key] ?? '').trim().length > 0) authBodyAddedOrMutated = true
   }
+  // BH85: payloads match apart from auth values (a primitive, or a flat object of them; never a `user: {...}` wrapper)
+  // since a raw form / GraphQL body or a leaf past the walk may hide another operation; JSON never matches raw.
+  const authLeaf = ([k, v]: [string, unknown]): boolean =>
+    AUTH_BYPASS_PARAM_KEY_RE.test(k) && (v === null || typeof v !== 'object')
+  const authFree = (k: string, v: unknown): unknown =>
+    authLeaf([k, v]) ||
+    (AUTH_BYPASS_PARAM_KEY_RE.test(k) && !Array.isArray(v) && Object.entries(v!).every(authLeaf))
+      ? undefined
+      : v && typeof v === 'object' && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+        : v
+  const payloadOf = (s: ImpactStep): string =>
+    s.requestJson === undefined && s.requestBody
+      ? `raw:${s.requestBody}`
+      : `json:${JSON.stringify(s.requestJson ?? {}, authFree)}`
+  if (payloadOf(control) !== payloadOf(probe)) return null
   // C-4: Header differential must ADD or MUTATE a non-empty security/bypass header on probe
   // (never merely remove an invalid/sabotaged auth header that was sent on control).
   const headerKeys = new Set([...Object.keys(controlHeaders), ...Object.keys(probeHeaders)])
@@ -3550,41 +3567,24 @@ function verifyAuthBypassReceipt(
   allEntries: readonly ReceiptTranscriptEntry[] = [...entriesById.values()],
 ): ReceiptVerification {
   const rule = 'auth_bypass' as const
-  if (receipt.exchangeIds.length < 2) {
-    return reject(
-      receipt,
-      rule,
-      'An auth_bypass receipt requires a denied (401/403) control and a bypassing 2xx probe exchange.',
-    )
-  }
+  const no = (why: string): ReceiptVerification => reject(receipt, rule, why)
+  if (receipt.exchangeIds.length < 2)
+    return no('An auth_bypass receipt needs a denied (401/403) control and a bypassing 2xx probe.')
   const cited = receipt.exchangeIds.map(id => entriesById.get(id)!)
   const controls = cited.filter(entry => entry.step.arm === 'control')
   const probes = cited.filter(entry => entry.step.arm === 'probe')
-  if (controls.length === 0 || probes.length === 0) {
-    return reject(
-      receipt,
-      rule,
-      'An auth_bypass receipt requires at least one control arm and one probe arm.',
-    )
-  }
+  if (controls.length === 0 || probes.length === 0)
+    return no('An auth_bypass receipt requires at least one control arm and one probe arm.')
 
   const deniedControls = controls.filter(c => probes.some(p => authBypassDenies(c, p)))
-  if (deniedControls.length === 0) {
-    return reject(
-      receipt,
-      rule,
+  if (deniedControls.length === 0)
+    return no(
       'Auth bypass rejected: no 401 or 403 or anon path-leaving 3xx control on the target route (ungated routes are no bypass).',
     )
-  }
 
   const okProbes = probes.filter(entry => is2xxStatus(entry.step.status))
-  if (okProbes.length === 0) {
-    return reject(
-      receipt,
-      rule,
-      'Auth bypass rejected: no probe exchange succeeded with a 2xx status.',
-    )
-  }
+  if (okProbes.length === 0)
+    return no('Auth bypass rejected: no probe exchange succeeded with a 2xx status.')
 
   let matchedPair: {
     control: ReceiptTranscriptEntry
@@ -3610,10 +3610,11 @@ function verifyAuthBypassReceipt(
       control =>
         authBypassDenies(control, probe) &&
         routeOf(control.step) === probeRoute &&
-        control.step.method.toUpperCase() === probeMethod,
+        control.step.method.toUpperCase() === probeMethod &&
+        bindEvidence([entryOperationRequirement(probe, control)]).bound,
     )
     if (sameRouteControls.length === 0) {
-      lastRejection = `No 401/403 or anon path-leaving 3xx control on the same route and method (${probeMethod} ${probeRoute}).`
+      lastRejection = `No 401/403 or anon path-leaving 3xx control on the same route, method and operation (${probeMethod} ${probeRoute}).`
       continue
     }
     for (const control of sameRouteControls) {
@@ -3715,9 +3716,7 @@ function verifyAuthBypassReceipt(
     if (matchedPair) break
   }
 
-  if (!matchedPair) {
-    return reject(receipt, rule, lastRejection)
-  }
+  if (!matchedPair) return reject(receipt, rule, lastRejection)
 
   return {
     confirmed: true,

@@ -635,9 +635,8 @@ export function deniedControlTenantCompatible(
   )
 }
 
-function sameRoute(a: ImpactStep, b: ImpactStep): boolean {
-  return (a.route ?? '') !== '' && a.route === b.route
-}
+const sameRoute = (a: ImpactStep, b: ImpactStep): boolean =>
+  (a.route ?? '') !== '' && a.route === b.route
 
 /** Same resource tree: equal route family, or a collection readback above the mutated item. */
 function relatedRoute(a: ImpactStep, b: ImpactStep): boolean {
@@ -1694,15 +1693,15 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       ? `probe role ${probe.actor.role} is below the required ${requiredRole}`
       : `probe role ${probe.actor.role} already satisfies the required ${requiredRole}`
   } else if (requiredRank === null) {
-    // Required role comes only from a same-tenant denied control (cross-tenant denials are tenant boundaries; bogus-ID
-    // 404s elsewhere deny nothing). Without tenant metadata, a strictly lower probe role is the only reading.
+    // Required role comes only from a same-tenant denial of the probe's exact request, before a mutating probe (BH85;
+    // cross-tenant denials are tenant boundaries). Without tenant metadata, a strictly lower probe role is the only reading.
     const sameTenantDenial = probeOwnsServedRecord(probe, steps)
       ? undefined
       : deniedControls.find(
           control =>
-            !isUnknownDerivedPrincipal(control.actor) &&
-            !isUnknownDerivedPrincipal(probe.actor) &&
-            sameRoute(control, probe) &&
+            ![control, probe].some(step => isUnknownDerivedPrincipal(step.actor)) &&
+            (!stepMutatesState(probe) || steps.indexOf(control) < steps.indexOf(probe)) &&
+            sameImpactTarget(control, probe) &&
             !isBogusIdSelectivity404(control, probe, steps) &&
             (actorsShareTenant(control.actor, probe.actor) ||
               (!control.actor.tenant && !probe.actor.tenant)),
@@ -1761,7 +1760,8 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     if (crossTenant && !vertical && !crossTenantControlRead) {
       const authenticatedPeerDenial = deniedControls.some(
         control =>
-          sameRoute(control, mutatingProbe) &&
+          steps.indexOf(control) < steps.indexOf(mutatingProbe) &&
+          sameImpactTarget(control, mutatingProbe) &&
           control.actor.handle !== null &&
           (roleRank(control.actor.role) === null ||
             roleRank(mutatingProbe.actor.role) === null ||
@@ -1977,7 +1977,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   const hasDeniedSameRouteControl = deniedControls.some(
     control =>
       (firstProbeIndex === -1 || steps.indexOf(control) < firstProbeIndex) &&
-      sameRoute(control, probe) &&
+      sameImpactTarget(control, probe) &&
       !isBogusIdSelectivity404(control, probe, steps),
   )
   const patternEvidence = credentialPatternEvidence(input.credentialPatterns, probe, controls)
@@ -2240,7 +2240,7 @@ export function assessReadDisclosure(args: {
         control.arm === 'control' &&
         control.actor.handle !== null &&
         isDenied(control.status) &&
-        sameRoute(control, probe) &&
+        sameImpactTarget(control, probe) &&
         !isBogusIdSelectivity404(control, probe, steps) &&
         (actorsShareTenant(control.actor, probe.actor) ||
           (actorTenants(control.actor).size === 0 && actorTenants(probe.actor).size === 0)),
