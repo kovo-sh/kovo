@@ -49,7 +49,8 @@ const server = createServer((req, res) => {
   req.on('data', c => chunks.push(c as Buffer))
   req.on('end', () => {
     const path = (req.url ?? '/').split('?')[0]!
-    seen.push(`${req.method} ${path}`)
+    // Credential-free hits (the custody's anonymous liveness control) are tagged `anon`.
+    seen.push(`${req.headers.authorization ? '' : 'anon '}${req.method} ${path}`)
     const token = /^Bearer\s+(\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' })
@@ -187,6 +188,7 @@ test('liveness: an ordinary 401 on a restricted route leaves the session healthy
       probesBefore + 1,
       'one known-good liveness probe',
     )
+    assert.equal(seen.filter(s => s === 'anon GET /api/me').length, 1, 'one anonymous control')
     assert.equal((await t.send('GET', '/api/admin/secret')).status, 401)
     assert.deepEqual(t.health, [])
     assert.equal(t.events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 0)
