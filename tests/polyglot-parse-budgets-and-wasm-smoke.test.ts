@@ -11,8 +11,6 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { after, test } from 'node:test'
 
-import TreeSitter from '@vscode/tree-sitter-wasm'
-
 import {
   openComputeWorkerLane,
   type RoutedComputeTaskRoute,
@@ -34,31 +32,62 @@ const GRAMMAR_SAMPLES = {
   php: ['<?php function f($x) { return $x; }\n', 'program'],
   'c-sharp': ['class A { void F() {} }\n', 'compilation_unit'],
 } as const
+// Loaded via createRequire (not a static import) so typecheck does not depend on a refreshed node_modules tree; the
+// version pin lives in package.json + package-lock.json and is asserted below once the package is installed.
+const TREE_SITTER_PKG = '@vscode/tree-sitter-wasm'
+const treeSitterGap = (() => {
+  try {
+    require.resolve(`${TREE_SITTER_PKG}/package.json`)
+    return null
+  } catch (err) {
+    return `${TREE_SITTER_PKG} not installed in node_modules (run npm ci): ${(err as Error).message}`
+  }
+})()
+interface TreeSitterTree {
+  rootNode: { type: string; hasError: boolean }
+  delete(): void
+}
+interface TreeSitterModule {
+  Parser: {
+    init(opts: { locateFile: () => string }): Promise<void>
+    new (): {
+      setLanguage(language: unknown): void
+      parse(source: string): TreeSitterTree | null
+      delete(): void
+    }
+  }
+  Language: { load(wasm: Uint8Array): Promise<unknown> }
+}
 const WORKER_ENTRY = 'src/server/discovery/providers/phase0/untrusted-task-worker-entry.ts'
 
-test('pinned tree-sitter wasm runtime loads every polyglot grammar and frees trees', async () => {
-  const pkg = JSON.parse(
-    readFileSync(require.resolve('@vscode/tree-sitter-wasm/package.json'), 'utf8'),
-  )
-  assert.equal(pkg.version, '0.3.1')
-  const { Parser, Language } = TreeSitter
-  const runtimeWasm = require.resolve('@vscode/tree-sitter-wasm/wasm/tree-sitter.wasm')
-  await Parser.init({ locateFile: () => runtimeWasm })
-  for (const [grammar, [source, rootType]] of Object.entries(GRAMMAR_SAMPLES)) {
-    const wasm = readFileSync(
-      require.resolve(`@vscode/tree-sitter-wasm/wasm/tree-sitter-${grammar}.wasm`),
-    )
-    const language = await Language.load(wasm)
-    const parser = new Parser()
-    parser.setLanguage(language)
-    const tree = parser.parse(source)
-    assert.ok(tree, `${grammar}: parse returned no tree`)
-    assert.equal(tree.rootNode.type, rootType, grammar)
-    assert.equal(tree.rootNode.hasError, false, grammar)
-    tree.delete()
-    parser.delete()
-  }
-})
+test(
+  'pinned tree-sitter wasm runtime loads every polyglot grammar and frees trees',
+  {
+    skip: treeSitterGap ?? false,
+  },
+  async () => {
+    const pkg = JSON.parse(readFileSync(require.resolve(`${TREE_SITTER_PKG}/package.json`), 'utf8'))
+    assert.equal(pkg.version, '0.3.1')
+    const loaded = (await import(TREE_SITTER_PKG)) as { default: TreeSitterModule }
+    const { Parser, Language } = loaded.default
+    const runtimeWasm = require.resolve(`${TREE_SITTER_PKG}/wasm/tree-sitter.wasm`)
+    await Parser.init({ locateFile: () => runtimeWasm })
+    for (const [grammar, [source, rootType]] of Object.entries(GRAMMAR_SAMPLES)) {
+      const wasm = readFileSync(
+        require.resolve(`${TREE_SITTER_PKG}/wasm/tree-sitter-${grammar}.wasm`),
+      )
+      const language = await Language.load(wasm)
+      const parser = new Parser()
+      parser.setLanguage(language)
+      const tree = parser.parse(source)
+      assert.ok(tree, `${grammar}: parse returned no tree`)
+      assert.equal(tree.rootNode.type, rootType, grammar)
+      assert.equal(tree.rootNode.hasError, false, grammar)
+      tree.delete()
+      parser.delete()
+    }
+  },
+)
 
 test('POLYGLOT_PARSE_BUDGETS registers positive finite physical ceilings', () => {
   assert.ok(Object.isFrozen(POLYGLOT_PARSE_BUDGETS))
