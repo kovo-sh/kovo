@@ -61,6 +61,7 @@ import {
 import * as lane from './merge-train-priority.mts'
 import * as size from './merge-train-batch-size.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
+import { DEFAULT_LANDING, ticketLanding } from './merge-batch-ticket-landing.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
 import { dropSupersededP0Tickets } from './post-merge-p0-superseded.mts'
@@ -234,6 +235,8 @@ function ticketLease({ lease, allowLedgers }) {
  * a loop); a new branch SHA, or a failed ticket re-enqueued after main advanced, re-arms it as `queued`.
  * Every entry records its `lease` (null = unleased); a lease-less re-enqueue of the branch keeps the recorded one,
  * so the orphan-repair sweep re-dispatches a failed leased node under the same landing lease gate.
+ * Every entry records its typed `landing` (merge-batch-ticket-landing.mts; the consumer lands with it): an explicit
+ * `ticket.landing` wins, a landing-less re-enqueue keeps the recorded one (legacy / none: defaults).
  */
 export function enqueueBranch(
   ticket,
@@ -245,6 +248,7 @@ export function enqueueBranch(
     throw new Error(`enqueueBranch: ${branch} needs a 40-hex sha`)
   const priority = lane.parseTicketPriority(ticket.priority) // null = keep previous (default normal)
   const lease = ticketLease(ticket)
+  const landing = ticket.landing === undefined ? null : ticketLanding(ticket.landing)
   return withQueue(file, q => {
     const at = now()
     const cur = q.entries.find(e => e.branch === branch)
@@ -254,6 +258,7 @@ export function enqueueBranch(
       skipPreflightReview: ticket.skipPreflightReview === true,
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || '')) ? ticket.opusReviewSha : null,
       lease: lease ?? cur?.lease ?? null,
+      landing: landing ?? ticketLanding(cur?.landing),
     }
     if (cur && cur.sha === sha) {
       // Same head: only ever ADD facts (a bare discovery re-enqueue never erases a worker's attestation).
@@ -262,6 +267,7 @@ export function enqueueBranch(
       if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
       cur.lease = fields.lease
+      cur.landing = fields.landing
       cur.priority = priority ?? lane.entryPriority(cur)
       const mainMoved =
         SHA_RE.test(String(ticket.mainSha || '')) && ticket.mainSha !== cur.failedMainSha
@@ -872,7 +878,10 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       }),
     )
   // The ONE landing wait: always keyed by the branch's CURRENT tip (rev-parsed here), never a remembered SHA.
-  const enqueueTip = (branch, { stream, preflightVerified, priority, lease, allowLedgers }) => {
+  const enqueueTip = (
+    branch,
+    { stream, preflightVerified, priority, lease, allowLedgers, landing },
+  ) => {
     const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
     if (!sha) return outcome(branch, 'MISSING', 1, 'finished branch tip does not resolve')
     const prior = tickets.get(branch)
@@ -884,7 +893,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
         `[kovo-dispatch] MERGE_REMERGE_TIP job=${stream} pinned=${prior.sha.slice(0, 12)} ` +
           `tip=${sha.slice(0, 12)} (stale pin dropped; enqueueing the current tip)`,
       )
-    const opts = { stream, preflightVerified: verified, priority, lease, allowLedgers }
+    const opts = { stream, preflightVerified: verified, priority, lease, allowLedgers, landing }
     tickets.set(branch, { sha, opts })
     const ticket = enqueueBranch(
       { branch, sha, ...opts, skipPreflightReview, mainSha: mainHead(repo) },
@@ -978,6 +987,7 @@ export async function cli(argv) {
       opusReviewSha: o['opus-review-sha'],
       priority: o.priority,
       mainSha: mainHead(repo),
+      landing: DEFAULT_LANDING,
     }
     const r = enqueueBranch(ticket)
     process.stdout.write(`${JSON.stringify(r)}\n`)
