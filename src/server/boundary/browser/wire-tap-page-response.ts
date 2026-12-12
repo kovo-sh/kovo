@@ -40,7 +40,10 @@ export function admitVisitSecrets(collector: NamedSecret[], secrets: readonly Na
  * output (records, frames, chunks, XHR previews) reads the redacted `exchange`, and DOM reads re-redact at egress.
  * A broker that delivers no capture (`onRawResponse` is optional on the port) is served its redacted projection.
  */
-export function pageResponseOf(exchange: BrokerExchangeResult, raw: RawUpstreamResponse | null): PageResponse {
+export function pageResponseOf(
+  exchange: BrokerExchangeResult,
+  raw: RawUpstreamResponse | null,
+): PageResponse {
   const headers = raw?.headers ?? exchange.respHeaders
   const secrets = raw?.redactionSecrets ?? []
   if (exchange.rawResponseBodyBase64 !== undefined) {

@@ -33,7 +33,11 @@ import { makeLabGrant } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const [T1, T2, T3] = ['f3a91c07d2e84b56a1c9e0d7', 'b0c1d2e3f4a5b6c7d8e9f0a1', '7c6b5a4f3e2d1c0b9a8f7e6d']
+const [T1, T2, T3] = [
+  'f3a91c07d2e84b56a1c9e0d7',
+  'b0c1d2e3f4a5b6c7d8e9f0a1',
+  '7c6b5a4f3e2d1c0b9a8f7e6d',
+]
 const formPage = (token: string | undefined, field = 'csrfmiddlewaretoken'): string =>
   '<html><body><form method="post" action="/profile">' +
   (token === undefined ? '' : `<input type="hidden" name="${field}" value="${token}">`) +
@@ -43,7 +47,10 @@ const deps: WireTapDeps = {
   classify: classifyBrowserHttpRequest,
   resolvePersona: resolvePersonaForBrowserRequest,
 }
-const context: WireTapContext = { addInitScript: async () => undefined, route: async () => undefined }
+const context: WireTapContext = {
+  addInitScript: async () => undefined,
+  route: async () => undefined,
+}
 
 async function startServer(t: TestContext, handler: RequestListener): Promise<string> {
   const server = createServer(handler)
@@ -138,7 +145,10 @@ describe('C-REDACT-DOM: egress redaction covers secrets retired during a visit',
     })
     const doc = await load('/profile', 'document')
     assert.ok(doc.includes(T1), 'precondition: Chromium executes the raw document bytes')
-    assert.ok(broker.getRegisteredSecrets().some(s => s.value === T1), 'precondition: T1 bound')
+    assert.ok(
+      broker.getRegisteredSecrets().some(s => s.value === T1),
+      'precondition: T1 bound',
+    )
     const frame = await load('/frame', 'fetch')
     assert.ok(frame.includes(T2), 'precondition: the frame reaches the page raw')
     assert.ok(
@@ -150,7 +160,10 @@ describe('C-REDACT-DOM: egress redaction covers secrets retired during a visit',
     const persisted = persistDom(`${doc}\n${frame}`)
     assert.ok(!persisted.includes(T1), 'the retired token is redacted at egress')
     assert.ok(!persisted.includes(T2), 'the live token is redacted at egress')
-    assert.ok(persisted.includes('plain visible bio'), 'clean twin: non-secret page text is kept verbatim')
+    assert.ok(
+      persisted.includes('plain visible bio'),
+      'clean twin: non-secret page text is kept verbatim',
+    )
   })
 
   it('a token only ever transient (run redaction set saturated) never reaches the persisted DOM', async t => {
@@ -174,7 +187,10 @@ describe('C-REDACT-DOM: egress redaction covers secrets retired during a visit',
       'precondition: T2 was transient, never registered (or mirrored)',
     )
     const persisted = persistDom(`${doc}\n${saved}`)
-    assert.ok(!persisted.includes(T1) && !persisted.includes(T2), 'both tokens are redacted at egress')
+    assert.ok(
+      !persisted.includes(T1) && !persisted.includes(T2),
+      'both tokens are redacted at egress',
+    )
   })
 
   it('clean twin: a visit with no jar secrets persists its DOM verbatim', async t => {
