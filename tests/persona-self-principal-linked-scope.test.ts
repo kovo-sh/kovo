@@ -35,7 +35,11 @@ function attestWithOrgLink(): PersonaSelfPrincipalLedger {
 test('an unrelated link naming the integer own id never narrows the guard off the users collection', () => {
   const ledger = attestWithOrgLink()
   for (const method of ['PATCH', 'PUT', 'DELETE'])
-    assert.match(ledger.ownPrincipalMutationDenial('r', 'a', method, '/api/users/2') ?? '', OWN, method)
+    assert.match(
+      ledger.ownPrincipalMutationDenial('r', 'a', method, '/api/users/2') ?? '',
+      OWN,
+      method,
+    )
   // The linked collection itself stays covered.
   assert.match(ledger.ownPrincipalMutationDenial('r', 'a', 'PATCH', '/api/orgs/2') ?? '', OWN)
   // Another principal stays admitted (IDOR / BFLA evidence).
@@ -46,7 +50,11 @@ test('an unrelated link naming the integer own id never narrows the guard off th
 test('a lookalike row sharing one non-id scalar never attests a record collection', () => {
   const ledger = attestWithOrgLink()
   ledger.observe(get('a', '/api/teams/2'), json({ id: 2, active: true }), noTruncation)
-  ledger.observe(get('b', '/api/orgs/2'), json({ id: 2, active: true, name: 'org-two' }), noTruncation)
+  ledger.observe(
+    get('b', '/api/orgs/2'),
+    json({ id: 2, active: true, name: 'org-two' }),
+    noTruncation,
+  )
   assert.match(ledger.ownPrincipalMutationDenial('r', 'a', 'PATCH', '/api/users/2') ?? '', OWN)
   assert.match(ledger.ownPrincipalMutationDenial('r', 'a', 'DELETE', '/api/teams/2') ?? '', OWN)
   ledger.disposeRun('r')
@@ -66,7 +74,13 @@ test('a shared-value identity (no persona-distinguishing scalar) never attests a
 
 test('clean twin: a full read-back scopes the id; links and the self-read parent stay covered', () => {
   const ledger = attestWithOrgLink()
-  const record = { id: 2, username: 'a', active: true, org_url: '/api/orgs/2', email: 'a@example.test' }
+  const record = {
+    id: 2,
+    username: 'a',
+    active: true,
+    org_url: '/api/orgs/2',
+    email: 'a@example.test',
+  }
   ledger.observe(get('b', '/api/users/2'), json(record), noTruncation)
   // Row 2 of an unrelated collection now reaches the app.
   assert.equal(ledger.ownPrincipalMutationDenial('r', 'a', 'PATCH', '/api/teams/2'), null)

@@ -46,7 +46,12 @@ test('self link + read-back: integer id 2 mutating row 2 of an unrelated collect
   }))
   // A link alone is not narrowing evidence (a related row can carry the same integer).
   assert.match(deny(ledger, 'PATCH', '/api/dcim/devices/2/') ?? '', /principal id 2/)
-  const record = { id: 2, username: 'owner', url: 'http://app.internal/api/users/users/2/', is_staff: false }
+  const record = {
+    id: 2,
+    username: 'owner',
+    url: 'http://app.internal/api/users/users/2/',
+    is_staff: false,
+  }
   ledger.observe(get('member', '/api/users/users/2/'), json(record), noTruncation)
   for (const method of ['PATCH', 'PUT', 'DELETE'])
     assert.equal(deny(ledger, method, '/api/dcim/devices/2/'), null, method)
@@ -133,7 +138,12 @@ test('broker loopback: device 2 reaches the app, the persona own user record 2 i
         return { status: 200, headers, body: JSON.stringify(body) }
       }
       if (url.pathname === '/api/users/users/2/') {
-        const body = { id: 2, url: `${ORIGIN}/api/users/users/2/`, display: 'user2', is_active: true }
+        const body = {
+          id: 2,
+          url: `${ORIGIN}/api/users/users/2/`,
+          display: 'user2',
+          is_active: true,
+        }
         return { status: 200, headers, body: JSON.stringify(body) }
       }
       return { status: 200, headers, body: '{"ok":true}' }
