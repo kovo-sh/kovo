@@ -287,8 +287,8 @@ describe('passive subresource policy primitives', () => {
       ...appGrant(),
       scopePolicy: { mode: 'prod_readonly', targetOrigins: [APP] },
     }
-    assert.equal(isUnscopedSubresourceOrigin(CDN, base, undefined), true)
-    assert.equal(isUnscopedSubresourceOrigin(APP, base, undefined), false)
+    assert.equal(isUnscopedSubresourceOrigin(CDN, base, undefined, false), true)
+    assert.equal(isUnscopedSubresourceOrigin(APP, base, undefined, false), false)
     const hop = passiveSubresourceGrant(base, CDN)
     assert.equal(hop.canRead(CDN), false, 'an asset hop never widens the credentialed target grant')
     const classify = (g: Grant, method: string, url: string) =>
