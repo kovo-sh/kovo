@@ -2,6 +2,12 @@
 
 Planning spec: [`council-plan/SKILL.md`](../../council-plan/SKILL.md) · Full-speed wave dispatch: [`max-throughput/SKILL.md` §6](../../max-throughput/SKILL.md#6-anti-debt-waves-at-full-speed) · Flip gate & zero pipeline flags: [`.agents/rules/default-on-flip-gate.md`](../../../rules/default-on-flip-gate.md) · 4-rung verification ladder: [`.agents/rules/test-ladder.md`](../../../rules/test-ladder.md).
 
+## Incremental zero-flag landing (default)
+
+- Default to one of: **vertical capability slice** (one end-to-end feature per PR to `main`, zero flags, zero unwired exports); **monotonic shrinking ratchet** (PR 1 wires one caller plus a pending allowlist that only shrinks, PRs 2..N shrink it, the final PR deletes it); or **strangler port extraction**.
+- Never plan horizontal multi-wave layer cutovers.
+- An integration branch carries at most 4 streams and needs an explicit atomic-switch justification; the coordinator runs at most 2 cutovers at once.
+
 ## Aggressive all-at-once DAG & trunk-first landing
 
 Partition strictly by hard DAG dependencies (never slow calendar phases), launch ALL disjoint streams simultaneously, auto-chain blockers, and declare `Landing: main | cutover` on every stream:
