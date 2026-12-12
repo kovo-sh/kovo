@@ -11,6 +11,9 @@
  * `bind()` (S3a) judges each dimension on sealed wire facts through the same leaf helpers `bindEvidence` delegates to,
  * folded by `support/evidence-binding-types.ts`. It never imports `support/evidence-binding.ts` (and so never reaches
  * the `composite-terminal.ts` cycle behind it).
+ * S1d: the production adapters (`LiveSealSource`: witnessed wire exchanges, fact-graph exchanges, hydratable transcript
+ * entries) and the request-plane accessors live here because this is the one module that may read raw custody
+ * fields. A body kept only pre-parsed stays `pre_parsed_lossy` (never re-serialized into wire text).
  */
 import type {
   Attested,
@@ -20,6 +23,9 @@ import type {
   ExhaustiveWalkProof,
   RegisteredWireCheck,
 } from '../../../shared/brands.ts'
+import type { DecodedRequest } from '../../protocol/operation-ir.ts'
+import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import { normalizeHttpOrigin } from '../oracles/sca-corroborated-cve.ts'
 import {
@@ -29,6 +35,7 @@ import {
   type EvidenceUnboundReason,
 } from '../support/evidence-binding-types.ts'
 import { hostOrderOf, precedes, type WindowArm } from '../support/host-window.ts'
+import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   isObservedOperation,
   operationsAgree,
@@ -42,41 +49,62 @@ import {
 import { exactResourceKey } from '../support/resource-identity.ts'
 import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
 import { foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
+import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import {
+  witnessedExchangeError,
+  type WireHeadersLike,
+  type WitnessedWireExchange,
+} from '../wire-leaves.ts'
 import {
   assessDecodedValue,
   EvidenceViewForeignRefError,
   type BoundEvidence,
   type ContradictedFact,
   type ContradictedRejectSuffix,
+  type DecodeContradiction,
+  type DecodedRequestValue,
+  type DecodeUnobservedReason,
   type EvidenceMiss,
   type EvidenceView,
   type HostOrderRelation,
   type HostWindow,
+  type LiveSealSource,
+  type PreParsedLossyBody,
+  type SealCustody,
   type SealInput,
   type SealInputRequest,
+  type SealInputWireCarrier,
+  type TimelineEpoch,
   type UnobservedFact,
   type UnobservedRejectSuffix,
   type ViewBindOptions,
+  type WalkCredit,
   type WalkPresence,
   type WindowPlacement,
+  type WireBody,
+  type WireHeaderLines,
+  type WirePlane,
   type WireScalar,
 } from './types.ts'
 import {
   assessEnvelopeCompleteness,
   decodeRawWireJson,
-  isUnnarrowedArgs,
+  isUnnarrowedArgs as isStructuredValue,
   parseQueryMultiMap,
+  parseQueryPairs,
   walkPayload,
 } from './wire-completeness.ts'
 
-/** `live`: host custody (stamps required). `offline_snapshot`: untimed corpus transcripts (tests only). */
-type Custody = 'live' | 'offline_snapshot'
+/** Production custody modes (`SealCustody`), or `offline_snapshot`: untimed corpus transcripts (tests only). */
+type Custody = SealCustody | 'offline_snapshot'
 type Placed = {
   readonly kind: 'exchange'
   readonly x: SealInput
   readonly arm: WindowArm
   /** The sealed request (`null` = response-only exchange: every request dimension is unobserved). */
   readonly req: SealInputRequest | null
+  /** The recorded multi-value header planes (`null` = no carrier: only the request header record is known). */
+  readonly wire: SealInputWireCarrier | null
 }
 type Slot =
   | Placed
@@ -102,6 +130,11 @@ function originReason(a: SealInputRequest, b: SealInputRequest): EvidenceUnbound
   return oa === ob ? null : 'origin_mismatch'
 }
 
+const isLossy = (body: SealInputRequest['body']): body is PreParsedLossyBody =>
+  typeof body === 'object' && body !== null
+const wireText = (body: SealInputRequest['body']): string | undefined =>
+  typeof body === 'string' ? body : undefined
+
 const headerPlane = (r: SealInputRequest): HeaderPlane => ({
   requestHeaders: r.headers,
   attestedAuthHeaders: r.attestedAuthHeaders,
@@ -112,15 +145,15 @@ const bindingStep = (x: SealInput, r: SealInputRequest): BindingStep => ({
   status: x.status,
   actor: { handle: null },
   requestHeaders: r.headers,
-  ...(r.body === null ? {} : { requestBody: r.body }),
+  ...(typeof r.body === 'string' ? { requestBody: r.body } : {}),
 })
-const decodedOperation = (x: SealInput, r: SealInputRequest) =>
+const codecOperation = (x: SealInput, r: SealInputRequest) =>
   requestOperation({
     origin: r.origin,
     method: r.method,
     pathAndQuery: x.target,
     requestHeaders: r.headers,
-    requestBody: r.body ?? undefined,
+    requestBody: wireText(r.body),
   })
 
 /** First unbound reason of one request-side dimension between two sealed, requested exchanges (`null` = bound). */
@@ -133,6 +166,8 @@ function requestDimensionReason(
     case 'origin':
       return originReason(claim.req, cite.req)
     case 'object': {
+      // A lossy body cannot show the object a body-addressed (GraphQL / RPC) request names.
+      if (isLossy(claim.req.body) || isLossy(cite.req.body)) return 'unobserved_fact'
       // The same concrete object on the same origin: an equal path on another origin is another object.
       const origin = originReason(claim.req, cite.req)
       if (origin !== null) return origin === 'unobserved_fact' ? origin : 'object_not_exact'
@@ -140,7 +175,8 @@ function requestDimensionReason(
       return same ? null : 'object_not_exact'
     }
     case 'operation': {
-      const [a, b] = [decodedOperation(claim.x, claim.req), decodedOperation(cite.x, cite.req)]
+      if (isLossy(claim.req.body) || isLossy(cite.req.body)) return 'unobserved_fact'
+      const [a, b] = [codecOperation(claim.x, claim.req), codecOperation(cite.x, cite.req)]
       if (!isObservedOperation(a) || !isObservedOperation(b)) return 'unobserved_fact'
       return operationsAgree(a, b) ? null : 'operation_mismatch'
     }
@@ -164,11 +200,87 @@ function assertNeverDimension(d: never): never {
 
 const requested = (p: Placed): p is Placed & { readonly req: SealInputRequest } => p.req !== null
 
-function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceView {
+const decodeFailure = <R extends DecodeUnobservedReason | DecodeContradiction>(
+  reason: R,
+): { readonly ok: false; readonly source: 'raw_wire'; readonly reason: R } =>
+  Object.freeze({ ok: false, source: 'raw_wire', reason })
+const LOSSY_DECODE = Object.freeze({
+  ok: false,
+  source: 'pre_parsed_lossy',
+  reason: 'pre_parsed_lossy',
+} as const)
+const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length
+/** Raw wire text as a complete-by-construction body (a request body the host recorded as sent). */
+const sentBody = (text: string): WireBody => ({
+  kind: 'raw_wire',
+  text,
+  wireBytes: utf8Bytes(text),
+  declaredBytes: null,
+  captureTruncated: false,
+})
+
+/** Decoded query pairs of a request-target in wire order; an undecodable part or a second `?` never decodes. */
+function decodeQueryPairs(
+  target: string,
+): DecodedRequestValue<readonly (readonly [string, string])[]> {
+  const parsed = parseQueryPairs(target)
+  if (parsed.kind === 'undecodable') return decodeFailure('query_undecodable')
+  if (parsed.secondQuestionMark) return decodeFailure('query_second_question_mark')
+  return { ok: true, source: 'raw_wire', value: parsed.pairs }
+}
+
+/** The request's observed protocol operation, decoded only from raw wire custody (see `EvidenceView`). */
+function decodeRequestOperation(p: Placed): DecodedRequestValue<DecodedRequest> {
+  if (p.req === null) return decodeFailure('request_absent')
+  if (isLossy(p.req.body)) return LOSSY_DECODE
+  const query = decodeQueryPairs(p.x.target)
+  if (!query.ok) return query
+  if (new Set(query.value.map(([key]) => key)).size !== query.value.length)
+    return decodeFailure('query_duplicate_key')
+  if (repeatsJsonKey(p.req.body)) return decodeFailure('json_duplicate_key')
+  // `requestOperation` is also `null` when a multipart part or query value repeats a JSON key.
+  const op = codecOperation(p.x, p.req)
+  if (op === null) return decodeFailure('operation_undecodable')
+  return isObservedOperation(op)
+    ? { ok: true, source: 'raw_wire', value: op }
+    : decodeFailure('operation_opaque')
+}
+
+/** One plane's raw-wire JSON; a body that repeats a key decodes to a last-wins fold, so it is contradicted. */
+function planeJson(p: Placed, plane: WirePlane): DecodedRequestValue<unknown> {
+  let body: WireBody = p.x.responseBody
+  if (plane === 'request') {
+    if (p.req === null) return decodeFailure('request_absent')
+    if (isLossy(p.req.body)) return LOSSY_DECODE
+    if (p.req.body === null) return decodeFailure('envelope_absent')
+    body = sentBody(p.req.body)
+  }
+  const decoded = decodeRawWireJson(body)
+  if (decoded.ok && body.kind === 'raw_wire' && repeatsJsonKey(body.text))
+    return decodeFailure('json_duplicate_key')
+  return decoded
+}
+
+/** The recorded header lines of one plane (`null` = never recorded). */
+function headerLinesOf(p: Placed, plane: WirePlane): WireHeaderLines | null {
+  if (p.wire !== null) return plane === 'request' ? p.wire.requestHeaders : p.wire.responseHeaders
+  return plane === 'request' && p.req !== null ? headerLines(p.req.headers) : null
+}
+
+function sealView(
+  exchanges: readonly SealInput[],
+  custody: Custody,
+  excluded: ReadonlyMap<string, UnobservedRejectSuffix>,
+): EvidenceView {
   const slots = new WeakMap<object, Slot>()
   const byId = new Map<string, AttestedExchangeRef>()
   for (const x of exchanges) {
-    if (x.exchangeId === '' || byId.has(x.exchangeId) || !Number.isSafeInteger(x.seq)) {
+    if (
+      x.exchangeId === '' ||
+      byId.has(x.exchangeId) ||
+      excluded.has(x.exchangeId) ||
+      !Number.isSafeInteger(x.seq)
+    ) {
       throw new TypeError(
         `EvidenceView seal: empty, duplicate or unsequenced exchange id "${x.exchangeId}"`,
       )
@@ -179,6 +291,7 @@ function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceVi
       x,
       arm: { seq: x.seq, hostOrder: hostOrderOf(x.sent, x.done) },
       req: 'request' in x ? x.request : null,
+      wire: 'wire' in x ? x.wire : null,
     })
     byId.set(x.exchangeId, ref)
   }
@@ -192,10 +305,24 @@ function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceVi
     if (slot?.kind !== 'exchange') throw new EvidenceViewForeignRefError(operation)
     return slot
   }
-  /** Live custody orders only fully stamped, same-epoch arms; offline snapshots keep host-window's seq fallback. */
-  const orderable = (arms: readonly Placed[]): boolean =>
-    arms.every(p => p.x.epoch.id === arms[0]?.x.epoch.id) &&
-    (custody === 'offline_snapshot' || arms.every(p => p.arm.hostOrder !== null))
+  /**
+   * Same-epoch arms only. Live custody needs every arm stamped; legacy host-window custody needs all or none stamped
+   * (a partially stamped comparison is unordered); offline snapshots keep host-window's own seq fallback.
+   */
+  const orderable = (arms: readonly Placed[]): boolean => {
+    if (!arms.every(p => p.x.epoch.id === arms[0]?.x.epoch.id)) return false
+    const stamped = arms.filter(p => p.arm.hostOrder !== null).length
+    switch (custody) {
+      case 'live_custody':
+        return stamped === arms.length
+      case 'legacy_host_window':
+        return stamped === 0 || stamped === arms.length
+      case 'offline_snapshot':
+        return true
+      default:
+        return assertNeverCustody(custody)
+    }
+  }
   const read = <T>(att: Attested<T>): T => {
     const slot = slots.get(att)
     if (slot?.kind !== 'value') throw new EvidenceViewForeignRefError('read')
@@ -238,6 +365,7 @@ function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceVi
   ): EvidenceUnboundReason | null => {
     if (base === null || base === cite || base === claim) return 'absent_baseline_delta'
     if (!requested(claim) || !requested(cite) || !requested(base)) return 'unobserved_fact'
+    if ([base, claim, cite].some(p => isLossy(p.req.body))) return 'unobserved_fact'
     if (!orderable([base, claim]) || !precedes(base.arm, claim.arm)) return 'readback_unbound'
     if (!orderable([claim, cite]) || !precedes(claim.arm, cite.arm)) return 'readback_unbound'
     if (!sameImpactTarget(bindingStep(base.x, base.req), bindingStep(cite.x, cite.req)))
@@ -248,7 +376,7 @@ function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceVi
       d => requestDimensionReason(d, base, cite) === null,
     )
     if (!sameRead) return 'readback_unbound'
-    const [op, rb] = [decodedOperation(claim.x, claim.req), decodedOperation(cite.x, cite.req)]
+    const [op, rb] = [codecOperation(claim.x, claim.req), codecOperation(cite.x, cite.req)]
     if (op?.transport !== 'rest' || rb?.transport !== 'rest') return 'readback_unbound'
     // A repeated write is its own delta: only a read observes the claim's persisted state.
     if (rb.isReadOperation !== true) return 'readback_unbound'
@@ -303,9 +431,82 @@ function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceVi
     slots.set(bound, { kind: 'bound' })
     return bound
   }
+  const walkValue = <T extends WireScalar>(value: unknown, needle: T): WalkPresence<T> => {
+    const walked = walkPayload(value, needle)
+    if (walked.kind === 'found') return { kind: 'present', needle, path: walked.path }
+    if (walked.kind === 'ceiling') return { kind: 'unwalked', fact: unobserved('walk_ceiling') }
+    const proof = Object.freeze({}) as ExhaustiveWalkProof
+    slots.set(proof, { kind: 'proof' })
+    return { kind: 'absent', needle, proof }
+  }
+  /** Only this view's exhaustive-walk proof backs an `absent` reading (a forged or foreign proof throws). */
+  const settledWalk = <T extends WireScalar>(
+    walk: WalkPresence<T>,
+    operation: string,
+  ): 'present' | 'absent' | null => {
+    if (walk.kind === 'unwalked') return null
+    if (walk.kind === 'absent' && slots.get(walk.proof)?.kind !== 'proof')
+      throw new EvidenceViewForeignRefError(operation)
+    return walk.kind
+  }
+  const request = {
+    decodedOperation: (handle: AttestedExchangeRef) =>
+      decodeRequestOperation(placed(handle, 'decodedOperation')),
+    queryPairs: (handle: AttestedExchangeRef) =>
+      decodeQueryPairs(placed(handle, 'queryPairs').x.target),
+    wireHeaders: (handle: AttestedExchangeRef, plane: WirePlane, name: string) => {
+      const p = placed(handle, 'wireHeaders')
+      const lines = headerLinesOf(p, plane)
+      if (lines === null)
+        return unobserved(
+          plane === 'request' && p.req === null ? 'request_absent' : 'headers_unrecorded',
+        )
+      const want = name.trim().toLowerCase()
+      return Object.freeze(
+        lines.filter(([n]) => n.trim().toLowerCase() === want).map(([, v]) => attest(v)),
+      )
+    },
+    walkPayload: <T extends WireScalar>(
+      handle: AttestedExchangeRef,
+      plane: WirePlane,
+      needle: T,
+    ): WalkPresence<T> => {
+      const folded = assessDecodedValue(planeJson(placed(handle, 'walkPayload'), plane))
+      return folded.kind === 'decoded'
+        ? walkValue(folded.value, needle)
+        : { kind: 'unwalked', fact: folded }
+    },
+    foldWalkForCredit: <T extends WireScalar>(
+      walk: WalkPresence<T>,
+      expect: 'present' | 'absent',
+    ): WalkCredit => {
+      const settled = settledWalk(walk, 'foldWalkForCredit')
+      if (settled === null && walk.kind === 'unwalked') return walk.fact
+      return settled === expect ? { credited: true } : contradicted('walk_presence_mismatch')
+    },
+    foldWalkForVeto: <T extends WireScalar>(
+      walk: WalkPresence<T>,
+      vetoOn: 'present' | 'absent',
+    ): boolean => {
+      const settled = settledWalk(walk, 'foldWalkForVeto')
+      return settled === null || settled === vetoOn
+    },
+    rawBodyText: (handle: AttestedExchangeRef, plane: WirePlane): Attested<string> | null => {
+      const p = placed(handle, 'rawBodyText')
+      if (plane === 'request') return typeof p.req?.body === 'string' ? attest(p.req.body) : null
+      const body = p.x.responseBody
+      return body.kind === 'raw_wire' && assessEnvelopeCompleteness(body).kind === 'complete'
+        ? attest(body.text)
+        : null
+    },
+    isUnnarrowedArgs: (handle: AttestedExchangeRef): boolean => {
+      const decoded = decodeRequestOperation(placed(handle, 'isUnnarrowedArgs'))
+      return !decoded.ok || Object.values(decoded.value.args).some(isStructuredValue)
+    },
+  }
   const view = {
     ref: (exchangeId: string): AttestedExchangeRef | UnobservedFact =>
-      byId.get(exchangeId) ?? unobserved('exchange_not_in_view'),
+      byId.get(exchangeId) ?? unobserved(excluded.get(exchangeId) ?? 'exchange_not_in_view'),
     owns: (handle: object): boolean => slots.has(handle),
     read,
     order,
@@ -332,22 +533,275 @@ function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceVi
       )
       return folded.kind === 'decoded' ? attest(folded.value) : folded
     },
-    walk: <T extends WireScalar>(payload: Attested<unknown>, needle: T): WalkPresence<T> => {
-      const walked = walkPayload(read(payload), needle)
-      if (walked.kind === 'found') return { kind: 'present', needle, path: walked.path }
-      if (walked.kind === 'ceiling') return { kind: 'unwalked', fact: unobserved('walk_ceiling') }
-      const proof = Object.freeze({}) as ExhaustiveWalkProof
-      slots.set(proof, { kind: 'proof' })
-      return { kind: 'absent', needle, proof }
-    },
+    walk: <T extends WireScalar>(payload: Attested<unknown>, needle: T): WalkPresence<T> =>
+      walkValue(read(payload), needle),
+    ...request,
     bind,
   }
   return Object.freeze(view) as EvidenceView
 }
 
-/** Seals live host custody: every order/window question needs same-epoch host stamps. */
-export function sealLiveEvidenceView(exchanges: readonly SealInput[]): EvidenceView {
-  return sealView(exchanges, 'live')
+function assertNeverCustody(c: never): never {
+  throw new TypeError(`unknown evidence view custody ${JSON.stringify(c)}`)
+}
+
+/** Exchanges a source adapter admits, plus the cited ids it left out and why (each resolves to that fact). */
+interface Admitted {
+  readonly inputs: readonly SealInput[]
+  readonly excluded: ReadonlyMap<string, UnobservedRejectSuffix>
+}
+
+/**
+ * Header lines of a recorded header record: one line per string value, a multi-value entry expanded in recorded order.
+ * A non-string value makes the whole plane unrecorded (`null`), never a silently dropped line.
+ */
+function headerLines(
+  headers: WireHeadersLike | Readonly<Record<string, string>> | null | undefined,
+): WireHeaderLines | null {
+  if (headers === null || headers === undefined || typeof headers !== 'object') return null
+  const lines: (readonly [string, string])[] = []
+  for (const [name, value] of Object.entries(headers)) {
+    const values: readonly unknown[] = Array.isArray(value) ? value : [value]
+    for (const one of values) {
+      if (one === null || one === undefined) continue
+      if (typeof one !== 'string') return null
+      lines.push(Object.freeze([name, one] as const))
+    }
+  }
+  return Object.freeze(lines)
+}
+
+/** The request header record `bind()` reads: repeated values of one recorded name joined in order (RFC 9110 5.3). */
+function headerRecord(lines: WireHeaderLines | null): Readonly<Record<string, string>> {
+  const joined = new Map<string, string[]>()
+  for (const [name, value] of lines ?? []) joined.set(name, [...(joined.get(name) ?? []), value])
+  return Object.freeze(Object.fromEntries([...joined].map(([n, vs]) => [n, vs.join(', ')])))
+}
+
+/**
+ * `Content-Length` declared for the content-decoded body: `null` when none is declared or a content coding applies
+ * (it then counts encoded bytes). A repeated-and-differing or non-decimal declaration is `-1`, which matches no body,
+ * so the envelope reads as truncated (fail closed).
+ */
+function declaredBodyBytes(lines: WireHeaderLines | null): number | null {
+  const values = (name: string) =>
+    (lines ?? []).filter(([n]) => n.trim().toLowerCase() === name).map(([, v]) => v.trim())
+  if (values('content-encoding').some(c => c !== '' && c.toLowerCase() !== 'identity')) return null
+  const lengths = values('content-length')
+  const [first] = lengths
+  if (first === undefined) return null
+  if (lengths.some(v => v !== first) || !/^\d+$/.test(first)) return -1
+  const n = Number(first)
+  return Number.isSafeInteger(n) ? n : -1
+}
+
+/** A recorded response body: raw text when custody kept it, a pre-parsed-only record is lossy, else absent. */
+function recordedResponseBody(
+  text: unknown,
+  preParsed: unknown,
+  lines: WireHeaderLines | null,
+  captureTruncated: boolean,
+): WireBody {
+  if (typeof text === 'string') {
+    const wireBytes = utf8Bytes(text)
+    return {
+      kind: 'raw_wire',
+      text,
+      wireBytes,
+      declaredBytes: declaredBodyBytes(lines),
+      captureTruncated,
+    }
+  }
+  return preParsed === undefined || preParsed === null ? { kind: 'absent' } : LOSSY_BODY
+}
+const LOSSY_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
+
+/** A recorded request body: raw text, a pre-parsed-only record (lossy, never re-serialized), or none sent. */
+const recordedRequestBody = (
+  text: unknown,
+  preParsed: unknown,
+): string | null | PreParsedLossyBody =>
+  typeof text === 'string'
+    ? text
+    : preParsed === undefined || preParsed === null
+      ? null
+      : LOSSY_BODY
+
+/** The cited id of a witnessed exchange that failed validation (`null` when not even that is readable). */
+function witnessedId(ex: unknown): string | null {
+  const witness: unknown =
+    typeof ex === 'object' && ex !== null ? Reflect.get(ex, 'hostWitness') : null
+  const id: unknown =
+    typeof witness === 'object' && witness !== null
+      ? Reflect.get(witness, 'signedExchangeId')
+      : null
+  return typeof id === 'string' && id !== '' ? id : null
+}
+
+/**
+ * `WitnessedWireExchange` adapter: only host-witnessed, host-sealed exchanges (`witnessedExchangeError`) with a
+ * response status are admitted, cited by `hostWitness.signedExchangeId`. Stamps are `sentOrder` / `doneOrder` as the
+ * prove host recorded them. Binary-only custody (no response text) is lossy: the view never decodes bytes as text.
+ */
+function admitWitnessedExchanges(
+  epoch: TimelineEpoch,
+  exchanges: readonly WitnessedWireExchange[],
+): Admitted {
+  const inputs: SealInput[] = []
+  const excluded = new Map<string, UnobservedRejectSuffix>()
+  for (const ex of exchanges) {
+    const error = witnessedExchangeError(ex, 'exchange')
+    if (error !== null || ex.status === null) {
+      const id = witnessedId(ex)
+      if (id !== null) excluded.set(id, error === null ? 'envelope_absent' : 'exchange_unsealable')
+      continue
+    }
+    const requestHeaders = headerLines(ex.requestHeaders)
+    const responseHeaders = headerLines(ex.responseHeaders)
+    const binaryOnly = typeof ex.responseBody !== 'string' && ex.responseBodyBase64 !== undefined
+    inputs.push({
+      exchangeId: ex.hostWitness.signedExchangeId,
+      epoch,
+      seq: ex.seq,
+      sent: ex.sentOrder ?? null,
+      done: ex.doneOrder ?? null,
+      target: ex.path,
+      status: ex.status,
+      responseBody: binaryOnly
+        ? LOSSY_BODY
+        : recordedResponseBody(ex.responseBody, null, responseHeaders, false),
+      request: {
+        origin: ex.origin,
+        method: ex.method,
+        headers: headerRecord(requestHeaders),
+        attestedAuthHeaders: [],
+        body: recordedRequestBody(ex.requestBody, null),
+      },
+      wire: { requestHeaders, responseHeaders },
+    })
+  }
+  return { inputs, excluded }
+}
+
+/** `FactExchange` adapter: validated host order (`hostOrder`), raw bodies first, pre-parsed-only records lossy. */
+function admitFactExchanges(epoch: TimelineEpoch, exchanges: readonly FactExchange[]): Admitted {
+  const inputs: SealInput[] = []
+  const excluded = new Map<string, UnobservedRejectSuffix>()
+  for (const f of exchanges) {
+    if (f.status === null) {
+      excluded.set(f.exchangeId, 'envelope_absent')
+      continue
+    }
+    const requestHeaders = headerLines(f.requestHeaders)
+    const responseHeaders = headerLines(f.responseHeaders)
+    inputs.push({
+      exchangeId: f.exchangeId,
+      epoch,
+      seq: f.seq,
+      sent: f.hostOrder?.sent ?? null,
+      done: f.hostOrder?.done ?? null,
+      target: f.pathAndQuery,
+      status: f.status,
+      responseBody: recordedResponseBody(f.responseBody, f.responseJson, responseHeaders, false),
+      request: {
+        origin: f.origin,
+        method: f.method,
+        headers: f.requestHeaders,
+        attestedAuthHeaders: f.attestedAuthHeaders,
+        body: recordedRequestBody(f.requestBody, f.requestJson),
+      },
+      wire: { requestHeaders, responseHeaders },
+    })
+  }
+  return { inputs, excluded }
+}
+
+/**
+ * The request body of a transcript entry: the unfolded wire text (`step.requestBody`, BH67), a pre-parsed-only
+ * `requestJson` (lossy), or a body recorded only in the host carrier: absent when the carrier frames none, else lossy.
+ */
+function hydratableRequestBody(e: HydratableEntry): string | null | PreParsedLossyBody {
+  const text: unknown = Reflect.get(e.step, 'requestBody')
+  const body = recordedRequestBody(text, e.step.requestJson)
+  if (body !== null || e.carrierText === undefined) return body
+  const carried = stepRequestBody({
+    carrierText: e.carrierText,
+    step: { requestHeaders: e.step.requestHeaders ?? null },
+  })
+  return carried === '' ? null : LOSSY_BODY
+}
+
+/**
+ * `HydratableEntry` adapter (transcripts carry no host order stamps, so only `legacy_host_window` custody orders them).
+ * The target is the recorded `pathAndQuery` only: a route template is not the wire target, so an entry without one
+ * (or without a sequence number) is left out as unsealable.
+ */
+function admitHydratableEntries(
+  epoch: TimelineEpoch,
+  entries: readonly HydratableEntry[],
+): Admitted {
+  const inputs: SealInput[] = []
+  const excluded = new Map<string, UnobservedRejectSuffix>()
+  for (const e of entries) {
+    const { step } = e
+    if (e.seq === undefined || typeof step.pathAndQuery !== 'string' || step.pathAndQuery === '') {
+      excluded.set(e.exchangeId, 'exchange_unsealable')
+      continue
+    }
+    if (step.status === null) {
+      excluded.set(e.exchangeId, 'envelope_absent')
+      continue
+    }
+    const requestHeaders = headerLines(step.requestHeaders)
+    const responseHeaders = headerLines(step.responseHeaders)
+    inputs.push({
+      exchangeId: e.exchangeId,
+      epoch,
+      seq: e.seq,
+      sent: null,
+      done: null,
+      target: step.pathAndQuery,
+      status: step.status,
+      responseBody: recordedResponseBody(step.body, step.json, responseHeaders, false),
+      request: {
+        origin: e.origin ?? '',
+        method: step.method,
+        headers: headerRecord(requestHeaders),
+        attestedAuthHeaders: [],
+        body: hydratableRequestBody(e),
+      },
+      wire: { requestHeaders, responseHeaders },
+    })
+  }
+  return { inputs, excluded }
+}
+
+function admitSource(source: LiveSealSource): Admitted {
+  switch (source.kind) {
+    case 'witnessed_exchanges':
+      return admitWitnessedExchanges(source.epoch, source.exchanges)
+    case 'fact_exchanges':
+      return admitFactExchanges(source.epoch, source.exchanges)
+    case 'hydratable_entries':
+      return admitHydratableEntries(source.epoch, source.entries)
+    default:
+      return assertNeverSource(source)
+  }
+}
+
+function assertNeverSource(s: never): never {
+  throw new TypeError(`unknown evidence view seal source ${JSON.stringify(s)}`)
+}
+
+/**
+ * Seals production host custody. Pre-built `SealInput`s use `live_custody` (every order/window question needs
+ * same-epoch host stamps); a `LiveSealSource` adapts witnessed / fact-graph / transcript exchanges under its declared
+ * custody (see `SealCustody`).
+ */
+export function sealLiveEvidenceView(source: readonly SealInput[] | LiveSealSource): EvidenceView {
+  if (!('kind' in source)) return sealView(source, 'live_custody', new Map())
+  const { inputs, excluded } = admitSource(source)
+  return sealView(inputs, source.custody, excluded)
 }
 
 /**
@@ -355,7 +809,7 @@ export function sealLiveEvidenceView(exchanges: readonly SealInput[]): EvidenceV
  * brand registry restricts it: no `src/**` or `scripts/**` file outside this one may reference it.
  */
 export function sealOfflineSnapshotForTests(exchanges: readonly SealInput[]): EvidenceView {
-  return sealView(exchanges, 'offline_snapshot')
+  return sealView(exchanges, 'offline_snapshot', new Map())
 }
 
 /** Non-throwing ownership fold over every cited handle (the first foreign index, if any). */
@@ -415,7 +869,7 @@ export function corroborateClaim<T>(
   if (compare === undefined) throw new EvidenceViewForeignRefError('corroborateClaim')
   const wire = view.read(observed)
   const claim = openClaim(claimed, 'corroborateClaim')
-  if (isUnnarrowedArgs(claim)) return unobserved('claim_unnarrowed_args')
+  if (isStructuredValue(claim)) return unobserved('claim_unnarrowed_args')
   return compare(claim, wire) ? observed : contradicted('claim_contradicts_wire')
 }
 
