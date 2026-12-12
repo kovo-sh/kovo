@@ -5,7 +5,7 @@
  * Ranks the ACTUAL failure / repair causes and per-node throughput of dispatched jobs from local state only
  * (zero network / SSH / LLM calls), so fleet automations are chosen from data instead of anecdotes:
  *
- *   <state>/worker-logs/kovo-dispatch-<ts>-<pid>-<salt>.log  coordinator transcripts (kovo-dispatch.mjs
+ *   <state>/worker-logs/kovo-dispatch-<ts>-<pid>-<salt>.log  coordinator transcripts (the dispatcher's
  *       runCompactDispatch): the `STREAM | MODE | MODEL | NODE | EXIT | STATUS | LOG` job table
  *       (kovo-dispatch-results.mjs formatSummary) plus the `[kovo-dispatch] AUTO_REPAIR[_STOP] job=<s> reason=<r>`,
  *       `DAG_LEASE_VIOLATION`, `PRE_ENQUEUE_FAIL job=<s> reason=<r>` lines and the `--dag` `ID | KIND | ...` table
