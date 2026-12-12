@@ -89,6 +89,7 @@
     "src/server/kernel/support/econ-binding.ts",
     "src/server/kernel/support/evidence-binding.ts",
     "src/server/kernel/support/json-leaves.ts",
+    "src/server/kernel/support/missing-authentication-prg.ts",
     "src/server/kernel/support/missing-authentication.ts",
     "src/server/kernel/support/request-credentials.ts",
     "src/server/kernel/support/resource-identity.ts",
@@ -1584,6 +1585,16 @@
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/missing-authentication-prg.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
