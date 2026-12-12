@@ -396,6 +396,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-shared-listing-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['listing'] },
   // Derived POST probe copying a source field the prober's own source-item read already serves (attacker_already_entitled).
   'r305-derived-probe-shared-template-description-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['source'] },
+  // R3-05 independent review: the host's prober source read lands AFTER a path-addressed derived probe (E2 counts any seq).
+  'r305-derived-probe-post-probe-source-read-envelope-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['source'] },
   // Derived clone blanking the owner's nested setup secrets is a sanitized subset (cross_tenant_read_sanitized_subset).
   'r305-tenancy-derived-nested-blanked-secret-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
   // R3-05 review: envelope-wrapped duplicate (own new id) blanking an array-nested owner secret.
