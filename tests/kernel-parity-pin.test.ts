@@ -743,6 +743,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-c62-review3-peer-noecho-prober-own-feed-id-sighting-fp': {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
+  // C62 R3-05 review round 4: non-echoing peer create; the peer baseline is a JSON-string HTML fragment (never whole).
+  'v10-tenancy-canary-c62-review4-peer-noecho-json-string-fragment-baseline-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
   'v10-tenancy-canary-bh91-peer-baseline-hal-next-link-object-fp': {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
