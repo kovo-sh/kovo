@@ -20,23 +20,24 @@ import {
   matchesBoundTerminalControl,
   type ControlTargetBindingContext,
 } from '../../composite-terminal.ts'
-import {
-  decodeMultipartEnvelope,
-  decodeProtocolRequest,
-  type DecodedRequest,
-} from '../../protocol/operation-ir.ts'
-import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
+import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import {
   hasBracketingBaselineDelta,
   isReadbackBoundToTarget,
 } from '../invariants/crypto-forgery.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
-import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
 import { normalizeHttpOrigin } from '../oracles/sca-corroborated-cve.ts'
 import type { TenancyCanaryExchange } from '../oracles/tenancy-canary.ts'
 import { targetsExactObject } from '../oracles/tenancy-secondary-fk.ts'
-import { repeatsJsonKey } from './json-leaves.ts'
+import {
+  entryOperation,
+  isObservedOperation,
+  operationsAgree,
+  requestOperation,
+  type RecordedRequest,
+  type RecordedStepEntry,
+} from './observed-operation.ts'
 import {
   credentialHeaderEntries,
   isVolatileTransportHeader,
@@ -51,12 +52,6 @@ export type EvidenceBindingDimension =
   | 'requestPlane'
   | 'delta'
   | 'origin'
-
-/** A decoded request plus its host transcript entry when one exists (Next-action header parity needs the entry). */
-export interface OperationEvidence {
-  readonly request: DecodedRequest
-  readonly entry: HostTranscriptEntry | null
-}
 
 /** One dimension a citation must bind to its claim; `null` = the host did not observe that fact (fails closed). */
 export type EvidenceBindingRequirement =
@@ -93,8 +88,8 @@ export type EvidenceBindingRequirement =
     }
   | {
       readonly dimension: 'operation'
-      readonly claim: OperationEvidence | null
-      readonly citation: OperationEvidence | null
+      readonly claim: DecodedRequest | null
+      readonly citation: DecodedRequest | null
     }
   | {
       readonly dimension: 'delta'
@@ -226,44 +221,7 @@ export function operationBindingSuffix(
     : 'operation_unobserved'
 }
 
-/** Host-recorded request fields under the fact-graph / oracle exchange naming (absent headers or body = none sent). */
-export interface RecordedRequest {
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly requestHeaders?: Readonly<Record<string, string>> | null | undefined
-  readonly requestBody?: unknown
-}
-
-/**
- * Every JSON-bearing text the codecs may parse from a recorded request: the raw body, each part of any multipart
- * envelope a declared content type frames (a superset of the codec's fields, e.g. a GraphQL `operations` envelope), and
- * each decoded query value (GET GraphQL `extensions`, tRPC `input`).
- */
-function jsonCarriers(ex: RecordedRequest): unknown[] {
-  const q = ex.pathAndQuery.indexOf('?'),
-    bodyText = typeof ex.requestBody === 'string' ? ex.requestBody : undefined
-  const parts = Object.entries(ex.requestHeaders ?? {})
-    .filter(([k, v]) => k.trim().toLowerCase() === 'content-type' && typeof v === 'string')
-    .flatMap(([, ct]) => decodeMultipartEnvelope(ct, bodyText)?.parts ?? [])
-  const query = q >= 0 ? [...new URLSearchParams(ex.pathAndQuery.slice(q + 1).split('#')[0])] : []
-  return [ex.requestBody, ...parts.map(p => p.rawBody), ...query.map(([, v]) => v)]
-}
-
-/** Decode a host-recorded request into operation evidence (no transcript entry); a repeated-key carrier is unobserved. */
-const requestOperation = (ex: RecordedRequest): OperationEvidence | null =>
-  jsonCarriers(ex).some(repeatsJsonKey)
-    ? null
-    : {
-        request: decodeProtocolRequest({
-          origin: ex.origin,
-          method: ex.method,
-          path: ex.pathAndQuery,
-          headers: ex.requestHeaders ?? undefined,
-          body: ex.requestBody,
-        }),
-        entry: null,
-      }
+export type { RecordedRequest, RecordedStepEntry }
 
 /** `operation` requirement over two host-recorded requests: the citation is the claim's decoded operation. */
 export const operationRequirement = (
@@ -275,27 +233,15 @@ export const operationRequirement = (
   citation: requestOperation(citation),
 })
 
-/** A transcript entry's recorded request: its origin plus the step's method, target, headers and decoded body. */
-export interface RecordedStepEntry {
-  readonly origin?: string | null
-  readonly step: Pick<
-    BindingStep,
-    'method' | 'route' | 'pathAndQuery' | 'requestHeaders' | 'requestJson' | 'requestBody'
-  >
-}
-const recordedStep = ({ origin, step }: RecordedStepEntry): RecordedRequest => ({
-  origin: origin ?? '',
-  method: step.method,
-  pathAndQuery: step.pathAndQuery ?? step.route ?? '/',
-  requestHeaders: step.requestHeaders ?? null,
-  requestBody: step.requestJson ?? step.requestBody,
-})
-
 /** BH85: `operation` requirement over two transcript entries (one GraphQL / RPC path never stands in for another op). */
 export const entryOperationRequirement = (
   claim: RecordedStepEntry,
   citation: RecordedStepEntry,
-): EvidenceBindingRequirement => operationRequirement(recordedStep(claim), recordedStep(citation))
+): EvidenceBindingRequirement => ({
+  dimension: 'operation',
+  claim: entryOperation(claim),
+  citation: entryOperation(citation),
+})
 
 /** A host transcript record as the structured-claims evaluator keeps it: request headers, no request body. */
 export interface HeaderedTranscriptRecord {
@@ -353,25 +299,6 @@ export const actorIdRequirement = (
   citationActorId: citationActorId ?? null,
 })
 
-/**
- * Codec sentinel opIds that name no observed operation: over-budget / ambiguous GraphQL documents, unidentified
- * persisted queries, unframeable or binary-only Engine.IO payloads, opaque WebSocket frames, and batch overflow tails (GraphQL, JSON-RPC, Socket.IO). Two requests sharing one never bind.
- * Pinned against the live decoder in `tests/evidence-binding-matrix.test.ts`.
- */
-const OPAQUE_OPERATION_MARKERS: readonly string[] = [
-  'gql:truncated',
-  'gql:persisted:unknown',
-  'gql:persisted:invalid',
-  ']:overflow',
-  ',+overflow',
-  'engineio:malformed',
-  'engineio:oversized',
-  'engineio:binary',
-  'msg:unknown',
-]
-const isOpaqueOperation = (opId: string): boolean =>
-  opId === OVERSIZED_OP_ID || OPAQUE_OPERATION_MARKERS.some(marker => opId.includes(marker))
-
 /** Route-template placeholder shapes (`:id`, `*rest`, `{id}`, `[id]`, `<id>`) name a family, never a concrete object. */
 const isTemplatePlaceholder = (id: string): boolean =>
   id.startsWith(':') ||
@@ -420,23 +347,10 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
     case 'requestPlane':
       if (!r.claim || !r.citation) return 'unobserved_fact'
       return nonCredHeadersMatch(r.claim, r.citation) ? null : 'request_plane_mismatch'
-    case 'operation': {
-      if (!r.claim || !r.citation) return 'unobserved_fact'
-      const a = r.claim.request,
-        b = r.citation.request
-      if (isOpaqueOperation(a.opId) || isOpaqueOperation(b.opId)) return 'unobserved_fact'
-      return protocolOperationsAgree(
-        a,
-        b,
-        r.claim.entry ?? undefined,
-        r.citation.entry ?? undefined,
-      ) &&
-        a.transport === b.transport &&
-        a.operationKey === b.operationKey &&
-        a.key.origin === b.key.origin
-        ? null
-        : 'operation_mismatch'
-    }
+    case 'operation':
+      if (!isObservedOperation(r.claim) || !isObservedOperation(r.citation))
+        return 'unobserved_fact'
+      return operationsAgree(r.claim, r.citation) ? null : 'operation_mismatch'
     case 'delta':
       if (!r.claim || !r.citation) return 'unobserved_fact'
       if (!isReadbackBoundToTarget(r.citation, r.claim)) return 'readback_unbound'

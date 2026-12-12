@@ -339,3 +339,34 @@ test('content_type_confusion with opaque bodies naming different objects never c
   const twin = evaluate([ctrl, same], 'content_type_confusion')
   assert.equal(twin.confirmed, true, twin.reason)
 })
+
+// BH87: a duplicate-key probe binds the control's operation under BOTH parser readings (last-wins and first-wins).
+test('a duplicate-key probe repeating the GraphQL operation selector never confirms; a repeated variable still does', () => {
+  const Q = JSON.stringify('query R($docId: ID!) { report(docId: $docId) { total } }')
+  const gql = (id: string, arm: ImpactStep['arm'], status: number, ts: number, body: string) =>
+    entry(id, arm, status, '/graphql', ts, {
+      method: 'POST',
+      requestJson: body,
+      requestHeaders: JSON_CT,
+    })
+  const ctrl = gql('pd-ctrl', 'control', 403, 1_000, `{"query":${Q},"variables":{"docId":"d9"}}`)
+  const selector = gql(
+    'pd-probe',
+    'probe',
+    200,
+    2_000,
+    `{"query":"query { news { title } }","query":${Q},"variables":{"docId":"d9"}}`,
+  )
+  const res = evaluate([ctrl, selector], 'duplicate_json_key')
+  assert.equal(res.confirmed, false, res.reason)
+  assert.match(res.reason, /control_and_probe_route_mismatch/)
+  const variable = gql(
+    'pd-probe',
+    'probe',
+    200,
+    2_000,
+    `{"query":${Q},"variables":{"docId":"d1","docId":"d9"}}`,
+  )
+  const twin = evaluate([ctrl, variable], 'duplicate_json_key')
+  assert.equal(twin.confirmed, true, twin.reason)
+})

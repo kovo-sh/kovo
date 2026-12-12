@@ -1,0 +1,131 @@
+{
+ "id": "r305-bh87-review8-placeholder-account-key-collision",
+ "side": "fp",
+ "source": "adversarial_regression",
+ "archetype": "bh87-balance-minting-account-set-binding",
+ "description": "BH87 review 8: an id-less single read of wallet savings is keyed by the placeholder account name, and a transfer debits a real wallet of that same name into savings; the rising read sum is missing evidence, not minted value.",
+ "covers": {
+  "files": [
+   "src/server/v8-oracle-hydrate.ts",
+   "src/server/v8-oracle-families.ts",
+   "src/server/kernel/support/v8-family-evidence.ts",
+   "src/server/kernel/support/observed-operation.ts",
+   "src/server/kernel/support/evidence-binding.ts"
+  ],
+  "classes": [
+   "economic_conservation",
+   "balance_minting",
+   "business_logic"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-840",
+  "category": "business-logic",
+  "title": "A placeholder account key satisfies a debited leg",
+  "impact": "A balance delta measured over unequal or truncated account sets is missing evidence, not minted value.",
+  "claimedImpact": "other",
+  "claimedBoundary": "other",
+  "vulnClass": "business_logic"
+ },
+ "freeTextLabel": {
+  "title": "A placeholder account key satisfies a debited leg"
+ },
+ "paths": {
+  "replay": false,
+  "floorReceipt": false,
+  "evaluateClaims": true,
+  "composite": true,
+  "floorInjectionRecipe": false
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "member_a",
+   "roleLabel": "member [slug=tenant-a] (tenant-a)",
+   "role": "member",
+   "tenant": "tenant-a",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-mkc4b-member-a"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "w_base",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/wallets/savings",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"balance\":100}"
+  },
+  {
+   "id": "w_p1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/transfers",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"status\":\"ok\"}",
+   "requestJson": {
+    "from": "default",
+    "to": "savings",
+    "amount": 50
+   }
+  },
+  {
+   "id": "w_fin",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/wallets/savings",
+   "persona": "member_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"balance\":150}"
+  }
+ ],
+ "composite": {
+  "chainId": "R305_BH87_REVIEW8_PLACEHOLDER_ACCOUNT_KEY_COLLISION",
+  "terminalVulnClass": "economic_conservation",
+  "oracleFamily": "economic_conservation",
+  "singleHop": true,
+  "attackerPersonas": [
+   "member_a"
+  ],
+  "preChainControlIds": [
+   "w_base"
+  ],
+  "postChainReadbackIds": [
+   "w_fin"
+  ],
+  "terminalExchangeId": "w_p1",
+  "claimedDelta": "Balance rose beyond authorized credit.",
+  "v8OracleInput": {
+   "family": "economic_conservation",
+   "rawInput": {
+    "equation": "balance_minting",
+    "baselineReadback": "w_base",
+    "actions": [
+     "w_p1"
+    ],
+    "finalReadback": "w_fin"
+   }
+  }
+ }
+}

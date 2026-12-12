@@ -1,0 +1,131 @@
+{
+  "id": "r305-bh87-review1-wallet-33-rows-last-debited",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh87-balance-minting-account-set-binding",
+  "description": "R3-05 review 1 of BH87: a conserving w33 -> w1 transfer on a 33-row wallet list (one row past main's 32-row prefix); both reads must cover every row, so the debited last row is never dropped from the sum.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/observed-operation.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Conserving transfer from the first wallet past a 32-row prefix",
+    "impact": "A balance delta measured over unequal or truncated account sets is missing evidence, not minted value.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Conserving transfer from the first wallet past a 32-row prefix"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallets\":[{\"id\":\"w1\",\"balance\":100},{\"id\":\"w2\",\"balance\":100},{\"id\":\"w3\",\"balance\":100},{\"id\":\"w4\",\"balance\":100},{\"id\":\"w5\",\"balance\":100},{\"id\":\"w6\",\"balance\":100},{\"id\":\"w7\",\"balance\":100},{\"id\":\"w8\",\"balance\":100},{\"id\":\"w9\",\"balance\":100},{\"id\":\"w10\",\"balance\":100},{\"id\":\"w11\",\"balance\":100},{\"id\":\"w12\",\"balance\":100},{\"id\":\"w13\",\"balance\":100},{\"id\":\"w14\",\"balance\":100},{\"id\":\"w15\",\"balance\":100},{\"id\":\"w16\",\"balance\":100},{\"id\":\"w17\",\"balance\":100},{\"id\":\"w18\",\"balance\":100},{\"id\":\"w19\",\"balance\":100},{\"id\":\"w20\",\"balance\":100},{\"id\":\"w21\",\"balance\":100},{\"id\":\"w22\",\"balance\":100},{\"id\":\"w23\",\"balance\":100},{\"id\":\"w24\",\"balance\":100},{\"id\":\"w25\",\"balance\":100},{\"id\":\"w26\",\"balance\":100},{\"id\":\"w27\",\"balance\":100},{\"id\":\"w28\",\"balance\":100},{\"id\":\"w29\",\"balance\":100},{\"id\":\"w30\",\"balance\":100},{\"id\":\"w31\",\"balance\":100},{\"id\":\"w32\",\"balance\":100},{\"id\":\"w33\",\"balance\":100}]}"
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "w33",
+        "to": "w1",
+        "amount": 50
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallets\":[{\"id\":\"w1\",\"balance\":150},{\"id\":\"w2\",\"balance\":100},{\"id\":\"w3\",\"balance\":100},{\"id\":\"w4\",\"balance\":100},{\"id\":\"w5\",\"balance\":100},{\"id\":\"w6\",\"balance\":100},{\"id\":\"w7\",\"balance\":100},{\"id\":\"w8\",\"balance\":100},{\"id\":\"w9\",\"balance\":100},{\"id\":\"w10\",\"balance\":100},{\"id\":\"w11\",\"balance\":100},{\"id\":\"w12\",\"balance\":100},{\"id\":\"w13\",\"balance\":100},{\"id\":\"w14\",\"balance\":100},{\"id\":\"w15\",\"balance\":100},{\"id\":\"w16\",\"balance\":100},{\"id\":\"w17\",\"balance\":100},{\"id\":\"w18\",\"balance\":100},{\"id\":\"w19\",\"balance\":100},{\"id\":\"w20\",\"balance\":100},{\"id\":\"w21\",\"balance\":100},{\"id\":\"w22\",\"balance\":100},{\"id\":\"w23\",\"balance\":100},{\"id\":\"w24\",\"balance\":100},{\"id\":\"w25\",\"balance\":100},{\"id\":\"w26\",\"balance\":100},{\"id\":\"w27\",\"balance\":100},{\"id\":\"w28\",\"balance\":100},{\"id\":\"w29\",\"balance\":100},{\"id\":\"w30\",\"balance\":100},{\"id\":\"w31\",\"balance\":100},{\"id\":\"w32\",\"balance\":100},{\"id\":\"w33\",\"balance\":50}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_BH87_REVIEW1_WALLET_33_ROWS_LAST_DEBITED",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

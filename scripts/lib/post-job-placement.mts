@@ -69,6 +69,12 @@ export const POOL_REPO_GENESIS = 'b727e28ec17c509acbe87a6fa3d2717366137d44'
 /** Shell words bound on the executing node (never re-quoted): its worktree and the materialized prompt. */
 const REMOTE_WORKTREE = '"$PWD"'
 const REMOTE_PROMPT = '"$KOVO_POST_JOB_PROMPT"'
+/**
+ * `remote-exec --json` sends the node's whole output to the scheduler's stderr (its stdout is the JSON result), so
+ * the session's stdout crosses it as ONE base64 line on the node's stderr (line-buffered by the scheduler, hence never
+ * split) after the session exits; `runRemoteSession` decodes it back into `stdout` (local-run parity).
+ */
+const REMOTE_STDOUT_FRAME = 'KOVO_POST_JOB_STDOUT_B64 '
 const MAX_BUFFER = 64 << 20
 
 type Env = Record<string, string | undefined>
@@ -422,9 +428,13 @@ function remoteSessionCommand(spec: Pick<PostJobSessionSpec, 'prompt' | 'argv'>)
     KOVO_TMPDIR_SHELL_PRELUDE,
     `if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi`,
     'KOVO_POST_JOB_PROMPT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-XXXXXX")"',
-    `trap 'rm -f "$KOVO_POST_JOB_PROMPT"' EXIT`,
+    'KOVO_POST_JOB_OUT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-out-XXXXXX")"',
+    `trap 'rm -f "$KOVO_POST_JOB_PROMPT" "$KOVO_POST_JOB_OUT"' EXIT`,
     `printf '%s' ${shellQuote(b64)} | base64 -d > "$KOVO_POST_JOB_PROMPT"`,
-    `node ${words.join(' ')}`,
+    `node ${words.join(' ')} > "$KOVO_POST_JOB_OUT"`,
+    'kovo_post_job_rc=$?',
+    `printf '${REMOTE_STDOUT_FRAME}%s\\n' "$(base64 < "$KOVO_POST_JOB_OUT" | tr -d '\\n')" >&2`,
+    'exit "$kovo_post_job_rc"',
   ].join('\n')
 }
 
@@ -450,6 +460,28 @@ function fastForwardPulled(job: PostJobRef, sha: string, scratch: string, c: Ctx
 }
 
 type RemoteSession = { readonly fellBack: string } | { readonly result: SpawnResult }
+
+/**
+ * The scheduler result re-shaped as the session's own: `stdout` = the decoded REMOTE_STDOUT_FRAME (the last one: it
+ * is written after the session exits), `stderr` = the node's output without it. A clean exit with no frame fails
+ * closed: callers read verdicts from `stdout` and must never see an empty one in place of the session's.
+ */
+function remoteSessionResult(r: SpawnResult): SpawnResult {
+  const err = text(r.stderr)
+  const at = err.lastIndexOf(REMOTE_STDOUT_FRAME)
+  if (at < 0) {
+    if (r.status !== 0) return { status: r.status, stdout: '', stderr: err }
+    return { status: 1, stdout: '', stderr: `${err}\nremote session stdout frame missing` }
+  }
+  const end = err.indexOf('\n', at)
+  const b64 = err.slice(at + REMOTE_STDOUT_FRAME.length, end < 0 ? err.length : end)
+  const stdout = Buffer.from(b64, 'base64').toString('utf8')
+  return {
+    status: r.status,
+    stdout,
+    stderr: err.slice(0, at) + (end < 0 ? '' : err.slice(end + 1)),
+  }
+}
 
 function runRemoteSession(
   job: PostJobRef,
@@ -494,10 +526,10 @@ function runRemoteSession(
     typeof res?.resultSha === 'string' && SHA_RE.test(res.resultSha) ? res.resultSha : null
   // A failed run's pulled-back commits land too (as a failed local session's would); its exit still fails closed.
   const ffError = pulled ? fastForwardPulled(job, pulled, scratch, c) : null
-  if (ffError === null) return { result: r }
-  return {
-    result: { status: 1, stdout: r.stdout, stderr: `${text(r.stderr)}\npull-back: ${ffError}` },
-  }
+  const session = remoteSessionResult(r)
+  if (ffError === null) return { result: session }
+  const stderr = `${text(session.stderr)}\npull-back: ${ffError}`
+  return { result: { status: 1, stdout: session.stdout, stderr } }
 }
 
 /**
