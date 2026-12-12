@@ -2560,9 +2560,8 @@ function arrayParentPath(path: string): string | null {
 }
 
 /**
- * C60-S10 (n5): host-order domains by step id (transcript copy first), never mixed: own `seq` when all have one, else
- * transcript order plus, if mixed, the partial own-`seq` domain. Inside a window in either is inside (a partial-unplaced
- * write keeps the veto). R3-05: steps placed `apart` in ANY domain are never a BH73 twin (own-seq step off transcript).
+ * C60-S10 (n5): host order by step id (transcript copy first): own `seq` if all have one, else transcript order (+ partial
+ * own `seq` if mixed). Inside either window, or partial-unplaced, is inside; `apart` in ANY domain is no BH73 twin (R3-05).
  */
 type SeqDomain = { order: ReadonlyMap<string, number>; own: boolean | 'partial' }
 const seqDomainsOf = (t: readonly ImpactStep[]): SeqDomain[] => {
