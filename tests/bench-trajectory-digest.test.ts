@@ -691,9 +691,9 @@ describe('bench-trajectory-digest sdkFriction', () => {
       ['BROKER_CIRCUIT_OPEN', 1, ['w2#7']],
       ['http_422', 1, ['w2#7']],
     ])
-    // Two --dry-run preflights never settle; the 2 script-error attempts are real. The piped usage refusal is a relay
-    // call (its exit is the sandbox bash's), so it is never counted as a prove attempt.
-    assert.equal(d.trajectory.proveCalls, 4)
+    // Two --dry-run preflights never settle; the 2 script-error attempts are real. The piped prove is a relay call:
+    // its visible prove step counts as a prove attempt, classified by argv alone (its exit is the sandbox bash's).
+    assert.equal(d.trajectory.proveCalls, 5)
     assert.equal(d.trajectory.proveNonSettling, 2)
   })
 
