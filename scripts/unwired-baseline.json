@@ -33,7 +33,6 @@
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/boundary/custody/vault-login-headers.ts::registerLoginHeaderNeedles",
-    "src/server/boundary/custody/vault-login-headers.ts::resolvePostLoginHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -349,12 +348,6 @@
     },
     {
       "key": "src/server/boundary/custody/vault-login-headers.ts::registerLoginHeaderNeedles",
-      "owner": "c57-w0-vault-login-headers",
-      "ticket": "c57-w1-vault-bundle-wire",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/boundary/custody/vault-login-headers.ts::resolvePostLoginHeaders",
       "owner": "c57-w0-vault-login-headers",
       "ticket": "c57-w1-vault-bundle-wire",
       "expires": "2026-12-25"

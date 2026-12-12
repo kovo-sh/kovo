@@ -6,6 +6,10 @@ import { normalizePersonaExtraHeaders } from '../src/server/boundary/custody/per
 import type { MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { buildPersonaHeader } from '../src/server/boundary/custody/vault-credential-files.ts'
 import {
+  LoginHeaderRefError,
+  resolvePostLoginHeaders,
+} from '../src/server/boundary/custody/vault-login-headers.ts'
+import {
   enforcePersonaCanaryByteCeiling,
   PERSONA_CANARY_MARKERS_MAX_BYTES,
 } from '../src/server/run-safety-budgets.ts'
@@ -123,6 +127,43 @@ describe('login persona extra headers', () => {
     assert.equal(headers['X-Workspace-Id'], 'ws_operator')
     assert.equal(headers['x-workspace-id'], undefined)
     assert.equal(headers['X-Csrf'], 'csrf-1')
+  })
+
+  it('fails closed on an unresolved capture slot instead of sending the literal $ref', () => {
+    const persona = loginPersona(
+      { headerType: 'cookie', value: 'sid=session-cookie', adapterUsed: 'json' },
+      { 'X-Workspace-Id': '$ref(capture:workspace_id)' },
+    )
+    assert.throws(
+      () => buildPersonaHeader(persona, ORIGIN),
+      (err: unknown) =>
+        err instanceof LoginHeaderRefError &&
+        err.code === 'unresolved_capture_ref' &&
+        err.header === 'X-Workspace-Id',
+    )
+  })
+
+  it('keeps a custom-header session credential over a colliding extra header', () => {
+    const persona = loginPersona(
+      { headerType: 'header', value: 'session-key', adapterUsed: 'json' },
+      { 'x-api-key': 'operator-key', 'X-Workspace-Id': 'ws_alice' },
+    )
+    assert.deepEqual(buildPersonaHeader(persona, ORIGIN), {
+      'X-Workspace-Id': 'ws_alice',
+      'X-Api-Key': 'session-key',
+    })
+  })
+
+  it('never takes Cookie or Authorization from extras, even when the session does not carry them', () => {
+    const resolved = resolvePostLoginHeaders({
+      extraHeaders: { cookie: 'sid=operator', 'X-Workspace-Id': 'ws_alice' },
+      captures: {},
+      primaryHeaders: { Authorization: 'Bearer session-jwt' },
+    })
+    assert.deepEqual(resolved.headers, {
+      'X-Workspace-Id': 'ws_alice',
+      Authorization: 'Bearer session-jwt',
+    })
   })
 
   it('attaches nothing without a minted session or outside the origin allowlist', () => {

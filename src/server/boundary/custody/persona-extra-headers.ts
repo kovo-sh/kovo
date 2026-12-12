@@ -13,7 +13,7 @@
  * Validation errors name the offending header only — never its value.
  */
 import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import type { MintedPersonaSession, PersonaCredentialFrame, ResolvedPersona } from './vault.ts'
+import type { PersonaCredentialFrame, ResolvedPersona } from './vault.ts'
 
 const PERSONA_EXTRA_HEADERS_SUFFIX = '.headers'
 const MAX_PERSONA_EXTRA_HEADERS = 32
@@ -26,17 +26,11 @@ const FORBIDDEN_EXTRA_HEADERS = new Set([
   'te', 'trailer', 'proxy-authorization', 'proxy-connection',
 ])
 
-/** Headers a login session's primary credential may occupy (its minted session is cookie, bearer or a custom header). */
-const LOGIN_PRIMARY_CREDENTIAL_HEADERS = ['cookie', 'authorization'] as const
-
 /** Header names carrying the persona's primary credential, lower-cased. */
 function primaryCredentialHeaderNames(authKind: string, headerName?: string | null): string[] {
   if (authKind === 'cookie') return ['cookie']
   if (authKind === 'bearer') return ['authorization']
   if (authKind === 'header') return [(headerName || 'X-Api-Key').toLowerCase()]
-  if (authKind === 'login') {
-    return headerName ? [...LOGIN_PRIMARY_CREDENTIAL_HEADERS, headerName.toLowerCase()] : [...LOGIN_PRIMARY_CREDENTIAL_HEADERS]
-  }
   return []
 }
 
@@ -56,8 +50,8 @@ export function normalizePersonaExtraHeaders(
   if (entries.length > MAX_PERSONA_EXTRA_HEADERS) {
     throw new Error(`Persona "headers" may declare at most ${MAX_PERSONA_EXTRA_HEADERS} headers.`)
   }
-  // Login personas resolve primary-credential collisions at frame time (the session credential wins), not here.
-  const primaryNames = primary.authKind === 'login' ? [] : primaryCredentialHeaderNames(primary.authKind, primary.headerName)
+  // Login personas resolve primary-credential collisions at frame time (vault-login-headers.ts), not here.
+  const primaryNames = primaryCredentialHeaderNames(primary.authKind, primary.headerName)
   const out: Record<string, string> = {}
   const seen = new Set<string>()
   for (const [rawName, rawValue] of entries) {
@@ -125,29 +119,3 @@ export function staticPersonaFrame(persona: ResolvedPersona, secret: string): Pe
   return { headers, cookies: [], storage: null }
 }
 
-/**
- * Credential frame for a login persona: the operator's post-login extra headers merged into the minted session frame.
- * An extra header replaces a same-named (case-insensitive) captured session header, but never the session's primary
- * credential: `Cookie`, `Authorization` and a custom session header name always win, and are never taken from the
- * extras even when the session itself does not carry them. No session frame means no extras either.
- */
-export function loginPersonaFrame(
-  persona: ResolvedPersona,
-  session: MintedPersonaSession | null,
-  frame: PersonaCredentialFrame | null,
-): PersonaCredentialFrame | null {
-  const extras = Object.entries(persona.extraHeaders ?? {})
-  if (!frame || !session || extras.length === 0) return frame
-  const sessionHeaderName = session.headerType === 'header' ? (session.headerName || persona.headerName) : null
-  const primaryNames = new Set(primaryCredentialHeaderNames('login', sessionHeaderName))
-  const extraNames = new Set(extras.map(([name]) => name.toLowerCase()))
-  const headers: Record<string, string> = {}
-  for (const [name, value] of extras) {
-    if (!primaryNames.has(name.toLowerCase())) headers[name] = value
-  }
-  for (const [name, value] of Object.entries(frame.headers)) {
-    const lower = name.toLowerCase()
-    if (primaryNames.has(lower) || !extraNames.has(lower)) headers[name] = value
-  }
-  return { ...frame, headers }
-}

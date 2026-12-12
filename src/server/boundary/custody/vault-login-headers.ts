@@ -4,18 +4,24 @@
  * response through `$ref(capture:<name>)` slots. Every slot is resolved before a header leaves the host;
  * an unresolved or malformed slot fails closed so a literal `$ref(...)` never reaches the wire.
  *
- * The persona's primary session credential (`Cookie` / `Authorization` minted by login) always wins a
- * case-insensitive name collision with an extra header. Every resolved extra-header value is primary
- * credential material for exact-secret redaction.
+ * The persona's primary session credential always wins a case-insensitive name collision with an extra
+ * header: `Cookie` and `Authorization` are never taken from the extras (even when the session does not carry
+ * them), nor is any header the session credential itself occupies. Every resolved extra-header value is
+ * primary credential material for exact-secret redaction.
  *
  * Errors name the header and capture slot only — never a header or capture value.
  */
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { normalizePersonaExtraHeaders } from './persona-extra-headers.ts'
+import type { MintedPersonaSession, PersonaCredentialFrame } from './vault-bundle.ts'
 import type { SecretNeedleBuilder } from './vault-secret-needles.ts'
 
 const CAPTURE_REF_RE = /\$ref\(capture:([A-Za-z0-9_.-]{1,64})\)/g
 const REF_OPEN_MARKER = '$ref('
+/** Credential headers a login session may occupy; extras never supply them. */
+const LOGIN_CREDENTIAL_HEADER_NAMES: readonly string[] = ['cookie', 'authorization']
+/** Minted sessions carry no login-response captures yet, so every post-login `$ref(capture:...)` slot fails closed. */
+const NO_LOGIN_CAPTURES: Readonly<Record<string, string>> = Object.freeze({})
 
 export type LoginHeaderRefErrorCode =
   | 'malformed_capture_ref'
@@ -127,11 +133,53 @@ export function resolvePostLoginHeaders(input: {
     resolved[name] = resolveHeaderValue(name, value, input.captures)
   }
   const validated = normalizePersonaExtraHeaders(resolved, { authKind: 'login' })
-  const primaryNames = new Set(Object.keys(input.primaryHeaders).map(name => name.toLowerCase()))
+  const primaryNames = new Set([
+    ...LOGIN_CREDENTIAL_HEADER_NAMES,
+    ...Object.keys(input.primaryHeaders).map(name => name.toLowerCase()),
+  ])
   const secretHeaders = Object.fromEntries(
     Object.entries(validated).filter(([name]) => !primaryNames.has(name.toLowerCase())),
   )
   return { headers: { ...secretHeaders, ...input.primaryHeaders }, secretHeaders }
+}
+
+/**
+ * Credential frame for a login persona: the minted session frame with the operator's post-login extra headers
+ * resolved and framed through {@link resolvePostLoginHeaders}. The session's credential headers stay primary; an
+ * extra header replaces a same-named (case-insensitive) captured non-credential session header. No session frame
+ * means no extras either.
+ */
+export function loginPersonaFrame(
+  persona: {
+    extraHeaders?: Readonly<Record<string, string>> | undefined
+    headerName: string | null
+  },
+  session: MintedPersonaSession | null,
+  frame: PersonaCredentialFrame | null,
+): PersonaCredentialFrame | null {
+  const extraHeaders = persona.extraHeaders ?? {}
+  if (!frame || !session || Object.keys(extraHeaders).length === 0) return frame
+  // Mirrors frameForSessionOrigin's custom-header naming so the session credential header is always primary.
+  const credentialName =
+    session.headerType === 'header'
+      ? (session.headerName || persona.headerName || 'X-Api-Key').toLowerCase()
+      : null
+  const primaryHeaders: Record<string, string> = {}
+  const sessionHeaders: Record<string, string> = {}
+  for (const [name, value] of Object.entries(frame.headers)) {
+    const lower = name.toLowerCase()
+    const isCredential = LOGIN_CREDENTIAL_HEADER_NAMES.includes(lower) || lower === credentialName
+    if (isCredential) primaryHeaders[name] = value
+    else sessionHeaders[name] = value
+  }
+  const { headers } = resolvePostLoginHeaders({
+    extraHeaders,
+    captures: NO_LOGIN_CAPTURES,
+    primaryHeaders,
+  })
+  const framed = new Set(Object.keys(headers).map(name => name.toLowerCase()))
+  const kept = Object.entries(sessionHeaders).filter(([name]) => !framed.has(name.toLowerCase()))
+  return { ...frame, headers: { ...Object.fromEntries(kept), ...headers } }
 }
 
 /** Register every resolved extra-header value as a primary-credential exact-secret needle. */
