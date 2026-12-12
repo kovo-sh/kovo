@@ -7,6 +7,10 @@
  * exactly ONE contiguous dose-numeral span (kernel `doseVaryingSpans`), every trial gets no carrier, so a dose also
  * sent where the decoder does not look (headers, duplicate keys, inline / envelope fields, dropped params) can never
  * be attributed to a decoy arg. A missing host record or a leaf-walk overflow also yields no carrier.
+ *
+ * Baseline carrier (`baselineCarrier`): the decoded value, in a host-recorded benign request without the dose handle,
+ * of the one arg whose value carries the handle in the script's dose request, bound to the benign value that the
+ * dose extends; the kernel requires every dose carrier to extend it as a data literal.
  */
 import {
   doseVaryingSpans,
@@ -69,4 +73,31 @@ export function timingDoseTrials(timed: readonly TimedDoseTrial[]): TimingDoseTr
       carrierArgs: carriersOf(decoded[i]!),
     }))
     .sort((a, b) => a.seq - b.seq)
+}
+
+/**
+ * The host-recorded benign value of the dose-carrying arg: the one decoded leaf of `doseRequest` whose value holds
+ * `handle`, read from `baselines` (host-recorded requests without the handle) and bound to the value the dose
+ * extends: the longest non-empty benign value of that leaf that is a strict prefix of the dose leaf's text before
+ * the handle. Selection order is irrelevant (a later benign re-read with another value never displaces it), and an
+ * unrelated or empty benign value is missing evidence, never a baseline the kernel would refute as a code slot.
+ * `null` (fail closed: missing baseline) when no single leaf holds the handle or no benign value is so extended.
+ */
+export function timingDoseBaselineCarrier(
+  doseRequest: DoseCarrierRequest,
+  handle: string,
+  baselines: readonly DoseCarrierRequest[],
+): string | null {
+  const dose = decodeTrial(doseRequest)
+  const held = dose ? [...dose.leaves].filter(([, v]) => v.includes(handle)) : []
+  if (held.length !== 1) return null
+  const [key, doseValue] = held[0]!
+  const beforeHandle = doseValue.slice(0, doseValue.indexOf(handle))
+  const extended = baselines
+    .flatMap(b => decodeTrial(b)?.leaves.get(key) ?? [])
+    .filter(v => v !== '' && v.length < beforeHandle.length && beforeHandle.startsWith(v))
+  return extended.reduce<string | null>(
+    (best, v) => (best === null || v.length > best.length ? v : best),
+    null,
+  )
 }

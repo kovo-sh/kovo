@@ -7,8 +7,9 @@
  *   - the resolved target is query/fragment-free and exactly ONE child segment below the request path (a parent / FK
  *     segment, a sibling, or a deeper path never binds), with no percent-escapes;
  *   - request-plane non-reflection: the id never appears (case-insensitively, raw or with ASCII URL / JSON / HTML
- *     escapes decoded) in the create's origin, path, query, headers, or body; an opaque binary body counts as a mention
- *     (a client-chosen id is not server-minted);
+ *     escapes decoded) in the create's path, query, headers, or body; an opaque binary body counts as a mention
+ *     (a client-chosen id is not server-minted). The exchange's own host authority (`127.0.0.1:4411`) is the host origin
+ *     plane, never an object mention, so it is blanked from every scanned plane;
  *   - first-appearance custody: the id never appears (same matching) in any request or response plane of an exchange
  *     recorded at or before the create (a redirect to an already-existing object is not a create).
  * Callers must still tie the id to a record carrying the victim canary: a fresh static view segment (`/posts/recent`)
@@ -62,7 +63,6 @@ function jsonText(val: unknown): string | null {
 /** Every host-recorded request plane (plus the parsed JSON body, which decodes `\u` escapes the raw text hides). */
 function requestPlanes(r: RecordedRequest, requestJson: unknown): (string | null)[] {
   return [
-    r.origin,
     r.pathAndQuery,
     typeof r.requestBody !== 'string'
       ? jsonText(r.requestBody)
@@ -87,30 +87,86 @@ function responsePlanes(f: FactExchange): (string | null)[] {
 /** Substring match (default) or whole-id-token match (`boundedContains`) of a lowercased needle in lowercased text. */
 type Contains = (hay: string, needle: string) => boolean
 const substring: Contains = (hay, needle) => hay.includes(needle)
+/** A character that extends a host authority (`127.0.0.1:4411` is not stripped out of `127.0.0.1:44110` or `a.127.0.0.1:4411`). */
+const AUTHORITY_CHAR_RE = /[A-Za-z0-9_.:-]/
+/**
+ * Lowercased host authority (`host[:port]`) of the exchange's own origin, plus its `%3a`-escaped spelling (inside an escaped
+ * URL, `%2f` before it is a boundary); `[]` when unparsed.
+ */
+function ownAuthorities(origin: string): string[] {
+  if (!URL.canParse(origin)) return []
+  const host = new URL(origin).host.toLowerCase()
+  return host ? [...new Set([host, host.replace(':', '%3a')])] : []
+}
+/**
+ * Lowercased `text` with every bounded occurrence of the exchange's own host authority blanked (the host origin plane: a
+ * `Host` / `Origin` / `Referer` value or an absolute same-origin URL never mentions an object, so `127.0.0.1:4411` cannot
+ * collide with id `1` or `4411`). Only the exact authority goes; the path after it stays scanned. Linear per authority.
+ */
+function withoutAuthority(text: string, authorities: readonly string[]): string {
+  let out = text.toLowerCase()
+  for (const a of authorities) {
+    let from = 0
+    for (let i = out.indexOf(a); i >= 0; i = out.indexOf(a, from)) {
+      const bounded =
+        (!AUTHORITY_CHAR_RE.test(out[i - 1] ?? ' ') || out.slice(i - 3, i) === '%2f') &&
+        !AUTHORITY_CHAR_RE.test(out[i + a.length] ?? ' ')
+      if (bounded) out = `${out.slice(0, i)}${' '.repeat(a.length)}${out.slice(i + a.length)}`
+      from = i + a.length
+    }
+  }
+  return out
+}
 /** Case-insensitive (a server may fold a client-chosen id's case): only ever removes binds. */
 const mentions = (
   planes: readonly (string | null)[],
   id: string,
   contains: Contains = substring,
+  authorities: readonly string[] = [],
 ): boolean => {
   const needle = id.toLowerCase()
   return planes.some(t => {
     if (t === null) return true
     const decoded = asciiDecoded(t)
     return (
-      contains(t.toLowerCase(), needle) ||
+      contains(withoutAuthority(t, authorities), needle) ||
       decoded === null ||
-      contains(decoded.toLowerCase(), needle)
+      contains(withoutAuthority(decoded, authorities), needle)
     )
   })
 }
 
-/** Host-recorded planes `exchangeMentions` scans: the request planes, the response planes, or both. */
-export type MentionPlanes = 'request' | 'response' | 'all'
+/**
+ * Markup attributes that address a URL target (`href`, `action`, and spellings embedding them such as `formaction`), with the
+ * quoted or bare value captured. Linear: no nested quantifier.
+ */
+const HTML_TARGET_RE = /(?:href|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+))/gi
+/**
+ * The URL-target planes of `f`: its request target (path + query) and client-sent body (raw + parsed JSON: a client that
+ * already sent the id knew the object), its `Location` header values, parsed JSON response values, and every HTML `href` /
+ * `action` attribute value of a text response body. Free text, form option values and CSS (`<option value="100">`,
+ * `width: 100%`) are not URL targets. An opaque binary response body counts as a mention.
+ */
+function urlTargetPlanes(f: FactExchange): (string | null)[] {
+  const body = f.responseBody ?? ''
+  if (OPAQUE_BODY_RE.test(body.trim())) return [null]
+  return [
+    ...requestPlanes(f, f.requestJson).slice(0, 3),
+    ...locationValues(f),
+    jsonText(f.responseJson),
+    ...Array.from(body.matchAll(HTML_TARGET_RE), m => m[1] ?? m[2] ?? m[3] ?? ''),
+  ]
+}
+
+/**
+ * Host-recorded planes `exchangeMentions` scans: the request planes, the response planes, both, or only the URL-target
+ * planes ({@link urlTargetPlanes}).
+ */
+export type MentionPlanes = 'request' | 'response' | 'all' | 'url_targets'
 /**
  * Whether `id` appears in `f`'s chosen planes under the custody matching above: case-insensitive, raw or with one layer of
- * ASCII URL / JSON / HTML escapes decoded; an opaque binary body, an unserializable value or a nested escape layer counts as a
- * mention (fail closed). Linear time in the recorded bytes.
+ * ASCII URL / JSON / HTML escapes decoded, with `f`'s own host authority blanked ({@link withoutAuthority}); an opaque binary
+ * body, an unserializable value or a nested escape layer counts as a mention (fail closed). Linear time in the recorded bytes.
  */
 export const exchangeMentions = (
   f: FactExchange,
@@ -119,13 +175,59 @@ export const exchangeMentions = (
   contains: Contains = substring,
 ): boolean =>
   mentions(
-    [
-      ...(planes === 'response' ? [] : requestPlanes(f, f.requestJson)),
-      ...(planes === 'request' ? [] : responsePlanes(f)),
-    ],
+    planes === 'url_targets'
+      ? urlTargetPlanes(f)
+      : [
+          ...(planes === 'response' ? [] : requestPlanes(f, f.requestJson)),
+          ...(planes === 'request' ? [] : responsePlanes(f)),
+        ],
     id,
     contains,
+    ownAuthorities(f.origin),
   )
+/**
+ * First-appearance custody of a PRG id: whether an exchange recorded at or before `ex` mentions `id` as a whole token. When
+ * `childOfPost` (the id is the path segment directly below the `POST`'s own request path: a create into that collection),
+ * only URL-target planes count ({@link urlTargetPlanes}), plus the id as a URL path segment in any plane
+ * ({@link pathSegmentContains}): an earlier page linking, embedding, redirecting to or requesting the id still names an
+ * existing object, while markup values and CSS on earlier pages do not. Every other shape scans all planes.
+ */
+export function idSeenBefore(
+  ex: FactExchange,
+  exchanges: readonly FactExchange[],
+  id: string,
+  childOfPost: boolean,
+): boolean {
+  return exchanges.some(
+    p =>
+      p !== ex &&
+      p.exchangeId !== ex.exchangeId &&
+      p.seq <= ex.seq &&
+      (childOfPost
+        ? exchangeMentions(p, id, 'url_targets', boundedContains) ||
+          exchangeMentions(p, id, 'all', pathSegmentContains)
+        : exchangeMentions(p, id, 'all', boundedContains)),
+  )
+}
+/**
+ * The id as a whole URL path segment (`/100` then a non-id character) anywhere in a plane: an earlier `src`, script string,
+ * `Referer` or text URL addressing `/items/100/` names an existing object whatever markup carries it (R3-05 review).
+ */
+const pathSegmentContains: Contains = (hay, needle) => {
+  const seg = `/${needle}`
+  for (let i = hay.indexOf(seg); i >= 0; i = hay.indexOf(seg, i + 1))
+    if (!/[A-Za-z0-9_-]/.test(hay[i + seg.length] ?? ' ')) return true
+  return false
+}
+/** The id at `index` of `segments` sits directly below the `POST`'s own request path segments `requestPath`. */
+export const isChildOfPostPath = (
+  requestPath: string,
+  segments: readonly string[],
+  index: number,
+): boolean => {
+  const req = requestPath.split('/').filter(Boolean)
+  return index === req.length && req.every((s, i) => s === segments[i])
+}
 
 /** The single server-minted child id named by `ex`'s created-object `Location`, else `null` (see module doc). */
 export function extractServerMintedLocationId(
@@ -173,8 +275,11 @@ export interface PrgRedirectId {
  *     (the id) and only digit-free static words around it; a query string is allowed;
  *   - whole-token request-plane non-reflection: the id never appears as a whole id token (`boundedContains`, raw or with
  *     one layer of ASCII escapes decoded, case-insensitive) in the create's origin, path, query, headers or body;
- *   - whole-token first-appearance custody: the id never appears in any request or response plane of an exchange recorded at
- *     or before the create (`POST /teams/join -> 302 /teams/99` names an existing object, never a create);
+ *   - whole-token first-appearance custody ({@link idSeenBefore}): the id never appears in any request or response plane of an
+ *     exchange recorded at or before the create (`POST /teams/join -> 302 /teams/99` names an existing object, never a
+ *     create). When the id is the segment directly below the `POST` path (`POST /items/ -> 302 /items/100/`), only earlier
+ *     URL targets count (request targets, `Location` headers, JSON values, HTML `href` / `action`), so an earlier
+ *     `<option value="100">` or `width: 100%` never vetoes, while an earlier link to or request of `/items/100/` still does;
  *   - single-mint custody: no OTHER recorded exchange (any principal, any `seq`) has a `Location` naming the id as a whole token
  *     while its own request never names it. A server that routes a second, independent submit to the same id (another
  *     persona's `POST /guestbook/sign -> 302 /guestbook/7/`) names a shared container, never a per-create object.
@@ -203,18 +308,15 @@ export function extractPrgRedirectId(
   if (
     !PRG_ID_SEGMENT_RE.test(id) ||
     segments.some((s, i) => i !== index && !PRG_STATIC_SEGMENT_RE.test(s)) ||
-    exchangeMentions(ex, id, 'request', boundedContains)
+    exchangeMentions(ex, id, 'request', boundedContains) ||
+    idSeenBefore(ex, priorExchanges, id, isChildOfPostPath(loc.request.pathname, segments, index))
   )
     return null
-  const earlier = priorExchanges.filter(
-    p => p !== ex && p.exchangeId !== ex.exchangeId && p.seq <= ex.seq,
-  )
-  if (earlier.some(p => exchangeMentions(p, id, 'all', boundedContains))) return null
   const reissued = priorExchanges.some(
     p =>
       p !== ex &&
       p.exchangeId !== ex.exchangeId &&
-      mentions(locationValues(p), id, boundedContains) &&
+      mentions(locationValues(p), id, boundedContains, ownAuthorities(p.origin)) &&
       !exchangeMentions(p, id, 'request', boundedContains),
   )
   return reissued ? null : { id, segments, index }

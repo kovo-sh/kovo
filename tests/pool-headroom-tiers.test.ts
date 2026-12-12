@@ -350,6 +350,8 @@ describe('headlessOnly tier, right-sized gates, and wait reasons', () => {
       'insufficient_cores',
       'insufficient_ram',
       'nodes_unavailable',
+      'gates_saturated',
+      'gate_priority',
     ])
     const small = node('kovo-worker-1', { nproc: 8, load1: 3 }) // 6.8 usable, 3.8 free (56%)
     const cores = pool.selectNode([small], 'kvm-cert')
@@ -368,7 +370,12 @@ describe('headlessOnly tier, right-sized gates, and wait reasons', () => {
   })
 
   it('transient refusals (offline / disk_low / containers_saturated) wait; only permanent ones are final', () => {
-    assert.deepEqual(hr.TRANSIENT_REFUSAL_REASONS, ['offline', 'disk_low', 'containers_saturated'])
+    assert.deepEqual(hr.TRANSIENT_REFUSAL_REASONS, [
+      'offline',
+      'disk_low',
+      'containers_saturated',
+      'gates_saturated',
+    ])
     const full = node('kovo-worker-1', { diskAvailGb: 300, activeContainers: 48 })
     const transient = [
       full,

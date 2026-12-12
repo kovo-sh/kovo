@@ -10,8 +10,8 @@
  *
  * Host custody fails closed BEFORE the kernel only when the evidence cannot be shaped at all: no host-minted nonce,
  * a probe armed with a nonce the host never minted (forged), or a clean twin armed with another nonce. Stored XSS
- * names the planting write host-side: the recorded exchange whose request carried the minted nonce handle and that
- * completed before the probe navigation started. Every write / navigation context is the actor's real credential
+ * names the planting write host-side: the accepted (2xx) non-read exchange whose request carried the minted nonce
+ * handle and that completed before the probe navigation started. Every write / navigation context is the actor's real credential
  * session (an authenticated persona's HTTP sends and browser leases share it), so a render under the writer's own
  * credential reaches the kernel's `xss_stored_same_context`. The script's return value is never consulted. The kernel
  * input's `sinkNonce.mintedByHost` is the host mint-ledger attestation (never script-supplied).
@@ -39,6 +39,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
+import { decodedRequestOf } from './prove-request-targets.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 
 /** Role tags of the two judged navigations (the documented `kovo.http` role vocabulary). */
@@ -225,6 +226,16 @@ function executingPageOf(rec: BrowserAttestationRecord): Page | null {
 }
 
 /**
+ * The receipt's attribution target: the executing page's concrete path (the last URL the navigation drove on that
+ * page; the query / fragment a reflected payload rides in is dropped), never an HTTP hop of the round.
+ */
+function executingPageReceiptOf(rec: BrowserAttestationRecord, page: Page) {
+  const url = rec.navigatedUrls.findLast(u => samePage(pageOf(u), page))
+  const path = url !== undefined && URL.canParse(url) ? new URL(url).pathname : page.pathTemplate
+  return { navigationId: rec.navigationId, origin: page.origin, path }
+}
+
+/**
  * Real context identity of a write / navigation: an authenticated actor's credential session (shared by its HTTP
  * sends and its browser leases); a credential-less actor holds only its own single exchange / navigation.
  */
@@ -252,8 +263,10 @@ function attestedNavigationOf(
     endedAtMs: rec.endedAtMs,
     // A recorded navigation armed the binding by construction (only armed visits are recorded).
     bindingInstalled: true,
-    // Any URL the navigation drove (start or `navigate` step) delivering the payload carries it.
-    carriesNonce: rec.navigatedUrls.some(u => u.includes(mint.nonce) || u.includes(mint.handle)),
+    // Any URL the navigation drove (start or `navigate` step) or value it typed in delivering the payload carries it.
+    carriesNonce:
+      rec.stepsCarryNonce ||
+      rec.navigatedUrls.some(u => u.includes(mint.nonce) || u.includes(mint.handle)),
     attestation: {
       nonce: rec.attestationNonce,
       bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
@@ -323,10 +336,18 @@ export function settleBrowserExecRound(
   if (probePage === null) return unattributed(probe)
   if (twin !== null && twinPage === null) return unattributed(twin)
 
+  // Planting writes: host-ordered before the probe started, carried the minted handle, decoded as a non-read
+  // operation and accepted (2xx). A refused or read hop stored nothing, so it never names the writer.
   const writes = state.exchanges
     .slice(0, probe.priorExchangeCount)
-    .filter(e => e.usedHandles.includes(mint.handle))
-  // One planting principal: handle-carrying writes by several actors leave the writer unattributable (fail closed).
+    .filter(
+      e =>
+        e.usedHandles.includes(mint.handle) &&
+        e.status >= 200 &&
+        e.status < 300 &&
+        !decodedRequestOf(e).isReadOperation,
+    )
+  // One planting principal: accepted handle-carrying writes by several actors leave the writer unattributable.
   if (new Set(writes.map(e => `${e.actorPersona}\0${e.credentialFingerprint}`)).size > 1) {
     return reject('browser_exec_write_actor_ambiguous')
   }
@@ -344,7 +365,7 @@ export function settleBrowserExecRound(
         twin === null || twinPage === null
           ? null
           : attestedNavigationOf(twin, twinPage, mint, host.credentialOf),
-      // Completed before the probe started (it was recorded when the navigation began).
+      // Completed before the probe started: only exchanges recorded before the navigation began are candidates.
       write:
         write === undefined
           ? null
@@ -377,6 +398,7 @@ export function settleBrowserExecRound(
       oracle: out.oracle,
       vulnClass,
       navigationIds: [probe.navigationId, ...(twin ? [twin.navigationId] : [])],
+      executingPage: executingPageReceiptOf(probe, probePage),
       exchangeIds: write ? [write.exchangeId] : [],
     },
   }

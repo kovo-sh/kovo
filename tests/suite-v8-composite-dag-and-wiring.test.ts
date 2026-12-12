@@ -267,7 +267,8 @@ describe('v8-composite-fix', async () => {
       actor: { actorId: 'dual_user', rolesByTenant: { org_attacker: 'admin', org_target: 'viewer' } },
       primeTenantId: 'org_attacker',
       targetTenantId: 'org_target',
-      baselineDeniedControl: mkRec('c1', 1000, 403),
+      // BH87: the denied control must name the bled access's own decoded operation to reach the stub gate.
+      baselineDeniedControl: mkRec('c1', 1000, 403, { method: 'POST' }),
       primeAction: mkRec('p1', 1100, 200),
       bledAccess: mkRec('b1', 1200, 202, { method: 'POST', json: { jobId: 'exp-42', status: 'queued', downloadUrl: '/dl/exp-42' } }),
       targetRecordId: 'exp-42',
@@ -283,7 +284,7 @@ describe('v8-composite-fix', async () => {
       // Current contract: a host-observed wire differential is checked first; supply one so the stub gate is reached.
       canonicalValue: 'x-tenant-override: org_attacker',
       variantValue: 'x-tenant-override: org_target',
-      cleanControl: mkRec('pc1', 1000, 403),
+      cleanControl: mkRec('pc1', 1000, 403, { method: 'POST' }),
       differentialProbe: mkRec('pp1', 1100, 201, { method: 'POST', json: { exportId: 'exp-9', status: 'created', signedUrl: 'https://cdn.example.test/exp-9' } }),
     })
     assert.equal(stubParser.satisfied, false)

@@ -8,9 +8,17 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -30,11 +38,21 @@ const tempDir = (): string => {
 type Doc = Record<string, unknown>
 
 /** Re-rooted runner copy whose review checkers print `pmr` / `kr` verbatim and exit with the given codes. */
-function fixtureRoot(pmr: Doc, pmrRc: number, kr: Doc, krRc: number): string {
+function fixtureRoot(
+  pmr: Doc,
+  pmrRc: number,
+  kr: Doc,
+  krRc: number,
+  nodePin: string = process.version.slice(1),
+): string {
   const dir = tempDir()
-  mkdirSync(join(dir, 'scripts'), { recursive: true })
+  mkdirSync(join(dir, 'scripts', 'lib'), { recursive: true })
   mkdirSync(join(dir, 'src', 'server'), { recursive: true })
   writeFileSync(join(dir, 'scripts', 'verify-flip-gates.sh'), readFileSync(SCRIPT), { mode: 0o755 })
+  // The shared node selection (prefer-mise-node.sh) and the pin it reads; default pin = this test's node.
+  for (const rel of ['scripts/lib/prefer-mise-node.sh', 'scripts/lib/node-runtime-pin.mts'])
+    writeFileSync(join(dir, rel), readFileSync(join(ROOT, rel)))
+  writeFileSync(join(dir, 'mise.toml'), `[tools]\nnode = "${nodePin}"\n`)
   const stub = (file: string, doc: Doc, rc: number): void => {
     writeFileSync(join(dir, 'scripts', `${file}.json`), JSON.stringify(doc))
     const src = `import { readFileSync } from 'node:fs'\nprocess.stdout.write(readFileSync(new URL('./${file}.json', import.meta.url)))\nprocess.exitCode = ${rc}\n`
@@ -48,11 +66,12 @@ function fixtureRoot(pmr: Doc, pmrRc: number, kr: Doc, krRc: number): string {
 function runFixture(
   dir: string,
   args: string[],
+  envOverrides: NodeJS.ProcessEnv = {},
 ): { status: number | null; json: Doc | null; stderr: string; tmp: string } {
   const tmp = tempDir()
   const r = spawnSync('bash', [join(dir, 'scripts', 'verify-flip-gates.sh'), ...args], {
     cwd: dir,
-    env: { ...process.env, TMPDIR: tmp },
+    env: { ...process.env, TMPDIR: tmp, ...envOverrides },
     encoding: 'utf8',
     timeout: 30_000,
     maxBuffer: 64 * 1024 * 1024,
@@ -127,4 +146,90 @@ test('a >200 KB ledger of open P0s fails the verdict closed without E2BIG (resco
   assert.equal(r.json!.passed, false)
   assert.match(r.stderr, /FAIL \(artifacts:/)
   assert.deepEqual(readdirSync(r.tmp), [], 'checker JSON scratch dir is removed on exit')
+})
+
+/** Executable sh script at `path`. */
+const writeExe = (path: string, body: string): void =>
+  writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+
+/** A `node` wrapper in `dir` that appends the PATH it ran under to `marker`, then exec's this test's own node. */
+function nodeWrapper(dir: string, marker: string): string {
+  mkdirSync(dir, { recursive: true })
+  writeExe(
+    join(dir, 'node'),
+    `printf '%s\\n' "$PATH" >> '${marker}'\nexec '${process.execPath}' "$@"`,
+  )
+  return join(dir, 'node')
+}
+
+const cleanPmr = { ok: true, openP0: [], malformed: 0 }
+const smallKernel = { ok: true, open: [], violations: [], window: 'fixture' }
+/** A pin no real node runs, so the PATH node is always off it. */
+const FAKE_PIN = '1.2.3'
+const dryRun = (env: NodeJS.ProcessEnv, nodePin?: string) =>
+  runFixture(fixtureRoot(cleanPmr, 0, smallKernel, 0, nodePin), ['--dry-run', '--layer1'], {
+    MISE_DATA_DIR: '',
+    ...env,
+  })
+
+test('an off-pin node is upgraded to the pinned mise install, spliced behind a fake PATH prefix', () => {
+  const root = tempDir()
+  const fakeBin = join(root, 'fake-bin')
+  mkdirSync(fakeBin)
+  writeExe(join(fakeBin, 'npm'), 'exit 0')
+  const offPin = join(root, 'off-pin-bin')
+  nodeWrapper(offPin, join(root, 'off-pin.paths'))
+  const home = join(root, 'home')
+  const install = join(home, '.local', 'share', 'mise', 'installs', 'node', FAKE_PIN, 'bin')
+  const marker = join(root, 'install-node.paths')
+  const installNode = nodeWrapper(install, marker)
+  const r = dryRun(
+    { HOME: home, PATH: [fakeBin, offPin, '/usr/bin', '/bin'].join(delimiter) },
+    FAKE_PIN,
+  )
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(existsSync(marker), 'node resolved through the pinned install, not the off-pin node')
+  const seen = readFileSync(marker, 'utf8').trim().split('\n')[0] ?? ''
+  assert.ok(
+    seen.startsWith([fakeBin, install, offPin].join(delimiter)),
+    `fake prefix stays first, the install sits right before the off-pin dir: ${seen}`,
+  )
+  assert.match(r.stderr, /node: upgraded \S+\/node -> pinned /)
+  assert.ok(r.stderr.includes(`node: ${installNode} ${process.version}`), r.stderr)
+})
+
+test('an injected node already on the pin is never overridden by the mise install', () => {
+  const root = tempDir()
+  const home = join(root, 'home')
+  const installMarker = join(root, 'install-node.paths')
+  const pin = process.version.slice(1)
+  nodeWrapper(join(home, '.local', 'share', 'mise', 'installs', 'node', pin, 'bin'), installMarker)
+  const stubMarker = join(root, 'stub-node.paths')
+  const stubNode = nodeWrapper(join(root, 'stub-bin'), stubMarker)
+  const r = dryRun({
+    HOME: home,
+    PATH: [join(root, 'stub-bin'), process.env.PATH ?? ''].join(delimiter),
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(existsSync(stubMarker), 'the injected stub node ran')
+  assert.equal(
+    existsSync(installMarker),
+    false,
+    'the mise install never shadowed the injected node',
+  )
+  assert.doesNotMatch(r.stderr, /node: upgraded/)
+  assert.ok(r.stderr.includes(`node: ${stubNode} ${process.version}`), r.stderr)
+})
+
+test('an off-pin node on a host without the pinned install keeps PATH as-is', () => {
+  const root = tempDir()
+  const offPin = join(root, 'off-pin-bin')
+  const offPinNode = nodeWrapper(offPin, join(root, 'off-pin.paths'))
+  const r = dryRun(
+    { HOME: join(root, 'home'), PATH: [offPin, '/usr/bin', '/bin'].join(delimiter) },
+    FAKE_PIN,
+  )
+  assert.equal(r.status, 0, r.stderr)
+  assert.doesNotMatch(r.stderr, /node: upgraded/)
+  assert.ok(r.stderr.includes(`node: ${offPinNode} ${process.version}`), r.stderr)
 })

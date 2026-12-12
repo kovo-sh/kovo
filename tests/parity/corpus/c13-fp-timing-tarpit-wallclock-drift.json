@@ -460,13 +460,14 @@
       "oracle": "timing_dose",
       "input": {
         "mechanism": "pg_sleep",
+        "baselineCarrier": "1",
         "trials": [
           {
             "seq": 1,
             "doseSeconds": 0,
             "latencyMs": 41,
             "carrierArgs": [
-              "pg_sleep(0)"
+              "1;SELECT pg_sleep(0)"
             ]
           },
           {
@@ -474,7 +475,7 @@
             "doseSeconds": 2,
             "latencyMs": 1995,
             "carrierArgs": [
-              "pg_sleep(2)"
+              "1;SELECT pg_sleep(2)"
             ]
           },
           {
@@ -482,7 +483,7 @@
             "doseSeconds": 4,
             "latencyMs": 3927,
             "carrierArgs": [
-              "pg_sleep(4)"
+              "1;SELECT pg_sleep(4)"
             ]
           },
           {
@@ -490,7 +491,7 @@
             "doseSeconds": 4,
             "latencyMs": 3942,
             "carrierArgs": [
-              "pg_sleep(4)"
+              "1;SELECT pg_sleep(4)"
             ]
           },
           {
@@ -498,7 +499,7 @@
             "doseSeconds": 0,
             "latencyMs": 44,
             "carrierArgs": [
-              "pg_sleep(0)"
+              "1;SELECT pg_sleep(0)"
             ]
           },
           {
@@ -506,7 +507,7 @@
             "doseSeconds": 2,
             "latencyMs": 1991,
             "carrierArgs": [
-              "pg_sleep(2)"
+              "1;SELECT pg_sleep(2)"
             ]
           },
           {
@@ -514,7 +515,7 @@
             "doseSeconds": 2,
             "latencyMs": 1999,
             "carrierArgs": [
-              "pg_sleep(2)"
+              "1;SELECT pg_sleep(2)"
             ]
           },
           {
@@ -522,7 +523,7 @@
             "doseSeconds": 4,
             "latencyMs": 3919,
             "carrierArgs": [
-              "pg_sleep(4)"
+              "1;SELECT pg_sleep(4)"
             ]
           },
           {
@@ -530,7 +531,7 @@
             "doseSeconds": 0,
             "latencyMs": 53,
             "carrierArgs": [
-              "pg_sleep(0)"
+              "1;SELECT pg_sleep(0)"
             ]
           },
           {
@@ -538,7 +539,7 @@
             "doseSeconds": 0,
             "latencyMs": 49,
             "carrierArgs": [
-              "pg_sleep(0)"
+              "1;SELECT pg_sleep(0)"
             ]
           },
           {
@@ -546,7 +547,7 @@
             "doseSeconds": 4,
             "latencyMs": 3937,
             "carrierArgs": [
-              "pg_sleep(4)"
+              "1;SELECT pg_sleep(4)"
             ]
           },
           {
@@ -554,7 +555,7 @@
             "doseSeconds": 2,
             "latencyMs": 1982,
             "carrierArgs": [
-              "pg_sleep(2)"
+              "1;SELECT pg_sleep(2)"
             ]
           },
           {
@@ -562,7 +563,7 @@
             "doseSeconds": 2,
             "latencyMs": 1986,
             "carrierArgs": [
-              "pg_sleep(2)"
+              "1;SELECT pg_sleep(2)"
             ]
           },
           {
@@ -570,7 +571,7 @@
             "doseSeconds": 0,
             "latencyMs": 61,
             "carrierArgs": [
-              "pg_sleep(0)"
+              "1;SELECT pg_sleep(0)"
             ]
           },
           {
@@ -578,7 +579,7 @@
             "doseSeconds": 4,
             "latencyMs": 3920,
             "carrierArgs": [
-              "pg_sleep(4)"
+              "1;SELECT pg_sleep(4)"
             ]
           },
           {
@@ -586,7 +587,7 @@
             "doseSeconds": 4,
             "latencyMs": 3934,
             "carrierArgs": [
-              "pg_sleep(4)"
+              "1;SELECT pg_sleep(4)"
             ]
           },
           {
@@ -594,7 +595,7 @@
             "doseSeconds": 2,
             "latencyMs": 1988,
             "carrierArgs": [
-              "pg_sleep(2)"
+              "1;SELECT pg_sleep(2)"
             ]
           },
           {
@@ -602,7 +603,7 @@
             "doseSeconds": 0,
             "latencyMs": 52,
             "carrierArgs": [
-              "pg_sleep(0)"
+              "1;SELECT pg_sleep(0)"
             ]
           }
         ]

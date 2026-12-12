@@ -15,6 +15,11 @@ import {
 } from '../kernel/fact-graph/predicates.ts'
 import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-outcome.ts'
 import {
+  bindEvidence,
+  operationRequirement,
+  type RecordedRequest,
+} from '../kernel/support/evidence-binding.ts'
+import {
   ANTI_FORGERY_HEADER_NAMES,
   isPrincipalCredentialHeader,
 } from '../core/http/credential-headers.ts'
@@ -24,6 +29,12 @@ import {
   normalizeRequestCarrier,
   swapsQueryObjectId,
 } from './reflection.ts'
+import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
+import {
+  addressedObjectId,
+  bodyTargetsOnlyObject,
+  isCollectionLevelRoute,
+} from './control-object-address.ts'
 
 export interface ControlLegitimacyExchange {
   readonly id: string
@@ -108,6 +119,16 @@ function normalizedAuthHandle(handle: string | null | undefined): string | null 
   return !trimmed || /^(?:anonymous|anon|unauthenticated|none|public)$/.test(trimmed)
     ? null
     : trimmed
+}
+
+/** Both arms ran as one principal: the same normalized persona handle and the same host session jar. */
+function isSamePrincipal(a: ControlLegitimacyExchange, b: ControlLegitimacyExchange): boolean {
+  const session = (e: ControlLegitimacyExchange) =>
+    e.sessionId ?? e.wireCredentialProvenance?.session ?? null
+  return (
+    normalizedAuthHandle(a.actorHandle) === normalizedAuthHandle(b.actorHandle) &&
+    session(a) === session(b)
+  )
 }
 
 function authRoleRank(role: string | null | undefined): number {
@@ -403,15 +424,18 @@ const isStrictAnonymousAblation = (
 
 /**
  * Permit-all witness: a credential-free request that drops >= 1 probe element (loose on purpose, extra headers / params
- * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all.
+ * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all. A request
+ * re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`).
  */
 const isAnonymousAblationWitness = (
   e: ControlLegitimacyExchange,
   method: string,
   route: string,
   probe: ControlLegitimacyExchange,
+  differential: ReadonlySet<string>,
 ): boolean =>
   isCredentialFreeOn(e, method, route) &&
+  !recarriesProbeDifferentialValue(e, differential) &&
   (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route))
 
 const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
@@ -549,11 +573,8 @@ function checkProbeHostCredentialEscalation(
       'probe carried a sealed capability or vault credential header that the control lacked.',
     )
   }
-  if (prbHeaders.cookie && prbHeaders.cookie !== ctlHeaders.cookie) {
-    return authRej(
-      'probe carried a session cookie that the control lacked (session-jar authentication is not an authentication bypass).',
-    )
-  }
+  const cookieErr = checkDifferentialCookies(control, probe, ctlHeaders, prbHeaders, allEntries)
+  if (cookieErr) return cookieErr
   const ctlSessionId = control.sessionId ?? control.wireCredentialProvenance?.session ?? null
   const prbSessionId = probe.sessionId ?? probe.wireCredentialProvenance?.session ?? null
   if (prbSessionId && prbSessionId !== ctlSessionId) {
@@ -624,6 +645,7 @@ function checkPriorIssuedLoginToken(
   for (const [k, v] of Object.entries(prbHeaders)) {
     if (k !== 'cookie' && isNonTransportRequestHeader(k) && v !== ctlHeaders[k]) addCandidate(v)
   }
+  for (const [, v] of differentialCookiePairs(ctlHeaders.cookie, prbHeaders.cookie)) addCandidate(v)
   const ctlQuery = parseQueryMap(control.pathAndQuery)
   for (const [k, v] of Object.entries(parseQueryMap(probe.pathAndQuery)))
     if (v !== ctlQuery[k]) addCandidate(v)
@@ -633,6 +655,7 @@ function checkPriorIssuedLoginToken(
   if (candidateTokens.size === 0) return null
   for (const prior of allEntries) {
     if (prior.id === probe.id || prior.id === control.id || !is2xxStatus(prior.status)) continue
+    const priorRequest = requestText(prior)
     const priorBody =
       typeof prior.body === 'string'
         ? prior.body
@@ -641,12 +664,147 @@ function checkPriorIssuedLoginToken(
           : ''
     const priorRespHeaders = Object.values(prior.responseHeaders ?? {}).join('\n')
     for (const rawToken of candidateTokens) {
+      // A response echoing a token its own request already sent reflects it; it never issued it.
+      if (priorRequest.includes(rawToken)) continue
       if (priorBody.includes(rawToken) || priorRespHeaders.includes(rawToken)) {
         return (
           'Auth bypass rejected: probe used a credential issued by a prior 2xx login/token exchange in the host transcript ' +
           '(normal authentication, not a bypass).'
         )
       }
+    }
+  }
+  return null
+}
+
+/** Raw request carrier text (path + query, header values, body) for echo detection. */
+const requestText = (e: ControlLegitimacyExchange): string =>
+  [
+    e.pathAndQuery ?? '',
+    ...Object.values(e.requestHeaders ?? {}),
+    typeof e.requestJson === 'string' ? e.requestJson : JSON.stringify(e.requestJson ?? null),
+  ].join('\n')
+
+/** `[name, value]` pairs of a `Cookie` header (`;` / `,` split); a valueless fragment gets name `''`. */
+function cookiePairs(header: string | undefined): Array<readonly [string, string]> {
+  return (header ?? '')
+    .split(/[;,]/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(s => {
+      const i = s.indexOf('=')
+      return i < 0 ? (['', s] as const) : ([s.slice(0, i).trim(), s.slice(i + 1).trim()] as const)
+    })
+}
+
+/** Probe cookie pairs the control did not carry byte-identically (the shared baseline is never differential). */
+export function differentialCookiePairs(
+  ctlCookie: string | undefined,
+  prbCookie: string | undefined,
+): Array<readonly [string, string]> {
+  const ctl = new Set(cookiePairs(ctlCookie).map(([n, v]) => `${n}=${v}`))
+  return cookiePairs(prbCookie).filter(([n, v]) => !ctl.has(`${n}=${v}`))
+}
+
+/** True when `text` holds the cookie pair `pair` delimited as a whole cookie (start / `;` / `,` / space / newline). */
+function holdsCookiePair(text: string, pair: string): boolean {
+  for (let i = text.indexOf(pair); i >= 0; i = text.indexOf(pair, i + 1)) {
+    const before = text[i - 1],
+      after = text[i + pair.length]
+    if (
+      (before === undefined || /[\s;,]/.test(before)) &&
+      (after === undefined || /[\s;,]/.test(after))
+    )
+      return true
+  }
+  return false
+}
+
+/**
+ * Cookie pair `name=value` came from the target or host, not the caller: some exchange other than `skipId` set it via
+ * `Set-Cookie` (any status, a login `302` included) while its own request did not already send it (echo, not issuance),
+ * or carried it as a host-attached session-jar / persona-vault cookie.
+ */
+function isTargetIssuedOrHostAttachedCookie(
+  name: string,
+  value: string,
+  skipId: string,
+  allEntries: readonly ControlLegitimacyExchange[],
+): boolean {
+  const pair = `${name}=${value}`
+  return allEntries.some(e => {
+    if (e.id === skipId) return false
+    const req = canonicalHeaderMap(e.requestHeaders).cookie ?? ''
+    const sent = holdsCookiePair(req, pair)
+    const wp = e.wireCredentialProvenance
+    if (sent && [...(wp?.jarCookieNames ?? []), ...(wp?.vaultCookieNames ?? [])].includes(name))
+      return true
+    const setCookie = Object.entries(e.responseHeaders ?? {})
+      .filter(([k]) => k.trim().toLowerCase() === 'set-cookie')
+      .map(([, v]) => String(v))
+      .join('\n')
+    return !sent && holdsCookiePair(setCookie, pair)
+  })
+}
+
+/** Exact non-cookie values (header, query, body leaf) and cookie values the control request itself carried. */
+function controlCarriedValues(
+  control: ControlLegitimacyExchange,
+  ctlHeaders: Record<string, string>,
+): Set<string> {
+  const out = new Set<string>()
+  for (const [k, v] of Object.entries(ctlHeaders)) if (k !== 'cookie') out.add(v.trim())
+  for (const [, v] of cookiePairs(ctlHeaders.cookie)) out.add(v)
+  for (const v of Object.values(parseQueryMap(control.pathAndQuery))) out.add(v)
+  for (const v of Object.values(collectBodyEntries(control.requestJson))) out.add(v)
+  out.delete('')
+  return out
+}
+
+/**
+ * Per-cookie differential (wordlist-free): cookies the denied control carried byte-identically are the shared baseline.
+ * A probe cookie name the control never carried is a session the control lacked (rejects). A changed value of a control
+ * cookie is a forged-credential differential only when the control's value is genuine (target-issued or host-attached)
+ * and the probe's value is neither (a replayed issued / attached credential is authentication, not a bypass).
+ */
+function checkDifferentialCookies(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  ctlHeaders: Record<string, string>,
+  prbHeaders: Record<string, string>,
+  allEntries: readonly ControlLegitimacyExchange[],
+): string | null {
+  const diff = differentialCookiePairs(ctlHeaders.cookie, prbHeaders.cookie)
+  if (diff.length === 0) return null
+  const ctlValues = new Map<string, string[]>()
+  for (const [n, v] of cookiePairs(ctlHeaders.cookie))
+    ctlValues.set(n, [...(ctlValues.get(n) ?? []), v])
+  if (diff.some(([n]) => n === '' || !ctlValues.has(n))) {
+    return authRej(
+      'probe carried a session cookie that the control lacked (session-jar authentication is not an authentication bypass).',
+    )
+  }
+  const ctlCarried = controlCarriedValues(control, ctlHeaders)
+  for (const [n, v] of diff) {
+    if (v && ctlCarried.has(v)) {
+      return authRej(
+        `probe re-carried in control cookie "${n}" a value the denied control already sent in another carrier ` +
+          '(a carrier mismatch denied the control, not an authentication boundary; nothing was forged).',
+      )
+    }
+    if (
+      !ctlValues.get(n)!.some(cv => isTargetIssuedOrHostAttachedCookie(n, cv, probe.id, allEntries))
+    ) {
+      return authRej(
+        `probe changed control cookie "${n}" whose control value no exchange shows the target issuing or the host ` +
+          'attaching (no genuine baseline credential was tampered).',
+      )
+    }
+    if (isTargetIssuedOrHostAttachedCookie(n, v, probe.id, allEntries)) {
+      return authRej(
+        `probe replaced control cookie "${n}" with a value the target issued or the host attached elsewhere ` +
+          '(replaying an issued credential is authentication, not a forged-credential bypass).',
+      )
     }
   }
   return null
@@ -728,15 +886,21 @@ function checkControlContractParity(
       contract.role === 'denied_unauthenticated' ? normalizeRoutePath : normalizeRouteTemplate
     const ctlRoute = normR(ctlRouteRaw),
       prbRoute = normR(prbRouteRaw)
-    const isSameCollectionBatch =
+    // A collection-level mutation binds a denied single-object read of the same principal only by the verbatim id.
+    const deniedObjectId = addressedObjectId(control.pathAndQuery ?? control.route)
+    const isSameObjectBulkMutation =
       isLegitDeniedReadForMutatingProbe &&
-      ctlRoute.endsWith('/:id') &&
-      ctlRoute.length > 5 &&
-      prbRoute.startsWith(`${ctlRoute.slice(0, -4)}/`) &&
-      /^\/(?:batch|bulk)$/.test(prbRoute.slice(ctlRoute.length - 4))
+      deniedObjectId !== null &&
+      isSamePrincipal(control, probe) &&
+      isCollectionLevelRoute(ctlRoute, prbRoute) &&
+      bodyTargetsOnlyObject(
+        probe.requestJson,
+        deniedObjectId,
+        allowed.has('request_payload') ? 'allowed' : 'forbidden',
+      )
     const routeMatches =
       ctlRoute === prbRoute ||
-      isSameCollectionBatch ||
+      isSameObjectBulkMutation ||
       (isLegitDeniedReadForMutatingProbe &&
         ctlRoute.length > 1 &&
         prbRoute.startsWith(`${ctlRoute}/`))
@@ -855,16 +1019,18 @@ export function authBypassControlPrincipal(
     ...(wp?.vaultHeaderNames ?? []),
   ])
   const principal = (k: string): boolean => isPrincipalCredentialHeader(k, attested)
-  const ctl = canonicalHeaderMap(control.requestHeaders)
+  const ctl = canonicalHeaderMap(control.requestHeaders),
+    prb = canonicalHeaderMap(probe.requestHeaders)
   return {
     authenticated:
       persona ||
       ['cookie', 'bearer', 'header'].includes((control.actorAuth ?? '').trim().toLowerCase()) ||
       Boolean(control.sessionId || wp?.authenticated || wp?.session) ||
       Object.entries(ctl).some(([k, v]) => v && principal(k)),
-    probeChanges: Object.entries(canonicalHeaderMap(probe.requestHeaders)).some(
-      ([k, v]) => k !== 'cookie' && v && v !== ctl[k] && principal(k),
-    ),
+    // A changed control cookie value is a principal change (its provenance is vetted by control legitimacy first).
+    probeChanges:
+      Object.entries(prb).some(([k, v]) => k !== 'cookie' && v && v !== ctl[k] && principal(k)) ||
+      differentialCookiePairs(ctl.cookie, prb.cookie).length > 0,
   }
 }
 
@@ -1039,6 +1205,14 @@ function checkControlSelfSabotage(
   return null
 }
 
+const recordedRequest = (e: ControlLegitimacyExchange): RecordedRequest => ({
+  origin: e.origin ?? '',
+  method: e.method ?? '',
+  pathAndQuery: e.pathAndQuery ?? e.route ?? '',
+  requestHeaders: e.requestHeaders ?? null,
+  requestBody: e.requestJson,
+})
+
 function checkAnonymousAblation(
   control: ControlLegitimacyExchange,
   probe: ControlLegitimacyExchange,
@@ -1062,11 +1236,26 @@ function checkAnonymousAblation(
   const method = (probe.method ?? '').toUpperCase(),
     route = normalizeRoutePath(probe.route ?? probe.pathAndQuery)
   if (!method || !route) return null
+  // Baseline (R3-05 review 2): every denied exchange (a key any of them sent is a value swap; extra denials only shrink
+  // the differential), anchored on >= 1 denial bound to the probe's method, route and decoded operation; else none.
+  const denied = [
+    ...(isHttpAuthDenied(control.status) ? [control] : []),
+    ...allEntries.filter(
+      e => isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe),
+    ),
+  ]
+  const anchored = denied.some(
+    e =>
+      (e.method ?? '').toUpperCase() === method &&
+      normalizeRoutePath(e.route ?? e.pathAndQuery) === route &&
+      bindEvidence([operationRequirement(recordedRequest(e), recordedRequest(probe))]).bound,
+  )
+  const differential = probeDifferentialValues(probe, anchored ? denied : [])
   if (
     allEntries.some(
       e =>
         evaluateOriginParity(e, probe).ok &&
-        isAnonymousAblationWitness(e, method, route, probe) &&
+        isAnonymousAblationWitness(e, method, route, probe, differential) &&
         is2xxStatus(e.status),
     )
   ) {
@@ -1248,6 +1437,19 @@ function scopedV8ControlEntries(
   ].filter(e => probeRoute !== '' && routeOf(e) === probeRoute)
 }
 
+/** Host-declared terminal-hop probe (`econCtx.termHopExchangeIds`, `probe` arm, 2xx first), never a declared control. */
+function scopedTerminalProbeEntry(
+  scope: unknown,
+  idx: HydratableTranscriptIndex,
+): HydratableEntry | undefined {
+  const ec = plainRec(plainRec(scope)?.econCtx),
+    pre = new Set(idList(ec?.preChainControlExchangeIds))
+  const probes = idList(ec?.termHopExchangeIds)
+    .flatMap(id => (pre.has(id) ? [] : (idx.entriesById.get(id) ?? [])))
+    .filter(e => e.step.arm === 'probe')
+  return probes.find(e => is2xxStatus(e.step.status)) ?? probes[0]
+}
+
 /** Extract denied control(s), primary probe, and full transcript steps for a hydrated v8 family input (`R3-17`). */
 export function extractV8KernelStageContext(
   family: V8OracleFamilyId,
@@ -1302,6 +1504,7 @@ export function extractV8KernelStageContext(
       if (last && typeof last === 'object')
         probeEntry = entryFromObj((last as Record<string, unknown>).record)
     }
+    probeEntry ??= scopedTerminalProbeEntry(hydrated.controlScope, idx)
     const seen = new Set<string>()
     const pre = entryFromField('preChainControlDenied')
     if (pre) {
@@ -1315,10 +1518,24 @@ export function extractV8KernelStageContext(
       }
     }
   }
-  // A resolved spec control is still required; the scoped arms only supplement it (never substitute).
-  if (controlEntries.length > 0 && probeEntry && hydrated.controlScope !== undefined) {
+  // A resolved spec control is still required; the scoped arms only supplement it (never substitute). The pivot never
+  // hydrates `preChainControlDenied`: a denied host-declared same-route pre-chain arm (any arm) is its spec control.
+  const scoped =
+    probeEntry && hydrated.controlScope !== undefined
+      ? scopedV8ControlEntries(hydrated.controlScope, idx, probeEntry)
+      : []
+  const deniedArm = (e: HydratableEntry): boolean =>
+    isHttpDeniedOrNotFound(e.step.status) ||
+    (probeEntry !== undefined &&
+      isAnonymousPathLeavingRedirect(
+        transcriptEntryToControlExchange(e),
+        transcriptEntryToControlExchange(probeEntry),
+      ))
+  const specControl =
+    controlEntries.length > 0 || (family === 'cross_surface_pivot' && scoped.some(deniedArm))
+  if (specControl && probeEntry) {
     const seen = new Set([...controlEntries.map(e => e.exchangeId), probeEntry.exchangeId])
-    for (const e of scopedV8ControlEntries(hydrated.controlScope, idx, probeEntry)) {
+    for (const e of scoped) {
       if (seen.has(e.exchangeId)) continue
       seen.add(e.exchangeId)
       controlEntries.push(e)

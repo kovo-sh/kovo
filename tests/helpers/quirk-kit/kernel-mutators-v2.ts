@@ -314,7 +314,7 @@ export const timingDose = spec<TdP>('timing_dose', {
       }
     })
     if (p.rev) trials.reverse()
-    return TD.evaluateTimingDose({ mechanism: p.mechanism, trials })
+    return TD.evaluateTimingDose({ mechanism: p.mechanism, baselineCarrier: '1', trials })
   },
   fp_cpu_bound_mechanism: set((_, r) => {
     return { mechanism: r.pick(['heavy_query', 'regex_backtracking', 'hash_iteration']) }

@@ -1,0 +1,23 @@
+import type { OracleRejectCodes } from './types.ts'
+
+/** `header_contract` oracle reject codes (`kernel/oracles/header-contract.ts`). */
+export const HEADER_CONTRACT_REJECT_CODES: OracleRejectCodes = {
+  registry: 'header-contract',
+  kernel: {
+    // BH71 header_contract open_redirect: the round transcript is not host evidence holding both arms (never a lead);
+    // a control on another object address, or a round holding any exchange besides the two arms, is re-sendable in a
+    // fresh round (never evidence the target is safe).
+    redirect_transcript_missing_arms: 'integrity',
+    redirect_transcript_unwitnessed: 'integrity',
+    redirect_control_object_mismatch: 'flash_suppliable',
+    redirect_round_exchange_outside_arms: 'flash_suppliable',
+    redirect_canary_scan_budget_exceeded: 'flash_suppliable',
+    redirect_control_before_variant: 'flash_suppliable',
+    // OPEN-REDIRECT-CSRF-POST-FP: an unsafe-method variant carrying an anti-forgery header or a session, or one no HTML
+    // form can submit (non-POST, non-form body, custom header), is a self-redirect; resendable as a credential-free form POST.
+    redirect_unsafe_method_csrf_protected: 'flash_suppliable',
+    redirect_unsafe_method_not_form_deliverable: 'flash_suppliable',
+  },
+  host: {},
+  refuted: {},
+}

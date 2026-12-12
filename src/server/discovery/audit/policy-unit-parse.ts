@@ -76,6 +76,7 @@ const STYLE: Readonly<Record<PolicyLanguage, SymbolStyle>> = {
   go: 'go',
   php: 'php',
   java: 'java',
+  csharp: 'java', // never parsed here: `.cs` units come from `policy-csharp-attributes.ts`
 }
 const GO_RECV_RE = /^func\s*\(\s*\w*\s*\*?\s*(\w+)\s*\)/
 const CTOR_NAMES: ReadonlySet<string> = new Set([
@@ -102,6 +103,21 @@ const GENERIC_STEMS: ReadonlySet<string> = new Set([
 ])
 const ROLE_WRITE_RE =
   /\brole['"]?\s*(?:=>|:)|(?:\.|->)role\s*=(?!=)|\bset_?role\s*\(|\[['"]role['"]\]\s*=(?!=)/i
+/**
+ * The ONE role-defining-mutation predicate for every language grammar (C# attributes included): a line-local exact `role`
+ * write (not a `where` predicate) whose write verb sits on the same or the previous line. Never fork a looser copy.
+ */
+export function bodyMutatesRole(
+  host: Pick<PolicyUnitParseHost, 'inWhereCtx' | 'WRITE_VERB_RE'>,
+  body: readonly string[],
+): boolean {
+  return body.some(
+    (l, k) =>
+      ROLE_WRITE_RE.test(l) &&
+      !host.inWhereCtx(`${body[k - 1] ?? ''}${l.split(/\brole\b/i)[0]}`) &&
+      (host.WRITE_VERB_RE.test(l) || host.WRITE_VERB_RE.test(body[k - 1] ?? '')),
+  )
+}
 const ROUTE_DECO_RE =
   /@(?:(Get|Post|Put|Patch|Delete|All)(?:Mapping)?|\w+\.(get|post|put|patch|delete|route))\(\s*(?:value\s*=\s*|path\s*=\s*)?['"]?([^'")]*)/
 const GQL_DECO_RE = /@(Mutation|Query)\s*\(((?:[^()]|\([^()]*\))*)\)/
@@ -154,8 +170,8 @@ export function parseFile(
   lang: PolicyLanguage,
   trpcKeys: ReadonlyMap<string, string> = new Map(),
 ): ParsedFile {
-  const { detectGuards, normRes, opaqueDeny, inWhereCtx, rolesInName, isHandlerPath } = host
-  const { CLASS_RE, POLICY_CLASS_RE, HANDLER_CLASS_RE, WRITE_VERB_RE } = host
+  const { detectGuards, normRes, opaqueDeny, rolesInName, isHandlerPath } = host
+  const { CLASS_RE, POLICY_CLASS_RE, HANDLER_CLASS_RE } = host
   const lines = maskDeadCode(f.text).split('\n'),
     brace = lang !== 'python' && lang !== 'ruby',
     style = STYLE[lang] // live code only: dead / post-exit guards & denies never count
@@ -287,12 +303,7 @@ export function parseFile(
           .join('/'),
       )}`
     }
-    const mutatesRole = body.some(
-      (l, k) =>
-        ROLE_WRITE_RE.test(l) &&
-        !inWhereCtx(`${body[k - 1] ?? ''}${l.split(/\brole\b/i)[0]}`) &&
-        (WRITE_VERB_RE.test(l) || WRITE_VERB_RE.test(body[k - 1] ?? '')),
-    )
+    const mutatesRole = bodyMutatesRole(host, body)
     const policyClass = !!cls && (POLICY_CLASS_RE.test(cls) || /BasePermission/.test(c?.ext ?? ''))
     units.push({
       name,

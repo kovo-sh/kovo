@@ -133,7 +133,7 @@ export function nextAdaptiveSize(n: number, outcome: BatchOutcome, ceiling: numb
 }
 
 /**
- * Settle-path hook (merge-train-queue.mjs `applyBatchResults`, inside `withQueue`): fold a normal-lane batch's
+ * Settle-path hook (merge-train-queue.mjs `applyBatchResults`, inside `withQueue`): fold a sized-lane (non-critical) batch's
  * outcome into `q.batchSize`, clamped to the ceiling recorded at claim time (`q.batchCeiling`). Critical
  * single-ticket batches never resize the normal lane. Returns the log line.
  */
@@ -142,7 +142,7 @@ export function recordBatchOutcome(
   claimed: readonly { readonly branch: string; readonly priority?: unknown }[],
   rows: readonly { readonly branch?: unknown; readonly status?: unknown; readonly sha?: unknown }[],
 ): string | null {
-  if (!claimed.some(c => entryPriority(c) === 'normal')) return null
+  if (!claimed.some(c => entryPriority(c) !== 'critical')) return null
   const mine = new Set(claimed.map(c => c.branch))
   const outcome = batchOutcome(rows.filter(r => mine.has(String(r.branch))))
   const ceiling = recordedCeiling(q)

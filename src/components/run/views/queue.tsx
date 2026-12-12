@@ -371,7 +371,7 @@ export function QueueView() {
                 data-testid="queue-approve-all"
                 onClick={e => {
                   e.stopPropagation()
-                  void q.approveAllPending({ action: 'approve_all_pending' })
+                  void q.approveAllPending()
                 }}
               >
                 <Icon name="check" />{q.approvingAll ? 'Approving…' : `Approve all pending (${activePendingApprovals.length})`}

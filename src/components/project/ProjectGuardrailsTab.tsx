@@ -4,7 +4,7 @@ import {
   updateProjectSandboxAllowlistAction,
 } from '../../actions.ts'
 import type { IastRuntime } from '../../domain.ts'
-import { iastRuntimes, labConfigSchema } from '../../domain.ts'
+import { iastRuntimes, labConfigSchema, legacyLabSeedCommandMigration } from '../../domain.ts'
 import { FormError, useAction } from '../common.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
@@ -100,7 +100,8 @@ export function ProjectGuardrailsTab({ data }: Props) {
   const [labServicesJson, setLabServicesJson] = useState(() =>
     project.labConfig?.services?.length ? JSON.stringify(project.labConfig.services) : '',
   )
-  const [labSeedCommand, setLabSeedCommand] = useState(() => project.labConfig?.seedCommand ?? '')
+  const [labSeedRecipe, setLabSeedRecipe] = useState(() => project.labConfig?.seedRecipe ?? '')
+  const seedMigration = legacyLabSeedCommandMigration(project.labConfig)
   const [labIastEnabled, setLabIastEnabled] = useState(() => Boolean(project.labConfig?.iastEnabled))
   const [labIastRuntime, setLabIastRuntime] = useState<IastRuntime>(() => project.labConfig?.iastRuntime ?? 'node')
   const [labHealthPath, setLabHealthPath] = useState(() => project.labConfig?.healthPath ?? '/')
@@ -127,7 +128,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
     setLabEnabled(false)
     setLabComposeFile('')
     setLabServicesJson('')
-    setLabSeedCommand('')
+    setLabSeedRecipe('')
     setLabIastEnabled(false)
     setLabIastRuntime('node')
     setLabHealthPath('/')
@@ -168,7 +169,9 @@ export function ProjectGuardrailsTab({ data }: Props) {
               cpus: optional(labCpus),
               pidsLimit: optionalNumber(labPidsLimit),
               services: servicesTrimmed ? (JSON.parse(servicesTrimmed) as unknown) : undefined,
-              seedCommand: optional(labSeedCommand),
+              seedRecipe: optional(labSeedRecipe),
+              // A persisted legacy shell seed command is retired: saving drops it (never re-submitted).
+              seedCommand: undefined,
               iastEnabled: labIastEnabled,
               iastRuntime: labIastRuntime,
               healthPath: optional(labHealthPath),
@@ -241,17 +244,26 @@ export function ProjectGuardrailsTab({ data }: Props) {
               />
             </label>
             <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-              Seed command
+              Seed recipe
               <Input
                 className="w-full font-mono text-[12px]"
-                name="seedCommand"
-                value={labSeedCommand}
+                name="seedRecipe"
+                value={labSeedRecipe}
                 disabled={!labAllowed || labAction.pending}
-                onChange={e => setLabSeedCommand(e.target.value)}
-                placeholder="node scripts/seed-personas.mjs"
+                onChange={e => setLabSeedRecipe(e.target.value)}
+                placeholder="seed-recipe.json"
               />
             </label>
           </div>
+          {seedMigration && (
+            <p
+              role="alert"
+              data-code={seedMigration.code}
+              className="m-0 rounded-[7px] border border-line bg-sunk px-3 py-[7px] text-[12.5px] text-fg-muted"
+            >
+              {seedMigration.guidance}
+            </p>
+          )}
           <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
             Services (JSON)
             <Textarea

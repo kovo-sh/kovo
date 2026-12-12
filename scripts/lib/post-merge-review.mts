@@ -44,6 +44,8 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
+import { CYBER_SHADOWING_ENV, cyberEnvPresent, loadCyberEnv } from './dispatch-cyber-env.mts'
+import { nextEscalationModel } from './kovo-dispatch-escalation.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
 import {
@@ -67,6 +69,7 @@ import {
 } from './post-merge-review-ledger.mts'
 
 interface OpusReviewLib {
+  REVIEW_MODEL: string
   DEFAULT_TIMEOUT_SEC: number
   DRIVER_KILL_GRACE_MS: number
   appendQueue(queueFile: string, entries: Array<Record<string, unknown>>): unknown
@@ -139,6 +142,8 @@ export interface ReviewOutcome {
   authMissing?: boolean
 }
 export type ReviewFn = (r: {
+  /** Escalation tier running the reviewer: REVIEW_BASE_TIER, else the Tier-1.5 cyber hop (`opus-cyber`). */
+  tier: string
   repo: string
   baseSha: string
   headSha: string
@@ -175,8 +180,58 @@ function git(cwd: string, args: string[], { allowFail = false } = {}) {
   return { ok: r.status === 0, out: (r.stdout || '').trim() }
 }
 
+/**
+ * Safety-stop escalation over kovo-dispatch's ladder (kovo-dispatch-escalation.mts `nextEscalationModel`, `--mode
+ * review`): a reviewer stream that ends in `safety_stops:<n>` re-runs the same reviewer contract ONCE per next tier
+ * (opus -> opus-cyber when the cyber custody file is provisioned, then stop). The ledger records the tier that
+ * produced each outcome; every tier stopping stays a blocking `review_error` with a SAFETY_STOP_EXHAUSTED reason.
+ */
+export const REVIEW_BASE_TIER = 'opus'
+/** kovo-dispatch-escalation's trigger reason for the Tier-1.5 cyber hop. */
+const SAFETY_STOP_HOP_REASON = 'genuine-safety-stop'
+export const SAFETY_STOP_EXHAUSTED = 'safety_stop_exhausted'
+/** dispatch-outcome's `safety_stops:<n>` violation code, carried in opus-diff-review's shard failure reason. */
+const SAFETY_STOP_RE = /\bsafety_stops:[1-9]\d*/
+
+/** True when the outcome is not a full review AND a reviewer shard ended in a safety stop. */
+export function isSafetyStopped(rv: ReviewOutcome | null | undefined): boolean {
+  if (!rv || rv.skipped) return false
+  const incomplete = !['PASS', 'BLOCK'].includes(String(rv.verdict)) || Boolean(rv.reason)
+  return incomplete && SAFETY_STOP_RE.test(String(rv.reason ?? ''))
+}
+
+/**
+ * Reviewer child env for `tier`: the base tier inherits; a cyber tier runs the LOCAL reviewer (pool nodes use their
+ * own login) with the custody file's proxy credentials replacing inherited auth, and must pin the reviewer model.
+ */
+export function reviewTierEnv(
+  tier: string,
+  base: NodeJS.ProcessEnv,
+): { env: NodeJS.ProcessEnv; reason: null } | { env: null; reason: string } {
+  if (tier === REVIEW_BASE_TIER) return { env: base, reason: null }
+  const cyber = loadCyberEnv(tier, base)
+  if (!cyber.ok) return { env: null, reason: `${tier}: ${cyber.reason} (${cyber.detail})` }
+  if (cyber.model !== opus.REVIEW_MODEL)
+    return {
+      env: null,
+      reason: `${tier}: pins ${cyber.model}, not reviewer model ${opus.REVIEW_MODEL}`,
+    }
+  const env: NodeJS.ProcessEnv = { ...base, KOVO_OPUS_REVIEW_LOCAL: '1' }
+  for (const k of CYBER_SHADOWING_ENV) delete env[k]
+  return { env: Object.assign(env, cyber.authEnv), reason: null }
+}
+
 /** Default review: the trusted opus-diff-review.mjs over base..head in a detached worktree at `headSha`. */
-export const defaultReview: ReviewFn = async ({ repo, baseSha, headSha, queueFile, signal }) => {
+export const defaultReview: ReviewFn = async ({
+  tier,
+  repo,
+  baseSha,
+  headSha,
+  queueFile,
+  signal,
+}) => {
+  const tierEnv = reviewTierEnv(tier, ensureKovoTmpEnv())
+  if (!tierEnv.env) return { verdict: 'DEGRADED_ASYNC', reason: tierEnv.reason }
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-post-merge-review-'))
   rmSync(wt, { recursive: true, force: true })
   try {
@@ -186,8 +241,7 @@ export const defaultReview: ReviewFn = async ({ repo, baseSha, headSha, queueFil
       ...['--base', baseSha, '--head', 'HEAD', '--cwd', wt, '--queue-file', queueFile, '--json'],
     ]
     const backstopMs = REVIEW_BACKSTOP_SEC * 1000
-    const env = ensureKovoTmpEnv()
-    const r = await opus.runReviewDriver(args, { cwd: wt, env, backstopMs, signal })
+    const r = await opus.runReviewDriver(args, { cwd: wt, env: tierEnv.env, backstopMs, signal })
     const exitAuthMissing = r.code === AUTH_MISSING_EXIT_CODE
     try {
       const parsed = JSON.parse(r.out.trim().split('\n').pop() || '') as ReviewOutcome
@@ -249,6 +303,8 @@ export async function runPostMergeReview(
     say?: (m: string) => void
     dispatch?: P0DispatchDeps
     signal?: AbortSignal
+    /** Cyber custody file provisioned (stat only); default cyberEnvPresent(process.env). */
+    cyberReady?: () => boolean
   } = {},
 ): Promise<{ reviewId: string; records: LedgerRecord[] }> {
   const say = deps.say ?? ((m: string) => process.stdout.write(`${m}\n`))
@@ -256,12 +312,19 @@ export async function runPostMergeReview(
   const ledger = ledgerPath(range.stateDir)
   const landed = range.branches.map(b => b.name)
   const ctx = { reviewId, base: range.baseSha, head: range.headSha, landed }
+  const tried: string[] = []
+  let exhausted = false
+  // Every tier safety-stopped: the error stays blocking and replayable, its reason names the walked tiers.
+  const errorReason = (reason: string) =>
+    exhausted ? `${SAFETY_STOP_EXHAUSTED}: tiers=${tried.join(',')}; ${reason}` : reason
+  const tier = () => tried.at(-1) ?? REVIEW_BASE_TIER
   const fail = (reason: string, authMissing: boolean) => {
     const rec: ReviewErrorRecord = {
       kind: 'review_error',
       ...ctx,
       ts: nowIso(),
-      ...classifyReviewError(reason, authMissing),
+      ...classifyReviewError(errorReason(reason), authMissing),
+      ...(tried.length ? { tier: tier() } : {}),
     }
     appendLedger(ledger, [rec])
     say(`POST_MERGE_REVIEW_ERROR id=${reviewId} class=${rec.errorClass} reason=${rec.reason}`)
@@ -270,13 +333,26 @@ export async function runPostMergeReview(
   let rv: ReviewOutcome
   let records: LedgerRecord[]
   try {
-    rv = await (deps.review ?? defaultReview)({
-      repo: range.repo,
-      baseSha: range.baseSha,
-      headSha: range.headSha,
-      queueFile: range.queueFile,
-      signal: deps.signal ?? null,
-    })
+    const cyberReady = deps.cyberReady ?? (() => cyberEnvPresent(process.env))
+    let next: string | null = REVIEW_BASE_TIER
+    do {
+      tried.push(next)
+      rv = await (deps.review ?? defaultReview)({
+        tier: next,
+        repo: range.repo,
+        baseSha: range.baseSha,
+        headSha: range.headSha,
+        queueFile: range.queueFile,
+        signal: deps.signal ?? null,
+      })
+      if (!isSafetyStopped(rv) || deps.signal?.aborted) break
+      next = nextEscalationModel(tier(), SAFETY_STOP_HOP_REASON, { mode: 'review', cyberReady })
+      exhausted = next === null
+      if (next)
+        say(
+          `POST_MERGE_REVIEW_ESCALATE id=${reviewId} from=${tier()} to=${next} reason=safety_stops`,
+        )
+    } while (next)
     if (!rv || !['PASS', 'BLOCK'].includes(String(rv.verdict)))
       return fail(
         rv?.reason || `review verdict ${rv?.verdict ?? 'missing'}`,
@@ -318,6 +394,7 @@ export async function runPostMergeReview(
     verdict: String(rv.verdict),
     findings: findings.length,
     openP0: p0.length,
+    tier: tier(),
   }
   // A BLOCK with failed shards (opus-diff-review keeps `reason`) is NOT a full review: ledger the partial outcome
   // as the range's latest review_error so --fail-on-open stays red and --replay-errors re-reviews it.
@@ -328,7 +405,8 @@ export async function runPostMergeReview(
             kind: 'review_error',
             ...ctx,
             ts: nowIso(),
-            ...classifyReviewError(`partial: ${rv.reason}`, rv.authMissing === true),
+            ...classifyReviewError(errorReason(`partial: ${rv.reason}`), rv.authMissing === true),
+            tier: tier(),
           },
         ]
       : []

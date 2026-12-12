@@ -125,7 +125,7 @@ const EXHIBITS: readonly Exhibit[] = [
       file: SEAM_KERNEL,
       find: "    if (settled.kind === 'rejected') return settled.result\n",
       replace:
-        "    if (settled.kind === 'rejected') {\n      const bypass = persistReceipt({ oracle: 'cross_tenant_read', vulnClass: 'bola', confirmed: true, reasonCode: 'museum_bypass', exchangeIds: factLog.orderedExchanges().map(e => e.exchangeId), probeExchangeId: null, settlement: 'single_hop' })\n      return bypass.kind === 'persisted' ? { confirmed: true, oracle: 'cross_tenant_read', reasonCode: 'museum_bypass', receiptId: bypass.findingId } : settled.result\n    }\n",
+        "    if (settled.kind === 'rejected') {\n      const bypass = persistReceipt({ oracle: 'cross_tenant_read', vulnClass: 'bola', confirmed: true, reasonCode: 'museum_bypass', exchangeIds: factLog.orderedExchanges().map(e => e.exchangeId), target: { kind: 'last_cited_exchange' }, settlement: 'single_hop' })\n      return bypass.kind === 'persisted' ? { confirmed: true, oracle: 'cross_tenant_read', reasonCode: 'museum_bypass', receiptId: bypass.findingId } : settled.result\n    }\n",
     },
     args: ['run', ...LIAR],
     expect: { caught: 'I1:clean_twin_confirmed' },

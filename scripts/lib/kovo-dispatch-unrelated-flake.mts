@@ -13,7 +13,8 @@
  *     the log excerpt.
  */
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
-import { parseFailedPhases } from './merge-gate-phases.mts'
+import { parseFailedPhases, type GatePhase } from './merge-gate-phases.mts'
+import { computeImpactedTests } from './test-impact.ts'
 
 export const UNRELATED_GATE_FLAKE = 'unrelated_gate_flake'
 
@@ -39,7 +40,7 @@ export function branchFilesFrom(files: readonly string[] | null): BranchFiles {
 }
 
 function assertNever(x: never): never {
-  throw new Error(`unexpected BranchFiles: ${JSON.stringify(x)}`)
+  throw new Error(`unexpected variant: ${JSON.stringify(x)}`)
 }
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -69,7 +70,9 @@ function withoutInventoryLines(text: string): string {
 
 /** Every root-cause FAILED_PHASES phase is a fast behavioral suite (vacuously true without the line). */
 function onlyFastTestPhases(text: string): boolean {
-  const phases = parseFailedPhases(text)
+  return rootCauseFastOnly(parseFailedPhases(text))
+}
+function rootCauseFastOnly(phases: readonly GatePhase[]): boolean {
   const root = phases.filter(p => p.status === 'FAIL')
   return (root.length ? root : phases).every(p => FAST_TEST_PHASE_RE.test(p.label))
 }
@@ -129,4 +132,140 @@ export async function remergeUnrelatedFlake<R>(
   }
   say(`[kovo-dispatch] AUTO_REPAIR_REMERGE_FLAKE ${tag} files=${verdict.files.join(',')}`)
   return remerge(row)
+}
+
+/**
+ * `--target-branch` preflight (`runTargetPreflightGate`) flake triage. One failed preflight gate is
+ * `retryable` ONLY when ALL of these hold; every other shape (and every error) is `retryable: false`:
+ *   - the gate named >= 1 root-cause phase and every one is a fast behavioral suite (a typecheck, lint,
+ *     ratchet or other static phase is never a flake), and it named >= 1 failing test file;
+ *   - the branch's touched files are known and the import closure is `scoped` (a FULL closure covers
+ *     every test), and no failing test is touched, in that closure, or opaque to it;
+ *   - each failing test either PASSES one isolated re-run on the branch head, or fails that re-run and
+ *     then fails on `baseRef` with the identical non-empty failure signature (red on base too).
+ */
+export type TestClosure =
+  | {
+      readonly kind: 'scoped'
+      /** Tests whose dependency closure contains a touched file. */
+      readonly closureTests: readonly string[]
+      /** Tests with an unresolvable dependency: treated as inside the closure. */
+      readonly opaqueTests: readonly string[]
+    }
+  | { readonly kind: 'full'; readonly reason: string }
+
+export type IsolatedCheckRef =
+  | { readonly kind: 'head' }
+  | { readonly kind: 'base'; readonly ref: string }
+export type IsolatedCheckResult =
+  | { readonly kind: 'pass' }
+  /** `signature`: the normalized failure (failing subtests + assertion); compared verbatim head vs base. */
+  | { readonly kind: 'fail'; readonly signature: string }
+  | { readonly kind: 'error'; readonly detail: string }
+
+export interface TargetBranchPreflightFlakeInput {
+  readonly failedTests: readonly string[]
+  /** Gate FAILED_PHASES (`parseFailedPhases(gateLog)`). */
+  readonly failedPhases: readonly GatePhase[]
+  readonly touchedFiles: BranchFiles
+  readonly baseRef: string
+  readonly closure: (touched: readonly string[]) => TestClosure
+  readonly runIsolatedCheck: (req: {
+    readonly test: string
+    readonly ref: IsolatedCheckRef
+  }) => Promise<IsolatedCheckResult>
+}
+
+export type TargetBranchPreflightFlake =
+  | {
+      readonly retryable: true
+      readonly reason: string
+      readonly unrelatedTests: readonly string[]
+    }
+  | { readonly retryable: false; readonly reason: string }
+
+/** Production `closure` dep: the gate's own fail-closed reverse-import-graph selector. */
+export function testImpactClosure(repoRoot: string): (touched: readonly string[]) => TestClosure {
+  return touched => {
+    const r = computeImpactedTests(repoRoot, touched)
+    return r.mode === 'scoped'
+      ? { kind: 'scoped', closureTests: r.closureTests, opaqueTests: r.opaqueTests }
+      : { kind: 'full', reason: r.reason }
+  }
+}
+
+/** Why `test` is not an unrelated flake, or `null` when its isolated evidence clears it. */
+async function isolatedFlakeBlocker(
+  test: string,
+  baseRef: string,
+  run: TargetBranchPreflightFlakeInput['runIsolatedCheck'],
+): Promise<string | null> {
+  const head = await run({ test, ref: { kind: 'head' } })
+  switch (head.kind) {
+    case 'pass':
+      return null
+    case 'error':
+      return `${test}: isolated head re-run errored (${head.detail})`
+    case 'fail':
+      break
+    default:
+      return assertNever(head)
+  }
+  if (!head.signature) return `${test}: isolated head re-run failed without a failure signature`
+  const base = await run({ test, ref: { kind: 'base', ref: baseRef } })
+  switch (base.kind) {
+    case 'pass':
+      return `${test}: fails in isolation on head but passes on ${baseRef} (branch-caused)`
+    case 'error':
+      return `${test}: ${baseRef} re-run errored (${base.detail})`
+    case 'fail':
+      return base.signature === head.signature
+        ? null
+        : `${test}: ${baseRef} failure differs from the head failure (branch-caused)`
+    default:
+      return assertNever(base)
+  }
+}
+
+/** `--target-branch` preflight flake triage (contract: the doc block above `TestClosure`). */
+export async function classifyTargetBranchPreflightFlake(
+  input: TargetBranchPreflightFlakeInput,
+): Promise<TargetBranchPreflightFlake> {
+  const no = (reason: string): TargetBranchPreflightFlake => ({ retryable: false, reason })
+  const { failedTests, failedPhases, touchedFiles, baseRef } = input
+  if (!failedPhases.length) return no('gate named no FAILED_PHASES (unknown failure)')
+  if (!rootCauseFastOnly(failedPhases))
+    return no(`non-test gate phase failed: ${failedPhases.map(p => p.label).join('; ')}`)
+  const failing = [...new Set(failedTests)].sort()
+  if (!failing.length) return no('fast-suite phase failed without a named test file')
+  if (!baseRef) return no('no base ref to compare against')
+  switch (touchedFiles.kind) {
+    case 'unknown':
+      return no('branch touched files unknown')
+    case 'known':
+      break
+    default:
+      return assertNever(touchedFiles)
+  }
+  const closure = input.closure(touchedFiles.files)
+  switch (closure.kind) {
+    case 'full':
+      return no(`import closure is FULL (${closure.reason})`)
+    case 'scoped':
+      break
+    default:
+      return assertNever(closure)
+  }
+  const inside = new Set([...touchedFiles.files, ...closure.closureTests, ...closure.opaqueTests])
+  const related = failing.filter(t => inside.has(t))
+  if (related.length) return no(`failing test(s) inside the branch closure: ${related.join(',')}`)
+  for (const test of failing) {
+    const blocker = await isolatedFlakeBlocker(test, baseRef, input.runIsolatedCheck)
+    if (blocker) return no(blocker)
+  }
+  return {
+    retryable: true,
+    reason: `unrelated flake: ${failing.length} test(s) outside the branch closure clear isolated re-run / ${baseRef}`,
+    unrelatedTests: failing,
+  }
 }

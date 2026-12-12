@@ -9,7 +9,8 @@
  *     `assess*`, `verify*`, `select*`, `find*`; composite / receipt verifiers are `verify*`) whose body reads a cited
  *     evidence field (`*ExchangeId(s)`, `steps`, `hops`, `cited*`), plus every `evaluate*` export the manifest registers;
  *   - binding layer: `bindEvidence` plus every imported predicate whose result decides a bound / unbound branch inside
- *     `bindEvidence`'s own call closure (its dimension delegates; normalizers and decoders are not decisions);
+ *     `bindEvidence`'s own call closure, which spans its operation leaf `observed-operation.ts` (its dimension
+ *     delegates; normalizers and decoders are not decisions);
  *   - binding: the site reaches the binding layer through the kernel call graph (imports resolved across files).
  * New files under `src/server/kernel/oracles/` must import the evidence-binding module; the legacy set is down-only.
  */
@@ -26,6 +27,9 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BASELINE_REL = 'scripts/evidence-binding-baseline.json'
 const BINDING_MODULE = 'src/server/kernel/support/evidence-binding.ts'
 const BIND_FN = `${BINDING_MODULE}::bindEvidence`
+/** The binding implementation's own operation leaf (shared with the v8 families, which cannot import the primitive). */
+const BINDING_LEAF = 'src/server/kernel/support/observed-operation.ts'
+const BINDING_IMPL = [BINDING_MODULE, BINDING_LEAF]
 const ORACLE_DIR = 'src/server/kernel/oracles/'
 const EVALUATOR_EXPORT_RE = /^evaluate[A-Z]\w*$/
 const SITE_NAME_RE = /^(?:evaluate|assess|verify|select|find)[A-Z]\w*$/
@@ -163,49 +167,74 @@ function moduleIr(file: string, text: string): ModuleIr {
   return { imports, reexports, fns, nodes: locals, sf, importsBindingModule }
 }
 
-/** Imported predicates whose call result decides a branch (if / ternary / `!` / `&&` / `||`) in a closure. */
-function decisionDelegates(file: string, text: string, rootFn: string): Set<string> {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
-  const ir = moduleIr(file, text)
-  const bodies = new Map<string, ts.Node>()
-  for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body) bodies.set(stmt.name.text, stmt)
-    if (ts.isVariableStatement(stmt))
-      for (const d of stmt.declarationList.declarations)
-        if (ts.isIdentifier(d.name) && d.initializer) bodies.set(d.name.text, d.initializer)
+/**
+ * Imported predicates whose call result decides a branch (if / ternary / `!` / `&&` / `||`) in a closure. The closure
+ * follows local calls and calls into the binding implementation's other modules ({@link BINDING_IMPL}), where each
+ * decision resolves through that module's own imports.
+ */
+function decisionDelegates(sourceOf: SourceOf, file: string, rootFn: string): Set<string> {
+  const mods = new Map<string, { ir: ModuleIr; bodies: Map<string, ts.Node> }>()
+  const modOf = (f: string) => {
+    if (!mods.has(f)) {
+      const text = sourceOf(f)
+      if (text === null) return null
+      const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true)
+      const bodies = new Map<string, ts.Node>()
+      for (const stmt of sf.statements) {
+        if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body)
+          bodies.set(stmt.name.text, stmt)
+        if (ts.isVariableStatement(stmt))
+          for (const d of stmt.declarationList.declarations)
+            if (ts.isIdentifier(d.name) && d.initializer) bodies.set(d.name.text, d.initializer)
+      }
+      mods.set(f, { ir: moduleIr(f, text), bodies })
+    }
+    return mods.get(f)!
   }
   const out = new Set<string>()
-  const decide = (e: ts.Expression): void => {
-    if (ts.isParenthesizedExpression(e)) return decide(e.expression)
-    if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken)
-      return decide(e.operand)
-    if (
-      ts.isBinaryExpression(e) &&
-      (e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-        e.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-    ) {
-      decide(e.left)
-      return decide(e.right)
-    }
-    if (ts.isCallExpression(e) && ts.isIdentifier(e.expression)) {
-      const target = ir.imports.get(e.expression.text)
-      if (target) out.add(target)
-    }
-  }
+  const implTarget = (target: string): string | null =>
+    BINDING_IMPL.includes(target.slice(0, target.lastIndexOf('::'))) ? target : null
   const seen = new Set<string>()
-  const walkFn = (name: string): void => {
-    const body = bodies.get(name)
-    if (!body || seen.has(name)) return
-    seen.add(name)
+  const walkFn = (f: string, name: string): void => {
+    const mod = modOf(f)
+    const body = mod?.bodies.get(name)
+    if (!mod || !body || seen.has(`${f}::${name}`)) return
+    seen.add(`${f}::${name}`)
+    const decide = (e: ts.Expression): void => {
+      if (ts.isParenthesizedExpression(e)) return decide(e.expression)
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken)
+        return decide(e.operand)
+      if (
+        ts.isBinaryExpression(e) &&
+        (e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+          e.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+      ) {
+        decide(e.left)
+        return decide(e.right)
+      }
+      if (ts.isCallExpression(e) && ts.isIdentifier(e.expression)) {
+        const target = mod.ir.imports.get(e.expression.text)
+        if (target) out.add(target)
+      }
+    }
     const visit = (n: ts.Node): void => {
       if (ts.isIfStatement(n)) decide(n.expression)
       if (ts.isConditionalExpression(n)) decide(n.condition)
-      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) walkFn(n.expression.text)
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+        const callee = n.expression.text
+        const target = implTarget(mod.ir.imports.get(callee) ?? '')
+        if (target)
+          walkFn(
+            target.slice(0, target.lastIndexOf('::')),
+            target.slice(target.lastIndexOf('::') + 2),
+          )
+        else walkFn(f, callee)
+      }
       ts.forEachChild(n, visit)
     }
     visit(body)
   }
-  walkFn(rootFn)
+  walkFn(file, rootFn)
   return out
 }
 
@@ -426,9 +455,8 @@ function analyzeCoverage(
   sourceOf: SourceOf,
   registeredEvaluators: readonly string[],
 ): Coverage {
-  const bindingText = sourceOf(BINDING_MODULE)
-  assert.ok(bindingText !== null, `${BINDING_MODULE} must exist`)
-  const layer = decisionDelegates(BINDING_MODULE, bindingText, 'bindEvidence')
+  assert.ok(sourceOf(BINDING_MODULE) !== null, `${BINDING_MODULE} must exist`)
+  const layer = decisionDelegates(sourceOf, BINDING_MODULE, 'bindEvidence')
   layer.add(BIND_FN)
   const irs = new Map<string, ModuleIr | null>()
   const irOf = (file: string): ModuleIr | null => {
@@ -476,7 +504,7 @@ function analyzeCoverage(
     irOf,
     canonical,
     id => reaches(id, new Set()),
-    id => implementation.has(id) || id.startsWith(`${BINDING_MODULE}::`),
+    id => implementation.has(id) || BINDING_IMPL.some(m => id.startsWith(`${m}::`)),
   )
   return {
     layer,
@@ -535,7 +563,9 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
   it('derives the binding layer from bindEvidence: decision delegates only, never normalizers', () => {
     assert.ok(cov.layer.has(BIND_FN))
     assert.ok(cov.layer.size >= 6, `binding layer yielded only ${cov.layer.size} members`)
-    const imported = new Set(moduleIr(BINDING_MODULE, repoSource(BINDING_MODULE)!).imports.values())
+    const imported = new Set(
+      BINDING_IMPL.flatMap(m => [...moduleIr(m, repoSource(m)!).imports.values()]),
+    )
     for (const id of cov.layer)
       assert.ok(id === BIND_FN || imported.has(id), `${id} is no import of the primitive`)
     for (const id of cov.layer)

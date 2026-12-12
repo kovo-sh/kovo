@@ -2,7 +2,7 @@
  * v10 Phase 3a: polyglot whole-app Policy Model & Role-Restriction Premise Extractor.
  *
  * A zero-LLM, deterministic defensive-QA pass that reads the app's own authorization code (TS/JS, Python, Ruby,
- * Go, PHP, Java) and produces:
+ * Go, PHP, Java, C#) and produces:
  *
  *   - `rules`             one `can(role, action, objectType, scope)` row per recognized guard (decorators, role calls,
  *                         role comparisons / flags, policy & ability checks, `before_action`, route middleware);
@@ -46,6 +46,7 @@ export type { PolicyModel, PolicyRule, PolicyScope, ResourcePolicySummary } from
 import { applyJaxRsRoutes, parseFile, type PolicyUnitParseHost } from './policy-unit-parse.ts' // handler units, route hints, class guards
 import { fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
 import { phpGuardAtLine, phpStructureOf } from './php-structural-guards.ts' // structural PHP principal guards
+import { parseCsharpFiles } from './policy-csharp-attributes.ts' // ASP.NET `[Authorize]` / `[AllowAnonymous]` attribute grammar
 // ---- role vocabulary ------------------------------------------------------------------------------------------
 
 /** Canonical role ladder (most privileged first); `roleHierarchy` is the observed subset in this order. */
@@ -137,6 +138,7 @@ const GUARD_RULES: readonly GuardRule[] = [
   [/\b(?:[rR]equire|[aA]ssert|[cC]heck|[eE]nsure)(?:Any)?Roles?\s*\(([^)]*)\)/g, 'role_call', null, (m, b) => (/@(?:Pre|Post)Authorize\b[^\n]*$/.test(b) ? undefined : args(m[1]))],
   [/\b[hH]as(?:Any)?Roles?\s*\(([^)]*)\)/g, 'role_call', null, (m, b, post) => (/@(?:Pre|Post)Authorize\b[^\n]*$/.test(b) ? undefined : predicate(m, b, post))],
   [/\b(?:has_role\?|has_any_role\?)\s*\(?([^)\n]*)/g, 'role_call', L('ruby', 'python'), predicate],
+  [/\.IsInRole\s*\(([^)]*)\)/g, 'role_call', L('csharp'), predicate], // ASP.NET `User.IsInRole("Admin")`
   [/\b(?:require_role|ensure_role|check_role)\s*\(?([^)\n]*)/g, 'role_call', L('ruby', 'python'), m => args(m[1])],
   [/\b(?:require|assert|ensure|must|check|verify|only)\w{0,16}?(?:admin|owner|superuser|staff|manager|maintainer)\w*[!?]?/gi,
     'role_call', null, m => named(m[0])],
@@ -241,7 +243,7 @@ export function roleConditionBypassable(file: string, lines: readonly string[], 
 
 const LANG_BY_EXT: Readonly<Record<string, PolicyLanguage>> = {
   '.ts': 'typescript', '.tsx': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.js': 'typescript', '.jsx': 'typescript', '.mjs': 'typescript',
-  '.cjs': 'typescript', '.py': 'python', '.rb': 'ruby', '.go': 'go', '.php': 'php', '.java': 'java', '.kt': 'java',
+  '.cjs': 'typescript', '.py': 'python', '.rb': 'ruby', '.go': 'go', '.php': 'php', '.java': 'java', '.kt': 'java', '.cs': 'csharp',
 }
 const CLASS_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|final|abstract|static|sealed|open|data)\s+)*class\s+([A-Za-z_]\w*)(.*)$/
 const HANDLER_CLASS_RE = /(?:Controller|Handlers?|Resource|ViewSet|APIView|Views?|Resolver|Router|Api|API|Endpoints?)$/
@@ -356,11 +358,13 @@ export function extractPolicyModel(input: {
   parseVerdicts = guardIndex // body verdicts BEFORE parsing: `@UseGuards(Opaque)` restricts only by a proven body (C6-P1)
   for (const f of index.files) {
     const lang = LANG_BY_EXT[f.ext]
-    if (!lang) continue
+    if (!lang || lang === 'csharp') continue // C# units come from the structural attribute scan below
     if (ROUTE_FILE_RE.test(f.text)) collectRoutes(f, (t, n) => detectGuards(t, lang, n), normRes, routes)
     if (hasGuardWords(f.text) || isHandlerPath(f.rel) || declaresPolicyClass(f.text)) parsed.push(parseFile(UNIT_HOST, f, lang, trpcKeys))
   }
-  expandCalleeHelperFiles(index.files, parsed, privRoles, f => LANG_BY_EXT[f.ext] && parseFile(UNIT_HOST, f, LANG_BY_EXT[f.ext]!, trpcKeys))
+  parsed.push(...parseCsharpFiles(UNIT_HOST, callArgs, index.files)) // every `.cs` file: class chain + action attributes folded per unit
+  const helperLang = (ext: string): PolicyLanguage | undefined => (LANG_BY_EXT[ext] === 'csharp' ? undefined : LANG_BY_EXT[ext])
+  expandCalleeHelperFiles(index.files, parsed, privRoles, f => helperLang(f.ext) && parseFile(UNIT_HOST, f, helperLang(f.ext)!, trpcKeys))
   applyJaxRsRoutes(UNIT_HOST, parsed, index.files)
   const units = parsed.flatMap(p => p.units)
   const callArgTools = { rolesInArgs, privRoles, deniesAuthz: (t: string) => DENY_SIGNAL_RE.test(t) }

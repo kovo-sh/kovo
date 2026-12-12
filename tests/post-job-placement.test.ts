@@ -143,6 +143,9 @@ function fakeSpawn(
 }
 const flag = (args: string[], f: string) => args[args.indexOf(f) + 1]
 
+/** The remote session's (empty) stdout frame: remote-exec --json relays the node's output on its stderr. */
+const STDOUT_FRAME = 'KOVO_POST_JOB_STDOUT_B64 '
+
 /** A remote reviewer that committed on top of the shipped head, as REMOTE_PULL lands it on the scratch branch. */
 function pullsBackPin(s: Setup) {
   return (args: string[]): Res => {
@@ -169,7 +172,7 @@ function pullsBackPin(s: Setup) {
     return {
       status: 0,
       stdout: `${JSON.stringify(res)}\n`,
-      stderr: `[pool-scheduler] REMOTE_PULL host=${NODE}\n`,
+      stderr: `${STDOUT_FRAME}\n[pool-scheduler] REMOTE_PULL host=${NODE}\n`,
     }
   }
 }
@@ -275,6 +278,19 @@ describe('R3-05 kernel review placement', () => {
       [f.of('reviewer').length, f.of('check').length, f.of('release').length],
       [0, 0, 1],
     )
+  })
+
+  test('a clean remote exit without the session stdout frame fails closed (never an empty verdict)', t => {
+    const s = setup(t)
+    const pass = { ok: true, exitCode: 0, host: NODE, reason: 'pass' }
+    const f = fakeSpawn(s, {
+      pick: PLACED,
+      remote: () => ({ status: 0, stdout: `${JSON.stringify(pass)}\n`, stderr: '' }),
+    })
+    const r = krv.runKernelReviewChain(s.job, f.deps)
+    assert.deepEqual([r.ok, r.detail], [false, krv.KERNEL_REVIEW_FAILED])
+    assert.match(r.reason, /^reviewer exit=1: .*remote session stdout frame missing/)
+    assert.equal(f.of('reviewer').length, 0)
   })
 
   test('a remote unreachable before the reviewer ran falls back to the local reviewer', t => {
@@ -406,6 +422,8 @@ describe('real pool-scheduler transport', () => {
       "fs.writeFileSync(wt + '/review-pin.txt', fs.readFileSync(p, 'utf8'))",
       "cp.execFileSync('git', ['-C', wt, 'add', 'review-pin.txt'])",
       "cp.execFileSync('git', ['-C', wt, '-c', 'user.name=pin', '-c', 'user.email=pin@t', 'commit', '-qm', 'review: pin'])",
+      "process.stderr.write('reviewer diag\\n')",
+      "process.stdout.write('notes\\nKERNEL_REVIEW_REJECT\\ncounterexample: ü pinned\\n')",
     ].join('\n')
     const lines: string[] = []
     const r = pjp.runPostJobSession(
@@ -430,6 +448,12 @@ describe('real pool-scheduler transport', () => {
       lines.join('\n'),
     )
     assert.match(String(r.stderr), /REMOTE_PULL host=kovo-worker-1 branch=kovo-post-job\/feat/)
+    // The session's own stdout (not the scheduler's JSON line) is the result's stdout, as a local run's is,
+    // so the reviewer's structured rejection is read on the remote path too.
+    assert.equal(r.stdout, 'notes\nKERNEL_REVIEW_REJECT\ncounterexample: ü pinned\n')
+    assert.match(String(r.stderr), /reviewer diag/)
+    assert.doesNotMatch(String(r.stderr), /KOVO_POST_JOB_STDOUT_B64/)
+    assert.equal(krv.reviewerRejection(r), 'KERNEL_REVIEW_REJECT\ncounterexample: ü pinned')
     assert.equal(s.git(s.repo, 'rev-parse', 'agents/feat^'), before)
     assert.equal(s.git(s.wt, 'rev-parse', 'HEAD'), s.head())
     assert.equal(

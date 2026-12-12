@@ -756,7 +756,10 @@ case "$SCOPE_MODE" in
     (( ${#REFERENCE_TEST_FILES[@]} == 0 )) || echo "worker-gate: SCRIPT_REFERENCE_TESTS=${#REFERENCE_TEST_FILES[@]}" \
       "(suites reaching a changed script by import/spawn/path): ${REFERENCE_TEST_FILES[*]}";;
   graph) echo "worker-gate: FAST_LANE=graph (files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]}/${FAST_TEST_TOTAL})";;
-  full) echo "worker-gate: FAST_LANE=full";;
+  full) if [[ -n "$SHARD_FILES_CSV" ]]; then
+      # The sharded-gate coordinator decided the lane once on the merged tree; this shard runs its explicit list.
+      echo "worker-gate: FAST_LANE=coordinator-shard (tests=${#SCOPED_TEST_FILES[@]}; lane in the merge gate log)"
+    else echo "worker-gate: FAST_LANE=full"; fi;;
 esac
 echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=${GATE_LOW_CPU} fast_jobs=${GATE_FAST_JOBS:-auto} (${GATE_FAST_JOBS_SOURCE}) tsc_heap=${GATE_TSC_HEAP_MB:-inherit}MB (${GATE_TSC_HEAP_SOURCE})"
 [[ -z "$GATE_SHARD" ]] || echo "worker-gate shard: ${GATE_SHARD} (static/tsc/unwired run only on shard 1)"

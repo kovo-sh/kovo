@@ -22,7 +22,8 @@
  * is re-checked with a comment/string-aware lexer; if it is real code, the run fails closed to FULL.
  *
  * FAIL-CLOSED → `mode: 'full'` when: forced (`KOVO_GATE_FULL=1` / `forceFull`), any changed file is a
- * confirmation-kernel file (`scripts/kernel-manifest.json`), under `src/server/storage/**`,
+ * confirmation-kernel file (`scripts/kernel-manifest.json`; `kernelScope: 'pre-enqueue-closure'` instead traces
+ * it and adds `KERNEL_SUITE_RE` + manifest readers — pre-enqueue only, the merge train stays FULL), `src/server/storage/**`,
  * `src/server/boundary/**`, `.github/**`, is `src/server/execution.ts`, `package*.json`, a `scripts/**` file
  * that is not `.ts`/`.mts`/`.mjs` (shell, JSON baselines/config), gate/runner/selector tooling (`GATE_TOOLING_RE`),
  * or a script named by a shell/npm entrypoint (`.sh` edges are not graph-scanned),
@@ -48,7 +49,11 @@ export interface ImpactOptions {
   readonly maxClosureRatio?: number
   /** Environment consulted for `KOVO_GATE_FULL` (default `process.env`). */
   readonly env?: Readonly<Record<string, string | undefined>>
+  /** Kernel diffs: `full` (default; merge train) or graph closure + kernel/parity suite (pre-enqueue only). */
+  readonly kernelScope?: KernelScope
 }
+
+export type KernelScope = 'full' | 'pre-enqueue-closure'
 
 export interface ImpactResult {
   readonly mode: 'scoped' | 'full'
@@ -75,6 +80,9 @@ const FAST_TEST_RE = /^tests\/(?:(?:sim|kernel-prop|chaos)\/)?[^/]+\.test\.ts$/
 const ALWAYS_ON_RE = /^tests\/(?:path-parity|kernel-[^/]+|sys-contract-canary|finding-ledger|sim\/v9-cassette-replay|sim\/recall-default-on-replay)\.test\.ts$/
 const RUN_FAST_TESTS = 'scripts/run-fast-tests.sh'
 const KERNEL_MANIFEST = 'scripts/kernel-manifest.json'
+/** Mandatory kernel/parity suite of a `pre-enqueue-closure` kernel diff (always-on of that lane). */
+const KERNEL_SUITE_RE =
+  /^tests\/(?:kernel-[^/]+|kernel-prop\/[^/]+|[^/]*parity[^/]*|arch-w0b-kernel-gov|arch-w4c1-kernel-purity)\.test\.ts$/
 /** Tier rows (`"tier|tests/x.test.ts|reason"`) in run-fast-tests.sh EXCLUDE_SPECS / UI_TIER_PINNED. */
 const TIER_ROW_RE = /^\s*"[a-z][a-z0-9-]*\|(tests\/[^|"]+\.test\.ts)\|/gm
 
@@ -664,8 +672,8 @@ function hasToken(text: string, token: string): boolean {
   return false
 }
 
-function classifyChanged(root: string, f: string, kernel: ReadonlySet<string>, shellText: () => string): string | null {
-  if (kernel.has(f)) return `touches confirmation-kernel file: ${f}`
+function classifyChanged(root: string, f: string, kernelFull: ReadonlySet<string>, shellText: () => string): string | null {
+  if (kernelFull.has(f)) return `touches confirmation-kernel file: ${f}`
   for (const [re, label] of FULL_TRIGGERS) if (re.test(f)) return `touches ${label}: ${f}`
   const top = f.split('/')[0]
   const isCode = CODE_EXT_RE.test(f)
@@ -719,10 +727,12 @@ export function computeImpactedTests(repoRoot: string, changedFiles: readonly st
     }
     let shell: string | undefined
     const shellText = (): string => (shell ??= shellEntryText(root))
+    const kernelClosure = opts.kernelScope === 'pre-enqueue-closure'
     for (const f of changed) {
-      const why = classifyChanged(root, f, kernel, shellText)
+      const why = classifyChanged(root, f, kernelClosure ? new Set<string>() : kernel, shellText)
       if (why) return full(why)
     }
+    const kernelChanged = kernelClosure ? changed.filter(f => kernel.has(f)) : []
     const { universe } = listFastTests(root)
     fastTestCount = universe.length
     if (universe.length === 0) return full('no fast tests discovered')
@@ -746,12 +756,14 @@ export function computeImpactedTests(repoRoot: string, changedFiles: readonly st
       }
       return hit
     }
-    const seeds = new Set<string>(changed)
+    // Manifest readers (purity/governance walkers) observe every kernel file without a direct edge.
+    const seeds = new Set<string>(kernelChanged.length > 0 ? [...changed, KERNEL_MANIFEST] : changed)
     for (const [dir, referrers] of graph.dirRefs) {
       if (changed.some(f => f.startsWith(`${dir}/`))) for (const r of referrers) seeds.add(r)
     }
     const universeSet = new Set(universe)
-    const alwaysOnTests = universe.filter(t => ALWAYS_ON_RE.test(t))
+    const alwaysOnRes = kernelChanged.length > 0 ? [ALWAYS_ON_RE, KERNEL_SUITE_RE] : [ALWAYS_ON_RE]
+    const alwaysOnTests = universe.filter(t => alwaysOnRes.some(re => re.test(t)))
     const alwaysOnSet = new Set(alwaysOnTests)
     const closureTests = [...reach(seeds)].filter(f => universeSet.has(f)).sort()
     const opaqueReach = (file: string): Set<string> => reach([file], file.startsWith('tests/') ? reverseImport : reverse)
@@ -771,6 +783,7 @@ export function computeImpactedTests(repoRoot: string, changedFiles: readonly st
     return {
       mode: 'scoped',
       reason:
+        (kernelChanged.length > 0 ? `pre-enqueue kernel-closure (${kernelChanged.length} kernel file(s)), ` : '') +
         `graph-scoped: ${selectedTests.length}/${universe.length} fast tests ` +
         `(${alwaysOnTests.length} always-on, ${closureTests.length} closure, ${opaqueTests.length} opaque) ` +
         `for ${changed.length} changed file(s)`,

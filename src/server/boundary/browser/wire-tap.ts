@@ -22,6 +22,7 @@ import type { CsrfBind } from '../../../replay-spec.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '../../core/scope/policy.ts'
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
+import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../transport/broker.ts'
@@ -527,7 +528,35 @@ function admissionBudgetCode(reasonCode: string | undefined): AdmissionBudgetRea
 }
 
 /** Classified by the denial's structured `reasonCode` only — never by its (human-facing) message text. */
+/**
+ * A browser response the broker clipped at {@link BROKER_RESPONSE_BODY_HARD_MAX_BYTES}: never fulfilled to the page (half a
+ * JS bundle or document silently breaks hydration / socket bootstrap), always aborted with structured telemetry.
+ */
+export class BrowserResponseTruncated extends Error {
+  readonly code = 'KOVO_BROWSER_RESPONSE_TRUNCATED'
+  readonly resourceType: string
+  readonly origin: string
+  readonly retainedBytes: number
+  readonly ceilingBytes: number
+  constructor(resourceType: string, origin: string, retainedBytes: number, ceilingBytes: number) {
+    super(`browser ${resourceType} response from ${origin} clipped at the ${ceilingBytes}-byte broker ceiling `
+      + `(${retainedBytes} bytes retained); aborted, never fulfilled to the page`)
+    this.name = 'BrowserResponseTruncated'
+    this.resourceType = resourceType
+    this.origin = origin
+    this.retainedBytes = retainedBytes
+    this.ceilingBytes = ceilingBytes
+  }
+}
+
+function failTruncatedResponse(req: TappedRequest, exchange: BrokerExchangeResult): never {
+  const err = new BrowserResponseTruncated(req.resourceType, req.url.origin, exchange.bodyBytes, BROKER_RESPONSE_BODY_HARD_MAX_BYTES)
+  process.emitWarning(err.message, { code: err.code })
+  throw err
+}
+
 function failureDisposition(err: unknown): FailureDisposition {
+  if (err instanceof BrowserResponseTruncated) return { disposition: 'failed_network', reason: 'response_body_ceiling' }
   if (err instanceof BrokerCircuitOpen) return { disposition: 'quarantined', reason: 'circuit_open' }
   if (!(err instanceof BrokerDenied)) return { disposition: 'failed_network', reason: 'network_error' }
   const budget = admissionBudgetCode(err.reasonCode)
@@ -604,11 +633,14 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       ...lease,
       // Documents keep their 3xx so Chromium follows natively and SPA routers hydrate at the real URL.
       followRedirects: resourceType !== 'document',
+      // Pages need whole bodies: request the registered ceiling (never the 1 MiB default) and fail closed past it.
+      maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
       secrets: site.secrets,
       timeoutMs: site.timeoutMs,
     }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
     if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange)
+    if (exchange.bodyTruncated) failTruncatedResponse(req, exchange)
     tap?.('sent', persona)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange)
     const redirectTarget = documentRedirectTarget(site, req, exchange)

@@ -512,7 +512,7 @@ test('R5(b): 1-hop forged-signature webhook receipts fail closed across classes 
   // Positive control: legitimate 1-hop economic_conservation race (no signature header, no 401) STILL confirms
   const raceBase = signedEntry('r5b-r-base', makeStep({
     id: 'r5b-r-base', arm: 'control', method: 'GET', status: 200,
-    pathAndQuery: '/v1/wallet', json: { accountId: 'acc_1', balance: 100 },
+    pathAndQuery: '/v1/wallet', json: { accounts: [{ id: 'acc_1', balance: 100 }, { id: 'acc_2', balance: 0 }] },
   }), { seq: 1, timestampMs: 1000 })
   const raceA = signedEntry('r5b-r-a', makeStep({
     id: 'r5b-r-a', arm: 'probe', method: 'POST', status: 200,
@@ -526,7 +526,7 @@ test('R5(b): 1-hop forged-signature webhook receipts fail closed across classes 
   }), { seq: 3, timestampMs: 1101, raceBatchId: 'batch-1' })
   const raceFin = signedEntry('r5b-r-fin', makeStep({
     id: 'r5b-r-fin', arm: 'control', method: 'GET', status: 200,
-    pathAndQuery: '/v1/wallet', json: { accountId: 'acc_1', balance: 200 },
+    pathAndQuery: '/v1/wallet', json: { accounts: [{ id: 'acc_1', balance: 0 }, { id: 'acc_2', balance: 200 }] },
   }), { seq: 4, timestampMs: 1200 })
 
   const raceRes = verifyCompositeReceipt({

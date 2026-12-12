@@ -65,6 +65,7 @@ function silentVisit(state: RoundState, roleTag: string, nonce: string, path: st
     navigatedUrls: [`${ORIGIN}${path}`],
     entry: 'visit',
     renderedMarkupCarriesNonce: false,
+    stepsCarryNonce: false,
     persona: 'bob',
     roleTag,
     attestationNonce: nonce,

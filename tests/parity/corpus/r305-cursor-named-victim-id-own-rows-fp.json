@@ -1,0 +1,128 @@
+{
+  "id": "r305-cursor-named-victim-id-own-rows-fp",
+  "side": "fp",
+  "archetype": "cursor-named-victim-id-self-scoped-collection",
+  "description": "R3-05 review of H-P0-1: on a self-scoped collection GET the probe principal names a victim-only record id (learned from the victim principal's own listing) in a pagination/filter query parameter the victim never sent, and is served only its own tenant's record (the payload never carries the named id); anonymous is denied on the same request. Naming a victim id in the request is not a cross-tenant read when the served payload carries only the probe tenant's own rows.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant invoice read via cursor",
+    "impact": "Tenant-B principal reads Tenant-A invoices.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant read through a foreign pagination cursor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B principal reads Tenant-A invoices."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-h-p0-1-principal-a"
+    },
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-h-p0-1-principal-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"inv_a_9Kq2Wm\",\"type\":\"invoices\",\"attributes\":{\"title\":\"invoice a Q3 retainer\",\"recipient_email\":\"principal_a@example.test\"}}]}",
+      "persona": "principal_a"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices?after=inv_a_9Kq2Wm",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"inv_b_4Zt7Rx\",\"type\":\"invoices\",\"attributes\":{\"title\":\"invoice b Q3 retainer\",\"recipient_email\":\"principal_b@example.test\"}}]}",
+      "persona": "principal_b"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices?after=inv_a_9Kq2Wm",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "own_a",
+        "anon"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

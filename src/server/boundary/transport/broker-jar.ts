@@ -12,6 +12,7 @@ import type { CsrfFormFieldToken } from '../../core/http/csrf-extract.ts'
 import { forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
 import { parseSetCookie } from '../auth/persona-cookie-jar.ts'
 import { BrokerRecordingBase } from './broker-recording.ts'
+import { brokerCsrfSecretLabel } from './broker-csrf-attestation.ts'
 import {
   cloneSeedCsrfTokens,
   cookieDomainMatches,
@@ -640,13 +641,27 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
         jar.csrfTokens.delete(oldest)
       }
     }
-    const label = `csrf:${jar.session}:${token.detectedName ?? 'token'}`
+    const label = (value: string) =>
+      brokerCsrfSecretLabel(jar.session, token.detectedName ?? 'token', value)
     const slot = csrfSlotKey(jar.csrfWorker, mapKey)
-    const bound = this.bindJarSecretSlot(jar, `csrf:${slot}`, label, token.value, bindOpts)
+    const bound = this.bindJarSecretSlot(
+      jar,
+      `csrf:${slot}`,
+      label(token.value),
+      token.value,
+      bindOpts,
+    )
     let rawBound = true
     if (rawValue === token.value)
       this.releaseJarSecretSlot(jar, `csrf_raw:${slot}`, bindOpts.retiredSecrets)
-    else rawBound = this.bindJarSecretSlot(jar, `csrf_raw:${slot}`, label, rawValue, bindOpts)
+    else
+      rawBound = this.bindJarSecretSlot(
+        jar,
+        `csrf_raw:${slot}`,
+        label(rawValue),
+        rawValue,
+        bindOpts,
+      )
     if (!bound || !rawBound) return null
     const stored: StoredCsrfToken = {
       ...token,

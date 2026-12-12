@@ -698,6 +698,30 @@ describe('run-babysitter end-to-end (dummy multi-cell child, stub babysitter)', 
     assert.match(readFileSync(r.report.attempts[0].logPath, 'utf8'), /cell=2/)
   })
 
+  it('reused --tag: an earlier attempt ABORT report + log never read as this attempt (failed dispatch -> error)', async () => {
+    const dir = setup()
+    const tag = 'babysit-reused'
+    // Artifacts an earlier aborted attempt under the same tag left in the legacy per-tag workDir.
+    const legacy = join(dir, `run-babysitter-${tag}`)
+    mkdirSync(legacy)
+    const stale = { verdict: 'ABORT_SYSTEMIC', isKernelFile: false, fixSummary: 'stale' }
+    writeFileSync(join(legacy, 'babysit-report.json'), JSON.stringify(stale))
+    writeFileSync(join(legacy, 'run.log'), '[cell-done] cell=9 app=old status=fail stale-attempt\n')
+    const r = await runBabysitter(dir, 'flake', ['--tag', tag, '--babysit-cmd', 'exit 7'])
+    const attempt = r.report.attempts[0]
+    assert.equal(attempt.verdict, 'BABYSITTER_ERROR')
+    assert.equal(attempt.babysitter.verdict, null)
+    assert.equal(attempt.babysitter.error, 'babysitter exited 7')
+    assert.equal(attempt.abort, null, 'healthy run is not aborted by a stale verdict')
+    assert.equal(attempt.childExit.code, 0)
+    assert.doesNotMatch(readFileSync(attempt.logPath, 'utf8'), /stale-attempt/)
+    // Clean twin: the same tag re-run again with a working babysitter still gets its own fresh verdict.
+    const again = await runBabysitter(dir, 'flake', ['--tag', tag], { STUB_VERDICT: 'CONTINUE' })
+    assert.equal(again.report.attempts[0].verdict, 'CONTINUE')
+    assert.notEqual(again.report.attempts[0].workDir, attempt.workDir)
+    assert.equal(again.code, 0)
+  })
+
   it('default diagnostic dispatch (real process, PATH `node` shim): --model sol --pool local, $HOME brief', async () => {
     const home = setup()
     const bin = join(home, 'bin')

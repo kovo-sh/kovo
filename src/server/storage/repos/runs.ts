@@ -692,7 +692,7 @@ export class RunsRepository extends RunsScopeRepository {
           this.approveSimilarEndpoint(run, input.approvalId)
           break
         case 'approve_all_pending':
-          this.approveAllPending(run)
+          this.approveAllPending(run, input.approvalIds)
           break
         case 'revoke_approval_lease': {
           this.revokeApprovalLease(run, input.leaseId)

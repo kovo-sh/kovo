@@ -313,10 +313,16 @@ async function dispatchTool(
         return recorder.redact(
           `NEED_EVIDENCE_UNVERIFIED: ${args.data.fileLine}: ${evidence.detail}`,
         )
-      recorder.recordNeed({ ...args.data, excerpt: evidence.excerpt })
+      const { excerpt, truncation } = evidence
+      recorder.recordNeed({ ...args.data, excerpt, excerptTruncation: truncation })
       loop.counters['seed.synthesize.needs_declared'] += 1
       return recorder.redact(
-        JSON.stringify({ ok: true, declared: args.data.fileLine, excerpt: evidence.excerpt }),
+        JSON.stringify({
+          ok: true,
+          declared: args.data.fileLine,
+          excerpt,
+          excerptTruncation: truncation,
+        }),
       )
     }
     case 'propose_recipe': {

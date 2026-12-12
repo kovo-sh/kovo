@@ -131,6 +131,10 @@ function fixture(): { dir: string; env: NodeJS.ProcessEnv; events: string } {
   const events = join(dir, 'events.log')
   const bin = join(dir, 'fakebin')
   write(join(dir, 'scripts', 'verify-flip-gates.sh'), readFileSync(SCRIPT, 'utf8'), 0o755)
+  // The shared node selection (prefer-mise-node.sh) and the pin it reads; pin = this test's own node.
+  for (const rel of ['scripts/lib/prefer-mise-node.sh', 'scripts/lib/node-runtime-pin.mts'])
+    write(join(dir, rel), readFileSync(join(ROOT, rel), 'utf8'))
+  write(join(dir, 'mise.toml'), `[tools]\nnode = "${process.version.slice(1)}"\n`)
   write(join(dir, 'docker-compose.yml'), readFileSync(join(ROOT, 'docker-compose.yml'), 'utf8'))
   const orgCompose = 'scripts/org-in-a-box/compose.org-in-a-box.yml'
   write(join(dir, orgCompose), readFileSync(join(ROOT, orgCompose), 'utf8'))

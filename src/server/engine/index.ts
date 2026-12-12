@@ -11,6 +11,7 @@ import type { ExternalReportIntake } from '../discovery/external-report-intake.t
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import type { PersistHostConfirmedReceipt } from './coding-swarm/seam-host-receipt.ts'
+import type { SeedManifest } from './coding-swarm/shared-plane-surface.ts'
 import type { ProveOobCustodyPort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { LeadRejectionTap } from '../verify/leads/rejection-tap.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
@@ -93,6 +94,8 @@ export interface V9Option7ExecutionSeam {
     readonly runScratchDir?: string | null
     /** The run's stamped operator `--report` intake (`readExternalReportIntake`); absent/null => no report (arena cells). */
     readonly externalReport?: ExternalReportIntake | null
+    /** The run's stamped `--seed-manifest` (`readSeedManifestIntake`); absent/null => unseeded (arena cells). */
+    readonly seedManifest?: SeedManifest | null
     readonly closeWorkerShellPool?: () => Promise<void>
     readonly hostBreaker?: SwarmQuarantineView | null
     readonly personas?: ReadonlyMap<string, ResolvedPersona>

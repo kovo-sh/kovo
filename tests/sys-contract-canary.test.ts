@@ -109,6 +109,7 @@ import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/s
 import {
   buildWorkerSystemPrompt,
   NON_DESTRUCTIVE_SAFETY_RULES,
+  PEER_TIER_PIVOT_LINE,
   PREMISE_GAP_PIVOT_LINE,
   sessionKindOf,
   WORKER_WORKFLOW_LINE,
@@ -204,6 +205,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
       assert.equal(hasSection(codingSwarmProofApiPreamble('bash')), false)
       assert.equal(hasSection(WORKER_WORKFLOW_LINE), false)
       assert.equal(hasSection(PREMISE_GAP_PIVOT_LINE), false)
+      assert.equal(hasSection(PEER_TIER_PIVOT_LINE), false)
       assert.equal(factLines.some(line => line.startsWith('Unavailable this run')), false)
       assert.equal(head.split('\n').some(line => line.startsWith('Target egress is disabled')), true)
       continue
@@ -213,6 +215,10 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
     // Every live-proving head carries the premise-gap pivot and the disposable-fixture safety rule exactly once.
     assert.equal(head.split(PREMISE_GAP_PIVOT_LINE).length, 2, kind)
+    // The peer-tier pivot rides every live-proving head once, naming the routing table's tenancy write route.
+    assert.equal(head.split(PEER_TIER_PIVOT_LINE).length, 2, kind)
+    assert.ok(PEER_TIER_PIVOT_LINE.startsWith('An owner_does_not_outrank_probe miss between equal-rank'))
+    assert.ok(PEER_TIER_PIVOT_LINE.includes('with cross_tenant_write (mode write or delete) peer isolation.'))
     assert.equal(head.split(NON_DESTRUCTIVE_SAFETY_RULES).length, 2, kind)
     assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /mint your own disposable fixture/)
     assert.match(PREMISE_GAP_PIVOT_LINE, /single typedDenial=false/)
@@ -330,9 +336,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '9715846585d7261320da2334343256b1bd300cf286556031be5e96437646fa53',
+    root: '00b4080e9eac3e20053de90d8f5fc8e879d73ac9ab069f7ac3bcfaa27150e7a8',
     child_audit: 'd0745a01191f121e0f8d352119524a490136aa5f87f5e1b02692db67a2b203fe',
-    child_verify: '0a4e08ba49bb702168f7a9c6b3389b63a9cfcd928675bbe4c6357e2f8a15ac32',
+    child_verify: '0ccb9f4201f4825d08889cedf79c1627c221b00384c93ae41a05a6d316f04040',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -1568,7 +1574,7 @@ test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name th
   for (const [roleTag, q] of [['probe', mint.nonce], ['control', 'plain']] as const) {
     const startedAtMs = Date.now()
     recordBrowserAttestation(state, {
-      navigatedUrls: [`${origin}/search?q=${q}`], entry: 'visit', renderedMarkupCarriesNonce: false, persona: 'b',
+      navigatedUrls: [`${origin}/search?q=${q}`], entry: 'visit', renderedMarkupCarriesNonce: false, stepsCarryNonce: false, persona: 'b',
       roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,
       endedAtMs: startedAtMs + 1, priorExchangeCount: 0, shortAlias: { status: 'unattached' },
     })
@@ -1631,4 +1637,12 @@ test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser,
   for (const phrase of ['binds the persona jar', "every csrf_bypass `role:'probe'` needs it", 'host:[...]'])
     assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
   assert.ok(dts.includes('Never call account-deletion'), 'kovo.d.ts warns against destructive seeded-persona calls')
+})
+
+test('Check 24: the intra_tenant_rbac help states the sibling-GET ancestor-prefix contract the premise resolver checks', () => {
+  const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'intra_tenant_rbac')
+  assert.ok(route?.kind === 'route', 'intra_tenant_rbac is a registry route')
+  assert.ok(route.note?.includes('sibling GET at an ancestor prefix of the probe path'), String(route.note))
+  assert.ok(!route.note?.includes('under the probe path'), 'no "under" wording (the check is a path-prefix match)')
+  assert.ok(route.note?.includes('post-denial'), 'the liveness read must follow the denial')
 })

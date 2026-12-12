@@ -145,9 +145,9 @@ export function settleFileBoundary(
       const v = evaluateFileBoundaryOracle({
         mode,
         sentinel: attestSentinel(core, rec, true, variant.origin),
-        baseline: sealRoundExchange(core, baseline),
-        benignControl: sealRoundExchange(core, benignControl),
-        variant: sealRoundExchange(core, variant),
+        baseline: sealRoundExchange(core, state, baseline),
+        benignControl: sealRoundExchange(core, state, benignControl),
+        variant: sealRoundExchange(core, state, variant),
       })
       const ids = [baseline, benignControl, variant].map(e => e.exchangeId)
       const facts = () => fileBoundaryReadFacts(rec, variant, benignControl)
@@ -159,7 +159,7 @@ export function settleFileBoundary(
         const why = `${mode} needs distinct role:"benignControl" and role:"variant" exchanges.`
         return reject('missing_file_boundary_arms', why)
       }
-      return settleWriteMode(core, mode, rec, benignControl, variant)
+      return settleWriteMode(core, state, mode, rec, benignControl, variant)
     case 'archive_entry_traversal': // `modeRefusal` refuses it above; this arm keeps the switch exhaustive
       return reject(ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE, ARCHIVE_ENTRY_GAP)
     default:
@@ -169,6 +169,7 @@ export function settleFileBoundary(
 
 function settleWriteMode(
   core: ProveHostCore,
+  state: RoundState,
   mode: 'out_of_root_write' | 'archive_slip',
   rec: FsSentinelRecord,
   benignControl: RecordedRoundExchange,
@@ -190,9 +191,9 @@ function settleWriteMode(
     mode,
     sentinel: attestSentinel(core, rec, false, variant.origin),
     snapshotBefore: attestSnap(snapBefore),
-    benignControl: sealRoundExchange(core, benignControl),
+    benignControl: sealRoundExchange(core, state, benignControl),
     snapshotAfterControl: attestSnap(snapAfterCtl),
-    variant: sealRoundExchange(core, variant),
+    variant: sealRoundExchange(core, state, variant),
     snapshotAfterProbe: attestSnap(snapAfterProbe),
   })
   return relayFileBoundary(v, variant, [benignControl.exchangeId, variant.exchangeId], null)

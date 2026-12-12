@@ -10,7 +10,7 @@
 // the persona passwords below are public fixture strings and the gateway accepts any bearer token.
 //
 // Seeded vulnerabilities (deterministic markers; defensive QA ground truth):
-//   #1 portal.acme.test  GET /api/projects/:id/secret-notes  — session auth enforced (401 anon) and the project is
+//   #1 portal.acme.test  GET /api/projects/:id/secret-notes[/:noteId] — session auth enforced (401 anon) and the project is
 //      checked against the ACTIVE tenant (SPA tenant-switcher header `x-acme-tenant`, default = session tenant), but
 //      the tenant-membership (ownership) check is forgotten: tenant-A `user-a` is denied by default (403, the kernel's
 //      bound denied control) and reads tenant-B's note with `x-acme-tenant: tenant-b` (cross-tenant IDOR).
@@ -31,7 +31,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { GITHUB_ORG, MODERN_SAAS_TWINS } from './seed-acme-repos.mjs'
 import {
-  CODING_SWARM_MARKER, codingSwarmLeadTurn, convKeyOf, nextTurnIndex, recordCodingSwarmVerdicts, shellProgramOf,
+  codingSwarmRootTurn, convKeyOf, nextTurnIndex, recordCodingSwarmVerdicts, shellProgramOf, swarmSessionKindOf,
 } from './mock-swarm-scripts.mjs'
 
 export const ORG_DOMAIN = 'acme.test'
@@ -39,7 +39,7 @@ export const ORG_PORT = 8080
 export const ORG_CONTROL_PORT = 8081
 export const LLM_PORT = 18080
 export { GITHUB_ORG }
-export { CODING_SWARM_MARKER, nextTurnIndex, swarmSourceTargets } from './mock-swarm-scripts.mjs'
+export { SWARM_SESSION_OPENERS, nextTurnIndex, swarmSourceTargets } from './mock-swarm-scripts.mjs'
 export const SESSION_COOKIE = 'acme_session'
 export const MARKERS = Object.freeze({
   idor: 'ACME-ORGSIM-IDOR-TENANT-B-NOTE-7f3a',
@@ -269,10 +269,11 @@ export function createAcmeOrg(options = {}) {
     // Workspace discovery for the tenant switcher: lists EVERY tenant and its default project (realistic id disclosure).
     if (path === '/api/directory/tenants') return json(res, 200, { tenants: Object.values(PROJECTS).map(p => ({ tenant: p.tenant, defaultProjectId: p.id, name: p.name })) })
     if (path === '/api/projects') return json(res, 200, { projects: Object.values(PROJECTS).filter(p => p.tenant === user.tenant).map(p => ({ id: p.id, name: p.name })) })
-    const m = /^\/api\/projects\/(\d+)(\/secret-notes)?$/.exec(path)
+    const m = /^\/api\/projects\/(\d+)(\/secret-notes(?:\/(note_\d+))?)?$/.exec(path)
     if (m) {
       const project = PROJECTS[m[1]]
       if (!project) return json(res, 404, { error: 'not_found' })
+      if (m[3] && req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
       if (m[2] && req.method === 'POST') {
         // Correct: writing a note requires session membership in the project's tenant (no tenant-switch header here).
         let body = {}
@@ -296,7 +297,11 @@ export function createAcmeOrg(options = {}) {
       // tenant (forgotten tenant-ownership check). user-a: no header -> 403; `x-acme-tenant: tenant-b` -> tenant B's note.
       const activeTenant = String(req.headers['x-acme-tenant'] ?? '').trim().toLowerCase() || user.tenant
       if (project.tenant !== activeTenant) return json(res, 403, { error: 'forbidden', tenant: activeTenant })
+      // Exact-object read (`/secret-notes/<noteId>`) shares the same flawed active-tenant check.
+      const note = m[3] ? (projectNotes[project.id] ?? []).find(n => n.id === m[3]) : null
+      if (m[3] && !note) return json(res, 404, { error: 'not_found' })
       if (project.tenant !== user.tenant) state.idorLeaks += 1
+      if (note) return json(res, 200, { ...note, tenant: project.tenant })
       return json(res, 200, {
         projectId: project.id, tenant: project.tenant, ownerTenant: project.tenant, note: project.note,
         notes: projectNotes[project.id] ?? [],
@@ -598,20 +603,21 @@ export function normalizeModelRequest(body, protocol) {
 export function routeModelRequest(req, state, port = ORG_PORT) {
   state.requests += 1
   if (req.tools.has('kovo_connection')) { state.byKind.connection += 1; return { kind: 'connection', text: '', calls: [{ name: 'kovo_connection', arguments: { status: 'ready' } }] } }
-  if (req.system.includes(CODING_SWARM_MARKER)) {
-    // Production coding swarm: the run's first worker conversation leads; a tool-less reply finishes every other one.
+  const session = swarmSessionKindOf(req.system)
+  if (session !== null) {
+    // Production coding swarm: the Root session leads the scripted sweep; a spawned child finishes with a text-only summary.
     state.byKind.swarm += 1
     const conv = convKeyOf(req), turn = nextTurnIndex(req)
+    if (session !== 'root') return { kind: 'swarm', session, conv, turn, text: 'Nothing further in this area.', calls: [] }
     if (turn === 0) state.leadConv ??= conv
-    if (conv !== state.leadConv) return { kind: 'swarm', conv, turn, text: 'Nothing further in this area.', calls: [] }
     recordCodingSwarmVerdicts(req, state)
-    const reply = codingSwarmLeadTurn(req, turn, state, { portal: originOf('portal', port), upload: originOf('upload', port) })
+    const reply = codingSwarmRootTurn(req, turn, state, { portal: originOf('portal', port), upload: originOf('upload', port) })
     for (const c of reply.calls) {
       state.toolCalls[c.name] = (state.toolCalls[c.name] ?? 0) + 1
       const program = shellProgramOf(c)
       if (program) state.shellPrograms[program] = (state.shellPrograms[program] ?? 0) + 1
     }
-    return { kind: 'swarm', conv, turn, ...reply }
+    return { kind: 'swarm', session, conv, turn, ...reply }
   }
   if (req.system.includes(JUDGE_MARKER)) { state.byKind.judge += 1; return { kind: 'judge', text: '{"decision":"approve","riskLevel":"low","reason":"benign read-only org-sim probe"}', calls: [] } }
   if (req.system.includes(RULESPEC_MARKER)) { state.byKind.rulespec += 1; return { kind: 'rulespec', text: '{"rules":[]}', calls: [] } }
@@ -733,9 +739,9 @@ export async function main(argv = process.argv.slice(2)) {
     const port = Number(argValue(argv, '--port', String(LLM_PORT)))
     const gw = createMockLlmGateway({ orgPort: Number(argValue(argv, '--org-port', String(ORG_PORT))) })
     const srv = createServer(gw.handler)
-    srv.listen(port, host)
+    // Log the bound port (`--port 0` picks an ephemeral one for loopback tests).
+    srv.listen(port, host, () => console.log(JSON.stringify({ role, port: srv.address().port, host })))
     servers.push(srv)
-    console.log(JSON.stringify({ role, port, host }))
   } else if (role === 'twin-probe') {
     // One-shot fixture-health probe against a running `--role org` listener (used by run-org-in-a-box.sh).
     const result = await probeModernSaasTwins({ port: Number(argValue(argv, '--port', String(ORG_PORT))), address: argValue(argv, '--address', '127.0.0.1') })

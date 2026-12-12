@@ -13,6 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { AUTO_QUARANTINE_TTL_MS, type AutoQuarantineMeta } from './lib/flaky-auto-quarantine.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
@@ -48,6 +49,40 @@ export const PROVIDER_REDACTION_TESTS: readonly string[] = Object.freeze([
 ])
 
 export const MAX_KERNEL_QUARANTINE_DAYS = 14
+
+/** Auto entries never count against the manual `maxQuarantinedCases`; they retire by expiry instead. */
+export const isAutoQuarantineEntry = (e: unknown): boolean =>
+  !!e && typeof e === 'object' && (e as { autoQuarantine?: unknown }).autoQuarantine !== undefined
+
+/**
+ * Validation errors for ONE auto entry (empty = valid): well-formed, TTL <= AUTO_QUARANTINE_TTL_MS, NOT expired at
+ * `nowMs` (an expired auto entry fails the gate), never on a kernel / critical suite. `label` prefixes every message.
+ */
+export function autoQuarantineErrors(
+  e: { readonly file?: unknown; readonly testName?: unknown; readonly expires?: unknown; readonly autoQuarantine?: unknown },
+  ctx: { readonly nowMs: number; readonly isKernelTest: (file: string) => boolean; readonly label: string },
+): string[] {
+  const m = (e.autoQuarantine ?? {}) as Partial<AutoQuarantineMeta>
+  const where = `${ctx.label}: auto-quarantine ${String(e.file)} :: ${String(e.testName)}`
+  const errs: string[] = []
+  const at = Date.parse(String(m.quarantinedAt))
+  const exp = Date.parse(String(m.expiresAt))
+  if (m.kind !== 'flaky') errs.push(`${where}: autoQuarantine.kind must be 'flaky'`)
+  if (typeof m.ledgerRef !== 'string' || !m.ledgerRef.trim()) errs.push(`${where}: missing autoQuarantine.ledgerRef`)
+  if (!Number.isFinite(at) || !Number.isFinite(exp)) {
+    errs.push(`${where}: autoQuarantine.quarantinedAt / expiresAt must be ISO timestamps`)
+  } else {
+    if (exp - at > AUTO_QUARANTINE_TTL_MS || exp <= at)
+      errs.push(`${where}: TTL must be within 24h (${m.quarantinedAt} -> ${m.expiresAt})`)
+    if (exp <= ctx.nowMs)
+      errs.push(`${where}: expired auto-quarantine (expiresAt=${m.expiresAt}); fix the flaky test and remove the entry`)
+    if (e.expires !== String(m.expiresAt).slice(0, 10))
+      errs.push(`${where}: expires must equal the day of autoQuarantine.expiresAt`)
+  }
+  if (typeof e.file === 'string' && ctx.isKernelTest(e.file))
+    errs.push(`${where}: kernel/critical suites are never auto-quarantined`)
+  return errs
+}
 
 /**
  * Generic triage bucket owners that are forbidden on kernel/critical quarantine entries.

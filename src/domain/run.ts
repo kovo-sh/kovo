@@ -82,7 +82,12 @@ export const runCommand = z.discriminatedUnion('action', [
     approvalPolicy: z.enum(approvalPolicies),
   }),
   commandBase.extend({ action: z.literal('approve_similar_endpoint'), approvalId: id }),
-  commandBase.extend({ action: z.literal('approve_all_pending') }),
+  // Bulk approval carries the exact ids the operator saw; the server never widens it to unseen rows.
+  // No invented id-count cap: the list is bounded by the pending rows the client rendered.
+  commandBase.extend({
+    action: z.literal('approve_all_pending'),
+    approvalIds: z.array(id).min(1),
+  }),
   commandBase.extend({ action: z.literal('revoke_approval_lease'), leaseId: id }),
   commandBase.extend({
     action: z.literal('extend_approval_lease'),

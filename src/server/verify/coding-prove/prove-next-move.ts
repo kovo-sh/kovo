@@ -23,6 +23,7 @@ import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../run-status.ts'
 import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../../run-safety-budgets.ts'
 import { classifyKernelRejectCode, isKernelRefutation } from '../leads/reject-lattice.ts'
+import type { ProveSettlementKind } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { PUBLIC_ANCHOR_PIVOT, type VisibilityLeaf, wrongOraclePivotOf } from './prove-wire-diff.ts'
 
@@ -49,6 +50,8 @@ export interface ProveNextMoveFacts {
   readonly hint?: string | undefined
   /** The rejecting round's host-recorded exchanges + mint scrub (absent: the caller holds no round record). */
   readonly round?: ProveNextMoveRound | undefined
+  /** Registry settlement of the proved oracle (`null`: unregistered / v8 family; absent: the caller holds none). */
+  readonly settlement?: ProveSettlementKind | null | undefined
 }
 
 /**
@@ -186,6 +189,37 @@ function ownerSeedUnpersisted(round: ProveNextMoveRound): boolean {
 }
 
 /**
+ * A 2xx MUTATING probe (the lower-role write) whose fresh minted handle — used by no exchange before the probe — a
+ * later 2xx read by ANOTHER persona (the owner's readback) echoes in its scrubbed body: the write landed in the target,
+ * so a kernel refutation is a premise gap to repair, never a pivot that erases the lead. `undefined` = not observed.
+ */
+function probeWriteObservedBy(
+  round: ProveNextMoveRound,
+): { probe: ProveNextMoveExchange; read: ProveNextMoveExchange } | undefined {
+  const probe = round.exchanges.find(e => e.roleTag === 'probe')
+  if (probe === undefined || READ_METHODS.has(probe.method.toUpperCase()) || !is2xx(probe.status))
+    return undefined
+  const fresh = probe.usedHandles.filter(
+    h =>
+      !round.exchanges.some(
+        e =>
+          e.seq < probe.seq &&
+          (e.usedHandles.includes(h) || round.scrub(e.responseBody).includes(h)),
+      ),
+  )
+  if (fresh.length === 0) return undefined
+  const read = round.exchanges.find(
+    e =>
+      e.seq > probe.seq &&
+      e.actorPersona !== probe.actorPersona &&
+      READ_METHODS.has(e.method.toUpperCase()) &&
+      is2xx(e.status) &&
+      fresh.some(h => round.scrub(e.responseBody).includes(h)),
+  )
+  return read === undefined ? undefined : { probe, read }
+}
+
+/**
  * The kernel's run-wide prior-grant veto marker (`tenancy-prior-grant-scope.ts`, R305-GRANT-01): the named grant was
  * recorded OUTSIDE the proof window, so it seats the shared persona pair for every resource of the run.
  */
@@ -267,12 +301,12 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     case 'refuted':
       return deniedOr(
         facts,
-        isKernelRefutation(code) ? refutationMoveOf(code, facts) : evidenceGap(code),
+        isKernelRefutation(code) ? refutationMoveOf(code, facts) : evidenceGap(code, cls),
       )
     case 'integrity':
     case 'premise_gap':
     case 'unseedable_custody':
-      return deniedOr(facts, evidenceGap(code))
+      return deniedOr(facts, evidenceGap(code, cls))
     default:
       return assertNever(cls, 'LeadRejectClass')
   }
@@ -292,6 +326,15 @@ function refutationMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMov
       `${code}: the probe returned ${status}, so the server errored before the claim was tested; fix the ` +
         'request / carrier shape (method, content type, body fields) until the probe answers non-5xx, then re-run',
     )
+  const observed = facts.round === undefined ? undefined : probeWriteObservedBy(facts.round)
+  if (observed !== undefined)
+    return move(
+      'evidence_gap',
+      `${code}: the mutating probe returned ${observed.probe.status} and the post-probe read #${observed.read.seq} ` +
+        `by ${observed.read.actorPersona} echoes its written value, so the write landed; keep this lead and ` +
+        `${facts.settlement === 'tenancy' ? LANDED_WRITE_TENANCY_REPAIR : LANDED_WRITE_ROLE_REPAIR}, never pivot, ` +
+        'then re-run',
+    )
   if (
     OWNER_SEED_ABSENCE_CODES.has(code.trim().toLowerCase()) &&
     facts.round !== undefined &&
@@ -308,6 +351,19 @@ function refutationMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMov
     `the kernel refuted the claim (${code}); pivot to another operation`,
   )
 }
+
+/** Landed-write repair of a role-ranked claim: the kernel's role premise on the written entity. */
+const LANDED_WRITE_ROLE_REPAIR =
+  'repair the role premise (outranking control / denial witness on the same entity)'
+
+/**
+ * Landed-write repair of a cross-tenant `tenancy` claim: no role ranking applies across tenants, so the gap is the
+ * victim binding of the written object (never an outranking control or a role-denial witness).
+ */
+const LANDED_WRITE_TENANCY_REPAIR =
+  "repair the victim binding (no role premise applies across tenants): seed the object as the victim's owner " +
+  'with the minted canary, read it back as that owner before the probe, and address that exact object id in ' +
+  'the attacker-tenant probe'
 
 /** Serial-twin race: no finite number at `args.statePath` in the twins' readbacks (unprefixed and prefixed literal). */
 const STATE_READBACK_CODES: ReadonlySet<string> = new Set([
@@ -407,11 +463,29 @@ const runWideGrantMove = (code: string, ids: readonly string[]): ProveNextMove =
       're-anchoring on a fresh resource repeats this veto; pivot to distinct principals or a non-tenancy class',
   )
 
-const evidenceGap = (code: string): ProveNextMove =>
-  move(
-    'evidence_gap',
-    `${code}: the kernel lacks evidence the host cannot derive; compare recorded vs expected/contract above`,
-  )
+/**
+ * Per lattice class guidance of an evidence gap the host holds no concrete correction for: each class names the
+ * distinct evidence the kernel missed, so integrity, premise and custody rejects never collapse into one line.
+ */
+const EVIDENCE_GAP_MOVES: Readonly<Record<EvidenceGapClass, string>> = Object.freeze({
+  integrity:
+    "the kernel refused the round's evidence integrity / provenance, so an unchanged re-run is refused " +
+    'identically; read the kernel hint above for the binding that failed, correct that step, then re-run',
+  premise_gap:
+    'the claim was never tested: a premise the kernel requires (role restriction / actor model) is unproven; ' +
+    'read the kernel hint above for the missing premise and establish it in the round, then re-run',
+  unseedable_custody:
+    'the claim was never tested: victim custody (a host-minted canary bound to the victim tenant / object) was ' +
+    "not established; mint the canary as the victim owner and seed it on the victim's object before the probe",
+  refuted:
+    'not a classified kernel refutation (a host / settlement stage code); read the kernel hint above for the ' +
+    'stage that rejected, then re-run',
+})
+
+type EvidenceGapClass = 'integrity' | 'premise_gap' | 'unseedable_custody' | 'refuted'
+
+const evidenceGap = (code: string, cls: EvidenceGapClass): ProveNextMove =>
+  move('evidence_gap', `${code}: ${EVIDENCE_GAP_MOVES[cls]}`)
 
 /** Lattice-driven verdict of one rejected round (`fix_script` only with concrete `fix:` lines). */
 export function proveNextMoveOf(facts: ProveNextMoveFacts): ProveNextMove {

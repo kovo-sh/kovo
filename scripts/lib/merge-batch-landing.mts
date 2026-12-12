@@ -12,7 +12,15 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
@@ -53,10 +61,13 @@ export interface LandingCheckRequest {
   stateDir: string
 }
 
-export interface LandingCheckResult {
-  ok: boolean
-  reason: string
-}
+/**
+ * `infra`: the lanes never produced a verdict (tip worktree, lane loader, spawn) — transient, never branch blame.
+ * `lane`: a lane failed on the tip; `logPath` holds its output for the MAIN_RED classifier.
+ */
+export type LandingCheckResult =
+  | { ok: true; reason: '' }
+  | { ok: false; fault: 'infra' | 'lane'; reason: string; logPath: string }
 
 function git(cwd: string, args: readonly string[]): GitResult {
   const r = spawnSync('git', args, {
@@ -202,6 +213,7 @@ trap early_layer1_abort EXIT
 for ref in "$@"; do early_layer1_start "$base" "$tip" "$ref"; done
 df_rc=0; run_docker_fidelity "$wt" "$base" "$tip" || df_rc=$?
 l1_rc=0; early_layer1_collect || l1_rc=$?
+(( df_rc == 0 )) || say "FAIL \${DOCKER_FIDELITY_TEST}"
 (( df_rc == 0 )) || { echo "FAILED docker boundary fidelity (\${DOCKER_FIDELITY_TEST}) exited $df_rc"; exit 4; }
 (( l1_rc == 0 )) || { echo "FAILED \${EARLY_L1_REASON}"; exit 4; }
 echo OK`
@@ -217,11 +229,12 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-landing-'))
   rmSync(wt, { recursive: true, force: true })
   const added = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, tipSha])
-  if (!added.ok)
-    return {
-      ok: false,
-      reason: `landing checks: cannot check out ${tipSha.slice(0, 8)} (${added.err})`,
-    }
+  const logDir = join(stateDir, 'merge-logs')
+  const logPath = join(logDir, `landing-${tipSha.slice(0, 12)}-${Date.now()}.log`)
+  if (!added.ok) {
+    const reason = `landing checks: cannot check out ${tipSha.slice(0, 8)} (${added.err})`
+    return { ok: false, fault: 'infra', reason, logPath: '' }
+  }
   try {
     for (const rel of ['node_modules', 'worker/node_modules']) {
       const src = join(repo, rel)
@@ -240,26 +253,39 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
       integration ? '1' : '0',
       ...refs,
     ]
-    const { code, out } = await new Promise<{ code: number; out: string }>(done => {
-      let buf = ''
-      const child = spawn('bash', args, {
-        cwd: wt,
-        env: ensureKovoTmpEnv({ ...process.env, STATE_DIR: stateDir }),
-        stdio: ['ignore', 'pipe', 'inherit'],
-      })
-      child.stdout.setEncoding('utf8').on('data', (d: string) => {
-        buf += d
-      })
-      child.on('error', err =>
-        done({ code: 127, out: `FAILED landing checks could not start: ${err.message}` }),
-      )
-      child.on('close', c => done({ code: c ?? 1, out: buf }))
-    })
+    const { code, out, log } = await new Promise<{ code: number; out: string; log: string }>(
+      done => {
+        let buf = ''
+        let log = ''
+        const child = spawn('bash', args, {
+          cwd: wt,
+          env: ensureKovoTmpEnv({ ...process.env, STATE_DIR: stateDir }),
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        child.stdout.setEncoding('utf8').on('data', (d: string) => {
+          buf += d
+          log += d
+        })
+        child.stderr.setEncoding('utf8').on('data', (d: string) => {
+          process.stderr.write(d)
+          log += d
+        })
+        child.on('error', err =>
+          done({ code: 127, out: `BROKEN could not start: ${err.message}`, log }),
+        )
+        child.on('close', c => done({ code: c ?? 1, out: buf, log }))
+      },
+    )
     const last = out.trim().split('\n').pop() || ''
     if (code === 0 && last === 'OK') return { ok: true, reason: '' }
+    mkdirSync(logDir, { recursive: true })
+    writeFileSync(logPath, log)
+    // Exit 4 = a lane FAILED on the tip; anything else (BROKEN loader, spawn error, signal) produced no verdict.
     return {
       ok: false,
+      fault: code === 4 && last.startsWith('FAILED ') ? 'lane' : 'infra',
       reason: `landing checks: ${last.replace(/^(FAILED|BROKEN) /, '') || `exited ${code}`}`,
+      logPath,
     }
   } finally {
     git(repo, ['worktree', 'remove', '--force', wt])

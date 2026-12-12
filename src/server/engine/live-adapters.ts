@@ -14,6 +14,7 @@ import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
 import { resolvePoolMinContextWindow, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
+import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
 import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
@@ -162,8 +163,8 @@ type SeamEventSink = (kind: string, message: string, detail: Record<string, unkn
 
 /**
  * An outer abort timer's wall-clock stop (`startedAtMs + maxDurationMs`) and the `computeV9DeadlineMs` wrap reserve
- * kept inside it. Only the timer's owner (the arena cell, `armedCellConfig`) clamps the engine deadline under it; the
- * live seam owns no such timer, so its stall-credited horizon never clamps here (its base deadline IS this ceiling).
+ * kept inside it. Only the timer's owner clamps the engine deadline under it: the arena cell (`armedCellConfig`) and
+ * the CLI poll loop (armed at wake via `Execution.armRunHardStop`, capping the live seam's stall-credited horizon).
  * An unusable duration has no known wall clock beyond the deadline itself (zero reserve).
  */
 export function computeV9RunHardStop(startedAtMs: number, maxDurationMs: number): RunHardStop {
@@ -189,8 +190,11 @@ export function buildV9LiveSeam(
     try { host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail }) } catch { /* ignore */ }
   }
   // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
-  // No clamp here: the seam owns no outer abort timer (an arena cell clamps its engine config in `armedCellConfig`).
-  const horizon = createStallCreditedRunTimeHorizon({ baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal })
+  // Capped only inside a hard stop the run's driver armed (CLI `--timeout-sec`); an arena cell clamps in `armedCellConfig`.
+  const { hardStop } = host.config
+  const horizon = createStallCreditedRunTimeHorizon({
+    baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal, ...(hardStop === null ? {} : { hardStop }),
+  })
   const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
   const recordedExchanges: RecordedRequestExchange[] = []
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
@@ -272,6 +276,7 @@ export function buildV9LiveSeam(
       // DooD-aware worker scratch for the run-file viewer
       runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id, runtimeConfigEnv()),
       externalReport: readExternalReportIntake(host.storage, run.id), // operator `--report`: staged on /kovo-shared
+      seedManifest: readSeedManifestIntake(host.storage, run.id), // verified `--seed-manifest`: /kovo-shared
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),

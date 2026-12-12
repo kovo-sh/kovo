@@ -64,7 +64,12 @@ function build(rounds: number, lat: Latency, perms: number[][] = PERMS): TimingD
       const k = occ.get(d) ?? 0
       occ.set(d, k + 1)
       const latencyMs = Math.round(lat(d, pos, k))
-      out.push({ seq: pos + 1, doseSeconds: d, latencyMs, carrierArgs: [`pg_sleep(${d})`] })
+      out.push({
+        seq: pos + 1,
+        doseSeconds: d,
+        latencyMs,
+        carrierArgs: [`1;SELECT pg_sleep(${d})`],
+      })
     }
   }
   return out
@@ -76,6 +81,7 @@ const linear =
 const bySamples = (s: Record<number, number[]>) => build(6, (d, _p, k) => s[d]![k]!)
 const sleep = (trials: TimingDoseTrial[], mechanism = 'pg_sleep'): TimingDoseInput => ({
   mechanism,
+  baselineCarrier: '1',
   trials,
 })
 const code = (input: unknown) => evaluateTimingDose(input as TimingDoseInput).reasonCode
@@ -259,7 +265,7 @@ describe('timing-dose oracle (@kernel)', () => {
       seq: i,
       doseSeconds: 0,
       latencyMs: 1,
-      carrierArgs: ['pg_sleep(0)'],
+      carrierArgs: ['1;SELECT pg_sleep(0)'],
     }))
     assert.equal(code(sleep(huge)), 'timing_dose_sample_cap_exceeded')
   })

@@ -84,8 +84,13 @@ describe('RFC 7515 compact JWS wire attestation', () => {
   })
 
   test('vault-attested custom credential headers are scanned; non-credential headers are not', () => {
-    assert.equal(project({ 'x-tenant': HS256 }).wireJwt, undefined)
-    assert.equal(project({ 'x-tenant': HS256 }, { attested: ['X-Tenant'] }).wireJwt?.alg, 'HS256')
+    assert.equal(project({ 'private-token': HS256 }).wireJwt, undefined)
+    assert.equal(
+      project({ 'private-token': HS256 }, { attested: ['Private-Token'] }).wireJwt?.alg,
+      'HS256',
+    )
+    // H-P0-2: an attestation never promotes a request-shaping header (tenant selector) to a credential carrier.
+    assert.equal(project({ 'x-tenant': HS256 }, { attested: ['X-Tenant'] }).wireJwt, undefined)
   })
 
   test('malformed or ambiguous JWS credentials fail closed (no attestation)', () => {

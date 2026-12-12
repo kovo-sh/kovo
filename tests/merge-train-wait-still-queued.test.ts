@@ -48,6 +48,8 @@ function harness(
     readTicket: (b: string) =>
       q.readQueue(file).entries.find((e: { branch: string }) => e.branch === b),
     redLock: () => redLock(clock),
+    sweepDriver: () => null,
+    backoffCapMs: POLL_MS,
     kick: async () => {
       if (redLock(clock) !== null) kickedWhileRed.push(clock)
       return onKick(++kicks)
@@ -59,6 +61,7 @@ function harness(
       note,
     }),
     say: (l: string) => lines.push(l),
+    checkCode: () => {},
     now: () => clock,
     sleep: async (ms: number) => {
       clock += ms

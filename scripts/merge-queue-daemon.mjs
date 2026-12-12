@@ -19,8 +19,8 @@
  *   1. Acquire `${KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/merge-queue.lock` (non-blocking).
  *   2. `main-red.lock` present -> `BLOCKED_RED_LOCK`, exit 0, no merge attempted.
  *   3. Discover local `agents/*` branches (or `--branches`) ahead of base; skip `dirty` / `in_progress`
- *      worktrees, branches whose rework brief still matches their head SHA, branches whose head already has a
- *      queue ticket, and branches whose ticket is parked (`failed` with DROPPED / HELD_DECISION /
+ *      worktrees, branches whose rework brief (stamped with the GATED sha) still matches their head SHA, branches
+ *      whose head already has a queue ticket, and branches whose ticket is parked (`failed` with DROPPED / HELD_DECISION /
  *      CONFLICT_DEFERRED / BLOCKED_KERNEL_REVIEW) at any SHA.
  *   4. Run `<merge-cmd> --train <eligible...> --remote-gate <mode>` and parse `TRAIN_MERGED=… TRAIN_FAILED=…`.
  *   5. Classify each failed / conflicted branch: `flake` -> retried ONCE in isolation; `deterministic` ->
@@ -64,9 +64,11 @@ import { fileURLToPath } from 'node:url'
 import { MERGE_STATUS } from './lib/merge-status.mts'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { runQueuedDaemon, spawnGroup } from './lib/merge-queue-consumer.mts'
+import { liveStandingConsumer, standingConsumerPath } from './lib/merge-train-standing-consumer.mts'
 import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-queue.mjs'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
+import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
 import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
 export { acquireQueueLock }
 
@@ -184,6 +186,7 @@ function paths() {
     dir,
     queueLock: join(dir, 'merge-queue.lock'),
     redLock: join(dir, 'main-red.lock'),
+    standing: standingConsumerPath(dir),
     state: join(dir, 'merge-queue-state.json'),
     briefs: join(dir, 'rework-briefs'),
     logs: join(dir, 'merge-queue-logs'),
@@ -554,17 +557,20 @@ function conflictFiles(repo, base, branch) {
   return r.out.split('\n').slice(1).filter(Boolean).slice(0, 50)
 }
 
-/** Write `<state>/rework-briefs/<slug>.{json,md}` for one branch; returns the JSON path. */
-export function writeReworkBrief({ repo, base, branch, entry, verdict, text, kind, retried, trainLog }) {
+/**
+ * Write `<state>/rework-briefs/<slug>.{json,md}` for one branch; returns the JSON path. `gatedSha` is the sha
+ * the failing gate ran on — never the live head, which a fix committed during the gate may already have moved.
+ */
+export function writeReworkBrief({ repo, base, branch, gatedSha, entry, verdict, text, kind, retried, trainLog }) {
+  if (!/^[0-9a-f]{40,64}$/.test(gatedSha ?? '')) throw new Error(`writeReworkBrief(${branch}): gatedSha required, got ${gatedSha}`)
   const p = paths()
-  const head = git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true }).out || entry?.head || null
   const baseSha = git(repo, ['rev-parse', '--verify', '--quiet', base], { allowFail: true }).out || null
   const worktree = entry?.worktree ?? null
   const ctx = { base, text, worktree, branch }
   const brief = {
     schema: BRIEF_SCHEMA,
     branch,
-    headSha: head,
+    headSha: gatedSha,
     base,
     baseSha,
     worktree,
@@ -674,6 +680,8 @@ function slim(list) {
 
 async function retryFlake(opts, ctx, branch, entry, firstText) {
   log(`${branch}: flake signature (${ctx.verdicts[branch].flakeSignals.join(', ')}) — retrying once in isolation`)
+  // The retry gates the branch's head as of now (it may have moved since the train): stamp that sha, not entry.head.
+  const gatedSha = git(opts.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], { allowFail: true }).out || entry.head
   const r = await runMergeCmd(opts, [branch, ...baseArgs(opts), ...remoteGateArgs(opts)])
   const logFile = saveTrainLog(r.output, `retry-${branchSlug(branch)}`)
   const status = parseSingleStatus(r.output)
@@ -696,7 +704,7 @@ async function retryFlake(opts, ctx, branch, entry, firstText) {
   verdict.flakeSignals = [...new Set([...verdict.flakeSignals, ...ctx.verdicts[branch].flakeSignals])]
   if (firstText && verdict.primaryCheck === 'unknown') verdict.checks = ctx.verdicts[branch].checks
   verdict.primaryCheck = verdict.checks[0].check
-  const brief = writeReworkBrief({ ...opts, branch, entry, verdict, text: r.output, kind, retried: true, trainLog: logFile })
+  const brief = writeReworkBrief({ ...opts, branch, gatedSha, entry, verdict, text: r.output, kind, retried: true, trainLog: logFile })
   ctx.failedRework.push({ branch, classification: verdict.classification, check: verdict.primaryCheck, retried: true, brief })
 }
 
@@ -713,7 +721,9 @@ async function handleFailures(opts, ctx, summary, output, trainLog, entries) {
       await retryFlake(opts, ctx, branch, entries.get(branch), text)
       continue
     }
-    const brief = writeReworkBrief({ ...opts, branch, entry: entries.get(branch), verdict, text, kind, retried: false, trainLog })
+    const entry = entries.get(branch)
+    // The train gated each branch at its discovered head; a head that moved since is new work and re-enters.
+    const brief = writeReworkBrief({ ...opts, branch, gatedSha: entry?.head, entry, verdict, text, kind, retried: false, trainLog })
     log(`${branch}: ${verdict.classification} failure (${verdict.primaryCheck}) — rework brief ${brief}`)
     ctx.failedRework.push({ branch, classification: verdict.classification, check: verdict.primaryCheck, retried: false, brief })
   }
@@ -886,6 +896,7 @@ export function collectStatus(opts) {
     redLock: existsSync(p.redLock),
     queueLockHeld: lockHolder !== null,
     queueLockOwner: lockHolder,
+    standingConsumer: liveStandingConsumer(p.standing),
     ready: slim(found.ready),
     skipped_dirty: slim(found.dirty),
     skipped_in_progress: slim(found.inProgress),
@@ -896,6 +907,7 @@ export function collectStatus(opts) {
     last_pass: state.last_pass ? { status: state.last_pass.status, startedAt: state.last_pass.startedAt,
       ...(state.last_pass.kind === 'fast_lane' ? { fast_lane: state.last_pass } : {}) } : null,
     postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
+    flakyTests: collectFlakyStatus(p.dir), // FLAKY-TESTS ledger: per test occurrences, quarantine, fix owner
     // fix-p0 tickets the train dropped because their P0 closed elsewhere (post-merge-p0-superseded.mts)
     superseded: entries.filter((e) => e.state === 'superseded').map((e) => ({ branch: e.branch, status: e.status, reason: e.reason })),
     ...silent,
@@ -908,6 +920,7 @@ function printStatus(s) {
   const names = (l) => (l.length ? l.map((e) => (typeof e === 'string' ? e : e.branch)).join(', ') : '-')
   const lines = [
     `merge-queue status (base=${s.base}${s.redLock ? ', MAIN RED LOCK PRESENT' : ''}${s.queueLockHeld ? `, pass running: ${s.queueLockOwner}` : ''})`,
+    `  standing_consumer:   ${s.standingConsumer ? `pid=${s.standingConsumer.pid} since ${s.standingConsumer.at}` : '-'}`,
     `  ready:               ${names(s.ready)}`,
     `  skipped_dirty:       ${names(s.skipped_dirty)}`,
     `  skipped_in_progress: ${names(s.skipped_in_progress)}`,
@@ -919,7 +932,8 @@ function printStatus(s) {
     ? `  last_train:          ${t.finishedAt} status=${t.status} merged=${names(t.merged)} failed=${names(t.failed)} conflict=${names(t.conflict)}`
     : '  last_train:          -')
   lines.push(`  superseded:          ${s.superseded.length ? s.superseded.map((e) => `${e.branch} [${e.status}]`).join(', ') : '-'}`)
-  lines.push(...p0StatusLines(s.postMergeP0), `  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
+  lines.push(...p0StatusLines(s.postMergeP0), ...flakyStatusLines(s.flakyTests))
+  lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
   const stallLine = trainStallLine(s.stall)
   if (stallLine) lines.push(stallLine)
   process.stdout.write(`${lines.join('\n')}\n`)
@@ -972,7 +986,7 @@ export async function main(argv) {
     const io = { lockPath: p.queueLock, redLock: p.redLock, acquireQueueLock, log, persist }
     return runFastLane(opts.branches, defaultFastLaneDeps(opts, io))
   }
-  if (opts.mode === 'daemon') return runQueuedDaemon(opts, { lockPath: p.queueLock, redLock: p.redLock, log })
+  if (opts.mode === 'daemon') return runQueuedDaemon(opts, { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log })
   // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }
   if (opts.mode !== 'once') return runRollingTrain(opts, rolling)

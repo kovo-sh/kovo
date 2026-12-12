@@ -17,6 +17,7 @@ import {
   foldOutcome,
   foldStatus,
   outcomeIsAuthDenial,
+  outcomeIsClientRejection,
   outcomeIsOk,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
@@ -643,13 +644,54 @@ function collectResponsePrimaryIds(node: unknown, out = new Set<string>(), d = 0
   }
   return out
 }
+/**
+ * R3-05: a pre-existence read must address E's own REST resource in the probe's origin: the probe's collection
+ * listing, or the item E in it. A bare primary-id match elsewhere (another resource type reusing id E) proves nothing.
+ */
+function readAddressesProbeEntity(r: FactExchange, pf: FactExchange, eid: string): boolean {
+  if (r.transport !== 'rest' || pf.transport !== 'rest' || r.origin !== pf.origin) return false
+  const rc = pathSegs(r.pathAndQuery),
+    pc = pathSegs(pf.pathAndQuery),
+    i = pc.indexOf(eid)
+  if (i < 1 || (rc.length !== i && !(rc.length === i + 1 && rc[i] === eid))) return false
+  return pc.slice(0, i).every((seg, k) => rc[k] === seg)
+}
+/**
+ * The first event establishing E decides: a non-read 2xx naming E attributes creation to its actor; an earlier
+ * outranking same-tenant substantive 2xx read of E's own resource carrying E as a record primary id proves E
+ * pre-existed, but only before ANY non-4xx write of the probe principal (an opaque earlier create could have minted E).
+ */
 function entityCreatedByAttacker(ctx: DynamicPremiseContext, entityId: string): boolean {
   const pk = credId(ctx.probe, ctx.pf)
+  const byProbe = (f: FactExchange): boolean =>
+    f.canonicalActor === ctx.pf.canonicalActor || Boolean(pk && credKey(f) === pk)
+  let probeWrote = false
   for (const f of ctx.graph.exchanges) {
-    if (f.isReadOperation || !isOk2xx(f)) continue
-    if (!f.objectIds.includes(entityId) && !collectSubjectIds(f.responseJson).has(entityId))
+    if (f.isReadOperation) {
+      const ck = credKey(f)
+      if (
+        !probeWrote &&
+        f.seq < ctx.pf.seq &&
+        isOk2xx(f) &&
+        isSubstantiveSuccess(f) &&
+        !f.isAnonymous &&
+        f.tenant === ctx.tenant &&
+        ctx.atLeast(f.role) &&
+        f.canonicalActor !== null &&
+        !byProbe(f) &&
+        Boolean(ck && ck !== pk) &&
+        readAddressesProbeEntity(f, ctx.pf, entityId) &&
+        collectResponsePrimaryIds(f.responseJson).has(entityId)
+      )
+        return false
       continue
-    return f.canonicalActor === ctx.pf.canonicalActor || Boolean(pk && credKey(f) === pk)
+    }
+    if (
+      isOk2xx(f) &&
+      (f.objectIds.includes(entityId) || collectSubjectIds(f.responseJson).has(entityId))
+    )
+      return byProbe(f)
+    if (byProbe(f) && !outcomeIsClientRejection(foldStatus(f.status))) probeWrote = true
   }
   return false
 }

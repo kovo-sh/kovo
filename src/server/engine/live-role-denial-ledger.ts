@@ -5,11 +5,10 @@
  * 401/403/non-self redirect vs owner 200) by a DIFFERENT principal of the SAME non-empty tenant under non-credential
  * (incl. broker-attested custody header) parity. Anonymous / cross-tenant never pair; expiry-classified 401 / redirect
  * denials are dropped; `memberAlive` is a custody-anchored self read (shared C50 owner) of the denial's own session
- * generation. Bodies are decoded once and dropped (only ids, statuses, hashed keys kept). `LIVE_ROLE_DENIAL_LEDGER_BUDGETS`.
+ * generation. Unsafe-method denials also pass a host-observed anti-forgery control (`antiForgeryAdmitted`). Bodies are
+ * decoded once and dropped (only ids, statuses, hashed keys kept). `LIVE_ROLE_DENIAL_LEDGER_BUDGETS`.
  */
 import { createHash } from 'node:crypto'
-import { decodeJwtPayloadObject } from '../boundary/auth/persona-auth-tokens.ts'
-import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { BROKER_OWNED_HEADERS, CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import {
@@ -26,6 +25,9 @@ import {
   type LiveDynamicDenialWitness,
 } from '../verify/inline/live-dynamic-role-premises.ts'
 import { CSRF_HEADER_NAMES, scrubAttestedAuthHeaders } from './captured-wire-vault.ts'
+import { PersonaLoginIdentities } from './live-persona-login-identity.ts'
+
+export { personaCustodyIdentifiers } from './live-persona-login-identity.ts'
 
 export const LIVE_DENIAL_LEDGER_PAIRS_RECORDED = 'rbac.live_denial_ledger.pairs_recorded'
 export const LIVE_DENIAL_LEDGER_TRUNCATED = 'rbac.live_denial_ledger.truncated'
@@ -83,35 +85,16 @@ export interface LiveRoleDenialLedgerOptions {
 }
 
 /**
- * C50: custody identifiers carried by vault credentials: the login identifier plus the RFC 7519 `sub` of each JWT
- * credential value (an optional `Bearer ` scheme is stripped). Opaque credentials attest no identity.
+ * `soft_2xx`: a 2xx that is neither a substantive success nor a typed denial (never a typed pair; P0-1 only).
+ * `other_status`: any other unsafe-method status (never paired; anti-forgery control evidence only).
  */
-export function credentialCustodyIdentifiers(
-  login: string | undefined,
-  credentials: readonly (string | undefined)[],
-): readonly string[] {
-  const out = new Set<string>()
-  const id = login?.trim()
-  if (id) out.add(id)
-  for (const tok of credentials) {
-    const raw = (tok ?? '').trim()
-    const jwt = raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : raw
-    if (jwt.split('.').length !== 3) continue
-    const sub = decodeJwtPayloadObject(jwt)?.sub
-    if ((typeof sub === 'string' && sub.trim()) || typeof sub === 'number')
-      out.add(String(sub).trim())
-  }
-  return Object.freeze([...out].sort())
-}
-
-/** C50: vault custody identifiers of a run persona (login identifier, JWT `sub` of its session / secret). */
-export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): readonly string[] {
-  if (!p) return []
-  return credentialCustodyIdentifiers(p.loginConfig?.email, [p.session?.value, p.secret])
-}
-
-/** `soft_2xx`: a 2xx that is neither a substantive success nor a typed denial (never a typed pair; P0-1 only). */
-type MemberClass = 'typed_denied' | 'forbidden' | 'unauth' | 'redirect_away' | 'soft_2xx'
+type MemberClass =
+  | 'typed_denied'
+  | 'forbidden'
+  | 'unauth'
+  | 'redirect_away'
+  | 'soft_2xx'
+  | 'other_status'
 interface Classified {
   readonly seq: number
   readonly key: string
@@ -127,6 +110,8 @@ interface Classified {
   readonly snapshot: RecordedRequestExchange
   readonly generation: string | null
   readonly attested: readonly string[]
+  /** Unsafe methods: sorted anti-forgery carrier names sent with a value (`antiForgeryCarriage`); safe methods: `''`. */
+  readonly carriage: string
   readonly jsonResponse: boolean
   /** P0-1: response template identity of an untyped 2xx (`null` = typed / non-2xx / undecodable). */
   readonly template: string | null
@@ -147,6 +132,10 @@ interface AliveEvent {
 }
 interface LedgerRecord {
   readonly pair: LiveRoleDenialPair
+  readonly key: string
+  readonly parity: string
+  readonly ownerCarriage: string
+  readonly memberCarriage: string
   readonly memberSeq: number
   readonly memberClass: MemberClass
   readonly memberGeneration: string | null
@@ -159,14 +148,17 @@ interface LedgerRecord {
   readonly routeExclusiveVerified?: boolean
   readonly sharedScopeIds?: readonly string[]
 }
+/** Anti-forgery carriers (incl. broker-injected `Origin`, cookie-session personas on unsafe methods only). */
+const ANTI_FORGERY_CARRIERS: ReadonlySet<string> = new Set([
+  ...CSRF_HEADER_NAMES,
+  'x-antiforgery-token',
+  'origin',
+])
 /** Credential-carrying + anti-forgery + broker-owned framing headers: excluded from the request-header parity check. */
 const PARITY_EXCLUDED: ReadonlySet<string> = new Set([
   ...CREDENTIAL_HEADERS,
   ...BROKER_OWNED_HEADERS,
-  ...CSRF_HEADER_NAMES,
-  'x-antiforgery-token',
-  // Broker-injected anti-forgery `Origin` (cookie-session personas only on unsafe methods): never request shape.
-  'origin',
+  ...ANTI_FORGERY_CARRIERS,
   'connection',
   'transfer-encoding',
   'keep-alive',
@@ -187,6 +179,8 @@ const PAGE_DENIAL_CLASSES: ReadonlySet<MemberClass> = new Set([
   'redirect_away',
 ])
 const OPERATION_DENIAL_CLASSES: ReadonlySet<MemberClass> = new Set(['forbidden', 'typed_denied'])
+/** RFC 9110 safe methods: no anti-forgery enforcement, so the carriage control below never applies to them. */
+const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex')
 const is2xx = (s: number): boolean => s >= 200 && s < 300
 /** Key-sorted JSON text; `null` past `maxCanonicalBodyDepth` (the caller then keys on the verbatim trimmed body). */
@@ -221,6 +215,20 @@ function parityOf(
       .sort()
       .join('\n'),
   )
+}
+/** Anti-forgery carrier names this request sent with a non-empty value (values never kept: per-session tokens). */
+function antiForgeryCarriage(headers: Readonly<Record<string, string>> | undefined): string {
+  const names = new Set<string>()
+  for (const [k, v] of Object.entries(headers ?? {})) {
+    const name = k.trim().toLowerCase()
+    if (ANTI_FORGERY_CARRIERS.has(name) && String(v).trim()) names.add(name)
+  }
+  return [...names].sort().join(',')
+}
+/** `true` when the member variant omitted an anti-forgery carrier the owner control sent. */
+function lacksCarrier(ownerCarriage: string, memberCarriage: string): boolean {
+  const sent = new Set(memberCarriage.split(','))
+  return ownerCarriage.split(',').some(name => name !== '' && !sent.has(name))
 }
 /**
  * Audit #1 P0-2 `memberAlive` admission: a known generation must match the denial's; a 401 denial needs a known one.
@@ -307,8 +315,8 @@ export class LiveRoleDenialLedger {
   private readonly lastDenialSeq = new Map<string, number>()
   private readonly alive = new Map<string, AliveEvent[]>()
   private readonly aliveTargets = new Map<string, string>()
-  private readonly custodyOf: (credKey: string) => readonly string[]
-  private readonly custody = new Map<string, readonly string[]>()
+  /** C50 per-principal login identity: vault custody plus learned caller-relative ids (cookie-session usernames). */
+  private readonly identities: PersonaLoginIdentities<AliveEvent>
   private readonly softCandidates: SoftCandidate[] = []
   private readonly softKeys = new Set<string>()
   private seq = 0
@@ -316,14 +324,16 @@ export class LiveRoleDenialLedger {
   constructor(opts: LiveRoleDenialLedgerOptions) {
     this.count = opts.count ?? (() => undefined)
     this.maxPairs = Math.min(opts.maxPairs ?? B.maxPairs, B.maxPairs)
-    this.custodyOf = opts.custodyOf
+    this.identities = new PersonaLoginIdentities(opts.custodyOf, () =>
+      this.count(LIVE_DENIAL_LEDGER_TRUNCATED),
+    )
   }
 
   get pairsRecorded(): number {
-    return this.records.length
+    return this.admittedRecords().length
   }
   pairs(): readonly LiveRoleDenialPair[] {
-    return Object.freeze(this.records.map(r => r.pair))
+    return Object.freeze(this.admittedRecords().map(r => r.pair))
   }
 
   /** Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). */
@@ -342,7 +352,7 @@ export class LiveRoleDenialLedger {
     const wantTenant = filter?.tenant?.trim().toLowerCase()
     const wantMember = filter?.memberCredKey?.trim().toLowerCase()
     const out: LiveDynamicDenialWitness[] = []
-    for (const r of this.records) {
+    for (const r of this.admittedRecords()) {
       if (wantOrigin && r.pair.origin !== wantOrigin) continue
       if (wantTenant && r.pair.tenant !== wantTenant) continue
       if (wantMember && r.pair.memberCredKey.toLowerCase() !== wantMember) continue
@@ -356,7 +366,7 @@ export class LiveRoleDenialLedger {
           ownerExchange: r.ownerSnapshot,
           memberExchange: r.memberSnapshot,
           memberAliveExchange: r.aliveSnapshot,
-          memberCustody: this.custodyFor(r.pair.memberCredKey),
+          memberCustody: this.identities.custodyFor(r.pair.memberCredKey),
           attestedAuthHeaders: r.attestedAuthHeaders,
           aliveSameGeneration: r.aliveSameGeneration,
           ...(r.routeModuleId ? { routeModuleId: r.routeModuleId } : {}),
@@ -402,7 +412,7 @@ export class LiveRoleDenialLedger {
             ownerExchange: o.snapshot,
             memberExchange: m.snapshot,
             memberAliveExchange: null,
-            memberCustody: this.custodyFor(m.credKey),
+            memberCustody: this.identities.custodyFor(m.credKey),
             attestedAuthHeaders: Object.freeze([...new Set([...o.attested, ...m.attested])].sort()),
             aliveSameGeneration: false,
             ...(o.routeModuleId ? { routeModuleId: o.routeModuleId } : {}),
@@ -430,7 +440,7 @@ export class LiveRoleDenialLedger {
       else if (c.member !== null && prior.member === null) this.tryPair(prior, c)
       this.noteSoftCandidate(prior, c)
     }
-    const entryKey = `${c.key}|${c.credKey}|${c.member ?? 'owner'}|${c.parity}`
+    const entryKey = `${c.key}|${c.credKey}|${c.member ?? 'owner'}|${c.parity}|${c.carriage}`
     if (this.entryKeys.has(entryKey)) return
     const full =
       (!this.index.has(c.key) && this.index.size >= B.maxIndexedKeys) ||
@@ -453,7 +463,6 @@ export class LiveRoleDenialLedger {
       this.lastDenialSeq,
       this.alive,
       this.aliveTargets,
-      this.custody,
       this.entryKeys,
       this.pairKeys,
       this.softKeys,
@@ -461,6 +470,7 @@ export class LiveRoleDenialLedger {
       m.clear()
     this.records.length = 0
     this.softCandidates.length = 0
+    this.identities.dispose()
   }
 
   /** Decode once (bodies dropped after this call); `null` = never indexable (anonymous, tenantless, or no differential side). */
@@ -474,11 +484,29 @@ export class LiveRoleDenialLedger {
       generation = ex.sessionGeneration?.trim() || null,
       snapshot = toWitnessSnapshot(ex, origin, method, credKey, seq, attested)
     const tenant = (ex.tenant ?? '').trim().toLowerCase()
-    if (method === 'GET' && is2xx(ex.status) && !ex.sessionExpired && this.anchored(credKey, ex)) {
-      const targetKey = `${credKey}|${origin}`
-      if (this.aliveTargets.has(targetKey) || this.aliveTargets.size < B.maxIndexedKeys)
-        this.aliveTargets.set(targetKey, ex.pathAndQuery)
-      this.noteAlive(credKey, ex.exchangeId, seq, snapshot, generation)
+    const read = method === 'GET' && is2xx(ex.status) && !ex.sessionExpired
+    const json = read ? parseJsonSafe(ex.responseBody ?? undefined) : null
+    if (json?.ok) {
+      const ev: AliveEvent = { seq, exchangeId: ex.exchangeId, snapshot, generation }
+      const { pathAndQuery } = ex
+      const grown = this.identities.observe({
+        credKey,
+        tenant,
+        origin,
+        pathAndQuery,
+        responseJson: json.value,
+        payload: ev,
+      })
+      // Back-fill: a peer's later read can attest an earlier post-denial self read of this principal or another.
+      for (const g of grown.filter(r => r.payload !== ev)) {
+        if (
+          g.payload.seq > (this.lastDenialSeq.get(g.credKey) ?? seq) &&
+          this.anchored(g.credKey, g.responseJson, g.tenant)
+        )
+          this.admitAlive(g.credKey, g.origin, g.pathAndQuery, g.payload)
+      }
+      if (this.anchored(credKey, json.value, tenant))
+        this.admitAlive(credKey, origin, pathAndQuery, ev)
     }
     if (!tenant) return null
     const body = ex.responseBody ?? ''
@@ -509,10 +537,12 @@ export class LiveRoleDenialLedger {
     else if (ex.status === 403) member = 'forbidden'
     else if (ex.status === 401) member = 'unauth'
     else if (is2xx(ex.status)) member = 'soft_2xx'
+    else if (!SAFE_METHODS.has(method)) member = 'other_status'
     else return null
     // Audit #1 P0-2: an expiry-classified exchange (401 teardown, login redirect / shell) is session loss, never a pair.
     if (ex.sessionExpired) return null
-    if (member !== null && member !== 'soft_2xx') this.noteDenial(credKey, seq)
+    if (member !== null && member !== 'soft_2xx' && member !== 'other_status')
+      this.noteDenial(credKey, seq)
     const key = `${origin}|${method}|${ex.pathAndQuery}|${sha(canonicalBody(ex.requestBody))}`
     const { exchangeId, pathAndQuery, status } = ex,
       parity = parityOf(ex.requestHeaders, new Set(attested)),
@@ -534,6 +564,7 @@ export class LiveRoleDenialLedger {
       snapshot,
       generation,
       attested,
+      carriage: SAFE_METHODS.has(method) ? '' : antiForgeryCarriage(ex.requestHeaders),
       jsonResponse,
       template:
         is2xx(status) && (member === null || member === 'soft_2xx')
@@ -570,7 +601,7 @@ export class LiveRoleDenialLedger {
           ? 'operation_denial'
           : null
     if (!kind) return false
-    const pairKey = `${o.key}|${o.credKey}|${m.credKey}|${kind}`
+    const pairKey = `${o.key}|${o.credKey}|${m.credKey}|${kind}|${o.carriage}>${m.carriage}`
     if (this.pairKeys.has(pairKey)) return false
     if (this.records.length >= this.maxPairs) {
       this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
@@ -586,6 +617,10 @@ export class LiveRoleDenialLedger {
     const routeExclusiveVerified = m.routeExclusiveVerified ?? o.routeExclusiveVerified
     const sharedScopeIds = m.sharedScopeIds ?? o.sharedScopeIds
     this.records.push({
+      key: o.key,
+      parity: o.parity,
+      ownerCarriage: o.carriage,
+      memberCarriage: m.carriage,
       memberSeq: m.seq,
       memberClass,
       memberGeneration: m.generation,
@@ -616,6 +651,32 @@ export class LiveRoleDenialLedger {
     return true
   }
 
+  private admittedRecords(): readonly LedgerRecord[] {
+    return this.records.filter(r => this.antiForgeryAdmitted(r))
+  }
+
+  /**
+   * batch-5apps P0-2: anti-forgery control admission of an unsafe-method denial, judged lazily (later exchanges count)
+   * from host-observed exchanges of the same request (key + parity) only — never response wording. Refuted when the
+   * member itself got a non-denied 2xx on it; when the paired owner, sent with the member's anti-forgery carriage, got
+   * the same denial class (the denial tracks the carriage, not the role); or when the member omitted a carrier the
+   * owner sent and no owner exchange with the member's carriage came out differently (unexplained gap: fail closed).
+   */
+  private antiForgeryAdmitted(r: LedgerRecord): boolean {
+    if (SAFE_METHODS.has(r.pair.method)) return true
+    let controlled = false
+    for (const c of this.index.get(r.key) ?? []) {
+      if (c.parity !== r.parity) continue
+      if (c.credKey === r.pair.memberCredKey) {
+        if (c.member === null || c.member === 'soft_2xx') return false
+      } else if (c.credKey === r.pair.ownerCredKey && c.carriage === r.memberCarriage) {
+        if (c.member === r.memberClass) return false
+        controlled = true
+      }
+    }
+    return controlled || !lacksCarrier(r.ownerCarriage, r.memberCarriage)
+  }
+
   /** P0-1: record a rank-free soft candidate (one per request per principal pair; `maxPairs` budget, telemetered). */
   private noteSoftCandidate(x: Classified, y: Classified): void {
     if (
@@ -641,31 +702,18 @@ export class LiveRoleDenialLedger {
     else this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
   }
 
-  /** C50: `credKey`'s custody identifiers (memoized per run; past the key budget computed uncached). */
-  private custodyFor(credKey: string): readonly string[] {
-    const hit = this.custody.get(credKey)
-    if (hit) return hit
-    const ids = Object.freeze(
-      [
-        ...new Set(
-          this.custodyOf(credKey)
-            .map(v => v.trim())
-            .filter(Boolean),
-        ),
-      ].sort(),
-    )
-    if (this.custody.size < B.maxIndexedKeys) this.custody.set(credKey, ids)
-    else this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
-    return ids
+  /** C50: GET 2xx body anchored by `credKey`'s attested custody (shared wordlist-free owner; no peers needed here). */
+  private anchored(credKey: string, responseJson: unknown, tenant: string): boolean {
+    const custody = this.identities.custodyFor(credKey)
+    return custody.length > 0 && isCustodyAnchoredRead(responseJson, custody, tenant)
   }
 
-  /** C50: GET 2xx body anchored by `credKey`'s attested custody (shared wordlist-free owner; no peers needed here). */
-  private anchored(credKey: string, ex: LiveRoleDenialExchange): boolean {
-    const custody = this.custodyFor(credKey)
-    if (custody.length === 0) return false
-    const parsed = parseJsonSafe(ex.responseBody ?? undefined)
-    if (!parsed.ok) return false
-    return isCustodyAnchoredRead(parsed.value, custody, (ex.tenant ?? '').trim().toLowerCase())
+  /** Anchored self read of `credKey`: its alive-probe target plus a denial-window `memberAlive` candidate. */
+  private admitAlive(credKey: string, origin: string, pathAndQuery: string, ev: AliveEvent): void {
+    const targetKey = `${credKey}|${origin}`
+    if (this.aliveTargets.has(targetKey) || this.aliveTargets.size < B.maxIndexedKeys)
+      this.aliveTargets.set(targetKey, pathAndQuery)
+    this.noteAlive(credKey, ev.exchangeId, ev.seq, ev.snapshot, ev.generation)
   }
 
   /** First custody-anchored GET 2xx per denial window of `credKey`; back-fills that member's alive-less earlier pairs. */

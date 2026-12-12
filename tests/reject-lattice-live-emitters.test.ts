@@ -1,7 +1,8 @@
 /**
- * Rung-1 (<5s, $0) reverse totality for the closed reject lattice: every code keyed in `reject-lattice.ts`
- * (`KERNEL_CODE_CLASS` / `HOST_CODE_CLASS`) must still have a live emitter, i.e. appear as a string literal in some other
- * `src/` or `worker/` module. A key with no emitter is a dead compiler-era code that silently keeps a classification
+ * Rung-1 (<5s, $0) reverse totality for the closed reject lattice: every code keyed in a per-oracle registry's
+ * `kernel` / `host` table (`verify/leads/reject-codes/*.ts`, merged into `reject-lattice.ts`'s `KERNEL_CODE_CLASS` /
+ * `HOST_CODE_CLASS`) must still have a live emitter, i.e. appear as a string literal in some non-registry `src/` or
+ * `worker/` module. A key with no emitter is a dead compiler-era code that silently keeps a classification
  * alive for a code nothing can produce. Templated codes (prefix + literal assembled at runtime) are allowlisted.
  */
 import assert from 'node:assert/strict'
@@ -11,6 +12,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
+import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,
@@ -19,7 +21,7 @@ import {
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const LATTICE = join(ROOT, 'src/server/verify/leads/reject-lattice.ts')
 const REFUTED = join(ROOT, 'src/server/verify/leads/refuted-reject-codes.ts')
-const TABLES = new Set(['KERNEL_CODE_CLASS', 'HOST_CODE_CLASS'])
+const REGISTRY_DIR = join(ROOT, 'src/server/verify/leads/reject-codes')
 
 /**
  * Codes emitted only through a runtime prefix (`anti_abuse_` + the oracle's `custody_unbound` literal, or + the C-BIND-1
@@ -33,27 +35,10 @@ const TEMPLATED_CODES = new Set([
 ])
 
 function latticeTableKeys(): string[] {
-  const sf = ts.createSourceFile(
-    'l.ts',
-    readFileSync(LATTICE, 'utf8'),
-    ts.ScriptTarget.Latest,
-    true,
-  )
-  const keys: string[] = []
-  const visit = (n: ts.Node): void => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && TABLES.has(n.name.text)) {
-      const lit = (function find(x: ts.Node): ts.ObjectLiteralExpression | undefined {
-        return ts.isObjectLiteralExpression(x) ? x : ts.forEachChild(x, find)
-      })(n)
-      for (const p of lit?.properties ?? []) {
-        if (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)))
-          keys.push(p.name.text)
-      }
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(sf)
-  return keys
+  return ORACLE_REJECT_CODE_REGISTRIES.flatMap(r => [
+    ...Object.keys(r.kernel),
+    ...Object.keys(r.host),
+  ])
 }
 
 function emittedStringLiterals(): Set<string> {
@@ -66,7 +51,7 @@ function emittedStringLiterals(): Set<string> {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name)
       if (e.isDirectory()) {
-        if (e.name !== 'node_modules') walk(p)
+        if (e.name !== 'node_modules' && p !== REGISTRY_DIR) walk(p)
       } else if (/\.m?ts$/.test(e.name) && p !== LATTICE && p !== REFUTED) {
         collect(ts.createSourceFile(p, readFileSync(p, 'utf8'), ts.ScriptTarget.Latest, false))
       }
