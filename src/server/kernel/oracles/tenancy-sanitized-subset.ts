@@ -3,9 +3,10 @@
  *
  * A seeded `cross_tenant_read` does not confirm when the server visibly enforced a per-caller field projection on the
  * very object the probe read: a victim-persona readback that sent the byte-identical request (method, origin, path and
- * query, body, non-credential headers) returned that object with a strict superset of the probe's top-level keys, at
- * least one stripped key holds a substantive value (non-empty string, finite number, or a container with such a leaf;
- * booleans / nulls / empty values never count), the canary sits only in keys both views retained, the retained
+ * query, body, non-credential headers) returned that object with a superset of the probe's top-level keys, at least one
+ * redacted key holds a substantive owner value (non-empty string, finite number, or a container with such a leaf;
+ * booleans / nulls / empty values never count) that the probe's view removed outright or blanked to exactly `""` /
+ * `null`, the canary sits only in keys both views retained (never in a redacted key), the retained
  * projection carries at least two further substantive keys (a bare reference such as an id plus the planted key is no
  * evidence of a designed shared view), and every victim-persona view of that request agrees. Structural only: no field-name or route vocabulary.
  * Collection reads: when the matched object is an element of an array in a plain REST `GET` (empty query and body), a
@@ -100,11 +101,13 @@ function substantive(v: unknown, d = 0): boolean {
   if (d > 8 || !v || typeof v !== 'object') return false
   return Object.values(v).some(x => substantive(x, d + 1))
 }
+/** Owner key the probe's view redacted: removed outright, or blanked to exactly `""` / `null` over a substantive owner value. */
+const isRedacted = (owner: Rec, probe: Rec, k: string): boolean =>
+  !Object.hasOwn(probe, k) || ((probe[k] === '' || probe[k] === null) && substantive(owner[k]))
 function isSanitizedSubset(owner: Rec, probe: Rec, canary: string): boolean {
-  const ok = Object.keys(owner),
-    pk = Object.keys(probe)
-  if (pk.length >= ok.length || !pk.every(k => Object.hasOwn(owner, k))) return false
-  const stripped = ok.filter(k => !Object.hasOwn(probe, k))
+  const pk = Object.keys(probe)
+  if (!pk.every(k => Object.hasOwn(owner, k))) return false
+  const stripped = Object.keys(owner).filter(k => isRedacted(owner, probe, k))
   const carriers = pk.filter(k => subtreeContainsCanary(probe[k], canary))
   const projected = pk.filter(k => !carriers.includes(k) && substantive(probe[k]))
   return (
