@@ -8,16 +8,27 @@
  *   commitAutoQuarantine() git plumbing (temp index, no worktree): one commit on top of the landing tip that only
  *                          rewrites tests/QUARANTINE.json; merge-batch lands that commit instead of the bare tip.
  *
- * The run-fast-tests.sh validator for auto entries (TTL, expiry fails the gate, kernel exempt) and the TTL itself live
- * with the other quarantine rules in scripts/test-tiers.ts (autoQuarantineErrors). Auto entries never count against
+ * The run-fast-tests.sh validator for auto entries (TTL, expiry fails the gate, kernel exempt) lives with the other
+ * quarantine rules in scripts/test-tiers.ts (autoQuarantineErrors); the TTL lives here so this module (and its tests)
+ * stay off test-tiers.ts, which path-references kernel suites and so sits in every kernel pre-enqueue closure. Auto entries never count against
  * the manual `maxQuarantinedCases` (still 0): they are bounded by one entry per FLAKY case and the 24h expiry. Any
  * entry at all blocks a release (scripts/check-release-quarantine.mts).
  */
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { AUTO_QUARANTINE_TTL_MS, type AutoQuarantineMeta } from '../test-tiers.ts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+
+/** FLAKY-TESTS rule c: merge-batch auto-quarantine lifetime (operator decision: +24h, then the entry fails the gate). */
+export const AUTO_QUARANTINE_TTL_MS = 24 * 60 * 60 * 1000 // kovo-cap: physical:OPERATOR_FLAKY_QUARANTINE_TTL_24H
+
+/** `autoQuarantine` block of a merge-batch auto (flaky) QUARANTINE.json entry (validated by scripts/test-tiers.ts). */
+export interface AutoQuarantineMeta {
+  readonly kind: 'flaky'
+  readonly quarantinedAt: string
+  readonly expiresAt: string
+  readonly ledgerRef: string
+}
 
 export const QUARANTINE_REL = 'tests/QUARANTINE.json'
 export interface QuarantineEntry {

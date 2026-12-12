@@ -2,31 +2,19 @@
  * FLAKY-TESTS rules b/c + release block:
  *   - auto-quarantine entries validated by the real scripts/run-fast-tests.sh (--check-only): live entry passes with
  *     maxQuarantinedCases 0, an expired one fails the gate, a kernel suite is never auto-quarantinable;
- *   - dispatch dedupe: the first flaky row per test dispatches one fix worker, repeats are `owned`, a repeat after
- *     the fix lands writes ONE structural ticket line (never a second worker);
- *   - scripts/check-release-quarantine.mts (real process) blocks while QUARANTINE.json has any entry;
- *   - merge-queue-daemon --status lines come from the flaky ledger.
+ *   - scripts/check-release-quarantine.mts (real process) blocks while QUARANTINE.json has any entry.
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { planAutoQuarantine } from '../scripts/lib/flaky-auto-quarantine.mts'
-import { AUTO_QUARANTINE_TTL_MS } from '../scripts/test-tiers.ts'
 import {
-  type FlakyTestRow,
-  appendFlakyRows,
-  collectFlakyStatus,
-  flakyStatusLines,
-  flakyStructuralLogPath,
-  readFlakyRows,
-  recordFlakyFixLandings,
-} from '../scripts/lib/flaky-test-ledger.mts'
-import { handleFlakyRows } from '../scripts/lib/flaky-test-dispatch.mts'
+  AUTO_QUARANTINE_TTL_MS,
+  planAutoQuarantine,
+} from '../scripts/lib/flaky-auto-quarantine.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const RUNNER = join(ROOT, 'scripts', 'run-fast-tests.sh')
@@ -103,90 +91,6 @@ test('run-fast-tests: live auto entry passes under cap 0; expired fails the gate
     /quarantine cap exceeded \(1 entries > maxQuarantinedCases=0\)/,
     'manual cap stays 0',
   )
-})
-
-function fakeSpawn() {
-  const calls: string[][] = []
-  const spawn = (_c: string, argv: string[]) => {
-    calls.push(argv)
-    const child = Object.assign(new EventEmitter(), { pid: 777, unref() {} })
-    setImmediate(() => child.emit('exit', 0, null))
-    return child
-  }
-  return { calls, spawn }
-}
-
-test('dispatch dedupe: one fix worker per test; repeat after the fix lands -> one structural ticket line', async t => {
-  const stateDir = scratch(t, 'kovo-flaky-d-')
-  const s = fakeSpawn()
-  const deps = {
-    env: {},
-    spawn: s.spawn as never,
-    startTimeoutMs: 2000,
-    pollMs: 10,
-    say: () => {},
-    now: () => new Date(),
-  }
-  let n = 0
-  const flaky = (): FlakyTestRow => {
-    n += 1
-    const row: FlakyTestRow = {
-      kind: 'flaky_test',
-      id: `r${n}`,
-      test: F,
-      cases: ['c1'],
-      baseSha: 'b'.repeat(40),
-      fails: 1,
-      runs: 3,
-      log: '/x.log',
-      quarantine: 'quarantined@abc',
-      ts: new Date(Date.now() + n).toISOString(),
-    }
-    appendFlakyRows(stateDir, [row])
-    return row
-  }
-  const ctx = { repo: ROOT, stateDir }
-  assert.deepEqual(
-    (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
-    ['dispatch'],
-  )
-  assert.deepEqual(
-    (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
-    ['owned'],
-  )
-  assert.equal(s.calls.length, 1)
-  assert.ok(
-    readFileSync(
-      join(stateDir, 'flaky-dispatch', 'fix-flaky-sometimes-red.prompt.md'),
-      'utf8',
-    ).includes('1/3'),
-  )
-  assert.deepEqual(
-    recordFlakyFixLandings(stateDir, ['agents/fix-flaky-sometimes-red'], 'f'.repeat(40)),
-    [F],
-  )
-  assert.deepEqual(
-    (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
-    ['structural'],
-  )
-  assert.deepEqual(
-    (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
-    ['structural_open'],
-  )
-  assert.equal(s.calls.length, 1, 'never a second worker')
-  const tickets = readFileSync(flakyStructuralLogPath(stateDir), 'utf8').trim().split('\n')
-  assert.equal(tickets.length, 1)
-  assert.match(
-    tickets[0],
-    /FLAKY_STRUCTURAL test=tests\/sometimes-red\.test\.ts fixed_by=ffffffffffff repeat=r3 /,
-  )
-  const lines = flakyStatusLines(collectFlakyStatus(stateDir)).join('\n')
-  assert.match(lines, /flaky_tests: +1/)
-  assert.match(
-    lines,
-    /tests\/sometimes-red\.test\.ts x4 .*fails=1\/3 .*owner=fix-flaky-sometimes-red fix_landed=ffffffff STRUCTURAL/,
-  )
-  assert.equal(readFlakyRows(stateDir).filter(r => r.kind === 'flaky_dispatched').length, 1)
 })
 
 test('release block: check-release-quarantine exits 1 while QUARANTINE.json has any entry, 0 when empty', t => {

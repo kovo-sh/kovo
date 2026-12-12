@@ -13,6 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { AUTO_QUARANTINE_TTL_MS, type AutoQuarantineMeta } from './lib/flaky-auto-quarantine.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
@@ -48,17 +49,6 @@ export const PROVIDER_REDACTION_TESTS: readonly string[] = Object.freeze([
 ])
 
 export const MAX_KERNEL_QUARANTINE_DAYS = 14
-
-/** FLAKY-TESTS rule c: merge-batch auto-quarantine lifetime (operator decision: +24h, then the entry fails the gate). */
-export const AUTO_QUARANTINE_TTL_MS = 24 * 60 * 60 * 1000 // kovo-cap: physical:OPERATOR_FLAKY_QUARANTINE_TTL_24H
-
-/** `autoQuarantine` block of a merge-batch auto (flaky) QUARANTINE.json entry (scripts/lib/flaky-auto-quarantine.mts). */
-export interface AutoQuarantineMeta {
-  readonly kind: 'flaky'
-  readonly quarantinedAt: string
-  readonly expiresAt: string
-  readonly ledgerRef: string
-}
 
 /** Auto entries never count against the manual `maxQuarantinedCases`; they retire by expiry instead. */
 export const isAutoQuarantineEntry = (e: unknown): boolean =>

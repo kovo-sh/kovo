@@ -2,7 +2,9 @@
  * FLAKY-TESTS (rules a/c) in merge-batch: red confirmation reruns each failing test 3x on base.
  *   >= 2/3 fails -> MAIN_RED + main-red.lock;  1/3 -> FLAKY: the batch lands with an auto-quarantine commit and a
  *   flaky ledger row;  kernel / critical suites lock red on any reproduction (never FLAKY / quarantined).
- * Plus the remote base re-run adapter (sentinel parsing, unreachable -> local fallback).
+ * Plus the remote base re-run adapter (sentinel parsing, unreachable -> local fallback) and the flaky fix dispatch
+ * dedupe: one fix worker per test, repeats `owned`, a repeat after the fix lands -> ONE structural ticket line
+ * (merge-queue-daemon --status lines come from the flaky ledger).
  * Hermetic: real temp git repos + queue file, injected gate / base re-run / dispatcher spawn.
  */
 import { test, type TestContext } from 'node:test'
@@ -22,7 +24,16 @@ import {
   makeRemoteRerunOnBase,
   remoteRerunCmd,
 } from '../scripts/lib/merge-batch-remote-rerun.mts'
-import { readFlakyRows } from '../scripts/lib/flaky-test-ledger.mts'
+import {
+  type FlakyTestRow,
+  appendFlakyRows,
+  collectFlakyStatus,
+  flakyStatusLines,
+  flakyStructuralLogPath,
+  readFlakyRows,
+  recordFlakyFixLandings,
+} from '../scripts/lib/flaky-test-ledger.mts'
+import { handleFlakyRows } from '../scripts/lib/flaky-test-dispatch.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
@@ -265,4 +276,89 @@ test('remote base re-run: sentinel parse, killed run inconclusive, unreachable -
   assert.equal((await rerun(req)).ok, false)
   assert.deepEqual(await rerun(req), { ok: true, failed: [], error: 'local' })
   assert.equal(local, 1)
+})
+
+function fakeSpawn() {
+  const calls: string[][] = []
+  const spawn = (_c: string, argv: string[]) => {
+    calls.push(argv)
+    const child = Object.assign(new EventEmitter(), { pid: 777, unref() {} })
+    setImmediate(() => child.emit('exit', 0, null))
+    return child
+  }
+  return { calls, spawn }
+}
+
+test('dispatch dedupe: one fix worker per test; repeat after the fix lands -> one structural ticket line', async t => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'kovo-flaky-d-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const s = fakeSpawn()
+  const deps = {
+    env: {},
+    spawn: s.spawn as never,
+    startTimeoutMs: 2000,
+    pollMs: 10,
+    say: () => {},
+    now: () => new Date(),
+  }
+  let n = 0
+  const flaky = (): FlakyTestRow => {
+    n += 1
+    const row: FlakyTestRow = {
+      kind: 'flaky_test',
+      id: `r${n}`,
+      test: X,
+      cases: ['c1'],
+      baseSha: 'b'.repeat(40),
+      fails: 1,
+      runs: 3,
+      log: '/x.log',
+      quarantine: 'quarantined@abc',
+      ts: new Date(Date.now() + n).toISOString(),
+    }
+    appendFlakyRows(stateDir, [row])
+    return row
+  }
+  const ctx = { repo: ROOT, stateDir }
+  assert.deepEqual(
+    (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
+    ['dispatch'],
+  )
+  assert.deepEqual(
+    (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
+    ['owned'],
+  )
+  assert.equal(s.calls.length, 1)
+  assert.ok(
+    readFileSync(
+      join(stateDir, 'flaky-dispatch', 'fix-flaky-sometimes-red.prompt.md'),
+      'utf8',
+    ).includes('1/3'),
+  )
+  assert.deepEqual(
+    recordFlakyFixLandings(stateDir, ['agents/fix-flaky-sometimes-red'], 'f'.repeat(40)),
+    [X],
+  )
+  assert.deepEqual(
+    (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
+    ['structural'],
+  )
+  assert.deepEqual(
+    (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
+    ['structural_open'],
+  )
+  assert.equal(s.calls.length, 1, 'never a second worker')
+  const tickets = readFileSync(flakyStructuralLogPath(stateDir), 'utf8').trim().split('\n')
+  assert.equal(tickets.length, 1)
+  assert.match(
+    tickets[0],
+    /FLAKY_STRUCTURAL test=tests\/sometimes-red\.test\.ts fixed_by=ffffffffffff repeat=r3 /,
+  )
+  const lines = flakyStatusLines(collectFlakyStatus(stateDir)).join('\n')
+  assert.match(lines, /flaky_tests: +1/)
+  assert.match(
+    lines,
+    /tests\/sometimes-red\.test\.ts x4 .*fails=1\/3 .*owner=fix-flaky-sometimes-red fix_landed=ffffffff STRUCTURAL/,
+  )
+  assert.equal(readFlakyRows(stateDir).filter(r => r.kind === 'flaky_dispatched').length, 1)
 })
