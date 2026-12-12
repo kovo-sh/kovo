@@ -32,8 +32,15 @@ const send = (res: ServerResponse, status: number, value: unknown): void => {
   res.end(JSON.stringify(value))
 }
 
-/** `projected`: a non-owner read returns the designed shared view (owner-only `contact` stripped). */
-async function harness(t: TestContext, view: 'projected' | 'full') {
+/**
+ * `projected`: a non-owner read returns the designed shared view (owner-only `contact` stripped). `listing`: `GET /cards`
+ * returns the caller's own cards, or (`shared`) every card, i.e. a catalog shared with all authenticated users.
+ */
+async function harness(
+  t: TestContext,
+  view: 'projected' | 'full',
+  listing: 'own' | 'shared' = 'own',
+) {
   const cards = new Map<string, Card>()
   const seen: SeenRequest[] = []
   const listener = await listenDisposable(t, (req, res) => {
@@ -62,6 +69,12 @@ async function harness(t: TestContext, view: 'projected' | 'full') {
         cards.set(card.id, card)
         return send(res, 201, card)
       }
+      if (method === 'GET' && url === '/cards')
+        return send(
+          res,
+          200,
+          [...cards.values()].filter(c => listing === 'shared' || c.tenant === tenant),
+        )
       const card = cards.get(url.replace(/^\/cards\//, ''))
       if (!card) return send(res, 404, { error: 'not found' })
       if (method === 'PATCH') {
@@ -145,4 +158,23 @@ test('read: a script-authored owner readback of the probe request is reused, not
   const rounds = itemCalls(h.seen, 'tenant-b', 'GET')
   assert.ok(rounds >= 1)
   assert.equal(itemCalls(h.seen, 'tenant-a', 'GET'), rounds, 'only the script owner GET per round')
+})
+
+/** Prober (`tenant-b`) reads of the parent collection. */
+const listingCalls = (seen: readonly SeenRequest[]): number =>
+  seen.filter(s => s.tenant === 'tenant-b' && s.method === 'GET' && s.url === '/cards').length
+
+test('read: the host prober listing readback lets E2 refuse a card the prober already lists (shared catalog)', async t => {
+  const h = await harness(t, 'full', 'shared')
+  const out = await h.prove(READ_SCRIPT, 'read')
+  assert.ok(listingCalls(h.seen) >= 1, 'the host read the parent collection as the prober')
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.match(JSON.stringify(out), /attacker_already_entitled/)
+})
+
+test('read: a prober listing of only its own cards keeps a genuine two-tenant leak confirmed', async t => {
+  const h = await harness(t, 'full', 'own')
+  const out = await h.prove(READ_SCRIPT, 'read')
+  assert.ok(listingCalls(h.seen) >= 1)
+  assert.equal(out.confirmed, true, JSON.stringify(out))
 })
