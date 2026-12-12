@@ -176,6 +176,18 @@ test('changed cookie with an unissued control value or an added cookie name reje
   assert.equal(reordered.rejectedBy === 'probe_host_credential_escalation', false, reordered.reason)
 })
 
+test('re-carrying a value the control already sent in another carrier rejects (0 FP)', () => {
+  const xsrf = 'client-xsrf-fixture-0002'
+  const res = verdict(
+    ex('ctl', 403, { cookie: `${SID}; xsrf=issued-xsrf-fixture-0001`, 'x-xsrf-token': xsrf }),
+    ex('prb', 200, { cookie: `${SID}; xsrf=${xsrf}`, 'x-xsrf-token': xsrf }),
+    [login(`${SID}; Path=/, xsrf=issued-xsrf-fixture-0001; Path=/`)],
+  )
+  assert.equal(res.ok, false)
+  assert.equal(res.rejectedBy, 'probe_host_credential_escalation')
+  assert.match(res.reason, /already sent in another carrier/)
+})
+
 // ---- End to end through `verifyReceipt`.
 const ORIGIN = 'http://127.0.0.1:4411'
 function receiptVerdict(

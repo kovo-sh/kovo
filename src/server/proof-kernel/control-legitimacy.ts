@@ -723,6 +723,20 @@ function isTargetIssuedOrHostAttachedCookie(
   })
 }
 
+/** Exact non-cookie values (header, query, body leaf) and cookie values the control request itself carried. */
+function controlCarriedValues(
+  control: ControlLegitimacyExchange,
+  ctlHeaders: Record<string, string>,
+): Set<string> {
+  const out = new Set<string>()
+  for (const [k, v] of Object.entries(ctlHeaders)) if (k !== 'cookie') out.add(v.trim())
+  for (const [, v] of cookiePairs(ctlHeaders.cookie)) out.add(v)
+  for (const v of Object.values(parseQueryMap(control.pathAndQuery))) out.add(v)
+  for (const v of Object.values(collectBodyEntries(control.requestJson))) out.add(v)
+  out.delete('')
+  return out
+}
+
 /**
  * Per-cookie differential (wordlist-free): cookies the denied control carried byte-identically are the shared baseline.
  * A probe cookie name the control never carried is a session the control lacked (rejects). A changed value of a control
@@ -746,7 +760,14 @@ function checkDifferentialCookies(
       'probe carried a session cookie that the control lacked (session-jar authentication is not an authentication bypass).',
     )
   }
+  const ctlCarried = controlCarriedValues(control, ctlHeaders)
   for (const [n, v] of diff) {
+    if (v && ctlCarried.has(v)) {
+      return authRej(
+        `probe re-carried in control cookie "${n}" a value the denied control already sent in another carrier ` +
+          '(a carrier mismatch denied the control, not an authentication boundary; nothing was forged).',
+      )
+    }
     if (
       !ctlValues.get(n)!.some(cv => isTargetIssuedOrHostAttachedCookie(n, cv, probe.id, allEntries))
     ) {
