@@ -9,7 +9,15 @@ import type {
 } from '../syntax/polyglot-ir.ts'
 import type { RepoSourceFile } from './data-access-obligations.ts'
 import type { GuardStrengthTier } from './policy-surface-cohorts.ts'
-export type PolicyLanguage = 'typescript' | 'python' | 'ruby' | 'go' | 'php' | 'java' | 'csharp'
+export type PolicyLanguage =
+  | 'typescript'
+  | 'python'
+  | 'ruby'
+  | 'go'
+  | 'php'
+  | 'java'
+  | 'csharp'
+  | 'rust'
 export type PolicyGuardKind =
   | 'role_decorator'
   | 'permission_decorator'

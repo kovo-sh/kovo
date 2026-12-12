@@ -13,7 +13,7 @@
  */
 
 /** Languages the polyglot lowering covers (TypeScript / JavaScript stay on the TypeScript compiler path). */
-export type SyntaxLang = 'go' | 'python' | 'ruby' | 'java' | 'php' | 'csharp'
+export type SyntaxLang = 'go' | 'python' | 'ruby' | 'java' | 'php' | 'csharp' | 'rust'
 
 /**
  * Source range of one lowered node. Offsets are UTF-16 code-unit indices into the decoded file text (`text.slice`

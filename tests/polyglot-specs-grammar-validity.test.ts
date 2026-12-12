@@ -1,5 +1,5 @@
 /**
- * C61 Wave 1a grammar spec validity (hermetic, <5s): every node-kind, field-name, and keyword-token string the six
+ * C61 Wave 1a grammar spec validity (hermetic, <5s): every node-kind, field-name, and keyword-token string the seven
  * polyglot language specs declare must exist in the pinned `@vscode/tree-sitter-wasm` grammar it names (walked via
  * `Language.nodeTypeCount` / `nodeTypeForId` / `fieldNameForId`, never a hand-copied list), the specs share one
  * category shape, sample parses resolve the declared role fields, the runtime reports UTF-16 code-unit offsets and
@@ -22,6 +22,7 @@ import {
 } from '../src/server/discovery/syntax/specs/php.ts'
 import { PYTHON_SYNTAX_SPEC } from '../src/server/discovery/syntax/specs/python.ts'
 import { RUBY_SYNTAX_SPEC } from '../src/server/discovery/syntax/specs/ruby.ts'
+import { RUST_SYNTAX_SPEC } from '../src/server/discovery/syntax/specs/rust.ts'
 
 type KindCategory =
   | 'comment'
@@ -106,6 +107,7 @@ const SPECS = {
   java: JAVA_SYNTAX_SPEC,
   php: PHP_SYNTAX_SPEC,
   csharp: CSHARP_SYNTAX_SPEC,
+  rust: RUST_SYNTAX_SPEC,
 } as const satisfies { readonly [L in SyntaxLang]: SyntaxSpecShape }
 const SPEC_LIST: readonly SyntaxSpecShape[] = Object.values(SPECS)
 
@@ -225,7 +227,7 @@ describe('C61 polyglot grammar specs', () => {
     }
   })
 
-  test('the six specs cover every SyntaxLang exactly once with one closed category shape', () => {
+  test('the seven specs cover every SyntaxLang exactly once with one closed category shape', () => {
     const go = SPECS.go
     for (const [lang, spec] of Object.entries(SPECS)) {
       assert.equal(spec.lang, lang)
@@ -287,6 +289,7 @@ describe('C61 polyglot grammar specs', () => {
     java: 'class A { int m(int a) { if (a > 0) { return f(a); } return 0; } }\n',
     php: '<?php function m($a) { if ($a > 0) { return f($a); } return 0; }\n',
     csharp: 'class A { int M(int a) { if (a > 0) { return F(a); } return 0; } }\n',
+    rust: 'fn m(a: i32) -> i32 {\n    if a > 0 {\n        return f(a);\n    }\n    0\n}\n',
   }
 
   test('sample parses resolve the declared role fields on the declared kinds', () => {
@@ -339,6 +342,7 @@ describe('C61 polyglot grammar specs', () => {
     java: '﻿// 註 𝒜\r\nclass A {\r\n  String s = "𝒜漢😀" + x;\r\n  int t = 1;\r\n}\r\n',
     php: '﻿<?php\r\n// 註 𝒜\r\n$s = "𝒜漢😀" . $x;\r\n$t = 1;\r\n',
     csharp: '﻿// 註 𝒜\r\nclass A {\r\n  string s = "𝒜漢😀" + x;\r\n  int t = 1;\r\n}\r\n',
+    rust: '﻿// 註 𝒜\r\nconst S: &str = "𝒜漢😀";\r\nconst T: i32 = 1;\r\n',
   }
 
   /** UTF-16 offset where each 0-based row starts (`\r\n` keeps `\r` on the previous row, as tree-sitter does). */

@@ -85,6 +85,7 @@ const STYLE: Readonly<Record<PolicyLanguage, SymbolStyle>> = {
   php: 'php',
   java: 'java',
   csharp: 'java', // never parsed here: `.cs` units come from `policy-csharp-attributes.ts`
+  rust: 'java', // brace bodies; `fn name(..) {` heads read like Java method heads (IR sites name the units)
 }
 const GO_RECV_RE = /^func\s*\(\s*\w*\s*\*?\s*(\w+)\s*\)/
 const CTOR_NAMES: ReadonlySet<string> = new Set([

@@ -37,6 +37,7 @@ import {
   type SwitchDispatch,
   type SwitchDispatchForm,
 } from './specs/php.ts'
+import { RUST_MATCH_DISPATCH } from './specs/rust.ts'
 
 type KindCategory = keyof typeof GO_SYNTAX_SPEC.kinds
 type FieldRole = keyof typeof GO_SYNTAX_SPEC.fields
@@ -112,6 +113,7 @@ const LANG_LOWERING: Readonly<Record<SyntaxLang, LangLowering>> = {
   java: NO_LANG_LOWERING,
   php: { switchDispatch: PHP_SWITCH_DISPATCH, importPath: phpIncludePath },
   csharp: NO_LANG_LOWERING,
+  rust: { switchDispatch: RUST_MATCH_DISPATCH, importPath: null },
 }
 
 /** A completed snapshot (with the subtrees clipped at `maxSyntaxDepth`), or the node budget it stopped at. */
@@ -442,8 +444,9 @@ class Lowering {
   }
 
   private typeDecl(n: Cst): Decl {
-    const nameNode = this.field(n, 'name')
     const typeNode = this.field(n, 'type')
+    // A declaration whose own kind fixes its form but spells no name (Rust `impl T`) is named by the type it declares.
+    const nameNode = this.field(n, 'name') ?? (formOf(this.spec, n.type) === null ? null : typeNode)
     const form =
       formOf(this.spec, n.type) ?? (typeNode === null ? null : formOf(this.spec, typeNode.type))
     const bodyNode = this.field(n, 'body')
@@ -795,7 +798,8 @@ class Lowering {
   }
 
   private armResult(n: Cst, place: (result: Expr, span: Span) => Stmt): Stmt[] {
-    if (this.is(n, 'throw') || this.is(n, 'exit')) return this.stmt(n)
+    if (this.is(n, 'throw') || this.is(n, 'exit') || this.is(n, 'return')) return this.stmt(n)
+    if (this.is(n, 'block')) return this.stmts(n) // a block arm (Rust `P => { .. }`) runs its statements
     return [place(this.expr(n), n.span)]
   }
 

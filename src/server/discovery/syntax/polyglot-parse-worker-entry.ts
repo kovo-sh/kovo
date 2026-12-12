@@ -37,6 +37,7 @@ import { JAVA_SYNTAX_SPEC } from './specs/java.ts'
 import { phpParseSource, PHP_SYNTAX_SPEC, type PhpParseSource } from './specs/php.ts'
 import { PYTHON_SYNTAX_SPEC } from './specs/python.ts'
 import { RUBY_SYNTAX_SPEC } from './specs/ruby.ts'
+import { RUST_SYNTAX_SPEC } from './specs/rust.ts'
 
 type TreeSitter = typeof treeSitterModule
 type TreeSitterParser = InstanceType<TreeSitter['Parser']>
@@ -60,6 +61,7 @@ const GRAMMARS: Readonly<Record<SyntaxLang, PolyglotSyntaxSpec & { readonly gram
   java: JAVA_SYNTAX_SPEC,
   php: PHP_SYNTAX_SPEC,
   csharp: CSHARP_SYNTAX_SPEC,
+  rust: RUST_SYNTAX_SPEC,
 }
 
 const require = createRequire(import.meta.url)
