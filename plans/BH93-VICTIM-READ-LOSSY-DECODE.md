@@ -25,6 +25,10 @@
 - **Review round.** The first draft only added undecoded priors to the seen set. The independent R3-05 review found that
   decoded JSON priors still matched exact, pruned leaves, so a value inside a larger string leaf or under an echo key
   stayed "unique". It also found that an over-budget terminal walk still confirmed. Both are closed in this change.
+- **Second review round.** Prior visibility read only the decoded leaves when a prior body parsed as JSON, but
+  `JSON.parse` keeps the last of any repeated keys. A victim value served under a shadowed duplicate key was on the wire
+  yet stayed "unique". The raw body of every prior read now also counts as seen. Pin:
+  `bh93-review-victim-setup-prior-json-dup-key-read-fp`.
 - **Known fail-closed FN.** A JSON terminal with an anti-hijacking prefix does not decode (`parseJsonBody` needs a
   leading `[` / `{`), so it no longer confirms through this invariant.
 - **Residual (out of scope).** `readbackReflectsNewAttackerWrite` (write IDOR readback) keeps a raw-body fallback for

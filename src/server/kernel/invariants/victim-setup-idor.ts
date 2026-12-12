@@ -859,7 +859,7 @@ function readResponseProvesVictimResource(
   sameAccount: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean,
 ): boolean {
   // BH93: everything a prior same-account 2xx read served counts as seen (substring): every decoded leaf, unpruned,
-  // or the raw body when it does not decode. A truncated prior walk never proves a victim value unseen.
+  // plus the raw body (JSON.parse folds repeated keys). A truncated prior walk never proves a victim value unseen.
   const priorText: string[] = []
   for (const other of allEntries) {
     if (other.exchangeId === termEx.exchangeId || other.exchangeId === setupEx.exchangeId) continue
@@ -869,10 +869,11 @@ function readResponseProvesVictimResource(
       !sameAccount(other, termEx)
     )
       continue
-    const parsed = parseJsonBody(other)
-    if (parsed === undefined && typeof other.step.body === 'string')
-      priorText.push(other.step.body.toLowerCase())
-    if (walkJson(parsed, v => priorText.push(String(v).toLowerCase())) === 'budget_exhausted')
+    if (typeof other.step.body === 'string') priorText.push(other.step.body.toLowerCase())
+    if (
+      walkJson(parseJsonBody(other), v => priorText.push(String(v).toLowerCase())) ===
+      'budget_exhausted'
+    )
       return false
   }
   const victimContent = new Set<string>()
