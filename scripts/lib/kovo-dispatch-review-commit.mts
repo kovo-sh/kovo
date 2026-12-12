@@ -1,31 +1,32 @@
 /**
  * Host-owned R3-05 review commit (`TURN-KILLER-SYSTEMIC-BC: a`): the independent kernel reviewer owns the JUDGMENT,
- * the host owns the git bookkeeping. The reviewer writes its rejecting FP corpus pin + pin signature and a structured
- * verdict file `.kovo-review-verdict.json` at the branch worktree root (never committed):
- *   `{ "verdict": "pass" | "reject", "bypassCaseId": string, "summary": string, "counterexample"?: string }`.
- * `consumeReviewVerdict` reads + deletes it (fail closed on malformed JSON or fields). On `pass`,
- * `commitReviewVerdict` deterministically:
+ * the host owns the trailer bookkeeping. A reviewer session may run on a pool node (POST-JOB-PLACEMENT), which hands
+ * back ONLY the session's commits (bundle pull-back) and its stdout (the remote stdout frame): any uncommitted file
+ * dies with the remote worktree. So the protocol uses only those two channels on BOTH placements:
+ *   - the reviewer COMMITS its rejecting FP corpus pin + pin signature (and any regenerated manifest) itself, each
+ *     commit carrying its `Author-model:` trailer;
+ *   - its final message carries ONE structured verdict line (`reviewVerdictFromStdout`):
+ *     `KERNEL_REVIEW_VERDICT {"verdict":"pass"|"reject","bypassCaseId":string,"summary":string,"counterexample"?:string}`.
+ * On `pass`, `commitReviewVerdict` deterministically:
  *   1. skips the commit when the range checker (`check-kernel-review.ts --base <base>`) already passes (a reviewer
  *      that committed its own valid `Reviewed-by:` trailer stays untouched);
- *   2. validates `tests/parity/corpus/<id>.json` (`id`, `"side": "fp"`, `expected.confirmed === false`) and
- *      `tests/parity/pin-signatures/<id>.json` (`{ id, signature }`) exist in the worktree (the parity pin test
- *      auto-loads the corpus directory: no registration step);
- *   3. regenerates `scripts/kernel-manifest.json` (`gen-kernel-manifest.ts --write`) when the reviewer changed it;
- *   4. stages ONLY the reviewer's uncommitted `tests/**` + manifest paths (any other dirty path fails closed: kernel
- *      fixes are the reviewer's own commits) and commits with one trailer block
- *      `Reviewed-by: <model> <id>` / `Author-model: <model>` / the branch's `Fixes:` values;
+ *   2. fails closed on ANY uncommitted path in the branch worktree (a pool-node session would have lost it, so the
+ *      dispatcher host never accepts what a remote placement could not deliver: mode parity);
+ *   3. validates the committed `tests/parity/corpus/<id>.json` (`id`, `"side": "fp"`, `expected.confirmed === false`)
+ *      and `tests/parity/pin-signatures/<id>.json` (`{ id, signature }`);
+ *   4. adds one trailer-only commit `Reviewed-by: <model> <id>` / `Author-model: <model>` / the branch's `Fixes:`;
  *   5. re-runs the range checker, which must exit 0.
  * A `reject` verdict is returned to the caller's existing bounded auto-revise / reject flow and never commits.
  */
 import type { SpawnSyncOptions } from 'node:child_process'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRejectingFpCase } from './kernel-post-review.ts'
 
-export const REVIEW_VERDICT_FILE = '.kovo-review-verdict.json'
+/** The verdict line marker in the reviewer's final message (single-line JSON follows it). */
+export const REVIEW_VERDICT_MARKER = 'KERNEL_REVIEW_VERDICT'
 export const CORPUS_DIR_REL = 'tests/parity/corpus'
 export const PIN_SIGNATURES_DIR_REL = 'tests/parity/pin-signatures'
-const MANIFEST_REL = 'scripts/kernel-manifest.json'
 /** Case ids name files under the corpus dirs: one path segment, no traversal. */
 const CASE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
@@ -38,14 +39,14 @@ export type ReviewVerdict =
       readonly counterexample: string | null
     }
 
-export type ConsumedVerdict =
+export type SessionVerdict =
   | { readonly kind: 'absent' }
   | { readonly kind: 'invalid'; readonly detail: string }
   | { readonly kind: 'verdict'; readonly verdict: ReviewVerdict }
 
 export type ReviewCommitOutcome =
   | { readonly kind: 'already-reviewed' }
-  | { readonly kind: 'committed'; readonly sha: string; readonly staged: readonly string[] }
+  | { readonly kind: 'committed'; readonly sha: string }
   | { readonly kind: 'failed'; readonly detail: string }
 
 type SpawnResult = {
@@ -71,11 +72,6 @@ const text = (v: string | Buffer | null | undefined) => (v == null ? '' : String
 const tail = (r: SpawnResult) =>
   `${text(r.stdout)}\n${text(r.stderr)}`.trim().split('\n').slice(-8).join(' | ').slice(0, 600)
 
-/** Remove a stale verdict file (a crashed / early-exit round) before a new session runs. */
-export function clearReviewVerdict(worktree: string): void {
-  rmSync(join(worktree, REVIEW_VERDICT_FILE), { force: true })
-}
-
 /** Strict verdict schema: unknown verdicts, missing ids / summaries, or a path-like id are invalid. */
 export function parseReviewVerdict(raw: string): ReviewVerdict | string {
   let doc: unknown
@@ -96,24 +92,19 @@ export function parseReviewVerdict(raw: string): ReviewVerdict | string {
   return { verdict, bypassCaseId, summary, counterexample: counterexample ?? null }
 }
 
-/** Read + delete the verdict file (it is never committed, and never outlives its round). */
-export function consumeReviewVerdict(worktree: string): ConsumedVerdict {
-  const path = join(worktree, REVIEW_VERDICT_FILE)
-  if (!existsSync(path)) return { kind: 'absent' }
-  let raw: string
-  try {
-    raw = readFileSync(path, 'utf8')
-  } catch (err) {
-    return {
-      kind: 'invalid',
-      detail: `${REVIEW_VERDICT_FILE}: unreadable (${(err as Error).message})`,
-    }
-  } finally {
-    rmSync(path, { recursive: true, force: true })
-  }
-  const parsed = parseReviewVerdict(raw)
+/**
+ * The verdict line of a session's stdout (identical for a local run and a pool-node run's decoded stdout frame):
+ * the LAST line whose trimmed start is `REVIEW_VERDICT_MARKER` + whitespace; `absent` when none, `invalid` (fail
+ * closed) when its JSON or fields are malformed.
+ */
+export function reviewVerdictFromStdout(stdout: unknown): SessionVerdict {
+  const lines = (stdout == null ? '' : String(stdout)).split('\n').map(l => l.trim())
+  const at = REVIEW_VERDICT_MARKER.length
+  const line = lines.findLast(l => l.startsWith(REVIEW_VERDICT_MARKER) && /\s/.test(l.charAt(at)))
+  if (line === undefined) return { kind: 'absent' }
+  const parsed = parseReviewVerdict(line.slice(at).trim())
   return typeof parsed === 'string'
-    ? { kind: 'invalid', detail: `${REVIEW_VERDICT_FILE}: ${parsed}` }
+    ? { kind: 'invalid', detail: `${REVIEW_VERDICT_MARKER} line: ${parsed}` }
     : { kind: 'verdict', verdict: parsed }
 }
 
@@ -151,11 +142,7 @@ export function bypassCasePinProblem(worktree: string, id: string): string | nul
   return null
 }
 
-/** Paths the host may stage for the reviewer: its test / parity pin files and the kernel manifest. */
-export const isHostStageablePath = (p: string): boolean =>
-  p === MANIFEST_REL || p.startsWith('tests/')
-
-/** Dirty + untracked paths (`git status -z`), the verdict file excluded; null when git fails. */
+/** Dirty + untracked paths (`git status -z`); null when git fails. */
 function dirtyPaths(c: ReviewCommitInput): string[] | null {
   const r = git(c, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
   if (r.status !== 0) return null
@@ -167,7 +154,7 @@ function dirtyPaths(c: ReviewCommitInput): string[] | null {
     out.push(rec.slice(3))
     if (rec[0] === 'R' || rec[0] === 'C') out.push(recs[++i] ?? '') // rename/copy source path follows
   }
-  return [...new Set(out.filter(p => p && p !== REVIEW_VERDICT_FILE))].sort()
+  return [...new Set(out.filter(Boolean))].sort()
 }
 
 function git(c: ReviewCommitInput, args: readonly string[]): SpawnResult {
@@ -207,33 +194,20 @@ export function buildReviewCommitMessage(c: {
   ].join('\n')
 }
 
-/** Validate a `pass` verdict, then commit the reviewer's pin with the exact `Reviewed-by:` trailer (see header). */
+/** Validate a `pass` verdict + the committed pin, then add the exact `Reviewed-by:` trailer commit (see header). */
 export function commitReviewVerdict(c: ReviewCommitInput): ReviewCommitOutcome {
   const failed = (detail: string): ReviewCommitOutcome => ({ kind: 'failed', detail })
   if (runInWorktree(c, c.baseGate).status === 0) return { kind: 'already-reviewed' }
+  const dirty = dirtyPaths(c)
+  if (!dirty) return failed('git status failed in the branch worktree')
+  if (dirty.length)
+    return failed(
+      `uncommitted path(s) ${dirty.join(',')}: commit the pin yourself (a pool-node session returns only commits)`,
+    )
   const id = c.verdict.bypassCaseId
   const pinProblem = bypassCasePinProblem(c.worktree, id)
   if (pinProblem) return failed(pinProblem)
-  let dirty = dirtyPaths(c)
-  if (!dirty) return failed('git status failed in the branch worktree')
-  if (dirty.includes(MANIFEST_REL)) {
-    const gen = [c.baseGate[0]!, 'scripts/gen-kernel-manifest.ts', '--write']
-    const r = runInWorktree(c, gen)
-    if (r.status !== 0) return failed(`gen-kernel-manifest --write exit=${r.status}: ${tail(r)}`)
-    dirty = dirtyPaths(c)
-    if (!dirty) return failed('git status failed after gen-kernel-manifest --write')
-  }
-  const foreign = dirty.filter(p => !isHostStageablePath(p))
-  if (foreign.length)
-    return failed(
-      `uncommitted non-pin path(s) the host never stages: ${foreign.join(',')} (commit kernel fixes yourself)`,
-    )
-  if (dirty.length) {
-    const add = git(c, ['add', '--', ...dirty])
-    if (add.status !== 0) return failed(`git add exit=${add.status}: ${tail(add)}`)
-  }
-  const msg = buildReviewCommitMessage(c)
-  const commit = git(c, ['commit', '-q', ...(dirty.length ? [] : ['--allow-empty']), '-m', msg])
+  const commit = git(c, ['commit', '-q', '--allow-empty', '-m', buildReviewCommitMessage(c)])
   if (commit.status !== 0) return failed(`git commit exit=${commit.status}: ${tail(commit)}`)
   const sha = text(git(c, ['rev-parse', 'HEAD']).stdout).trim()
   const gate = runInWorktree(c, c.baseGate)
@@ -241,5 +215,5 @@ export function commitReviewVerdict(c: ReviewCommitInput): ReviewCommitOutcome {
     return failed(
       `${c.baseGate.slice(1).join(' ')} exit=${gate.status} after host commit: ${tail(gate)}`,
     )
-  return { kind: 'committed', sha, staged: dirty }
+  return { kind: 'committed', sha }
 }
