@@ -152,6 +152,7 @@ const LANG_BY_EXT: ReadonlyMap<string, SyntaxLang> = new Map([
   ['.java', 'java'],
   ['.php', 'php'],
   ['.cs', 'csharp'],
+  ['.rs', 'rust'],
 ])
 
 const ROUTE: RoutedComputeTaskRoute = {

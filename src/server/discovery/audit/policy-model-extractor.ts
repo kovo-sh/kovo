@@ -52,6 +52,7 @@ import type { Decl, Expr, ParsedSyntaxFile, Stmt } from '../syntax/polyglot-ir.t
 import { policySyntaxDeadlineAtMs, policySyntaxOf, withPolicySyntaxPhase } from './policy-syntax-phase.ts' // bounded IR phases
 import { fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
 import { parseCsharpFiles } from './policy-csharp-attributes.ts' // ASP.NET `[Authorize]` / `[AllowAnonymous]` attribute grammar
+import { rustIrGuards } from './policy-rust-guards.ts' // Rust early-exit predicate / role `match` guards from the IR
 // ---- role vocabulary ------------------------------------------------------------------------------------------
 
 /** Canonical role ladder (most privileged first); `roleHierarchy` is the observed subset in this order. */
@@ -240,7 +241,7 @@ export function roleConditionBypassable(file: string, lines: readonly string[], 
 
 const LANG_BY_EXT: Readonly<Record<string, PolicyLanguage>> = {
   '.ts': 'typescript', '.tsx': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.js': 'typescript', '.jsx': 'typescript', '.mjs': 'typescript',
-  '.cjs': 'typescript', '.py': 'python', '.rb': 'ruby', '.go': 'go', '.php': 'php', '.java': 'java', '.cs': 'csharp',
+  '.cjs': 'typescript', '.py': 'python', '.rb': 'ruby', '.go': 'go', '.php': 'php', '.java': 'java', '.cs': 'csharp', '.rs': 'rust',
 }
 const CLASS_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|final|abstract|static|sealed|open|data)\s+)*class\s+([A-Za-z_]\w*)(.*)$/
 const HANDLER_CLASS_RE = /(?:Controller|Handlers?|Resource|ViewSet|APIView|Views?|Resolver|Router|Api|API|Endpoints?)$/
@@ -404,13 +405,15 @@ const pyUnprovenInlineIf = (t: string): boolean => {
   const arm = PY_INLINE_IF_RE.exec(t)?.[1]
   return arm !== undefined && !/^(?:return|raise)\b/.test(arm) && !deniesOnMatch('', '', arm)
 }
-/** File-scoped unit host: the line grammar plus the file's IR guard facts (Python without IR fails closed per line). */
+/** File-scoped unit host: the line grammar plus the file's IR guard facts (PHP / Rust guards; Python without IR fails closed per line). */
 function unitHostFor(text: string, lang: PolicyLanguage, sf: ParsedSyntaxFile | null): PolicyUnitParseHost {
   if (sf?.lang === 'php') {
     const sites = phpPrincipalGuards(sf)
     return sites.size === 0 ? UNIT_HOST : { ...UNIT_HOST,
       detectGuards: (t, lang, line, pre, post) => [...detectGuards(t, lang, line, pre, post), ...phpGuardsAt(sites, t, line)] }
   }
+  const rust = sf?.lang === 'rust' ? rustIrGuards(text, ifStatements(sf, false), { rolesInName, rolesInArgs, privRoles }) : null
+  if (rust) return { ...UNIT_HOST, detectGuards: (t, l, line, pre, post) => [...detectGuards(t, l, line, pre, post), ...rust(t, line)] }
   if (lang !== 'python') return UNIT_HOST
   const blanks = sf ? pyNonDenyingInlineTests(sf, text) : new Map<number, Array<readonly [number, number]>>()
   const opaque = sf ? opaqueLines(sf) : null, noIr = (line: number): boolean => opaque === null || opaque.has(line)

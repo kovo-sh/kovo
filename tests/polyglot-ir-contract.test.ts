@@ -213,7 +213,7 @@ test('every IR union is closed: exhaustive switches typecheck and pin the exact 
       u =>
         `same<Equal<${u.type}['${u.field ?? 'kind'}'], ${u.kinds.map(k => `'${k}'`).join(' | ')}>>() // case:pin-${u.id}`,
     ),
-    `same<Equal<I.SyntaxLang, 'go' | 'python' | 'ruby' | 'java' | 'php' | 'csharp'>>() // case:pin-lang`,
+    `same<Equal<I.SyntaxLang, 'go' | 'python' | 'ruby' | 'java' | 'php' | 'csharp' | 'rust'>>() // case:pin-lang`,
     `same<Equal<I.TypeForm, 'class' | 'struct' | 'interface' | 'enum' | 'record' | 'trait' | 'module'>>() // case:pin-form`,
     `same<Equal<keyof I.Span, 'startOffset' | 'endOffset' | 'startLine' | 'endLine' | 'startCol' | 'endCol'>>() // case:pin-span`,
     `same<Equal<keyof I.SyntaxCacheKey, 'realpath' | 'byteLength' | 'sha256'>>() // case:pin-cache-key`,
