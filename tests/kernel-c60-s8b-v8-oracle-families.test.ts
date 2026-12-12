@@ -10,6 +10,7 @@ import {
   compareChronoAsc,
   evaluateDualTenantAbac,
   evaluateEconomicConservation,
+  evaluateOwnScopeTerminalGuard,
   evaluateTemporalRevocation,
   findEntityCreationExchange,
   isPreCreationNonexistenceControl,
@@ -237,4 +238,64 @@ test(':3014: an attested final readback that provably lacks the claimed total co
 test(':3014 clean twins: the final total on the readback wire (or an unrecorded body) confirms', () => {
   assert.equal(discount(20, JSON.stringify({ order: { subtotal: 40, total: 20 } })).satisfied, true)
   assert.equal(discount(20).satisfied, true)
+})
+
+// ── R3-05 review: written text reads the recorded body raw AND JSON-decoded ───────────────────
+const member = (handle: string, tenant: string) => ({ handle, role: 'member' as const, tenant })
+const mintTerm = ex('mint', 3, T0 + 300, {
+  method: 'POST',
+  pathAndQuery: '/api/v1/invites/accept',
+  actor: member('member_a', 'org_a'),
+  requestJson: { code: 'own_code' },
+  json: { token: 'sess_own_1234abcd', role: 'member', nickname: 'org_b' },
+})
+const victimRead = ex('victim', 1, T0 + 100, {
+  pathAndQuery: '/api/v1/profile',
+  actor: member('member_b', 'org_b'),
+})
+/** A live-egress write record: parsed `requestJson` plus the raw sent `requestBody` (what `stepRequestBody` reads). */
+function plant(requestBody: string): HydratableEntry {
+  const e = ex('plant', 2, T0 + 200, {
+    method: 'PATCH',
+    pathAndQuery: '/api/v1/me',
+    actor: member('member_a', 'org_a'),
+    requestJson: { nickname: 'org_b' },
+  })
+  return { ...e, step: Object.assign({}, e.step, { requestBody }) }
+}
+const selfMintGuard = (...es: HydratableEntry[]) =>
+  evaluateOwnScopeTerminalGuard({
+    normCls: 'privilege_escalation',
+    contract: 'access_control',
+    isPrivEscCls: true,
+    isCrossTenantCls: false,
+    termEx: mintTerm,
+    terminalCtrl: undefined,
+    attackerTenants: new Set(['org_a']),
+    ownTenantOnly: false,
+    hasForeignTenantData: false,
+    hasPostMutation: false,
+    hasV8Oracle: false,
+    isReadOnlyDir: false,
+    hasTermDerivedCrypto: false,
+    hasVerifiedTermStateTransition: false,
+    hasVerifiedTermValueBinding: false,
+    hopCount: 2,
+    entriesById: new Map([...es, mintTerm].map(e => [e.exchangeId, e])),
+  })
+
+test('R3-05: a stored value the raw body spells only with JSON escapes is still attacker-written', () => {
+  // On the pre-review branch the raw-body scan missed `\u006frg_b`, lifting the self-mint veto (main read requestJson).
+  assert.match(
+    selfMintGuard(victimRead, plant('{"nickname":"\\u006frg_b"}')) ?? '',
+    /self-minted session terminal/,
+  )
+  assert.match(
+    selfMintGuard(victimRead, plant('{"nickname":"org_b"}')) ?? '',
+    /self-minted session terminal/,
+  )
+})
+
+test('R3-05 clean twin: with no prior write the served foreign tenant value is not a self-mint', () => {
+  assert.equal(selfMintGuard(victimRead), null)
 })

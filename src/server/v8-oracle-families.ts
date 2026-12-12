@@ -1659,13 +1659,13 @@ function requestCitesOwnTenantToken(entry: HEntry, own: ReadonlySet<string>): bo
 const AUTHN_SECRET_KEY_RE =
   /^(?:password|passwd|pass|pwd|passphrase|client_?secret|otp|totp|mfa_?code)$/i
 /**
- * Text of the state-changing requests in `es` (recorded body, target, headers), `%XX`-decoded, lowercased. `null` when
- * a write's body is unreadable (`stepRequestBody`): it may carry any value, so nothing is proven unwritten.
+ * Text of the state-changing requests in `es` (recorded body raw AND JSON-decoded, so a `\uXXXX` escape still reads as
+ * written; target, headers), `%XX`-decoded, lowercased. `null` when a write's body is unreadable: nothing is unwritten.
  */
 function writtenText(es: readonly HEntry[]): string | null {
   const ws = es.filter(e => !stepReadsState(e.step)),
-    bodies = ws.map(stepRequestBody)
-  if (bodies.includes(null)) return null
+    bodies = ws.map(e => [stepRequestBody(e), JSON.stringify(reqJsonOf(e) ?? null)])
+  if (bodies.some(([b]) => b === null)) return null
   return `${ws.map((e, i) => `${bodies[i]} ${stepPq(e)} ${Object.values(e.step.requestHeaders ?? {})}`)}`
     .replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
     .toLowerCase()
