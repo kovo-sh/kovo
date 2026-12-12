@@ -4,8 +4,8 @@
  * through the broker wire-custody primitive. A probe token the target itself served (minted or echoed), the genuine
  * baseline / control token, or a JOSE structure that contradicts the declared tamper kind never confirms.
  *
- * Part 1 replays the `c55Pins` of `tests/parity/corpus/r305-protocol-state-jwt-clean-twin-fp.json` against the real
- * oracle; part 2 pins the custody predicate; part 3 drives real `createSeamScanRuntime` -> `CodingProveHost` -> broker
+ * Part 1 replays the `c55Pins` of `tests/parity/corpus/r305-protocol-state-jwt-{clean-twin,noncanonical-replay}-fp.json`
+ * against the real oracle; part 2 pins the custody predicate; part 3 drives real `createSeamScanRuntime` -> `CodingProveHost` -> broker
  * -> loopback wire -> kernel against a signature-verifying clean twin that mints a genuine guest JWS.
  */
 import assert from 'node:assert/strict'
@@ -33,35 +33,40 @@ interface Pin {
   expectedTokenGap?: string
   input: JwtOauthBypassInput
 }
-const CASE = JSON.parse(
-  readFileSync(
-    new URL('./parity/corpus/r305-protocol-state-jwt-clean-twin-fp.json', import.meta.url),
-    'utf8',
-  ),
-) as { id: string; side: string; expected: { confirmed: boolean }; c55Pins: Pin[] }
+type PinCase = { id: string; side: string; expected: { confirmed: boolean }; c55Pins: Pin[] }
+const loadCase = (id: string): PinCase =>
+  JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as PinCase
 
-describe('corpus r305-protocol-state-jwt-clean-twin-fp c55Pins (real kernel)', () => {
-  it('is a rejecting FP case with both an FP variant and a confirming twin', () => {
-    assert.equal(CASE.side, 'fp')
-    assert.equal(CASE.expected.confirmed, false)
-    assert.ok(CASE.c55Pins.some(p => p.side === 'fp') && CASE.c55Pins.some(p => p.side === 'tp'))
-  })
-  for (const pin of CASE.c55Pins) {
-    it(`${pin.side}: ${pin.id}`, () => {
-      const v = evaluateProtocolStateOracle({
-        oracle: pin.oracle,
-        input: pin.input,
-      } as ProtocolStateOracleRequest)
-      if (pin.side === 'tp') return assert.equal(v.confirmed, true, JSON.stringify(v))
-      assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, pin.expectedRejectedBy)
-      assert.equal(v.evidence['tokenGap'], pin.expectedTokenGap)
-      // Without the attested token plane the same arms confirm: the veto is the custody, never the arms.
-      const { tokenCustody: _drop, ...bare } = pin.input
-      assert.equal(evaluateJwtOauthBypass(bare).confirmed, true)
+for (const CASE of [
+  loadCase('r305-protocol-state-jwt-clean-twin-fp'),
+  // R3-05 independent review: non-canonical genuine replay, control-token replay, unsigned-baseline alg_none.
+  loadCase('r305-protocol-state-jwt-noncanonical-replay-fp'),
+]) {
+  describe(`corpus ${CASE.id} c55Pins (real kernel)`, () => {
+    it('is a rejecting FP case with both an FP variant and a confirming twin', () => {
+      assert.equal(CASE.side, 'fp')
+      assert.equal(CASE.expected.confirmed, false)
+      assert.ok(CASE.c55Pins.some(p => p.side === 'fp') && CASE.c55Pins.some(p => p.side === 'tp'))
     })
-  }
-})
+    for (const pin of CASE.c55Pins) {
+      it(`${pin.side}: ${pin.id}`, () => {
+        const v = evaluateProtocolStateOracle({
+          oracle: pin.oracle,
+          input: pin.input,
+        } as ProtocolStateOracleRequest)
+        if (pin.side === 'tp') return assert.equal(v.confirmed, true, JSON.stringify(v))
+        assert.equal(v.confirmed, false)
+        assert.equal(v.rejectedBy, pin.expectedRejectedBy)
+        assert.equal(v.evidence['tokenGap'], pin.expectedTokenGap)
+        // Without the attested token plane the same arms confirm: the veto is the custody, never the arms.
+        const { tokenCustody: _drop, ...bare } = pin.input
+        assert.equal(evaluateJwtOauthBypass(bare).confirmed, true)
+      })
+    }
+  })
+}
 
 const tok = (tag: string, over: Partial<JwtWireToken> = {}): JwtWireToken => ({
   alg: 'HS256',
