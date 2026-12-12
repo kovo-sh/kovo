@@ -117,6 +117,7 @@ function visit(
     navigatedUrls: urls,
     entry: 'visit',
     renderedMarkupCarriesNonce: attestOn !== null,
+    stepsCarryNonce: false,
     persona: 'bob',
     roleTag,
     attestationNonce: nonce,
