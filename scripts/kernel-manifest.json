@@ -44,6 +44,7 @@
     "src/server/kernel/oracles/conservation.ts",
     "src/server/kernel/oracles/effect-typing.ts",
     "src/server/kernel/oracles/field-scope-rls.ts",
+    "src/server/kernel/oracles/file-boundary-async.ts",
     "src/server/kernel/oracles/file-boundary.ts",
     "src/server/kernel/oracles/flow-canary.ts",
     "src/server/kernel/oracles/header-contract.ts",
@@ -1010,6 +1011,16 @@
       ],
       "matchedExports": [
         "evaluateFieldScopeRls"
+      ],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/oracles/file-boundary-async.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessFileBoundaryAsyncReadback"
       ],
       "reachableFrom": []
     },

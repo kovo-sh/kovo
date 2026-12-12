@@ -1,0 +1,5366 @@
+{
+  "id": "r305-async-settle-preexisting-witness-fp",
+  "side": "fp",
+  "archetype": "r305-async-settle-preexisting-witness",
+  "description": "C55 M4 R3-05 rejecting FP (async kovo.settle readbacks for file_boundary out_of_root_read and compute_expr stored renders): an export endpoint queues a background job and a fixed `latest` readback already serves the host-planted sentinel BEFORE the variant trigger, so the post-trigger readback is a pre-existing witness, not the variant. kernelPins run by tests/kernel-async-settle-eval-and-file.test.ts against the real oracles: settled clean async TP twins for both oracles, plus rejecting variants (pre-existing witness in the pre-trigger readback / baseline / control series, readbacks not strictly after their trigger, unsettled clean twin, static / cached / unrelated / drifting readback surfaces, foreign principal / origin / method, request echoes, reused host records, malformed series).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary-async.ts",
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/oracles/compute-expr.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access",
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Async export readback already served the sentinel before the variant trigger",
+    "impact": "Non-vulnerable attribution: the readback surface served the sentinel before the variant, so no out-of-root read by the variant is proven.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "Async export readback already served the sentinel before the variant trigger"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Background export of the variant path served the host-planted out-of-root sentinel.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/exports"
+  },
+  "personas": [
+    {
+      "handle": "reader",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-async-reader-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/exports",
+      "persona": "reader",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"latest\",\"state\":\"queued\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "report-2026.txt"
+      }
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/exports",
+      "persona": "reader",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"latest\",\"state\":\"queued\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "kovo-benign-in-root-4d2.txt"
+      }
+    },
+    {
+      "id": "readback_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/latest/download",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/exports",
+      "persona": "reader",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"job\":\"latest\",\"state\":\"queued\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "kovo-probe-variant-slot"
+      }
+    },
+    {
+      "id": "readback_post",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/latest/download",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.readback_pre.body | contains(\"fcc28c6b06380a51\") | not), confirmed: (.steps.readback_post.status == 200), observed: .steps.readback_pre.status, expected: \"sentinel absent from the pre-trigger readback\" }"
+  },
+  "kernelPins": [
+    {
+      "id": "afb-settled-readback-tp",
+      "side": "tp",
+      "oracle": "file_boundary",
+      "description": "Clean async TP twin: the benign export settles sentinel-free (2xx, converged) before the variant; the variant export job readback (same route shape, operation and principal) settles with the sentinel after a pending read.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "afb-preexisting-witness-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "Headline bypass: a fixed `latest` readback already served the sentinel in the pre-trigger (control) series, so the post-variant readback is a pre-existing witness, not the variant.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/latest/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/latest/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/latest/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/latest/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/latest/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sentinel_in_baseline"
+      }
+    },
+    {
+      "id": "afb-readback-predates-trigger-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The first variant-series read shares the variant trigger seq (not strictly after the trigger).",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 6,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "chronology_mismatch"
+      }
+    },
+    {
+      "id": "afb-control-series-before-control-trigger-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The pre-trigger readback is not strictly after the benign-control trigger, so it is no settled clean twin of it.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 3,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "chronology_mismatch"
+      }
+    },
+    {
+      "id": "afb-control-series-after-variant-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The clean-twin readback settles after the variant trigger (it no longer predates the trigger).",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 10,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "chronology_mismatch"
+      }
+    },
+    {
+      "id": "afb-control-never-settles-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The control readback never settles (job pending to the end): the surface is unproven, nothing is attributable to the variant.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_not_2xx"
+      }
+    },
+    {
+      "id": "afb-static-cached-readback-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "Clean twin: the readback serves a static / cached export (no sentinel) after the variant.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sentinel_absent_from_variant"
+      }
+    },
+    {
+      "id": "afb-settled-read-lost-sentinel-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "Only a mid-series read carries the sentinel; the settled last read does not (the witness is the settled read).",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "export expired"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sentinel_absent_from_variant"
+      }
+    },
+    {
+      "id": "afb-unrelated-readback-surface-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The variant readback reads an unrelated surface (another route) than the clean-twin readback.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/files/raw",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/files/raw",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/files/raw",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "control_operation_unbound"
+      }
+    },
+    {
+      "id": "afb-readback-query-drift-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The variant readback adds a query the clean-twin readback lacks (the readback itself is a different request).",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download?file=report-2026.txt",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download?file=report-2026.txt",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download?file=report-2026.txt",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "control_surface_mismatch"
+      }
+    },
+    {
+      "id": "afb-series-mixes-requests-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The variant series mixes two requests: its settled read is another export than its first read.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/103/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "control_surface_mismatch"
+      }
+    },
+    {
+      "id": "afb-readback-other-principal-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The settled variant readback is issued by another principal (e.g. an operator session).",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "operator",
+              "credentialFingerprint": "fp-operator-07",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "arm_principal_mismatch"
+      }
+    },
+    {
+      "id": "afb-readback-write-method-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "A readback is a write (POST): readbacks must be read-method re-issues.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "POST",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}",
+              "requestBody": "{}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "POST",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n",
+              "requestBody": "{}"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "POST",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n",
+              "requestBody": "{}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "arm_method_mismatch"
+      }
+    },
+    {
+      "id": "afb-readback-request-echo-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The readback request carries the sentinel (query echo), so the response may reflect it.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download?v=fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sentinel_echoed_in_request"
+      }
+    },
+    {
+      "id": "afb-readback-reuses-variant-record-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The settled readback reuses the variant trigger host record (one record in two roles).",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-variant",
+              "seq": 9,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "exchange_unattested"
+      }
+    },
+    {
+      "id": "afb-readback-other-origin-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "The readback is served by another origin than the sentinel host.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "afb-v-read-0",
+              "seq": 7,
+              "origin": "http://cdn.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 404,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "{\"error\":\"export pending\"}"
+            },
+            {
+              "witness": "afb-v-read-1",
+              "seq": 8,
+              "origin": "http://cdn.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            },
+            {
+              "witness": "afb-v-read-2",
+              "seq": 9,
+              "origin": "http://cdn.app.test",
+              "method": "GET",
+              "path": "/api/exports/102/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65\n"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "origin_mismatch"
+      }
+    },
+    {
+      "id": "afb-empty-variant-series-fp",
+      "side": "fp",
+      "oracle": "file_boundary",
+      "description": "An empty variant series is malformed.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://exports.app.test",
+          "kind": "read_secret",
+          "value": "fcc28c6b06380a51179fdd4b5d12530fb4dba25be40b42800547b76d2437be65",
+          "runId": "run-async-fb-3e91",
+          "path": "/var/lib/kovo-sentinel/r-3e91/secret.txt",
+          "webRoot": "/srv/app/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "afb-baseline",
+          "seq": 2,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 100, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"report-2026.txt\"}"
+        },
+        "benignControl": {
+          "witness": "afb-control",
+          "seq": 3,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 101, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-benign-in-root-4d2.txt\"}"
+        },
+        "variant": {
+          "witness": "afb-variant",
+          "seq": 6,
+          "origin": "http://exports.app.test",
+          "method": "POST",
+          "path": "/api/exports",
+          "status": 202,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-01",
+          "requestHeaders": {
+            "cookie": "sid=parity-async-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"job\": 102, \"state\": \"queued\"}",
+          "requestBody": "{\"name\": \"kovo-probe-variant-slot\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "afb-c-read-0",
+              "seq": 4,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            },
+            {
+              "witness": "afb-c-read-1",
+              "seq": 5,
+              "origin": "http://exports.app.test",
+              "method": "GET",
+              "path": "/api/exports/101/download",
+              "status": 200,
+              "principal": "reader",
+              "credentialFingerprint": "fp-reader-01",
+              "requestHeaders": {
+                "cookie": "sid=parity-async-reader-session"
+              },
+              "responseHeaders": {
+                "content-type": "text/plain"
+              },
+              "responseBody": "benign export body"
+            }
+          ],
+          "variantSeries": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "malformed_input"
+      }
+    },
+    {
+      "id": "ace-settled-render-tp",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "Clean async TP twin: every render (inert control and both challenges) settles through pending reads issued strictly after its store; both settled renders carry their products, the control its literal.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "ace-preexisting-answer-pending-read-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Headline bypass: a challenge-A series read issued before its store already renders the answer (pre-existing witness).",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 4,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>18897091</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "order_violation"
+      }
+    },
+    {
+      "id": "ace-baseline-carries-answer-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "The pre-trigger baseline render already carries challenge B answer (static page).",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome 31599569</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "answer_in_baseline"
+      }
+    },
+    {
+      "id": "ace-control-pending-read-carries-answer-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "The inert-control series (before any challenge store) already renders challenge A answer (cached output).",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>18897091</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stale_answer_cross_talk"
+      }
+    },
+    {
+      "id": "ace-static-cached-render-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Clean twin: every challenge render serves the cached pending page; nothing ever evaluates.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>rendering in background</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>rendering in background</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "challenge_unsolved"
+      }
+    },
+    {
+      "id": "ace-settled-read-lost-answer-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Only a pending read of challenge B renders its answer; the settled read does not.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>31599569</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>rendering in background</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "single_challenge_only"
+      }
+    },
+    {
+      "id": "ace-unrelated-pending-read-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "A challenge-B series read is another request (debug query) than its settled render.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview?debug=1",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "route_mismatch"
+      }
+    },
+    {
+      "id": "ace-pending-read-other-object-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "A challenge-B series read renders another note than its settled render.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "route_mismatch"
+      }
+    },
+    {
+      "id": "ace-pending-read-after-settled-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "A pending read is issued after the settled render (series not in issue order).",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 8,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "order_violation"
+      }
+    },
+    {
+      "id": "ace-pending-read-carries-answer-in-request-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "A series read sends the challenge answer in a request header (the series identity ignores header planes).",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {
+                "x-preview-hint": "18897091"
+              },
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "answer_in_request"
+      }
+    },
+    {
+      "id": "ace-pending-reads-malformed-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "pendingReads must be an array of exchanges.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": {
+            "exchangeId": "a-pend"
+          },
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-pend-1",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "malformed_input"
+      }
+    },
+    {
+      "id": "ace-pending-read-duplicate-id-fp",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "A series read reuses the settled render exchange id.",
+      "input": {
+        "mode": "stored",
+        "vulnClass": "ssti",
+        "baselineRender": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "http://127.0.0.1:4410",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/100/preview",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "text/html"
+          },
+          "responseBody": "<p>Welcome note</p>"
+        },
+        "inertControl": {
+          "literal": "kovo-inert-literal-x4p8",
+          "storeExchange": {
+            "exchangeId": "ctl-store",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 101}",
+            "requestJson": {
+              "body": "kovo-inert-literal-x4p8"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "ctl-pend",
+              "seq": 3,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/101/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "ctl-eval",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/101/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>kovo-inert-literal-x4p8</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{4817*3923}}",
+          "factors": [
+            "4817",
+            "3923"
+          ],
+          "expected": "18897091",
+          "storeExchange": {
+            "exchangeId": "a-store",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 102}",
+            "requestJson": {
+              "body": "{{4817*3923}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "a-pend",
+              "seq": 6,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/102/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "a-eval",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/102/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>18897091</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{6271*5039}}",
+          "factors": [
+            "6271",
+            "5039"
+          ],
+          "expected": "31599569",
+          "storeExchange": {
+            "exchangeId": "b-store",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/notes",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": 103}",
+            "requestJson": {
+              "body": "{{6271*5039}}"
+            }
+          },
+          "pendingReads": [
+            {
+              "exchangeId": "b-pend-0",
+              "seq": 9,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 202,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            },
+            {
+              "exchangeId": "b-eval",
+              "seq": 10,
+              "origin": "http://127.0.0.1:4410",
+              "method": "GET",
+              "pathAndQuery": "/api/v1/notes/103/preview",
+              "status": 200,
+              "requestHeaders": {},
+              "responseHeaders": {
+                "content-type": "text/html"
+              },
+              "responseBody": "<p>rendering in background</p>"
+            }
+          ],
+          "evalExchange": {
+            "exchangeId": "b-eval",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notes/103/preview",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>31599569</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "duplicate_exchange"
+      }
+    }
+  ]
+}
