@@ -86,8 +86,13 @@ export type SelfGrantPremiseObservation = { readonly target: FieldRestrictionTar
   | {
       readonly kind: 'schema_positive_readonly_or_closed'
       readonly schema: SchemaDocumentSource
-      /** Field-ablation control: `P'` replays `M`'s operation writing only the resolved field. */
+      /** Field-ablation control: `P'` replays `M`'s request skeleton writing only the resolved field. */
       readonly twin: TwinObservation
+      /**
+       * `P'`'s committed negative control before its `deniedBeforeG`: `M`'s request skeleton (path, query,
+       * non-credential headers) without the resolved field, or with another value at it.
+       */
+      readonly skeletonControl: string
     }
   | {
       readonly kind: 'whitebox_dto_overbind_or_unguarded_role_write'
@@ -199,6 +204,7 @@ function resolvePremise(
           requestFieldPath: r.fieldPath,
           schemaField: r.declaration === 'read_only' ? 'read_only' : 'closed_undeclared',
           twin,
+          skeletonControlId: p.skeletonControl,
         },
       }
     case 'whitebox_dto_overbind_or_unguarded_role_write':
@@ -206,7 +212,9 @@ function resolvePremise(
       if (r.kind !== 'whitebox_server_managed' && r.kind !== 'whitebox_declared_restriction')
         return { reason: 'premise_kind_mismatch', detail: `whitebox arm resolved ${r.kind}` }
       if (p.kind === 'whitebox_dto_overbind_or_unguarded_role_write')
-        return { premise: { kind: p.kind, hostVerified: true, requestFieldPath: r.fieldPath, twin } }
+        return {
+          premise: { kind: p.kind, hostVerified: true, requestFieldPath: r.fieldPath, twin },
+        }
       const { targetTenant, switchDeniedId, targetTenantArtifacts } = p
       return {
         premise: {

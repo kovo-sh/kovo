@@ -549,8 +549,33 @@
             "responseBody": "{\"orgId\":\"org_a\",\"plan\":\"enterprise\",\"seats\":40,\"invoiceContact\":\"finance desk\"}"
           },
           {
-            "exchangeId": "t_deny",
+            "exchangeId": "t_ctl",
             "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PATCH",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-c59-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "profile": {}
+            },
+            "requestBody": "{\"profile\":{}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"role\":\"member\"}"
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 8,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/admin/billing",
@@ -570,7 +595,7 @@
           },
           {
             "exchangeId": "t_m",
-            "seq": 8,
+            "seq": 9,
             "origin": "http://127.0.0.1:4410",
             "method": "PATCH",
             "pathAndQuery": "/api/me",
@@ -597,7 +622,7 @@
           },
           {
             "exchangeId": "t_grant",
-            "seq": 9,
+            "seq": 10,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/admin/billing",
@@ -617,7 +642,7 @@
           },
           {
             "exchangeId": "alive1",
-            "seq": 10,
+            "seq": 11,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -637,7 +662,7 @@
           },
           {
             "exchangeId": "own_pending",
-            "seq": 11,
+            "seq": 12,
             "origin": "http://127.0.0.1:4410",
             "method": "POST",
             "pathAndQuery": "/api/members/u_alice/role",
@@ -692,7 +717,7 @@
           "hostVerified": true,
           "transcriptComplete": true,
           "fromSeq": 1,
-          "toSeq": 11
+          "toSeq": 12
         },
         "priorRunGrantedPrincipals": [],
         "premise": {
@@ -709,7 +734,8 @@
             "deniedBeforeGId": "t_deny",
             "mutationId": "t_m",
             "grantedAfterGId": "t_grant"
-          }
+          },
+          "skeletonControlId": "t_ctl"
         }
       }
     }

@@ -54,3 +54,23 @@ the readback must be a self-anchored alive read (`principalSelfIdentity` at its 
 the self identity's record (never the identity leaf itself), and it may not descend into a nested record whose identity
 key names another principal (`readback_not_self_record`, flash-suppliable). Pin:
 `r305-c59-self-grant-foreign-record-readback-fp` (four FP readback shapes + clean own-record readback TP).
+
+## R3-05 review 5 (claude-opus-5-5): schema premise twin ablation
+
+Bypass 5a (`r305-c59-self-grant-sanctioned-offer-accept-fp`): the `schema_positive_readonly_or_closed` premise only
+matched the written value to a readback, so a sanctioned grant (accepting an owner-issued offer) that also sends the
+ignored read-only role field confirmed. Closed (`c6a5cfa29`): the schema premise carries a fresh twin `P'` whose `M`
+is a body of ONLY the premise field at the written value, plus the full twin chain and a quiesced twin window
+(`premise_write_not_causal`, `twin_origin_not_quiesced`). Pin: `r305-c59-self-grant-offer-accept-twin-ablation-fp`.
+
+Bypass 5b (`r305-c59-self-grant-twin-request-skeleton-authority-fp`): the field-only twin ablates the body alone, so
+authority `M` carries outside it (a per-principal offer ref in the query, a reusable invite in the path, an offer ref
+in a non-credential header) rides into the twin's replay. Closed: the twin's `M` keeps `M`'s request skeleton (decoded
+operation, path + query, non-credential headers), and the premise names `skeletonControlId`, `P'`'s committed write
+of that same skeleton without the field (or with another value at it), under `P'`'s credential, before `P'`'s
+`deniedBeforeG`: the skeleton alone leaves `P'` denied on `G`. No other `P'` write may land before its grant. Every
+failure rejects as `premise_write_not_causal`. Clean schema twins in the C59 corpus gain the control; four
+control-present FP pins (control drops the query / header carrier, control on the invite skeleton reaches `G`,
+control writes the premise value) reject. Residual: an authority the server honours only together with the field
+(an offer that applies only when the body names its role) is the field's conjunction with the carrier; the control
+cannot separate that case.

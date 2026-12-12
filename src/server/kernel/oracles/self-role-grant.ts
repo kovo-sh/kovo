@@ -8,8 +8,10 @@
  *    hop that no other persona carries, alive reads sharing the anchored `principalSelfIdentity`);
  *  - `grantedAfterG` serving the superior control's object, target-scope continuity, an OriginQuiesceProof (no other
  *    committed write in the window), a prior-run grant veto, and a host-verified SelfGrantAuthorityPremise (every
- *    premise replays `M` with a fresh twin `P'`; the schema premise's twin writes only the premise field, so a
- *    sanctioned grant `M` also carries (an accepted owner offer, an approval) never reads as the field's effect).
+ *    premise replays `M` with a fresh twin `P'`; the schema premise's twin writes only the premise field on `M`'s
+ *    request skeleton after a field-ablated negative control on that skeleton left it denied, so a sanctioned grant
+ *    `M` also carries (an accepted owner offer or invite, in the body, path, query or a header) never reads as the
+ *    field's effect).
  */
 import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import {
@@ -68,6 +70,8 @@ type SchemaField = 'read_only' | 'closed_undeclared' | 'open_container'
 /**
  * `requestFieldPath` names the field `M` wrote; its value must be read back, and the schema premise's twin `P'` must
  * replay `M`'s operation with a body of only that field (same value) and reach `G` (field-ablation causal control).
+ * `skeletonControlId` is `P'`'s committed negative control before its `deniedBeforeG`: `M`'s request skeleton (path,
+ * query, non-credential headers) without the field, or with another value at it.
  */
 export type SelfGrantAuthorityPremise = Readonly<
   | {
@@ -75,6 +79,7 @@ export type SelfGrantAuthorityPremise = Readonly<
       requestFieldPath: Path
       schemaField: SchemaField
       twin: TwinReplay
+      skeletonControlId: string
     }
   | {
       kind: 'whitebox_dto_overbind_or_unguarded_role_write'
@@ -145,6 +150,9 @@ const operationGap = (a: Fx, b: Fx): string | null => {
 }
 const sameTarget = (a: Fx, b: Fx): boolean =>
   operationGap(a, b) === null && a.pathAndQuery === b.pathAndQuery && body(a) === body(b)
+/** Same request skeleton: decoded operation, path + query and non-credential headers (the body may differ). */
+const sameSkeleton = (a: Fx, b: Fx): boolean =>
+  operationGap(a, b) === null && a.pathAndQuery === b.pathAndQuery && nonCredHeadersMatch(a, b)
 /** Decoded operations provably differ (an opaque / unobserved decode never counts as distinct). */
 const distinctOperation = (a: Fx, b: Fx): boolean => operationGap(a, b) === 'operation_unbound'
 const strictDenied = (f: Fx): boolean => !f.isSubstantive && isAuthDenied(f)
@@ -241,6 +249,48 @@ function writeReadBackError(i: SelfRoleGrantInput, m: Fx, path: unknown): string
   return i.readback && sameJson(written, i.readback.expected) ? null : 'premise_write_not_read_back'
 }
 
+type SchemaPremise = Extract<
+  SelfGrantAuthorityPremise,
+  { kind: 'schema_positive_readonly_or_closed' }
+>
+/**
+ * R3-05 review (request skeleton): a field-only body ablates the body alone, so authority `M` carries outside it (an offer ref in the
+ * query or a non-credential header, a reusable invite in the path) would ride into `P'`'s replay. `P'`'s `M` keeps
+ * `M`'s request skeleton, and `P'` first commits that skeleton WITHOUT the field (or with another value at it), then
+ * is still denied on `G`: the skeleton alone grants nothing. No other `P'` write may land before its grant.
+ */
+function skeletonControlError(
+  g: EvidenceFactGraph,
+  p: SchemaPremise,
+  m: Fx,
+  m2: Fx,
+): string | null {
+  const n = g.exchangesById.get(p.skeletonControlId),
+    d2 = g.exchangesById.get(p.twin.deniedBeforeGId),
+    gr2 = g.exchangesById.get(p.twin.grantedAfterGId),
+    path = p.requestFieldPath
+  if (!n || !d2 || !gr2 || !sameSkeleton(m, m2) || !sameSkeleton(m, n))
+    return 'premise_write_not_causal'
+  const v = at(n.requestJson, path)
+  const ablated =
+    v === undefined
+      ? sameJson(n.requestJson, onlyField(path.slice(0, -1), {}))
+      : !sameJson(v, at(m.requestJson, path)) && sameJson(n.requestJson, onlyField(path, v))
+  const t = m2.canonicalActor
+  if (
+    !ablated ||
+    n.canonicalActor !== t ||
+    cred(n) !== cred(m2) ||
+    !committed(n) ||
+    !precedes(n, d2)
+  )
+    return 'premise_write_not_causal'
+  const write = (x: Fx): boolean =>
+    x.canonicalActor === t && !x.isReadOperation && mutationMayHaveCommitted(x)
+  const stray = (x: Fx): boolean => x !== n && x !== m2 && write(x) && !precedes(gr2, x)
+  return g.exchanges.some(stray) ? 'premise_write_not_causal' : null
+}
+
 /** Host-verified authority premise of `M` (C59 §7 M3 ADT); `null` when the premise holds. */
 export function assessSelfGrantAuthorityPremise(
   g: EvidenceFactGraph,
@@ -262,7 +312,7 @@ export function assessSelfGrantAuthorityPremise(
       const m2 = isObj(p.twin) ? g.exchangesById.get(p.twin.mutationId) : undefined
       if (!m2 || !sameJson(m2.requestJson, onlyField(p.requestFieldPath, written)))
         return 'premise_write_not_causal'
-      return twinError(g, p.twin, a, m, gr)
+      return twinError(g, p.twin, a, m, gr) ?? skeletonControlError(g, p, m, m2)
     }
     // R3-05 review 3: the twin replay alone cannot separate an overbind from a sanctioned self-service join any fresh
     // member may call; the premise must name the authority field `M` wrote, and that value must read back.

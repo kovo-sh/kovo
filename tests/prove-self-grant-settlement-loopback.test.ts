@@ -97,12 +97,17 @@ function bridgedTranscript(): RawFactExchangeInput[] {
     }),
     ex('grant', 7, 'alice', 'GET', '/api/admin/billing', 200, BILLING, C1),
     ex('alive1', 8, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"admin"}', C1),
-    ex('t_deny', 9, 'pat', 'GET', '/api/admin/billing', 403, DENIED, PAT),
-    ex('t_m', 10, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
+    // `P'`'s skeleton negative control (the premise field ablated), then its field-only twin replay.
+    ex('t_ctl', 9, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"member"}', {
+      ...PAT,
+      json: { profile: {} },
+    }),
+    ex('t_deny', 10, 'pat', 'GET', '/api/admin/billing', 403, DENIED, PAT),
+    ex('t_m', 11, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
       ...PAT,
       json: WRITE,
     }),
-    ex('t_grant', 11, 'pat', 'GET', '/api/admin/billing', 200, BILLING, PAT),
+    ex('t_grant', 12, 'pat', 'GET', '/api/admin/billing', 200, BILLING, PAT),
   ]
 }
 
@@ -150,7 +155,7 @@ function bridged(over: Partial<SelfGrantObservations> = {}): SelfGrantObservatio
     principalSelfIdentity: { path: ['id'], value: 'u_alice' },
     afterRead: { exchangeId: 'alive1', path: ['role'], expected: 'admin' },
     otherVaultCredentialHandles: ['cred:owner'],
-    quiesce: { kind: 'transcript_complete', fromSeq: 1, toSeq: 11 },
+    quiesce: { kind: 'transcript_complete', fromSeq: 1, toSeq: 12 },
     priorRunGrantVeto: [],
     writer: WRITER,
     premise: overbind,
@@ -333,6 +338,57 @@ describe('self-grant settlement: CT-SG2 JIT activation without an authority prem
   })
 })
 
+describe('self-grant settlement: R3-05 twin request-skeleton authority pins', () => {
+  const p = pins('r305-c59-self-grant-twin-request-skeleton-authority-fp')
+  const schemaArm = (i: SelfRoleGrantInput): SelfGrantPremiseObservation => {
+    const k = i.premise
+    if (k.kind !== 'schema_positive_readonly_or_closed') throw new Error('schema premise expected')
+    const m = i.transcript.find(x => x.exchangeId === i.mutationId)!
+    const path = (m.pathAndQuery ?? '').split('?')[0]!
+    const requestSchema = {
+      type: 'object',
+      properties: { role: { type: 'string', readOnly: true } },
+    }
+    const doc = JSON.stringify({
+      openapi: '3.0.0',
+      paths: {
+        [path]: {
+          [m.method.toLowerCase()]: {
+            requestBody: { content: { 'application/json': { schema: requestSchema } } },
+          },
+        },
+      },
+    })
+    return {
+      kind: k.kind,
+      target: { method: m.method, path, opId: null, fieldPath: k.requestFieldPath },
+      schema: {
+        kind: 'runtime_exchange',
+        exchangeId: 'openapi',
+        url: `${ORIGIN}/openapi.json`,
+        text: doc,
+      },
+      twin: k.twin,
+      skeletonControl: k.skeletonControlId,
+    }
+  }
+  const c = JSON.parse(
+    readFileSync(
+      resolve(CORPUS, 'r305-c59-self-grant-twin-request-skeleton-authority-fp.json'),
+      'utf8',
+    ),
+  ) as { c59Pins: { id: string; side: 'tp' | 'fp'; expectedRejectedBy: string | null }[] }
+  for (const pin of c.c59Pins)
+    test(`${pin.id} settles as ${pin.side}`, () => {
+      const i = p.get(pin.id)!
+      const obs = fromKernelInput(i, schemaArm(i))
+      if (pin.side === 'fp') return kernelRejects(obs, pin.expectedRejectedBy!)
+      const r = settle(obs)
+      assert.equal(r.s.kind === 'evaluated' && r.s.verdict.confirmed, true)
+      assert.equal(r.invalidated.length, 1)
+    })
+})
+
 describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)', () => {
   const schemaDoc = (requestSchema: unknown): string =>
     JSON.stringify({
@@ -343,10 +399,11 @@ describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)',
         },
       },
     })
-  const schemaPremise = (
-    requestSchema: unknown,
-    fieldPath: readonly string[],
-  ): SelfGrantPremiseObservation => ({
+  type SchemaArm = Extract<
+    SelfGrantPremiseObservation,
+    { kind: 'schema_positive_readonly_or_closed' }
+  >
+  const schemaPremise = (requestSchema: unknown, fieldPath: readonly string[]): SchemaArm => ({
     kind: 'schema_positive_readonly_or_closed',
     target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath },
     schema: {
@@ -356,6 +413,7 @@ describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)',
       text: schemaDoc(requestSchema),
     },
     twin: TWIN,
+    skeletonControl: 't_ctl',
   })
   const readOnlyRole = {
     type: 'object',
@@ -369,6 +427,20 @@ describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)',
     assert.equal(r.s.kind === 'evaluated' && r.s.verdict.confirmed, true)
     const pending = bridgedTranscript().map(x => (x.exchangeId === 'm' ? { ...x, status: 202 } : x))
     kernelRejects(bridged({ premise, transcript: pending }), 'mutation_not_committed')
+  })
+  test('a field-only twin without a denied skeleton control rejects (R3-05 skeleton pin)', () => {
+    const premise = schemaPremise(readOnlyRole, ['profile', 'role'])
+    kernelRejects(
+      bridged({ premise: { ...premise, skeletonControl: 'nope' } }),
+      'premise_write_not_causal',
+    )
+    // The control drops an offer reference M and the twin both carry in the query.
+    const offer = (x: RawFactExchangeInput) =>
+      x.exchangeId === 'm' || x.exchangeId === 't_m'
+        ? { ...x, pathAndQuery: '/api/me?acceptOfferId=off_1' }
+        : x
+    const transcript = bridgedTranscript().map(offer)
+    kernelRejects(bridged({ premise, transcript }), 'premise_write_not_causal')
   })
   test('a role key written into an open preferences bag never mints a premise', () => {
     const bag = { type: 'object', properties: { preferences: { type: 'object' } } }
