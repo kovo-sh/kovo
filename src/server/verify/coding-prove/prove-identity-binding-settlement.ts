@@ -2,10 +2,13 @@
  * C55-K2 `identity_binding` settlement under the `auth_state_machine` route (`layer: verify`). The untouched kernel
  * `evaluateIdentityBindingOracle` decides; this module only assembles host facts: the round's recorded exchanges and the
  * host canary ledger (`mintedCanaries`: each `victimCanary` plaintext bound to the first round exchange that carried its
- * handle, under that exchange's persona). A round whose victim canary was sent by another persona than the self-read's
- * is an identity-binding round (attacker-owned C, binding step F, selector-free self-read R returning the victim's c).
+ * handle, under that exchange's persona) and the run's auth custody (`HostFactLog.authCustody()`: digests of the vault
+ * login identifiers / observed JWT `sub`, the only principal identity the kernel lets displace R's self). A round whose
+ * victim canary was sent by another persona than the self-read's is an identity-binding round (attacker-owned C, binding
+ * step F, selector-free self-read R returning the victim's c).
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { assertNever } from '../../run-status.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { evaluateIdentityBindingOracle } from '../../kernel/oracles/identity-binding.ts'
@@ -36,6 +39,21 @@ export function roundFactExchanges(core: ProveHostCore, state: RoundState): RawF
       ...roundHostOrder(state, ex.exchangeId),
     }
   })
+}
+
+/** Host-attested principal digests of the run's login custody (`[]` when none was bound: the kernel fails closed). */
+function roundAttestedPrincipals(core: ProveHostCore): readonly string[] {
+  const factLog = evidenceFactLog(core.evidence)
+  if (!factLog) return []
+  const custody = factLog.authCustody()
+  switch (custody.kind) {
+    case 'observed':
+      return custody.facts.attestedPrincipalValues
+    case 'unobserved':
+      return []
+    default:
+      return assertNever(custody, 'HostAuthCustody')
+  }
 }
 
 /** One host-ledger canary mint bound to the round exchange that carried it (every field host-attested). */
@@ -118,6 +136,7 @@ export function settleIdentityBindingRound(
       bindingExchangeId: probe.exchangeId,
       selfReadExchangeId: afterRead.exchangeId,
       victimIdentifiers: [],
+      attestedPrincipalDigests: roundAttestedPrincipals(core),
     },
   })
   const resolvedPath = normalizePathTemplate(probe.path)

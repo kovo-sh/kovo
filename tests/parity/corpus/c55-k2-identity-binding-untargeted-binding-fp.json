@@ -328,7 +328,10 @@
           "victimPrincipal": "alice",
           "credentialOwner": "mallory",
           "bindingExchangeId": "bind",
-          "selfReadExchangeId": "read"
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [
+            "u_alice_c5"
+          ]
         },
         "mintedCanaries": [
           {
@@ -428,7 +431,10 @@
           "victimPrincipal": "alice",
           "credentialOwner": "mallory",
           "bindingExchangeId": "bind",
-          "selfReadExchangeId": "read"
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [
+            "u_alice_c5"
+          ]
         },
         "mintedCanaries": [
           {

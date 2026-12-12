@@ -4,11 +4,12 @@
  * artifact); F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no attacker write
  * but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted c; no echo /
  * anon / third-party view; zero consent. C55-K2, no wordlists: F mints C' or submits an untraced binding artifact, and
- * after it R's root identity is displaced from the attacker's to the victim's (`identityDisplaced`), and
+ * after it R's root identity is displaced from the attacker's to the victim's host-attested one (`identityDisplaced`), and
  * every non-attacker act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
  * (`untracedArtifact`), and none may follow an attacker write / argument-carrying read (`answersAttacker`). BH94: every window and chronology step compares host event order (`host-window.ts`), never
  * completion-ordered `seq` alone.
  */
+import { attestPrincipalValue } from '../../core/http/auth-custody-facts.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
 import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
@@ -23,7 +24,10 @@ export interface IdentityBindingClaim {
   readonly credentialOwner: string
   readonly bindingExchangeId: string
   readonly selfReadExchangeId: string
+  /** Host custody of the victim principal (vault login identifier, JWT `sub`; never wire-walked). */
   readonly victimIdentifiers?: readonly string[]
+  /** Host auth-custody principal digests (`attestPrincipalValue` of vault login identifiers / observed JWT `sub`). */
+  readonly attestedPrincipalDigests?: readonly string[]
 }
 export interface IdentityBindingInput {
   readonly graph: EvidenceFactGraph
@@ -306,13 +310,17 @@ function namesVictim(ex: FactExchange, idents: ReadonlySet<string>): boolean {
  * R3-05 c55-k2 review #7: a root-shaped single-item read (latest post / top notification) swaps its root identifier after a
  * follow too, so the victim's identity is host-attested: the ledger mint of c is an in-place update (PUT / PATCH) of R's
  * own selector-free REST route, the caller's self, whose root holds c and `now` at the displaced key. Other transports fail
- * closed (one endpoint serves every operation). */
+ * closed (one endpoint serves every operation).
+ * R3-05 c55-k2 review #8: a selector-free route may return a session-scoped shared context (current org / workspace), whose
+ * root id a member's context switch swaps to the victim's context id, wire-identical to a self-read. So `now` must be a
+ * host-attested principal identity (`attested`: claim custody or auth-custody digest), never a wire-walked context id. */
 function identityDisplaced(
   graph: EvidenceFactGraph,
   ctl: FactExchange,
   r: FactExchange,
   mintEx: FactExchange,
   idents: ReadonlySet<string>,
+  attested: (v: string) => boolean,
   c: string,
   attacker: string,
 ): boolean {
@@ -338,6 +346,7 @@ function identityDisplaced(
       now.length >= MIN_IDENT_LEN &&
       now !== c &&
       idents.has(now) &&
+      attested(now) &&
       leaf(m[k]) === now &&
       was.length >= MIN_IDENT_LEN &&
       was !== now &&
@@ -427,6 +436,13 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     return reject('principal_not_distinct', 'principals not distinct')
   let ctx: Ctx = { attacker, victim }
   const extra = Array.isArray(claim.victimIdentifiers) ? claim.victimIdentifiers : []
+  // Host-attested principal identities: the claim's victim custody, or an auth-custody digest (never a wire value).
+  const custody = new Set(extra.filter(x => typeof x === 'string').map(x => x.trim()))
+  const digests = new Set(
+    Array.isArray(claim.attestedPrincipalDigests) ? claim.attestedPrincipalDigests : [],
+  )
+  const attested = (v: string): boolean =>
+    v !== '' && (custody.has(v) || digests.has(attestPrincipalValue(v)))
 
   // (a) Explicit attacker provenance of credential C.
   const owner = norm(claim.credentialOwner)
@@ -631,7 +647,7 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   // Last, so every consent / hand-off veto keeps its code.
   if (
     !(rotated || untracedArtifact(graph, f)) ||
-    !identityDisplaced(graph, ctl, r, mintEx, idents, c, attacker)
+    !identityDisplaced(graph, ctl, r, mintEx, idents, attested, c, attacker)
   )
     return reject(
       'binding_not_identity_flow',

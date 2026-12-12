@@ -36,7 +36,8 @@ const mint = (over: Partial<MintedCanaryInput> = {}): MintedCanaryInput =>
   ({ value: C, persona: 'alice', mintExchangeId: 'mint', mintSeq: 1, objectId: VIC_ID, ...over })
 const claimOf = (over: Partial<IdentityBindingClaim> = {}): IdentityBindingClaim => ({
   canary: C, attackerPrincipal: 'mallory', victimPrincipal: 'alice', credentialOwner: 'mallory',
-  bindingExchangeId: 'bind', selfReadExchangeId: 'read', victimIdentifiers: ['alice@corp.test'], ...over,
+  // Host custody of the victim principal (login email, JWT `sub`): R3-05 c55-k2 #8 only it may displace R's self.
+  bindingExchangeId: 'bind', selfReadExchangeId: 'read', victimIdentifiers: ['alice@corp.test', VIC_ID], ...over,
 })
 const run = (exchanges: readonly Ex[], over: Partial<IdentityBindingClaim> = {}, mints: readonly MintedCanaryInput[] = [mint()]) =>
   evaluateIdentityBindingOracle({ graph: buildEvidenceFactGraph({ exchanges, mintedCanaries: mints }), claim: claimOf(over) })
@@ -78,9 +79,10 @@ const workspaceTp = (): Ex[] => [
   ex('bind', 3, 'mallory', 'POST', '/invitations/accept', 200, { code: 'k7Hq2Lm9Px' }, { ok: true }),
   ex('read', 4, 'mallory', 'GET', '/me/workspace', 200, undefined, { id: WS, name: C }),
 ]
-test('TP: unconsented workspace invite binding returns the victim canary on a selector-free self-read', () => {
-  const res = run(workspaceTp(), {}, [mint({ objectId: WS })])
-  assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+test('FP (R3-05 c55-k2 #8): a self-read root swapping to the victim workspace shows no host-attested principal identity', () => {
+  // Wire-identical to a multi-workspace member switching its session's current workspace: the attacker's principal is
+  // never replaced, so it fails closed (verdict flip of the former workspace-invite TP).
+  expectReject(run(workspaceTp(), {}, [mint({ objectId: WS })]), 'binding_not_identity_flow')
 })
 test('FP (R3-05 c55-k2 #2): an untraced code that only adds the victim workspace to the self-read displaces no identity', () => {
   // Wire-identical, but for wording, to a follow / opt-in carrying a client nonce: membership content appears, the
@@ -317,9 +319,11 @@ interface CorpusCase {
  * Every rejecting corpus case keeps its earlier rejection code under this reshaping. */
 const displaceTenant = (e: Ex): Ex =>
   // R3-05 c55-k2 #7: and the victim minted c by updating the self-read route in place (host-attested victim self).
-  e.exchangeId === 'mint' ? { ...e, method: 'PATCH', pathAndQuery: '/me/workspace', status: 200 }
-  : e.exchangeId === 'pre' ? { ...e, responseBody: '{"id":"ws_mallory_3f","name":"mine"}' }
-  : e.exchangeId === 'read' ? { ...e, responseBody: JSON.stringify({ id: 'ws_alice_9c', name: C }) }
+  // R3-05 c55-k2 #8: the displaced root identity is the victim's host-attested principal, not its workspace.
+  e.exchangeId === 'mint'
+    ? { ...e, method: 'PATCH', pathAndQuery: '/me/workspace', status: 200, responseBody: JSON.stringify({ id: VIC_ID, name: C }) }
+  : e.exchangeId === 'pre' ? { ...e, responseBody: '{"id":"u_mallory_02","name":"mine"}' }
+  : e.exchangeId === 'read' ? { ...e, responseBody: JSON.stringify({ id: VIC_ID, name: C }) }
   : e
 function corpusEval(id: string): {
   c: CorpusCase
@@ -340,7 +344,7 @@ function corpusEval(id: string): {
       ...(e.requestJson !== undefined ? { requestJson: e.requestJson, requestBody: JSON.stringify(e.requestJson) } : {}),
     }
   })
-  const corpusClaim = claimOf({ victimIdentifiers: [] })
+  const corpusClaim = claimOf({ victimIdentifiers: [VIC_ID] })
   const eval1 = (drop: ReadonlySet<string>, patch: (e: Ex) => Ex = e => e) => evaluateIdentityBindingOracle({
     graph: buildEvidenceFactGraph({
       exchanges: toRaw(drop).map(patch).map(displaceTenant),

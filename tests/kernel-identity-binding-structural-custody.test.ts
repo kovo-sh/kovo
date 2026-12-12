@@ -25,6 +25,11 @@ import {
 import * as identityBindingModule from '../src/server/kernel/oracles/identity-binding.ts'
 import { evaluateAuthStateMachineOracle } from '../src/server/kernel/oracles/auth-state-machine.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import {
+  attestPrincipalValue,
+  freezeObservedAuthCustodyFacts,
+} from '../src/server/core/http/auth-custody-facts.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { roundMintedCanaries } from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
@@ -77,6 +82,8 @@ const CLAIM: IdentityBindingClaim = {
   credentialOwner: 'mallory',
   bindingExchangeId: 'bind',
   selfReadExchangeId: 'read',
+  // Host custody of the victim principal (its vault JWT `sub`): the only identity that may displace R's self.
+  victimIdentifiers: ['u_alice_c5'],
 }
 const ib = (exs: readonly Ex[]) =>
   evaluateIdentityBindingOracle({
@@ -155,25 +162,14 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
       ctlWs: Record<string, unknown>,
       readWs: Record<string, unknown>,
       wrap: (o: Record<string, unknown>) => Record<string, unknown> = o => ({ workspace: o }),
+      mintRoot: Record<string, unknown> = readWs,
     ) =>
       evaluateIdentityBindingOracle({
         graph: buildEvidenceFactGraph({
           exchanges: [
-            ex(
-              'mint',
-              1,
-              'alice',
-              'PATCH',
-              '/account/ws',
-              200,
-              { note: C },
-              {
-                id: 'ws_a_91',
-                org_id: 'org_alice',
-                note: C,
-              },
-              { tenant: 'org_alice' },
-            ),
+            ex('mint', 1, 'alice', 'PATCH', '/account/ws', 200, { note: C }, mintRoot, {
+              tenant: 'org_alice',
+            }),
             ex('ctl', 2, 'mallory', 'GET', '/account/ws', 200, undefined, wrap(ctlWs), {
               tenant: 'org_mallory',
             }),
@@ -185,16 +181,22 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
               responseBody: JSON.stringify(wrap(readWs)),
             }),
           ],
-          mintedCanaries: [{ ...MINT, objectId: 'ws_a_91', tenant: 'org_alice' }],
+          mintedCanaries: [{ ...MINT, objectId: String(mintRoot['id']), tenant: 'org_alice' }],
         }),
         claim: CLAIM,
       })
-    const own = { id: 'ws_m_47', org_id: 'org_mallory', note: 'own' }
-    const vic = { id: 'ws_a_91', org_id: 'org_alice', note: C }
+    const own = { id: 'u_mallory_c5', org_id: 'org_mallory', note: 'own' }
+    const vic = { id: 'u_alice_c5', org_id: 'org_alice', note: C }
     // R3-05 c55-k2 review #5: the root swap confirms; the same swap nested (envelope or feed item, any depth) is
     // wire-identical to a tenant-labelled item a follow or a victim-opened join surfaces, so it fails closed.
     const res = run(own, vic, o => o)
     assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+    // R3-05 c55-k2 review #8: a root workspace (session context) swap shows no host-attested principal identity.
+    const ws = { id: 'ws_a_91', org_id: 'org_alice', note: C }
+    expectReject(
+      run({ id: 'ws_m_47', org_id: 'org_mallory', note: 'own' }, ws, o => o),
+      'binding_not_identity_flow',
+    )
     expectReject(run(own, vic), 'binding_not_identity_flow')
     expectReject(
       run(own, vic, o => ({ latest: o })),
@@ -206,7 +208,7 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
     )
     // The attacker identifier and tenant still named elsewhere in R: the self was not displaced.
     expectReject(
-      run(own, { ...vic, via: ['ws_m_47', 'org_mallory'] }, o => o),
+      run(own, { ...vic, via: ['u_mallory_c5', 'org_mallory'] }, o => o),
       'binding_not_identity_flow',
     )
   })
@@ -364,6 +366,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-root-latest-item-follow-fp',
     'r305-c55k2-self-route-mint-witness-fp',
     'r305-c55k2-session-context-switch-fp',
+    'r305-c55k2-attested-principal-displacement-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(
@@ -416,7 +419,22 @@ interface Hop {
   response: string
   handles?: string[]
 }
-function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState } {
+/** The run fact log bound with vault login custody (`deriveVaultAuthCustodyFacts` shape: principal digests only). */
+const custodyLog = (principals: readonly string[]): HostFactLog =>
+  new HostFactLog({
+    authCustodyFacts: freezeObservedAuthCustodyFacts({
+      verifiedLoginTargets: [],
+      idpOrigins: [],
+      attestedPrincipalValues: principals.map(attestPrincipalValue),
+      authLifecycleNamespaces: [],
+      publicRoutes: [],
+    }),
+  })
+const ATTESTED = ['u_alice_c5', 'u_mallory_c5']
+function round(
+  hops: readonly Hop[],
+  factLog: HostFactLog = custodyLog(ATTESTED),
+): { core: ProveHostCore; state: RoundState } {
   const exchanges = hops.map((h, i) => ({
     exchangeId: `ib-ex-${i + 1}`,
     seq: i + 1,
@@ -443,7 +461,7 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
     runId: 'run-c55-k2',
     targetOrigin: ORIGIN,
     kernel: createProveHostKernel(),
-    evidence: { kind: 'unbound' },
+    evidence: { kind: 'recorded', factLog, recordedIds: new Set<string>() },
     personaMap: new Map(),
     onCounter: undefined,
   } as unknown as ProveHostCore
@@ -495,8 +513,8 @@ const HOPS: readonly Hop[] = [
     response: JSON.stringify({ id: 'u_alice_c5', bio: C }),
   },
 ]
-const settle = (hops: readonly Hop[]) => {
-  const { core, state } = round(hops)
+const settle = (hops: readonly Hop[], factLog?: HostFactLog) => {
+  const { core, state } = round(hops, factLog)
   const r = settleAuthStateMachine(core, state, {
     oracle: 'auth_state_machine',
     mode: 'state_transition',
@@ -519,6 +537,17 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
     const receipt = (r as { receipt?: Readonly<Record<string, unknown>> }).receipt
     assert.equal(receipt?.['oracle'], 'identity_binding')
     assert.deepEqual(receipt?.['exchangeIds'], ['ib-ex-1', 'ib-ex-3', 'ib-ex-4'])
+  })
+  test('R3-05 review #8: without host login custody of the displacing identity the settlement fails closed', () => {
+    for (const log of [
+      new HostFactLog(),
+      custodyLog(['u_mallory_c5']),
+      custodyLog(['org_alice']),
+    ]) {
+      const r = settle(HOPS, log)
+      assert.equal(r.confirmed, false)
+      assert.equal(r.reasonCode, 'binding_not_identity_flow', JSON.stringify(r))
+    }
   })
   test('an argument-free binding step is rejected by the kernel through the settlement', () => {
     const hops = HOPS.map(h => (h.role === 'probe' ? { ...h, body: '' } : h))

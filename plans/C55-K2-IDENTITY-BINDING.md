@@ -213,3 +213,61 @@ update of R's route. The nested-pin TP twins are reshaped the same way.
 Model assumption (advisory, like the RFC 9110 GET-safety note above): a server whose selector-free route serves a
 caller's PUT / PATCH but answers GET with another principal's object (for example, a followed principal's status) is
 outside the oracle's model. Such a server breaks resource identity on that route.
+
+## R3-05 review #8: a session context switch is no principal displacement
+
+The reviewer found that the review #7 witness still let a selector-free route returning a session-scoped shared
+context (current org / workspace / project) stand in for the caller's self. A member of several contexts who switches
+its session's current context (F) sees R's root identifier swap from its own context id to the victim's context id,
+which is walked from the mint response, while c sits in the shared context the victim updated in place. Three variants
+that main rejects all confirmed: a switch by an id the attacker's own context list showed, by an out-of-band-known slug,
+and by a token-shaped ref. The token-ref variant matches the `/me` TP twin on the wire apart from route wording. Pin
+(reviewer): `r305-c55k2-session-context-switch-fp`.
+
+Fix: the identifier that displaces R's self must be a **host-attested principal identity**, never a value walked from
+the wire. `identityDisplaced` now also requires `attested(now)`. A value is attested when it is in the claim's victim
+custody (`victimIdentifiers`: vault login identifier, JWT `sub`), or when its `attestPrincipalValue` digest is in
+`attestedPrincipalDigests`. That field is the run fact log's auth custody (`HostFactLog.authCustody()`, bound from the
+vault personas' login identifiers or the observed login JWT `sub`). The prove-host settlement forwards those digests;
+when no custody is bound it passes `[]`, so the round fails closed at `binding_not_identity_flow`. Matching is exact, so
+a case variant of the shown id is not attested. A context id is never a principal identity, so all three reviewer
+variants reject. They also reject when custody of the victim principal is present.
+
+Author pin: `r305-c55k2-attested-principal-displacement-fp`. Every rejecting variant carries host custody, so each
+rejection follows from what custody attests, not from custody being absent:
+
+- a workspace switch with the victim principal in plaintext custody;
+- an org switch with both login digests bound;
+- a `/me` swap whose custody attests only the attacker;
+- custody that names a case variant of the shown id.
+
+TP twins: the `/me` swap with login-custody digests, and the same swap with plaintext victim custody. Mutation check:
+with `attested(now)` dropped, every rejecting variant in the reviewer pin, the author pin and the two flipped nested
+cases confirms.
+
+Verdict flips (all fail closed at `binding_not_identity_flow`; each was a root context swap with no principal identity):
+
+- The TP twin `tp-root-self-read-attested-tenant-swap` of `r305-c55k2-nested-self-envelope-unattested-swap-fp` and of
+  `r305-c55k2-nested-self-read-item-fails-closed-fp` is a root `/account/workspace` swap (`ws_m_*` -> `ws_a_*`). It is
+  now the rejecting case `root-workspace-context-swap-without-principal-identity`. A new TP twin,
+  `tp-root-principal-self-read-swap`, swaps the principal on `/account`.
+- The synthetic K4 workspace-invite TP (`/me/workspace` swapping workspace ids) now expects a rejection. The metamorphic
+  `k4-workspace-invite-binding` case now displaces the principal id. The K4 corpus discrimination twins
+  (`displaceTenant`) now displace the victim principal instead of the workspace.
+- Every other corpus or unit TP twin gains the victim's host custody (its JWT `sub`, the displaced id) in
+  `victimIdentifiers`. Its shape is unchanged.
+
+The metamorphic gate gains a `b:victim_principal_custody` ablation: emptying the custody flips every K4 TP. Golden
+`account-link-unverified-email-merge-tp` (whose bindings carry the victim login email, which R now shows at `email`)
+still confirms, and so do the out-of-lease K4 suites (`kernel-auth-state-machine`, `identity-binding-control-straddle`).
+
+Audit: every other rejecting identity-binding corpus case still rejects with its pinned code when **every** victim wire
+identifier is attested. Those rejections therefore do not depend on custody.
+
+Open residual (advisory, model limit): a shared context whose root carries its owner's login identity at an identifier
+key (for example an org `email` equal to the owner's login email) is still wire-identical to a principal self-read after
+a context switch. The witness shows that R's root identity became the victim principal's host-attested identity. It
+cannot show whether the route returns the caller or the caller's current context. Closing this would need a
+session-principal witness bound to the credential (for example, a rotated C' whose attested `sub` is the victim's). The
+attacker side of the swap (`was`) is still structural (seen on no non-attacker exchange), because out-of-lease callers
+supply victim custody only.
