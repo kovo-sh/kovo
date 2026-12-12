@@ -1,0 +1,204 @@
+/**
+ * `LabRunner` service-launch helpers (c58 cutover): the image a lab service runs, and the boot write-ahead ledger.
+ *
+ * - No raw repo bind mount ever reaches a lab container. A service that runs a kovo-resolved process (a command or an
+ *   entrypoint) on a declared base image gets the sanitized repo copy baked into a run-scoped overlay image
+ *   (`COPY . /app`) through the same air-gapped `buildLabImageBuildArgs` path as a target Dockerfile: `--network none`,
+ *   anonymous engine config, sanitized-context check, `dev.kovo.run` label (teardown and recovery reap it). A patch
+ *   swap re-runs this on the patched copy, so the swapped container starts from a fresh overlay. A service that runs
+ *   its image's own process (no command, no entrypoint) starts from the declared image with no repo at all.
+ * - Boot launches name each container in the run's write-ahead record BEFORE `docker run` (`supervisorLaunchLedger`
+ *   over the supervisor's boot claim); a failed boot un-names a container only once its removal is confirmed, so a
+ *   clean failure leaves an empty record (dropped by `clearBooting`) while a retained container stays named for
+ *   `recoverAll()`.
+ */
+import { randomBytes } from 'node:crypto'
+import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import type { ContainerSupervisor, LabContainerStore } from '../sandbox/container-supervisor.ts'
+import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
+import { buildLabImageBuildArgs } from './lab-build-executor.ts'
+import { resolveStartCommand } from './lab-proxy-relay.ts'
+import { assertSafeLabImageReference } from './lab-proxy-spec.ts'
+import type { DockerRunner, LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
+import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
+import { supervisorLaunchLedger, writeOwnerOnlyFile } from './lab-service-launcher.ts'
+
+/** In-image path of the baked repo copy (the image `WORKDIR`); resolved start commands address it. */
+const LAB_OVERLAY_APP_DIR = '/app'
+const LAB_FALLBACK_BASE_IMAGE = 'node:24-bookworm-slim'
+
+export interface LabServiceImageInput {
+  readonly docker: DockerRunner
+  readonly runId: string
+  /** Sanitized, disk-backed repo copy (`stageSanitizedRepo`); the only build context a lab image ever reads. */
+  readonly sanitizedRepoDir: string
+  readonly service: LabServiceSpec
+  readonly labConfig: LabConfig
+  readonly isPrimary: boolean
+  /** Engine-safe image tag every image this service builds is pushed to (`kovo-lab-img-<svc>-<id>:local`). */
+  readonly imageTag: string
+  /** Per-build deadline (operator `labConfig.buildTimeoutMs`, else the runner default). */
+  readonly buildTimeoutMs: number
+  readonly signal: AbortSignal | undefined
+}
+
+export interface LabServiceImage {
+  /** Image `docker run` starts (a built tag, or the declared image when nothing was built). */
+  readonly imageName: string
+  /** Image the operator declared (database detection keys on it), or the built tag for a target Dockerfile. */
+  readonly declaredImage: string
+  readonly builtImage: boolean
+  readonly cmd: string[]
+  readonly entrypoint: string | undefined
+}
+
+function commandArgv(raw: LabServiceSpec['command']): string[] {
+  if (Array.isArray(raw)) return [...raw]
+  return typeof raw === 'string' && raw.trim() ? ['sh', '-c', raw.trim()] : []
+}
+
+async function runLabImageBuild(input: LabServiceImageInput, dockerfile: string): Promise<void> {
+  const buildSignal = AbortSignal.any([
+    AbortSignal.timeout(input.buildTimeoutMs),
+    ...(input.signal ? [input.signal] : []),
+  ])
+  const argv = buildLabImageBuildArgs({
+    dockerfile,
+    imageName: input.imageTag,
+    contextDir: input.sanitizedRepoDir,
+    runId: input.runId,
+  })
+  await input.docker(argv, buildSignal)
+}
+
+/**
+ * Bake the sanitized repo into `FROM <base>` under {@link LAB_OVERLAY_APP_DIR}. The generated Dockerfile and its
+ * empty Dockerfile-scoped ignore file (which supersedes the target's own `.dockerignore`, so the image holds exactly
+ * the sanitized tree) are exclusive `0600` creates removed as soon as the build returns.
+ */
+async function buildLabRepoOverlay(input: LabServiceImageInput, base: string): Promise<void> {
+  const dockerfile = join(
+    input.sanitizedRepoDir,
+    `kovo-lab-overlay-${randomBytes(6).toString('hex')}.Dockerfile`,
+  )
+  const ignoreFile = `${dockerfile}.dockerignore`
+  try {
+    writeOwnerOnlyFile(ignoreFile, '')
+    writeOwnerOnlyFile(
+      dockerfile,
+      `FROM ${base}\nCOPY . ${LAB_OVERLAY_APP_DIR}\nWORKDIR ${LAB_OVERLAY_APP_DIR}\n`,
+    )
+    await runLabImageBuild(input, dockerfile)
+  } finally {
+    rmSync(dockerfile, { force: true })
+    rmSync(ignoreFile, { force: true })
+  }
+}
+
+function targetDockerfile(input: LabServiceImageInput): string | undefined {
+  const { service, labConfig, isPrimary } = input
+  if (service.dockerfile) return service.dockerfile
+  if (!isPrimary) return undefined
+  if (labConfig.dockerfile) return labConfig.dockerfile
+  const declaresProcess =
+    service.image || service.command || service.startCommand || labConfig.startCommand
+  if (declaresProcess || labConfig.image) return undefined
+  return existsSync(join(input.sanitizedRepoDir, 'Dockerfile')) ? 'Dockerfile' : undefined
+}
+
+/** Resolve (and build, when needed) the image one lab service runs; every build is air-gapped and run-labelled. */
+export async function resolveLabServiceImage(
+  input: LabServiceImageInput,
+): Promise<LabServiceImage> {
+  const { service, labConfig, isPrimary, sanitizedRepoDir } = input
+  const rawEntrypoint = service.entrypoint
+  const entrypointArgv = Array.isArray(rawEntrypoint)
+    ? rawEntrypoint
+    : typeof rawEntrypoint === 'string' && rawEntrypoint.trim()
+      ? [rawEntrypoint.trim()]
+      : []
+  const withEntrypointTail = (cmd: string[]) => [...entrypointArgv.slice(1), ...cmd]
+  const entrypoint = entrypointArgv[0]
+  let cmd = commandArgv(
+    service.command ?? service.startCommand ?? (isPrimary ? labConfig.startCommand : undefined),
+  )
+
+  const dockerfileRel = targetDockerfile(input)
+  if (dockerfileRel) {
+    const dockerfileFull = safeResolveUnderRoot(sanitizedRepoDir, dockerfileRel)
+    if (!existsSync(dockerfileFull)) throw new Error(`Lab Dockerfile not found: ${dockerfileRel}`)
+    await runLabImageBuild(input, dockerfileFull)
+    const tag = input.imageTag
+    return {
+      imageName: tag,
+      declaredImage: tag,
+      builtImage: true,
+      cmd: withEntrypointTail(cmd),
+      entrypoint,
+    }
+  }
+
+  let base: string
+  if (service.image || service.command || service.startCommand) {
+    base = service.image || labConfig.image || LAB_FALLBACK_BASE_IMAGE
+    if (cmd.length === 0 && isPrimary)
+      ({ image: base, cmd } = resolveStartCommand(sanitizedRepoDir, { ...labConfig, image: base }))
+  } else {
+    ;({ image: base, cmd } = resolveStartCommand(sanitizedRepoDir, labConfig))
+  }
+  base = assertSafeLabImageReference(base, `lab service "${service.name}"`)
+  if (cmd.length === 0 && entrypoint === undefined) {
+    return { imageName: base, declaredImage: base, builtImage: false, cmd: [], entrypoint }
+  }
+  await buildLabRepoOverlay(input, base)
+  return {
+    imageName: input.imageTag,
+    declaredImage: base,
+    builtImage: true,
+    cmd: withEntrypointTail(cmd),
+    entrypoint,
+  }
+}
+
+/**
+ * Name a booting run's container in its write-ahead record before `docker run`. A patch swap of an active run holds
+ * no boot claim: `persistState` rewrites its record once the swap lands, and the `dev.kovo.run` label covers the gap.
+ */
+export function writeAheadLabContainer(
+  supervisor: ContainerSupervisor,
+  runId: string,
+  containerName: string,
+): void {
+  if (supervisor.isBooting(runId))
+    supervisorLaunchLedger(supervisor).writeAhead(runId, containerName)
+}
+
+/**
+ * Remove lab containers (concurrently), then un-name from this owner's write-ahead record every one Docker no longer
+ * holds (one record rewrite, so concurrent removals never race on it); a retained container stays named for recovery.
+ */
+export async function reapLabLaunchContainers(
+  supervisor: ContainerSupervisor,
+  storage: LabContainerStore | undefined,
+  runId: string,
+  containerNames: readonly string[],
+): Promise<void> {
+  const outcomes = await Promise.all(
+    containerNames.map(async name => {
+      supervisor.markContainerOrphaned(storage, runId, name)
+      return { name, outcome: await supervisor.removeContainerOutcome(storage, runId, name) }
+    }),
+  )
+  const gone = new Set(
+    outcomes.filter(({ outcome }) => outcome !== 'retained').map(({ name }) => name),
+  )
+  const record = readLabRunRecord(supervisor.stateDir, runId)
+  if (record === null || record.pid !== supervisor.ownerPid) return
+  if (!record.containerNames.some(name => gone.has(name))) return
+  writeLabRunRecord(supervisor.stateDir, {
+    ...record,
+    containerNames: record.containerNames.filter(name => !gone.has(name)),
+    updatedAt: Date.now(),
+  })
+}

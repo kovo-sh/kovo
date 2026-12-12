@@ -939,7 +939,9 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
       assert.ok(rebuildRun.args.includes('--pull=never'))
       const rebuildSep = rebuildRun.args.indexOf('--')
       assert.ok(rebuildSep > 0)
-      assert.equal(rebuildRun.args[rebuildSep + 1], 'node:24-bookworm-slim')
+      // No repo bind mount: the patched copy is baked into a fresh air-gapped overlay image of the declared base.
+      assert.match(rebuildRun.args[rebuildSep + 1] ?? '', /^kovo-lab-img-app-[0-9a-f]{10}:local$/)
+      assert.ok(!rebuildRun.args.some(arg => arg.includes('target=/app')), 'rebuild never bind-mounts the repo')
       assert.equal(rebuildRun.args[rebuildRun.args.indexOf('--user') + 1], DEFAULT_UNPRIVILEGED_LAB_USER)
 
       await runner.stopLabTarget('run-r2c1-valid')
