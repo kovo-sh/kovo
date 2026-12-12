@@ -434,6 +434,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-canary-seed-collateral-delete-referenced-id-fp': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
   },
+  // R3-05 review: the collateral id is named only by the victim's create request (mint exchange in the transcript).
+  'r305-review-tenancy-collateral-delete-mint-parent-fp': {
+    mode: 'delete', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
+  },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },

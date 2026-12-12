@@ -206,6 +206,29 @@ describe('collateral own-object delete', () => {
     assert.equal(code(otherMethod), 'intervening_mutation')
   })
 
+  it('R3-05 review: an id named by any victim-tenant exchange or the probe response stays vetoed', () => {
+    const mintNames = tex({ ...mint, requestBody: { text: CANARY, parentId: NOTE_B } })
+    const viaMint = {
+      ...deleteInput({ extra: [collateral()] }),
+      transcript: [mintNames, collateral()],
+    }
+    assert.equal(code(viaMint), 'intervening_mutation')
+    const list = tex({
+      exchangeId: 'list',
+      seq: 3,
+      method: 'GET',
+      path: '/api/notes',
+      ...ownerA,
+      responseJson: [note(NOTE_A, { parentId: NOTE_B })],
+    })
+    assert.equal(code(deleteInput({ extra: [list, collateral()] })), 'intervening_mutation')
+    const echoed = probe({ responseJson: { deleted: true, parentId: NOTE_B } })
+    assert.equal(
+      code(deleteInput({ probe: echoed, extra: [collateral()] })),
+      'intervening_mutation',
+    )
+  })
+
   it('clean twins with the collateral delete still reject (0 FP)', () => {
     const denied = deleteInput({
       probe: probe({ status: 403, responseJson: { error: 'forbidden' } }),

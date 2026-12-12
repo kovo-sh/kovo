@@ -1099,8 +1099,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
 /**
  * TENANCY-CANARY-SEEDS-WRITE-PUB: in a non-peer delete round, the attacker's bare same-method REST delete of the probe
  * path with exactly ONE other path segment (another object; no query / body) leaves the window veto only when it never
- * names a victim target / canary and its id is seen in no victim-side view (cascade parent, alias). Non-REST, encoded
- * or dot-segment ids and every victim-referenced id stay vetoed (fail closed).
+ * names a victim target / canary and its id is seen in no victim-tenant exchange nor the probe (cascade parent, alias).
+ * Non-REST, encoded or dot-segment ids and every victim-referenced id stay vetoed (fail closed).
  */
 function collateralOwnDelete(
   graph: EvidenceFactGraph,
@@ -1113,7 +1113,18 @@ function collateralOwnDelete(
   const probe = input.probeExchange,
     pf = graph.exchangesById.get(oracleFactId(probe))
   if (input.mode !== 'delete' || peer || !pf) return false
-  const victimViews = [...opt(input.beforeReadExchange), ...opt(input.victimSetupExchange)]
+  // Every authenticated victim-tenant exchange (mint body, list reads, readbacks) plus the probe's own response.
+  const vt = normStr(input.beforeReadExchange?.actorTenant)
+  const victimViews = [
+    probe,
+    ...[
+      ...opt(input.beforeReadExchange),
+      ...opt(input.victimSetupExchange),
+      ...opt(input.afterReadExchange),
+      ...(input.controlExchanges ?? []),
+      ...(input.transcript ?? []),
+    ].filter(v => !isAnonExchange(v) && vt !== '' && normStr(v.actorTenant) === vt),
+  ]
   const own = ef.pathAndQuery.split('/'),
     pr = pf.pathAndQuery.split('/'),
     ids = own.filter((seg, i) => seg !== pr[i]),
@@ -1122,7 +1133,7 @@ function collateralOwnDelete(
       return !vf || rawResponseContainsCanary(v, t) || requestContainsLiteral(vf, t)
     }
   return (
-    victimViews.length > 0 &&
+    vt !== '' &&
     !isAnonExchange(ex) &&
     normStr(ex.actorTenant) === normStr(probe.actorTenant) &&
     normStr(ex.actorPersona) === normStr(probe.actorPersona) &&
