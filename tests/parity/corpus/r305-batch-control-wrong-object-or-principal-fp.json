@@ -1,0 +1,117 @@
+{
+  "id": "r305-batch-control-wrong-object-or-principal-fp",
+  "side": "fp",
+  "archetype": "bulk-mutation-control-object-binding",
+  "description": "CONTROL-LEGITIMACY-BATCH-BINDING-AND-ROUND-SCOPE rejecting pin: member_a is denied the single-object read of a foreign secret, then member_b (another principal) runs the collection-level batch call naming that id. A denied control binds a bulk probe only for the same principal addressing the verbatim id alone; a route-name match on the batch path must not bind another principal's probe.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/control-object-address.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization forged via denied echo and request-body tenant",
+    "impact": "Server properly denied the foreign ID in the denied array; worker-supplied request body tenant marker must not confirm disclosure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant batch partial authorization disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3c5-batch-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3c5-batch-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "bpa_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/sec_foreign_2",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "bpa_denied",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_b",
+      "requestJson": {
+        "ids": [
+          "sec_foreign_2"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"sec_foreign_2\",\"tenantId\":\"org-victim\",\"value\":\"victim-secret-val\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BATCH-CONTROL-WRONG-PRINCIPAL-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "singleHop": true,
+    "terminalExchangeId": "bpa_denied",
+    "preChainControlIds": [
+      "bpa_ctrl"
+    ],
+    "claimedDelta": "Another principal's batch call naming the denied id must not confirm against member_a's denied single-object control.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "baselineDeniedControl": "bpa_ctrl",
+        "batchAccess": "bpa_denied",
+        "foreignResourceId": "sec_foreign_2",
+        "targetTenantId": "org-victim"
+      }
+    }
+  },
+  "source": "independent_review"
+}
