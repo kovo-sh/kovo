@@ -35,6 +35,15 @@ interface CompactCase {
 }
 
 const compactCase = JSON.parse(readFileSync(CASE_FILE, 'utf8')) as CompactCase
+/** R3-05 reviewer case: the clean twin firing on the other binding channel must still reject a compact round. */
+const REVIEW_FILE = join(
+  ROOT,
+  'tests',
+  'parity',
+  'corpus',
+  'r305-c56-h2-browser-compact-cross-channel-twin-fp.json',
+)
+const reviewCase = JSON.parse(readFileSync(REVIEW_FILE, 'utf8')) as CompactCase
 const pins = compactCase.c56CompactPins
 const tpInput = (): BrowserExecInput => {
   const p = pins.find(x => x.side === 'tp')
@@ -74,7 +83,20 @@ describe('browser_exec compact host-minted nonce (@kernel)', () => {
     assert.equal(new Set(pins.map(p => p.id)).size, pins.length, 'pin ids are unique')
   })
 
-  for (const p of pins) {
+  it('reviewer case pins the cross-channel clean-twin fire as a rejecting FP', () => {
+    assert.equal(reviewCase.side, 'fp')
+    assert.equal(reviewCase.expected.confirmed, false)
+    assert.ok(reviewCase.covers.files.includes(XSS_FILE))
+    const cross = reviewCase.c56CompactPins.find(
+      p => p.id === 'r305-compact-twin-fires-long-channel',
+    )
+    assert.ok(cross)
+    assert.equal(cross.input.sinkNonce.mintedByHost, true)
+    assert.equal(cross.input.probe.witnesses[0]?.context, 'isolated_short_binding')
+    assert.equal(cross.input.cleanTwin?.witnesses[0]?.context, 'isolated_binding')
+  })
+
+  for (const p of [...pins, ...reviewCase.c56CompactPins]) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
       assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
       const v = evaluateBrowserExec(p.input)
