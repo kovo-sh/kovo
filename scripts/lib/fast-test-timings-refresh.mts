@@ -9,9 +9,9 @@
  *
  * `run-fast-tests.sh --update-timings-seed` reuses `mergeTimingsSeed` + `writeTimingsSeedAtomic`.
  *
- * CLI: node scripts/lib/fast-test-timings-refresh.mts [--log-dir <dir>] [--last <n>] [--seed <path>] [--repo <root>]
+ * CLI: node scripts/lib/fast-test-timings-refresh.mts [--log-dir <dir>] --last <n> [--seed <path>] [--repo <root>]
  *   --log-dir  default $KOVO_MERGE_LOG_DIR, else <kovo gate state dir>/merge-logs (~/.config/kovo/merge-logs)
- *   --last     number of most recent passing logs to use (default 10)
+ *   --last     number of most recent passing logs to use (required; operator-chosen window)
  * Exits 1 when no passing log with GATE_FILE_MS data is found (nothing is written).
  */
 import { randomUUID } from 'node:crypto'
@@ -32,7 +32,6 @@ import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
 export const TIMINGS_SEED_REL = 'scripts/fast-test-timings.json'
 const SEED_GRANULARITY_MS = 100
-const DEFAULT_LAST_LOGS = 10
 const SUMMARY_RE = /^Fast-test summary \([^)]*\): \d+\/\d+ files passed, (\d+) failed/gm
 
 /** Seed entry value: 100ms granularity, never below 100ms (keeps diffs small, avoids 0-weight files). */
@@ -170,16 +169,16 @@ function main(argv: string[]): number {
     if (v === undefined) throw new Error(`${name} requires a value`)
     return v
   }
-  const repoRoot = resolve(arg('--repo') ?? process.cwd())
-  const logDir = resolve(
-    arg('--log-dir') ??
-      (process.env.KOVO_MERGE_LOG_DIR?.trim() ||
-        join(resolveKovoStatePath('gate', process.env), 'merge-logs')),
-  )
-  const last = Number(arg('--last') ?? DEFAULT_LAST_LOGS)
-  if (!Number.isInteger(last) || last < 1) throw new Error('--last must be a positive integer')
-  const seedPath = resolve(arg('--seed') ?? join(repoRoot, TIMINGS_SEED_REL))
   try {
+    const repoRoot = resolve(arg('--repo') ?? process.cwd())
+    const logDir = resolve(
+      arg('--log-dir') ??
+        (process.env.KOVO_MERGE_LOG_DIR?.trim() ||
+          join(resolveKovoStatePath('gate', process.env), 'merge-logs')),
+    )
+    const last = Number(arg('--last'))
+    if (!Number.isInteger(last) || last < 1) throw new Error('--last must be a positive integer')
+    const seedPath = resolve(arg('--seed') ?? join(repoRoot, TIMINGS_SEED_REL))
     const r = refreshTimingsSeed({ logDir, last, seedPath, repoRoot })
     console.log(
       `Updated ${seedPath} from ${r.logs.length} log(s): ${r.measured} measured, ${r.kept} kept, ${r.pruned} pruned`,

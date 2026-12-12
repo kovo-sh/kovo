@@ -117,7 +117,7 @@ test('CLI end to end: newest passing logs only, median, prune, schema', () => {
   })
   const empty = spawnSync(
     process.execPath,
-    [SCRIPT, '--log-dir', join(root, 'none'), '--repo', root],
+    [SCRIPT, '--log-dir', join(root, 'none'), '--last', '3', '--repo', root],
     {
       encoding: 'utf8',
       timeout: 4000,
