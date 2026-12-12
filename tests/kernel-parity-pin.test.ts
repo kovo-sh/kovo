@@ -247,6 +247,8 @@ interface TenancyPin {
   seq?: Readonly<Record<string, number>>
   /** C53 R3-05 review: host fact-log stamps (`TenancyCanaryExchange.factLogSeq`) per exchange id. */
   factLogSeq?: Readonly<Record<string, number>>
+  /** TENANCY-HTML-PRG-CREATED-ID: broker credential fingerprints (`TenancyCanaryExchange.credentialFingerprint`) per exchange id. */
+  fingerprints?: Readonly<Record<string, string>>
   /** pmr-23f69465a817 R3-05 review: a stray runtime `format` key on the victim mint record (the deleted formatted-seed trigger). */
   strayMintFormat?: string
 }
@@ -387,6 +389,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r3-05-tenancy-created-id-bearer-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-client-slug-echo-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-prior-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // TENANCY-HTML-PRG-CREATED-ID: a server-rendered PRG to an id an earlier owner page already linked never binds.
+  'r305-tenancy-html-prg-existing-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
   // TENANCY-HANDLE-SQUAT S1: a predicted Location id stays unbound for tenancy_canary (non-interference pin).
   'tenancy-handle-squat-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: the attacker planted the victim canary into its own same-handle object (provenance tainted).
@@ -1032,7 +1039,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const cfg = TENANCY_PINS[c.id]!
   const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
     const t = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1), fl = cfg.factLogSeq?.[ex.id]
-    return fl === undefined ? t : { ...t, factLogSeq: fl }
+    const fp = cfg.fingerprints?.[ex.id], tf = fp === undefined ? t : { ...t, credentialFingerprint: fp }
+    return fl === undefined ? tf : { ...tf, factLogSeq: fl }
   })
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
   const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!

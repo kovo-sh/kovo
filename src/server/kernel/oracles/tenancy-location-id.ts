@@ -14,10 +14,16 @@
  * Callers must still tie the id to a record carrying the victim canary: a fresh static view segment (`/posts/recent`)
  * passes every check above.
  * No slug normalization: the id is the exact raw path segment. Pure, deterministic, zero I/O.
+ * `extractPrgRedirectId` is the narrower server-rendered PRG sibling (`POST -> 302 Location: /edit/4/?language=en`): the id may
+ * sit before a static action suffix or a query, so custody matches whole id tokens (`boundedContains`), never substrings.
  */
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { RecordedRequest } from '../support/evidence-binding.ts'
-import { exchangeNamesCreatedLocation } from '../support/typed-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  exchangeNamesCreatedLocation,
+} from '../support/typed-outcome.ts'
+import { boundedContains } from './tenancy-visibility.ts'
 
 const asciiChar = (code: number, whole: string): string =>
   code < 0x80 ? String.fromCharCode(code) : whole
@@ -78,15 +84,25 @@ function responsePlanes(f: FactExchange): (string | null)[] {
   ]
 }
 
+/** Substring match (default) or whole-id-token match (`boundedContains`) of a lowercased needle in lowercased text. */
+type Contains = (hay: string, needle: string) => boolean
+const substring: Contains = (hay, needle) => hay.includes(needle)
 /** Case-insensitive (a server may fold a client-chosen id's case): only ever removes binds. */
-const mentions = (planes: readonly (string | null)[], id: string): boolean => {
+const mentions = (
+  planes: readonly (string | null)[],
+  id: string,
+  contains: Contains = substring,
+): boolean => {
   const needle = id.toLowerCase()
-  return planes.some(
-    t =>
-      t === null ||
-      t.toLowerCase().includes(needle) ||
-      (asciiDecoded(t)?.toLowerCase().includes(needle) ?? true),
-  )
+  return planes.some(t => {
+    if (t === null) return true
+    const decoded = asciiDecoded(t)
+    return (
+      contains(t.toLowerCase(), needle) ||
+      decoded === null ||
+      contains(decoded.toLowerCase(), needle)
+    )
+  })
 }
 
 /** Host-recorded planes `exchangeMentions` scans: the request planes, the response planes, or both. */
@@ -96,13 +112,19 @@ export type MentionPlanes = 'request' | 'response' | 'all'
  * ASCII URL / JSON / HTML escapes decoded; an opaque binary body, an unserializable value or a nested escape layer counts as a
  * mention (fail closed). Linear time in the recorded bytes.
  */
-export const exchangeMentions = (f: FactExchange, id: string, planes: MentionPlanes): boolean =>
+export const exchangeMentions = (
+  f: FactExchange,
+  id: string,
+  planes: MentionPlanes,
+  contains: Contains = substring,
+): boolean =>
   mentions(
     [
       ...(planes === 'response' ? [] : requestPlanes(f, f.requestJson)),
       ...(planes === 'request' ? [] : responsePlanes(f)),
     ],
     id,
+    contains,
   )
 
 /** The single server-minted child id named by `ex`'s created-object `Location`, else `null` (see module doc). */
@@ -128,4 +150,63 @@ export function extractServerMintedLocationId(
     p => p !== ex && p.exchangeId !== ex.exchangeId && p.seq <= ex.seq,
   )
   return earlier.some(p => exchangeMentions(p, id, 'all')) ? null : id
+}
+
+/** A PRG redirect's id segment: digit-bearing, no dots or escapes. */
+const PRG_ID_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+/** Every other segment of a PRG `Location` (and of the probe's static action suffix): a digit-free static word. */
+export const PRG_STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z_-]*$/
+/** The server-minted id a PRG redirect names, and the raw `Location` path segments around it (`segments[index] === id`). */
+export interface PrgRedirectId {
+  readonly id: string
+  readonly segments: readonly string[]
+  readonly index: number
+}
+/**
+ * The server-minted object id of a server-rendered `POST -> 302 / 303` create (`Location: /edit/4/?language=en`,
+ * `/items/4/edit`), else `null`. Binds a target only, never the created state: callers must still tie the id to an owner
+ * readback of that `Location` holding the victim canary. Fails closed unless:
+ *   - the exchange is a REST `POST` Post-Redirect-Get (`exchangeIsPostRedirectGet`: `302` / `303`, not a login / SSO sink),
+ *     folding `ok`, with no typed denial, whose single `Location` passes {@link exchangeNamesCreatedLocation} (same origin,
+ *     comma-free, not duplicated);
+ *   - the resolved target has no fragment, no `%` escapes and no empty segment, exactly ONE digit-bearing path segment
+ *     (the id) and only digit-free static words around it; a query string is allowed;
+ *   - whole-token request-plane non-reflection: the id never appears as a whole id token (`boundedContains`, raw or with
+ *     one layer of ASCII escapes decoded, case-insensitive) in the create's origin, path, query, headers or body;
+ *   - whole-token first-appearance custody: the id never appears in any request or response plane of an exchange recorded at
+ *     or before the create (`POST /teams/join -> 302 /teams/99` names an existing object, never a create).
+ */
+export function extractPrgRedirectId(
+  ex: FactExchange,
+  priorExchanges: readonly FactExchange[],
+): PrgRedirectId | null {
+  if (
+    ex.transport !== 'rest' ||
+    ex.method.toUpperCase() !== 'POST' ||
+    !exchangeIsPostRedirectGet(ex) ||
+    ex.isReadOperation ||
+    ex.semanticOutcome !== 'ok' ||
+    ex.hasTypedDenialError
+  )
+    return null
+  const loc = exchangeNamesCreatedLocation(ex)
+  const path = loc?.target.pathname ?? ''
+  if (!loc || loc.target.hash !== '' || path.includes('%') || path.includes('//')) return null
+  const segments = path.split('/').filter(Boolean)
+  const ids = segments.flatMap((s, i) => (/\d/.test(s) ? [i] : []))
+  if (ids.length !== 1) return null
+  const index = ids[0]!,
+    id = segments[index]!
+  if (
+    !PRG_ID_SEGMENT_RE.test(id) ||
+    segments.some((s, i) => i !== index && !PRG_STATIC_SEGMENT_RE.test(s)) ||
+    exchangeMentions(ex, id, 'request', boundedContains)
+  )
+    return null
+  const earlier = priorExchanges.filter(
+    p => p !== ex && p.exchangeId !== ex.exchangeId && p.seq <= ex.seq,
+  )
+  return earlier.some(p => exchangeMentions(p, id, 'all', boundedContains))
+    ? null
+    : { id, segments, index }
 }

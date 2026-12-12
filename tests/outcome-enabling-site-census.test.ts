@@ -245,6 +245,7 @@ const PINNED_OUTCOME_CHECKS: Counts = {
   'src/server/kernel/oracles/tenancy-handle-squat.ts::okWrite::semanticOutcome': 1,
   'src/server/kernel/oracles/tenancy-handle-squat.ts::sequential::semanticOutcome': 1,
   'src/server/kernel/oracles/tenancy-location-id.ts::extractServerMintedLocationId::semanticOutcome': 1,
+  'src/server/kernel/oracles/tenancy-location-id.ts::extractPrgRedirectId::semanticOutcome': 1,
   'src/server/kernel/oracles/tenancy-peer-unauth.ts::assessPeerIsolation::semanticOutcome': 1,
   'src/server/kernel/oracles/tenancy-secondary-fk.ts::evaluateSecondaryFkWrite::semanticOutcome': 5,
   'src/server/kernel/oracles/tenancy-secondary-fk.ts::hasPublicVeto::semanticOutcome': 1,

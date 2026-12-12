@@ -116,9 +116,15 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
       const out = await prove(script)
       assert.notEqual(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
       assert.doesNotMatch(out.hint ?? '', /PRG\/redirect; followRedirects is disabled/, twin)
-      // The mint bound to the PRG setup: the settlement reached the kernel with that setup as the victim anchor.
+      // The mint bound to the PRG setup: the settlement reached the kernel with that setup as the victim anchor. Since
+      // TENANCY-HTML-PRG-CREATED-ID round 1 binds the HTML PRG id; round 2 may still meet the run-wide handle veto (this
+      // app re-issues Set-Cookie on every response, so round 1's probe counts as a redeemer hop).
       if (twin === 'clean') assert.equal(out.confirmed, false, JSON.stringify(out))
-      else if (!out.confirmed) assert.match(out.hint ?? '', /anchor #1 \[victimSetup\] HTTP 302/)
+      else if (!out.confirmed)
+        assert.match(
+          out.hint ?? '',
+          /anchor #1 \[victimSetup\] HTTP 302|roles\[victimSetup:#1,probe:#\d+\] mints\[victimCanary:minted\]/,
+        )
     }
   })
 
