@@ -45,6 +45,12 @@
 - **Delta verification (claude-opus-5-5, fresh session): APPROVE.** All three round-1 findings are closed and the fixes
   only remove confirm paths (HEAD confirms a subset of the first draft; base confirmed every HEAD-confirmed input once a
   script `mintedHeaders` claim is added).
+- **R3-05 independent review (claude-opus-5-5, fresh session): APPROVE, no kernel change.** Every HEAD-confirmed input
+  was confirmable on main with a script `mintedHeaders` claim; a concrete hash in the response or URL query still
+  rejects first. Corpus pin `bh110-review2-signed-url-request-echoed-unsigned-payload-header-fp` (confirms on main,
+  rejects now): the mint request's own query names `x-amz-content-sha256=UNSIGNED-PAYLOAD` and the URL holder echoes
+  it, so the echo rule is reachable through the parity harness (via the query, not the body). modernSaas-only cases are
+  not `kernel-parity-pin` pinnable, so the rejecter is pinned by `rejectedByOneOf` in `path-parity`.
 - **Follow-up (exists on main, out of this lease).** The shared request carrier (`normalizeRequestCarrier`) does not
   base64-decode, so a base64-wrapped request echo is not seen. This affects the BH101 method-echo rule and this sha-echo
   rule alike. Fix it once in the carrier, not per fact.
