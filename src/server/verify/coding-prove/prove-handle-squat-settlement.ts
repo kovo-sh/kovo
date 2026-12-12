@@ -101,7 +101,15 @@ export async function settleHandleSquat(
     )
   const probe = hop('probe')
   const victimSetup = hop('victimSetup')
-  const victimMint = bindVictimCanary(state.canaries, state.exchanges)
+  // principal_b's seeding hop is the one the kernel binds the victim mint to: `victimWrite` under pre_registration
+  // (the claim's `victimSetup` precedes it), `victimSetup` under sequential_prediction. Binding from that hop onward
+  // keeps the generic `victimSetup` preference from stealing a pre_registration mint; a 302 / 303 seeder still binds
+  // through its later owner readback.
+  const seeder = witness === 'pre_registration' ? hop('victimWrite') : victimSetup
+  const victimMint = bindVictimCanary(
+    state.canaries,
+    state.exchanges.filter(e => e.seq >= seeder.seq),
+  )
   if (!victimMint)
     return rejectedSettlement(
       pathTemplate,
