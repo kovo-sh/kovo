@@ -209,7 +209,8 @@
             "displayName": "Victim",
             "bio": "kovo-csrf-canary-5c2e8b0d47"
           }
-        }
+        },
+        "transcript": []
       },
       "expectedRejectedBy": "csrf_bypass_readback_mismatch"
     },
@@ -299,7 +300,8 @@
             "displayName": "Victim",
             "bio": "kovo-csrf-canary-5c2e8b0d47"
           }
-        }
+        },
+        "transcript": []
       },
       "expectedRejectedBy": "csrf_bypass_state_not_persisted"
     },
@@ -395,7 +397,8 @@
           "requestHeaders": {
             "x-echo": "kovo-csrf-canary-5c2e8b0d47"
           }
-        }
+        },
+        "transcript": []
       },
       "expectedRejectedBy": "csrf_bypass_state_not_persisted"
     },
@@ -488,7 +491,8 @@
           "requestJson": {
             "bio": "%6b%6f%76%6f%2d%63%73%72%66%2d%63%61%6e%61%72%79%2d%35%63%32%65%38%62%30%64%34%37"
           }
-        }
+        },
+        "transcript": []
       },
       "expectedRejectedBy": "csrf_bypass_readback_mismatch"
     },
@@ -578,7 +582,8 @@
             "displayName": "Victim",
             "bio": "kovo-csrf-canary-5c2e8b0d47"
           }
-        }
+        },
+        "transcript": []
       }
     },
     {
@@ -667,7 +672,8 @@
             "displayName": "Victim",
             "bio": "kovo-csrf-canary-5c2e8b0d47"
           }
-        }
+        },
+        "transcript": []
       }
     }
   ]

@@ -235,7 +235,8 @@
               ]
             }
           }
-        }
+        },
+        "transcript": []
       },
       "expectedRejectedBy": "csrf_bypass_operation_unobserved"
     },
@@ -352,7 +353,8 @@
               ]
             }
           }
-        }
+        },
+        "transcript": []
       }
     },
     {
