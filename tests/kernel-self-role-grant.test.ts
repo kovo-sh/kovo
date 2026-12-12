@@ -316,6 +316,7 @@ describe('C59 self role grant: parity corpus c59Pins', () => {
       'r305-c59-self-grant-multiorg-switch-fp',
       'r305-c59-self-grant-own-workspace-fp',
       'r305-c59-self-grant-pending-async-write-fp',
+      'r305-c59-self-grant-sanctioned-offer-accept-fp',
     ])
   })
   for (const c of cases)
