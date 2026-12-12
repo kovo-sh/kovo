@@ -59,7 +59,7 @@ interface DoctorRunBudget {
 }
 
 /** Run every probe in parallel, each under its own timeout; results keep probe order. A thrown probe is a `fail`. */
-export async function runDoctorChecks(
+async function runDoctorChecks(
   probes: readonly DoctorProbe[],
   budget: DoctorRunBudget,
 ): Promise<{ results: DoctorCheckResult[]; findings: Map<string, DoctorFinding> }> {

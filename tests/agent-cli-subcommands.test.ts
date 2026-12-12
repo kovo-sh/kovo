@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -40,6 +39,7 @@ import {
   type RetestReplayResult,
 } from '../src/server/verify/replay/replay-verifier.ts'
 import { parseAgentEnvelope } from '../src/shared/agent-contract/index.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -298,41 +298,32 @@ const PROOF_SCRIPT = `
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
 `
 
-async function listen(srv: Server): Promise<string> {
-  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-  const addr = srv.address()
-  assert.ok(addr && typeof addr !== 'string')
-  return `http://127.0.0.1:${addr.port}`
-}
-
 /** An origin nothing listens on any more: the lab's recorded port before it restarted. */
-async function deadOrigin(): Promise<string> {
-  const srv = createServer()
-  const origin = await listen(srv)
-  await new Promise<void>(resolve => srv.close(() => resolve()))
-  return origin
+async function deadOrigin(t: test.TestContext): Promise<string> {
+  const listener = await listenDisposable(t, (_req, res) => void res.writeHead(404).end(), {
+    host: '127.0.0.1',
+  })
+  await listener.close()
+  return listener.origin
 }
 
 async function restartedLab(t: test.TestContext) {
   const state = { patched: false }
-  const srv = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://localhost')
-    if (url.pathname !== '/rows') return void res.writeHead(404).end()
-    const raw = url.searchParams.get('id') ?? ''
-    // Vulnerable: the filter evaluates an equality embedded in the parameter. Patched: the id is a bound literal.
-    const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
-    const matches = state.patched ? raw === '1' : !eq || Number(eq[1]) === Number(eq[2])
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ rows: matches ? [{ id: 1, label: 'alpha-record' }] : [] }))
-  })
-  const origin = await listen(srv)
-  let closed = false
-  const close = () =>
-    closed
-      ? Promise.resolve()
-      : new Promise<void>(resolve => ((closed = true), srv.close(() => resolve())))
-  t.after(close)
-  return { origin, state, close }
+  const listener = await listenDisposable(
+    t,
+    (req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      if (url.pathname !== '/rows') return void res.writeHead(404).end()
+      const raw = url.searchParams.get('id') ?? ''
+      // Vulnerable: the filter evaluates an equality embedded in the parameter. Patched: the id is a bound literal.
+      const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
+      const matches = state.patched ? raw === '1' : !eq || Number(eq[1]) === Number(eq[2])
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ rows: matches ? [{ id: 1, label: 'alpha-record' }] : [] }))
+    },
+    { host: '127.0.0.1' },
+  )
+  return { origin: listener.origin, state, close: () => listener.close() }
 }
 
 function persona(origin: string): ResolvedPersona {
@@ -390,7 +381,7 @@ describe('kovo retest --wait', () => {
   test('$0 replay onto a restarted lab: reproduced (2) -> fixed (0) -> lab down inconclusive (7)', async t => {
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     t.after(() => env[Symbol.dispose]())
-    const logical = await deadOrigin()
+    const logical = await deadOrigin(t)
     const lab = await restartedLab(t)
     const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-cli-'))
     const storage = new Store(join(dir, 'data'))
@@ -485,7 +476,7 @@ describe('kovo retest --wait', () => {
   test('a remap bound to a different origin is refused before any egress', async t => {
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     t.after(() => env[Symbol.dispose]())
-    const recorded = await deadOrigin()
+    const recorded = await deadOrigin(t)
     const lab = await restartedLab(t)
     const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-cli-'))
     const storage = new Store(join(dir, 'data'))
@@ -498,7 +489,7 @@ describe('kovo retest --wait', () => {
       environment: 'local-lab',
     })
     const audits: string[] = []
-    const other = await deadOrigin()
+    const other = await deadOrigin(t)
     const grant: Grant = {
       origin: recorded,
       tier: 2,

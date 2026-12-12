@@ -18,6 +18,7 @@ import type {
   AgentEnvelopeInput,
   AgentExitStatus,
 } from '../../../shared/agent-contract/index.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   createGrantLoopbackOriginRemap,
   type GrantLoopbackOriginRemap,
@@ -99,6 +100,8 @@ function retestStatus(result: RetestReplayResult): AgentExitStatus {
       return 'findings_or_reproduced'
     case 'inconclusive':
       return 'inconclusive'
+    default:
+      return assertNever(result.verdict)
   }
 }
 
