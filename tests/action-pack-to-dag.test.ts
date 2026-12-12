@@ -247,10 +247,7 @@ describe('action-pack-to-dag CLI (real process)', () => {
     )
     assert.match(r.stdout, /new file: n2 -> src\/new\.ts/)
     assert.match(r.stdout, /blocked: b1 waitForMergedBranch agents\/busy/)
-    assert.match(
-      r.stdout,
-      /dispatch: node scripts\/kovo-dispatch\.mjs --dag out\/w7\/kernel\.dag\.json/,
-    )
+    assert.match(r.stdout, /ready dag \(kernel\): out\/w7\/kernel\.dag\.json/)
     assert.match(
       r.stdout,
       /register: node scripts\/wave-ledger\.mjs register --wave wave-7 --room judge-room --dag out\/w7\/nonkernel\.dag\.json/,

@@ -1,6 +1,6 @@
 /**
  * `kovo.action-pack/v1` (`FLEET-LEVERAGE-AUTOMATIONS: d`): the typed hand-off from a judge / foundry triage room
- * to the dispatcher. `scripts/action-pack-to-dag.mjs` compiles one pack into partitioned `kovo-dispatch --dag`
+ * to the dispatcher. `scripts/action-pack-to-dag.mts` compiles one pack into partitioned `kovo-dispatch --dag`
  * manifests (non-kernel lane, R3-05 kernel lane, lease-blocked) plus one brief per item.
  *
  * Strict by construction: unknown keys fail, ids / streams are dispatch ids, `files` are concrete repo-relative

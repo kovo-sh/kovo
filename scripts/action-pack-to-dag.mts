@@ -435,7 +435,7 @@ export function main(
     ['kernel', result.readyKernel],
   ] as const) {
     if (entries.length > 0) {
-      say(`dispatch: node scripts/kovo-dispatch.mjs --dag ${join(shown, `${lane}.dag.json`)}`)
+      say(`ready dag (${lane}): ${join(shown, `${lane}.dag.json`)}`)
     }
   }
   const register = waveRegisterArgv(result.pack, shown)
