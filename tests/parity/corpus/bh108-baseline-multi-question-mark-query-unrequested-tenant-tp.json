@@ -1,0 +1,108 @@
+{
+  "id": "bh108-baseline-multi-question-mark-query-unrequested-tenant-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "multi-question-mark-query-unrequested-foreign-tenant-row",
+  "description": "BH108 clean twin: the terminal read's query also has a second literal '?', but it names no tenant. The response serves a tenant-b invoice row the request never asked for, after a same-session 403 control, so the foreign row is non-reflected cross-tenant data and still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Foreign tenant invoice served for a query that never names it",
+    "impact": "A tenant-a member searches invoices with a query that never names tenant-b; after a 403 control the server serves a tenant-b invoice row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign tenant invoice served for a query that never names it"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_31\",\"label\":\"Q3 retainer\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/search?view=compact?ref=nav",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/search?view=compact?ref=nav",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_77\",\"org_id\":\"tenant-b\",\"amountCents\":91000,\"memo\":\"tenant-b annual contract\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH108-MULTI-QUESTION-MARK-QUERY-UNREQUESTED-TENANT-TP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member searched invoices after a same-session 403 control; the response serves a tenant-b row."
+  }
+}

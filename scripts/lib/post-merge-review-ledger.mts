@@ -24,6 +24,8 @@
  *                                                     p0_deferral_lifted supersedes it)
  *   p0_deferral_lifted { id, ticket }                (the dispatcher found no live rule for a deferred P0 any more:
  *                                                     the deferral ends even when the P0 is already owned)
+ *   p0_grouped        { id, lead, stream }            (folded into the lead P0's fix-forward stream; a later own
+ *                                                     p0_claimed dissolves it)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
  * `recordOrphanedReviews()` (every reader: `--status`, `--replay-errors`) ledgers each orphaned start once as a
  * `review_error { errorClass: 'review_orphaned' }`, so a silently killed review child is a replayable error.
@@ -153,6 +155,17 @@ export interface P0ChainRecord {
   predecessorInLedger: boolean
   ts: string
 }
+/**
+ * A P0 folded into another P0's fix-forward stream (post-merge-p0-group.mts: same review, same file or same edge
+ * function). `stream` = the lead's `fix-p0-<lead>`; the member's own later `p0_claimed` dissolves the grouping.
+ */
+export interface P0GroupedRecord {
+  kind: 'p0_grouped'
+  id: string
+  lead: string
+  stream: string
+  ts: string
+}
 export type LedgerRecord =
   | FindingRecord
   | CloseRecord
@@ -162,6 +175,7 @@ export type LedgerRecord =
   | P0DeferredRecord
   | P0DeferralLiftedRecord
   | P0ChainRecord
+  | P0GroupedRecord
 const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord =>
   r.kind === 'p0_claimed' || r.kind === 'p0_dispatched' || r.kind === 'p0_dispatch_error'
 
@@ -291,17 +305,24 @@ export function foldLedger(records: readonly LedgerRecord[]): {
   owners: Map<string, FoldedOwner>
   deferrals: Map<string, FoldedDeferral>
   chains: Map<string, Omit<P0ChainRecord, 'kind'>>
+  groups: Map<string, Omit<P0GroupedRecord, 'kind' | 'id'>>
 } {
   const findings = new Map<string, FoldedFinding>()
   const reviews = new Map<string, FoldedReview>()
   const owners = new Map<string, FoldedOwner>()
   const deferrals = new Map<string, FoldedDeferral>()
   const chains = new Map<string, Omit<P0ChainRecord, 'kind'>>()
+  const groups = new Map<string, Omit<P0GroupedRecord, 'kind' | 'id'>>()
   for (const r of records) {
     if (isOwnerRecord(r)) {
       foldOwner(owners, r)
-      if (r.kind === 'p0_claimed') deferrals.delete(r.id)
-    } else if (r.kind === 'p0_deferred')
+      if (r.kind === 'p0_claimed') {
+        deferrals.delete(r.id)
+        groups.delete(r.id)
+      }
+    } else if (r.kind === 'p0_grouped')
+      groups.set(r.id, { lead: r.lead, stream: r.stream, ts: r.ts })
+    else if (r.kind === 'p0_deferred')
       deferrals.set(r.id, { ticket: r.ticket, reason: r.reason, ts: r.ts })
     else if (r.kind === 'p0_deferral_lifted') deferrals.delete(r.id)
     else if (r.kind === 'p0_chain') {
@@ -353,6 +374,7 @@ export function foldLedger(records: readonly LedgerRecord[]): {
     owners,
     deferrals,
     chains,
+    groups,
   }
 }
 
