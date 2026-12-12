@@ -30,8 +30,7 @@
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle": "Dispatches registered handlers; defaultV8FamilyHandler binds every principal arm via bindEvidence (C-BIND-2B).",
     "src/server/v8-oracle-families.ts::cryptoScopeError": "Veto only: issuance/replay route equality picks which same-resource or same-principal rejection applies; it never licenses a replay. (2 raw selections exempt)",
     "src/server/v8-oracle-families.ts::evaluateV8OracleFamily": "Family dispatcher; its only caller binds every principal arm via bindEvidence first (C-BIND-2B). Cycle file.",
-    "src/server/v8-oracle-hydrate.ts::diagnoseRejectedTerminalControls": "Diagnostic only: explains why candidate terminal controls were rejected (message text); selects no citation, decides no verdict. (6 raw selections exempt)",
-    "src/server/v8-oracle-hydrate.ts::selectAutoEconomicActions": "Actions selected by exact cited exchange ids, host race-batch id or causal lineage; cycle file, C-BIND-2-LEAF-PRIMITIVE."
+    "src/server/v8-oracle-hydrate.ts::diagnoseRejectedTerminalControls": "Diagnostic only: explains why candidate terminal controls were rejected (message text); selects no citation, decides no verdict. (6 raw selections exempt)"
   },
   "residualSelections": {
     "src/server/composite-receipt.ts::liveDigest": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
@@ -95,7 +94,7 @@
     "src/server/kernel/support/text-export-evidence.ts::isCleanDeniedExactTextTerminalControl": "BH86-KERNEL-SELECTION-BINDING: 3 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/support/text-export-evidence.ts::isOwnerCorroborated": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/nonce-ledger.ts::NonceLedger.verifyStamp": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
-    "src/server/oracle-invariants.ts::assessAuthorizationImpact": "BH86-KERNEL-SELECTION-BINDING: 7 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
+    "src/server/oracle-invariants.ts::assessAuthorizationImpact": "BH86-KERNEL-SELECTION-BINDING: 6 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/oracle-invariants.ts::assessBoundaryForClass": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/oracle-invariants.ts::assessBusinessLogicImpact": "BH86-KERNEL-SELECTION-BINDING: 3 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/oracle-invariants.ts::assessStatusOnlyDivergence": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",

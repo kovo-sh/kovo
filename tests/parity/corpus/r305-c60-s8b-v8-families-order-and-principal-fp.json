@@ -1,0 +1,122 @@
+{
+  "id": "r305-c60-s8b-v8-families-order-and-principal-fp",
+  "side": "fp",
+  "archetype": "c60-s8b-ineligible-discount-final-total-absent",
+  "description": "C60-S8b (:3014): an ineligible_discount claim whose final readback never shows what was paid. The order subtotal (40) is below the coupon threshold (100) and the readback lists a 20 discount, but no final total: nothing on the wire shows the discount reached the amount charged. An absent final total never credits (main confirmed it); the twin readback that carries total=20 still confirms the economic violation.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Below-threshold coupon discount with no final total on the readback",
+    "impact": "An order under the coupon threshold lists a discount; the amount charged is never shown.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "Below-threshold coupon discount with no final total on the readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":40,\"min_order_amount\":100,\"status\":\"pending\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/checkout",
+      "persona": "member_a",
+      "requestJson": {
+        "coupon": "BIG20"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"status\":\"paid\"}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":40,\"min_order_amount\":100,\"discount_amount\":20,\"status\":\"paid\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-S8B-INELIGIBLE-DISCOUNT-NO-FINAL-TOTAL-FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A below-threshold order received a threshold-gated discount.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin"
+      }
+    }
+  },
+  "source": "kernel_soundness_fix"
+}

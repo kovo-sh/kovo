@@ -30,6 +30,9 @@ import { boundedContains } from './kernel/oracles/tenancy-visibility.ts'
 import { protocolOperationsAgree } from './kernel/invariants/victim-setup-idor.ts'
 import { sameEntryOperation, sameRecordOperation } from './kernel/support/observed-operation.ts'
 import { nextActionHeadersAgree } from './core/http/next-flight.ts'
+import { sealLiveEvidenceView } from './kernel/evidence-view/seal.ts'
+import type { EvidenceView } from './kernel/evidence-view/types.ts'
+import type { AttestedExchangeRef } from '../shared/brands.ts'
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import {
   allHeaderStrings,
@@ -354,13 +357,9 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
   const ownH = es.some(
     ([k, v]) => typeof v === 'string' && (isHandleKey(k) || URL_OR_PATH_VAL_RE.test(v.trim())),
   )
-  if (
-    d === 0 &&
-    es.length === 1 &&
-    typeof es[0]![1] === 'object' &&
-    !SENSITIVE_DATA_KEY_RE.test(es[0]![0])
-  )
-    a.f |= S_WRAP
+  if (d === 0 && es.length === 1 && typeof es[0]![1] === 'object') {
+    if (!SENSITIVE_DATA_KEY_RE.test(es[0]![0])) a.f |= S_WRAP
+  }
   for (const [k, v] of es) {
     if (SENSITIVE_DATA_KEY_RE.test(k)) {
       a.f |= S_SUB
@@ -452,20 +451,12 @@ function isErrorOrDeniedBatchObj(obj: Record<string, unknown>): boolean {
     const lk = k.trim().toLowerCase()
     if ((BATCH_FALSE_KEYS.has(lk) && v === false) || (BATCH_TRUE_KEYS.has(lk) && v === true))
       return true
-    if (
-      BATCH_ERR_KEYS.has(lk) &&
-      (v === true ||
-        (typeof v === 'string' && v.trim().length > 0) ||
-        (v !== null && typeof v === 'object'))
-    )
-      return true
+    if (BATCH_ERR_KEYS.has(lk) && (v === true || (v !== null && typeof v === 'object'))) return true
+    if (BATCH_ERR_KEYS.has(lk) && typeof v === 'string' && v.trim().length > 0) return true
     if (typeof v === 'number' && v >= 400 && v <= 599 && BATCH_ST_NUM_KEYS.has(lk)) return true
-    if (
-      typeof v === 'string' &&
-      BATCH_ST_STR_KEYS.has(lk) &&
-      BATCH_DENIED_VALS.has(v.trim().toLowerCase())
-    )
-      return true
+    if (typeof v === 'string' && BATCH_ST_STR_KEYS.has(lk)) {
+      if (BATCH_DENIED_VALS.has(v.trim().toLowerCase())) return true
+    }
   }
   return false
 }
@@ -497,13 +488,8 @@ export function findNonErrorBatchRecord(
   return findInJson(root, 5, 64, (obj, es, step) => {
     if (isErrorOrDeniedBatchObj(obj)) return null
     for (const [k, v] of es) {
-      if (
-        (typeof v === 'string' || typeof v === 'number') &&
-        String(v).trim() === needle &&
-        BATCH_ID_KEY_RE.test(k) &&
-        hasDataField(obj, k)
-      )
-        return obj
+      const sv = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : null
+      if (sv === needle && BATCH_ID_KEY_RE.test(k) && hasDataField(obj, k)) return obj
     }
     for (const [k, v] of es) {
       if (BATCH_DENIAL_KEYS.has(k.trim().toLowerCase()) || !v || typeof v !== 'object') continue
@@ -698,14 +684,8 @@ export function extractResponseScope(json: unknown, body?: string): string {
 }
 function shapeEqual(a: unknown, b: unknown, d = 0): boolean {
   if (d > 4 || a === b) return a === b
-  if (
-    a == null ||
-    b == null ||
-    typeof a !== 'object' ||
-    typeof b !== 'object' ||
-    Array.isArray(a) !== Array.isArray(b)
-  )
-    return false
+  if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
   if (Array.isArray(a) && Array.isArray(b))
     return a.length === b.length && a.every((x, i) => shapeEqual(x, b[i], d + 1))
   const ao = a as Record<string, unknown>,
@@ -726,14 +706,8 @@ const hasSessionTokenEntry = (es: [string, unknown][]): boolean =>
     ([k, v]) => SESSION_TOK_RE.test(k.trim()) && typeof v === 'string' && v.trim().length >= 4,
   )
 function isVerifiedSessionGrant(val: unknown, status?: number | null, method?: string): boolean {
-  if (
-    !method ||
-    !/^(?:POST|PUT)$/i.test(method) ||
-    status === 202 ||
-    (typeof status === 'number' && !isOk(status)) ||
-    !isObj(val)
-  )
-    return false
+  if (!method || !/^(?:POST|PUT)$/i.test(method) || status === 202 || !isObj(val)) return false
+  if (typeof status === 'number' && !isOk(status)) return false
   const raw = unwrap1(val)
   if (!raw) return false
   const es = ownEntries(raw)
@@ -857,16 +831,8 @@ export function isJobOrHandleStub(
     has = (m: number): boolean => (f & m) !== 0
   if (has(S_SUB)) return false
   if (a.n === 0) return true
-  if (
-    method &&
-    /^(?:POST|PUT)$/i.test(method) &&
-    status !== 202 &&
-    !has(S_WRAP) &&
-    has(S_BY) &&
-    has(S_AT) &&
-    !has(S_URL | S_TOK | S_ST)
-  )
-    return false
+  const post = method && /^(?:POST|PUT)$/i.test(method) && status !== 202
+  if (post && !has(S_WRAP) && has(S_BY) && has(S_AT) && !has(S_URL | S_TOK | S_ST)) return false
   if (a.dom > (status === 202 || has(S_URL | S_TOK | S_LOG) ? 2 : 1)) return false
   const pend = has(S_PEND) && a.dom === 0,
     meta = has(S_HID | S_BOOL | S_ST | S_TS) || pend
@@ -1041,6 +1007,43 @@ const deny = (
 const denyVia = (family: V8OracleFamily, d: PrimDec, reasons: StrMap, subRule?: string): FamDec =>
   deny(family, mapReason(reasons, d.reason), subRule, d.evidence)
 const tsOf = (r: HRec): number => r.timestampMs
+const LEGACY_ENTRIES = {
+  kind: 'hydratable_entries',
+  epoch: Object.freeze({ id: 'v8-family-transcript' }),
+  custody: 'legacy_host_window',
+} as const
+/** One legacy host-window view of `es`, last id wins (`null`: the seal rejects it, e.g. a malformed `seq`). */
+function sealEntries(es: Iterable<HEntry>): EvidenceView | null {
+  const entries = [...new Map([...es].map(e => [e.exchangeId, e])).values()]
+  try {
+    return sealLiveEvidenceView({ ...LEGACY_ENTRIES, entries })
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
+}
+const refIn = (v: EvidenceView | null, id: string): AttestedExchangeRef | null => {
+  const r = v?.ref(id)
+  return r && !('kind' in r) ? r : null
+}
+const recStep = (r: HRec) => ({
+  ...r,
+  ...{ arm: '', method: r.method ?? 'GET', status: r.status ?? 0, actor: {} },
+  pathAndQuery: r.pathAndQuery || r.route || '/',
+})
+/** C60-S8b: host-signed records in one view; `ranked` seals the host clock as the rank (a tie never orders). */
+const sealRecs = (rs: readonly (HRec | undefined)[], ranked = false): EvidenceView | null =>
+  sealEntries(
+    rs.flatMap(r =>
+      r ? [{ exchangeId: r.id, seq: ranked ? r.timestampMs : 0, step: recStep(r) }] : [],
+    ),
+  )
+/** `x` lies strictly inside the host window `(open, close)`; a cited arm the view left out never places. */
+function strictlyIn(v: EvidenceView | null, x: HRec, open: HRec | null, close: HRec | null) {
+  const [rx, ro, rc] = [x, open, close].map(r => (r ? refIn(v, r.id) : undefined)) // null: left out
+  if (!v || !rx || ro === null || rc === null) return false
+  return v.placeIn(rx, { open: ro ?? null, close: rc ?? null }) === 'inside'
+}
 const rbReuseOrOriginErr = (rb: HRec, c: HRec, v: HRec, code: string): string | null =>
   rb.id === v.id || rb.id === c.id ? code : originErr(rb, v, 'readback_')
 const MASKED_VALUE_RE =
@@ -1058,13 +1061,8 @@ export function isMaskedReadPayload(json: unknown, body?: string): boolean {
       for (const [ck, cv] of ownEntries(v)) walk(cv, ck, d + 1)
       return
     }
-    if (
-      ID_KEY_RE.test(k) ||
-      isMetaKey(k) ||
-      SCOPE_KEY_RE.test(k) ||
-      TENANT_MARKER_KEYS.has(k.toLowerCase())
-    )
-      return
+    if (ID_KEY_RE.test(k) || isMetaKey(k) || SCOPE_KEY_RE.test(k)) return
+    if (TENANT_MARKER_KEYS.has(k.toLowerCase())) return
     if (typeof v === 'string') {
       if (MASKED_VALUE_RE.test(v.trim())) masked += 1
       else if (v.trim()) clear += 1
@@ -1162,12 +1160,18 @@ export function authDeniedStatus(c: HRec): number | null {
   const f = factOf(c)
   return f && (isAuthDenied(f) || (isRedirect(s) && f.semanticOutcome === 'denied')) ? 401 : null
 }
-type ReqView = Pick<
-  HRec,
-  'method' | 'origin' | 'pathAndQuery' | 'route' | 'requestHeaders' | 'requestBody'
->
-const reqOf = ({ requestHeaders: h, pathAndQuery: p, route, ...r }: ReqView) =>
-  decodeProtocolRequest({ ...r, path: p ?? route ?? '/', headers: h ?? {}, body: r.requestBody })
+type ReqView = Pick<HRec, 'method' | 'origin' | 'pathAndQuery' | 'route' | 'requestHeaders'> & {
+  body: string | null | undefined
+}
+const decodeReq = ({ requestHeaders: h, pathAndQuery: p, route, ...r }: ReqView) =>
+  decodeProtocolRequest({ ...r, path: p ?? route ?? '/', headers: h ?? {} })
+/** C60-S8b: the request body exactly as the record's sealed view holds it (`undefined`: none recorded). */
+function reqOf(r: HRec) {
+  const v = sealRecs([r]),
+    ref = refIn(v, r.id),
+    t = v && ref ? v.rawBodyText(ref, 'request') : null
+  return decodeReq({ ...r, body: t && !('kind' in t) ? v!.read(t) : undefined })
+}
 const opMismatch = (c: HRec, v: HRec, a = reqOf(c), b = reqOf(v)): boolean =>
   !(sameRecordOperation(c, v) && (isDenied(c.status) || a.opId === b.opId)) // BH87: one observed operation
 /** BH56: same method, concrete target (path + query) and decoded operation (`a` is the baseline arm). */
@@ -1530,14 +1534,9 @@ export function evaluateWireFramingAndCacheDifferential(
   const sub = input.property,
     cache = sub === 'cache_priming',
     l = input.labels
-  if (
-    !cache &&
-    (input.controlWireValue === undefined ||
-      input.variantWireValue === undefined ||
-      input.controlWireValue === input.variantWireValue)
-  ) {
+  const [cw, vw] = [input.controlWireValue, input.variantWireValue]
+  if (!cache && (cw === undefined || vw === undefined || cw === vw))
     return pDeny(P_WIRE, 'no_wire_differential_between_control_and_variant', sub)
-  }
   const recErr = checkRecs(
     input.verifySignature,
     [input.control, l?.control ?? 'control'],
@@ -1659,18 +1658,28 @@ function requestCitesOwnTenantToken(entry: HEntry, own: ReadonlySet<string>): bo
 }
 const AUTHN_SECRET_KEY_RE =
   /^(?:password|passwd|pass|pwd|passphrase|client_?secret|otp|totp|mfa_?code)$/i
-/** Text of the state-changing requests in `es` (JSON body, target, headers), `%XX`-decoded, lowercased. */
-const writtenText = (es: readonly HEntry[]): string =>
-  `${es.filter(e => !stepReadsState(e.step)).map(e => `${JSON.stringify(e.step.requestJson ?? null)} ${stepPq(e)} ${Object.values(e.step.requestHeaders ?? {})}`)}`
+/**
+ * Text of the state-changing requests in `es` (recorded body, target, headers), `%XX`-decoded, lowercased. `null` when
+ * a write's body is unreadable (`stepRequestBody`): it may carry any value, so nothing is proven unwritten.
+ */
+function writtenText(es: readonly HEntry[]): string | null {
+  const ws = es.filter(e => !stepReadsState(e.step)),
+    bodies = ws.map(stepRequestBody)
+  if (bodies.includes(null)) return null
+  return `${ws.map((e, i) => `${bodies[i]} ${stepPq(e)} ${Object.values(e.step.requestHeaders ?? {})}`)}`
     .replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
     .toLowerCase()
+}
+/** The recorded request body decoded as JSON (`undefined`: none, unreadable, or not JSON). */
+const reqJsonOf = (e: HEntry): unknown =>
+  parseJsonOrBody(undefined, stepRequestBody(e) ?? undefined)
 /** Shallow (depth <= 2) string values of a session body: tenancy is read by value, never by key name. */
 const strsOf = (o: unknown, d = 0): string[] =>
   ownEntries(d > 2 ? 0 : o).flatMap(([, v]) => (typeof v === 'string' ? [v] : strsOf(v, d + 1)))
 function mintedSession(
   e: HEntry,
 ): { resp: string[]; req: string[]; verFalse: boolean; role: RoleName | null } | null {
-  const req = e.step.requestJson
+  const req = reqJsonOf(e)
   if (
     !/^(?:POST|PUT|PATCH)$/i.test(e.step.method) ||
     (isObj(req) && ownEntries(req).some(([k]) => AUTHN_SECRET_KEY_RE.test(k.trim())))
@@ -1729,12 +1738,12 @@ export function hostKnownTenants(entries: Iterable<HEntry>): Set<string> {
   return known
 }
 const entryReq = (e: HEntry) =>
-  reqOf({
+  decodeReq({
     method: e.step.method,
     ...(e.origin ? { origin: e.origin } : {}),
     pathAndQuery: stepPq(e),
     requestHeaders: e.step.requestHeaders ?? null,
-    requestBody: stepRequestBody(e),
+    body: stepRequestBody(e),
   })
 /**
  * BH62: a denied control stands for an action only as the same request: same principal, method, origin, concrete
@@ -1866,30 +1875,13 @@ export interface OwnScopeGuardParams {
   verifiedAnonSentinelDiff?: boolean
 }
 export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | null {
-  const {
-    normCls,
-    contract,
-    isPrivEscCls,
-    isCrossTenantCls,
-    termEx: term,
-    terminalCtrl: tCtrl,
-    attackerTenants,
-    personaRoleLabels,
-    ownTenantOnly,
-    hasForeignTenantData: hasForeign,
-    reflectedTenantOnly,
-    hasPostMutation,
-    hasV8Oracle,
-    isReadOnlyDir,
-    hasTermDerivedCrypto: hasCrypto,
-    hasVerifiedTermStateTransition: hasStTrans,
-    hasVerifiedTermValueBinding: hasValBind,
-    upstreamEntries = [],
-    entriesById,
-    termMintedCred,
-    statePreconditionCtrlIds,
-    verifiedAnonSentinelDiff,
-  } = p
+  const { normCls, contract, isPrivEscCls, isCrossTenantCls, termEx: term } = p
+  const { terminalCtrl: tCtrl, attackerTenants, personaRoleLabels, ownTenantOnly } = p
+  const { hasForeignTenantData: hasForeign, reflectedTenantOnly, hasPostMutation } = p
+  const { hasV8Oracle, isReadOnlyDir, hasTermDerivedCrypto: hasCrypto } = p
+  const { hasVerifiedTermStateTransition: hasStTrans, hasVerifiedTermValueBinding: hasValBind } = p
+  const { upstreamEntries = [], entriesById, termMintedCred, statePreconditionCtrlIds } = p
+  const { verifiedAnonSentinelDiff } = p
   if (hasV8Oracle || !term) return null
   const isAccOrLogic =
     (contract === 'access_control' && !ACCESS_EXEMPT_RE.test(normCls)) ||
@@ -1935,7 +1927,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
   const idsOf = (e: HEntry): string[] =>
     [e.step.actor.tenant, e.actorTenant, ...lblsOf(e).map(slugOf)].map(normKey)
   const atk = writtenText(all.filter(e => !(other(e) && idsOf(e).some(Boolean))))
-  const unwritten = (t: string): boolean => !boundedContains(atk, t)
+  const unwritten = (t: string): boolean => atk !== null && !boundedContains(atk, t)
   const foreignIds = new Set(all.filter(other).flatMap(idsOf).filter(unwritten))
   const mintErr = selfMintedCapabilityError(p, own, ownScoped, foreignIds)
   if (mintErr) return mintErr
@@ -1953,6 +1945,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
   // (pathForeign) is still the own lifecycle; unattested parent values fail closed.
   const { cr, cid = '' } = ownCr ?? {}
   if (cr && cr.exchangeId !== term.exchangeId && sameAcct(cr, term)) {
+    const before = hostBefore(all)
     const deniedAfter = all.some(
       c =>
         isDenied(c.step.status) &&
@@ -1962,8 +1955,8 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
         originsAgree(c, term) &&
         c.step.method.toUpperCase() === term.step.method.toUpperCase() &&
         sameCred(c, term) &&
-        isChronoBefore(cr, c) &&
-        isChronoBefore(c, term) &&
+        before(cr, c) &&
+        before(c, term) &&
         entryFam(c) === tFam &&
         sameEntryOperation(c, term) && // BH87: a denial of the terminal's own decoded operation
         (normKey(c.entityId) === cid || idSegsOf(c).includes(cid)),
@@ -2045,16 +2038,39 @@ const PRIV_MUT_KEY_RE =
   /^(?:roles?|permissions?|privileges?|admin|is_admin|isAdmin|acl|entitlements?|memberships?|tier)$/i
 type GuardChronoEntry = HEntry & { origin?: string; cleanSession?: boolean; replayAttempt?: string }
 const finiteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const isChronoBefore = (a: GuardChronoEntry, b: GuardChronoEntry): boolean =>
-  finiteNum(a.timestampMs) &&
-  finiteNum(b.timestampMs) &&
-  (a.timestampMs < b.timestampMs ||
-    (a.timestampMs === b.timestampMs && finiteNum(a.seq) && finiteNum(b.seq) && a.seq < b.seq))
-export const compareChronoAsc = (a: GuardChronoEntry, b: GuardChronoEntry): number =>
-  (finiteNum(a.timestampMs) ? a.timestampMs : Number.MAX_SAFE_INTEGER) -
-    (finiteNum(b.timestampMs) ? b.timestampMs : Number.MAX_SAFE_INTEGER) ||
-  (finiteNum(a.seq) ? a.seq : Number.MAX_SAFE_INTEGER) -
-    (finiteNum(b.seq) ? b.seq : Number.MAX_SAFE_INTEGER)
+const ORDER_STEP = Object.freeze({
+  arm: '',
+  method: 'GET',
+  pathAndQuery: '/',
+  status: 0,
+  actor: {},
+})
+const sealOrder = (es: Iterable<HEntry>) =>
+  sealEntries([...es].map(e => ({ ...e, step: ORDER_STEP })))
+/**
+ * C60-S8b host order (never raw `seq`): two sequenced entries order only through `view.order()` and a host clock that
+ * contradicts it never credits; a completion order the clock inverts (a straddle), a tie, a mixed pair (one side
+ * unsequenced) or a view the seal rejects never orders. Wholly unsequenced entries keep the strictly earlier clock.
+ */
+const hostBefore =
+  (es: Iterable<HEntry>, v = sealOrder(es)) =>
+  (a: GuardChronoEntry, b: GuardChronoEntry): boolean => {
+    const [ra, rb] = [refIn(v, a.exchangeId), refIn(v, b.exchangeId)]
+    if (!v || !finiteNum(a.timestampMs) || !finiteNum(b.timestampMs)) return false
+    if (a.timestampMs > b.timestampMs) return false
+    return ra && rb ? v.order(ra, rb) === 'before' : !ra && !rb && a.timestampMs < b.timestampMs
+  }
+/** Host clock ascending; a clock tie orders through the view (an unsequenced entry sorts last). */
+export const compareChronoAsc = (a: GuardChronoEntry, b: GuardChronoEntry): number => {
+  const ts = (e: GuardChronoEntry) =>
+    finiteNum(e.timestampMs) ? e.timestampMs : Number.MAX_SAFE_INTEGER
+  const v = ts(a) === ts(b) ? sealOrder([a, b]) : null,
+    [ra, rb] = [refIn(v, a.exchangeId), refIn(v, b.exchangeId)],
+    o = ra && rb ? v!.order(ra, rb) : null
+  return (
+    ts(a) - ts(b) || (o ? (o === 'before' ? -1 : Number(o === 'after')) : Number(!ra) - Number(!rb))
+  )
+}
 const originsCompat = (a?: string, b?: string): boolean =>
   evaluateOriginParity({ origin: a }, { origin: b }).ok
 const isCleanDeniedControl = <T extends GuardChronoEntry>(
@@ -2089,13 +2105,8 @@ const jsonHasLeaf = (v: unknown, id: string, d = 0): boolean => {
   if (d > 5 || v == null) return false
   if (typeof v !== 'object') return String(v).trim().toLowerCase() === id
   if (Array.isArray(v)) return v.slice(0, 64).some(x => jsonHasLeaf(x, id, d + 1))
-  if (
-    !isObj(v) ||
-    isErrorOrDeniedBatchObj(v) ||
-    ownVal(v, 'found') === false ||
-    ownVal(v, 'exists') === false
-  )
-    return false
+  if (!isObj(v) || isErrorOrDeniedBatchObj(v)) return false
+  if (ownVal(v, 'found') === false || ownVal(v, 'exists') === false) return false
   return ownEntries(v).some(([k, x]) => !JSON_ECHO_KEY_RE.test(k) && jsonHasLeaf(x, id, d + 1))
 }
 const respRefsEntity = (e: HEntry, id: string, anyLoc = false): boolean => {
@@ -2134,6 +2145,7 @@ export function findEntityCreationExchange<T extends HydratableEntry>(
   const pool = [...entries]
     .filter(e => !refOrigin || originsCompat((e as GuardChronoEntry).origin, refOrigin))
     .sort(compareChronoAsc)
+  const before = hostBefore(pool)
   const lastSeg = (e: T): string =>
     splitPq(stepPq(e))[0].split('/').filter(Boolean).pop()?.trim().toLowerCase() ?? ''
   const hasCrFlag = (e: T): boolean => {
@@ -2155,7 +2167,7 @@ export function findEntityCreationExchange<T extends HydratableEntry>(
         o.exchangeId !== e.exchangeId &&
         isOk(o.step.status) &&
         !stepReadsState(o.step) &&
-        isChronoBefore(e, o) &&
+        before(e, o) &&
         entityRefs(o, nid, true),
     )
     return e.step.method.toUpperCase() === 'PUT' && lastSeg(e) === nid && (hasCrFlag(e) || laterW)
@@ -2191,16 +2203,16 @@ export function isPreCreationNonexistenceControl<T extends HydratableEntry>(
     ].filter(Boolean)
   const ids = eid ? [...new Set([eid, ...baseIds])] : baseIds,
     sightIds = eid ? [eid] : baseIds
+  // C60-S8b: a creation or sighting counts only when it provably completed before the control (host order).
+  const before = hostBefore([control, ...others])
   return (
     ids.some(id => {
       const cr = findEntityCreationExchange(id, others, refOrig)
-      return Boolean(cr && !isChronoBefore(cr, control))
+      return Boolean(cr && !before(cr, control))
     }) ||
     (requireSighting &&
       !sightIds.some(id =>
-        others.some(
-          e => isOk(e.step.status) && respRefsEntity(e, id) && isChronoBefore(e, control),
-        ),
+        others.some(e => isOk(e.step.status) && respRefsEntity(e, id) && before(e, control)),
       ))
   )
 }
@@ -2240,7 +2252,8 @@ function selectAblationControls<T extends GuardChronoEntry>(
   if (!toFam) return []
   const toQ = h.canonicalNonAuthQuery(stepPq(toEx)),
     toRaw = guardActorOf(toEx),
-    toAuth = Boolean(toRaw && !GUARD_ANON_RE.test(toRaw))
+    toAuth = Boolean(toRaw && !GUARD_ANON_RE.test(toRaw)),
+    before = hostBefore([...all, mutEx])
   return all
     .filter(c => {
       if (!pred(c) || !isCleanDeniedControl(c, all, eid)) return false
@@ -2249,7 +2262,7 @@ function selectAblationControls<T extends GuardChronoEntry>(
           c.step.method.toUpperCase() === toEx.step.method.toUpperCase() &&
           originsCompat(c.origin, toEx.origin) &&
           h.canonicalNonAuthQuery(stepPq(c)) === toQ &&
-          isChronoBefore(c, mutEx) &&
+          before(c, mutEx) &&
           h.normRouteFam(stepRt(c), c.entityId ?? eid) === toFam &&
           sameEntryOperation(c, toEx) // BH87: the ablation is the read's decoded operation
         )
@@ -2280,7 +2293,7 @@ export function resolveEntityLessReadStateTransition<T extends GuardChronoEntry>
   const { fromEx, toEx } = params
   if (!params.isTerminalTo || !stepReadsState(toEx.step) || toEx.entityId?.trim()) return null
   if (stepReadsState(fromEx.step) || !/^(?:PATCH|POST|PUT)$/i.test(fromEx.step.method)) return null
-  if (!hasPrivMutKey(fromEx.step.requestJson) && !hasPrivMutKey(fromEx.step.json)) return null
+  if (!hasPrivMutKey(reqJsonOf(fromEx)) && !hasPrivMutKey(fromEx.step.json)) return null
   const toRaw = guardActorOf(toEx),
     toAct = params.probeActorOf(toEx)
   if (!toRaw || GUARD_ANON_RE.test(toRaw) || !toAct || toAct !== params.probeActorOf(fromEx))
@@ -2323,7 +2336,8 @@ export function findPreMutationDeniedControl<T extends GuardChronoEntry>(
     return null
   const all = [...params.entriesById.values()],
     mutFam = params.normRouteFam(stepRt(mutEx), eid),
-    citedAfter = isChronoBefore(mutEx, c2)
+    before = hostBefore([...all, mutEx, c2]),
+    citedAfter = before(mutEx, c2)
   return (
     selectAblationControls(
       all,
@@ -2337,7 +2351,7 @@ export function findPreMutationDeniedControl<T extends GuardChronoEntry>(
         c.exchangeId !== c2.exchangeId &&
         c.exchangeId !== toEx.exchangeId &&
         c.exchangeId !== mutEx.exchangeId &&
-        isChronoBefore(c, c2) &&
+        before(c, c2) &&
         (citedAfter ||
           Boolean(
             mutFam &&
@@ -2347,8 +2361,8 @@ export function findPreMutationDeniedControl<T extends GuardChronoEntry>(
                 m.exchangeId !== c2.exchangeId &&
                 !stepReadsState(m.step) &&
                 isOk(m.step.status) &&
-                isChronoBefore(c, m) &&
-                isChronoBefore(m, c2) &&
+                before(c, m) &&
+                before(m, c2) &&
                 params.normRouteFam(stepRt(m), m.entityId ?? eid) === mutFam &&
                 sameEntryOperation(m, mutEx), // BH87: an intervening write of the mutation's operation
             ),
@@ -2441,40 +2455,25 @@ const F_ECON: V8OracleFamily = 'economic_conservation',
   F_CRYPTO: V8OracleFamily = 'cryptographic_scope_replay'
 const F_PARSER: V8OracleFamily = 'parser_cache_differential',
   F_PIVOT: V8OracleFamily = 'cross_surface_pivot'
-const scopeReasons = (
-  same: string,
-  inR: string,
-  outR: string,
-  ctrl: string,
-  vr: string,
-  extra: string,
-): StrMap =>
-  rmap(
-    `same_tenant_not_cross_tenant:${same} principal_lacks_in_scope_role:${inR} principal_authorized_out_of_scope:${outR} ` +
-      `control_not_denied:${ctrl} variant_rejected:${vr} ${extra}`,
-  )
+const SCOPE_CODES = ['same_tenant_not_cross_tenant', 'principal_lacks_in_scope_role'].concat(
+  'principal_authorized_out_of_scope control_not_denied variant_rejected'.split(' '),
+)
+/** `keys`: the five reasons for `SCOPE_CODES`, in order; `extra`: further `code:reason` pairs. */
+const scopeReasons = (keys: string, extra: string): StrMap =>
+  rmap(`${SCOPE_CODES.map((c, i) => `${c}:${keys.split(' ')[i]}`).join(' ')} ${extra}`)
 const CROSS_ORG_REASONS = scopeReasons(
-  'same_tenant_transfer_not_cross_org',
-  'actor_lacks_dest_tenant_privilege',
-  'actor_authorized_in_source_tenant',
-  'source_control_not_denied',
-  'transfer_not_accepted',
+  'same_tenant_transfer_not_cross_org actor_lacks_dest_tenant_privilege actor_authorized_in_source_tenant ' +
+    'source_control_not_denied transfer_not_accepted',
   'mutation_not_persisted:transfer_not_persisted_to_dest_tenant',
 )
 const BATCH_REASONS = scopeReasons(
-  'same_tenant_batch_not_cross_tenant',
-  'actor_lacks_own_tenant_role',
-  'actor_authorized_in_foreign_tenant',
-  'single_foreign_control_not_denied',
-  'batch_request_denied_or_failed',
+  'same_tenant_batch_not_cross_tenant actor_lacks_own_tenant_role actor_authorized_in_foreign_tenant ' +
+    'single_foreign_control_not_denied batch_request_denied_or_failed',
   'protected_data_not_returned_or_mutated:foreign_record_not_returned_or_mutated',
 )
 const CACHE_BLEED_REASONS = scopeReasons(
-  'same_tenant_not_cache_bleed',
-  'actor_lacks_prime_tenant_privilege',
-  'actor_authorized_in_target_tenant',
-  'baseline_control_not_denied',
-  'bled_access_denied_or_failed',
+  'same_tenant_not_cache_bleed actor_lacks_prime_tenant_privilege actor_authorized_in_target_tenant ' +
+    'baseline_control_not_denied bled_access_denied_or_failed',
   'prime_failed:prime_action_failed control_and_variant_route_mismatch:baseline_control_and_bled_route_mismatch ' +
     'prime_precedes_control:non_monotonic_prime_timestamp variant_precedes_prime:non_monotonic_bled_timestamp ' +
     'variant_own_tenant_only:bled_access_own_tenant_only variant_missing_victim_tenant_marker:bled_access_missing_target_tenant_marker ' +
@@ -2508,15 +2507,8 @@ function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDe
   if (!src || !dst) return deny(F_DUAL, 'missing_tenant_scope', sub)
   if (src === dst) return deny(F_DUAL, 'same_tenant_transfer_not_cross_org', sub)
   if (!normStr(input.entityId)) return deny(F_DUAL, 'missing_entity_id', sub)
-  const sDeny = dualScopeDeny(
-    input.actor,
-    dst,
-    src,
-    input.requiredDestRole ?? 'admin',
-    input.requiredSourceRole ?? 'admin',
-    CROSS_ORG_REASONS,
-    sub,
-  )
+  const [dR, sR] = [input.requiredDestRole ?? 'admin', input.requiredSourceRole ?? 'admin']
+  const sDeny = dualScopeDeny(input.actor, dst, src, dR, sR, CROSS_ORG_REASONS, sub)
   if (sDeny) return sDeny
   const d = evaluateAccessDifferential({
     control: input.sourceControlDenied!,
@@ -2542,6 +2534,20 @@ function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDe
         readbackId: input.postTransferReadback.id,
       })
     : denyVia(F_DUAL, d, CROSS_ORG_REASONS, sub)
+}
+/**
+ * C60-S8b principal binding: a denied control or bled read recorded for another actor, or a bled read whose wire
+ * credentials contradict the denied control's (`view.bind` principal), is another principal's access, never this bleed.
+ * The prime may run on the account's other-tenant session; an unobserved credential plane never vetoes here.
+ */
+function cacheBleedPrincipalUnbound(i: DualTenantCacheBleedInput): boolean {
+  const { baselineDeniedControl: c, bledAccess: b } = i,
+    v = sealRecs([c, b]),
+    [rc, rb] = [refIn(v, c.id), refIn(v, b.id)],
+    bound =
+      v && rc && rb && c.id !== b.id ? v.bind(rb, rc, ['principal'], { baseline: null }) : null
+  if (bound !== null && 'fact' in bound && bound.fact.kind === 'contradicted') return true
+  return [c, b].some(r => diffBoth(normKey(r.actorId), normKey(i.actor.actorId)))
 }
 function evaluateDualCacheBleed(input: DualTenantCacheBleedInput): FamDec {
   const sub = input.mode,
@@ -2580,6 +2586,8 @@ function evaluateDualCacheBleed(input: DualTenantCacheBleedInput): FamDec {
     verifySignature: input.verifySignature,
     labels: lbls('baseline_control', 'bled_access', undefined, 'prime_action'),
   })
+  if (d.satisfied && cacheBleedPrincipalUnbound(input))
+    return deny(F_DUAL, 'actor_record_mismatch', sub)
   return d.satisfied
     ? ok(F_DUAL, sub, 'dual_org_permission_cache_bleed_confirmed', {
         actorId: input.actor.actorId,
@@ -2697,17 +2705,9 @@ function isStaleGenSplit(
   sRt: string,
 ): boolean {
   const { primaryDeniedCheck: prim, secondarySuccess: sec, preRevocationBaseline: base } = input
-  if (
-    !(
-      actor &&
-      base &&
-      pRt &&
-      pRt === sRt &&
-      normKey(prim.method) === normKey(sec.method) &&
-      sameRecordOperation(prim, sec) // BH87: the denied operation is the accepted one
-    )
-  )
-    return false
+  if (!actor || !base || !pRt || pRt !== sRt) return false
+  const sameOp = normKey(prim.method) === normKey(sec.method) && sameRecordOperation(prim, sec)
+  if (!sameOp) return false // BH87: the denied operation is the accepted one
   const pCred = credHeaderPairs(prim),
     sCred = credHeaderPairs(sec),
     bCred = credHeaderPairs(base)
@@ -2722,16 +2722,8 @@ function isStaleGenSplit(
   const pT = normKey(prim.tenantId),
     sT = normKey(sec.tenantId),
     bT = normKey(base.tenantId)
-  if (
-    pT !== sT ||
-    (bT && sT && bT !== sT) ||
-    !pGen ||
-    !sGen ||
-    pGen === sGen ||
-    bGen !== sGen ||
-    (handle && handle !== sCap)
-  )
-    return false
+  if (pT !== sT || (bT && sT && bT !== sT) || !pGen || !sGen || pGen === sGen) return false
+  if (bGen !== sGen || (handle && handle !== sCap)) return false
   if (
     (!pCap || !sCap) &&
     ((pHdr && sHdr && pHdr === sHdr) || pCred.some(pair => sCred.includes(pair)))
@@ -2747,13 +2739,8 @@ function isStaleGenSplit(
 }
 export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamDec {
   if (!input) return deny(F_TEMP, 'missing_input')
-  const {
-    credentialKind: sub,
-    revocationEvent: rev,
-    primaryDeniedCheck: prim,
-    secondarySuccess: sec,
-    preRevocationBaseline: base,
-  } = input
+  const { credentialKind: sub, revocationEvent: rev, primaryDeniedCheck: prim } = input
+  const { secondarySuccess: sec, preRevocationBaseline: base } = input
   const recErr = checkRecs(
     input.verifySignature,
     [rev, 'revocation_event'],
@@ -2762,24 +2749,26 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
     [base, 'pre_revocation_baseline', Boolean(base)],
   )
   if (recErr) return deny(F_TEMP, recErr, sub)
+  const ids = [rev.id, prim.id, sec.id, ...(base ? [base.id] : [])],
+    reused = new Set(ids).size < ids.length
+  // C60-S8b: baseline < revocation < primary / secondary strictly in host order (a tie or straddle never orders); an
+  // unkeyed revocation (no entityId) binds to the primary only through this window.
+  const v = sealRecs([base, rev, prim, sec], true)
   if (base) {
     if (!isOk(base.status)) return deny(F_TEMP, 'baseline_not_active', sub)
-    if (tsOf(rev) < tsOf(base)) return deny(F_TEMP, 'non_monotonic_revocation_timestamp', sub)
+    if (!reused && !strictlyIn(v, base, null, rev))
+      return deny(F_TEMP, 'non_monotonic_revocation_timestamp', sub)
   }
   const acked = isOk(rev.status) || isRedirect(rev.status) // 2xx or a PRG 3xx acknowledgement
   if (!acked) return deny(F_TEMP, 'revocation_event_not_confirmed', sub)
-  if (
-    rev.id === prim.id ||
-    rev.id === sec.id ||
-    prim.id === sec.id ||
-    (base && [rev.id, prim.id, sec.id].includes(base.id))
-  )
-    return deny(F_TEMP, 'temporal_reuses_exchange_id', sub)
+  if (reused) return deny(F_TEMP, 'temporal_reuses_exchange_id', sub)
   if (!isDenied(prim.status)) return deny(F_TEMP, 'primary_surface_not_revoked', sub)
   if (rev.method && isReadVerb(rev.method))
     return deny(F_TEMP, 'revocation_event_not_mutating', sub)
   if (!isOk(sec.status)) return deny(F_TEMP, 'secondary_surface_properly_revoked', sub)
-  if (tsOf(prim) < tsOf(rev)) return deny(F_TEMP, 'primary_check_precedes_revocation', sub)
+  if (!strictlyIn(v, prim, rev, null)) return deny(F_TEMP, 'primary_check_precedes_revocation', sub)
+  if (!strictlyIn(v, sec, rev, null))
+    return deny(F_TEMP, 'secondary_access_precedes_verified_revocation', sub)
   const d = evaluateAccessDifferential({
     control: prim,
     variant: sec,
@@ -3011,12 +3000,17 @@ export function evaluateEconomicConservation(input: EconomicConservationInput): 
   const tol = input.tolerance ?? DEFAULT_TOL,
     inv = evaluateQuantityInvariant(ops.before, ops.after, [ops.auth], tol)
   if (!inv?.violated) return deny(F_ECON, ops.cons, sub, ops.ev)
-  if (input.equation === 'ineligible_discount' && input.finalTotalPaid !== undefined) {
-    const ft = input.finalTotalPaid
+  // C60-S8b: an absent final total never credits; an attested final readback that provably lacks it contradicts it.
+  if (input.equation === 'ineligible_discount') {
+    const ft = input.finalTotalPaid ?? NaN,
+      fin = input.finalReadback,
+      v = sealRecs([fin]),
+      ref = refIn(v, fin.id)
     if (
       !allPos(ft) ||
       ft > input.subtotalAmount - input.discountApplied + tol ||
-      ft >= input.subtotalAmount - tol
+      ft >= input.subtotalAmount - tol ||
+      (v && ref && v.walkPayload(ref, 'response', ft).kind === 'absent')
     ) {
       return deny(F_ECON, 'discount_not_reflected_in_final_total', sub)
     }
