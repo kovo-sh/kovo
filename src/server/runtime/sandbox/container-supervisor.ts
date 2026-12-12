@@ -42,6 +42,7 @@ import { ContainerSupervisorReaper, dockerArgvBatches, isMissingContainerError }
 import { errorText } from './container-supervisor-registry.ts'
 import { isDockerProxyDeniedError, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
+import { parseLabExternalSidecarRecord } from '../lab/lab-external-sidecar.ts'
 import { classifyOwnerLiveness, currentPidNamespace, readProcStartTicks } from './worker-backend-owner.ts'
 import {
   labRunRecordPath,
@@ -98,6 +99,7 @@ export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord 
   if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
   const strings = (raw: unknown): string[] =>
     Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
+  const externalSidecar = parseLabExternalSidecarRecord(parsed.externalSidecar)
   return {
     version: 1,
     runId,
@@ -108,6 +110,7 @@ export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord 
     volumes: strings(parsed.volumes),
     ...(typeof parsed.sanitizedRepoDir === 'string' ? { sanitizedRepoDir: parsed.sanitizedRepoDir } : {}),
     ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
+    ...(externalSidecar ? { externalSidecar } : {}),
     startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
     updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
@@ -339,6 +342,19 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       return listing.ids
     }
     const residualContainers: string[] = []
+    const processedContainers = new Set<string>()
+
+    // c57 `kovo-ext` sidecar first: detached from an operator network (never removed), then its socket dir.
+    const sidecar = record?.externalSidecar
+    let sidecarResidual = false
+    if (sidecar) {
+      const teardown = await this.teardownExternalSidecar(runId, sidecar, storage)
+      if (teardown.container === 'removed') result.containersRemoved += 1
+      if (teardown.container === 'retained') residualContainers.push(sidecar.containerName)
+      if (teardown.socketDirRemoved) result.tempDirsRemoved += 1
+      sidecarResidual = teardown.container === 'retained' || teardown.socketDirLeft
+      processedContainers.add(sidecar.containerName)
+    }
 
     const containerTargets = new Set<string>([
       ...(record?.containerNames ?? []),
@@ -347,14 +363,13 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       ...extraContainerNames,
       ...(await listOwned('container')),
     ])
-    const processedContainers = new Set<string>()
     const reapContainer = async (target: string): Promise<void> => {
       const outcome = await this.removeContainerOutcome(storage, runId, target)
       if (outcome === 'removed') result.containersRemoved += 1
       if (outcome === 'retained') residualContainers.push(target)
     }
     for (const target of containerTargets) {
-      if (!DOCKER_OBJECT_NAME_RE.test(target)) continue
+      if (!DOCKER_OBJECT_NAME_RE.test(target) || processedContainers.has(target)) continue
       await reapContainer(target)
       processedContainers.add(target)
     }
@@ -376,6 +391,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const residualNetworks: string[] = []
     for (const network of networkTargets) {
       if (!DOCKER_OBJECT_NAME_RE.test(network)) continue
+      if (sidecar && !sidecar.networkOwned && network === sidecar.networkName) continue
       const outcome = await removeDockerArtifact(this.docker, ['network', 'rm', network], denied)
       if (outcome === 'removed') result.networksRemoved += 1
       if (outcome === 'retained') {
@@ -407,10 +423,11 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     }
     // Extra networks beyond the record's one are label-discoverable; the record keeps the first for resumption.
     const residualNetwork = residualNetworks[0] ?? ''
+    const { externalSidecar: _sidecar, ...recordBase } = record ?? { startedAt: Date.now() }
     const residual = this.settleRunRecord(
       runId,
       { containerNames: residualContainers, networkName: residualNetwork, volumes: drained.remaining, listingIncomplete },
-      record,
+      { ...recordBase, ...(sidecar && sidecarResidual ? { externalSidecar: sidecar } : {}) },
     )
     if (residual) result.residual = residual
     return result

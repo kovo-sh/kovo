@@ -21,9 +21,9 @@
  * and a release never unlinks a socket something still accepts on.
  */
 import { lstatSync, statSync, unlinkSync } from 'node:fs'
-import { connect } from 'node:net'
 import { join } from 'node:path'
 import type { CanaryHostResolution } from '../../src/server/core/config/canary-host.ts'
+import { probeAndCleanupStaleUnixSocket } from '../../src/server/runtime/lab/lab-socket-dir.ts'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 
 /** The relay container's fixed socket name inside its bind-mounted `/run/oob` directory. */
@@ -167,32 +167,19 @@ export interface OobRelaySocketLease {
   stop(): Promise<void>
 }
 
-/** True when something accepts connections on the AF_UNIX socket at `p` (a live listener, possibly another process). */
-function socketIsLive(p: string): Promise<boolean> {
-  return new Promise(res => {
-    const probe = connect({ path: p })
-    probe.once('connect', () => {
-      probe.destroy()
-      res(true)
-    })
-    // ECONNREFUSED / ENOENT / ENOTSOCK: a stale leftover from a dead listener (or a plain file) that is safe to replace.
-    probe.once('error', () => res(false))
-  })
-}
-
-const pathExists = (p: string): boolean => {
+/**
+ * Probe the relay socket path via the shared lab AF_UNIX primitive: `live` when something accepts on it (possibly
+ * another process), else `clear` after a dead socket was unlinked. A non-socket leftover (e.g. a plain file a crashed
+ * seeder left) can never accept: it is unlinked too (never following a symlink); any other probe failure propagates.
+ */
+async function clearDeadRelayPath(p: string): Promise<'live' | 'clear'> {
   try {
-    lstatSync(p)
-    return true
+    return (await probeAndCleanupStaleUnixSocket(p)).kind === 'live' ? 'live' : 'clear'
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
-    throw err
+    if (lstatSync(p, { throwIfNoEntry: false })?.isSocket() !== false) throw err
+    unlinkSync(p)
+    return 'clear'
   }
-}
-
-/** Remove a dead leftover at `p` (never follows a symlink); anything still accepting on `p` is left alone. */
-async function unlinkDeadSocket(p: string): Promise<void> {
-  if (pathExists(p) && !(await socketIsLive(p))) unlinkSync(p)
 }
 
 /**
@@ -201,9 +188,8 @@ async function unlinkDeadSocket(p: string): Promise<void> {
  * serves the path. Callers in this process serialize via `leaseCaseCanary`.
  */
 export async function prepareOobRelaySocket(relay: FarmOobRelay): Promise<OobRelaySocketLease> {
-  if (await socketIsLive(relay.socketPath))
+  if ((await clearDeadRelayPath(relay.socketPath)) === 'live')
     throw new Error(`oob relay socket ${relay.socketPath} is held by another live listener`)
-  if (pathExists(relay.socketPath)) unlinkSync(relay.socketPath)
   return {
     listener: {
       host: '127.0.0.1',
@@ -213,7 +199,7 @@ export async function prepareOobRelaySocket(relay: FarmOobRelay): Promise<OobRel
     // The broker unlinks its socket when it closes (`closeOob()`); this only clears a leftover of a crashed run.
     stop: async () => {
       try {
-        await unlinkDeadSocket(relay.socketPath)
+        await clearDeadRelayPath(relay.socketPath)
       } catch (err) {
         // The socket lives in farm state the next scan re-creates; report, never fail the scorecard on cleanup.
         process.stderr.write(

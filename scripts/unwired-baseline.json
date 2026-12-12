@@ -72,10 +72,9 @@
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/runtime/disposable-handles.ts::spawnDisposable",
     "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
+    "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
-    "src/server/runtime/lab/lab-socket-dir.ts::createLabSocketDir",
-    "src/server/runtime/lab/lab-socket-dir.ts::probeAndCleanupStaleUnixSocket",
     "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
     "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
     "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
@@ -371,18 +370,6 @@
       "expires": "2026-12-25"
     },
     {
-      "key": "src/server/runtime/lab/lab-socket-dir.ts::createLabSocketDir",
-      "owner": "c57-w0-supervisor-net",
-      "ticket": "c57-w1-ext-sidecar-reaper",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-socket-dir.ts::probeAndCleanupStaleUnixSocket",
-      "owner": "c57-w0-supervisor-net",
-      "ticket": "c57-w1-ext-sidecar-reaper",
-      "expires": "2026-12-25"
-    },
-    {
       "key": "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
       "owner": "c57-w0-recipe-contract",
       "ticket": "C57-W1-SEED-RECIPE-APPLY-WIRING",
@@ -397,6 +384,12 @@
     {
       "key": "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
       "owner": "c57-w0-ext-host",
+      "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
+      "owner": "c57-w1-ext-sidecar-reaper",
       "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
       "expires": "2026-12-25"
     }
