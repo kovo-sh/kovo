@@ -12,6 +12,10 @@ import {
 import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { precedes } from '../support/host-window.ts'
+import {
+  credentialHeaderEntries,
+  isVolatileTransportHeader,
+} from '../support/request-credentials.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -222,15 +226,33 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     isDeniedOrNotFoundFact(fact(x)) && !rawCarries(fact(x), canary)
   // The prober's credited control is the afterRead's own request with O_a swapped for O_b: the operation that serves
   // principal_a its copy refuses the original (never a role-gated or other-route denial).
-  // R3-05 review: it keeps every path segment of the victim's create (a prober tenant-context segment swapped in for
-  // the victim's is a context mismatch, never an authorization refusal of O_b).
+  // R3-05 review: it keeps the victim create's whole request context (every path segment, every query pair and every
+  // non-credential, non-body, non-volatile header verbatim): a prober tenant-context path / query / header value
+  // swapped in for the victim's is a context mismatch, never an authorization refusal of O_b.
   const anchorSegs = (af.pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean)
+  const queryOf = (f: FactExchange) =>
+    new URLSearchParams((f.pathAndQuery.split('#', 1)[0] ?? '').split('?')[1] ?? '')
+  const lcHeaders = (f: FactExchange) =>
+    new Map(Object.entries(f.requestHeaders).map(([k, v]) => [k.trim().toLowerCase(), v.trim()]))
+  const credKeys = new Set(credentialHeaderEntries(af).map(([k]) => k.trim().toLowerCase()))
+  const anchorCtx = [...lcHeaders(af)].filter(
+    ([k]) => !k.startsWith('content-') && !credKeys.has(k) && !isVolatileTransportHeader(k),
+  )
+  const keepsAnchorContext = (f: FactExchange): boolean => {
+    const segs = (f.pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/'),
+      q = queryOf(f),
+      h = lcHeaders(f)
+    return (
+      anchorSegs.every(a => segs.includes(a)) &&
+      [...queryOf(af)].every(([k, v]) => q.getAll(k).includes(v)) &&
+      anchorCtx.every(([k, v]) => h.get(k) === v)
+    )
+  }
   const twinOfAfter = (x: TenancyCanaryExchange) => {
-    const f = fact(x),
-      segs = (f.pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/')
+    const f = fact(x)
     return (
       sameOrigin(rf, f) &&
-      anchorSegs.every(a => segs.includes(a)) &&
+      keepsAnchorContext(f) &&
       f.method === rf.method &&
       f.pathAndQuery.split(victimId).join(copyId) === rf.pathAndQuery
     )
@@ -316,8 +338,23 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       interveningShareFree: true,
     }),
   }
-  // R3-05 review: a copy whose record blanks owner-supplied fields is the app's sanitized derivation (the shared
-  // sanitized-subset veto judges the derivation as it judges a seeded read), never a cross-tenant disclosure.
-  const sub = sanitizedSubsetVeto(input, { ...ok, mode: 'read' })
-  return sub.confirmed ? ok : { ...sub, mode: 'derived_copy' }
+  // R3-05 review: a copy whose record blanks owner-supplied fields is the app's sanitized derivation, never a
+  // cross-tenant disclosure. The shared sanitized-subset veto judges the derivation as it judges a seeded read, and
+  // (round 2) every derived view of O_a too: the afterRead record and the derivation's own body. Each is presented as a
+  // created record, because this oracle already proved O_a is a new object (`copyId !== victimId`, bound through the
+  // derivation), whatever status the clone answered (200, bodyless 201 + Location, 204 import). This is a veto only.
+  const created = (view: TenancyCanaryExchange): TenancyCanaryInput => ({
+    ...input,
+    probeExchange: {
+      ...probe,
+      status: 201,
+      responseBody: view.responseBody,
+      responseJson: view.responseJson,
+    },
+  })
+  for (const vi of [input, created(after), created(probe)]) {
+    const sub = sanitizedSubsetVeto(vi, { ...ok, mode: 'read' })
+    if (!sub.confirmed) return { ...sub, mode: 'derived_copy' }
+  }
+  return ok
 }

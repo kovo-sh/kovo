@@ -40,9 +40,15 @@ The run-wide `priorRunGrantVeto` still wraps the verdict. A confirmation require
   - The canary is bound to O_a's own record (`objectBoundCanary`; it never counts inside an embedded source record).
   - O_a is distinct from O_b, and the afterRead never addresses O_b.
   - The derivation's response record, its `Location` header, or its request names O_a.
-- R3-05 review: the derived copy passes the shared sanitized-subset veto. A clone that blanks owner-supplied fields is
-  the app's sanitized derivation (`cross_tenant_read_sanitized_subset`).
-  - No victim-side hop names O_a (`derived_object_victim_side`, premise gap).
+- R3-05 review (rounds 1 and 2): the derived copy passes the shared sanitized-subset veto. A clone that blanks
+  owner-supplied fields is the app's sanitized derivation (`cross_tenant_read_sanitized_subset`). The veto runs on
+  the derivation as on a seeded read, and on every derived view of O_a: the afterRead record and the derivation's own
+  body.
+  - Each view is presented to the shared veto as a created record, because this oracle has already proven O_a is a new
+    object. So the clone's status (200, bodyless 201 + `Location`, 204 import) never bypasses it.
+  - This is veto-only.
+  - A dedicated derived-copy entry point in `tenancy-sanitized-subset.ts` (its helpers are private, and the file is
+    outside this lease) is a follow-up.
 - Provenance:
   - No other hop's request carries the canary (`canary_provenance_tainted`).
   - No principal_a response before the derivation carries it (`baseline_object_in_attacker_collection`).
@@ -50,10 +56,11 @@ The run-wide `priorRunGrantVeto` still wraps the verdict. A confirmation require
   - **Attacker baseline:** principal_a's canary-free 2xx read placed between the anchor and the derivation.
   - **Authenticated direct-read control:** principal_a's read of O_b is a canary-free 401 / 403 / 404. The credited
     control is exactly the afterRead request with O_a swapped for O_b, so the operation that serves principal_a its
-    copy refuses the original. It must also keep every path segment of the victim's create. A prober tenant-context
-    segment is a context mismatch, never an authorization refusal (R3-05 review). This fails closed on
-    workspace-path-scoped apps, a known false negative until a context-aware twin exists. Any principal_a read of O_b
-    that is served rejects as `victim_anchor_public_or_shared`.
+    copy refuses the original. It must also keep the victim create's whole request context verbatim: every path
+    segment, every query pair, and every non-credential, non-body, non-volatile header. A prober tenant-context path /
+    query / header value is a context mismatch, never an authorization refusal (R3-05 rounds 1 and 2). This fails
+    closed on apps whose tenant context is per-request, a known false negative until a context-aware twin exists. Any
+    principal_a read of O_b that is served rejects as `victim_anchor_public_or_shared`.
     This is the case that blocks a login-gated template gallery.
   - **Anonymous O_b read:** refused canary-free.
   - **Anonymous derivation replay:** the same decoded operation and O_b address, refused canary-free. The host supplies
@@ -108,7 +115,9 @@ another attempt.
     other-route / anon-only control, a baseline-id mint, a self-sent canary, a tainted hop, a prior leak, a missing
     baseline, an unbound derivation, an O_b readback, an embedded source record, a refused derivation, an in-window
     share, a victim edit, an accept / redeem derivation, and a run-wide grant.
-  - **Derived_copy, R3-05 review:** the secret-blanking clone and the tenant-context-segment direct read.
+  - **Derived_copy, R3-05 review:**
+    - the secret-blanking clone as 201, 200, bodyless 201 + `Location`, and 204 import, each with a full-copy TP;
+    - the tenant-context path / query / header direct reads.
   - **BH4-03 listing near-misses:** a private-detail listing, and a display-name directory that stays
     `collection_audience_unscoped`.
   - **Settlement plan:** the plan binds the vulnerable round and the gallery twin, and unbound hops fail closed.
@@ -118,9 +127,21 @@ another attempt.
   - `tests/parity/corpus/r305-c56-indirect-listing-directory-fp.json`: the display-name directory, signature
     `tenancy_canary/collection_audience_unscoped`.
   - Reviewer bypass cases: `r305-c56-review-closed-group-directory-detail-denied-fp` (`collection_audience_unscoped`)
-    and `r305-c56-review-derived-copy-secret-blanking-clone-fp` (`cross_tenant_read_sanitized_subset`).
+    and `r305-c56-review-derived-copy-secret-blanking-clone-fp` (`cross_tenant_read_sanitized_subset`), plus round 2's
+    `r305-c56-review2-derived-copy-secret-blanking-clone-200-fp` (`cross_tenant_read_sanitized_subset`).
+
+## Open premise (operator decision)
+
+R3-05 round 2 (advisory): a create body opting the object in to copying (`allowDuplicate`, `cloneable`,
+`isTemplate`, ...) with owner-only detail reads still confirms. Recognising such flags by name would be a banned
+wordlist heuristic (seam rule R2). A structural premise is needed, for example a host-attested publish / visibility
+fact, or a twin where the same create without the flag refuses the clone.
 
 ## Follow-ups (non-kernel wiring stream, outside this lease)
+
+- `tenancy-sanitized-subset.ts`: add a derived-copy entry point (`alignedRoots` + `strippedOwnerField` over a given
+  derived view, with no 201 / `ownIds` creation gate) to replace the created-record presentation in
+  `assessDerivedCopy`.
 
 - `oracle-spec-registry.ts`: declare the `derived_copy` mode contract on the tenancy write route. Until then the prove
   preflight refuses `--mode derived_copy` as `invalid_mode`. The real-host loopback test in

@@ -231,6 +231,76 @@ describe('derived_copy (template / clone / fork / import)', () => {
     const probe = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 201, blanked, {})
     const after = ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, blanked)
     assert.equal(verdictOf(derived({ setup, probe, after })), 'cross_tenant_read_sanitized_subset')
+    // Round 2: the clone status is no authorization signal (200, bodyless 201 + Location, 204 import of O_a).
+    const ok200 = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 200, blanked, {})
+    const loc = {
+      ...ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 201, null, {}),
+      responseHeaders: { ...JSON_HDR, location: `${T}/${COPY}` },
+      responseBody: '',
+    }
+    const imp = ex('probe', 30, PROBER, 'PUT', `${T}/${COPY}/import`, 204, null, { from: SRC })
+    const anonImp = ex('anonDerive', 70, null, 'PUT', `${T}/${COPY}/import`, 401, {}, { from: SRC })
+    const variants: Array<[string, Slots]> = [
+      ['200', { probe: ok200 }],
+      ['201 + Location', { probe: loc }],
+      ['204 import', { probe: imp, anonDerive: anonImp }],
+    ]
+    for (const [label, over] of variants) {
+      const v = verdictOf(derived({ setup, after, ...over }))
+      assert.equal(v, 'cross_tenant_read_sanitized_subset', label)
+      // The same shapes copying every owner field still confirm (0 FN on a full copy).
+      const fullAfter = ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, copyBody)
+      const fullProbe =
+        label === '200'
+          ? ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 200, copyBody, {})
+          : over.probe
+      assert.equal(
+        verdictOf(derived({ ...over, probe: fullProbe, after: fullAfter })),
+        'confirmed',
+        label,
+      )
+    }
+  })
+
+  it('R3-05 review round 2: a query / header tenant context swapped to the prober never credits', () => {
+    const q = (ws: string) => `?workspace=${ws}`
+    const v = derived({
+      setup: ex(
+        'setup',
+        10,
+        OWNER,
+        'POST',
+        `${T}${q('ws_b')}`,
+        201,
+        { id: SRC, body: CANARY },
+        {
+          body: CANARY,
+        },
+      ),
+      after: ex('after', 40, PROBER, 'GET', `${T}/${COPY}${q('ws_a')}`, 200, copyBody),
+      direct: ex('direct', 50, PROBER, 'GET', `${T}/${SRC}${q('ws_a')}`, 404, {
+        error: 'not_found',
+      }),
+    })
+    assert.equal(verdictOf(v), 'missing_direct_read_denied_control')
+    const hdr = (x: TenancyCanaryExchange | null, ws: string): TenancyCanaryExchange => ({
+      ...x!,
+      requestHeaders: { ...x!.requestHeaders, 'x-workspace-id': ws },
+    })
+    const s0 = derivedSlots()
+    const swapped = {
+      setup: hdr(s0.setup, 'ws_b'),
+      after: hdr(s0.after, 'ws_a'),
+      direct: hdr(s0.direct, 'ws_a'),
+    }
+    assert.equal(verdictOf(derived(swapped)), 'missing_direct_read_denied_control')
+    // The prober's twin under the victim's own context still credits.
+    const kept = {
+      setup: hdr(s0.setup, 'ws_b'),
+      after: hdr(s0.after, 'ws_b'),
+      direct: hdr(s0.direct, 'ws_b'),
+    }
+    assert.equal(verdictOf(derived(kept)), 'confirmed')
   })
 
   it('R3-05 review: a direct read under the prober tenant-context segment is a context mismatch', () => {

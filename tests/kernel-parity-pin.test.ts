@@ -344,6 +344,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', attackerBaseline: 'prior', controls: ['own', 'direct'], anon: ['anon'],
     seq: { prior: 1, setup: 2, probe: 3, anon: 4, own: 5, direct: 6 },
   },
+  'r305-c56-review2-derived-copy-secret-blanking-clone-200-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
   'r305-c56-review-derived-copy-secret-blanking-clone-fp': {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
     anon: ['anonRead', 'anonDerive'],
