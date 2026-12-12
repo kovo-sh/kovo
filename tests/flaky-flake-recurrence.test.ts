@@ -2,113 +2,30 @@
  * Chronic retry-pass flakes get one owner (FLAKY-TESTS a+b): a flake-ledger file with FLAKY_PASS on >= 2 distinct
  * base SHAs is lifted into the flaky ledger by merge-batch and owned by exactly one fix worker; one SHA is not
  * recurrence. Real processes end to end: `scripts/merge-batch.mjs` (NOOP branch, so no gate runs) against a temp
- * repo whose `scripts/kovo-dispatch.mjs` is a stub dispatcher that only prints the start marker, then
+ * repo whose `scripts/kovo-dispatch.mjs` is a stub dispatcher that prints the start marker and stays alive (a live
+ * owner; tests/helpers/flaky-merge-batch-sandbox.ts), then
  * `scripts/merge-queue-daemon.mjs --status` for the owner. A fix landing followed by recurrence on two new SHAs takes
  * the existing flaky_structural rule (one ticket line, no second worker).
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   appendFlakyRows,
   flakyStructuralLogPath,
   readFlakyRows,
 } from '../scripts/lib/flaky-test-ledger.mts'
+import { flakyMergeBatchSandbox } from './helpers/flaky-merge-batch-sandbox.ts'
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FILE = 'tests/chronic-race.test.ts'
 const STREAM = 'fix-flaky-chronic-race'
 const sha = (c: string) => c.repeat(40)
 
+/** Ample pool; the stub dispatcher stays alive, so the owner is live on every later run. */
 function scratch(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-flake-recur-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const repo = join(dir, 'repo')
-  const stateDir = join(dir, 'state')
-  mkdirSync(join(repo, 'scripts'), { recursive: true })
-  mkdirSync(stateDir, { recursive: true })
-  // Stub dispatcher: the start-marker handshake only (no worker is launched).
-  writeFileSync(
-    join(repo, 'scripts', 'kovo-dispatch.mjs'),
-    "console.log('[kovo-dispatch] start ' + process.argv.slice(2).join(' '))\n",
-  )
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-  }
-  git('init', '-q', '-b', 'main')
-  git(
-    '-c',
-    'user.email=qa@example.test',
-    '-c',
-    'user.name=qa',
-    'commit',
-    '-q',
-    '--allow-empty',
-    '-m',
-    'init',
-  )
-  git('branch', 'landed-already')
-  // Hermetic: no inherited state-dir overrides or dispatch switches from the runner's environment.
-  const env: NodeJS.ProcessEnv = {}
-  for (const [k, v] of Object.entries(process.env))
-    if (!/^KOVO_/.test(k) && !/^GIT_/.test(k)) env[k] = v
-  Object.assign(env, {
-    KOVO_GATE_STATE_DIR: stateDir,
-    KOVO_STATE_DIR: stateDir,
-    KOVO_MERGE_NO_PUSH: '1',
-    KOVO_NO_OPUS_REVIEW: '1',
-  })
-  const seed = (shas: string[], hour0 = 1) =>
-    writeFileSync(
-      join(stateDir, 'flake-ledger.jsonl'),
-      shas
-        .map((s, i) =>
-          JSON.stringify({
-            ts: `2026-12-12T${String(hour0 + i).padStart(2, '0')}:00:00.000Z`,
-            sha: s,
-            file: FILE,
-            reason: 'contention_fail_isolated_pass: chronic race > settles — timed out',
-          }),
-        )
-        .join('\n') + '\n',
-      { flag: 'a' },
-    )
-  const mergeBatch = () => {
-    const r = spawnSync(
-      process.execPath,
-      [
-        join(ROOT, 'scripts', 'merge-batch.mjs'),
-        'landed-already',
-        '--json',
-        '--remote-gate',
-        'off',
-      ],
-      { cwd: repo, env, encoding: 'utf8', timeout: 30_000 },
-    )
-    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
-    return r.stderr
-  }
-  const status = () => {
-    const r = spawnSync(
-      process.execPath,
-      [join(ROOT, 'scripts', 'merge-queue-daemon.mjs'), '--status'],
-      {
-        cwd: repo,
-        env,
-        encoding: 'utf8',
-        timeout: 30_000,
-      },
-    )
-    assert.equal(r.status, 0, r.stderr)
-    return r.stdout
-  }
-  const dispatched = () => readFlakyRows(stateDir).filter(r => r.kind === 'flaky_dispatched')
-  return { stateDir, seed, mergeBatch, status, dispatched }
+  const s = flakyMergeBatchSandbox(t, { availGb: 32 })
+  return { ...s, seed: (shas: string[], hour0 = 1) => s.seed(FILE, shas, hour0) }
 }
 
 test('flake-ledger FLAKY_PASS on 2 base SHAs -> exactly one fix owner, shown by --status', t => {

@@ -141,7 +141,9 @@ function fakeDispatcher() {
     setImmediate(() => child.emit('exit', 0, null))
     return child
   }
-  return { spawned, deps: { spawn, env: {}, startTimeoutMs: 2000, pollMs: 10 } }
+  // pid 4242 stands for a live dispatcher; the pool admits every fix worker (pacing has its own test).
+  const deps = { spawn, env: {}, startTimeoutMs: 2000, pollMs: 10, ...liveOwnersAmplePool }
+  return { spawned, deps }
 }
 
 async function runQueued(
@@ -376,6 +378,11 @@ test('remote base re-run: sentinel parse, killed run inconclusive, unreachable -
   assert.equal(local, 1)
 })
 
+const liveOwnersAmplePool = {
+  isAlive: () => true,
+  headroom: async (wanted: number) => ({ slots: wanted, reason: '' }),
+}
+
 function fakeSpawn() {
   const calls: string[][] = []
   const spawn = (_c: string, argv: string[]) => {
@@ -398,6 +405,7 @@ test('dispatch dedupe: one fix worker per test; repeat after the fix lands -> on
     pollMs: 10,
     say: () => {},
     now: () => new Date(),
+    ...liveOwnersAmplePool,
   }
   let n = 0
   const flaky = (): FlakyTestRow => {
@@ -418,7 +426,7 @@ test('dispatch dedupe: one fix worker per test; repeat after the fix lands -> on
     appendFlakyRows(stateDir, [row])
     return row
   }
-  const ctx = { repo: ROOT, stateDir }
+  const ctx = { repo: ROOT, stateDir, baseSha: 'HEAD' }
   assert.deepEqual(
     (await handleFlakyRows(ctx, [flaky()], deps)).map(o => o.action),
     ['dispatch'],

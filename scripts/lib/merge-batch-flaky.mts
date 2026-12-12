@@ -10,7 +10,8 @@
  *   finish(landed)      after the run: ledger `flaky_fix_landed` for landed fix-flaky owner streams, then one
  *                       `flaky_test` row per hit (quarantine outcome) plus the recurring flake-ledger rows
  *                       (scripts/lib/flaky-flake-recurrence.mts) and the rule-b action per test
- *                       (scripts/lib/flaky-test-dispatch.mts). Dry-runs only report.
+ *                       (scripts/lib/flaky-test-dispatch.mts: live-owner claims, recurrence rank, pool-headroom
+ *                       pacing; earlier deferrals are retried every run). Dry-runs only report.
  */
 import { type FlakyHit } from './merge-batch-main-red.mts'
 import {
@@ -136,10 +137,12 @@ export function createFlakyTracker(opts: {
       now: new Date(opts.now()),
       say: opts.say,
     })
-    const fresh = [...rows, ...recurring]
-    return fresh.length
-      ? handleFlakyRows({ repo: opts.repo, stateDir: opts.stateDir }, fresh, opts.dispatch)
-      : []
+    // Always run: tests deferred for pool headroom by an earlier run are retried without a fresh row.
+    return handleFlakyRows(
+      { repo: opts.repo, stateDir: opts.stateDir, baseSha: landed.sha },
+      [...rows, ...recurring],
+      opts.dispatch,
+    )
   }
 
   return { note, quarantineOnto, confirmLanded, finish }
