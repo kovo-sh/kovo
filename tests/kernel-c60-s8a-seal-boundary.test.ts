@@ -330,3 +330,16 @@ test('C60-S8a review: an in-process exchange recorded without a host clock is un
   assert.ok(entry)
   assert.equal(Object.hasOwn(entry, 'timestampMs'), false)
 })
+
+test('C60-S8a R3-05 FP: an unsigned stamped duplicate id never places the unstamped signed entry hydration reads', () => {
+  // The fact comes from the first (unsigned, stamped) record; the signed source entry with the same content but no stamp
+  // is what `toHostSignedTranscript` hands hydration. Placement must be judged on the hydrated entry.
+  const genuineUnstamped = signedWith(dropTs)
+  const forgedStamped = REVOCATION_CHAIN.map(e => ({ ...e }) as HostTranscriptEntry)
+  const log = HostFactLog.fromTranscript({ entries: [...forgedStamped, ...genuineUnstamped] })
+  const sealed = sealHostFactEvidence(log, KEY)
+  assert.equal(sealed.claimed.size, 0)
+  const res = evaluate(log, KEY)
+  assert.equal(res.confirmed, false)
+  assert.match(res.reason, /v8_host_clock_unplaced/)
+})

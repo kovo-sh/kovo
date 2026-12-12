@@ -79,3 +79,16 @@ Fix: `sealHostFactEvidence` now returns `unplaced`. It lists every exchange, att
 created. Production recorders (`live-egress`, `prove-ws-fact`, `fromTranscriptStore`) always stamp `startedAt`, so live
 runs are unaffected. Pinned in `tests/kernel-c60-s8a-seal-boundary.test.ts` (inline: the parity harness stamps every
 exchange). The pinned cases are all stamps missing, one stamp missing, a zero stamp, and in-process unstamped records.
+
+## R3-05 review fix 2: placement is judged on the hydrated entry
+
+Review finding on `fa2460b0e`: `unplaced` read the log fact, while hydration reads the signed source entry that
+`toHostSignedTranscript` returns. In a rebuilt transcript, a duplicate exchange id splits the two. An unsigned stamped
+copy recorded first supplies the fact (identical compared content is idempotent). The later genuinely signed but
+unstamped entry is the one hydrated, and it fell back to `1`. Repro: the signed, every-stamp-missing revocation chain
+(rejected alone) confirmed once stamped unsigned duplicates were prepended.
+
+Fix: `defaultV8FamilyHandler` also marks every hydrated entry without a positive finite `timestampMs` as unplaced.
+Pinned inline in `tests/kernel-c60-s8a-seal-boundary.test.ts`; the corpus harness signs and stamps every entry, so it
+cannot express the split. Corpus near-miss pin: `r305-c60-s8a-rebuilt-signed-final-readback-before-action-fp`
+(signed rebuilt log with the final readback stamped before the action must reject on host-clock order).

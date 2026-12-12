@@ -651,10 +651,14 @@ function defaultV8FamilyHandler(
   // claim even under the keyless `host-verified-sig` fallback; it remains indexed so it can still veto.
   const sealed = sealHostFactEvidence(factLog, policy.signingKey || null)
   // A record without a host clock stamp would hydrate to a stand-in stamp that ties strict `<` order checks: fail closed.
-  if (sealed.unplaced.size > 0)
+  // Judge the entries hydration reads too: a rebuilt duplicate id splits the fact from its signed source entry.
+  const unplaced = new Set(sealed.unplaced)
+  for (const e of entriesById.values())
+    if (!(Number.isFinite(e.timestampMs) && e.timestampMs! > 0)) unplaced.add(e.exchangeId)
+  if (unplaced.size > 0)
     return rejectV8(family, 'v8_host_clock_unplaced', {
       rejectedBy: 'host_clock_unplaced',
-      unplacedExchangeIds: [...sealed.unplaced],
+      unplacedExchangeIds: [...unplaced],
     })
   const fallbackSig = opts?.fallbackSig ?? (policy.signingKey ? '' : 'host-verified-sig')
   const verifySignature: SignatureVerifier =
