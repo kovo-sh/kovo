@@ -2,8 +2,9 @@
  * C60 EvidenceView wire-completeness leaf (Wave 0, slice S1a). Pure, sync, zero-I/O, no module state.
  *
  * It returns raw internal results to `./seal.ts` and never mints a brand. Its rules:
- *   - query strings decode losslessly into a multi-map: a repeated (decoded) key keeps every value and a second `?`
- *     is reported, so the sealer can reject both instead of folding last-wins;
+ *   - query strings decode losslessly into ordered pairs (and a multi-map built from them): a repeated (decoded) key
+ *     keeps every value in wire order and a second `?` is reported, so the sealer can reject both instead of folding
+ *     last-wins;
  *   - JSON decodes only from raw wire text whose envelope is provably complete (`ok: true` is unrepresentable for a
  *     `pre_parsed_lossy` body);
  *   - envelope completeness and the payload walk are separate questions, each bounded only by a registered
@@ -83,11 +84,20 @@ const decodeQueryPart = (raw: string): string | null => {
   }
 }
 
-/** Lossless multi-map of the request-target query (decoded keys, so `%61` and `a` are the same key). */
-export function parseQueryMultiMap(target: string): QueryParse {
+/** Lossless ordered query parse: every decoded (key, value) pair in exact wire order, repeated keys kept. */
+export type QueryPairsParse =
+  | {
+      readonly kind: 'parsed'
+      readonly pairs: readonly (readonly [string, string])[]
+      readonly secondQuestionMark: boolean
+    }
+  | { readonly kind: 'undecodable' }
+
+/** Decoded query pairs of the request-target in wire order (never sorted, never folded). */
+export function parseQueryPairs(target: string): QueryPairsParse {
   const at = target.indexOf('?')
-  const multi = new Map<string, string[]>()
-  if (at < 0) return { kind: 'parsed', multi, secondQuestionMark: false }
+  const pairs: (readonly [string, string])[] = []
+  if (at < 0) return { kind: 'parsed', pairs, secondQuestionMark: false }
   const query = target.slice(at + 1)
   for (const segment of query.split('&')) {
     if (segment === '') continue
@@ -95,11 +105,22 @@ export function parseQueryMultiMap(target: string): QueryParse {
     const key = decodeQueryPart(eq < 0 ? segment : segment.slice(0, eq))
     const value = decodeQueryPart(eq < 0 ? '' : segment.slice(eq + 1))
     if (key === null || value === null) return { kind: 'undecodable' }
+    pairs.push(Object.freeze([key, value] as const))
+  }
+  return { kind: 'parsed', pairs: Object.freeze(pairs), secondQuestionMark: query.includes('?') }
+}
+
+/** Lossless multi-map of the request-target query (decoded keys, so `%61` and `a` are the same key). */
+export function parseQueryMultiMap(target: string): QueryParse {
+  const parsed = parseQueryPairs(target)
+  if (parsed.kind === 'undecodable') return parsed
+  const multi = new Map<string, string[]>()
+  for (const [key, value] of parsed.pairs) {
     const values = multi.get(key)
     if (values) values.push(value)
     else multi.set(key, [value])
   }
-  return { kind: 'parsed', multi, secondQuestionMark: query.includes('?') }
+  return { kind: 'parsed', multi, secondQuestionMark: parsed.secondQuestionMark }
 }
 
 const matches = (candidate: unknown, needle: WireScalar): boolean => candidate === needle
