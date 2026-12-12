@@ -541,7 +541,7 @@ interface ShardReport {
   readonly cost: ShardCost
 }
 
-/** What a shard run spent: CPU (user + system, this process plus reaped children) and wall clock, in milliseconds. */
+/** What a shard run spent: CPU (user + system, the JS thread plus reaped children) and wall clock, in milliseconds. */
 export interface ShardCost {
   readonly cpuMs: number
   readonly wallMs: number
@@ -567,18 +567,21 @@ function reapedChildCpuMs(): number {
 }
 
 /**
- * Run `work` and measure its CPU and wall time. CPU is `process.cpuUsage()` (all threads of this process) plus the CPU
- * of children reaped while `work` ran, so both in-process work (quirk shards spawn no child processes) and real-process
- * harnesses (a spawned CLI awaited to exit) are measured completely. A saturated host stretches wall time, not CPU.
+ * Run `work` and measure its CPU and wall time. CPU is `process.threadCpuUsage()` (the JS thread that runs the cells)
+ * plus the CPU of children reaped while `work` ran, so both in-process work (quirk shards spawn no child processes or
+ * worker threads) and real-process harnesses (a spawned CLI awaited to exit) are measured completely. A saturated host
+ * stretches wall time, not CPU. Process-wide `process.cpuUsage()` is NOT the gate: it also counts V8's parallel GC /
+ * compiler helpers and the libuv pool, whose CPU for the same work scales with core count and host contention (one
+ * shard: ~5.6s pinned to one core, 12-18s on a loaded 18-core gate host), so a fixed budget over it flaked.
  */
 export async function measureShardCost<T>(
   work: () => Promise<T>,
 ): Promise<{ result: T; cost: ShardCost }> {
   const wallStart = performance.now()
-  const cpuStart = process.cpuUsage()
+  const cpuStart = process.threadCpuUsage()
   const childStart = reapedChildCpuMs()
   const result = await work()
-  const cpu = process.cpuUsage(cpuStart)
+  const cpu = process.threadCpuUsage(cpuStart)
   const childMs = reapedChildCpuMs() - childStart
   return {
     result,
@@ -619,18 +622,45 @@ async function runShard(pool: SeamPool, spec: ShardSpec): Promise<ShardReport> {
   return { ...result, cost }
 }
 
+/**
+ * Cells of one shard in flight at once. Every cell's run carries wall-clock deadlines (the prove round's
+ * `DEFAULT_PROVE_ROUND_TIMEOUT_MS`, `runCell`'s `maxDurationMs`) while all cells share ONE event loop, so a cell's wall
+ * time is (cells in flight / total cells) x the shard's wall time. Unbounded, every cell spanned ~the whole shard (one
+ * 15s shard: `runCell` p50 12.4s / max 14.9s) and a saturated gate host stretched rounds past their deadline: the round
+ * timed out before its quirk-keyed request, and the cell was rejected as invalid ("never fired"). Bounded, a cell spans a
+ * fixed fraction of the shard; the shard is CPU-bound on its JS thread, so total wall time does not grow.
+ */
+const SHARD_CELL_CONCURRENCY = 8
+
+/** Map `items` through `fn` with at most `limit` calls in flight; results keep input order. */
+async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(items.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++
+      out[i] = await fn(items[i]!)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return out
+}
+
 async function runShardWork(pool: SeamPool, spec: ShardSpec): Promise<Omit<ShardReport, 'cost'>> {
   const plan = planShard(spec)
   const invalid: string[] = []
-  const jobs = plan.rows.flatMap(row =>
-    (['vuln', 'clean'] as const).map(mode =>
-      runMatrixCell(pool, row, mode).catch((err: unknown) => {
-        invalid.push(err instanceof Error ? err.message : String(err))
-        return null
-      }),
-    ),
+  const twins = plan.rows.flatMap(row => (['vuln', 'clean'] as const).map(mode => ({ row, mode })))
+  const settled = await mapBounded(twins, SHARD_CELL_CONCURRENCY, ({ row, mode }) =>
+    runMatrixCell(pool, row, mode).catch((err: unknown) => {
+      invalid.push(err instanceof Error ? err.message : String(err))
+      return null
+    }),
   )
-  const cells = (await Promise.all(jobs)).filter((c): c is MatrixCellResult => c !== null)
+  const cells = settled.filter((c): c is MatrixCellResult => c !== null)
   const ratchet = evaluateOpenFnRatchet(
     loadKnownOpenFn(spec.name),
     cells.map(c => c.outcome),
