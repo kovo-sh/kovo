@@ -22,6 +22,7 @@ Apps 15-23 P0-2 (bulk route-name regex) and Distilled Waves A-F P1 (whole-run pr
 
   A filter without the id, another object id, a mixed id list, another principal, a deeper route, or a non-JSON body
   never binds (`r317` route mismatch). The regex is deleted.
+
 - `CLB-02`: a probe query/body candidate equal to a path segment of the denied control's own request is skipped. Header
   and cookie candidates are never exempted: a target-issued value moved into the credential plane still rejects.
 
