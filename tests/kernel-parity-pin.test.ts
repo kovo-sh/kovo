@@ -354,6 +354,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-r305-sfk-error-only-canary-wide-data-sibling-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
   },
+  // R3-05 review (c56-w1-k1-fg-walk): depth-9 attacker-tenant-marked carrier (past the old depth-8 C-7 carrier walk).
+  'v10-tenancy-canary-c56-k1-deep-attacker-marked-carrier-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
   'v10-tenancy-canary-transport-header-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-transport-header-percent-encoded-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-utf8-zero-width-split-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
