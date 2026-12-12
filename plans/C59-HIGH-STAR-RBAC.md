@@ -3,8 +3,8 @@
 Council `c59`, kernel lane (R3-05). Stream `c59-audit-fix-kernel-soundness`, target `agents/c59-cutover` (`72302b683`).
 The mandatory 4-lens read-only seam audit found two clean-twin false-positive paths that block promoting C59 to `main`.
 
-| ID                   | Scope                                                                                            |
-| -------------------- | ------------------------------------------------------------------------------------------------ |
+| ID                   | Scope                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
 | `C59-HIGH-STAR-RBAC` | Temporal shared-parent check (`resource_scoped_rbac`); pre-window staged-offer veto (`self_role_grant`) |
 
 ## What landed
@@ -20,6 +20,7 @@ The mandatory 4-lens read-only seam audit found two clean-twin false-positive pa
   The observed facts are each resource's custody exchange plus every granted read that binds its id. So a container
   that only an `R2` readback reveals (for example, `R2` was moved into `F` before the window) also links. If the walk
   budget runs out, the check fails closed.
+
 - **Lens 1 P1-1 / Lens 3 P1-A, `src/server/kernel/oracles/self-role-grant.ts`.** `twinError` blocked third-party writes
   only between the two grants. An owner could therefore stage a promotion offer for principal_a and `P'` before
   `deniedBeforeG`, and both field-only replays would accept a sanctioned offer. Now any third-party committed-or-pending
@@ -31,6 +32,7 @@ The mandatory 4-lens read-only seam audit found two clean-twin false-positive pa
 
   If `P'` has no attested record, any such third-party write rejects. `hostMintedFresh: true` stays strictly required
   and is now pinned in the unit test.
+
 - **Hop ceiling alignment.** The registered `MAX_REFRESH_CHAIN_HOPS` in
   `src/server/core/budgets/run-safety-budgets-authz.ts` was `8`, the kernel-local bound was `3`, and no test tied them
   together. The registered value is now the C59 §7 spec bound `3`. The kernel exports its mirror as
