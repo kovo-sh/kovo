@@ -73,6 +73,7 @@ import {
 } from '../src/server/engine/coding-swarm/seed-manifest-intake.ts'
 import { countHostMarkers } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'kovo-seed-cutover-'))
@@ -557,11 +558,15 @@ describe('kovo seed CLI cutover', () => {
 
 // ------------------------------------------------------------------------------------------------ seed lab port
 
-/** The one fake Docker CLI for the seed lab port: `answer` serves `output`, every call is recorded. */
+/**
+ * The one fake Docker CLI for the seed lab port: `answer` serves `output`, every call is recorded. Production binds
+ * `output` to the lab supervisor's `runDocker`, so every `output` argv must pass the default-deny sandbox grammar.
+ */
 function fakeDocker(answer: (args: readonly string[]) => string, exitCode = 0) {
   const calls: Array<{ kind: 'output' | 'status'; args: readonly string[] }> = []
   const docker: SeedDockerCli = {
     output: async args => {
+      assertSandboxRuleArgv(args, 'lab')
       calls.push({ kind: 'output', args })
       return answer(args)
     },

@@ -183,6 +183,8 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
     admits('network', ['network', 'ls', '-q', '--filter', 'label=dev.kovo.lab=1'])
     admits('network', ['network', 'disconnect', '--force', 'operator-net', 'kovo-lab-ext-abc'])
     admits('ps', ['ps', '-aq', '--filter', 'label=dev.kovo.lab=1'])
+    // The seed lab port's container lookup (seed-cli-ports exactlyOneContainer) lists full ids.
+    admits('ps', ['ps', '-q', '--no-trunc', '--filter', 'publish=8080'])
     admits('start', ['start', 'kovo-lab-app-abc'])
     admits('stop', ['stop', '-t', '5', 'kovo-lab-app-abc'])
     admits('rm', ['rm', '-f', '-v', 'kovo-lab-app-abc'])
