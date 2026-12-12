@@ -5,9 +5,14 @@
  * confirm. A value is a token candidate only when the target issued it (earlier JSON string leaf, `Set-Cookie` value,
  * or quoted markup tag attribute) to the control's own persona, it is not data the target returns for the written
  * resource, it carries no canary, and the control presents it unchanged in exactly one carrier. Headers, inline scripts, hardcoded values and
- * LLM-supplied settlement args never attest. Wire facts outrank the script's plan: a probe hop the broker CSRF-bound
- * (or that no broker attested) may have carried the persona's token the script never wrote, so it is always `valid`.
+ * LLM-supplied settlement args never attest. Values compare by token identity ({@link tokenIdOf}): a token the broker
+ * scrubbed from a recorded body as its digest-attested registry placeholder still attests the live value it stood for.
+ * Wire facts outrank the script's plan: a probe hop the broker CSRF-bound (or that no broker attested) may have carried the persona's token the script never wrote, so it is always `valid`.
  */
+import {
+  attestedCsrfDigestOf,
+  csrfTokenDigest,
+} from '../../boundary/transport/broker-csrf-attestation.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
@@ -47,7 +52,14 @@ const START_TAG_RE = /<([A-Za-z][^\s/>]*)(?:\s[^>]*)?>/g
 const QUOTED_ATTRIBUTE_RE = /\s([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
 
 /**
- * Issued value -> its issuance slots: the structural position the target issued it in (`j:` JSON key path with array
+ * Token identity: the SHA-256 of a value, where a broker CSRF-token redaction placeholder stands for the value whose digest
+ * it attests (`broker-csrf-attestation.ts`). A live token a request presents therefore matches the scrubbed copy the
+ * target issued it in, and no plaintext secret is ever needed in a transcript.
+ */
+const tokenIdOf = (v: string): string => attestedCsrfDigestOf(v) ?? csrfTokenDigest(v)
+
+/**
+ * Issued token identity -> its issuance slots: the structural position the target issued it in (`j:` JSON key path with array
  * indices elided, `c:` `Set-Cookie` name, `m:` markup tag + attribute + the tag's other quoted attributes). A rotated
  * token is re-issued in the same slot; an unrelated value (a submit-button value, a form method) never shares it.
  */
@@ -55,9 +67,10 @@ type Issued = Map<string, Set<string>>
 
 const issue = (out: Issued, value: string, slot: string): void => {
   if (value.length === 0) return
-  const slots = out.get(value) ?? new Set<string>()
+  const id = tokenIdOf(value)
+  const slots = out.get(id) ?? new Set<string>()
   slots.add(slot)
-  out.set(value, slots)
+  out.set(id, slots)
 }
 
 /** Every non-empty JSON string leaf with its key path (array indices elided). */
@@ -205,18 +218,20 @@ export function csrfTokenStateOf(input: {
   if (hostMayCarryToken(probe)) return 'valid'
   const issued = issuedTo(state, control, control.actorPersona)
   const data = new Set(
-    [control, ...input.resourceData].flatMap(ex => (ex ? stringLeaves(ex.responseJson, []) : [])),
+    [control, ...input.resourceData].flatMap(ex =>
+      ex ? stringLeaves(ex.responseJson, []).map(tokenIdOf) : [],
+    ),
   )
-  const presented = presentedLeaves(control)
-  const once = (v: string): boolean => presented.filter(x => x === v).length === 1
+  const presented = presentedLeaves(control).map(tokenIdOf)
+  const once = (id: string): boolean => presented.filter(x => x === id).length === 1
   const [want, got] = [requestCarriers(control), requestCarriers(probe)]
   const carriesCanary = (k: string): boolean =>
     canary.length > 0 &&
     [want.get(k)?.value, got.get(k)?.value].some(v => v !== undefined && v.includes(canary))
-  const candidates = [...want].filter(
-    ([k, c]) =>
-      c.scalar && !carriesCanary(k) && issued.has(c.value) && !data.has(c.value) && once(c.value),
-  )
+  const candidates = [...want].filter(([k, c]) => {
+    const id = tokenIdOf(c.value)
+    return c.scalar && !carriesCanary(k) && issued.has(id) && !data.has(id) && once(id)
+  })
   if (candidates.length === 0 && control.wireRequest?.csrf === 'host_bound')
     return hostCarrierProbeState(probe, canary)
   if (candidates.length === 0) return null
@@ -241,16 +256,17 @@ function candidateProbeState(input: {
 }): CsrfTokenState {
   const { issued, reissued, data, canary, token } = input
   const probeLeaves = presentedLeaves(input.probe)
-  if (probeLeaves.includes(token)) return 'valid'
-  const tokenSlots = issued.get(token) ?? new Set<string>()
+  const tokenId = tokenIdOf(token)
+  if (probeLeaves.some(v => tokenIdOf(v) === tokenId)) return 'valid'
+  const tokenSlots = issued.get(tokenId) ?? new Set<string>()
   const rotated = (v: string): boolean =>
-    [...(reissued.get(v) ?? [])].some(slot => tokenSlots.has(slot)) &&
-    !data.has(v) &&
+    [...(reissued.get(tokenIdOf(v)) ?? [])].some(slot => tokenSlots.has(slot)) &&
+    !data.has(tokenIdOf(v)) &&
     !(canary.length > 0 && v.includes(canary))
   if (probeLeaves.some(rotated)) return 'valid'
   const sent = input.got.get(input.key)
   if (sent === undefined) return 'missing'
-  return sent.scalar && reissued.has(sent.value) ? 'valid' : 'mismatched'
+  return sent.scalar && reissued.has(tokenIdOf(sent.value)) ? 'valid' : 'mismatched'
 }
 
 /**

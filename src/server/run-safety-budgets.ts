@@ -17,6 +17,7 @@ import {
 } from './core/budgets/run-safety-budgets-bounds.ts'
 import { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow } from './core/budgets/run-safety-budgets-parallel.ts'
 import { RUN_SAFETY_BUDGET_DEFAULTS, RUN_SAFETY_BUDGET_HARD_CEILINGS } from './core/budgets/run-safety-budgets-run-scale.ts'
+import { MAX_REDACT_INPUT_BYTES } from './core/redact/redact-heuristic.ts'
 
 export { DEFAULT_MAX_TUNNEL_LIFETIME_MS, parseBoundedBudgetEnv, resolveBoundedBudgetCap }
 export { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
@@ -250,6 +251,17 @@ export const DISCOVERY_PARSE_CEILINGS = {
  * frames FIFO and counts every eviction in `autorize.vault.frames_evicted` (never silent).
  */
 export const CAPTURED_WIRE_VAULT_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * Broker per-exchange response-body hard ceiling: the physical OOM bound on one retained response body, pinned to the
+ * write-time redaction window (`MAX_REDACT_INPUT_BYTES`, 4 MiB). Every broker body is redacted before it is returned, and
+ * a body past that window would be cut with a `…[truncated]` marker the wire never flagged; at the same ceiling, a body
+ * the wire delivered whole (`bodyTruncated: false`) always survives redaction whole (UTF-8 bytes >= UTF-16 units).
+ * Callers default to the broker's 1 MiB window; scoped-browser document / subresource fetches request this full ceiling
+ * so modern JS bundles and server-rendered documents reach the page intact. A browser response clipped at it is never
+ * fulfilled: the wire tap aborts it and emits `KOVO_BROWSER_RESPONSE_TRUNCATED` (fail closed, never half a bundle).
+ */
+export const BROKER_RESPONSE_BODY_HARD_MAX_BYTES = MAX_REDACT_INPUT_BYTES
 
 /**
  * Physical disk / re-read ceiling for the run-shared `/kovo-shared/probe-coverage.jsonl` (4 MiB): every append re-reads
