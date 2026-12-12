@@ -61,6 +61,7 @@ const term = entry({
   json: { id: '42', role: 'admin' },
   ts: 30,
 })
+term.step.requestJson = { role: 'admin' } // BH84: the third-party delta binds to the written field
 const observe = (id: string, query: string, role: string, requestId: string, ts: number) =>
   entry({
     id,

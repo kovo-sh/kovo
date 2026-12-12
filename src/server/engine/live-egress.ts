@@ -26,6 +26,7 @@ import {
   responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
+import type { WsOutboundMessage } from '../boundary/transport/broker-ws.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
@@ -111,7 +112,7 @@ export interface V9WebSocketRequest {
   readonly originHeader?: string
   readonly principalId?: string
   readonly subprotocols?: readonly string[]
-  readonly sendMessages?: readonly string[]
+  readonly sendMessages?: readonly WsOutboundMessage[]
   readonly graphqlSubscription?: GraphqlWsSubscriptionPlan
   readonly maxFrames?: number
   readonly maxBytes?: number

@@ -1,0 +1,4 @@
+{
+  "id": "r305-drf-pk-mismatch-fp",
+  "signature": "tenancy_canary/victim_object_binding_missing"
+}

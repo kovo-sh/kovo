@@ -27,7 +27,7 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
-import { seedHostMintLedgerFromGrant } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
+import { grantSeedMarkersOf } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
@@ -112,14 +112,11 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
   for (const id of ids) if (canonicalPersonaId(id) === ANONYMOUS_PERSONA) ids.delete(id)
   const sorted = [...ids].sort()
   // Host-attested grant seed markers per persona (grammar drops already surface at seam construction).
-  const seeds = seedHostMintLedgerFromGrant(grantPersonas).mints
+  const seedMarkersOf = grantSeedMarkersOf(grantPersonas)
   const prove = sorted.map((id): CodingProvePersonaInfo => {
     const p = principals.get(id)
     const tenant = p && p.tenantId !== 'unresolved' ? p.tenantId : null
-    const handle = grantPersonas?.get(id)?.handle
-    const seedMarkers = tenant
-      ? seeds.filter(m => m.ownerPersona === handle).map(m => m.canary)
-      : []
+    const seedMarkers = seedMarkersOf(grantPersonas?.get(id)?.handle, tenant)
     return {
       id,
       tenant,

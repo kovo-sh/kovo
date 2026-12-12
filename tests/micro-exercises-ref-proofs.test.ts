@@ -319,8 +319,8 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     // `prove-terminal-evidence.ts` forwards every declared `control` arm whatever its status, so the
     // `/admin/settings` 307->/login control reaches the kernel (same shape as the `/api/settings` 401 pin below):
     // - clean: the forged-identity probe is 307 like the control -> `oracle_disagreement` (0 FP).
-    // - vuln: remaining kernel seam gap — `proof-kernel/reflection.ts` `AUTH_OR_BYPASS_HEADER_RE` omits
-    //   `x-forwarded-identity` -> `missing_anonymous_ablation`.
+    // - vuln: this 307 control arm still yields `missing_anonymous_ablation` (not a header-wordlist gap any more: the
+    //   same `x-forwarded-identity` probe confirms against the `/api/settings` 401 control below).
     expectedReason: {
       vuln: /^missing_anonymous_ablation$/,
       clean: /^oracle_disagreement$/,
@@ -389,11 +389,9 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
           });
         `,
       })
-      assert.equal(apiOutcome.confirmed, false)
-      assert.equal(
-        apiOutcome.reasonCode,
-        ctx.app.mode === 'vuln' ? 'missing_anonymous_ablation' : 'oracle_disagreement',
-      )
+      // AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT: the unlisted identity header confirms structurally on vuln; clean 0 FP.
+      assert.equal(apiOutcome.confirmed, ctx.app.mode === 'vuln', apiOutcome.reasonCode ?? '')
+      if (ctx.app.mode === 'clean') assert.equal(apiOutcome.reasonCode, 'oracle_disagreement')
     },
   },
   {

@@ -205,6 +205,8 @@ const KOVO_WS_RECIPE: readonly string[] = [
     "{ type: 'connection_init' }, subscribeMessage: { id: '1', type: 'subscribe', payload: { query } }, " +
     "untilFirstNext: true, role: 'probe' })`",
   'then read `out.connected`, `out.graphqlWs?.nextCount` and `out.frames` (plain sockets: `messages: [...]`).',
+  'Connect params ride `query: { k: v }` (appended to the same-origin upgrade URL); a `{ binaryBase64 }` message is ' +
+    "one binary frame, and binary `out.frames` (`opcode: 'binary'`) carry base64 `data`.",
 ]
 
 /** Every `kovo.*` member a proof / explore round exposes (pinned to the runtime by the contract test). */
@@ -471,9 +473,14 @@ interface KovoBrowser {
   ): Promise<KovoBrowserVisitResult>
 }
 
+/** Exactly \`{ binaryBase64 }\` = one binary (opcode 0x2) frame of the decoded bytes; any other value is a text frame. */
+type KovoWsMessage = unknown | { binaryBase64: string }
+
 interface KovoWsRequest {
   url: string; protocol?: string; headers?: Record<string, string>
-  initMessage?: unknown; subscribeMessage?: unknown; messages?: unknown[]
+  /** Connect query params, URL-encoded onto the same-origin upgrade URL (mint handles resolved). */
+  query?: Record<string, string>
+  initMessage?: KovoWsMessage; subscribeMessage?: KovoWsMessage; messages?: KovoWsMessage[]
   role?: KovoExchangeRole | (string & {})
   /** Stop a GraphQL-over-WS subscription after its first \`next\`. */
   untilFirstNext?: boolean
@@ -482,7 +489,10 @@ interface KovoWsRequest {
 
 interface KovoWsOutcome {
   readonly connected: boolean; readonly upgradeStatus: number | null; readonly subprotocol: string | null
-  readonly frames: ReadonlyArray<{ readonly direction: 'sent' | 'received'; readonly data: string }>
+  /** \`opcode: 'binary'\` frames carry base64 \`data\`. */
+  readonly frames: ReadonlyArray<{
+    readonly direction: 'sent' | 'received'; readonly opcode: 'text' | 'binary'; readonly data: string
+  }>
   readonly closeCode: number | null; readonly error: string | null
   readonly graphqlWs: { readonly acked: boolean; readonly nextCount: number; readonly [key: string]: unknown } | null
 }

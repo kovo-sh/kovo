@@ -9,6 +9,7 @@ import type { TenancyCanaryMode } from '../../kernel/index.ts'
 import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
+import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { normStr } from '../../kernel/oracles/tenancy-visibility.ts'
 import {
   dispatchNonAuthzCustody,
@@ -100,9 +101,15 @@ import {
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
 import { mintMathChallenge } from './prove-host-mints.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { replayFreshSecondPair, untriedBooleanStyleReplays } from './prove-query-diff-replays.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { noteQuietWindowRace } from './prove-quiet-window.ts'
+import {
+  STORED_CHOREOGRAPHY_HINT,
+  STORED_SECOND_CHALLENGE_HINT,
+} from './oracle-spec-recipe-copy.ts'
+import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 
 /** The kernel class domains of the compute-expr / query-differential settlements (exhaustive over the kernel types). */
 const COMPUTE_EXPR_CLASSES = { ssti: true, cmdi: true, code_eval: true } as const satisfies Record<
@@ -212,6 +219,13 @@ async function settleTenancy(
       ? null
       : grantSeedVictimMint(core.personaMap.values(), state.exchanges)
   if (grantSeed) core.onCounter?.(GRANT_SEED_BOUND_COUNTER)
+  // No bound seed + an adopted id the kernel never accepts as a baseline (a bare digit id off an unbound PRG seed
+  // setup): name the seed's binding gap (the PRG readback recipe) instead of settling a certain `baseline_id_invalid`.
+  const seedMinted = state.canaries.some(c => c.kind === 'victimCanary' && !c.format)
+  if (!seedMint && seedMinted && baseline && !isValidBaselineObjectId(baseline.canary)) {
+    const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
+    return rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
+  }
   const victimMint = seedOrAdoptMint ?? grantSeed ?? undefined
   const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
@@ -377,6 +391,7 @@ async function settleIntraTenantRbac(
     onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
     originQuiesce: (window: readonly RecordedRoundExchange[], mode: string) =>
       quiesceWindowOf(core, state, window, mode, 'rbac'),
+    hostOrder: (id: string) => roundHostOrder(state, id),
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext
@@ -548,14 +563,10 @@ function replayExchange(
   })
 }
 
-const STORED_CHOREOGRAPHY_HINT =
-  'mode "stored": render the eval route once (role "afterRead") as the baseline, store m.benign then render it ' +
-  '(role "afterRead"), then store m.expr then render it (role "afterRead"); the render request never carries the expr.'
-
 /**
  * `compute_expr` stored/workflow custody (C27-W1-K1 kernel `mode: 'stored'`): store exchanges carry the host-minted
  * benign / expr handles; each is evaluated by the first later `afterRead` readback. A single used challenge is
- * paired with a fresh host-minted one by replaying its store and its readback verbatim.
+ * paired with a fresh host-minted one by replaying its store, then its readback (render URL remapped onto B's object).
  */
 async function settleStoredComputeExpr(
   core: ProveHostCore,
@@ -600,6 +611,7 @@ async function settleStoredComputeExpr(
   const secondEval = secondUsed ? readbackAfter(secondUsed.store) : undefined
   let challengeB: ReturnType<typeof challenge>
   let bStore: RecordedRoundExchange
+  let replayedVerbatim = false
   if (secondUsed && secondEval) {
     challengeB = challenge(secondUsed.mc, secondUsed.store, secondEval)
     bStore = secondUsed.store
@@ -616,7 +628,14 @@ async function settleStoredComputeExpr(
     bStore = await replayExchange(core, state, first.store, [
       [first.mc.exprHandle, secondMc.exprHandle],
     ])
-    challengeB = challenge(secondMc, bStore, await replayExchange(core, state, firstEval, []))
+    // A new created object (JSON id / Location) on B's store: B's render reads B's object, never A's.
+    const swaps = createdIdSwapsOf(first.store, bStore, firstEval)
+    replayedVerbatim = swaps.length === 0
+    const evalSrc = {
+      ...firstEval,
+      rawRequestUrl: remapCreatedIdUrl(firstEval.rawRequestUrl, swaps),
+    }
+    challengeB = challenge(secondMc, bStore, await replayExchange(core, state, evalSrc, []))
   }
   const actorBoundary = await attestComputeExprActorBoundary(core, state, bStore)
 
@@ -633,7 +652,9 @@ async function settleStoredComputeExpr(
     challengeB,
     actorBoundary,
   })
-  return relayCustodyOutcome(out, storePath, {
+  const singleChallenge = replayedVerbatim && out.reasonCode === 'single_challenge_only'
+  const hint = singleChallenge ? `${out.reason}. ${STORED_SECOND_CHALLENGE_HINT}` : out.reason
+  const receipt = {
     vulnClass,
     witnessId: out.witnessId,
     actorPrivilege: actorBoundary.actorPrivilege,
@@ -646,7 +667,8 @@ async function settleStoredComputeExpr(
       challengeB.storeExchange.exchangeId,
       challengeB.evalExchange.exchangeId,
     ],
-  })
+  }
+  return relayCustodyOutcome(out, storePath, receipt, hint)
 }
 
 async function settleQueryDifferential(

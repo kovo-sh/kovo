@@ -39,6 +39,8 @@ import {
   mergeFailureDetail,
 } from './kovo-dispatch-results.mjs'
 import {
+  MERGE_LOCK_POLL_MS,
+  MERGE_LOCK_TIMEOUT_MS,
   finalExitCode,
   formatSummary,
   runRepairMerge,
@@ -67,6 +69,7 @@ import * as escalate from './kovo-dispatch-repair-brief.mts'
 import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
 import { preflightIndexLock } from './kovo-dispatch-stale-index-lock.mts'
 import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
+import { REPAIR_OWNED_DETAIL, awaitRepairOwnedLanding } from './kovo-dispatch-repair-claim.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
 import {
   LABEL_KEYS,
@@ -431,8 +434,19 @@ export function rebaseStreamOntoMain({
  */
 export async function runAutoRepair(
   row,
-  { attempts, rebase, remerge, redispatch, reformat, kernelScope, branchFiles, say = () => {} },
+  {
+    attempts,
+    rebase,
+    remerge,
+    redispatch,
+    reformat,
+    kernelScope,
+    branchFiles,
+    lease = null,
+    say = () => {},
+  },
 ) {
+  const agentDocsOnly = escalate.agentDocsOnlyLease(lease) // Neon-authored: never escalates off Gemini
   let current = row
   let repaired = 0
   let flakeRemerged = false
@@ -464,6 +478,13 @@ export async function runAutoRepair(
       say(`[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${verdict.reason} (${why})`)
       break
     }
+    const skipped = escalate.outOfLeaseRepairSkip(current, {
+      stream: row.stream,
+      lease,
+      branchFiles,
+      say,
+    })
+    if (skipped) return { ...skipped, repaired }
     say(
       `[kovo-dispatch] AUTO_REPAIR job=${row.stream} attempt=${k}/${attempts} reason=${verdict.reason}${opus ? ` p0=${p0.length}` : ''}`,
     )
@@ -510,6 +531,7 @@ export async function runAutoRepair(
       current: fingerprint,
       attemptDiff,
       isCodexModel: isLocalCliModel, // codex / agy repairs escalate to Opus
+      agentDocsOnly,
     })
     if (step.log) say(step.log)
     ;({ tier, escalation } = step)
@@ -575,7 +597,7 @@ export async function repairMergeFailedRow(row, deps) {
         ...mergeDeps,
         requireBatch,
       })
-      return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : 'merge-failed' }
+      return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : mergeFailureDetail(m) }
     })
   const tipOf = () => {
     const r = git(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${row.branch}^{commit}`])
@@ -657,6 +679,7 @@ export async function repairMergeFailedRow(row, deps) {
       reformat,
       kernelScope,
       branchFiles: () => branchFilesFrom(touched()),
+      lease: job?.lease ?? null,
       say,
     })
   } finally {
@@ -846,6 +869,19 @@ export async function runDagDispatch(opts, host) {
       )
       rows = [row, ...rows.slice(1)]
       exitCode = finalExitCode(rows.map(r => r.exit))
+    }
+    if (rows[0]?.detail === REPAIR_OWNED_DETAIL) {
+      // pending handoff: dependents stay un-started until the owning repair's ticket settles
+      const { now = Date.now, sleep = defaultSleep } = host
+      const wait = {
+        now,
+        sleep,
+        lockTimeoutMs: MERGE_LOCK_TIMEOUT_MS,
+        lockPollMs: MERGE_LOCK_POLL_MS,
+      }
+      const r = await awaitRepairOwnedLanding(node.id, rows[0], { repoRoot, env, say, ...wait })
+      rows = [{ ...rows[0], exit: r.exit, detail: r.detail }, ...rows.slice(1)]
+      exitCode = finalExitCode(rows.map(x => x.exit))
     }
     stdout.write(formatSummary(rows, exitCode))
     const detail = rows[0]?.detail ?? null

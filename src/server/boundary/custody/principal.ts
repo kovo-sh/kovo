@@ -9,7 +9,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PersonaAuthKind, PersonaPrivilege } from '../../../domain.ts'
-import { classifyPersonaPrivilege, type PersonaPrivilegeClassification } from '../../persona-privilege.ts'
+import { DECLARED_EDITOR_RANK, classifyPersonaPrivilege, type PersonaPrivilegeClassification } from '../../persona-privilege.ts'
 import {
   DerivedCapabilityVault, isScrubbableCapabilityValue, vaultScrubDescriptors, type DerivedCapabilityVaultOptions,
 } from './derived.ts'
@@ -43,6 +43,7 @@ const custodyStoresByRun = new Map<string, PrincipalCustodyStore>()
 const SAFE_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
 const EXPLICIT_PRIVILEGE_RANK: Record<PersonaPrivilege, { rank: number; tier: PersonaPrivilegeClassification['tier']; elevated: boolean }> = {
   viewer: { rank: 0, tier: 'low', elevated: false }, member: { rank: 1, tier: 'standard', elevated: false },
+  editor: { rank: DECLARED_EDITOR_RANK, tier: 'standard', elevated: false },
   admin: { rank: 4, tier: 'elevated', elevated: true }, owner: { rank: 5, tier: 'elevated', elevated: true },
 }
 const safeCustodyRunId = (runId: string): string => SAFE_ID_RE.test(runId) ? runId : runId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 128) || 'run'

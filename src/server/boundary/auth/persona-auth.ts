@@ -14,7 +14,10 @@ import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from 
 import { isBrowserSessionConfig } from '../custody/vault.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
 import type { CustodyVault } from '../custody/spi.ts'
+import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
+import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
+import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
 import { classifyAuthState, reauthSucceeded } from './session-liveness.ts'
@@ -85,6 +88,48 @@ export interface PersonaAuthManagerOptions {
   egressBoundary?: EgressBoundary
   custodyVault?: CustodyVault
   scopeEvaluator?: ScopeEvaluator
+  /**
+   * c57 split-horizon lab resolver (the runtime `LabExtResolverMap`): egress to a bound lab alias (`mock-idp:8080`)
+   * dials the host loopback listener directly, keeping the canonical URL / `Host` bytes (byte-identical `iss`)
+   * without touching host `/etc/hosts` or DNS. Absent outside a seeded local lab.
+   */
+  labHosts?: LabHostTransport
+}
+
+/** Host-side transport for the lab's external-party aliases (closed allowlist, fail closed on unbound targets). */
+export interface LabHostTransport {
+  /** Whether `url`'s hostname is a bound lab alias (all such traffic goes to {@link fetch}, never to DNS). */
+  handles(url: URL): boolean
+  fetch(url: URL, init: RequestInit, limits: { timeoutMs: number; maxResponseBytes: number }): Promise<Response>
+}
+
+/** Routes bound lab-alias URLs through `labHosts` (kill-switch bound) and every other URL through `base`. */
+function labAwareEgress(base: EgressBoundary, labHosts: LabHostTransport, killSwitch: GlobalKillSwitch): EgressBoundary {
+  return createEgressBoundary({
+    http2: base.http2,
+    createLoopbackProxy: base.createLoopbackProxy,
+    fetch: async (urlInput, init = {}, policy = {}) => {
+      const url = new URL(urlInput)
+      if (!labHosts.handles(url)) return await base.fetch(urlInput, init, policy)
+      if (policy.followRedirects === true && init.redirect !== 'manual')
+        throw new PersonaAuthError('AUTH_FAILED', `Lab alias ${url.host} never follows redirects; use redirect: 'manual'.`)
+      const bound = (policy.killSwitch ?? killSwitch).bindSignal(init.signal ?? new AbortController().signal, policy.tenantId ?? null)
+      try {
+        return await labHosts.fetch(url, { ...init, signal: bound.signal }, {
+          timeoutMs: policy.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          maxResponseBytes: policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+        })
+      } finally {
+        bound.release()
+      }
+    },
+  })
+}
+
+function withLabHosts(options: PersonaAuthManagerOptions): PersonaAuthManagerOptions {
+  if (options.labHosts === undefined) return options
+  const egress = options.egressBoundary ?? defaultEgressBoundary
+  return { ...options, egressBoundary: labAwareEgress(egress, options.labHosts, options.killSwitch ?? globalKillSwitch) }
 }
 
 function mfaAbortMessage(email: string): string {
@@ -181,7 +226,7 @@ type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer 
 
 export class PersonaAuthManager extends PersonaAuthManagerBase {
   constructor(options: PersonaAuthManagerOptions = {}) {
-    super(options, mfaAbortMessage)
+    super(withLabHosts(options), mfaAbortMessage)
   }
 
   /**

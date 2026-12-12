@@ -25,7 +25,7 @@
 ## Handing execution to `@coordinator` (room side)
 
 1. **Write a full `@coordinator` handoff** ([`cross-room-handoffs.md`](cross-room-handoffs.md)): start with `@coordinator` followed by `## <STREAM-TAG> — <one-line goal>` and include:
-   - `> [User]: "<verbatim prompt>"` for every user message behind the task plus any `DECISION:` lines;
+   - **Ask:** one paraphrased line for the user's ask (no verbatim `> [User]: "…"` quote), plus any `DECISION:` lines that are the authority for the work;
    - **Repo and base:** repo path, `main` @ `<sha>`, target branch `agents/<stream>`;
    - **Scope:** exact files/modules, `file:line` root cause if known, and out-of-scope boundaries;
    - **Constraints:** standing rules from this room's memory (e.g. no POST/send to live `:8787`, per-file tests under `MemoryMax=3G`, probes only on `tmux -L`);

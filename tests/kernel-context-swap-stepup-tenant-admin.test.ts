@@ -183,7 +183,8 @@ describe('tenancy_canary tenant-context swapped collection baseline (@kernel)', 
   it('FP: persona / operation drift and a victim-reflected-only probe fail closed', () => {
     const p = headerSwapTp() as any
     p.attackerBaselineExchange = { ...p.attackerBaselineExchange, actorPersona: 'tenant-a:admin' }
-    assert.equal(evaluateTenancyCanary(p).rejectedBy, 'tenant_context_actor_mismatch')
+    // A baseline run by another persona than the prober is misattributed evidence (host can rebind it).
+    assert.equal(evaluateTenancyCanary(p).rejectedBy, 'invalid_actor_attribution')
     const o = headerSwapTp() as any
     o.attackerBaselineExchange = { ...o.attackerBaselineExchange, seq: 5 }
     assert.equal(evaluateTenancyCanary(o).rejectedBy, 'tenant_context_operation_mismatch')

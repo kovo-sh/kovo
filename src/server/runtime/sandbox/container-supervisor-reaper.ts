@@ -3,8 +3,18 @@
  * registry-row reconciliation, signal-hook arming, synchronous crash reaping, and graceful stop.
  * Label scans and orphan recovery live in the `ContainerSupervisor` facade class.
  */
+import { existsSync } from 'node:fs'
 import type { Server as TcpServer, Socket } from 'node:net'
 import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
+import {
+  labExternalSidecarDetachArgs,
+  removeLabExternalSocketDir,
+  startLabExternalSidecar,
+} from '../lab/lab-external-sidecar.ts'
+import type {
+  LabExternalSidecarRecord,
+  StartLabExternalSidecarInput,
+} from '../lab/lab-external-sidecar.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
 import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
 import type {
@@ -110,6 +120,68 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     this.inFlightBootIds.delete(runId)
     this.active.set(runId, state)
     this.persistState(runId)
+  }
+
+  /**
+   * Start the run's c57 `kovo-ext` stateless-pipe sidecar and track it for teardown / crash recovery.
+   * `owned: true` must name the run's own lab network (removed with the run); an operator network
+   * (`owned: false`) must not be it (it is only detached from, never removed).
+   */
+  async startExternalSidecar(
+    runId: string,
+    input: Omit<StartLabExternalSidecarInput, 'runId' | 'ownerLabels'>,
+  ): Promise<LabExternalSidecarRecord> {
+    const state = this.active.get(runId)
+    if (!state) throw new Error(`kovo-ext sidecar: lab run ${runId} is not active.`)
+    if (this.externalSidecars.has(runId))
+      throw new Error(`kovo-ext sidecar: lab run ${runId} already has a sidecar.`)
+    if (input.network.owned !== (input.network.name === state.handle.networkName)) {
+      throw new Error(
+        `kovo-ext sidecar: network ${input.network.name} (owned=${input.network.owned}) must be ` +
+          `${input.network.owned ? '' : 'distinct from '}the run's own lab network ${state.handle.networkName}.`,
+      )
+    }
+    const sidecar = await startLabExternalSidecar(this.docker, {
+      ...input,
+      runId,
+      ownerLabels: this.ownerExtraLabels(),
+    })
+    if (this.active.get(runId) !== state) {
+      // The run stopped while the sidecar booted: reap it now instead of leaking an untracked container.
+      await this.teardownExternalSidecar(runId, sidecar, state.storage)
+      throw new Error(`kovo-ext sidecar: lab run ${runId} stopped during sidecar start.`)
+    }
+    this.externalSidecars.set(runId, sidecar)
+    this.recordContainerRow(state.storage, runId, sidecar.containerName, input.image, 'running')
+    this.persistState(runId)
+    return sidecar
+  }
+
+  /**
+   * Tear one sidecar down: detach it from an operator network (never `network rm`), remove the
+   * container (registry row reconciled), then remove its socket dir. `socketDirLeft` reports a dir
+   * that could not be removed so callers can keep the sidecar in the crash record.
+   */
+  async teardownExternalSidecar(
+    runId: string,
+    sidecar: LabExternalSidecarRecord,
+    storage: LabContainerStore | undefined,
+  ): Promise<{
+    container: DockerRemovalOutcome
+    socketDirRemoved: boolean
+    socketDirLeft: boolean
+  }> {
+    const detach = labExternalSidecarDetachArgs(sidecar)
+    // A failed detach is settled by `rm --force`, which drops every endpoint of the container.
+    if (detach) await this.tryDocker(detach, AbortSignal.timeout(10_000))
+    const container = await this.removeContainerOutcome(storage, runId, sidecar.containerName)
+    const socketDirRemoved = removeLabExternalSocketDir(sidecar)
+    const socketDirLeft = !socketDirRemoved && existsSync(sidecar.socketDir)
+    if (socketDirLeft)
+      console.warn(
+        `[container-supervisor] lab run ${runId}: kovo-ext socket dir ${sidecar.socketDir} not removed`,
+      )
+    return { container, socketDirRemoved, socketDirLeft }
   }
 
   async tryDocker(args: string[], signal?: AbortSignal): Promise<boolean> {
@@ -289,6 +361,13 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       for (const id of state.containerIds) {
         if (/^[a-f0-9]{12,64}$/.test(id)) spawnDockerSync(['container', 'rm', '--force', id])
       }
+      const sidecar = this.externalSidecars.get(runId)
+      if (sidecar) {
+        const detach = labExternalSidecarDetachArgs(sidecar)
+        if (detach) spawnDockerSync(detach)
+        spawnDockerSync(['container', 'rm', '--force', sidecar.containerName])
+        removeLabExternalSocketDir(sidecar)
+      }
       for (const listed of spawnDockerSync([
         'ps',
         '-aq',
@@ -313,6 +392,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         )
     }
     this.active.clear()
+    this.externalSidecars.clear()
   }
 
   async stopRun(runId: string): Promise<void> {
@@ -322,6 +402,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       return
     }
     this.active.delete(runId)
+    const sidecar = this.externalSidecars.get(runId)
+    this.externalSidecars.delete(runId)
 
     const forwarderClose = await closeForwarderBounded(state.forwarder)
     if (forwarderClose === 'abandoned') {
@@ -331,6 +413,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       )
     }
     const containerTargets = [state.proxyContainerName, ...state.containerNames]
+    // The sidecar goes first: the run's own network cannot be removed while it is still attached.
+    const sidecarTeardown = sidecar
+      ? await this.teardownExternalSidecar(runId, sidecar, state.storage)
+      : null
     const outcomes = await Promise.all(
       containerTargets.map(cname => this.removeContainerOutcome(state.storage, runId, cname)),
     )
@@ -346,9 +432,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     this.settleRunRecord(
       runId,
       {
-        containerNames: containerTargets.filter(
-          (name, i) => name !== '' && outcomes[i] === 'retained',
-        ),
+        containerNames: [
+          ...containerTargets.filter((name, i) => name !== '' && outcomes[i] === 'retained'),
+          ...(sidecar && sidecarTeardown?.container === 'retained' ? [sidecar.containerName] : []),
+        ],
         networkName: leftover.networkName,
         volumes: leftover.volumes,
         listingIncomplete: false,
@@ -356,6 +443,9 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       {
         sanitizedRepoDir: state.handle.sanitizedRepoDir,
         proxyDir: state.proxyDir,
+        ...(sidecar && (sidecarTeardown?.container === 'retained' || sidecarTeardown?.socketDirLeft)
+          ? { externalSidecar: sidecar }
+          : {}),
         startedAt: state.handle.startedAt,
       },
     )

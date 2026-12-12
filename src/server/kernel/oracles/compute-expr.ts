@@ -8,6 +8,7 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import {
   bindEvidence,
   evidenceBindingRejectSuffix,
+  operationBindingSuffix,
   operationRequirement,
   type EvidenceBinding,
 } from '../support/evidence-binding.ts'
@@ -748,7 +749,11 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   return verdict('confirmed', B.evalExchange.exchangeId, vc)
 }
 
-/** Same origin, method and request target / body planes (credential headers differ by persona by design). */
+/**
+ * Same origin, method and request target / body planes (credential headers differ by persona by design), and the
+ * replay's decoded operation does not contradict the probe's (evidence-binding layer). Only an observed contradiction
+ * (another Next-Action / transport / op id) lifts the veto; an opaque or unobserved replay decode keeps it (fail closed).
+ */
 function sameRequestPayload(a: ComputeExprExchange, b: ComputeExprExchange): boolean {
   const origin = normOrigin(a)
   const [pa, pb] = [requestPlanes(a).slice(0, 3), requestPlanes(b).slice(0, 3)]
@@ -756,7 +761,8 @@ function sameRequestPayload(a: ComputeExprExchange, b: ComputeExprExchange): boo
     origin !== null &&
     origin === normOrigin(b) &&
     a.method.trim().toUpperCase() === b.method.trim().toUpperCase() &&
-    pa.every((plane, i) => plane === pb[i])
+    pa.every((plane, i) => plane === pb[i]) &&
+    operationBindingSuffix(operationBinding(a, [b])) !== 'operation_unbound'
   )
 }
 

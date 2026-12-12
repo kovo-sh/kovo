@@ -169,7 +169,14 @@ test('real repo: a kernel diff that widens the merge gate to FULL stays budget-b
     (sel.hopsByTest['tests/kernel-fact-graph.test.ts'] ?? 99) <= 1,
     JSON.stringify(sel.hopsByTest['tests/kernel-fact-graph.test.ts']),
   )
-  assert.ok(sel.selectedTests.includes('tests/kernel-fact-graph.test.ts'))
+  // Nearest first: the fact-graph suite is selected, or deferred only behind equally near suites (budget edge), never
+  // behind a farther one. Ties at one distance fill by name, so a new near suite may legitimately take its slot.
+  const kfgHops = sel.hopsByTest['tests/kernel-fact-graph.test.ts']!
+  assert.ok(
+    sel.selectedTests.includes('tests/kernel-fact-graph.test.ts') ||
+      sel.selectedTests.every(t => sel.hopsByTest[t]! <= kfgHops),
+    'a farther suite was selected ahead of the fact-graph suite',
+  )
   assert.ok(
     sel.selectedTests.length <= 180,
     `45s @ 4 jobs of 1s suites fits <= 180, got ${sel.selectedTests.length}`,
