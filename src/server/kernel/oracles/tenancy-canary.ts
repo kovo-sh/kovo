@@ -826,6 +826,7 @@ function findDeniedControl(
   isBaseline = false,
 ): string | null {
   const ak = oracleFactId(anchor)
+  if (victim.collection && outsiderServedListing(graph, pf, victimT, attackerT, victim)) return null
   for (const c of pool) {
     const ck = oracleFactId(c)
     if (ck === pf.exchangeId || ck === ak || isStaleGenerationEvidence(c)) continue
@@ -885,6 +886,31 @@ function scopesAudience(
     canonicalBodyText(cf.requestJson ?? cf.requestBody) ===
       canonicalBodyText(pf.requestJson ?? pf.requestBody)
   )
+}
+/**
+ * B10a (R3-05 review): an authenticated outsider (neither the owner's nor the prober's tenant) served the probed listing
+ * WITH the victim canary shows an all-authenticated audience; no other outsider's denial can then scope it.
+ */
+function outsiderServedListing(
+  graph: EvidenceFactGraph,
+  pf: FactExchange,
+  victimT: string,
+  attackerT: string,
+  victim: { canary: string; ids: readonly string[] },
+): boolean {
+  for (const f of graph.exchangesById.values()) {
+    const t = normStr(f.tenant)
+    if (f.exchangeId === pf.exchangeId || !isNamedTenant(t) || t === victimT || t === attackerT)
+      continue
+    if (
+      !sameConcreteObject(f, pf, victim.ids) ||
+      !bindEvidence([operationRequirement(pf, f)]).bound
+    )
+      continue
+    if (`${f.responseBody ?? ''}${safeSerialize(f.responseJson ?? null)}`.includes(victim.canary))
+      return true
+  }
+  return false
 }
 /** A tagged attacker baseline must be the probing principal itself (never the owner or another persona / tenant). */
 const baselineNotProber = (b: TenancyCanaryExchange | undefined, probe: TenancyCanaryExchange) =>

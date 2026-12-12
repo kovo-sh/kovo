@@ -41,5 +41,7 @@ filtering, not that an authenticated stranger is refused the victim's context (R
 
 - FP: `r305-tenancy-seed-collection-anon-only-fp` (confirmed on base).
 - R3-05 review FP: `r305-review-tenancy-seed-collection-third-tenant-401-fp` (named third-tenant 401 login gate).
+- R3-05 review FP: `r305-review-tenancy-seed-collection-outsider-served-fp` (a fourth tenant served the listing WITH the
+  canary refutes the third tenant's 403 scope; `collection_audience_unscoped`).
 - TP twin: `v10-tenancy-canary-sanitized-subset-collection-read-tp` now carries a named third-tenant `403` control.
 - Unit: `tests/tenancy-seed-collection-anon-control-fp.test.ts`.

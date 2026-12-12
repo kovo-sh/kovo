@@ -325,6 +325,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-seed-collection-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
   // R3-05 review (B10a): a named third tenant's 401 (expired session) is a login-gate witness, never an audience scope.
   'r305-review-tenancy-seed-collection-third-tenant-401-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  // R3-05 review (B10a): an outsider served the listing WITH the canary vetoes a third tenant's 403 scope.
+  'r305-review-tenancy-seed-collection-outsider-served-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], controls: ['third', 'outsider'],
+  },
   'r305-run-wide-sibling-invite-grant-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
   },

@@ -126,6 +126,28 @@ test('a third tenant that is served the listing never stands in for a denied con
   assert.equal(v.rejectedBy, 'collection_audience_unscoped')
 })
 
+test('R3-05 review: another outsider served the listing with the canary vetoes a third-tenant 403 (0 FP)', () => {
+  const third = ex('third', 5, THIRD, 'GET', 403, { error: 'forbidden' })
+  const FOURTH = {
+    persona: 'principal_d',
+    tenant: 'tenant-d',
+    role: 'member',
+    auth: 'Bearer seed-d',
+  }
+  const outsider = ex('fourth', 6, FOURTH, 'GET', 200, [ownerTemplate])
+  for (const controls of [
+    [third, outsider],
+    [outsider, third],
+  ]) {
+    const v = evaluateTenancyCanary(listingRead({ controls }))
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'collection_audience_unscoped')
+  }
+  // An outsider served the listing WITHOUT the victim canary is consistent with a scoped audience (0 FN).
+  const scoped = ex('fourth', 6, FOURTH, 'GET', 200, [])
+  assert.equal(evaluateTenancyCanary(listingRead({ controls: [third, scoped] })).confirmed, true)
+})
+
 test('R3-05 review: login-gate, credential-less, context-drifted, or prober-borrowed third controls never scope the audience', () => {
   const denied = (over: Partial<TenancyCanaryExchange>, status = 403): TenancyCanaryExchange => ({
     ...ex('third', 5, THIRD, 'GET', status, { error: 'denied' }),
