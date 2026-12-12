@@ -8,14 +8,35 @@
  * `readRuntimeConfig()` is rebuilt from the LIVE env on every call (no memoization), so tests that
  * flip `process.env.KOVO_ALLOW_LOCAL_LAB` between cases keep their exact semantics.
  */
-import { buildEngineRunConfig, buildKovoConfig, buildSafetyConfig } from './schema.ts'
-import type { ConfigEnv, EngineRunConfig, KovoConfig, SafetyConfig } from './schema.ts'
+import {
+  buildEngineRunConfig,
+  buildKovoConfig,
+  buildModelEnvBootstrapConfig,
+  buildSafetyConfig,
+} from './schema.ts'
+import type {
+  ConfigEnv,
+  EngineRunConfig,
+  KovoConfig,
+  ModelEnvBootstrapConfig,
+  SafetyConfig,
+} from './schema.ts'
 
-export { buildKovoConfig, TARGET_LOAD_ENV_KEYS } from './schema.ts'
+export {
+  buildKovoConfig,
+  EnvSecret,
+  MODEL_ENV_BOOTSTRAP_KEYS,
+  MODEL_PROFILE_PRECEDENCE,
+  TARGET_LOAD_ENV_KEYS,
+} from './schema.ts'
 export type {
   ConfigEnv,
   EngineRunConfig,
   KovoConfig,
+  ModelEnvBootstrapConfig,
+  ModelEnvProvider,
+  ModelEnvProviderKey,
+  ModelProfilePrecedence,
   TargetLoadKnob,
   TargetLoadOverrides,
 } from './schema.ts'
@@ -37,6 +58,11 @@ export function runtimeConfigEnv(): ConfigEnv {
 /** Engine run-control slice from `env`, else the live env (rebuilt per call; no memoization). */
 export function readEngineRunConfig(env?: ConfigEnv): Readonly<EngineRunConfig> {
   return buildEngineRunConfig(env ?? runtimeEnv())
+}
+
+/** Env model-bootstrap slice from `env`, else the live env (rebuilt per call; secrets stay `EnvSecret`-wrapped). */
+export function readModelEnvBootstrapConfig(env?: ConfigEnv): Readonly<ModelEnvBootstrapConfig> {
+  return buildModelEnvBootstrapConfig(env ?? runtimeEnv())
 }
 
 /** A fresh frozen `KovoConfig` built from the live runtime env. */
