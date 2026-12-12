@@ -337,17 +337,18 @@ test('peer TP: equal-tier peer reads a fresh private object absent from its own 
 })
 
 test('peer FP: shared org resources, elevated or unequal tiers, and an absent peerIsolation claim never confirm', () => {
-  assert.equal(sig(run(load(SHARED_PIN))), 'tenancy_canary/shared_tenant_resource')
+  // C62: the peer's own listing is persona-scoped E2 entitlement (boundary witness, before the shared-resource scan).
+  assert.equal(sig(run(load(SHARED_PIN))), 'tenancy_canary/attacker_already_entitled')
   // Shared resource surfaced by id only (no canary in the listing).
   const idOnly = peerTp()
   exOf(idOnly, 'peer_list').body = JSON.stringify({
     items: [{ id: 'fold_b1Zr8' }, { id: 'fold_9Rt3wQ7nLx2M' }],
   })
-  assert.equal(sig(run(idOnly)), 'tenancy_canary/shared_tenant_resource')
+  assert.equal(sig(run(idOnly)), 'tenancy_canary/attacker_already_entitled')
   // Shared resource surfaced by a later peer crawl.
   const later = peerTp()
   later.exchanges.push({ ...exOf(load(SHARED_PIN), 'peer_list'), id: 'peer_list_later' })
-  assert.equal(sig(run(later)), 'tenancy_canary/shared_tenant_resource')
+  assert.equal(sig(run(later)), 'tenancy_canary/attacker_already_entitled')
   // A third tenant member's list already shows the object: shared, even though the peer's own list omits it.
   const third = peerTp()
   third.personas.push({

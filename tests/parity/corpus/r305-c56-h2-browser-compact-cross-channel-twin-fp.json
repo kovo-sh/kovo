@@ -450,7 +450,16 @@
               "navigationId": "nav_probe_c13_01",
               "observedAtMs": 1796200000300
             }
-          ]
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/search",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
         },
         "cleanTwin": {
           "navigationId": "nav_twin_c13_01",
@@ -463,7 +472,11 @@
           "bindingInstalled": true,
           "bindingInvoked": false,
           "carriesNonce": false,
-          "witnesses": []
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/search",
+            "status": 200
+          }
         }
       },
       "expected": {

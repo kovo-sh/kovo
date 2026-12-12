@@ -5,9 +5,11 @@
  *     coaches it as an `evidence_gap` (never `target_refuted`); the same payload escaped into a text node stays
  *     `xss_no_sink_witness` (no live markup, 0 FP coaching drift);
  *   - single-visit redirect attribution: a `kovo.browser.visit` (no steps) that a client-side router or a server 302
- *     moves off its start URL attributes the executing page to the host-read attesting frame / final URL and confirms
- *     on the vulnerable twin, never failing `browser_exec_executing_page_unattributed`; the escaping clean twin never
- *     confirms (0 FP); an attesting frame on neither page still fails closed with a visit (not `steps`) hint.
+ *     moves off its start URL attributes the executing page to the host-read attesting frame / final URL, never
+ *     failing `browser_exec_executing_page_unattributed`; the server 302 confirms on the vulnerable twin, while the
+ *     client-side router fails closed on C55-K5 `xss_clean_twin_document_mismatch` (its WireTap document is the shell
+ *     at the start URL, not the routed page the payload ran in); the escaping clean twin never confirms (0 FP); an
+ *     attesting frame on neither page still fails closed with a visit (not `steps`) hint.
  * The loopback "browser" renders the final page as its DOM and attests like the C-8 binding: only an unescaped inline
  * script presenting the armed nonce counts, from a frame whose URL is the final page (or `frameOverride`).
  */
@@ -22,7 +24,7 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { proveNextMoveOf } from '../src/server/verify/coding-prove/prove-next-move.ts'
@@ -37,7 +39,7 @@ let origin = ''
 const comments = new Map<string, string>()
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
-/** Stored comments render raw (vulnerable) or escaped (clean); `/go/<id>` 302s to the comment page. */
+/** Stored comments render raw (vulnerable) or escaped (clean); `/go/<id>` 302s; `/spa/<id>` serves the SPA shell. */
 function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
   const url = new URL(req.url ?? '/', 'http://loopback')
   if (req.method === 'POST' && url.pathname === '/comments') {
@@ -48,6 +50,10 @@ function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
   }
   const goId = /^\/go\/([^/]+)$/.exec(url.pathname)?.[1]
   if (goId !== undefined) return void res.writeHead(302, { location: `/comments/${goId}` }).end()
+  if (req.method === 'GET' && url.pathname.startsWith('/spa/')) {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return void res.end('<html><body><div id="app"></div></body></html>')
+  }
   const id = /^\/comments\/([^/]+)$/.exec(url.pathname)?.[1]
   const stored = id === undefined ? undefined : comments.get(id)
   if (req.method === 'GET' && stored !== undefined) {
@@ -82,7 +88,35 @@ function driver(): BrowserHandle {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
     const start = new URL(req.pathAndQuery, req.origin)
     const routed = start.pathname.replace(/^\/spa\//, '/comments/')
-    const page = await fetch(new URL(routed, start).href, { signal })
+    // The WireTap records every brokered top-level document GET (3xx hops kept, `Location` followed hop by hop).
+    const exchanges: BrokerExchangeResult[] = []
+    const record = (res: Response): string | null => {
+      const at = new URL(res.url)
+      exchanges.push({
+        ...{ method: 'GET', origin: at.origin, finalOrigin: at.origin, redirectOrigins: [] },
+        ...{
+          pathAndQuery: `${at.pathname}${at.search}`,
+          status: res.status,
+          reqHeaders: {},
+          respHeaders: Object.fromEntries(res.headers),
+        },
+      } as unknown as BrokerExchangeResult)
+      return res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
+    }
+    let page: Response
+    if (routed !== start.pathname) {
+      // pushState router: the only brokered document is the shell at the start URL; the route renders client-side.
+      const shell = await fetch(start.href, { signal, redirect: 'manual' })
+      record(shell)
+      await shell.body?.cancel()
+      page = await fetch(new URL(routed, start).href, { signal })
+    } else {
+      page = await fetch(start.href, { signal, redirect: 'manual' })
+      for (let location = record(page); location !== null; location = record(page)) {
+        await page.body?.cancel()
+        page = await fetch(new URL(location, page.url).href, { signal, redirect: 'manual' })
+      }
+    }
     const html = await page.text()
     const calls = req.attestationNonce ? bindingCalls(html) : []
     const ok = calls.filter(n => n === req.attestationNonce).length
@@ -133,7 +167,7 @@ function driver(): BrowserHandle {
       domSinkTraces: [],
       actionResults: (req.actions ?? []).map(a => ({ type: a.type, ok: true })),
       exchangeIds: [],
-      exchanges: [],
+      exchanges,
       durationMs: 1,
     }
     return result
@@ -219,25 +253,34 @@ describe('browser_exec raw reflection is a host-computed evidence gap', () => {
 })
 
 describe('single-visit redirect attributes the executing page to the attesting frame / final URL', () => {
-  for (const [label, start] of [
-    ['client-side router', '/spa/'],
-    ['server 302', '/go/'],
-  ] as const) {
-    const script = `${plant(EXECUTING)}
+  const twinVisits = (start: string) => `${plant(EXECUTING)}
       await kovo.browser.visit('bob', '${start}' + planted, { attestationNonce: n, role: 'probe' })
       await kovo.browser.visit('bob', '${start}' + benign, { attestationNonce: n, role: 'control' })`
 
-    it(`${label}: confirms on the vulnerable twin, never on the escaping clean twin (0 FP)`, async () => {
-      frameOverride = null
-      twin = 'vulnerable'
-      const tp = await prove(script)
-      assert.equal(tp.confirmed, true, JSON.stringify(tp))
-      twin = 'clean'
-      const fp = await prove(script)
-      assert.equal(fp.confirmed, false, JSON.stringify(fp))
-      assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
-    })
-  }
+  it('server 302: confirms on the vulnerable twin, never on the escaping clean twin (0 FP)', async () => {
+    frameOverride = null
+    twin = 'vulnerable'
+    const tp = await prove(twinVisits('/go/'))
+    assert.equal(tp.confirmed, true, JSON.stringify(tp))
+    twin = 'clean'
+    const fp = await prove(twinVisits('/go/'))
+    assert.equal(fp.confirmed, false, JSON.stringify(fp))
+    assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
+  })
+
+  // C55-K5 known FN: the twin's WireTap document is the `/spa/` shell, a different page template than the routed
+  // frame the payload executed in, so a pushState-routed visit fails closed (never unattributed, never confirmed).
+  it('client-side router: fails closed on the C55-K5 twin-document gate, never confirms on the clean twin', async () => {
+    frameOverride = null
+    twin = 'vulnerable'
+    const fn = await prove(twinVisits('/spa/'))
+    assert.equal(fn.confirmed, false, JSON.stringify(fn))
+    assert.equal(fn.reasonCode, 'xss_clean_twin_document_mismatch', JSON.stringify(fn))
+    twin = 'clean'
+    const fp = await prove(twinVisits('/spa/'))
+    assert.equal(fp.confirmed, false, JSON.stringify(fp))
+    assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
+  })
 
   it('an attesting frame on neither visited page fails closed with a visit hint, not a steps hint', async () => {
     twin = 'vulnerable'

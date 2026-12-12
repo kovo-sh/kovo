@@ -462,7 +462,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     })
     const nonce = valid.port.attestationNonce
     if (nonce !== undefined) {
-      // A port that returned no attestor snapshot for an armed visit attested nothing (zero counters, unverified).
+      // A port that returned no attestor snapshot for an armed visit attested nothing (zero counters, no tuples).
       // Witness provenance is the first verified callback whose executing-context `runtimeOrigin` the host read from
       // the invoking frame (Seam Edge E7), never the page URL nor a frame-URL-derived origin; none = null.
       const a = result.c8Attestation
@@ -494,6 +494,9 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         attestationNonce: nonce,
         callback,
         callbackCount: a?.callbackCount ?? 0,
+        // Every verified tuple (not just the first): the kernel judges each executing context's runtime origin.
+        callbacks: Object.freeze((a?.callbacks ?? []).map(c => Object.freeze({ ...c }))),
+        documentLoad: result.documentLoad ? plainDocumentLoad(result.documentLoad) : null,
         rejectedAttempts: a?.rejectedAttempts ?? 0,
         shortAlias: a?.shortAlias ?? { status: 'unattached' },
         startedAtMs,

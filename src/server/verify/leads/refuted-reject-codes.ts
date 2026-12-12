@@ -7,7 +7,7 @@
  * `refuted` table or in one of its non-refuted `kernel` / `host` tables (AST totality test in
  * `tests/verification-lead-lattice-and-admission.test.ts`; per-registry disjointness in
  * `tests/reject-codes-per-oracle-registry.test.ts`). A new kernel code fails that test until it is classified; at runtime
- * an unclassified code still fails closed to `'refuted'`.
+ * an unclassified code is `'inconclusive'` (never a lead, never a refutation): `'refuted'` needs an entry here.
  *
  * `header_contract` / `temporal_revocation` / `economic_conservation` are universal-impact oracle ids (snake_case keys of
  * `UNIVERSAL_IMPACT_V8_FAMILY`) that the AST extractor also yields; `reject-codes/universal-impact.ts` pins them here at

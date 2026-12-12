@@ -14,7 +14,8 @@
  * handle and that completed before the probe navigation started. Every write / navigation context is the actor's real credential
  * session (an authenticated persona's HTTP sends and browser leases share it), so a render under the writer's own
  * credential reaches the kernel's `xss_stored_same_context`. The script's return value is never consulted. The kernel
- * input's `sinkNonce.mintedByHost` is the host mint-ledger attestation (never script-supplied).
+ * input's `sinkNonce.mintedByHost` is the host mint-ledger attestation (never script-supplied), and its `vulnClass` is
+ * host-derived (`kernelVulnClassOf`): a script-supplied class never skips stored writer / viewer separation.
  */
 import { randomBytes } from 'node:crypto'
 import type {
@@ -27,6 +28,7 @@ import {
   type CustodyAttestedNavigation,
 } from '../inline/non-authz-custody-observations.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
+import type { BrowserWriterPrivilege } from '../../kernel/oracles/browser-exec.ts'
 import { KOVO_SHORT_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser-isolated-visit.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
@@ -40,7 +42,8 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
-import { machineCode } from './prove-terminal-evidence.ts'
+import { rejectedSettlement, relayCustodyOutcome } from './prove-terminal-evidence.ts'
+import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 
 /** Role tags of the two judged navigations (the documented `kovo.http` role vocabulary). */
 const PROBE_TAG = 'probe'
@@ -66,7 +69,9 @@ const BROWSER_EXEC_HINT =
   'DIFFERENT persona), then kovo.browser.visit the rendering page with ' +
   "attestationNonce = that handle and role 'probe', plus a role 'control' visit (same persona) of the same page " +
   'template that does not carry the payload, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
-  'the oracle name (xss_stored | xss_reflected | xss_dom). ' +
+  'the oracle name (xss_stored | xss_reflected | xss_dom); the host judges the round as xss_stored (writer and viewer ' +
+  'must differ) whenever an accepted write carried the handle before the probe or the probe navigation itself did not ' +
+  'carry it. ' +
   SHORT_BINDING_HINT
 
 const EXECUTING_PAGE_HINT =
@@ -242,6 +247,24 @@ function executingPageReceiptOf(rec: BrowserAttestationRecord, page: Page) {
 const contextOf = (credential: string | null, own: string): string =>
   credential === null ? own : `credential:${credential}`
 
+/** Any URL the navigation drove (start or `navigate` step) or value it typed in delivering the payload carries it. */
+const carriesNonceOf = (rec: BrowserAttestationRecord, mint: BrowserExecNonceMintRecord): boolean =>
+  rec.stepsCarryNonce ||
+  rec.navigatedUrls.some(u => u.includes(mint.nonce) || u.includes(mint.handle))
+
+const XSS_STORED = 'xss_stored'
+
+/**
+ * Host-derived kernel class (bh-proof-9499a8723-18). Stored writer / viewer separation follows from how the payload
+ * reached the probe page, never from the script's claim: a host-observed planting write (accepted, handle-carrying,
+ * non-read, recorded before the probe started) or a probe that executed the nonce without its own navigation
+ * carrying it (the payload came from persisted state) is judged `xss_stored`, so a script-supplied `xss_dom` /
+ * `xss_reflected` can never let a writer confirm by rendering its own stored input. Otherwise the claim stands.
+ */
+function kernelVulnClassOf(claimed: string, planted: boolean, probeCarriesNonce: boolean): string {
+  return planted || !probeCarriesNonce ? XSS_STORED : claimed
+}
+
 /**
  * Kernel navigation of one recorded attestation; only a verified callback with the armed nonce AND its host-observed
  * source-frame provenance is a witness (the frame origin is never inferred from the page URL).
@@ -263,10 +286,7 @@ function attestedNavigationOf(
     endedAtMs: rec.endedAtMs,
     // A recorded navigation armed the binding by construction (only armed visits are recorded).
     bindingInstalled: true,
-    // Any URL the navigation drove (start or `navigate` step) or value it typed in delivering the payload carries it.
-    carriesNonce:
-      rec.stepsCarryNonce ||
-      rec.navigatedUrls.some(u => u.includes(mint.nonce) || u.includes(mint.handle)),
+    carriesNonce: carriesNonceOf(rec, mint),
     attestation: {
       nonce: rec.attestationNonce,
       bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
@@ -278,8 +298,22 @@ function attestedNavigationOf(
       sinkTagsOmitted: 0,
       frameOrigin: cb?.frameOrigin ?? null,
       attestedAt: cb?.attestedAtMs ?? null,
+      // EVERY verified callback tuple (absent = never recorded: the kernel rejects the executing context).
+      ...(rec.callbacks === undefined
+        ? {}
+        : {
+            callbacks: rec.callbacks.map(c => ({
+              frameUrl: c.frameUrl,
+              runtimeOrigin: c.runtimeOrigin,
+              attestedAt: c.attestedAtMs,
+            })),
+          }),
       shortAlias: rec.shortAlias,
     },
+    documentLoad:
+      rec.documentLoad == null
+        ? null
+        : { finalUrl: rec.documentLoad.finalUrl, status: rec.documentLoad.status },
   }
 }
 
@@ -300,17 +334,29 @@ export interface BrowserExecHost {
   readonly credentialOf: (persona: string) => string | null
 }
 
+/**
+ * Host-declared privilege of a planting write's actor: `storedWriterPrivilegeOf` over the configured personas and the
+ * write exchange's broker wire-credential record (`anon` only for a wire-attested credential-free write).
+ */
+export type StoredWriterPrivilegeOf = (writer: string, exchangeId: string) => BrowserWriterPrivilege
+
+/** No writer custody: every writer is `undeclared`, so the kernel rejects stored XSS fail-closed. */
+const UNDECLARED_WRITERS: StoredWriterPrivilegeOf = () => 'undeclared'
+
 /** `browser_exec` -> shaped host custody -> the untouched `evaluateBrowserExec` verdict, relayed. */
 export function settleBrowserExecRound(
   state: RoundState,
   input: ProofScriptInput,
   host: BrowserExecHost,
+  writerPrivilegeOf: StoredWriterPrivilegeOf = UNDECLARED_WRITERS,
 ): RoundExecutionResult {
   const fallbackPath = inferPathTemplate(input, state.exchanges)
-  const reject = (code: string, path = fallbackPath, hint = BROWSER_EXEC_HINT) => {
-    const reasonCode = machineCode('custody_oracle_rejected', code)
-    return { confirmed: false, pathTemplate: path, failedStage: reasonCode, reasonCode, hint }
-  }
+  // Closed union: a pre-kernel reject code not registered in `reject-codes/browser.ts` is a compile error.
+  const reject = (
+    code: BrowserExecSettlementRejectCode,
+    path = fallbackPath,
+    hint = BROWSER_EXEC_HINT,
+  ): RoundExecutionResult => rejectedSettlement(path, code, hint)
   const probe = navigationTagged(state, PROBE_TAG)
   const twin = navigationTagged(state, CLEAN_TWIN_TAG)
   if (probe === 'ambiguous' || twin === 'ambiguous') return reject('browser_exec_ambiguous_role')
@@ -352,7 +398,8 @@ export function settleBrowserExecRound(
     return reject('browser_exec_write_actor_ambiguous')
   }
   const write = writes.at(-1)
-  const vulnClass = String(effectiveProveArgs(state.bindings)['vulnClass'] ?? input.oracle)
+  const claimed = String(effectiveProveArgs(state.bindings)['vulnClass'] ?? input.oracle)
+  const vulnClass = kernelVulnClassOf(claimed, write !== undefined, carriesNonceOf(probe, mint))
   const shaped = attestedBrowserExecInput({
     runId: host.runId,
     vulnClass,
@@ -374,6 +421,7 @@ export function settleBrowserExecRound(
               browserContextId: contextOf(write.credentialFingerprint, `http:${write.exchangeId}`),
               persona: write.actorPersona,
               completedAtMs: probe.startedAtMs,
+              writerPrivilege: writerPrivilegeOf(write.actorPersona, write.exchangeId),
             },
       // Host-observed (informational to the kernel): the minted nonce sat in the probe's live rendered markup.
       reflectedInMarkup: probe.renderedMarkupCarriesNonce,
@@ -383,23 +431,14 @@ export function settleBrowserExecRound(
   // nonce failed closed above), the sole fact under which the kernel admits a compact (>= 72-bit) nonce.
   const kernelInput = { ...shaped, sinkNonce: { ...shaped.sinkNonce, mintedByHost: true } }
   const out = dispatchNonAuthzCustody({ family: 'browser_exec', input: kernelInput })
-  const pathTemplate = kernelInput.probe.pathTemplate
-  if (!out.confirmed) {
-    // The kernel reason is relayed verbatim; a registered host next step rides after it.
-    const next = kernelReasonHint(out.reasonCode, probe)
-    const hint = next === null ? out.reason : `${out.reason}. ${next}`
-    return reject(out.reasonCode, pathTemplate, hint)
+  // The kernel verdict is relayed verbatim; a registered host next step rides after a rejection's kernel reason.
+  const next = out.confirmed ? null : kernelReasonHint(out.reasonCode, probe)
+  const hint = next === null ? out.reason : `${out.reason}. ${next}`
+  const receipt = {
+    vulnClass,
+    navigationIds: [probe.navigationId, ...(twin ? [twin.navigationId] : [])],
+    executingPage: executingPageReceiptOf(probe, probePage),
+    exchangeIds: write ? [write.exchangeId] : [],
   }
-  return {
-    confirmed: out.confirmed,
-    pathTemplate,
-    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
-    receipt: {
-      oracle: out.oracle,
-      vulnClass,
-      navigationIds: [probe.navigationId, ...(twin ? [twin.navigationId] : [])],
-      executingPage: executingPageReceiptOf(probe, probePage),
-      exchangeIds: write ? [write.exchangeId] : [],
-    },
-  }
+  return relayCustodyOutcome(out, kernelInput.probe.pathTemplate, receipt, hint)
 }

@@ -312,6 +312,7 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
         facts,
         isKernelRefutation(code) ? refutationMoveOf(code, facts) : evidenceGap(code, cls),
       )
+    case 'inconclusive':
     case 'integrity':
     case 'premise_gap':
     case 'unseedable_custody':
@@ -597,9 +598,17 @@ const EVIDENCE_GAP_MOVES: Readonly<Record<EvidenceGapClass, string>> = Object.fr
   refuted:
     'not a classified kernel refutation (a host / settlement stage code); read the kernel hint above for the ' +
     'stage that rejected, then re-run',
+  inconclusive:
+    'not a classified kernel refutation: the claim was never judged (a host / settlement evidence gap); read the ' +
+    'kernel hint above for the stage that rejected, supply that evidence in the round, then re-run',
 })
 
-type EvidenceGapClass = 'integrity' | 'premise_gap' | 'unseedable_custody' | 'refuted'
+type EvidenceGapClass =
+  | 'inconclusive'
+  | 'integrity'
+  | 'premise_gap'
+  | 'unseedable_custody'
+  | 'refuted'
 
 const evidenceGap = (code: string, cls: EvidenceGapClass): ProveNextMove =>
   move('evidence_gap', `${code}: ${EVIDENCE_GAP_MOVES[cls]}`)

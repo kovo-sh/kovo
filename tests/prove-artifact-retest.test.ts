@@ -505,8 +505,8 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
     assert.equal(classifyKernelRejectCode(code), 'glue', code)
     assert.equal(isKernelRefutation(code), false, code)
   }
-  // Unknown codes still fail closed for leads (`refuted`), but never count as a refutation for a retest.
-  assert.equal(classifyKernelRejectCode('definitely_not_a_kernel_code'), 'refuted')
+  // Unknown codes are inconclusive (never a lead, never a refutation), so a retest never reads them as `fixed`.
+  assert.equal(classifyKernelRejectCode('definitely_not_a_kernel_code'), 'inconclusive')
   assert.equal(isKernelRefutation('definitely_not_a_kernel_code'), false)
   assert.equal(isKernelRefutation('oob_no_hit'), true)
 })

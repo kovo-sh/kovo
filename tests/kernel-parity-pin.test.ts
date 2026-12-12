@@ -724,6 +724,29 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-bh91-peer-baseline-spring-page-total-fp': {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
+  // C62 M3: HTML page-1 peer baseline fails closed; the peer's own earlier sighting is persona-scoped E2.
+  'v10-tenancy-canary-c62-peer-html-baseline-pager-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  'v10-tenancy-canary-c62-peer-e2-own-search-sighting-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  // C62 R3-05 review: non-echoing peer create; a coworker's id-only team listing proves a shared resource.
+  'v10-tenancy-canary-c62-review-peer-noecho-coworker-id-only-listing-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  // C62 R3-05 review round 2: Location-named id whose soft-denied probe record holds the canary only in a sub-record.
+  'v10-tenancy-canary-c62-review2-peer-location-id-team-activity-subrecord-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  // C62 R3-05 review round 3: non-echoing peer create; the prober's own feed named the W10-bound id (persona E2).
+  'v10-tenancy-canary-c62-review3-peer-noecho-prober-own-feed-id-sighting-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  // C62 R3-05 review round 4: non-echoing peer create; the peer baseline is a JSON-string HTML fragment (never whole).
+  'v10-tenancy-canary-c62-review4-peer-noecho-json-string-fragment-baseline-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
   'v10-tenancy-canary-bh91-peer-baseline-hal-next-link-object-fp': {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
@@ -751,6 +774,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-opus-bypass-r4-create-visible-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'v10-tenancy-canary-opus-bypass-r5-create-invisible-false-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-hidden-resource-public': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // JUDGE-C-PUBLIC: uppercase `PUBLIC` + `isPublic: true` still veto beside a `published_at` event time.
+  'r305-tenancy-visibility-public-enum-and-bool-read-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // R3-05 review: an epoch-scale integer audience reference is never an event time (only time-token keys are).
+  'r305-review-tenancy-visibility-epoch-scale-audience-id-read-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-ui-hidden-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-ui-hidden-routed-noun-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c26-fp-team-visibility-same-tenant-or-anon-ok': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },

@@ -72,7 +72,7 @@ test('every reject-lattice table key has a live src/ emitter (templated codes al
   for (const k of TEMPLATED_CODES) assert.ok(keys.has(k), `stale templated allowlist entry ${k}`)
 })
 
-test('deleted compiler-era codes are no longer classified and fail closed to refuted', () => {
+test('deleted compiler-era codes are no longer classified and fail safe to inconclusive', () => {
   for (const code of [
     'trace_compile_failed',
     'v9_no_matched_host_exchanges',
@@ -82,6 +82,6 @@ test('deleted compiler-era codes are no longer classified and fail closed to ref
     'downgraded_role_control_invalid',
   ]) {
     assert.equal(isClassifiedRejectCode(code), false, code)
-    assert.equal(classifyKernelRejectCode(code), 'refuted', code)
+    assert.equal(classifyKernelRejectCode(code), 'inconclusive', code)
   }
 })

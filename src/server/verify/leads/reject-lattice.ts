@@ -1,7 +1,9 @@
 /**
  * C19 W0: closed, fail-closed reject lattice. Maps every confirmation-kernel reject code (and the host glue / safety
- * stage codes) to exactly ONE `LeadRejectClass`. Unknown codes ALWAYS fall to `'refuted'`, so a new kernel code can
- * never silently become a lead. Pure, synchronous, no I/O.
+ * stage codes) to exactly ONE `LeadRejectClass`. Unknown / unregistered codes ALWAYS fall to `'inconclusive'`: a hard
+ * drop, so a new code can never silently become a lead, and never a refutation, so host-side missing evidence (an
+ * unregistered settlement stage code) can never poison the lead escrow for the rest of the run (bh-proof-9499a8723-12).
+ * `'refuted'` comes ONLY from an explicit `refuted` table entry. Pure, synchronous, no I/O.
  *
  * The code tables live per oracle family in `reject-codes/<oracle>.ts` (`kernel` / `host` / `refuted` tables, each code
  * registered exactly once; load fails closed on a duplicate). This module only merges them and owns the classification
@@ -9,6 +11,7 @@
  *
  * Classes:
  *   - `refuted`               kernel saw contradicting evidence / safe behaviour (data table `refuted-reject-codes.ts`)
+ *   - `inconclusive`          unregistered / unknown code, or a registered host evidence gap: the claim was never judged
  *   - `integrity`             evidence integrity / provenance / malformed input failed (never a lead)
  *   - `glue`                  host glue / preflight stage, not a kernel verdict (never a lead)
  *   - `flash_suppliable`      the host can rebind or supply the missing control itself (retry, not a lead)
@@ -39,8 +42,8 @@ const HOST_CODE_CLASS: Readonly<Record<string, NonRefutedRejectClass>> =
 /**
  * C56 M4b: every `ProveSandboxApiMisuseError.reasonCode` the prove host can emit (`errorClass: 'script_error'`). The
  * host narrows a thrown code onto this union at its single emission seam (`prove-host.ts`), and the forward-totality
- * scan in tests/reject-lattice-misuse-totality pins every producer literal to it, so a misuse code can never fall
- * through to `'refuted'` (which would poison the lead escrow for a worker's own script defect).
+ * scan in tests/reject-lattice-misuse-totality pins every producer literal to it, so a misuse code is classified as a
+ * script defect / environment stage rather than the generic unknown-code `'inconclusive'` fallback.
  */
 export type ProveSandboxMisuseCode =
   | 'sandbox_api_misuse'
@@ -111,6 +114,7 @@ const PREFIXED_ORACLE_IDS: readonly ProtocolStateOracleId[] = Object.keys({
   jwt_oauth_bypass: true,
   csrf_bypass: true,
   serial_twin_race: true,
+  mixed_op_race: true,
   authority_twin_mass_assign: true,
   step_up_bypass: true,
   protocol_state: true,
@@ -142,14 +146,21 @@ export function isClassifiedRejectCode(code: string): boolean {
   )
 }
 
-/** Total, closed, fail-closed classification. Unknown / empty codes ALWAYS return `'refuted'`. */
+/** The fail-safe class of every unregistered / unknown / empty code: never a lead, never a refutation. */
+const UNKNOWN_CODE_CLASS: LeadRejectClass = 'inconclusive'
+
+/**
+ * Total, closed, fail-safe classification. Unknown / empty codes ALWAYS return `'inconclusive'` (a hard drop that never
+ * poisons the lead escrow); `'refuted'` requires an explicit `refuted` table entry. Pinned in
+ * tests/settlement-reject-code-totality.
+ */
 export function classifyKernelRejectCode(
   code: string,
   witness: RejectCodeWitnessContext = {},
 ): LeadRejectClass {
-  if (typeof code !== 'string') return 'refuted'
+  if (typeof code !== 'string') return UNKNOWN_CODE_CLASS
   const c = code.trim().toLowerCase()
-  if (!c) return 'refuted'
+  if (!c) return UNKNOWN_CODE_CLASS
   if (c === VICTIM_ANCHOR_PUBLIC_OR_SHARED) {
     return witness.anonDeniedOnSameObject === true ? 'unseedable_custody' : 'refuted'
   }
@@ -158,14 +169,16 @@ export function classifyKernelRejectCode(
   if (isProveSandboxMisuseCode(c)) return MISUSE_KIND_CLASS[PROVE_SANDBOX_MISUSE_KIND[c]]
   if (c.startsWith('preflight_')) return 'glue'
   if (c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) return 'premise_gap'
+  if (own(REFUTED_KERNEL_REJECT_CODES, c)) return 'refuted'
   const lit = prefixedKernelLiteral(c)
-  return lit !== null && own(KERNEL_CODE_CLASS, lit) ? KERNEL_CODE_CLASS[lit]! : 'refuted'
+  if (lit === null) return UNKNOWN_CODE_CLASS
+  return own(KERNEL_CODE_CLASS, lit) ? KERNEL_CODE_CLASS[lit]! : 'refuted'
 }
 
 /**
- * True ONLY for an explicitly classified refutation (kernel refuted table or an explicit host `'refuted'` entry). The
- * unknown -> `'refuted'` fallback above fails closed for LEADS (never admitted) but would fail OPEN for a retest
- * (`fixed`), so retest verdicts gate on this: an unclassified host settlement / setup code is never a refutation.
+ * True ONLY for an explicitly classified refutation (a `refuted` table literal, bare or protocol-state prefixed). Retest
+ * verdicts (`fixed`) gate on this: an unclassified host settlement / setup code is never a refutation (the lattice
+ * already maps it to `'inconclusive'`; the classified guard keeps that invariant local to this predicate).
  */
 export function isKernelRefutation(code: string): boolean {
   return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
@@ -173,5 +186,11 @@ export function isKernelRefutation(code: string): boolean {
 
 /** Classes that can never become a lead regardless of witnesses. */
 export function isHardDropRejectClass(cls: LeadRejectClass): boolean {
-  return cls === 'refuted' || cls === 'integrity' || cls === 'glue' || cls === 'flash_suppliable'
+  return (
+    cls === 'refuted' ||
+    cls === 'inconclusive' ||
+    cls === 'integrity' ||
+    cls === 'glue' ||
+    cls === 'flash_suppliable'
+  )
 }

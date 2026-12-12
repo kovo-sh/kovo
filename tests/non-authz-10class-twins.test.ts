@@ -426,6 +426,9 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
         const s = await send('GET', `/${fam}/search?q=${encodeURIComponent(q)}`)
         const fired = s.body.includes(sinkCall)
         const [t0, t1] = [Math.floor(s.startedAtMs), Math.ceil(s.endedAtMs)]
+        // C55-K5 custody: each fired callback's attested executing context + the WireTap document load.
+        const pageUrl = `${ORIGIN}${s.pathAndQuery}`
+        const tuples = fired ? [{ frameUrl: pageUrl, runtimeOrigin: ORIGIN }] : []
         return {
           navigationId: id,
           browserContextId: `bctx-${id}`,
@@ -449,6 +452,8 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
                 },
               ]
             : [],
+          executingContexts: { tuples, omitted: 0 },
+          documentLoad: { finalUrl: pageUrl, status: s.status },
         }
       }
       const probe = await nav(`nav-probe-${fam}`, sinkCall)

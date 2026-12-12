@@ -12,12 +12,13 @@
  * stay free of `src/server/engine/**` and LLM-provider imports (pinned by `tests/seed-apply-verify-loopback.test.ts`).
  * CSRF tokens are recipe-declared captures (`$ref(capture:…)` in step headers), never name-matched cookies.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   collectRecipeRefs,
   parseSeedRecipe,
   type SeedRecipe,
   type SeedRecipeDriftStage,
+  SeedRecipeDriftError,
   type SeedRecipeStep,
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -26,6 +27,8 @@ import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { LabExternalServicesHost } from './lab-external-host.ts'
 import { validateRecipeCanaryPartition } from './seed-clean-twin-guard.ts'
 import { mintRecipeParams } from './seed-param-minter.ts'
+import type { SeedExplorePort } from './seed-synthesizer.ts'
+import type { SeedExploreObservation } from './seed-symbolic-recorder.ts'
 
 export type SeedApplyDriftReason =
   | 'RECIPE_JSON_INVALID'
@@ -130,6 +133,11 @@ export type SeedApplyCounter =
   | 'seed.apply.private_canaries_minted'
   | 'seed.apply.llm_calls'
   | 'seed.apply.steps_executed'
+const EMPTY_APPLY_COUNTERS: Readonly<Record<SeedApplyCounter, number>> = {
+  'seed.apply.private_canaries_minted': 0,
+  'seed.apply.llm_calls': 0,
+  'seed.apply.steps_executed': 0,
+}
 
 /** Live apply state consumed by `seed-verify.ts` and the orchestrator; never persisted as-is. */
 export interface SeedApplyState {
@@ -310,6 +318,7 @@ export interface SeedRequest {
 
 export interface SeedResponse {
   readonly status: number
+  readonly headers: Readonly<Record<string, string>>
   readonly text: string
 }
 
@@ -428,7 +437,8 @@ export async function sendSeedRequest(
     )
   }
   if (jar) storeSetCookies(jar, res.headers.getSetCookie())
-  return { status: res.status, text: await readBoundedText(res, req) }
+  const resHeaders = Object.fromEntries(res.headers)
+  return { status: res.status, headers: resHeaders, text: await readBoundedText(res, req) }
 }
 
 export function expectStatus(
@@ -535,6 +545,7 @@ async function runContainerExec(
   exec: SeedContainerExecPort,
   step: Extract<SeedRecipeStep, { kind: 'container_exec' }>,
   path: string,
+  tap: SeedStepTap,
 ): Promise<void> {
   switch (exec.kind) {
     case 'denied':
@@ -554,6 +565,7 @@ async function runContainerExec(
         )
       const argv = step.argv.map((arg, i) => interpolate(state, arg, `${path}.argv[${i}]`, 'step'))
       const { exitCode } = await exec.run({ service: step.service, argv, signal: state.signal })
+      tap({ status: null, exitCode, headers: {}, body: '' })
       if (exitCode !== step.expectExit)
         throw seedDrift(
           'step',
@@ -593,16 +605,24 @@ async function runBrowser(
   }
 }
 
+/** Raw wire fact of one executed step, tapped BEFORE its expectations run (exploration shows it on drift too). */
+type SeedStepFact = Omit<Extract<SeedExploreObservation, { kind: 'completed' }>, 'kind' | Secrets>
+type Secrets = 'minted' | 'captured' | 'cookies'
+type SeedStepTap = (fact: SeedStepFact) => void
+
+/** The one step executor: `applySeedRecipe` runs every recipe step through it, `createSeedExploreSession` one probe. */
 async function runStep(
   state: SeedApplyState,
-  input: SeedApplyInput,
+  input: Pick<SeedApplyInput, 'containerExec' | 'browser'>,
   step: SeedRecipeStep,
   index: number,
+  tap: SeedStepTap,
 ): Promise<void> {
   const path = `$.steps[${index}]`
   switch (step.kind) {
     case 'ext_mock': {
       const view = extMockView(state, step.mock, path)
+      tap({ status: null, exitCode: null, headers: {}, body: JSON.stringify(view) })
       recordCaptures(state.extCaptures, view, step.capture, path, 'step')
       if (step.mock !== 'smtp') return
       for (const name of Object.keys(step.capture)) {
@@ -622,6 +642,7 @@ async function runStep(
         path,
         stage: 'step',
       })
+      tap({ status: res.status, exitCode: null, headers: res.headers, body: res.text })
       expectStatus(res, step.expectStatus, path, 'step')
       if (step.kind === 'assert')
         return expectContains(state, res, step.expectContains, path, 'step')
@@ -636,7 +657,7 @@ async function runStep(
       return
     }
     case 'container_exec':
-      return runContainerExec(state, input.containerExec, step, path)
+      return runContainerExec(state, input.containerExec, step, path, tap)
     case 'browser':
       return runBrowser(state, input.browser, step, path)
     default:
@@ -669,6 +690,13 @@ function originOf(value: string, path: string): string {
   }
 }
 
+function declaredOrigins(input: Pick<SeedApplyInput, 'baseOrigin' | 'origins'>): Set<string> {
+  return new Set([
+    originOf(input.baseOrigin, '$baseOrigin'),
+    ...[...input.origins].map(([name, value]) => originOf(value, `$origins.${name}`)),
+  ])
+}
+
 /**
  * Validates, mints, and executes `seed-recipe.json` against the lab. Every contract check (schema, secret-free gate,
  * canary partition, pin) runs before the first mutation; any failure throws a typed `SEED_RECIPE_DRIFT`.
@@ -691,15 +719,8 @@ export async function applySeedRecipe(input: SeedApplyInput): Promise<SeedApplyS
       .filter(({ ref }) => ref.kind === 'mint' && ref.mint.kind === 'canary')
       .map(({ ref }) => ref.raw),
   )
-  const allowedOrigins = new Set([
-    originOf(input.baseOrigin, '$baseOrigin'),
-    ...[...input.origins].map(([name, value]) => originOf(value, `$origins.${name}`)),
-  ])
-  const counters: Record<SeedApplyCounter, number> = {
-    'seed.apply.private_canaries_minted': canaries.size,
-    'seed.apply.llm_calls': 0,
-    'seed.apply.steps_executed': 0,
-  }
+  const allowedOrigins = declaredOrigins(input)
+  const counters = { ...EMPTY_APPLY_COUNTERS, 'seed.apply.private_canaries_minted': canaries.size }
   const state: SeedApplyState = {
     recipe,
     recipeSha256,
@@ -716,8 +737,61 @@ export async function applySeedRecipe(input: SeedApplyInput): Promise<SeedApplyS
     counters,
   }
   for (const [index, step] of recipe.steps.entries()) {
-    await runStep(state, input, step, index)
+    await runStep(state, input, step, index, () => undefined)
     counters['seed.apply.steps_executed'] += 1
   }
   return state
+}
+
+// ------------------------------------------------------------------------------------------------ exploration
+
+/** Live lab handles (and their host-observed pin) a dirty-stack exploration probes: the same an apply seeds. */
+export type SeedExploreLabInput = Pick<
+  SeedApplyInput,
+  'observedPin' | 'baseOrigin' | 'origins' | 'extHost' | 'containerExec' | 'browser'
+>
+
+/**
+ * Step-by-step dirty-stack `SeedExplorePort` for `kovo seed synthesize`: jars and captures accumulate across probes, each
+ * probe runs through the SAME {@link runStep} executor `applySeedRecipe` uses, and a session-scoped mint key keeps every
+ * `$ref(mint:…)` slot stable. Resolved / observed secrets are returned for the recorder's needles; drift is observed.
+ */
+export function createSeedExploreSession(lab: SeedExploreLabInput): SeedExplorePort {
+  const hex32 = (): string => randomBytes(32).toString('hex')
+  const applyKey = hex32()
+  const session = {
+    ...lab,
+    captures: new Map<string, string>(),
+    extCaptures: new Map<string, string>(),
+    smtpLinks: new Map<string, string>(),
+    jars: new Map<string | null, Map<string, string>>(),
+    minted: new Map<string, string>(),
+    allowedOrigins: declaredOrigins(lab),
+    recipeSha256: hex32(),
+    counters: { ...EMPTY_APPLY_COUNTERS },
+  }
+  const { captures, extCaptures: ext, smtpLinks: smtp_link, jars, minted, recipeSha256 } = session
+  const secrets = () => ({
+    minted: [...minted].map(([ref, value]) => ({ ref, value })),
+    captured: Object.entries({ capture: captures, ext, smtp_link }).flatMap(([kind, values]) =>
+      [...values].map(([name, value]) => ({ ref: `$ref(${kind}:${name})`, value })),
+    ),
+    cookies: [...jars.values()].flatMap(jar => [...jar].map(([name, value]) => ({ name, value }))),
+  })
+  return {
+    async runStep({ step, draft, signal }) {
+      const recipe: SeedRecipe = { version: 1, pin: lab.observedPin, ...draft, steps: [step] }
+      for (const [ref, value] of mintRecipeParams(recipe, { applyKey, recipeSha256 }))
+        if (!minted.has(ref)) minted.set(ref, value)
+      let fact: SeedStepFact = { status: null, exitCode: null, headers: {}, body: '' }
+      try {
+        await runStep({ ...session, recipe, signal }, lab, step, 0, tapped => (fact = tapped))
+      } catch (err) {
+        if (!(err instanceof SeedApplyDriftError || err instanceof SeedRecipeDriftError)) throw err
+        const site = { stage: err.stage, reason: err.reason, path: err.path, detail: err.message }
+        return { kind: 'drift', site, body: fact.body, ...secrets() }
+      }
+      return { kind: 'completed', ...fact, ...secrets() }
+    },
+  }
 }

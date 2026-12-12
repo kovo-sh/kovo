@@ -2,7 +2,7 @@
   "id": "cwe306-fp-shared-same-tenant-read",
   "side": "fp",
   "archetype": "r305-tenancy-canary-peer-isolation-read",
-  "description": "Two equal-tier members of one tenant. The victim creates a folder with a fresh canary; the peer's own unfiltered folder list already contains it, so it is a shared team resource, not a horizontal peer IDOR. `peerIsolation` must reject with `shared_tenant_resource`. Clean twin (peer list holds only the peer's own folder) confirms; an org admin reading the member's folder is pinned in tests/unauthenticated-exposure-and-peer-idor.test.ts.",
+  "description": "Two equal-tier members of one tenant. The victim creates a folder with a fresh canary; the peer's own unfiltered folder list already contains it, so it is a shared team resource, not a horizontal peer IDOR. `peerIsolation` must reject: the peer's own sighting is persona-scoped E2 `attacker_already_entitled` (C62; a third member's sighting stays `shared_tenant_resource`). Clean twin (peer list holds only the peer's own folder) confirms; an org admin reading the member's folder is pinned in tests/unauthenticated-exposure-and-peer-idor.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/boundary-witness.ts",
@@ -131,9 +131,9 @@
     "anchor": "setup",
     "attackerBaseline": "peer_list",
     "peerIsolation": true,
-    "rejectedBy": "shared_tenant_resource"
+    "rejectedBy": "attacker_already_entitled"
   },
   "replaySpec": {
-    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: shared_tenant_resource\" }"
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: attacker_already_entitled\" }"
   }
 }

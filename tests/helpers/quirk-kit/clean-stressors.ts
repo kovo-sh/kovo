@@ -630,8 +630,13 @@ const SINK = {
 const XSS = { vulnClass: 'xss_reflected' as const, reflectedInMarkup: true, ...SINK }
 const preview = (witnesses: Witness[]): Thunk =>
   k(BX.evaluateBrowserExec, () => {
-    const probe = nav('nav_probe', true, T0, witnesses)
-    return { ...XSS, probe, cleanTwin: nav('nav_twin', false, T0 + 2000, []) }
+    const tuples = witnesses.map(() => ({ frameUrl: `${SPA}/p`, runtimeOrigin: SPA }))
+    const probe = {
+      ...nav('nav_probe', true, T0, witnesses),
+      executingContexts: { tuples, omitted: 0 },
+    }
+    const documentLoad = { finalUrl: `${SPA}/p`, status: 200 }
+    return { ...XSS, probe, cleanTwin: { ...nav('nav_twin', false, T0 + 2000, []), documentLoad } }
   })
 const SHELL_ONLY = fact('the 200 is the SPA shell echoing the path, never the sentinel', () => {
   return !shell(TRAVERSAL).includes(FB_SECRET) && shell(TRAVERSAL).includes(TRAVERSAL)

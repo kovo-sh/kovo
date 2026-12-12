@@ -31,6 +31,20 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     missing_arm: 'flash_suppliable',
     readback_failed: 'flash_suppliable',
     malformed_paths: 'integrity',
+    // C56 M8 mixed_op_race: malformed declarations / a forged artifact the target actually issued are integrity; a
+    // missing forged redemption twin, a late or unwitnessed serial effect, an unswapped serial order, or an uncited
+    // witness-carrying write are host-resuppliable custody gaps (never a clean refutation).
+    unknown_invariant: 'integrity',
+    unknown_witness_kind: 'integrity',
+    witness_shape: 'integrity',
+    not_two_ops: 'integrity',
+    ops_not_distinct: 'integrity',
+    forged_artifact_issued: 'integrity',
+    uncited_witness_writer: 'flash_suppliable',
+    witness_not_after_arms: 'flash_suppliable',
+    redemption_unbound: 'flash_suppliable',
+    ordering_not_swapped: 'flash_suppliable',
+    serial_effect_unattested: 'flash_suppliable',
   },
   host: {
     // `protocol_state` settlement custody gaps (unnamed sub-oracle, malformed / omitted contract param, an untagged race
@@ -45,6 +59,9 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
   },
   refuted: {
     arm_reuse: true,
+    // C56 M8: an echoed (not minted) artifact, an open redeemer, parallel 200s without distinct witnessed effects
+    // (last-writer-wins / volatile request id), or a second op that also acted serially.
+    artifact_echoed: true,
     baseline_anonymous: true,
     baseline_not_substantive: true,
     batch_too_small: true,
@@ -63,10 +80,12 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     // BH76: a role-dependent mass-assign premise written by an elevated writer (like actor_role_not_below_required).
     elevated_writer_role_dependent_premise: true,
     factor_tags: true,
+    forged_redemption_accepted: true,
     invalid_control_not_auth_denied: true,
     invalid_limit: true,
     open_endpoint: true,
     parallel_delta_not_exceeding: true,
+    parallel_effect_unattested: true,
     parallel_within_limit: true,
     probe_canary_not_isolated: true,
     probe_missing_canary: true,
@@ -82,6 +101,7 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     // BH76 step-up rotation: the rotated value was already known before the probe (not a fresh server mint).
     rotation_not_fresh: true,
     serial_also_exceeds_limit: true,
+    serial_loser_effective: true,
     serial_never_succeeded: true,
     serial_not_fresh_state: true,
     serial_refusal_not_semantic: true,

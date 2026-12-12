@@ -405,6 +405,11 @@ describe('browser_exec custody adapter', () => {
     sinkTagsOmitted: 0,
     frameOrigin: calls > 0 ? ORIGIN : null,
     attestedAt: calls > 0 ? 5_050 : null,
+    callbacks: Array.from({ length: calls }, () => ({
+      frameUrl: `${ORIGIN}/search`,
+      runtimeOrigin: ORIGIN,
+      attestedAt: 5_050,
+    })),
   })
   const nav = (
     id: string,
@@ -421,6 +426,7 @@ describe('browser_exec custody adapter', () => {
     bindingInstalled: true,
     carriesNonce: false,
     attestation: a,
+    documentLoad: { finalUrl: `${ORIGIN}/search`, status: 200 },
   })
   const custody = (over: Partial<CustodyBrowserSinkCustody> = {}): CustodyBrowserSinkCustody => ({
     runId: RUN_ID,

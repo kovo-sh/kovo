@@ -80,6 +80,7 @@ function app(opts: { readonly writeStatus: number }) {
                   ? [{ frameUrl: url, runtimeOrigin: ORIGIN, attestedAtMs: now }]
                   : [],
             },
+      documentLoad: { url, finalUrl: url, status: 200, hops: [{ url, status: 200 }] },
     }
     return out
   }
