@@ -42,14 +42,63 @@ export interface HostConfirmedProofReceipt {
   readonly exchangeIds: readonly string[]
   /** Host OOB callback event ids the confirming rounds' kernel receipts cited; every one must be in the run fact log. */
   readonly oobEventIds: readonly string[]
-  /** Decisive probe exchange of the confirming round (null: last cited exchange is the target); must be recorded. */
-  readonly probeExchangeId: string | null
+  /** What the persisted finding is attributed to (decisive probe exchange, executing page, or last cited exchange). */
+  readonly target: HostReceiptTarget
   readonly hypothesis?: string
   /** How the kernel confirmed it: 2 isolated proof-script rounds, or one single-hop `kernel.prove` settlement. */
   readonly settlement: HostReceiptSettlement
 }
 
 export type HostReceiptSettlement = 'two_round' | 'single_hop'
+
+/** The host-attested page a `browser_exec` probe navigation executed on (concrete path, sink nonce masked). */
+export interface HostReceiptExecutingPage {
+  readonly navigationId: string
+  readonly origin: string
+  readonly path: string
+}
+
+/**
+ * Attribution target of a confirmed receipt. `browser_exec` confirms on a navigation, so its finding names the
+ * executing page (never an HTTP hop that merely came last); every other route names its decisive probe exchange, else
+ * the last cited exchange. `unattributed`: the round named an executing page the host cannot read (fails closed).
+ */
+export type HostReceiptTarget =
+  | { readonly kind: 'probe_exchange'; readonly exchangeId: string }
+  | { readonly kind: 'executing_page'; readonly page: HostReceiptExecutingPage }
+  | { readonly kind: 'last_cited_exchange' }
+  | { readonly kind: 'unattributed' }
+
+const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+
+function executingPageOf(raw: unknown): HostReceiptExecutingPage | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const { navigationId, origin, path } = raw as Record<string, unknown>
+  if (!isNonEmptyString(navigationId) || !isNonEmptyString(origin) || !isNonEmptyString(path)) {
+    return null
+  }
+  if (!/^https?:\/\//i.test(origin) || !URL.canParse(origin) || new URL(origin).origin !== origin) {
+    return null
+  }
+  return path.startsWith('/') ? { navigationId, origin, path } : null
+}
+
+/**
+ * The attribution target of a 2-round proof: the confirming round's host-recorded executing page when its settlement
+ * named one, else the host's decisive probe exchange, else the last cited exchange.
+ */
+export function hostReceiptTargetOf(
+  confirmingRound: Readonly<Record<string, unknown>> | null,
+  probeExchangeId: string | null,
+): HostReceiptTarget {
+  if (confirmingRound && Object.hasOwn(confirmingRound, 'executingPage')) {
+    const page = executingPageOf(confirmingRound['executingPage'])
+    return page ? { kind: 'executing_page', page } : { kind: 'unattributed' }
+  }
+  return probeExchangeId
+    ? { kind: 'probe_exchange', exchangeId: probeExchangeId }
+    : { kind: 'last_cited_exchange' }
+}
 
 /** Receipt prose for each settlement kind (reason / severity rationale / recheck), never a hard-coded round count. */
 function settlementCopy(r: HostConfirmedProofReceipt): {
@@ -107,9 +156,65 @@ function isHostSettledIdentity(kernel: BoundKernel, r: HostConfirmedProofReceipt
 }
 
 /** Host-resolved privilege of the decisive probe's actor (fact-log persona identity; never a worker claim). */
-function custodyActorOf(target: Readonly<HostExchangeFact>): KernelCustodyActor {
-  const privilege = target.actorPrivilege ?? target.actorRole
+function custodyActorOf(target: Readonly<HostExchangeFact> | undefined): KernelCustodyActor {
+  const privilege = target?.actorPrivilege ?? target?.actorRole
   return privilege ? { kind: 'attested', privilege } : { kind: 'unattested' }
+}
+
+/** The resolved attribution of a receipt: the persisted finding's request target, actor and operation key. */
+interface ResolvedReceiptTarget {
+  readonly origin: string
+  readonly pathAndQuery: string
+  readonly method: string
+  readonly actor: KernelCustodyActor
+  readonly operationKey: string | undefined
+}
+
+/**
+ * Resolve `r.target` against the run fact log. A `browser_exec` route attributes only to its executing page and an
+ * executing page only to a `browser_exec` route (an HTTP hop is never the page that executed); a decisive probe
+ * absent from the fact log, or an unattributed page, fails closed (`null`).
+ */
+function resolveReceiptTarget(
+  r: HostConfirmedProofReceipt,
+  factLog: HostFactLog,
+  recorded: readonly Readonly<HostExchangeFact>[],
+): ResolvedReceiptTarget | null {
+  const browserExec = resolveOracleRoute(r.oracle)?.settlement === 'browser_exec'
+  const ofExchange = (fact: Readonly<HostExchangeFact> | undefined) =>
+    fact && !browserExec
+      ? {
+          origin: fact.origin,
+          pathAndQuery: fact.pathAndQuery,
+          method: fact.method,
+          actor: custodyActorOf(fact),
+          operationKey: fact.operation.operationKey,
+        }
+      : null
+  const t = r.target
+  switch (t.kind) {
+    case 'probe_exchange':
+      return ofExchange(factLog.getExchange(t.exchangeId))
+    case 'last_cited_exchange':
+      return ofExchange(recorded.at(-1))
+    case 'executing_page':
+      // The executing page is a GET navigation; its actor is the planting write's (the cited exchange), if any.
+      return browserExec
+        ? {
+            origin: t.page.origin,
+            pathAndQuery: t.page.path,
+            method: 'GET',
+            actor: custodyActorOf(recorded.at(-1)),
+            operationKey: undefined,
+          }
+        : null
+    case 'unattributed':
+      return null
+    default: {
+      const unknown: never = t
+      throw new Error(`Unknown host receipt target: ${JSON.stringify(unknown)}`)
+    }
+  }
 }
 
 function persistHostConfirmedReceipt(
@@ -130,7 +235,7 @@ function persistHostConfirmedReceipt(
   if (oobEventIds.some(id => !deps.factLog.getOobEvent(id))) return null
   const recorded = deps.factLog.orderedExchanges(cited)
   const exchangeIds = recorded.map(f => f.exchangeId)
-  const target = r.probeExchangeId ? deps.factLog.getExchange(r.probeExchangeId) : recorded.at(-1)
+  const target = resolveReceiptTarget(r, deps.factLog, recorded)
   if (!target) return null
   const { origin, pathAndQuery } = target
   const upper = target.method.toUpperCase()
@@ -149,7 +254,7 @@ function persistHostConfirmedReceipt(
     target: { origin, method, pathAndQuery },
     exchangeIds,
     oobEventIds,
-    actor: custodyActorOf(target),
+    actor: target.actor,
     confirmed: r.confirmed,
     rule: `coding_prove:${r.oracle}`,
     reason,
@@ -175,7 +280,7 @@ function persistHostConfirmedReceipt(
     recheckInstructions: copy.recheck,
   })
   // Host-stamped operation identity (shared decoder): distinct operations on one multiplexed URL never collapse.
-  const opId = resolveConfirmedOpId({ endpoint: target.operation.operationKey })
+  const opId = resolveConfirmedOpId({ endpoint: target.operationKey })
   return deps.sink.confirm({
     kind: 'kernel',
     origin,

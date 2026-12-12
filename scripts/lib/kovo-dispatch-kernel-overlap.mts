@@ -11,8 +11,9 @@
  *     in a scratch worktree, so in-flight reviewer edits cannot leak into tsc or the impacted tests;
  *   - a cold typecheck is retried if the review makes a warm buildinfo available; an unexpected skip
  *     of the entire check cannot satisfy the overlap;
- *   - a head the review chain attests (`review.head`, e.g. a Reviewed-by or fix commit) invalidates only the
- *     concurrent pre-enqueue result -> the check re-runs on that head before enqueue;
+ *   - a head the review chain attests (`review.head`: a Reviewed-by or fix commit, or the one auto-revise author
+ *     commit a brand-new review then passed) invalidates only the concurrent pre-enqueue result -> the check
+ *     re-runs on that head before enqueue;
  *   - any other head movement discards both results and re-runs them serially (review, then pre-enqueue) under
  *     the same binding: the serial check must run on exactly the head the serial review passed on (unchanged,
  *     or the reviewer's own descendant commit); a head that moves again fails the job closed.
@@ -33,7 +34,10 @@ type Env = Record<string, string | undefined>
 type GitResult = { code: number; stdout: string; stderr: string }
 type Git = (cwd: string, args: string[], timeout?: number) => GitResult
 type Say = (line: string) => void
-/** A review-chain result; `head` is the branch head its gates passed on (fresh review / preflight only). */
+/**
+ * A review-chain result; `head` is the branch head its gates passed on (fresh review / preflight only). The chain
+ * spends its auto-revise round once per job, so the serial re-run below never starts a second revision.
+ */
 export type OverlapReview = { ok: boolean; detail?: string; head?: string | null }
 export type PreEnqueueRun = {
   pre: PreEnqueueResult

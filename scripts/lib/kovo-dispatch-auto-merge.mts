@@ -7,9 +7,10 @@
  * Kernel lane (fail closed, never relying on merge-batch alone): a kernel-touching branch that would land
  * on main or on a `--target-branch` integration branch needs the R3-05 `--kernel-review` chain; `--allow-kernel` alone yields KERNEL_REVIEW_REQUIRED.
  *
- * Merge-train priority lane: `--merge-priority critical|normal` (DAG job field `"mergePriority"`) becomes the
- * enqueued ticket's `priority` (scripts/lib/merge-train-priority.mts). Fix-forwards that repair main (post-merge
- * P0 auto-dispatch, ci-auto-heal) pass `critical`. Unset enqueues with no priority, so the queue's default
+ * Merge-train priority lane: `--merge-priority critical|high|normal|low` (DAG job field `"mergePriority"`)
+ * becomes the enqueued ticket's `priority` (scripts/lib/merge-train-priority.mts). Fix-forwards that repair main
+ * (post-merge P0 auto-dispatch, ci-auto-heal) pass `critical`; flagship council cutover streams pass `high`;
+ * background recall / bug-hunt streams may pass `low`. Unset enqueues with no priority, so the queue's default
  * (`normal`) applies and a ticket an operator already raised keeps its lane.
  */
 

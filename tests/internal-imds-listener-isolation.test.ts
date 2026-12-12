@@ -45,17 +45,11 @@ test('private/internal host classifier accepts only loopback, RFC1918, link-loca
     '[::ffff:7f00:1]',
     'host.docker.internal',
   ]
-  const rejected = [
-    '198.18.0.5',
-    '198.19.255.1',
-    '8.8.8.8',
-    '172.32.0.1',
-    '2001:db8::1',
-    'relay.example',
-    '',
-  ]
+  const rejected = ['198.18.0.5', '198.19.255.1', '8.8.8.8', '172.32.0.1', '2001:db8::1']
+  const unattested = ['relay.example', '']
   for (const host of accepted) assert.equal(isPrivateOrInternalHost(host), true, host)
   for (const host of rejected) assert.equal(isPrivateOrInternalHost(host), false, host)
+  for (const host of unattested) assert.equal(isPrivateOrInternalHost(host), null, host)
 })
 
 test('external benchmark-range public base without an internal listener exposes no metadata route', async t => {

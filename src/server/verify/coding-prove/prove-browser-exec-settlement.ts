@@ -225,6 +225,16 @@ function executingPageOf(rec: BrowserAttestationRecord): Page | null {
 }
 
 /**
+ * The receipt's attribution target: the executing page's concrete path (the last URL the navigation drove on that
+ * page; the query / fragment a reflected payload rides in is dropped), never an HTTP hop of the round.
+ */
+function executingPageReceiptOf(rec: BrowserAttestationRecord, page: Page) {
+  const url = rec.navigatedUrls.findLast(u => samePage(pageOf(u), page))
+  const path = url !== undefined && URL.canParse(url) ? new URL(url).pathname : page.pathTemplate
+  return { navigationId: rec.navigationId, origin: page.origin, path }
+}
+
+/**
  * Real context identity of a write / navigation: an authenticated actor's credential session (shared by its HTTP
  * sends and its browser leases); a credential-less actor holds only its own single exchange / navigation.
  */
@@ -377,6 +387,7 @@ export function settleBrowserExecRound(
       oracle: out.oracle,
       vulnClass,
       navigationIds: [probe.navigationId, ...(twin ? [twin.navigationId] : [])],
+      executingPage: executingPageReceiptOf(probe, probePage),
       exchangeIds: write ? [write.exchangeId] : [],
     },
   }

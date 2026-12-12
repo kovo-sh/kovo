@@ -313,6 +313,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     rolePairs: () => seam.swarmRuntime?.liveRoleDenialLedger?.pairs() ?? [],
     bump: st.bump,
     externalReport: seam.swarmRuntime?.externalReport ?? null, // operator `--report` (never benchmark-eligible)
+    seedManifest: seam.swarmRuntime?.seedManifest ?? null, // verified `--seed-manifest` -> seed-manifest.json
   })
   const workspace = bindSeamWorkspace(st, resolveRunWorkspacePort(seam.swarmRuntime), sharedDir => {
     surface.seedSharedPlane(sharedDir)

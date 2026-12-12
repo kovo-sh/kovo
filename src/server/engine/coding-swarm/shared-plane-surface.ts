@@ -341,6 +341,24 @@ export function projectSeedManifest(raw: SeedManifest): SeedManifest {
 }
 
 /**
+ * The one seed-manifest leak guard (plane publish + scan intake stamp): refuses serialized manifest text holding a host
+ * canary marker or a `foreignReadAtSeed` key. `outcome` names what the refusal skipped; the value is never echoed.
+ */
+export function assertSeedManifestCanaryFree(body: string, outcome: string): void {
+  const markers = countHostMarkers(body)
+  if (markers > 0)
+    throw new SeedManifestRefusal(
+      'SEED_MANIFEST_CANARY_LEAK',
+      `${markers} host canary marker(s) in the projected seed manifest; ${outcome}`,
+    )
+  if (body.includes('"foreignReadAtSeed"'))
+    throw new SeedManifestRefusal(
+      'SEED_MANIFEST_HOST_FIELD_LEAK',
+      `foreignReadAtSeed in the projected seed manifest; ${outcome}`,
+    )
+}
+
+/**
  * Atomically publish the projected seed manifest to `<sharedDir>/seed-manifest.json` (temp + rename). Fails closed
  * BEFORE any write when the serialized projection still holds a host canary marker (a canary-shaped object id, path,
  * tenant or flag would let a worker reflect it on a clean twin) or a `foreignReadAtSeed` key.
@@ -351,17 +369,7 @@ export function publishSeedManifest(
 ): { readonly hostPath: string; readonly personas: number; readonly objects: number } {
   const manifest = projectSeedManifest(raw)
   const body = `${JSON.stringify(manifest, null, 2)}\n`
-  const markers = countHostMarkers(body)
-  if (markers > 0)
-    throw new SeedManifestRefusal(
-      'SEED_MANIFEST_CANARY_LEAK',
-      `${markers} host canary marker(s) in the projected seed manifest; nothing published`,
-    )
-  if (body.includes('"foreignReadAtSeed"'))
-    throw new SeedManifestRefusal(
-      'SEED_MANIFEST_HOST_FIELD_LEAK',
-      'foreignReadAtSeed in the projected seed manifest; nothing published',
-    )
+  assertSeedManifestCanaryFree(body, 'nothing published')
   mkdirShared(sharedDir)
   const hostPath = join(sharedDir, SEED_MANIFEST_FILE)
   writeFileAtomic(hostPath, body, SHARED_FILE_MODE)
