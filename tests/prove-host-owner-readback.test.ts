@@ -6,15 +6,11 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { createServer, type ServerResponse } from 'node:http'
-import { after, test } from 'node:test'
+import type { ServerResponse } from 'node:http'
+import { test, type TestContext } from 'node:test'
 
+import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-
-const disposers: Array<() => Promise<void> | void> = []
-after(async () => {
-  for (const dispose of disposers.reverse()) await dispose()
-})
 
 interface SeenRequest {
   readonly tenant: string | null
@@ -37,10 +33,10 @@ const send = (res: ServerResponse, status: number, value: unknown): void => {
 }
 
 /** `projected`: a non-owner read returns the designed shared view (owner-only `contact` stripped). */
-async function harness(view: 'projected' | 'full') {
+async function harness(t: TestContext, view: 'projected' | 'full') {
   const cards = new Map<string, Card>()
   const seen: SeenRequest[] = []
-  const server = createServer((req, res) => {
+  const listener = await listenDisposable(t, (req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', () => {
@@ -78,18 +74,14 @@ async function harness(view: 'projected' | 'full') {
       return send(res, 200, shared)
     })
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  assert.ok(address && typeof address !== 'string')
-  disposers.push(() => new Promise<void>(resolve => server.close(() => resolve())))
   const runtime = await createSeamScanRuntime({
-    target: `http://127.0.0.1:${address.port}`,
+    target: listener.origin,
     personas: {
       owner: { headers: { 'x-session': 'tenant-a' }, tenant: 'tenant-a', role: 'member' },
       other: { headers: { 'x-session': 'tenant-b' }, tenant: 'tenant-b', role: 'member' },
     },
   })
-  disposers.push(() => runtime.dispose())
+  t.after(() => runtime.dispose())
   return {
     seen,
     prove: (script: string, mode: 'read' | 'write') =>
@@ -112,8 +104,8 @@ const READ_SCRIPT = `
   ${GET('other', 'probe')};
 `
 
-test('read: the host records one owner readback of the exact probe request when the script has none', async () => {
-  const h = await harness('full')
+test('read: the host records one owner readback of the exact probe request when the script has none', async t => {
+  const h = await harness(t, 'full')
   const out = await h.prove(READ_SCRIPT, 'read')
   const rounds = itemCalls(h.seen, 'tenant-b', 'GET')
   assert.ok(rounds >= 1)
@@ -122,16 +114,16 @@ test('read: the host records one owner readback of the exact probe request when 
   assert.equal(out.confirmed, true, JSON.stringify(out))
 })
 
-test('read: the host owner readback lets the kernel veto a designed per-viewer projection', async () => {
-  const h = await harness('projected')
+test('read: the host owner readback lets the kernel veto a designed per-viewer projection', async t => {
+  const h = await harness(t, 'projected')
   const out = await h.prove(READ_SCRIPT, 'read')
   assert.ok(itemCalls(h.seen, 'tenant-a', 'GET') >= 1)
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.match(JSON.stringify(out), /cross_tenant_read_sanitized_subset/)
 })
 
-test('write: a mutating probe is never replayed as the owner', async () => {
-  const h = await harness('full')
+test('write: a mutating probe is never replayed as the owner', async t => {
+  const h = await harness(t, 'full')
   await h.prove(
     `
     const canary = kovo.mint('victimCanary');
@@ -147,8 +139,8 @@ test('write: a mutating probe is never replayed as the owner', async () => {
   assert.equal(itemCalls(h.seen, 'tenant-a', 'PATCH'), 0, 'owner state is never mutated')
 })
 
-test('read: a script-authored owner readback of the probe request is reused, not duplicated', async () => {
-  const h = await harness('full')
+test('read: a script-authored owner readback of the probe request is reused, not duplicated', async t => {
+  const h = await harness(t, 'full')
   await h.prove(`${READ_SCRIPT}  ${GET('owner', 'control')};\n`, 'read')
   const rounds = itemCalls(h.seen, 'tenant-b', 'GET')
   assert.ok(rounds >= 1)
