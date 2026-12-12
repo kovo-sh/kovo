@@ -83,13 +83,10 @@ const LAB_MODULE_HINT = 'retired C58 egress sidecar: lab egress goes through the
  */
 const C58_CUTOVER_PENDING_SITES: ReadonlySet<string> = new Set([
   'raw-container-engine-spawn src/server/remediation/repo-exec.ts',
-  'raw-container-engine-spawn src/server/runtime/sandbox/worker-backend-owner.ts',
   'raw-container-engine-spawn src/server/runtime/sandbox/worker-backend-portability.ts',
   'legacy-lab-symbol src/server/lab-proxy.ts',
   'legacy-lab-symbol src/server/lab-runner.ts',
   'legacy-lab-symbol src/server/runtime/lab/lab-proxy-container-args.ts',
-  'legacy-lab-symbol src/server/runtime/lab/lab-proxy-relay.ts',
-  'legacy-lab-symbol src/server/runtime/lab/lab-runner-launch.ts',
 ])
 
 const MODULE_HINT =
