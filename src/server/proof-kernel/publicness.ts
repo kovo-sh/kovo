@@ -345,12 +345,17 @@ function victimValues(
   }
   const only = [...out].filter(v => isContentValue(v) && !own.has(v) && !seen.has(v)),
     echo = requestEcho(probe)
-  const tokens = new Set(
+  const tokensOf = (st: ImpactStep): string[] =>
     [
-      ...(probe.pathAndQuery ?? probe.route ?? '').split(/[/?&=#;]/),
-      ...leaves(probe.requestJson).map(([, v]) => v),
-    ].map(normVal),
+      ...(st.pathAndQuery ?? st.route ?? '').split(/[/?&=#;]/),
+      ...leaves(st.requestJson).map(([, v]) => v),
+    ].map(normVal)
+  // H-P0-1: a token a victim's own request also carries (a collection segment such as a JSON:API `type`) is shared
+  // route structure every principal sends, never a victim-only id the probe learned and addressed.
+  const victimSent = new Set(
+    steps.filter(st => st !== probe && isVictim(st.actor)).flatMap(tokensOf),
   )
+  const tokens = new Set(tokensOf(probe).filter(v => !victimSent.has(v)))
   return {
     values: new Set(only.filter(v => !echo.includes(v))),
     addressed: only.some(v => tokens.has(v)),
