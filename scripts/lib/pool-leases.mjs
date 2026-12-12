@@ -13,7 +13,8 @@
  * lease-less (pool-daemon, run-batch) then pass `store: createMemoryLeaseStore()`: the SAME
  * transaction / prune / renew code over a process-local ledger instead of the file.
  *
- * Schema v2: { version: 2, lastPlacedAt: { [node]: epochMs }, leases: [{ id, pid, pidStart, pgid,
+ * Schema v2: { version: 2, lastPlacedAt: { [node]: epochMs }, gateDemand: { ts, label } | null (gate-first
+ *   admission pause, scripts/lib/pool-gate-demand.mts), leases: [{ id, pid, pidStart, pgid,
  *   caller, node, host?, local?, jobKind, cores, ramGb, containers, startedAt, renewedAt, ttlMs,
  *   expiresAt }] }. v1 files are upgraded on read (containers 0, ttlMs = expiresAt - startedAt).
  *
@@ -39,6 +40,13 @@ import { dirname, join } from 'node:path'
 import { withFileLockSync } from './file-lock.mts'
 import { resolveLocalPath } from './kovo-paths.mts'
 import { appendPoolEvent } from './pool-events.mjs'
+import {
+  GATE_PRIORITY_REASON,
+  freshGateDemand,
+  formatGatePause,
+  nextGateDemand,
+  parseGateDemand,
+} from './pool-gate-demand.mts'
 import { INFLIGHT_RAMP_MS, leaseInflight } from './pool-headroom.mjs'
 import { JOB_PROFILES } from './pool-profiles.mjs'
 
@@ -82,7 +90,12 @@ export function leasesDisabled(
   return underTestRunner(env, execArgv)
 }
 
-const emptyLedger = () => ({ version: LEASES_VERSION, leases: [], lastPlacedAt: {} })
+const emptyLedger = () => ({
+  version: LEASES_VERSION,
+  leases: [],
+  lastPlacedAt: {},
+  gateDemand: null,
+})
 
 /** Process-local ledger with the file ledger's exact semantics (used only when the file is disabled). */
 export function createMemoryLeaseStore() {
@@ -164,6 +177,7 @@ function parseLedger(text) {
       version: LEASES_VERSION,
       leases: Array.isArray(raw.leases) ? raw.leases.map(upgradeLease).filter(Boolean) : [],
       lastPlacedAt: parseLastPlacedAt(raw.lastPlacedAt),
+      gateDemand: parseGateDemand(raw.gateDemand),
     }
   } catch (err) {
     // Corrupt / partial legacy file: start a fresh ledger (leases are advisory, TTL-bounded), but
@@ -231,13 +245,17 @@ function transact(o, mutate) {
 
 /**
  * One locked, consistent snapshot: live leases (pruned on read; the pruned ledger is persisted) plus
- * the `lastPlacedAt` map ({ [node]: epochMs }) for least-recently-placed tie-breaks.
+ * the `lastPlacedAt` map ({ [node]: epochMs }) for least-recently-placed tie-breaks, plus the fresh `gateDemand`.
  */
 export function readLeaseSnapshot(opts = {}) {
   const o = resolveOpts(opts)
-  if (o.off) return { leases: [], lastPlacedAt: {} }
+  if (o.off) return { leases: [], lastPlacedAt: {}, gateDemand: null }
   return transact(o, ledger => ({
-    value: { leases: ledger.leases.map(l => ({ ...l })), lastPlacedAt: { ...ledger.lastPlacedAt } },
+    value: {
+      leases: ledger.leases.map(l => ({ ...l })),
+      lastPlacedAt: { ...ledger.lastPlacedAt },
+      gateDemand: freshGateDemand(ledger.gateDemand, o.now),
+    },
   }))
 }
 
@@ -379,26 +397,36 @@ export function renewPlacementLease(id, { ttlMs, pgid, ...opts } = {}) {
 /**
  * Read + select + record as ONE locked transaction, so N concurrent picks serialize and each sees the
  * leases of the picks before it (no stampede onto the same idle worker).
- * `select({ inflightByNode, lastPlacedAt, leases })` returns a selectNode() decision;
- * `lease(decision)` returns { jobKind, pid, pgid?, caller?, ttlMs, cores, ramGb, containers? } to
- * record, or null to skip. The decision is journaled (`place` with `leased`/`queueWaitMs`, or
+ * `select({ inflightByNode, lastPlacedAt, leases, gateDemand })` returns a selectNode() decision (`gateDemand`: the
+ * fresh gate demand, forwarded to selectNode so non-gate jobs pause); `lease(decision)` returns
+ * { jobKind, pid, pgid?, caller?, ttlMs, cores, ramGb, containers? } to record, or null to skip.
+ * `trackGateDemand`: this merge-gate pick may record a gate demand (pool-gate-demand `nextGateDemand`); any
+ * merge-gate placed on a remote node clears it. The decision is journaled (`place` with `leased`/`queueWaitMs`, or
  * `wait`) unless `journal: false` (a dry run that places nothing); `jobKind` labels `wait` events, which record no lease.
  * `inflightByNode` is always the shared turbo fold (`leaseInflight`); a legacy `weight` option is ignored.
  */
-export function transactPlacement({ select, lease, jobKind, journal = true, ...opts }) {
+export function transactPlacement({
+  select,
+  lease,
+  jobKind,
+  journal = true,
+  trackGateDemand = false,
+  ...opts
+}) {
   const o = resolveOpts(opts)
   const res = o.off
     ? {
-        decision: select({ inflightByNode: {}, lastPlacedAt: {}, leases: [] }),
+        decision: select({ inflightByNode: {}, lastPlacedAt: {}, leases: [], gateDemand: null }),
         lease: null,
         activeLeases: 0,
       }
-    : selectAndRecord(o, { select, lease, jobKind })
+    : selectAndRecord(o, { select, lease, jobKind, track: trackGateDemand && journal })
   // A disabled ledger records nothing: the kind still comes from the caller or its lease spec (never dropped).
   const kind =
     jobKind ??
     (o.off && res.decision?.action === 'place' ? lease?.(res.decision)?.jobKind : undefined)
-  if (journal)
+  if (journal) {
+    logGatePause(res.decision, kind, o.now)
     journalPlacement({
       decision: res.decision,
       rec: res.lease,
@@ -406,19 +434,38 @@ export function transactPlacement({ select, lease, jobKind, journal = true, ...o
       now: o.now,
       env: o.env,
     })
+  }
   return res
 }
 
-function selectAndRecord(o, { select, lease, jobKind }) {
+/** Last `<demand ts>:<kind>` this process reported, so one pause episode prints one stderr line per job kind. */
+let lastGatePause = ''
+function logGatePause(decision, jobKind, now) {
+  const demand = decision?.reason === GATE_PRIORITY_REASON ? decision.gateDemand : null
+  const key = demand ? `${demand.ts}:${jobKind}` : ''
+  if (!demand || key === lastGatePause) return
+  lastGatePause = key
+  process.stderr.write(`[pool-leases] ${formatGatePause(jobKind, demand, now)}\n`)
+}
+
+function selectAndRecord(o, { select, lease, jobKind, track }) {
   return transact(o, ledger => {
     const leases = ledger.leases.map(l => ({ ...l }))
+    const gateDemand = freshGateDemand(ledger.gateDemand, o.now)
     const decision = select({
       inflightByNode: leaseInflight(leases, o.now),
       lastPlacedAt: { ...ledger.lastPlacedAt },
       leases,
+      gateDemand,
     })
     const spec = decision?.action === 'place' && lease ? lease(decision) : null
     const rec = spec ? newLease(ledger, decision, spec, o.now, jobKind) : null
-    return { dirty: !!rec, value: { decision, lease: rec, activeLeases: leases.length } }
+    const next = nextGateDemand({ decision, jobKind, track, now: o.now })
+    const demandMoved = next !== undefined && (next !== null || ledger.gateDemand !== null)
+    if (demandMoved) ledger.gateDemand = next
+    return {
+      dirty: !!rec || demandMoved,
+      value: { decision, lease: rec, activeLeases: leases.length },
+    }
   })
 }

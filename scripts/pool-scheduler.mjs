@@ -80,7 +80,8 @@ import { REMOTE_DISK_PROBE_FIELDS, REMOTE_DISK_PROBE_SH, parseRemoteDiskFields }
 import { probeLocalContainerActivity, probeLocalDiskAndContainers, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { REMOTE_PSI_PROBE_FIELDS, REMOTE_PSI_PROBE_SH, computeHeadroom } from './lib/pool-headroom.mjs'
 import { parseRemotePsiFields, probeLocalPsi, inflightWeight } from './lib/pool-headroom.mjs'
-import { billedProfile, leaseInflight } from './lib/pool-headroom.mjs'
+import { GATE_JOB_KINDS, billedProfile, leaseInflight } from './lib/pool-headroom.mjs'
+import { formatGateDemandStatus, gateDemandHold } from './lib/pool-gate-demand.mts'
 import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mts'
 import { gcPool } from './lib/docker-node-gc.mjs'
 import { REMOTE_KVM_PROBE_SH, assertNodeCapability, localCodexAvailable, localKvmAvailable } from './lib/pool-capabilities.mts'
@@ -376,12 +377,14 @@ export function admissionFloor(jobKind) {
  * (pool-headroom leaseInflight). `lastPlacedAt` maps node name -> epoch ms of its last placement.
  * `opts.minHeadroom` defaults to the job's admission tier (`admissionFloor`); an explicit value overrides it.
  * `opts.profile` replaces the kind's cost profile (pool-daemon per-request cores/ramGb) while `jobKind` stays the
- * string that drives the gate-priority tier, coordinator reserve and benchmark aversion.
+ * string that drives the gate-priority tier, coordinator reserve and benchmark aversion. `opts.gateDemand` (the
+ * ledger's fresh gate demand) pauses non-gate jobs unless `opts.lightweight` (pool-gate-demand `gateDemandHold`).
  */
 export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode = {}, opts = {}) {
-  const { requiredCap, minHeadroom = admissionFloor(jobKind), profile = resolveProfile(jobKind), ...rest } = opts
+  const { requiredCap, minHeadroom = admissionFloor(jobKind), profile = resolveProfile(jobKind), gateDemand, lightweight, ...rest } = opts
   const { capable, rejected } = partitionByCapability(Array.isArray(poolState) ? poolState : poolState?.nodes ?? [], requiredCap)
-  const tiered = { ...rest, minHeadroom }
+  const gateHold = gateDemandHold(gateDemand, { gateJob: GATE_JOB_KINDS.includes(jobKind), lightweight })
+  const tiered = { ...rest, minHeadroom, gateHold }
   const pick = (ns) => selectWithPlacementSpread(ns, profile, jobKind, inflightByNode, tiered) // rank-only spread
   const base = pick(capable)
   // Gate kinds score `local` minus its coordinator reserve (non-pool cores) against every admitted remote.
@@ -1086,22 +1089,8 @@ Docker kinds need >= 25 GiB free disk + room under the container ceiling; status
 gc prunes builder cache + orphan dev.kovo.lab=1 networks/volumes on idle nodes below 45 GiB free disk.
 pick exit: 0 placed, ${WAIT_EXIT_CODE} wait (pool saturated / no eligible node / lease ledger unavailable), ${USAGE_EXIT_CODE} usage error.
 renew (lease heartbeat for long jobs) exit: 0 renewed, ${WAIT_EXIT_CODE} lease gone (expired / released: re-place, never run lease-less).
-remote-exec relays the job's stdout on stdout; --json adds the result object as the last stdout line.
 remote-gate / remote-exec exit: 0 pass, ${REMOTE_UNREACHABLE_EXIT_CODE} ssh/repo unreachable (fallback), non-zero fail-closed.
 `
-
-/** A write-through stream that knows whether its output so far ends at a line start (empty or `\n`-terminated). */
-function lineStartTracking(stream) {
-  let last = 0x0a
-  return {
-    write(chunk) {
-      const s = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
-      if (s.length) last = s[s.length - 1]
-      return stream.write(chunk)
-    },
-    atLineStart: () => last === 0x0a,
-  }
-}
 
 const CLI_CMDS = new Set(['status', 'pick', 'release', 'renew', 'gc', 'remote-gate', 'remote-exec'])
 
@@ -1215,7 +1204,7 @@ const ctrs = (n) =>
 const psi = (v) => (Number.isFinite(v) ? `${Math.round(v)}%` : '-')
 
 /** Text status table + per-job-kind recommendation. */
-export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, activeLeases } = {}) {
+export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, activeLeases, gateDemand = null } = {}) {
   const head = ['NODE', 'STATE', 'LOAD1/5', 'CORES', 'FREE_RAM', 'HEADROOM', 'HEAVY', 'PSI', 'DISK', 'CTRS', 'CAPS']
   const rows = state.nodes.map((n) => {
     if (!n.online) return [n.name, `offline(${n.offlineReason ?? '?'})`, ...Array(head.length - 2).fill('-')]
@@ -1238,9 +1227,9 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
   const widths = head.map((h, c) => Math.max(h.length, ...rows.map((r) => r[c].length)))
   const fmt = (r) => r.map((cell, c) => cell.padEnd(widths[c])).join('  ').trimEnd()
   const leaseLine = activeLeases == null ? [] : [`active cross-process leases: ${activeLeases}`]
-  const out = [fmt(head), ...rows.map(fmt), ...leaseLine, '', 'next placement per job kind:']
+  const out = [fmt(head), ...rows.map(fmt), ...leaseLine, formatGateDemandStatus(gateDemand), '', 'next placement per job kind:']
   for (const kind of Object.keys(JOB_PROFILES)) {
-    const d = selectNode(state, kind, inflightByNode, { lastPlacedAt })
+    const d = selectNode(state, kind, inflightByNode, { lastPlacedAt, gateDemand })
     out.push(`  ${kind.padEnd(14)} ${d.action === 'place' ? `${d.node} (headroom ${pct(d.effectiveFreeRatio)})` : `wait ${d.reason}${d.bestNode ? ` best=${d.bestNode}:${pct(d.bestHeadroom)}` : ''}`}`)
   }
   return `${out.join('\n')}\n`
@@ -1248,13 +1237,13 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
 
 /** Live cross-process leases folded into inflightByNode (empty when disabled or the ledger is unreadable). */
 function readLeaseView() {
-  if (leasesDisabled()) return { inflightByNode: {}, activeLeases: 0, lastPlacedAt: {}, leases: [] }
+  if (leasesDisabled()) return { inflightByNode: {}, activeLeases: 0, lastPlacedAt: {}, leases: [], gateDemand: null }
   try {
-    const { leases, lastPlacedAt } = readLeaseSnapshot()
-    return { inflightByNode: leaseInflight(leases, Date.now()), activeLeases: leases.length, lastPlacedAt, leases }
+    const { leases, lastPlacedAt, gateDemand } = readLeaseSnapshot()
+    return { inflightByNode: leaseInflight(leases, Date.now()), activeLeases: leases.length, lastPlacedAt, leases, gateDemand }
   } catch (err) {
     process.stderr.write(`[pool-scheduler] warn: pool-leases unreadable (${err?.message ?? err}); status ignores leases\n`)
-    return { inflightByNode: {}, activeLeases: 0, lastPlacedAt: {}, leases: [] }
+    return { inflightByNode: {}, activeLeases: 0, lastPlacedAt: {}, leases: [], gateDemand: null }
   }
 }
 
@@ -1280,8 +1269,10 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const nodes = (Array.isArray(state) ? state : state?.nodes ?? [])
     .filter((n) => (!nodeName || is(n, nodeName)) && !(excludeNode && is(n, excludeNode)))
   const now = leaseOpts.now ?? Date.now()
-  const select = ({ lastPlacedAt, leases }) =>
-    selectNode(withContainerReservations(nodes, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap, ...floor })
+  const select = ({ lastPlacedAt, leases, gateDemand }) => selectNode(withContainerReservations(nodes, leases, now), job,
+    leaseInflight(leases, now), { lastPlacedAt, requiredCap, gateDemand, ...floor })
+  // A merge-gate pick over a pool with a remote node that waits / lands local records gate demand (pool-gate-demand).
+  const trackGateDemand = job === 'merge-gate' && nodes.some((n) => !n.local)
   const lease = dryRun || noLease
     ? null
     : () => ({
@@ -1291,7 +1282,8 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const fileOff = !leaseOpts.store && (leaseOpts.path ? false : leasesDisabled(leaseOpts.env ?? process.env))
   const store = leaseOpts.store ?? (fileOff ? (memoryLeaseStore ??= createMemoryLeaseStore()) : undefined)
   try {
-    const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, ...leaseOpts, ...(store ? { store } : {}), now })
+    const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, trackGateDemand, ...leaseOpts,
+      ...(store ? { store } : {}), now })
     for (const line of formatPlaceScores(res.decision, job)) process.stderr.write(`[pool-scheduler] ${line}\n`)
     return res
   } catch (err) {
@@ -1344,9 +1336,6 @@ async function main() {
     return
   }
   if (opts.cmd === 'remote-exec') {
-    // The job's stdout stays on stdout in both modes (a session's final message is its result, as in a local run);
-    // `--json` appends the result object as the LAST stdout line, on a line of its own.
-    const jobOut = lineStartTracking(process.stdout)
     const res = await runRemoteJob({
       host: opts.host,
       cmd: opts.execCmd,
@@ -1358,11 +1347,11 @@ async function main() {
       jobKind: opts.jobKind,
       nodeName: opts.nodeName,
       sshTimeoutMs: opts.sshTimeoutMs,
-      stdout: jobOut,
+      stdout: opts.json ? process.stderr : process.stdout,
       stderr: process.stderr,
       deps: { signalTarget: process }, // SIGTERM -> remote rescue grace + pull-back (C29 S1)
     })
-    if (opts.json) process.stdout.write(`${jobOut.atLineStart() ? '' : '\n'}${JSON.stringify(res)}\n`)
+    if (opts.json) process.stdout.write(`${JSON.stringify(res)}\n`)
     process.exitCode = res.exitCode
     return
   }
@@ -1389,19 +1378,19 @@ async function main() {
   }
   if (opts.cmd === 'status') {
     const view = readLeaseView()
-    const { inflightByNode, activeLeases, lastPlacedAt } = view
+    const { inflightByNode, activeLeases, lastPlacedAt, gateDemand } = view
     state.nodes = withContainerReservations(state.nodes, view.leases, Date.now())
     const usageQuota = readUsageQuota()
     if (opts.json) {
-      const recommend = (k) => [k, selectNode(state, k, inflightByNode, { lastPlacedAt })]
+      const recommend = (k) => [k, selectNode(state, k, inflightByNode, { lastPlacedAt, gateDemand })]
       const recommendations = Object.fromEntries(Object.keys(JOB_PROFILES).map(recommend))
       const withTier = state.nodes.map((n) => ({ ...n, usageQuotaTier: usageQuota.tier }))
       const nodesOut = withTier.map((n) => (n.online ? { ...n, headroom: computeHeadroom(n, inflightByNode[n.name]) } : n))
       const floors = { minHeadroom: STANDARD_ADMISSION_RATIO, gateMinHeadroom: GATE_PRIORITY_ADMISSION_RATIO }
-      const out = { probedAt: state.probedAt, ...floors, activeLeases, usageQuota, nodes: nodesOut, recommendations }
+      const out = { probedAt: state.probedAt, ...floors, activeLeases, gateDemand, usageQuota, nodes: nodesOut, recommendations }
       process.stdout.write(`${JSON.stringify(out)}\n`)
     } else {
-      process.stdout.write(formatStatus(state, inflightByNode, { lastPlacedAt, activeLeases }))
+      process.stdout.write(formatStatus(state, inflightByNode, { lastPlacedAt, activeLeases, gateDemand }))
       process.stdout.write(`claude usage-quota tier: ${usageQuota.tier} (weekly ${usageQuota.weeklyPct ?? '-'}%, source ${usageQuota.source})\n`)
     }
     return

@@ -241,12 +241,15 @@ docker events --since "$EVENTS_SINCE" --until "$EVENTS_UNTIL" --filter type=cont
 read -r WORKER_STARTS VERIFY_WORKER_STARTS < <(node -e '
 const [file, inspect, runId] = process.argv.slice(1)
 const ins = JSON.parse(inspect), ids = new Set((ins.workers ?? []).map(w => w.id))
-const v9 = new Set((ins.workers ?? []).filter(w => /^Option 7 v9/.test(w.title)).map(w => w.id))
+// Title-agnostic engine attribution (assignment titles are product UI copy that drifts across engine cutovers): the
+// swarm sessions run in the assignments that executed model turns.
+const engine = new Set((ins.workers ?? []).filter(w => Number(w.turns ?? 0) > 0).map(w => w.id))
 const rows = require("node:fs").readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => l.split(" "))
 // C38 W3: the coding swarm pooled workspace-sandbox REPL siblings carry `<engine assignment>-repl-<slot>` (and a workspace run label).
 const replOf = (set, a) => [...set].some(id => String(a).startsWith(`${id}-repl-`))
 const ours = rows.filter(([a, r]) => ids.has(a) || replOf(ids, a) || r === runId || String(r).includes(`#${runId}:`))
-const isEngineSandbox = a => v9.has(a) || replOf(v9, a)
+// Every `-repl-` sibling of a run assignment is a swarm workspace sandbox, whatever its assignment is titled.
+const isEngineSandbox = a => engine.has(a) || replOf(ids, a)
 console.log(ours.length, ours.filter(([a, r]) => isEngineSandbox(a) || (r === runId && String(a).startsWith("verify-pool-"))).length)' "$OUT_DIR/worker-events.txt" "$INSPECT" "$RUN_ID")
 docker logs "$KOVO_C" >"$OUT_DIR/kovo.log" 2>&1 || true
 LOG_SDK_UNAVAILABLE="$(grep -ci 'SDK files are unavailable' "$OUT_DIR/kovo.log" || true)"
@@ -330,12 +333,13 @@ const checks = [
     inspect.llmUnbound === 0 && (inspect.v9?.turnsExecuted ?? 0) > 0,
     `llmUnbound=${inspect.llmUnbound} engine=${inspect.v9?.engineId ?? "?"}(${inspect.v9?.outcome ?? "?"})` +
       ` turnsExecuted=${inspect.v9?.turnsExecuted ?? "?"}`],
-  ["mock LLM drove coding-swarm bash: kovo-run explore + kovo-run --prove verdict + kovo-board + sandbox sed reads",
-    (llm.toolCalls?.bash ?? 0) >= 1 && (llm.authMissing ?? 1) === 0 && (llm.verifyConfirmed ?? 0) >= 1
+  ["mock LLM drove the coding-swarm Root: kovo-run explore + kovo-run --prove verdict + kovo-board + sandbox sed reads + finish_scan",
+    (llm.toolCalls?.bash ?? 0) >= 1 && (llm.toolCalls?.finish_scan ?? 0) >= 1 && (llm.authMissing ?? 1) === 0 && (llm.verifyConfirmed ?? 0) >= 1
       && ["kovo-run", "kovo-board", "sed"].every(p => (llm.shellPrograms?.[p] ?? 0) >= 1)
       && !["kovo-http", "kovo-prove"].some(p => (llm.shellPrograms?.[p] ?? 0) > 0),
     `tools=${JSON.stringify(llm.toolCalls ?? {})} programs=${JSON.stringify(llm.shellPrograms ?? {})}`
-      + ` requests=${llm.requests} verify=${JSON.stringify(llm.verifyOutcomes ?? [])}`],
+      + ` requests=${llm.requests} verify=${JSON.stringify(llm.verifyOutcomes ?? [])}`
+      + ` other=${llm.byKind?.other ?? "?"} ${JSON.stringify(llm.otherPrompts ?? {})}`],
   ["modern-SaaS twins healthy: 4 vulnerable twins + 4 negative controls (fixture probe)", twins.ok === true && (twins.checks ?? []).length === 8, `${(twins.checks ?? []).filter(c => c.pass).length}/8 ${(twins.checks ?? []).filter(c => !c.pass).map(c => `${c.twin}:${c.side}(${c.detail})`).join(" ")}`.trim()],
   ["UI atlas (LA tz; 1280 light/dark + 390 mobile): overflowX/clipped/console/page/404 == 0", ui.skipped === true || (ui.ok === true && ut.pages > 0), ui.skipped ? "skipped (--skip-ui)" : `pages=${ut.pages} overflowX=${ut.overflowX} clipped=${ut.clipped} zeroWidth=${ut.zeroWidth} console=${ut.consoleErrors} page=${ut.pageErrors} 404=${ut.http404s} 5xx=${ut.http5xx} failed=${ut.requestFailed} theme=${ut.themeMismatch}${ui.error ? " error=" + ui.error : ""}`],
   ["isolated teardown: 0 leftover containers/workers/volumes/networks", leftC === 0 && leftW === 0 && leftV === 0 && leftN === 0, `containers=${leftC} workers=${leftW} volumes=${leftV} networks=${leftN} (teardown ${teardownSec}s)`],

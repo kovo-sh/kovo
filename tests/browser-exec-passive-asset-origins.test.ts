@@ -343,6 +343,7 @@ describe('browser_exec xss_no_sink_witness diagnostics', () => {
         navigatedUrls: [`${APP}/page`],
         entry: 'visit',
         renderedMarkupCarriesNonce: false,
+        stepsCarryNonce: false,
         persona: 'bob',
         roleTag,
         attestationNonce: mint.nonce,
