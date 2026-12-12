@@ -431,8 +431,19 @@ export function rebaseStreamOntoMain({
  */
 export async function runAutoRepair(
   row,
-  { attempts, rebase, remerge, redispatch, reformat, kernelScope, branchFiles, say = () => {} },
+  {
+    attempts,
+    rebase,
+    remerge,
+    redispatch,
+    reformat,
+    kernelScope,
+    branchFiles,
+    lease = null,
+    say = () => {},
+  },
 ) {
+  const agentDocsOnly = escalate.agentDocsOnlyLease(lease) // Neon-authored: never escalates off Gemini
   let current = row
   let repaired = 0
   let flakeRemerged = false
@@ -464,6 +475,13 @@ export async function runAutoRepair(
       say(`[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${verdict.reason} (${why})`)
       break
     }
+    const skipped = escalate.outOfLeaseRepairSkip(current, {
+      stream: row.stream,
+      lease,
+      branchFiles,
+      say,
+    })
+    if (skipped) return { ...skipped, repaired }
     say(
       `[kovo-dispatch] AUTO_REPAIR job=${row.stream} attempt=${k}/${attempts} reason=${verdict.reason}${opus ? ` p0=${p0.length}` : ''}`,
     )
@@ -510,6 +528,7 @@ export async function runAutoRepair(
       current: fingerprint,
       attemptDiff,
       isCodexModel: isLocalCliModel, // codex / agy repairs escalate to Opus
+      agentDocsOnly,
     })
     if (step.log) say(step.log)
     ;({ tier, escalation } = step)
@@ -657,6 +676,7 @@ export async function repairMergeFailedRow(row, deps) {
       reformat,
       kernelScope,
       branchFiles: () => branchFilesFrom(touched()),
+      lease: job?.lease ?? null,
       say,
     })
   } finally {
