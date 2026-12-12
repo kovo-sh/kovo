@@ -29,6 +29,7 @@ import {
   projectResponseBodyCustody,
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
+import { redactWithCrossPersonaWitness } from './broker-cross-persona-witness.ts'
 import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { observed, parseSetCookies, preferredPinnedAddress } from './broker-helpers.ts'
@@ -660,11 +661,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   }
 
   /** Capture the pre-redaction response body (the dead `gn2o_` marker scan was deleted). */
-  protected scanExchangeSecondOrder(
-    s: ExchangeHopState,
-    _req: BrokerHttpRequest,
-    _grant: Grant,
-  ): void {
+  protected scanExchangeSecondOrder(s: ExchangeHopState, _req: BrokerHttpRequest, _g: Grant): void {
     s.rawBody = s.response.body ?? ''
   }
 
@@ -715,7 +712,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       rawResponseHeaders,
       effectiveSecrets,
     )
-    const safeBody = redact(rawBody, effectiveSecrets)
+    const safeBody = redactWithCrossPersonaWitness(rawBody, effectiveSecrets, {
+      handles: grant.personas?.keys() ?? [],
+      ownHandle: s.includePersona ? (personaHandle ?? null) : null,
+    })
     const bodyBytes = response.bodyBytes ?? Buffer.byteLength(rawBody)
     const custody = projectResponseBodyCustody(response.rawBytes, {
       rawBody,
