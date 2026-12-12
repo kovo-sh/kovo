@@ -112,10 +112,17 @@ describe('timingDoseBaselineCarrier host primitive', () => {
   })
   const dose = get(`id=${encodeURIComponent(`1 AND SLEEP(${HANDLE})`)}&page=2`)
 
-  it('reads the handle-carrying leaf from the last benign request that carries it', () => {
+  it('binds the handle-carrying leaf to the benign value the dose extends, in any order', () => {
     const baselines = [get('id=7&page=2'), get('page=3'), get('id=1&page=2')]
     assert.equal(timingDoseBaselineCarrier(dose, HANDLE, baselines), '1')
-    assert.equal(timingDoseBaselineCarrier(dose, HANDLE, [get('id=7'), get('page=1')]), '7')
+    assert.equal(timingDoseBaselineCarrier(dose, HANDLE, [get('id=1'), get('id=7')]), '1')
+    const longer = get(`id=${encodeURIComponent(`12 AND SLEEP(${HANDLE})`)}`)
+    assert.equal(timingDoseBaselineCarrier(longer, HANDLE, [get('id=12'), get('id=1')]), '12')
+  })
+
+  it('treats an unrelated or empty benign value as a missing baseline', () => {
+    assert.equal(timingDoseBaselineCarrier(dose, HANDLE, [get('id=7'), get('page=1')]), null)
+    assert.equal(timingDoseBaselineCarrier(dose, HANDLE, [get('id=')]), null)
   })
 
   it('fails closed without a baseline leaf or a single handle-carrying leaf', () => {

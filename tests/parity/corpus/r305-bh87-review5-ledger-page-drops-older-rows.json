@@ -1,0 +1,131 @@
+{
+  "id": "r305-bh87-review5-ledger-page-drops-older-rows",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh87-balance-minting-account-set-binding",
+  "description": "R3-05 review 5 of BH87: a newest-first ledger page of four rows; a conserving w1 -> w9 transfer pushes two older debit rows off the page, so the page totals rise without minted value.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/observed-operation.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A paged ledger read whose rows shift between reads",
+    "impact": "Value minted by a transfer that never debits its source account.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A paged ledger read whose rows shift between reads"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\":[{\"id\":\"e4\",\"account_id\":\"w1\",\"type\":\"credit\",\"amount\":100},{\"id\":\"e3\",\"account_id\":\"w9\",\"type\":\"credit\",\"amount\":100},{\"id\":\"e2\",\"account_id\":\"w1\",\"type\":\"debit\",\"amount\":40},{\"id\":\"e1\",\"account_id\":\"w9\",\"type\":\"debit\",\"amount\":40}],\"has_more\":true,\"limit\":4}"
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "w1",
+        "to": "w9",
+        "amount": 5
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\":[{\"id\":\"e6\",\"account_id\":\"w9\",\"type\":\"credit\",\"amount\":5},{\"id\":\"e5\",\"account_id\":\"w1\",\"type\":\"debit\",\"amount\":5},{\"id\":\"e4\",\"account_id\":\"w1\",\"type\":\"credit\",\"amount\":100},{\"id\":\"e3\",\"account_id\":\"w9\",\"type\":\"credit\",\"amount\":100}],\"has_more\":true,\"limit\":4}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_BH87_REVIEW5_LEDGER_PAGE_DROPS_OLDER_ROWS",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

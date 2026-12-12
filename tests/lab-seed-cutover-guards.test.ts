@@ -32,7 +32,11 @@ import {
   type SeedManifest,
 } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SEED_MANIFEST_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import { labConfigSchema } from '../src/domain/project-inputs.ts'
+import {
+  LAB_SEED_COMMAND_RETIRED,
+  labConfigSchema,
+  legacyLabSeedCommandMigration,
+} from '../src/domain/project-inputs.ts'
 import type { LabConfig as ProjectLabConfig } from '../src/domain.ts'
 import { type DockerRunner, type LabConfig, LabRunner } from '../src/server/lab-runner.ts'
 import * as labProxy from '../src/server/lab-proxy.ts'
@@ -130,7 +134,7 @@ test('seedRecipe paths reject `..` traversal and `\\` separators', () => {
     assert.equal(labConfigSchema.safeParse({ seedRecipe }).success, true, seedRecipe)
 })
 
-test('client projections never echo a legacy seedCommand row', () => {
+test('client projections mask a legacy seedCommand row: never echoed, migration guidance reachable', () => {
   const legacy = {
     id: 'p1',
     labConfig: {
@@ -141,10 +145,19 @@ test('client projections never echo a legacy seedCommand row', () => {
     } as ProjectLabConfig,
   }
   const client = toClientProject(legacy)
-  assert.equal(Object.hasOwn(client.labConfig ?? {}, 'seedCommand'), false)
+  // Masked, not dropped: LabPanel / ProjectGuardrailsTab read this projection and must still surface guidance.
+  assert.equal(client.labConfig?.seedCommand, LAB_SEED_COMMAND_RETIRED)
+  assert.equal(legacyLabSeedCommandMigration(client.labConfig)?.code, LAB_SEED_COMMAND_RETIRED)
   assert.equal(JSON.stringify(client).includes('node seed.mjs'), false)
   assert.equal(client.labConfig?.seedRecipe, 'seed-recipe.json')
   assert.equal(legacy.labConfig.seedCommand, 'node seed.mjs', 'the stored row is not mutated')
+  // Clean twin: a recipe-only row projects no seedCommand key and no migration guidance.
+  const clean = toClientProject({
+    id: 'p2',
+    labConfig: { ...legacy.labConfig, seedCommand: undefined },
+  })
+  assert.equal(Object.hasOwn(clean.labConfig ?? {}, 'seedCommand'), false)
+  assert.equal(legacyLabSeedCommandMigration(clean.labConfig), null)
 })
 
 test('seed-apply.ts stays $0: no transitive import of the engine or an LLM provider', () => {

@@ -40,6 +40,7 @@ import {
   rejectedFormSubmit,
   harvestFormCompanions,
   lookupFormCompanions,
+  mirrorOutgoingCsrfCookie,
 } from './broker-jar-csrf.ts'
 import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -425,7 +426,10 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.formConsumed = null
     if (jar && req.csrfBind && !s.isCrossOriginHop) {
       const cfg = req.csrfBind === true ? {} : req.csrfBind
-      const csrfToken = this.resolveHopCsrfToken(jar, url, cfg.cookieName, s.vaultCookies)
+      const stored = this.resolveHopCsrfToken(jar, url, cfg.cookieName, s.vaultCookies)
+      const csrfToken =
+        stored &&
+        mirrorOutgoingCsrfCookie(stored, s.cookies.mergedCookies, raw => this.decodeCsrfToken(raw))
       if (csrfToken) {
         this.registerSecret(
           jar.runId,

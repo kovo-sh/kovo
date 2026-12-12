@@ -6,3 +6,4 @@ export interface DefaultPoolNode {
   readonly interactive: boolean
 }
 export declare const DEFAULT_POOL: readonly DefaultPoolNode[]
+export declare function leaseTtlMs(jobKind: unknown): number

@@ -38,6 +38,8 @@ import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
 import { hydrateCliResumeRun, loadCliResumeRun } from './lib/cli-resume-run.ts'
 import { armRunCodeAuditorBackend, disarmRunCodeAuditorBackend } from '../src/server/engine/code-auditor-backend.ts'
+import { ORIGIN_LIVENESS_LOST_STOP_REASON } from '../src/server/engine/coding-swarm/origin-liveness.ts'
+import type { SwarmRunFailureSettlement } from '../src/server/engine/coding-swarm/run-failure-settlement.ts'
 import {
   CLI_DEFAULT_BUDGET_REQUESTS, CLI_DEFAULT_LAB_HEALTH_PATH, CLI_DEFAULT_LAB_PORT, CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS,
   formatCliHelp, parseCliArgs, validateOriginForCli, type CliOptions,
@@ -113,6 +115,59 @@ function warnRecoveryFailure(step: string): (err: unknown) => void {
 /** `summary.json` spend: the run row's `spentUsd` when numeric and finite, else 0. */
 export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number {
   return typeof run.spentUsd === 'number' && Number.isFinite(run.spentUsd) ? run.spentUsd : 0
+}
+
+/** The engine's terminal report events (`runCodingSwarmOnSeam`), by the outcome each one reports. */
+const CLI_ENGINE_TERMINAL_EVENTS: Readonly<Record<string, 'completed' | 'failed'>> = {
+  'v9.option7.completed': 'completed',
+  'v9.option7.failed': 'failed',
+}
+
+/**
+ * How the scan's engine ended, from the run's LATEST terminal event: `outcome` is the event kind (`unreported` when the
+ * engine never reported one), `stopReason` its measured `coding_swarm.stop.<reason>`, `settlement` the failed run's
+ * typed `SwarmRunFailureSettlement` (`null` when the engine reported none). The run row alone cannot tell: a failed
+ * engine with partial progress (e.g. `origin_liveness_lost`) still settles the run `complete`.
+ */
+interface CliScanTermination {
+  readonly outcome: 'completed' | 'failed' | 'unreported'
+  readonly stopReason: string | null
+  readonly settlement: SwarmRunFailureSettlement | null
+}
+
+function isSwarmRunFailureSettlement(v: unknown): v is SwarmRunFailureSettlement {
+  const kind = v && typeof v === 'object' ? (v as { kind?: unknown }).kind : undefined
+  return kind === 'engine_failure' || kind === 'provider_outage_no_progress'
+}
+
+function readCliScanTermination(storage: Store, runId: string): CliScanTermination {
+  let last: { outcome: 'completed' | 'failed'; detail: unknown } | null = null
+  for (let after = 0; ;) {
+    const page = storage.eventsAfter(runId, after)
+    if (page.length === 0) break
+    for (const ev of page) {
+      const outcome = CLI_ENGINE_TERMINAL_EVENTS[ev.kind]
+      if (outcome) last = { outcome, detail: ev.detail }
+    }
+    after = page[page.length - 1]!.id
+  }
+  if (last === null) return { outcome: 'unreported', stopReason: null, settlement: null }
+  const detail = (last.detail && typeof last.detail === 'object' ? last.detail : {}) as Record<string, unknown>
+  return {
+    outcome: last.outcome,
+    stopReason: typeof detail.stopReason === 'string' ? detail.stopReason : null,
+    settlement: isSwarmRunFailureSettlement(detail.settlement) ? detail.settlement : null,
+  }
+}
+
+/**
+ * The scan stopped abnormally: its engine reported a failure (any failure settlement) or lost its target origin. Such
+ * a scan never exits `0`; a clean completed scan keeps the `--fail-on` `0` / `2` contract and reportable findings keep
+ * exit `2` either way. `unreported` (no terminal event) is surfaced in `summary.json` but judged on the run row alone.
+ */
+function cliScanExitCode(findingsExit: 0 | 1 | 2, termination: CliScanTermination): 0 | 1 | 2 {
+  const abnormal = termination.outcome === 'failed' || termination.stopReason === ORIGIN_LIVENESS_LOST_STOP_REASON
+  return findingsExit === 0 && abnormal ? 1 : findingsExit
 }
 
 /**
@@ -553,7 +608,12 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     const scopedOrigins = finalRun.candidates.filter(c => finalRun.approved.includes(c.id)).map(c => c.origin)
     const approvedOrigins = scopedOrigins.length ? scopedOrigins : undefined
     const findingsView = projectCliFindings(detail.findings, approvedOrigins)
-    const exitCode = determineExitCodeFromSarif(sarif.log, opts.failOn, finalRun.status)
+    const termination = readCliScanTermination(storage, runId)
+    const exitCode = cliScanExitCode(determineExitCodeFromSarif(sarif.log, opts.failOn, finalRun.status), termination)
+    if (exitCode === 1 && finalRun.status === 'complete') {
+      console.error(`[kovo] Scan stopped abnormally: outcome=${termination.outcome} stopReason=${termination.stopReason ?? 'none'}` +
+        ` settlement=${termination.settlement?.kind ?? 'none'}.`)
+    }
     const sarifReportable = sarifReportableFindings(sarif.log)
     const unverifiedLeads = selectUnverifiedLeads(findingsView.unverified)
     // C19: kernel-rejected verification leads (finding-free store) join the same leads file.
@@ -567,6 +627,10 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       runId,
       status: finalRun.status,
       phase: finalRun.phase,
+      // How the engine ended (explicit `null`s, never omitted): a failed / unreported engine never exits 0.
+      outcome: termination.outcome,
+      stopReason: termination.stopReason,
+      settlement: termination.settlement,
       failOn: opts.failOn,
       exitCode,
       // Reportable = runtime-confirmed + static-verified; unverified leads are counted separately.

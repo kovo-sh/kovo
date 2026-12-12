@@ -10,15 +10,19 @@
  * Required roles, role synonyms, host mints and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
  */
 import { createHash } from 'node:crypto'
+import type { IncomingHttpHeaders } from 'node:http'
+import { attestWireCustody } from '../../boundary/transport/broker-wire-custody.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type {
   JwtTamperKind,
+  JwtTokenCustody,
   ProtocolReadArm,
   ProtocolStateOracleRequest,
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
+import { jwtTokenCustodyGap } from '../../kernel/oracles/protocol-state-jwt.ts'
 import {
   decodeOp,
   type RestrictedFieldPremise,
@@ -44,6 +48,7 @@ import {
 import {
   FORGED_ARM_CUSTODY_GAP,
   isCredentialFreeForgedArm,
+  presentsRoundIssuedCredential,
   protocolWireCredentialsOf,
   roundJarMayAttach,
 } from './prove-protocol-wire-credentials.ts'
@@ -290,6 +295,39 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
   }
 }
 
+/**
+ * c55 M2 wire-token custody of a `jwt_oauth_bypass` round: the broker wire-custody primitive (`attestWireCustody`)
+ * over each recorded exchange. An arm's JWS is the single one its credential plane carried (broker-attested header
+ * names plus every header the canonical predicate classified as script-presented); the served digests union every
+ * response of the round (the seam's exact-scrubbed view keeps target-returned tokens readable).
+ */
+function jwtTokenCustodyOf(
+  core: ProveHostCore,
+  round: readonly RecordedRoundExchange[],
+  arms: Readonly<Record<'baseline' | 'control' | 'probe', RecordedRoundExchange | undefined>>,
+): JwtTokenCustody {
+  const attest = (ex: RecordedRoundExchange) => {
+    const { fact, creds } = armCustodyOf(core, ex)
+    const presentedNames = creds.presented.map(c => c.slice(0, c.indexOf(':')))
+    return attestWireCustody(undefined, 'default', {
+      outboundHeaders: ex.requestHeaders,
+      attestedHeaderNames: [
+        ...(fact?.wireCredentialProvenance?.headerNames ?? []),
+        ...presentedNames,
+      ],
+      rawResponseHeaders: ex.responseHeaders as IncomingHttpHeaders,
+      rawBody: ex.responseBody,
+    })
+  }
+  const token = (ex: RecordedRoundExchange | undefined) => (ex && attest(ex).wireJwt) || null
+  return {
+    baseline: token(arms.baseline),
+    control: token(arms.control),
+    probe: token(arms.probe),
+    servedJwsDigests: [...new Set(round.flatMap(ex => attest(ex).servedJwsDigests))].sort(),
+  }
+}
+
 /** Host wall-clock spans on an arm: seq is completion-ordered, so the kernel window veto also needs overlap. */
 function timedArmOf(core: ProveHostCore, ex: RecordedRoundExchange): ProtocolReadArm {
   const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
@@ -371,9 +409,20 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
         const { principal, creds } = armCustodyOf(core, ex)
         return !isCredentialFreeForgedArm(principal, creds, roundJarMayAttach(anonRound, ex))
       })
-      if (forgedUnproven)
-        return { reasonCode: 'missing_protocol_state_custody', gap: FORGED_ARM_CUSTODY_GAP }
+      const forgedGap = {
+        reasonCode: 'missing_protocol_state_custody',
+        gap: FORGED_ARM_CUSTODY_GAP,
+      }
+      if (forgedUnproven) return forgedGap
       const tamperKind = stringParam(state, 'tamperKind') as JwtTamperKind
+      const tokenCustody = jwtTokenCustodyOf(core, state.exchanges, { baseline, control, probe })
+      // BH109: a probe replaying an in-run issued credential is genuine auth. The kernel's attested JWS plane already
+      // vetoes a target-served probe JWS (never confirms, names it precisely); the host gap covers every other carrier.
+      const issued =
+        probe &&
+        presentsRoundIssuedCredential(state.exchanges, probe, armCustodyOf(core, probe).creds)
+      if (issued && jwtTokenCustodyGap(tamperKind, tokenCustody)?.[0] !== 'credential_custody')
+        return forgedGap
       const request = wrap({
         oracle,
         input: {
@@ -381,6 +430,7 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
           validBaseline: arm(baseline),
           invalidControl: arm(control),
           tamperedProbe: arm(probe),
+          tokenCustody,
         },
       })
       return { request, cited: [baseline, control, probe], vulnClass: 'jwt' }

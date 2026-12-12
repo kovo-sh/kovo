@@ -24,6 +24,10 @@
  * - `evaluateOriginParity` / `originsAgree`: control vs. variant exchange-origin parity.
  * - `stepRequestBody` / `requestHeadersBound` (BH62): the recorded request body and headers that the denied-control
  *   binding compares.
+ * - `balanceSnapshotSums` / `isClippedSnapshot` / `uniqueBalance` / `transferAccountsRead` / `mixedUnitRows` /
+ *   `ledgerRowsRetained` (BH87):
+ *   balance_minting sums two reads of one complete, single-unit account set that names every transfer leg; a read
+ *   past the registered JSON walk ceiling, or an account on only one side, is missing evidence (fails closed).
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
@@ -33,6 +37,9 @@ import {
   isSessionCaptureHeader,
 } from '../../core/http/credential-headers.ts'
 import { canonicalJson } from '../oracles/protocol-state-helpers.ts'
+import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
+import { repeatsJsonKey } from './json-leaves.ts'
+import { parserReadings } from './observed-operation.ts'
 import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
 
 type HeaderMap = Readonly<Record<string, unknown>> | null | undefined
@@ -361,6 +368,16 @@ export function differentialBodiesBound(
 }
 
 /**
+ * BH87: the probe readings a differential puts under test. A duplicate-key probe reads as each parser's fold
+ * ({@link parserReadings}), so its operation binds only when it does not depend on which copy a parser keeps; any
+ * other probe reads as itself.
+ */
+export const differentialReadings = <T extends { readonly requestBody?: unknown }>(
+  kind: string,
+  probe: T,
+): T[] => (kind === 'duplicate_json_key' ? parserReadings(probe) : [probe])
+
+/**
  * BH56: two requests carry the same body: byte-identical text, or the same structured decoded fields. Decoded fields
  * bind only when both sides decode to structured fields; an opaque body binds by its bytes.
  */
@@ -644,4 +661,190 @@ export function stepRequestBody(e: {
   } catch {
     return null // an unserializable body never binds
   }
+}
+
+/* BH87 balance_minting evidence: one complete account set on both reads (`balanceSnapshotSums`, `isClippedSnapshot`). */
+/**
+ * A balance or ledger read lists more rows than the registered JSON walk ceiling (`KERNEL_JSON_WALK_MAX_NODES`, the
+ * kernel mirror of `WITNESS_RESPONSE_MAX_JSON_LEAVES`), counted per row as an upper bound (a row holds at least one
+ * leaf): it is no balance read, so the equation fails closed. Below it every row is read; none is dropped.
+ */
+export const isClippedSnapshot = (rows: readonly unknown[]): boolean =>
+  rows.length > KERNEL_JSON_WALK_MAX_NODES
+
+/**
+ * The one balance a subtree names. Every object node carrying a balance key is a hit (lists included); exactly one hit,
+ * read once at its first present key in priority order, is the value: a null or string there never falls through to a
+ * later key (another field, maybe another unit, than the other snapshot reads). Two balance-bearing nodes (sibling
+ * wallets, pockets, a row list beside a total), an unreadable hit, a node past the registered depth or a walk past the registered
+ * node ceiling name no single balance (fails closed).
+ */
+export function uniqueBalance(root: unknown, keys: readonly string[]): number | undefined {
+  const keySet: ReadonlySet<string> = new Set(keys),
+    hits: Array<number | undefined> = [],
+    queue: Array<{ node: unknown; depth: number }> = [{ node: root, depth: 0 }]
+  for (let seen = 0; queue.length > 0 && hits.length < 2; seen += 1) {
+    const { node, depth } = queue.shift()!
+    if (node === null || typeof node !== 'object') continue
+    if (depth > KERNEL_JSON_WALK_MAX_DEPTH || seen > KERNEL_JSON_WALK_MAX_NODES) return undefined
+    if (Array.isArray(node)) {
+      for (const item of node) queue.push({ node: item, depth: depth + 1 })
+      continue
+    }
+    const es = Object.entries(node)
+    if (es.some(([k]) => keySet.has(k.toLowerCase()))) {
+      const key = keys.find(k => es.some(([ek]) => ek.toLowerCase() === k)),
+        vs = es.filter(([ek]) => ek.toLowerCase() === key).map(([, v]) => v)
+      hits.push(vs.length === 1 && Number.isFinite(vs[0]) ? (vs[0] as number) : undefined)
+    }
+    for (const [k, v] of es)
+      if (!keySet.has(k.toLowerCase()) && v && typeof v === 'object')
+        queue.push({ node: v, depth: depth + 1 })
+  }
+  return hits.length === 1 ? hits[0] : undefined
+}
+
+/** Sum of an account -> balance map; `null` when it is no object, is empty, or holds a prototype key or non-finite value. */
+function snapshotSum(map: unknown): number | null {
+  if (!isObj(map)) return null
+  const es = Object.entries(map)
+  if (es.length === 0) return null
+  let sum = 0
+  for (const [k, v] of es) {
+    if (PROTO_KEY_RE.test(k) || typeof v !== 'number' || !Number.isFinite(v)) return null
+    sum += v
+  }
+  return sum
+}
+
+/** A present account -> balance map is the whole read: empty, a prototype key or a non-finite value is no read. */
+export const completeBalanceMap = (map: unknown): Record<string, number> | undefined =>
+  snapshotSum(map) === null ? undefined : Object.fromEntries(Object.entries(map as object))
+
+/** Before / after sums of two balance snapshots that list exactly the same accounts. */
+export function balanceSnapshotSums(
+  before: unknown,
+  after: unknown,
+): readonly [number, number] | 'invalid_balance_snapshot' | 'balance_account_set_unbound' {
+  const b = snapshotSum(before),
+    a = snapshotSum(after)
+  if (b === null || a === null) return 'invalid_balance_snapshot'
+  const keys = Object.keys(before as object)
+  return keys.length === Object.keys(after as object).length &&
+    keys.every(k => Object.hasOwn(after as object, k))
+    ? [b, a]
+    : 'balance_account_set_unbound'
+}
+
+const TRANSFER_PAIRS: readonly [string, string][] = [
+  ['from', 'to'],
+  ['source', 'destination'],
+  ['fromaccount', 'toaccount'],
+  ['sourceaccount', 'destinationaccount'],
+  ['debitaccount', 'creditaccount'],
+]
+/** A request body naming both a debited and a credited account (an internal transfer, never an authorized credit). */
+export const isInternalTransferRequest = (req: unknown): boolean => {
+  if (!isObj(req)) return false
+  const keys = new Set(Object.keys(req).map(k => k.replace(/[_-]/g, '').toLowerCase()))
+  return TRANSFER_PAIRS.some(([from, to]) => keys.has(from) && keys.has(to))
+}
+const TRANSFER_KEYS: ReadonlySet<string> = new Set(TRANSFER_PAIRS.flat())
+const legsRead = (req: unknown, before: object, after: object): boolean =>
+  !isInternalTransferRequest(req) ||
+  Object.entries(req as object).every(
+    ([k, v]) =>
+      !TRANSFER_KEYS.has(k.replace(/[_-]/g, '').toLowerCase()) ||
+      ((typeof v === 'string' || Number.isFinite(v)) &&
+        Object.hasOwn(before, String(v)) &&
+        Object.hasOwn(after, String(v))),
+  )
+/**
+ * Every account an internal transfer names, in its raw and decoded request forms, is a key of both snapshots: a leg
+ * outside the read is missing evidence (its sign, encoding or meaning is the server's), never a read delta. A transfer
+ * body that repeats a JSON key names its legs per the server's parser: no read.
+ */
+export function transferAccountsRead(
+  e: Parameters<typeof stepRequestBody>[0],
+  decoded: unknown,
+  before: object,
+  after: object,
+): boolean {
+  const forms = [e.step.requestJson, decoded]
+  if (forms.some(isInternalTransferRequest) && repeatsJsonKey(stepRequestBody(e))) return false
+  return forms.every(r => legsRead(r, before, after))
+}
+/** A row's own string id under the first matching key (case-insensitive); an id nested in the row names another entity. */
+export function ownStringField(
+  row: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  for (const key of keys)
+    for (const [k, v] of Object.entries(row))
+      if (k.toLowerCase() === key && typeof v === 'string' && v.trim())
+        return v === v.trim() ? v : undefined
+  return undefined
+}
+/**
+ * Balance rows naming more than one unit, or a unit that is not a string, sum no single quantity. Every currency key
+ * in each row's subtree counts, within the registered walk ceiling (past it: fails closed).
+ */
+export function mixedUnitRows(rows: readonly unknown[], keys: ReadonlySet<string>): boolean {
+  const units = new Set<string>(),
+    queue: unknown[] = rows.filter(r => r && typeof r === 'object')
+  for (let i = 0; i < queue.length; i += 1) {
+    if (i > KERNEL_JSON_WALK_MAX_NODES) return true
+    for (const [k, v] of Object.entries(queue[i] as object)) {
+      if (!keys.has(k.toLowerCase())) {
+        if (v && typeof v === 'object') queue.push(v) // object nodes only count toward the ceiling
+      } else if (typeof v === 'string') units.add(v.trim().toLowerCase())
+      else return true
+    }
+  }
+  return units.size > 1
+}
+/** The rows a ledger read lists: the body when it is an array, else its first own array under `keys`. */
+export const ledgerRows = (json: unknown, keys: readonly string[]): readonly unknown[] =>
+  (Array.isArray(json)
+    ? json
+    : isObj(json)
+      ? keys.map(k => (Object.hasOwn(json, k) ? json[k] : null)).find(Array.isArray)
+      : null) ?? []
+/**
+ * R3-05 (BH87): a mutable row's identity: every `id` string by value, every other leaf by type (its value may change),
+ * past the registered depth the exact subtree. A row whose balance key appears or vanishes (the balance moved) differs.
+ */
+const rowIdentity = (node: unknown, depth = 0, key = ''): unknown =>
+  depth > KERNEL_JSON_WALK_MAX_DEPTH || (key === 'id' && typeof node === 'string')
+    ? node
+    : Array.isArray(node)
+      ? node.map(x => rowIdentity(x, depth + 1))
+      : isObj(node)
+        ? Object.fromEntries(
+            Object.entries(node).map(([k, v]) => [k, rowIdentity(v, depth + 1, k.toLowerCase())]),
+          )
+        : node === null
+          ? null
+          : typeof node
+/**
+ * A later read keeps every earlier row; a server page that drops a row reads no one history. A ledger read keeps each
+ * row exactly (append-only); a balance read keeps each row with an own `id` as one mutable entity ({@link rowIdentity}:
+ * its `id` values and field shape, so a balance that moves to another row or subtree is no read), else the exact row.
+ */
+export function ledgerRowsRetained(
+  before: unknown,
+  after: unknown,
+  keys: readonly string[],
+  ledger: boolean,
+): boolean {
+  const key = (r: unknown, id = !ledger && isObj(r) ? ownStringField(r, ['id']) : undefined) =>
+    id === undefined ? `row:${canonicalJson(r)}` : `id:${canonicalJson(rowIdentity(r))}` // one key space per kind
+  const left = new Map<string, number>()
+  for (const r of ledgerRows(after, keys)) left.set(key(r), (left.get(key(r)) ?? 0) + 1)
+  return ledgerRows(before, keys).every(r => {
+    const k = key(r),
+      n = left.get(k) ?? 0
+    left.set(k, n - 1)
+    return n > 0
+  })
 }

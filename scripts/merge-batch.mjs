@@ -301,7 +301,8 @@ const soloHostPicker = (deps, remoteGate) => deps.pickSoloFanoutHosts
  * 60s while a remote or scheduler-held local gate runs and always released (lib/merge-gate-placement.mjs).
  * io (tests): { spawnSync, runLogged } replace the pool-scheduler pick/release and gate process runners; { sleep, now,
  * renewLease } replace the placement-wait clock / lease renewal. io.shardedGate (runBatch: lib/remote-sharded-gate.mts)
- * shards unpinned full-scope gates over 2..3 headless nodes (null => the single-node gate below).
+ * shards unpinned gates of every fast-suite lane (decided once on the merged tip) over 2..3 headless nodes
+ * (null => the single-node gate below).
  */
 export function makeDefaultGate(opts, io = {}) {
   const runSync = io.spawnSync || spawnSync

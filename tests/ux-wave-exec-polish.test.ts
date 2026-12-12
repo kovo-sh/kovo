@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { createPersona, runCommand } from '../src/domain.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerAuditMeta, Grant } from '../src/server/boundary/transport/broker.ts'
@@ -14,14 +14,22 @@ import { Store } from '../src/server/store.ts'
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
 
-function makeStorage(t: { after(fn: () => void): void }): Store {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-ux-exec-polish-'))
-  const storage = new Store(dir)
-  t.after(() => {
-    try { storage.close() } catch { /* already closed */ }
-    rmSync(dir, { recursive: true, force: true })
-  })
-  return storage
+/**
+ * One Store per file (opening one runs every migration): each test still creates its own project + run and reads only
+ * its own run-scoped events, so tests never observe each other's rows.
+ */
+let sharedStorage: { readonly storage: Store; readonly dir: string } | null = null
+after(() => {
+  if (!sharedStorage) return
+  try { sharedStorage.storage.close() } catch { /* already closed */ }
+  rmSync(sharedStorage.dir, { recursive: true, force: true })
+})
+function makeStorage(): Store {
+  if (!sharedStorage) {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-ux-exec-polish-'))
+    sharedStorage = { storage: new Store(dir), dir }
+  }
+  return sharedStorage.storage
 }
 
 function makeStubBroker(calls: Array<{ method: string; url: string; ts: number }>): RequestBroker {
@@ -96,7 +104,7 @@ function buildExecutionGrant(
 // ---------------------------------------------------------------------------
 
 test('Live maxRpsPerOrigin: updating run.maxRpsPerOrigin mid-run updates an existing Grant and broker throttle immediately', async t => {
-  const storage = makeStorage(t)
+  const storage = makeStorage()
   const { runId } = createAndApproveRun(storage, { tier: 2, maxRpsPerOrigin: 10 })
   const calls: Array<{ method: string; url: string; ts: number }> = []
   const execution = new Execution(storage, { broker: makeStubBroker(calls) })
@@ -129,16 +137,21 @@ test('Live maxRpsPerOrigin: updating run.maxRpsPerOrigin mid-run updates an exis
   assert.equal(grant.getMaxRpsPerOrigin?.(), 15)
   assert.equal(spreadGrant.getMaxRpsPerOrigin?.(), 15, 'spread Grant must still observe live RPS via getMaxRpsPerOrigin')
 
-  // Mid-run throttle DOWN to 1 RPS without rebuilding Grant
+  // Mid-run throttle DOWN to 2 RPS without rebuilding Grant (2, not 1: the same live-throttle proof at half the wait)
   storage.command(runCommand.parse({
     requestId: randomUUID(),
     runId,
     action: 'raise_budget',
-    maxRpsPerOrigin: 1,
+    maxRpsPerOrigin: 2,
   }))
-  assert.equal(grant.maxRpsPerOrigin, 1, 'existing Grant.maxRpsPerOrigin must immediately reflect lowered RPS')
+  assert.equal(grant.maxRpsPerOrigin, 2, 'existing Grant.maxRpsPerOrigin must immediately reflect lowered RPS')
 
-  // First request after drop clamps tokens to 1 and consumes it; second request must wait ~1s
+  // First requests after the drop drain the clamped bucket; the next one must wait ~500ms (vs ~50ms at 20 RPS)
+  await execution.broker.executeHttp({
+    origin: APP_ORIGIN,
+    method: 'GET',
+    pathAndQuery: '/api/slow-0',
+  }, grant, AbortSignal.timeout(5_000))
   await execution.broker.executeHttp({
     origin: APP_ORIGIN,
     method: 'GET',
@@ -152,15 +165,15 @@ test('Live maxRpsPerOrigin: updating run.maxRpsPerOrigin mid-run updates an exis
   }, grant, AbortSignal.timeout(5_000))
   const slowDeltaMs = Date.now() - tStart
   assert.ok(
-    slowDeltaMs >= 750,
-    `expected 1 RPS live throttle to delay second request by ~1000ms, got ${slowDeltaMs}ms`,
+    slowDeltaMs >= 375,
+    `expected 2 RPS live throttle to delay the request by ~500ms, got ${slowDeltaMs}ms`,
   )
 
   // Mid-run throttle UP to 20 RPS without rebuilding Grant
   storage.updateRun(runId, { maxRpsPerOrigin: 20 })
   assert.equal(grant.maxRpsPerOrigin, 20)
 
-  // Wait 200ms so at 20 RPS the bucket refills ~4 tokens (at 1 RPS it would still be < 1 token)
+  // Wait 200ms so at 20 RPS the bucket refills ~4 tokens (at 2 RPS it would still be < 1 token)
   await new Promise(resolve => setTimeout(resolve, 200))
   const fastStart = Date.now()
   await Promise.all([
@@ -180,7 +193,7 @@ test('Live maxRpsPerOrigin: updating run.maxRpsPerOrigin mid-run updates an exis
 // ---------------------------------------------------------------------------
 
 test('BrokerDenied audit metadata: emits reason, method, path, persona in broker.denied event detail with secrets redacted', async t => {
-  const storage = makeStorage(t)
+  const storage = makeStorage()
   const secretToken = 'tok_live_99887766554433221100aabbcc'
   const project = storage.createProject({
     requestId: randomUUID(),

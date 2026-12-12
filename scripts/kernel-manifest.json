@@ -44,6 +44,7 @@
     "src/server/kernel/oracles/conservation.ts",
     "src/server/kernel/oracles/effect-typing.ts",
     "src/server/kernel/oracles/field-scope-rls.ts",
+    "src/server/kernel/oracles/file-boundary-async.ts",
     "src/server/kernel/oracles/file-boundary.ts",
     "src/server/kernel/oracles/flow-canary.ts",
     "src/server/kernel/oracles/header-contract.ts",
@@ -56,6 +57,7 @@
     "src/server/kernel/oracles/intra-tenant-rbac.ts",
     "src/server/kernel/oracles/oob-custody.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
+    "src/server/kernel/oracles/protocol-state-jwt.ts",
     "src/server/kernel/oracles/protocol-state-mass-premise.ts",
     "src/server/kernel/oracles/protocol-state-readback.ts",
     "src/server/kernel/oracles/protocol-state.ts",
@@ -66,11 +68,15 @@
     "src/server/kernel/oracles/temporal-revocation.ts",
     "src/server/kernel/oracles/tenancy-canary.ts",
     "src/server/kernel/oracles/tenancy-context-swap.ts",
+    "src/server/kernel/oracles/tenancy-control-audience.ts",
     "src/server/kernel/oracles/tenancy-created-id.ts",
     "src/server/kernel/oracles/tenancy-handle-squat.ts",
+    "src/server/kernel/oracles/tenancy-handle-veto.ts",
     "src/server/kernel/oracles/tenancy-location-id.ts",
+    "src/server/kernel/oracles/tenancy-peer-binding.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+    "src/server/kernel/oracles/tenancy-probe-window.ts",
     "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
     "src/server/kernel/oracles/tenancy-secondary-fk.ts",
     "src/server/kernel/oracles/tenancy-server-defaults.ts",
@@ -96,6 +102,7 @@
     "src/server/kernel/support/json-leaves.ts",
     "src/server/kernel/support/missing-authentication-prg.ts",
     "src/server/kernel/support/missing-authentication.ts",
+    "src/server/kernel/support/observed-operation.ts",
     "src/server/kernel/support/request-credentials.ts",
     "src/server/kernel/support/resource-identity.ts",
     "src/server/kernel/support/signed-url-exchange.ts",
@@ -1014,6 +1021,16 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/oracles/file-boundary-async.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessFileBoundaryAsyncReadback"
+      ],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/oracles/file-boundary.ts",
       "reasons": [
         "export_signature"
@@ -1154,6 +1171,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/oracles/protocol-state-jwt.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+      ]
+    },
+    {
       "file": "src/server/kernel/oracles/protocol-state-mass-premise.ts",
       "reasons": [
         "call_graph_reachable",
@@ -1207,6 +1234,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-exec.ts::evaluateBrowserExec",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
@@ -1276,6 +1304,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/oracles/tenancy-control-audience.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/oracles/tenancy-created-id.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1297,6 +1335,16 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/oracles/tenancy-location-id.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1305,6 +1353,16 @@
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -1337,6 +1395,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1364,7 +1432,8 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
-        "src/server/proof-receipt.ts::verifyReceipt"
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1623,7 +1692,8 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
-        "src/server/proof-receipt.ts::verifyReceipt"
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1679,6 +1749,29 @@
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/observed-operation.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/kernel/oracles/browser-exec.ts::evaluateBrowserExec",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]

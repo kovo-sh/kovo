@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { main as arenaMain } from '../scripts/arena-race.ts'
 import { validateExperimentsDir } from '../scripts/check-experiments.ts'
@@ -20,6 +19,7 @@ import {
 import type { ExperimentSmokeTelemetry } from '../scripts/experiment-smoke.ts'
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import { runCliMain } from './helpers/run-cli-main.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
@@ -30,6 +30,17 @@ import type {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const tmpRoots: string[] = []
 after(() => tmpRoots.forEach(d => rmSync(d, { recursive: true, force: true })))
+// The ONE real-process CLI spawn runs in the background from file start, overlapping the in-process suites.
+// File-scope teardown: the root `after` hook kills the child's process group if the file ends first.
+const fileTeardown: Pick<TestContext, 'after'> = {
+  after: fn => after(c => fn?.(c as TestContext, () => {})),
+}
+const dryRunCli: Promise<SpawnAsyncResult> = spawnAsync(
+  fileTeardown,
+  process.execPath,
+  ['scripts/experiment-smoke.ts', '--engine', 'coding-swarm-coordinator', '--dry-run', '--json'],
+  { cwd: ROOT, timeout: 120_000 },
+)
 
 const alive: ExperimentSmokeTelemetry = {
   exitCode: 0,
@@ -516,17 +527,12 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
 })
 
 describe('experiment-smoke CLI', () => {
-  // One real-process spawn keeps the CLI entrypoint (argv + process.exit) covered end to end;
-  // the remaining exit-code contracts run main() in-process.
-  const cli = (args: string[]) =>
-    spawnSync(process.execPath, ['scripts/experiment-smoke.ts', ...args], {
-      cwd: ROOT,
-      encoding: 'utf8',
-    })
+  // One real-process spawn (started at file load, see `dryRunCli`) keeps the CLI entrypoint (argv + process.exit)
+  // covered end to end; the remaining exit-code contracts run main() in-process.
   const inProc = (args: string[]) => runCliMain(smokeMain, args)
 
-  it('--engine coding-swarm-coordinator --dry-run --json exits 0 with the smoke plan', () => {
-    const res = cli(['--engine', 'coding-swarm-coordinator', '--dry-run', '--json'])
+  it('--engine coding-swarm-coordinator --dry-run --json exits 0 with the smoke plan', async () => {
+    const res = await dryRunCli
     assert.equal(res.status, 0, res.stderr)
     const plan = JSON.parse(res.stdout)
     assert.equal(plan.schema, 'kovo-experiment-smoke-plan/v1')
