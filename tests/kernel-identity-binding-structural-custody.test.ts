@@ -273,6 +273,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
   for (const id of [
     'c55-k2-identity-binding-untargeted-binding-fp',
     'r305-c55k2-identity-binding-visible-principal-follow-fp',
+    'r305-c55k2-identity-binding-client-nonce-follow-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(
