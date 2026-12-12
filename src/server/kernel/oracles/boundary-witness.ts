@@ -65,14 +65,9 @@ export function sharedCredentialExchange(
   }
   return null
 }
-/** `a` strictly precedes `b` on the shared timeline; a missing seq never orders (fail-closed). */
-const precedes = (a: TenancyCanaryExchange, b: TenancyCanaryExchange): boolean =>
-  typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq < b.seq
-/** E2 (seed modes): attacker 2xx op returning the object unnamed. Mutation modes skip exchanges provably after the probe
- * (a post-probe readback of a cloned / created object is the impact, not prior entitlement); read probes change no state,
- * so a later read still witnesses entitlement. An anon-visible listing is `hasPublicVeto`'s, never E2's, concern. */
+/** E2 (seed modes): attacker 2xx op returning the object unnamed, at ANY seq: an in-place write / delete never newly
+ * exposes the victim object, and seq is completion-ordered (a racing read straddles the probe). */
 function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
-  const mutating = w.mode !== 'read'
   const toks = [
     w.victimCanary,
     ...(w.victimId !== w.victimCanary && isValidBaselineObjectId(w.victimId) ? [w.victimId] : []),
@@ -85,7 +80,6 @@ function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
       normStr(ex.actorTenant) !== w.attackerTenant
     )
       continue
-    if (mutating && precedes(w.probe, ex)) continue
     const f = w.graph.exchangesById.get(k)
     if (!f || !isHttp2xx(f.status) || sameConcreteTarget(f, w.probeFact)) continue
     if (targetsExactObject(ex, w.victimId, f) || toks.some(t => requestContainsLiteral(f, t)))

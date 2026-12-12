@@ -35,3 +35,23 @@ had, which produced 14 false rejects.
 
 - The proof-receipt `impact` rule (`assessImpactEvidence`, `src/server/oracle-invariants.ts`) confirms this write
   transcript even though the attacker already held the victim canary before the probe. That rule has no E2.
+
+## Independent R3-05 review (2026-12-11): post-probe skip reverted
+
+- Finding (P0 FP): skipping post-probe attacker exchanges in `write` / `delete` confirmed a clean twin. In that twin the
+  attacker's own note list, recorded after an in-place `PATCH` of the victim note, returns the note itself (victim id,
+  tenant-a, private canary): an out-of-band share. The author's corpus twin is exactly this transcript, and it
+  confirmed on the branch. `main` rejects it.
+- Why the skip had no sound scope:
+  - `secondary_fk_write` returns before BoundaryWitness runs (`evaluateSecondaryFkWrite`), so the skip only reached
+    `write` / `delete`.
+  - A write-mode verdict needs the victim object mutated in place, and an in-place write or delete never newly exposes
+    the victim object to the attacker. A clone / import that copies victim data never mutates the victim, so it cannot
+    settle as `write`.
+  - Host `seq` is completion-ordered, so an attacker read racing the probe straddles it. "Post-probe" was never proven.
+- The Gate-2 rejects (`node-body-secondary-ref-clone`) were overwhelmingly `cross_tenant_read`: 26 read vs 2 write
+  mentions in the cell's kovo.sqlite events. The skip never covered read mode, so the review loses no recall on that
+  pair. The real gap is a read-mode probe that mutates state (a POST clone). A sound fix there needs a host attestation
+  that the post-probe read addresses an object the probe created. That is out of this lease and stays OPEN.
+- Pin: `r305-boundary-witness-post-probe-inplace-write-fp` (corpus + pin-signature + `TENANCY_PINS`), rejects with
+  `attacker_already_entitled` on `attacker_readback`. Removing that exchange confirms.

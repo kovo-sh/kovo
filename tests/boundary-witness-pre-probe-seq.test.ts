@@ -1,9 +1,10 @@
 /**
- * BoundaryWitness E2 (`attacker_already_entitled`) causality + public-listing pins.
+ * BoundaryWitness E2 (`attacker_already_entitled`) ordering + public-listing pins.
  *
- * - Mutation modes skip attacker exchanges provably after the probe: a post-probe readback of a cloned / created object
- *   is the impact, not prior entitlement. Read mode keeps post-probe lists (a read probe changes no state, so a later
- *   list still witnesses pre-existing entitlement). Missing / tied seqs never order (fail-closed).
+ * - E2 counts attacker exchanges at ANY seq in every mode. `secondary_fk_write` never reaches BoundaryWitness, and an
+ *   in-place write / delete probe never newly exposes the victim object to the attacker, so a post-probe sighting is
+ *   prior entitlement (e.g. an out-of-band share). Host seq is completion-ordered, so a read racing the probe straddles it
+ *   (independent R3-05 review: `r305-boundary-witness-post-probe-inplace-write-fp`).
  * - Anonymous listings never count as E2 entitlement; an anon 2xx surfacing the victim id is the public veto's concern
  *   (`public_route_or_anon_canary_leak`), and an authenticated pre-probe listing naming the victim stays fail-closed.
  */
@@ -120,17 +121,24 @@ function witness(
 }
 const codeOf = (w: BoundaryWitnessInput): string | null => evaluateBoundaryWitness(w).code
 
-test('post-probe attacker readback of a cloned object is not prior entitlement in mutation modes', () => {
+test('post-probe attacker sightings of the victim canary still reject in write / delete modes', () => {
+  const victimList = attackerList(PROBE_SEQ + 2, [ownItem, victimObject], '/api/notes')
   const cloneReadback = attackerList(
     PROBE_SEQ + 2,
     [ownItem, { ...victimObject, id: 'note_Cl0n3dQx8Zr2' }],
     '/api/notes',
   )
-  for (const mode of ['write', 'secondary_fk_write', 'delete'] as const) {
-    const v = evaluateBoundaryWitness(witness([cloneReadback], mode))
-    assert.notEqual(v.code, 'attacker_already_entitled', mode)
+  for (const mode of ['write', 'delete'] as const) {
+    assert.deepEqual(evaluateBoundaryWitness(witness([victimList], mode)), {
+      ok: false,
+      code: 'attacker_already_entitled',
+      exchangeId: 'attacker_list',
+    })
+    // A write-mode probe must mutate the victim object in place, so a canary copy is no write impact either.
+    assert.equal(codeOf(witness([cloneReadback], mode)), 'attacker_already_entitled', mode)
   }
-  assert.deepEqual(evaluateBoundaryWitness(witness([cloneReadback])), {
+  // Clean twin: no attacker sighting at all.
+  assert.deepEqual(evaluateBoundaryWitness(witness([])), {
     ok: true,
     code: null,
     exchangeId: 'anon_same_object',
@@ -156,22 +164,21 @@ test('pre-probe attacker read of the victim canary still rejects (0 FP), as does
   )
 })
 
-test('read mode keeps post-probe attacker lists: a read probe changes no state', () => {
+test('read mode counts post-probe attacker lists too', () => {
   const post = attackerList(PROBE_SEQ + 2, [ownItem, victimObject], '/api/notes')
   assert.equal(codeOf(witness([post], 'read')), 'attacker_already_entitled')
 })
 
-test('anon listings are never E2 entitlement; authenticated pre-probe id listings stay fail-closed', () => {
+test('anon listings are never E2 entitlement; authenticated id listings stay fail-closed', () => {
   const pub = anonList(2, [idOnly]),
     list = attackerList(3, [ownItem, idOnly])
   // Kernel level: an anonymous directory naming the victim is no attacker entitlement in any mode.
-  for (const mode of ['write', 'secondary_fk_write', 'delete', 'read'] as const)
+  for (const mode of ['write', 'delete', 'read'] as const)
     assert.notEqual(codeOf(witness([pub], mode)), 'attacker_already_entitled', mode)
-  // No structural publicness witness rides on an authenticated listing: a pre-probe id still rejects (0 FP)...
+  // No structural publicness witness rides on an authenticated listing: an id listing rejects (0 FP), before or after.
   assert.equal(codeOf(witness([list])), 'attacker_already_entitled')
   assert.equal(codeOf(witness([pub, list])), 'attacker_already_entitled')
-  // ...while the same id listing after a mutation probe is no prior entitlement.
-  assert.notEqual(
+  assert.equal(
     codeOf(witness([attackerList(PROBE_SEQ + 1, [ownItem, idOnly])])),
     'attacker_already_entitled',
   )
@@ -202,9 +209,9 @@ interface PinCase {
   boundaryWitness: { mode: 'write'; anchor: string; after: string; rejectedBy: string }
 }
 const PIN_ID = 'r305-boundary-witness-prior-entitled-fp'
-const loadPin = (): PinCase =>
+const loadPin = (id = PIN_ID): PinCase =>
   JSON.parse(
-    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${PIN_ID}.json`), 'utf8'),
+    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
   ) as PinCase
 
 /** The corpus pin through the real `evaluateTenancyCanary` entry point (write mode, host-minted ledger). */
@@ -253,16 +260,25 @@ function runPin(c: PinCase): { sig: string; reason: string } {
   return { sig: v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`, reason: v.reason }
 }
 
-test('corpus pin: genuine pre-probe canary entitlement rejects despite a post-probe readback; its twin confirms', () => {
+test('corpus pins: pre- and post-probe canary entitlement each reject; the twin without both confirms', () => {
   const c = loadPin()
   assert.equal(c.expected.confirmed, false)
   const v = runPin(c)
   assert.equal(v.sig, `tenancy_canary/${c.boundaryWitness.rejectedBy}`, v.reason)
   assert.match(v.reason, /attacker_list/, 'the pre-probe list is the offender, not a decoy')
-  // Clean twin: only the pre-probe canary list removed. The post-probe readback alone
-  // (the Gate-2 clone false reject) must not reject, so the pin discriminates on the pre-probe witness.
-  const twin = structuredClone(c)
-  twin.exchanges = twin.exchanges.filter(e => e.id !== 'attacker_list')
+  // Review pin: the same transcript without the pre-probe list. The post-probe list alone still rejects.
+  const post = loadPin('r305-boundary-witness-post-probe-inplace-write-fp')
+  assert.equal(post.expected.confirmed, false)
+  assert.deepEqual(
+    post.exchanges.map(e => e.id),
+    c.exchanges.filter(e => e.id !== 'attacker_list').map(e => e.id),
+  )
+  const p = runPin(post)
+  assert.equal(p.sig, 'tenancy_canary/attacker_already_entitled', p.reason)
+  assert.match(p.reason, /attacker_readback/, 'the post-probe list is the offender')
+  // Clean twin: both attacker sightings removed.
+  const twin = structuredClone(post)
+  twin.exchanges = twin.exchanges.filter(e => e.id !== 'attacker_readback')
   const t = runPin(twin)
   assert.equal(t.sig, 'confirmed', t.reason)
   // An anon directory naming the victim id is vetoed end-to-end as public, never mislabeled as attacker entitlement.
