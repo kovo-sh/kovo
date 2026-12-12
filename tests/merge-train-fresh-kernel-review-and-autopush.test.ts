@@ -114,6 +114,12 @@ test('kernel review counts checker-adjudicated format-equivalent kernel files as
   })
 })
 
+/**
+ * A `--once` drain spawns real git / node / gate children (~2-4s idle, far longer under gate-wide CPU
+ * contention). The old 5s cap SIGTERMed slow-but-healthy drains mid-cycle and flaked both train tests.
+ */
+const DRAIN_HANG_GUARD_MS = 25_000 // x2 drains + fixtures stays under the 60s fast-test file cap
+
 function trainFixture(t: TestContext, { withOrigin }: { withOrigin: boolean }) {
   const root = tmp(t, 'kovo-mt-autopush-')
   const repo = join(root, 'repo')
@@ -184,13 +190,27 @@ function trainFixture(t: TestContext, { withOrigin }: { withOrigin: boolean }) {
     )
     assert.equal(r.status, 0, r.stderr)
   }
-  const drain = (extraEnv: Record<string, string> = {}) =>
-    spawnSync(process.execPath, [join(scripts, 'merge-queue-daemon.mjs'), '--once', '--json'], {
-      cwd: repo,
-      env: { ...env, ...extraEnv },
-      encoding: 'utf8',
-      timeout: 5000,
-    })
+  const drain = (extraEnv: Record<string, string> = {}) => {
+    const r = spawnSync(
+      process.execPath,
+      [join(scripts, 'merge-queue-daemon.mjs'), '--once', '--json'],
+      {
+        cwd: repo,
+        env: { ...env, ...extraEnv },
+        encoding: 'utf8',
+        timeout: DRAIN_HANG_GUARD_MS,
+        killSignal: 'SIGKILL',
+      },
+    )
+    // A hang guard, never a speed bound: the daemon traps SIGTERM as a graceful stop and exits with a
+    // truncated-train status, so a deadline hit must fail as itself, not as a wrong landing outcome.
+    assert.equal(
+      r.error,
+      undefined,
+      `drain hit the hang guard: ${r.error}\n${r.stdout}\n${r.stderr}`,
+    )
+    return r
+  }
   const entries = () =>
     (
       JSON.parse(readFileSync(join(state, 'merge-train-queue.json'), 'utf8')) as {
@@ -203,7 +223,7 @@ function trainFixture(t: TestContext, { withOrigin }: { withOrigin: boolean }) {
 
 test(
   'train landings auto-push main to origin and persist structured failure records',
-  { timeout: 5000 },
+  { timeout: 2 * DRAIN_HANG_GUARD_MS + 5_000 },
   t => {
     const f = trainFixture(t, { withOrigin: true })
     f.branch('healthy')
@@ -241,7 +261,7 @@ test(
 
 test(
   'KOVO_MERGE_NO_PUSH=1 opts the train out; repos without origin never try to push',
-  { timeout: 5000 },
+  { timeout: 2 * DRAIN_HANG_GUARD_MS + 5_000 },
   t => {
     const pinned = trainFixture(t, { withOrigin: true })
     pinned.branch('healthy')
