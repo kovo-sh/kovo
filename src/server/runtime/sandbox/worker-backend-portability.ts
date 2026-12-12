@@ -201,7 +201,10 @@ export function workerIdentityArgs(
 }
 
 /** A bind `--mount` spec with the plan's SELinux `:Z` relabel (`relabel=private`); other specs pass through. */
-export function withBindRelabel(spec: string, relabel: WorkerPortabilityPlan['bindRelabel']): string {
+export function withBindRelabel(
+  spec: string,
+  relabel: WorkerPortabilityPlan['bindRelabel'],
+): string {
   return relabel === 'private' && spec.startsWith('type=bind,') ? `${spec},relabel=private` : spec
 }
 

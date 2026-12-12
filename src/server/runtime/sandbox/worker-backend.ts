@@ -88,7 +88,7 @@ function removeLiveContainers(budgetMs = 4_000) {
     const remaining = deadline - Date.now()
     if (remaining <= 0) break
     // SANDBOX-RULE admitted, best-effort (failures are logged by the runner; startup reconciliation reaps the rest).
-    runEngineArgvSyncAs(['container', 'rm', '--force', container], 'worker', Math.min(5_000, remaining), process.env)
+    runEngineArgvSyncAs(['container', 'rm', '--force', container], 'worker', Math.min(5_000, remaining), workerHost.env)
     liveContainers.delete(container)
   }
   removeLiveStagedRepoDirs()
@@ -270,7 +270,7 @@ function resolveWorkerImage(explicitImage: string | undefined, env: NodeJS.Proce
 async function docker(args: string[], signal: AbortSignal, input?: string): Promise<string> {
   signal.throwIfAborted()
   await using teardown = new AsyncDisposableStack()
-  const { child: cli } = spawnEngineArgv(teardown, args, 'worker', process.env)
+  const { child: cli } = spawnEngineArgv(teardown, args, 'worker', workerHost.env)
   const { stdin, stdout, stderr } = cli
   if (!stdin || !stdout || !stderr) throw new Error('Docker CLI stdio pipes are unavailable.')
   return await new Promise<string>((resolve, reject) => {
@@ -316,7 +316,7 @@ export const dockerCliRunner: DockerRunner = docker
 /** Default attach-session spawner: the admitted `container start --attach --interactive`, group-reaped on close. */
 function spawnWorkerSession(name: string): ChildProcess {
   const teardown = new AsyncDisposableStack()
-  const { child } = spawnEngineArgv(teardown, ['container', 'start', '--attach', '--interactive', name], 'worker', process.env)
+  const { child } = spawnEngineArgv(teardown, ['container', 'start', '--attach', '--interactive', name], 'worker', workerHost.env)
   child.once('close', () => {
     teardown.disposeAsync().catch((error: unknown) => console.warn('[worker-docker] session process group reap failed:', error))
   })
