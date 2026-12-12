@@ -274,7 +274,7 @@ supply victim custody only.
 
 ## R3-05 review #9: shared-context root principal reference (closed in review)
 
-The review #8 `attested(now)` gate checked *what* displaces R's root, not *where*: `identityDisplaced` still admitted any
+The review #8 `attested(now)` gate checked _what_ displaces R's root, not _where_: `identityDisplaced` still admitted any
 `*id` reference key. A shared current-org / workspace root carries an attested principal at a reference key (owner,
 creator, or last editor right after the victim's own canary write), so a member's legitimate context switch swapped
 `updatedById` / `ownerId` / `createdById` from the attacker's attested id to the victim's beside c and confirmed.
