@@ -337,6 +337,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-derived-nested-blanked-secret-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
   // R3-05 review: envelope-wrapped duplicate (own new id) blanking an array-nested owner secret.
   'r305-review-derived-envelope-idless-array-blank-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  // R3-05 review: derived duplicate (adjacent numeral id, re-keyed) omitting an owner field the setup echo served.
+  'r305-review-derived-omitted-served-field-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
   // R3-05 review (B10a): a named third tenant's 401 (expired session) is a login-gate witness, never an audience scope.
   'r305-review-tenancy-seed-collection-third-tenant-401-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
   // R3-05 review (B10a): an outsider served the listing WITH the canary vetoes a third tenant's 403 scope.
