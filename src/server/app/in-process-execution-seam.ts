@@ -34,6 +34,7 @@ import {
   type CodingSwarmSeamContract,
 } from '../engine/coding-swarm/seam-contracts.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
+import { composeSafeCpFilter } from '../core/safe-cp-filter.ts'
 import { isLoopbackLiteral } from '../core/ports/floor-and-load.ts'
 import type { RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
@@ -229,6 +230,7 @@ function mountCellRepo(
           recursive: true,
           verbatimSymlinks: true,
           mode: fsConstants.COPYFILE_FICLONE,
+          filter: composeSafeCpFilter(),
         })
       } catch (err) {
         rmSync(owner, { recursive: true, force: true })
