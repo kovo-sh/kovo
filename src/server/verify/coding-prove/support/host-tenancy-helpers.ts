@@ -87,21 +87,44 @@ export function buildRecordedExchangesFromFactLog(
   return out
 }
 
-/** Extract host-minted high-entropy tenancy/RBAC canary records from grant personas. */
+/** Why a grant canary marker was not admitted as a host seed mint (telemetry only; never the marker bytes). */
+export type DroppedSeedMarkerReason = 'seed_marker_not_host_minted'
+
+/** One grant canary marker the host refused to seed (the owning persona handle + reason code; never the marker). */
+export interface DroppedSeedMarker {
+  readonly persona: string
+  readonly reason: DroppedSeedMarkerReason
+}
+
+/** The grant's attested seed mints plus every marker the host refused (surfaced as run telemetry, never silent). */
+export interface GrantSeedLedger {
+  readonly mints: HostCanaryMintRecord[]
+  readonly dropped: readonly DroppedSeedMarker[]
+}
+
+/**
+ * Extract host-minted high-entropy tenancy/RBAC canary records from grant personas. A marker failing the host marker
+ * grammar is never admitted (fail closed: no weaker entropy) and is reported in `dropped` so a malformed seed recipe
+ * surfaces in run telemetry instead of silently costing every `victim_seed` settlement on its objects.
+ */
 export function seedHostMintLedgerFromGrant(
   personas?: ReadonlyMap<string, ResolvedPersona>,
-): HostCanaryMintRecord[] {
-  const out: HostCanaryMintRecord[] = []
-  if (!personas) return out
+): GrantSeedLedger {
+  const mints: HostCanaryMintRecord[] = []
+  const dropped: DroppedSeedMarker[] = []
+  if (!personas) return { mints, dropped }
   const seen = new Set<string>()
   for (const ident of buildPersonaDirectory(personas).values()) {
     if (!ident.tenant) continue
     for (const canary of ident.canaryMarkers) {
-      if (!TENANCY_MUT_CANARY_RE.test(canary) && !HOST_MARKER_RE.test(canary)) continue
       const key = `${canary}|${ident.tenant}`
       if (seen.has(key)) continue
       seen.add(key)
-      out.push({
+      if (!TENANCY_MUT_CANARY_RE.test(canary) && !HOST_MARKER_RE.test(canary)) {
+        dropped.push({ persona: ident.handle, reason: 'seed_marker_not_host_minted' })
+        continue
+      }
+      mints.push({
         canary,
         ownerPersona: ident.handle,
         ownerTenant: ident.tenant,
@@ -109,7 +132,7 @@ export function seedHostMintLedgerFromGrant(
       })
     }
   }
-  return out
+  return { mints, dropped }
 }
 
 /** The run-session statics the lead tap reads (structural: the verify layer never imports engine session types). */

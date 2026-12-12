@@ -55,6 +55,7 @@ import {
   tenancyAnchorFactsNote,
 } from './prove-tenant-choreography.ts'
 import { victimObjectBindingNote } from './prove-object-binding-facts.ts'
+import { GRANT_SEED_BOUND_COUNTER, grantSeedVictimMint } from './prove-grant-seed-binding.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
   withTenantPersonaHint,
@@ -197,14 +198,21 @@ async function settleTenancy(
       ? adoptGetFallbackBinding(state.exchanges, state.bindings.adopted, seedMint)
       : null
   if (adoptGet) core.onCounter?.('coding_prove.tenancy.adopt_get_fallback')
-  const victimMint = adoptGet ? undefined : seedMint
+  const seedOrAdoptMint = adoptGet ? undefined : seedMint
   // No seed mint (read only): an explicit baseline id — a `kovo.adopt`-ed value, else a formatted mint. Never a guess.
   const baseline =
     adoptGet ??
-    (victimMint || mode !== 'read'
+    (seedOrAdoptMint || mode !== 'read'
       ? null
       : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
         formattedVictimBinding(state.canaries, state.exchanges)))
+  // Read, nothing bound: an operator-seeded object via its grant seed marker (anchored on the owner's readback).
+  const grantSeed =
+    seedOrAdoptMint || baseline || mode !== 'read'
+      ? null
+      : grantSeedVictimMint(core.personaMap.values(), state.exchanges)
+  if (grantSeed) core.onCounter?.(GRANT_SEED_BOUND_COUNTER)
+  const victimMint = seedOrAdoptMint ?? grantSeed ?? undefined
   const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =
@@ -267,7 +275,10 @@ async function settleTenancy(
         e.exchangeId !== victimSetup?.exchangeId),
   )
 
-  const hostMintLedger = hostMintLedgerOf(state.canaries, baseline)
+  const hostMintLedger = hostMintLedgerOf(
+    grantSeed ? [...state.canaries, grantSeed] : state.canaries,
+    baseline,
+  )
   // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
   // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
   const peerAnchor = mode === 'read' ? victimSetup : beforeRead
