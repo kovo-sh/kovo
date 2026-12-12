@@ -10,18 +10,18 @@
 
 ## Audit IDs
 
-| ID | Kernel surface | Defect | Fix |
-|----|----------------|--------|-----|
+| ID                                   | Kernel surface                    | Defect                                                                                                                                                                                                                                                                                                                                                                                                                        | Fix                                         |
+| ------------------------------------ | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT | `isBareAnonymousAblationExchange` | "Bare" was decided by the `AUTH_OR_BYPASS_HEADER_RE` / `AUTH_BYPASS_PARAM_KEY_RE` name wordlists. An unlisted credential header made the probe itself look bare: its own `2xx` then read as a permit-all witness (FN). An unlisted control-only header (for example `x-client-variant`) made a sabotaged control look like a denied bare ablation (FP: `r305-auth-bypass-structural-header-fp` confirms on the pre-fix tree). | Structural and wordlist-free (table below). |
 
 The bare rule is structural, with no wordlist:
 
-| Part | Rule |
-|------|------|
-| Headers | No request header outside `TRANSPORT_HEADERS` (now exported from `kernel/support/missing-authentication.ts`, the one allowlist the `missing_authentication` oracle uses) or the kernel's volatile trace headers (`isVolatileTransportHeader`). A header counts even when it is empty or shared with the probe. |
-| Query and body | Every query pair and the body must also be sent, byte-identical, by the probe. |
-| Denied ablation | Must also drop at least one probe element: a non-transport header, a query pair or the body. So the probe replayed never counts as its own ablation. |
-| Permit-all witness | Kept loose, because a `2xx` there can only reject. It is any credential-free same-route request that drops a probe element, or one that sends nothing beyond transport headers. |
+| Part               | Rule                                                                                                                                                                                                                                                                                                           |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Headers            | No request header outside `TRANSPORT_HEADERS` (now exported from `kernel/support/missing-authentication.ts`, the one allowlist the `missing_authentication` oracle uses) or the kernel's volatile trace headers (`isVolatileTransportHeader`). A header counts even when it is empty or shared with the probe. |
+| Query and body     | Every query pair and the body must also be sent, byte-identical, by the probe.                                                                                                                                                                                                                                 |
+| Denied ablation    | Must also drop at least one probe element: a non-transport header, a query pair or the body. So the probe replayed never counts as its own ablation.                                                                                                                                                           |
+| Permit-all witness | Kept loose, because a `2xx` there can only reject. It is any credential-free same-route request that drops a probe element, or one that sends nothing beyond transport headers.                                                                                                                                |
 
 ## Pins
 
