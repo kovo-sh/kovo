@@ -196,6 +196,46 @@ function handlerServesOperation(
   )
 }
 
+/**
+ * RBAC-GUARD-ANCHOR-ROUTE-BINDING-FP (polyglot): a non-PHP `target` guard never lends itself to another operation. A
+ * hit a routed controller chain bound (policy method) passes; a handler the policy model routes (same file and symbol:
+ * a guard rule, missing-guard or guard-level lead) binds only an operation one of its routes serves; a handler the model
+ * routes nowhere binds nothing the model routes elsewhere (a role premise, a routed rule / lead or an unguarded
+ * operation of another handler serving the key). Vetoes only: a handler with no route evidence keeps its explicit binding.
+ */
+function polyglotHandlerServes(
+  model: RepoPolicyContext['model'],
+  relPath: string,
+  hit: { readonly symbol: string; readonly chained: boolean },
+  opKey: string,
+): boolean {
+  if (hit.chained) return true
+  // A method-agnostic hint (`ANY /p`, `ALL /p`) serves every method of its path.
+  const method = /^(\S+)\s/.exec(opKey)?.[1] ?? ''
+  const serves = (h: string): boolean =>
+    declaredRouteServes(h.replace(/^(?:ANY|ALL)(?=\s)/i, method), opKey)
+  const routed = [...model.rules, ...model.missingGuardLeads, ...model.guardLevelLeads]
+  const own = routed.filter(x => x.file === relPath && x.enclosingSymbol === hit.symbol)
+  const hints = own.flatMap(x => (x.routeHint === undefined ? [] : [x.routeHint]))
+  if (hints.length > 0) return hints.some(serves)
+  const elsewhere = [
+    ...routed
+      .filter(x => !own.includes(x))
+      .flatMap(x => (x.routeHint === undefined ? [] : [x.routeHint])),
+    ...model.rolePremises
+      .filter(p => p.file !== relPath || !own.some(x => x.line === p.line))
+      .map(p => p.operationHint),
+    ...(model.unguardedOperations ?? []),
+  ]
+  return !elsewhere.some(serves)
+}
+
+/** The anchored capability-flag route statement (`R.Post("/path", h)`): its own literal method + path serves the key. */
+function routeStatementServes(lines: readonly string[], line: number, opKey: string): boolean {
+  const m = /^\s*[A-Za-z_]\w*\s*\.\s*([A-Za-z]+)\s*\(\s*"(\/[^"]*)"/.exec(lines[line - 1] ?? '')
+  return !!m && declaredRouteServes(`${m[1]!.toUpperCase()} ${m[2]!}`, opKey)
+}
+
 const PARAM_SEG_RE = /^(?::\w+|\{[^}/]+\}|<[^>/]+>|\[[^\]/]+\])$/
 /**
  * A declared route hint serves the probed operation key: the shared `sameOperation` shape, or the same method with a
@@ -485,8 +525,23 @@ export function verifyCamGuardAnchor(
     const srcLines = source.split('\n')
     const sound = served.filter(h => !roleConditionBypassable(relPath, srcLines, h.line))
     if (sound.length === 0) return fail('entity_binding_guard')
-    hits = sound
-    symbol = sound[0]!.symbol
+    // A `target` guard binds the probed operation's own handler (PHP binds through its dispatch branch above).
+    const routed =
+      php || (input.scope ?? 'target') !== 'target'
+        ? sound
+        : sound.filter(h =>
+            flags.length > 0
+              ? routeStatementServes(srcLines, line, opKey)
+              : polyglotHandlerServes(
+                  policy.model,
+                  relPath,
+                  { symbol: h.symbol, chained: 'chained' in h && h.chained === true },
+                  opKey,
+                ),
+          )
+    if (routed.length === 0) return fail('operation_unbound')
+    hits = routed
+    symbol = routed[0]!.symbol
   }
   // The guard nearest the anchor line names the role (least privileged it admits, ascending index 0); a caller-named
   // role must be one some guard of the enclosing handler admits, bound to the nearest guard that admits it.

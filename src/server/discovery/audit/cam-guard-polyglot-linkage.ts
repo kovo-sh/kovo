@@ -132,6 +132,8 @@ export interface PolyglotGuardHit {
   readonly pattern: string
   readonly symbol: string
   readonly crossFile: boolean
+  /** True when a routed controller chain (another file) already bound the hit to the probed operation. */
+  readonly chained: boolean
 }
 
 export type PolyglotGuardHits =
@@ -186,6 +188,34 @@ function bypassedBefore(lines: readonly string[], body: readonly number[], guard
     const text = branch.map(k => stripStrings(lines[k - 1] ?? '')).join('\n')
     return !branch.includes(guard) && EXIT_RE.test(text) && !DENY_ONLY_RE.test(text)
   })
+}
+
+/**
+ * An inline guard (a conditional / modifier statement inside the handler's block) gates only when it exits on a live
+ * deny and no earlier body conditional exits without denying (`if role != 'admin': logger.info(...)` falls through).
+ * Declaration-line, decorator and class-level guards are not inline statements and pass through unchanged.
+ */
+function inlineGuardDenies(lines: readonly string[], r: PolicyRule): boolean {
+  const decl = declLineOf(lines, r.enclosingSymbol, r.line)
+  const body = decl === null || decl >= r.line ? [] : blockLines(lines, decl)
+  if (!body.includes(r.line)) return true
+  const bare = stripStrings(logicalLine(lines, r.line, body.at(-1)!))
+  const text = (k: number): string => stripStrings(lines[k - 1] ?? '')
+  let denies: boolean
+  if (CONDITIONAL_HEAD_RE.test(bare)) {
+    const branch = blockLines(lines, r.line)
+    let next = (branch.at(-1) ?? r.line) + 1
+    while (next <= lines.length && !live(lines[next - 1])) next += 1
+    // An `else` arm denies for the condition only on a deny-only exit under an un-negated condition (`if admin: ...
+    // else: abort(403)`); a bare `return` there may be the success path of an inverted check.
+    const arm =
+      /^(?:\}\s*)?else\b(?!\s+if\b)/.test(text(next).trim()) && !/!|\bnot\b|\bunless\b/.test(bare)
+    denies =
+      branch.some(k => isDenyExit(text(k))) ||
+      (arm && blockLines(lines, next).some(k => DENY_ONLY_RE.test(text(k))))
+  } else if (MODIFIER_RE.test(bare)) denies = isDenyExit(bare.split(MODIFIER_RE)[0] ?? '')
+  else return true
+  return denies && !bypassedBefore(lines, body, r.line)
 }
 
 /** Structural single-role deny verification of one definition's body (see the module doc). */
@@ -495,7 +525,8 @@ function paramBoundGuard(
       return { kind: 'rejected' }
     callees.add(name)
     const via = `${raw.replace(/\s+/g, ' ').trim().slice(0, 120)} -> ${d.file}:${v.line}`
-    hit ??= { roles: [call.role], line: ln, pattern: via, symbol, crossFile: d.file !== file.rel }
+    const crossFile = d.file !== file.rel
+    hit ??= { roles: [call.role], line: ln, pattern: via, symbol, crossFile, chained: false }
   }
   return hit ? { kind: 'verified', callees, hit } : { kind: 'none' }
 }
@@ -638,7 +669,8 @@ function decoratorHits(
     if (v.kind === 'verified') {
       const pattern = [lines[k - 1]!.trim(), ...v.via].join(' -> ')
       const crossFile = v.via.some(h => !h.startsWith(`${file.rel}:`))
-      hits.push({ roles: [v.role], line: k, pattern, symbol: bareName(head[1]!), crossFile })
+      const own = { roles: [v.role], line: k, symbol: bareName(head[1]!) }
+      hits.push({ ...own, pattern, crossFile, chained: false })
     }
   }
   return hits
@@ -681,7 +713,7 @@ export function polyglotGuardHits(ctx: {
   const all = definitionsOf(model, { file: '', symbol: '' })
   let unverified = false
   const hits = bound.flatMap((r): PolyglotGuardHit[] => {
-    const own = { roles: [r.role], line: r.line, symbol: r.enclosingSymbol }
+    const own = { roles: [r.role], line: r.line, symbol: r.enclosingSymbol, chained: false }
     const cls = enclosingClass(lines, r.line)
     if (cls !== null && isPolicyClassName(cls)) {
       // A policy method binds an operation only through a controller guard (another file) routed to that operation.
@@ -699,7 +731,7 @@ export function polyglotGuardHits(ctx: {
         })
       if (!chained || v?.kind !== 'verified' || !v.roles.includes(r.role))
         return ((unverified = true), [])
-      return [{ ...own, pattern: pattern(lines, r.line), crossFile: true }]
+      return [{ ...own, pattern: pattern(lines, r.line), crossFile: true, chained: true }]
     }
     // A role literal passed to an in-repo callee binds only through that callee's parameter-bound body.
     const param = paramBoundGuard(ctx.policy, file, r.line, r.role, r.enclosingSymbol)
@@ -721,7 +753,7 @@ export function polyglotGuardHits(ctx: {
         const v = verdictOf(d)
         return v.kind === 'verified' && v.roles.includes(r.role)
       })
-      return attested || namesRole(lines[r.line - 1] ?? '', r.role)
+      return attested || (namesRole(lines[r.line - 1] ?? '', r.role) && inlineGuardDenies(lines, r))
         ? [{ ...own, pattern: pattern(lines, r.line), crossFile: false }]
         : []
     }
