@@ -3445,15 +3445,15 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       sentLongTokens.add(token)
     }
   }
-  const [beforeFields, afterFields] = [flattenJson(beforeView), flattenJson(afterView)] // BH80 r5: probe row only
-  const afterText =
-    afterView === afterRead?.json ? String(afterRead?.body ?? '') : JSON.stringify(afterView)
+  const [beforeFields, afterFields] = [flattenJson(beforeView), flattenJson(afterView)] // BH80 r5/r6: probe row; text = values
+  const afterTexts =
+    afterView === afterRead?.json ? [String(afterRead?.body ?? '')] : [...afterFields.values()]
   const attributable =
     labels.changedFields.some(path => {
       const afterVal = afterFields.get(path)
       return afterVal !== undefined && sent.has(afterVal)
     }) ||
-    (afterRead !== null && [...sentLongTokens].some(token => afterText.includes(token))) ||
+    [...sentLongTokens].some(token => afterTexts.some(text => text.includes(token))) || // none w/o afterRead
     resourceBound
 
   const probeTenants = actorTenants(mutatingProbe.actor)

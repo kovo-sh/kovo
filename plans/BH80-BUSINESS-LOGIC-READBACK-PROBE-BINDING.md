@@ -48,7 +48,12 @@
   the `assessBusinessLogicImpact` boundary (unit test).
 - The unbound `boundReadbackPair` call left is `baseConfounderFloor`, which is base's any-target veto floor and only
   ever rejects.
-- The business-logic delta is still a whole-read `stateDelta` over the bound pair. A bound collection read can
-  therefore carry sibling-row changes into `changedFields`, but `citedWriteConfounds` now gates every delta-backed
-  exit. Narrowing that delta to `probeView` is a follow-up, because attribution paths and protected-field paths
-  would move with it.
+- R3-05 review round 5 narrowed the business-logic delta to the probe row (`probePairViews`, the same selection as
+  `findPersistence`'s `probeDelta`): a bound collection read diffs only the probe's own-id row. Its pin is
+  `r305-bh80-review5-business-logic-collection-sibling-row-fp`.
+- R3-05 review round 6 (claude-opus-5-5) found one widening in round 5: the row view's body-token attribution text was
+  `JSON.stringify` of the FLATTENED row, so a dotted key path (`ship.addr`) became response text that the raw body
+  never carries. A probe that sent the key path as a value then attributed an unrelated change to that field, and the
+  boundary exit confirmed where the exact-object readback (and main) reject. The row view's token text is now the
+  row's values only. Pins: the review-6 unit test in the BH80 test file and
+  `r305-bh80-review6-business-logic-row-key-path-token-fp` (corpus; rejects at the receipt layer on both sides).

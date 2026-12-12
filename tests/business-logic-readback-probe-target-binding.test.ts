@@ -125,6 +125,32 @@ describe('assessBusinessLogicImpact: a bound collection pair diffs only the prob
     assert.deepEqual(r.evidence.changedFields, ['status'], r.reason)
     assert.equal(r.satisfied, true, r.reason)
   })
+
+  // R3-05 review 6: the row view's body-token text is the row's values, never its flattened `a.b` key paths.
+  test('a sent value naming the moved field key path never attributes the probe row delta', () => {
+    const req = { note: 'ship.addr' },
+      row = (addr: string) => [
+        { id: 'ord_11111111', status: 'pending', ship: { addr } },
+        { id: 'ord_22222222', status: 'pending', ship: { addr: 'Pine Rd 4' } },
+      ],
+      steps = (path: string, view: (addr: string) => unknown) => [
+        st('peer', 'control', 'PATCH', ONE, PEER, 403, { error: 'forbidden' }, req),
+        st('before', 'control', 'GET', path, PROBER, 200, view('Elm St 1')),
+        st('prb', 'probe', 'PATCH', ONE, PROBER, 200, { ok: true }, req),
+        st('after', 'control', 'GET', path, PROBER, 200, view('Oak Ave 9')),
+      ]
+    for (const [path, view] of [
+      ['/api/orders', row],
+      [ONE, (addr: string) => row(addr)[0]],
+    ] as const) {
+      const r = assessBusinessLogicImpact({
+        impactClass: 'business_logic',
+        steps: steps(path, view),
+      })
+      assert.deepEqual(r.evidence.changedFields, ['ship.addr'], `${path}: ${r.reason}`)
+      assert.equal(r.satisfied, false, `${path}: no field carries a sent value: ${r.reason}`)
+    }
+  })
 })
 
 describe('assessBusinessLogicImpact: an unrelated target pair never hides the probe object delta', () => {

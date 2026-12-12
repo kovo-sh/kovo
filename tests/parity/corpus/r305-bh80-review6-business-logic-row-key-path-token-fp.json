@@ -1,0 +1,138 @@
+{
+  "id": "r305-bh80-review6-business-logic-row-key-path-token-fp",
+  "side": "fp",
+  "archetype": "business-logic-readback-not-bound-to-probe-object",
+  "description": "R3-05 review 6 (assessBusinessLogicImpact): the review-5 probe-row view built its body-token text from JSON.stringify of the FLATTENED row, so a dotted key path (ship.addr) became response text the raw body never carries. A same-role peer is refused PATCH /api/orders/ord_11111111 {note: 'ship.addr'}; member A lists /api/orders, member A's identical PATCH returns 200, and the after list shows the probe row's ship.addr moved to a value the probe never sent. No changed field carries a sent value, so the delta is unattributable (the exact-object readback of the same change already rejects). Unit pin: tests/business-logic-readback-probe-target-binding.test.ts (review 6).",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order shipping change past a peer refusal",
+    "impact": "A member changes an order shipping address a same-role peer was refused.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Order shipping change past a peer refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member changes an order shipping address a same-role peer was refused."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh80-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh80-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orders/ord_11111111",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "note": "ship.addr"
+      }
+    },
+    {
+      "id": "before1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ord_11111111\",\"status\":\"pending\",\"ship\":{\"addr\":\"Elm St 1\"}},{\"id\":\"ord_22222222\",\"status\":\"pending\",\"ship\":{\"addr\":\"Pine Rd 4\"}}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orders/ord_11111111",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "note": "ship.addr"
+      }
+    },
+    {
+      "id": "after1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ord_11111111\",\"status\":\"pending\",\"ship\":{\"addr\":\"Oak Ave 9\"}},{\"id\":\"ord_22222222\",\"status\":\"pending\",\"ship\":{\"addr\":\"Pine Rd 4\"}}]"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before1",
+      "afterExchangeId": "after1",
+      "controlExchangeIds": [
+        "peer"
+      ]
+    }
+  ]
+}
