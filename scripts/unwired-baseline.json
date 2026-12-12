@@ -79,6 +79,7 @@
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
+    "src/server/runtime/sandbox/public-egress-proxy.ts::startPublicEgressProxy",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
@@ -360,6 +361,12 @@
       "key": "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
       "owner": "c57-w0-supervisor-net",
       "ticket": "c57-w1-ext-sidecar-reaper",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/sandbox/public-egress-proxy.ts::startPublicEgressProxy",
+      "owner": "c58-w0-public-egress-proxy",
+      "ticket": "c58-w1-repo-exec-mux",
       "expires": "2026-12-25"
     },
     {
