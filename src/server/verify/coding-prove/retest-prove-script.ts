@@ -5,12 +5,13 @@
  *
  * Verdicts are fail closed: `fixed` is returned ONLY when the script ran cleanly and the kernel refuted Round 1.
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
- * non-2xx victim setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, or persona-binding
- * drift are all `inconclusive`. The retest's
+ * non-2xx victim setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
+ * `redacted_display_only` artifact (custody changed a replay input), or persona-binding drift are all `inconclusive`. The retest's
  * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
  * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
  */
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,
@@ -114,6 +115,20 @@ export async function retestProveScript(
   } catch (err) {
     if (!(err instanceof ProveArtifactValidationError)) throw err
     return settle({ verdict: 'inconclusive', reasonCode: err.reasonCode, settled: null })
+  }
+  switch (artifact.replay) {
+    case 'sealed':
+      break
+    case 'redacted_display_only':
+      // Persistence redacted a replay input: replaying `[redacted]` placeholders can be refuted on an unchanged target.
+      deps.onCounter?.('retest.prove_script.replay_source_redacted')
+      return settle({
+        verdict: 'inconclusive',
+        reasonCode: 'prove_artifact_replay_source_redacted',
+        settled: null,
+      })
+    default:
+      return assertNever(artifact.replay, 'PersistedProveArtifact.replay')
   }
   const drifted = roleBindingDrift(artifact, deps.personas)
   if (drifted !== null) {
