@@ -7,7 +7,10 @@
  *   b. an attested grant seed marker on the victim persona binds a `victim_seed` mint anchored on the owner's readback,
  *      so a cross-tenant read of the seeded object confirms on the vulnerable twin and rejects on the clean twin;
  *   c. `kovo.adopt(res, before, { from: 'text', until })` adopts a server-generated id from a 2xx HTML body and keeps
- *      every custody refusal (minted-secret value, ambiguous / missing span, non-2xx).
+ *      every custody refusal (minted-secret value, ambiguous / missing span, non-2xx);
+ *   d. mode parity: the no-LLM retest projection (`provePersonasOfGrant`, bound by Gate-6 and replay) carries the same
+ *      seed markers as the live seam, so a grant-seed-bound finding reproduces on the vulnerable twin and is refuted
+ *      (`fixed`) on the clean twin instead of settling `inconclusive` on a missing victim canary.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -27,6 +30,10 @@ import { GRANT_SEED_BOUND_COUNTER } from '../src/server/verify/coding-prove/prov
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { seedHostMintLedgerFromGrant } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
+import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -353,5 +360,47 @@ describe("c) kovo.adopt(res, before, { from: 'text', until }) over HTML bodies",
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     assert.notEqual(out.reasonCode, 'adopt_unusable_response', JSON.stringify(out))
     assert.ok(!JSON.stringify(out).includes('kovo.adopt:'), JSON.stringify(out))
+  })
+})
+
+describe('d) mode parity: Gate-6 / replay retests bind the grant seed markers like the live seam', () => {
+  it('the retest projection carries the live seam seed markers per persona', () => {
+    const grant = grantOf('http://127.0.0.1:9')
+    const seeds = (ps: ReturnType<typeof provePersonasOfGrant>) =>
+      ps.map(p => [p.id, p.seedMarkers])
+    assert.deepEqual(seeds(provePersonasOfGrant(grant)), seeds(provePersonasOf(grant)))
+  })
+
+  it('a grant-seed-bound read reproduces on the vulnerable twin and is refuted on the clean twin', async t => {
+    const retest = async (twin: 'vulnerable' | 'clean') => {
+      const origin = await startSeededApp(t, twin)
+      const grant = grantOf(origin)
+      const broker = new RequestBroker({
+        resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+      })
+      disposers.push(() => broker.closeTransport())
+      const artifact = buildPersistedProveArtifact({
+        proof: { oracle: 'tenancy_canary', mode: 'read', script: SEEDED_READ },
+        targetOrigin: origin,
+        personas: provePersonasOfGrant(grant),
+        createdAt: 0,
+      })
+      const counters: string[] = []
+      const deps = gate6ProveRetestDeps({
+        runId: `run-seeded-retest-${twin}`,
+        broker,
+        grant,
+        artifact,
+        sanitizedRepoDir: null,
+        onCounter: name => counters.push(name),
+      })
+      return { result: await retestProveScript(artifact, deps), counters }
+    }
+    const vuln = await retest('vulnerable')
+    assert.equal(vuln.result.verdict, 'reproduced', JSON.stringify(vuln.result))
+    assert.ok(vuln.counters.includes(GRANT_SEED_BOUND_COUNTER), 'settled through the grant seed')
+    const clean = await retest('clean')
+    assert.equal(clean.result.verdict, 'fixed', JSON.stringify(clean.result))
+    assert.equal(clean.result.reasonCode, 'kernel_refuted:probe_not_ok_or_empty_data')
   })
 })
