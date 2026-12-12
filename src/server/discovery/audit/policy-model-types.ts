@@ -109,7 +109,11 @@ export interface PolicyModel {
  *     until every `extractPolicyModel` caller passes the run's index (ticket C61-W2-POLICY-SYNTAX-CALLERS).
  */
 export type PolicySyntaxSource =
-  | { readonly kind: 'syntax_index'; readonly host: PolicyUnitSyntaxHost; readonly repoRoot: string }
+  | {
+      readonly kind: 'syntax_index'
+      readonly host: PolicyUnitSyntaxHost
+      readonly repoRoot: string
+    }
   | { readonly kind: 'line_grammar'; readonly reason: string }
 /**
  * Per-file syntax coverage: `parsed` files read structure from the IR, `unparsed.<reason>` files carry the exact

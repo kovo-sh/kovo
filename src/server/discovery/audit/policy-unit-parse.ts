@@ -164,11 +164,15 @@ interface SyntaxStructure {
 const lastSegment = (name: string): string => name.split(/::|[.\\]/).at(-1) ?? name
 /** Go receiver `*T`, `T[K]`, `pkg.T` -> `T`. */
 const receiverType = (typeText: string | null): string | undefined =>
-  typeText === null ? undefined : lastSegment(typeText.replace(/^[*&\s]+/, '').replace(/\[.*$/, '')) || undefined
+  typeText === null
+    ? undefined
+    : lastSegment(typeText.replace(/^[*&\s]+/, '').replace(/\[.*$/, '')) || undefined
 const lineSpan = (from: number, to: number): number[] =>
   Array.from({ length: Math.max(0, to - from + 1) }, (_, k) => from + k)
 const isBareString = (e: Expr): boolean =>
-  e.kind === 'string' || e.kind === 'template' || (e.kind === 'opaque' && /string/.test(e.grammarType))
+  e.kind === 'string' ||
+  e.kind === 'template' ||
+  (e.kind === 'opaque' && /string/.test(e.grammarType))
 /** Lines of `stmts` that never run or are bare (docstring) string statements; nested statement lists included. */
 function deadStmtLines(stmts: readonly Stmt[], out: Set<number>): void {
   const never = (): boolean => false // no terminal-call vocabulary: only `return` / `throw` forms prove an exit
@@ -178,16 +182,21 @@ function deadStmtLines(stmts: readonly Stmt[], out: Set<number>): void {
     for (const l of lineSpan(after + 1, stmts.at(-1)!.span.endLine)) out.add(l - 1)
   }
   for (const s of stmts) {
-    if (s.kind === 'expr' && isBareString(s.expr)) for (const l of lineSpan(s.span.startLine, s.span.endLine)) out.add(l - 1)
-    if (s.kind === 'opaque' && /string/.test(s.grammarType)) for (const l of lineSpan(s.span.startLine, s.span.endLine)) out.add(l - 1)
+    if (s.kind === 'expr' && isBareString(s.expr))
+      for (const l of lineSpan(s.span.startLine, s.span.endLine)) out.add(l - 1)
+    if (s.kind === 'opaque' && /string/.test(s.grammarType))
+      for (const l of lineSpan(s.span.startLine, s.span.endLine)) out.add(l - 1)
     if (s.kind === 'if') {
-      const constant = s.test.kind === 'bool' ? s.test.value : s.test.kind === 'null' ? false : undefined
+      const constant =
+        s.test.kind === 'bool' ? s.test.value : s.test.kind === 'null' ? false : undefined
       const dead = constant === undefined ? [] : constant ? s.otherwise : s.then
-      for (const d of dead) for (const l of lineSpan(d.span.startLine, d.span.endLine)) out.add(l - 1)
+      for (const d of dead)
+        for (const l of lineSpan(d.span.startLine, d.span.endLine)) out.add(l - 1)
       deadStmtLines(s.then, out)
       deadStmtLines(s.otherwise, out)
     } else if (s.kind === 'loop') deadStmtLines(s.body, out)
-    else if (s.kind === 'try') [s.body, ...s.handlers, s.finalizer].forEach(b => deadStmtLines(b, out))
+    else if (s.kind === 'try')
+      [s.body, ...s.handlers, s.finalizer].forEach(b => deadStmtLines(b, out))
     else if (s.kind === 'decl') deadDeclLines(s.decl, out)
   }
 }
@@ -195,7 +204,8 @@ function deadDeclLines(d: Decl, out: Set<number>): void {
   if (d.kind === 'function' && d.body !== null) deadStmtLines(d.body, out)
   if (d.kind !== 'type') return
   for (const m of d.members) {
-    if (m.kind === 'opaque' && /string/.test(m.grammarType)) for (const l of lineSpan(m.span.startLine, m.span.endLine)) out.add(l - 1)
+    if (m.kind === 'opaque' && /string/.test(m.grammarType))
+      for (const l of lineSpan(m.span.startLine, m.span.endLine)) out.add(l - 1)
     deadDeclLines(m, out)
   }
 }
@@ -206,10 +216,15 @@ function stringInteriorLines(decls: readonly Decl[], top: readonly Stmt[], out: 
     if (e.kind !== 'string' && e.kind !== 'template') return
     const code = new Set( // interpolated expressions stay live
       e.kind === 'template'
-        ? e.parts.flatMap(p => (p.kind === 'expr' && !isStringContent(p.expr) ? lineSpan(p.expr.span.startLine, p.expr.span.endLine) : []))
+        ? e.parts.flatMap(p =>
+            p.kind === 'expr' && !isStringContent(p.expr)
+              ? lineSpan(p.expr.span.startLine, p.expr.span.endLine)
+              : [],
+          )
         : [],
     )
-    for (const l of lineSpan(e.span.startLine + 1, e.span.endLine - 1)) if (!code.has(l)) out.add(l - 1)
+    for (const l of lineSpan(e.span.startLine + 1, e.span.endLine - 1))
+      if (!code.has(l)) out.add(l - 1)
   }
   const visitor = { expr, decl: (): void => undefined }
   for (const d of decls) walkDecl(d, visitor)
@@ -218,7 +233,11 @@ function stringInteriorLines(decls: readonly Decl[], top: readonly Stmt[], out: 
 /** Declarations directly in a top-level statement list (`if (!function_exists(..)) { function f() {} }`), not in bodies. */
 const stmtDecls = (stmts: readonly Stmt[]): Decl[] =>
   stmts.flatMap((s): Decl[] =>
-    s.kind === 'decl' ? [s.decl] : s.kind === 'if' ? [...stmtDecls(s.then), ...stmtDecls(s.otherwise)] : [],
+    s.kind === 'decl'
+      ? [s.decl]
+      : s.kind === 'if'
+        ? [...stmtDecls(s.then), ...stmtDecls(s.otherwise)]
+        : [],
   )
 const VISIBILITY_SECTION_RE = /^(?:private|protected)$/ // Ruby visibility sections are bare method calls the IR keeps opaque
 /** Classes, unit-level functions (top level + type members; never function-local) and dead lines of one parsed file. */
@@ -226,7 +245,11 @@ function syntaxStructure(sf: ParsedSyntaxFile, text: string): SyntaxStructure {
   const classes: Array<{ name: string; start: number; end: number; ext: string }> = [],
     sites: UnitSite[] = [],
     deadLines = new Set<number>()
-  const walk = (decls: readonly Decl[], cls: string | undefined, form: TypeForm | undefined): void => {
+  const walk = (
+    decls: readonly Decl[],
+    cls: string | undefined,
+    form: TypeForm | undefined,
+  ): void => {
     let sectionPrivate = false
     for (const d of decls) {
       deadDeclLines(d, deadLines)
@@ -269,7 +292,11 @@ function syntaxStructure(sf: ParsedSyntaxFile, text: string): SyntaxStructure {
   return { classes, sites, deadLines }
 }
 /** Live-code lines of a parsed non-TS file: IR dead lines blanked; C-family languages also keep the brace-aware mask. */
-function syntaxLiveLines(sf: ParsedSyntaxFile, text: string, deadLines: ReadonlySet<number>): string[] {
+function syntaxLiveLines(
+  sf: ParsedSyntaxFile,
+  text: string,
+  deadLines: ReadonlySet<number>,
+): string[] {
   const indentOnly = sf.lang === 'python' || sf.lang === 'ruby' // `"""` / `=begin` / `#` lexing is not C-family
   const lines = (indentOnly ? text : maskDeadCode(text)).split('\n')
   return lines.map((l, k) => (deadLines.has(k) || (indentOnly && /^\s*#/.test(l)) ? '' : l))
@@ -330,20 +357,21 @@ export function parseFile(
     const deco = classDecoratorGroupStart(lines, k.start, brace, style)
     classes.push({ ...k, deco, prefix: classDecoratorRoutePrefix(lines, deco, k.start) })
   }
-  if (!structure) lines.forEach((l, i) => {
-    const m = CLASS_RE.exec(l.replace(/\bclass\s+(?:\w+::)+/, 'class ')) // Ruby `class A::B::C` -> `C`
-    if (!m || (lang === 'typescript' && /^\s*\*|\/\//.test(l))) return
-    const deco = classDecoratorGroupStart(lines, i, brace, style),
-      prefix = classDecoratorRoutePrefix(lines, deco, i)
-    classes.push({
-      name: m[1]!,
-      start: i,
-      end: blockEnd(lines, i, brace),
-      ext: m[2] ?? '',
-      deco,
-      prefix,
+  if (!structure)
+    lines.forEach((l, i) => {
+      const m = CLASS_RE.exec(l.replace(/\bclass\s+(?:\w+::)+/, 'class ')) // Ruby `class A::B::C` -> `C`
+      if (!m || (lang === 'typescript' && /^\s*\*|\/\//.test(l))) return
+      const deco = classDecoratorGroupStart(lines, i, brace, style),
+        prefix = classDecoratorRoutePrefix(lines, deco, i)
+      classes.push({
+        name: m[1]!,
+        start: i,
+        end: blockEnd(lines, i, brace),
+        ext: m[2] ?? '',
+        deco,
+        prefix,
+      })
     })
-  })
   const classAt = (i: number): ClassInfo | undefined =>
     classes.filter(c => c.start < i && i <= c.end).sort((a, b) => b.start - a.start)[0]
   const privateMarks = // line grammar only: IR visibility sections arrive on each `UnitSite`
@@ -411,7 +439,15 @@ export function parseFile(
       trpcProc: isTrpcProc,
     })
   }
-  for (const { i, name, end, cls, isPrivate, chainLine, trpcProc: isTrpcProc } of structure?.sites ?? lineSites) {
+  for (const {
+    i,
+    name,
+    end,
+    cls,
+    isPrivate,
+    chainLine,
+    trpcProc: isTrpcProc,
+  } of structure?.sites ?? lineSites) {
     const raw = lines[i] ?? '',
       c = classAt(i)
     // bracket-balanced: `{` / `}` inside a multi-line `@UseGuards(Policy({ .. }))` never truncates the group
@@ -631,7 +667,8 @@ export function policySyntaxReader(
     coverage: () => ({
       ...tally,
       'unparsed.unsupported_language':
-        tally['unparsed.unsupported_language'] + files.filter(f => langOf(f.ext) === undefined).length,
+        tally['unparsed.unsupported_language'] +
+        files.filter(f => langOf(f.ext) === undefined).length,
     }),
   }
 }

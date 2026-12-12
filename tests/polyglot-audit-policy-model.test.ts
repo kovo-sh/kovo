@@ -11,7 +11,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { extractPolicyModel, type PolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
+import {
+  extractPolicyModel,
+  type PolicyModel,
+} from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { createPolyglotSyntaxIndex } from '../src/server/discovery/syntax/index.ts'
 import {
   closePolyglotParseClient,
@@ -22,7 +25,9 @@ import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/u
 type Files = Readonly<Record<string, readonly string[]>>
 
 const roots: string[] = []
-const index = createPolyglotSyntaxIndex(createPolyglotLowerFn({ deadlineAtMs: Date.now() + 30_000 }))
+const index = createPolyglotSyntaxIndex(
+  createPolyglotLowerFn({ deadlineAtMs: Date.now() + 30_000 }),
+)
 after(async () => {
   index.dispose()
   await closePolyglotParseClient()
@@ -41,11 +46,18 @@ function repoOf(files: Files): string {
 }
 
 const viaIr = (root: string): PolicyModel =>
-  extractPolicyModel({ repoRoot: root, env: {}, syntax: { kind: 'syntax_index', host: index, repoRoot: root } })
+  extractPolicyModel({
+    repoRoot: root,
+    env: {},
+    syntax: { kind: 'syntax_index', host: index, repoRoot: root },
+  })
 const viaLines = (root: string): PolicyModel => extractPolicyModel({ repoRoot: root, env: {} })
 const ruleRows = (m: PolicyModel): string[] =>
   m.rules
-    .map(r => `${r.file}:${r.line} ${r.enclosingSymbol} ${r.role} ${r.action} ${r.guardKind} ${r.routeHint ?? '-'}`)
+    .map(
+      r =>
+        `${r.file}:${r.line} ${r.enclosingSymbol} ${r.role} ${r.action} ${r.guardKind} ${r.routeHint ?? '-'}`,
+    )
     .sort()
 
 const PARITY: Files = {
@@ -128,7 +140,11 @@ test('run-scoped IR index: each polyglot file lowers once per run, a second extr
   const before = index.stats()
   viaIr(root)
   const first = index.stats()
-  assert.equal(first.misses - before.misses, 5, 'one lowering per polyglot file (helper expansion re-reads the memo)')
+  assert.equal(
+    first.misses - before.misses,
+    5,
+    'one lowering per polyglot file (helper expansion re-reads the memo)',
+  )
   viaIr(root)
   const second = index.stats()
   assert.equal(second.misses, first.misses, 'no re-lowering of unchanged content')
@@ -152,14 +168,19 @@ test('`.kt` sources are counted as unparsed.unsupported_language and never parse
   for (const m of [viaIr(root), viaLines(root)]) {
     assert.equal(m.syntaxCoverage['unparsed.unsupported_language'], 1)
     assert.deepEqual(
-      [...m.rules, ...m.rolePremises, ...m.missingGuardLeads, ...m.guardLevelLeads].map(x => x.file),
+      [...m.rules, ...m.rolePremises, ...m.missingGuardLeads, ...m.guardLevelLeads].map(
+        x => x.file,
+      ),
       [],
     )
   }
 })
 
 test('Laravel Gate::define callback longer than 600 chars still resolves the ability role', () => {
-  const filler = Array.from({ length: 12 }, (_, k) => `            $audit->note('gate step ${k} records context for review');`)
+  const filler = Array.from(
+    { length: 12 },
+    (_, k) => `            $audit->note('gate step ${k} records context for review');`,
+  )
   const root = repoOf({
     'app/Providers/AuthServiceProvider.php': [
       '<?php',
@@ -188,7 +209,9 @@ test('Laravel Gate::define callback longer than 600 chars still resolves the abi
   })
   assert.ok(filler.join('\n').length > 600)
   for (const m of [viaIr(root), viaLines(root)]) {
-    const rule = m.rules.find(r => r.enclosingSymbol === 'purge' && r.guardKind === 'policy_authorize')
+    const rule = m.rules.find(
+      r => r.enclosingSymbol === 'purge' && r.guardKind === 'policy_authorize',
+    )
     assert.equal(rule?.role, 'owner', JSON.stringify(ruleRows(m)))
   }
 })
@@ -227,5 +250,8 @@ test('Python / Ruby docstrings never yield handler units or guards on the IR pat
   assert.equal(m.syntaxCoverage.parsed, 2)
   assert.deepEqual(ruleRows(m), [])
   const symbols = [...m.guardLevelLeads, ...m.missingGuardLeads].map(x => x.enclosingSymbol)
-  assert.ok(!symbols.includes('delete_org') && !symbols.includes('purge_everything'), JSON.stringify(symbols))
+  assert.ok(
+    !symbols.includes('delete_org') && !symbols.includes('purge_everything'),
+    JSON.stringify(symbols),
+  )
 })
