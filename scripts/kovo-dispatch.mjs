@@ -1653,7 +1653,9 @@ function planForCwd(cwd, env, deps, external = false) {
     const ctx = external ? externalRepoContext(base) : base
     const say = (l) => (deps.stderr ?? process.stderr).write(`${l}\n`)
     const claim = (stream) => probeRepairClaim(stream, { env })
-    checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git: deps.git ?? defaultGit, excludes: CHECKPOINT_EXCLUDES, claim, say })
+    const git = deps.git ?? defaultGit
+    const isDocsAuthor = isGeminiAgentDocsAuthor
+    checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git, excludes: CHECKPOINT_EXCLUDES, claim, isDocsAuthor, say })
     return buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : ctx)
   }
 }
