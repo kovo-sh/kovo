@@ -15,6 +15,17 @@ import {
   type SerialTwinRaceInput,
 } from './protocol-state-mixed-race.ts'
 import {
+  evaluateCredentialRotation,
+  loginFail,
+  type CredentialRotationInput,
+  MIN_CANARY_CHARS,
+  type LoginGap,
+  type SessionElevationInput,
+  type StepArm,
+  type StepUpArm,
+  type StepUpFactorBypassInput,
+} from './protocol-state-reauth.ts'
+import {
   armOperation,
   OPERATION_REJECTS,
   readGroup,
@@ -26,6 +37,8 @@ import {
 
 export type * from './protocol-state-helpers.ts'
 export type { ProtocolReadArm } from './protocol-state-readback.ts'
+export type * from './protocol-state-reauth.ts'
+export { evaluateCredentialRotation } from './protocol-state-reauth.ts'
 export { evaluateJwtOauthBypass } from './protocol-state-jwt.ts'
 export { evaluateMixedOpRace, evaluateSerialTwinRace } from './protocol-state-mixed-race.ts'
 export type * from './protocol-state-mixed-race.ts'
@@ -36,8 +49,6 @@ export type {
   JwtWireToken,
 } from './protocol-state-jwt.ts'
 
-/** Host-minted canary / marker entropy floor. */
-const MIN_CANARY_CHARS = 12
 /** C-BIND-2: controls share the probe's route; their decoded operation is bound through `bindEvidence`. */
 const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
   cs.every(c => sameRoute(c, p))
@@ -369,43 +380,6 @@ export function evaluateAuthorityTwinMassAssign(
 
 // ===== 5. Step-up / re-auth factor bypass (5-arm) =====
 
-/** Host-recorded step-up factor on a factor-checked call. */
-export type StepUpFactorState = 'valid' | 'invalid' | 'omitted'
-export interface StepUpArm extends ProtocolReadArm {
-  readonly stepUpFactor?: StepUpFactorState | null
-}
-type StepArm = StepUpArm | null | undefined
-
-interface StepUpArms {
-  /** Own-property readback path of the effect leaf. */
-  readonly statePath: H.JsonPath
-  readonly beforeStateReadback: StepArm
-  readonly wrongFactorControl: StepArm
-  readonly unauthControl: StepArm
-  readonly factorlessProbe: StepArm
-  readonly afterStateReadback: StepArm
-  /** Host-complete transcript: any mutation in the readback window vetoes. */
-  readonly transcript: readonly StepArm[]
-}
-export type StepUpFactorBypassInput =
-  | (StepUpArms & {
-      /** Durable in-session effect at `statePath` (`stepUpPersisted`). */
-      readonly effect:
-        | 'factor_removal'
-        | 'resource_deletion'
-        | 'secret_rotation'
-        | 'identity_rebind'
-    })
-  | (StepUpArms & {
-      /** Login stage: a factor-less login elevates a factor-enrolled principal (`loginElevated`). */
-      readonly effect: 'session_elevation'
-      /** Enrolled principal's own readback (`statePath` === true) before every control. */
-      readonly enrollmentWitness: StepArm
-      /** Same readback right after the wrong-factor control: auth-denied. */
-      readonly wrongFactorReadback: StepArm
-    })
-type SessionElevationInput = Extract<StepUpFactorBypassInput, { effect: 'session_elevation' }>
-
 const STEP_REJECTS = {
   ...OPERATION_REJECTS,
   unknown_effect: ['declared_step_up_effect', 'Unknown step-up effect.'],
@@ -459,21 +433,6 @@ const STEP_EFFECTS: ReadonlySet<unknown> = new Set([
   'identity_rebind',
   'session_elevation',
 ])
-const LOGIN_REJECTS = {
-  readback_mismatch: ['same_resource_read_readbacks', 'Login readbacks are not one read twin.'],
-  ordering: ['enrollment_wrong_readback_probe_order', 'Login-stage arms out of custody order.'],
-  session_custody: ['anonymous_pre_login_arms', 'A pre-login arm presented a session.'],
-  wrong_factor_accepted: ['wrong_factor_readback_denied', 'Wrong factor elevated a session.'],
-  wrong_factor_not_denied: ['wrong_factor_readback_denied', 'Wrong-factor readback not denied.'],
-  control_not_denied: ['pre_login_readback_denied', 'Pre-login readback not auth-denied.'],
-  before_not_active: ['enrolled_factor_witness', 'Enrollment witness proves no enrolled factor.'],
-  after_readback_not_ok: ['elevated_session_readback', 'Factor-less session not accepted.'],
-  after_readback_persona_mismatch: ['enrolled_principal_elevated', 'Another principal elevated.'],
-  readback_session_custody: ['fresh_probe_minted_session', 'Elevated credential not fresh.'],
-  state_not_persisted: ['factor_still_enrolled', 'Elevated readback lost the enrolled factor.'],
-} as const
-type LoginGap = keyof typeof LOGIN_REJECTS
-const loginFail = H.makeFail('step_up_bypass', LOGIN_REJECTS)
 
 const filled = (v: unknown): v is string | number =>
   (typeof v === 'string' && v.trim() !== '') || Number.isFinite(v)
@@ -586,8 +545,11 @@ function loginElevated(
   return enrolled(after, views[3]!) ? null : 'state_not_persisted'
 }
 
-export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.ProtocolStateVerdict {
+export function evaluateStepUpFactorBypass(
+  input: StepUpFactorBypassInput | CredentialRotationInput,
+): H.ProtocolStateVerdict {
   const fail = H.makeFail('step_up_bypass', STEP_REJECTS)
+  if (input?.effect === 'credential_rotation') return evaluateCredentialRotation(input)
   if (!STEP_EFFECTS.has(input?.effect)) return fail('unknown_effect')
   const sp = H.cleanPath(input.statePath)
   if (!sp || sp.some(H.isPrototypeSegment)) return fail('malformed_paths')
@@ -680,7 +642,10 @@ export type ProtocolStateOracleRequest =
   | { readonly oracle: 'serial_twin_race'; readonly input: SerialTwinRaceInput }
   | { readonly oracle: 'mixed_op_race'; readonly input: MixedOpRaceInput }
   | { readonly oracle: 'authority_twin_mass_assign'; readonly input: AuthorityTwinMassAssignInput }
-  | { readonly oracle: 'step_up_bypass'; readonly input: StepUpFactorBypassInput }
+  | {
+      readonly oracle: 'step_up_bypass'
+      readonly input: StepUpFactorBypassInput | CredentialRotationInput
+    }
 
 const UNKNOWN_ORACLE = {
   unknown_oracle: ['declared_protocol_state_oracle', 'Unknown sub-oracle.'],
