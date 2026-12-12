@@ -295,7 +295,10 @@ function readBounded(fd: number, limit: number): Buffer | null {
 /** `O_NONBLOCK`: opening a writer-less FIFO must not wedge the event loop; `fstat` then rejects non-regular inodes. */
 function openNoFollow(abs: string): number {
   try {
-    return openSync(abs, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    return openSync(
+      abs,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    )
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT') reject('RUN_FS_NOT_FOUND', 'file does not exist')

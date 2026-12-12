@@ -219,7 +219,9 @@ describe('run-fs jail', () => {
     const fifo = join(dataDir, 'scratch', RUN_A, 'REPORT.md')
     assert.equal(spawnSync('mkfifo', [fifo]).status, 0)
     // Child process + hard timeout: a blocking open() with no writer must fail this test, never hang the runner.
-    const jail = pathToFileURL(join(import.meta.dirname, '../src/server/app/rpc/run-fs-jail.ts')).href
+    const jail = pathToFileURL(
+      join(import.meta.dirname, '../src/server/app/rpc/run-fs-jail.ts'),
+    ).href
     const probe = [
       `import { readRunFileSlice, resolveRunFsDir } from ${JSON.stringify(jail)}`,
       `const dir = resolveRunFsDir(${JSON.stringify(dataDir)}, 'scratch', ${JSON.stringify(RUN_A)})`,
