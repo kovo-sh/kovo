@@ -1,15 +1,13 @@
 /**
  * @kernel C56-M2B non-REST `siblingAt`-parity grant scope (`tenancy-prior-grant-nonrest.ts`): a run-wide owner grant on
  * an attested same-opId / same-slot sibling of a body-addressed proof object is exempt; parent containers, open grants,
- * tenant-wide namespaces, prober seats and redeemed grants still veto. Grant vetoes carry typed provenance.
+ * tenant-wide namespaces, prober seats and redeemed grants still veto. Grant vetoes carry no hollow provenance fields:
+ * the issuing exchange id travels in `reason`, the one field every host rejection path keeps (pmr-44c5fa9b2861).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  priorRunGrantVeto,
-  withGrant,
-  type GrantProvenance,
-} from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import type { TenancyCanaryEvidence } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 
 const OWNER = 'tenant-a'
@@ -67,7 +65,12 @@ const setup = grant(
     responseJson: { result: { data: { json: { id: 'doc_4101' } } } },
   },
 )
-type Verdict = { confirmed: boolean; evidence: GrantProvenance; rejectedBy?: string | null }
+type Verdict = {
+  confirmed: boolean
+  evidence: object
+  rejectedBy?: string | null
+  reason?: string
+}
 const confirmed: Verdict = { confirmed: true, evidence: {} }
 const verdict = (run: readonly OracleExchangeLike[], probeEx: OracleExchangeLike = probe) =>
   priorRunGrantVeto(
@@ -269,19 +272,16 @@ describe('@kernel C56-M2B non-REST sibling grant scope', () => {
     assert.equal(verdict([s2, org], p2).confirmed, false)
   })
 
-  it('grant vetoes carry typed provenance (run_wide / in_window)', () => {
+  it('grant vetoes stamp no hollow provenance; the issuing exchange id travels in reason', async () => {
     const v = verdict([perms({ id: 'doc_3999', userId: 'usr_77' })])
-    assert.deepEqual(
-      { scope: v.evidence.grantScope, ids: v.evidence.grantExchangeIds },
-      { scope: 'run_wide', ids: ['perm'] },
-    )
-    const g = perms({ id: 'doc_3999' })
-    const base: Verdict = { confirmed: false, evidence: {} }
-    const fid = `${g.exchangeId}#${g.seq}`
-    assert.equal(withGrant(base, [g], [], fid).evidence.grantScope, 'in_window')
-    assert.deepEqual(withGrant(base, [], [g], fid).evidence, {
-      grantScope: 'run_wide',
-      grantExchangeIds: ['perm'],
-    })
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.deepEqual(v.evidence, {})
+    assert.equal(v.reason, 'intervening_share_or_grant: run-wide grant perm')
+    const mod: object = await import('../src/server/kernel/oracles/tenancy-prior-grant-scope.ts')
+    assert.equal('withGrant' in mod, false)
+    // Compile-time pin: the canary evidence carries no grant provenance fields.
+    type NoProvenance = Extract<keyof TenancyCanaryEvidence, 'grantScope' | 'grantExchangeIds'>
+    const none: [NoProvenance] extends [never] ? true : false = true
+    assert.equal(none, true)
   })
 })

@@ -510,34 +510,8 @@ export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: obje
         ...v,
         confirmed: false,
         rejectedBy: 'intervening_share_or_grant',
-        evidence: {
-          ...v.evidence,
-          ...ev,
-          grantScope: 'run_wide',
-          grantExchangeIds: [hit.exchangeId],
-        },
+        evidence: { ...v.evidence, ...ev },
         reason: `intervening_share_or_grant: run-wide grant ${hit.exchangeId}`,
       }
     : v
-}
-
-/** C56-M2B: typed provenance of an `intervening_share_or_grant` veto (proof window vs run-wide host fact log). */
-export interface GrantProvenance {
-  readonly grantScope?: 'in_window' | 'run_wide'
-  readonly grantExchangeIds?: readonly string[]
-}
-/** Stamp grant provenance for issuing fact `factId`: `in_window` when the proof window holds it, else `run_wide`. */
-export function withGrant<V extends { evidence: GrantProvenance }>(
-  v: V,
-  window: readonly OracleExchangeLike[],
-  run: readonly OracleExchangeLike[],
-  factId: string,
-): V {
-  const w = window.find(x => oracleFactId(x) === factId),
-    ex = w ?? run.find(x => oracleFactId(x) === factId)
-  const grantScope = w ? 'in_window' : 'run_wide'
-  return {
-    ...v,
-    evidence: { ...v.evidence, grantScope, grantExchangeIds: [ex?.exchangeId ?? factId] },
-  }
 }
