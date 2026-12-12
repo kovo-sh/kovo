@@ -46,6 +46,7 @@ import {
   balanceShardsByCapacity,
   predictFastSuiteMs,
   readGateTimings,
+  readShard1PreloadMs,
 } from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
@@ -344,12 +345,13 @@ function predictSavings(
   deps: ShardedGateDeps,
   selection: GateSelection,
   timings: ReadonlyMap<string, number>,
+  preloadMs: number,
   capacity: number,
 ): { singleMs: number; shardedMs: number } {
   if (selection.kind !== 'selected' || selection.files.length < SHARD_MIN_NODES)
     return { singleMs: 0, shardedMs: 0 }
   try {
-    return predictFastSuiteMs(selection.files, capacity, SHARD_MIN_NODES, timings)
+    return predictFastSuiteMs(selection.files, capacity, SHARD_MIN_NODES, timings, preloadMs)
   } catch (err) {
     deps.log(`merge-batch: sharded gate savings unpredictable (${errLine(err)}); no demand wait`)
     return { singleMs: 0, shardedMs: 0 }
@@ -375,6 +377,7 @@ async function placeWithDemandWait(
   const t0 = deps.now()
   const selection = await select()
   const timings = selection.kind === 'selected' ? readGateTimings(req.timingsPath) : new Map()
+  const preloadMs = selection.kind === 'selected' ? readShard1PreloadMs(req.timingsPath) : 0
   let round = first
   let capacity: number | null = null
   let predicted: { singleMs: number; shardedMs: number } | null =
@@ -384,7 +387,7 @@ async function placeWithDemandWait(
     const best: number | null = round.nodes[0]?.capacity ?? capacity
     if (best !== null && best !== capacity) {
       capacity = best
-      predicted = predictSavings(deps, selection, timings, best)
+      predicted = predictSavings(deps, selection, timings, preloadMs, best)
     }
     bound = predicted
       ? Math.max(0, Math.min(maxMs, predicted.singleMs - predicted.shardedMs))
@@ -506,7 +509,8 @@ async function planSelection(
   let lists: string[][]
   try {
     const timings = readGateTimings(req.timingsPath)
-    lists = balanceShardsByCapacity(files, capacities, timings).map(s => s.files)
+    const preloadMs = readShard1PreloadMs(req.timingsPath) // shard 1 also runs static/tsc (worker-gate --shard 1/K)
+    lists = balanceShardsByCapacity(files, capacities, timings, preloadMs).map(s => s.files)
   } catch (err) {
     return { kind: 'invalid', reason: `shard balancing failed: ${(err as Error).message}` }
   }
