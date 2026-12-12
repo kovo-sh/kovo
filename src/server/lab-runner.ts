@@ -56,6 +56,7 @@ import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
 import { labRunEvent, parseLabCompose, proveLabRuntime, resolveLabBootEnv } from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import { LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
+import type { LabPrimaryData } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
@@ -72,6 +73,7 @@ import type {
   LabTargetHandle,
   LaunchedLabService,
   LaunchLabServiceParams,
+  SeededPersonaSummary,
   StartLabTargetParams,
 } from './runtime/lab/lab-runner-types.ts'
 
@@ -156,7 +158,7 @@ export const MAX_LAB_PIDS_LIMIT = 512
 /** Per-image build deadline when `labConfig.buildTimeoutMs` is unset (each Dockerfile build is bounded separately). */
 const DEFAULT_LAB_BUILD_TIMEOUT_MS = 120_000
 const DEFAULT_LAB_HEALTH_TIMEOUT_MS = 30_000
-/** Whole-boot slack beyond builds + health: image pulls, proxy socket wait, container starts, seed command. */
+/** Whole-boot slack beyond builds + health: image pulls, proxy socket wait, container starts. */
 const LAB_BOOT_OVERHEAD_MS = 120_000
 
 /**
@@ -219,7 +221,7 @@ export class LabRunner extends LabRunnerBase {
   /** Per-run launch profile (FS sentinels + `t=0` boot origins on every service); reused by patch rebuilds. */
   private readonly launchProfiles = new Map<
     string,
-    { fsSentinelMount?: LabFsSentinelMount; bootOrigins: ReadonlyMap<string, string> }
+    { fsSentinelMount?: LabFsSentinelMount; bootOrigins: ReadonlyMap<string, string>; primaryData: LabPrimaryData }
   >()
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
@@ -233,7 +235,13 @@ export class LabRunner extends LabRunnerBase {
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
-    if (!this.launchProfiles.has(runId)) this.launchProfiles.set(runId, { fsSentinelMount, bootOrigins: new Map() })
+    if (!this.launchProfiles.has(runId)) {
+      this.launchProfiles.set(runId, { fsSentinelMount, bootOrigins: new Map(), primaryData: { kind: 'none' } })
+    }
+  }
+
+  protected primaryDataOf(runId: string): LabPrimaryData {
+    return this.launchProfiles.get(runId)?.primaryData ?? { kind: 'none' }
   }
 
   override async stopLabTarget(runId: string): Promise<void> {
@@ -344,17 +352,27 @@ export class LabRunner extends LabRunnerBase {
     const extraInternalEnv: Record<string, string> = {}
     const volumes: string[] = []
     let overlay: LabWritableOverlay | null = null
+    // A patch swap of the primary re-mounts the run's existing data volume (rebuildWithPatch quiesced its writer).
+    const carried = isPrimary && profile?.primaryData.kind === 'volume' ? profile.primaryData : undefined
     if (dbKind) {
+      const volumeNonce = carried?.volumeNonce ?? randomBytes(4).toString('hex')
       overlay = buildWritableDataOverlay({
         kind: dbKind,
         serviceName: service.name,
         runId,
         containerUser,
-        backing: this.env[LAB_DB_VOLUMES_ENV] === '1' ? 'volume' : 'tmpfs',
+        backing: carried || this.env[LAB_DB_VOLUMES_ENV] === '1' ? 'volume' : 'tmpfs',
+        nonce: volumeNonce,
       })
       mountArgs.push(...overlay.mountArgs)
       Object.assign(extraInternalEnv, overlay.env)
-      if (overlay.volumeName) {
+      if (isPrimary && profile) {
+        profile.primaryData = overlay.volumeName
+          ? { kind: 'volume', volumeName: overlay.volumeName, volumeNonce, dataDir: overlay.dataDir }
+          : { kind: 'tmpfs', dataDir: overlay.dataDir }
+      }
+      // A carried volume stays owned by the run state: never re-created, never cleaned up by this launch.
+      if (overlay.volumeName && overlay.volumeName !== carried?.volumeName) {
         await this.docker([
           'volume', 'create',
           '--label', `${LAB_LABELS.lab}=1`,
@@ -486,6 +504,7 @@ export class LabRunner extends LabRunnerBase {
       this.launchProfiles.set(params.runId, {
         ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),
         bootOrigins: new Map(Object.entries(baseUrls)),
+        primaryData: { kind: 'none' },
       })
       const subnetSlot = await createLabNetworkOnSubnetSlot({
         docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length, signal: params.signal,
@@ -577,14 +596,8 @@ export class LabRunner extends LabRunnerBase {
       internalPort = endpoint.port
       healthPath = endpoint.healthPath
 
-      const seededPersonas = await this.runSeedCommand({
-        seedCommand: labConfig.seedCommand,
-        containerName: primaryLaunched.containerName,
-        origin,
-        storage: params.storage,
-        projectId: params.projectId,
-        signal: params.signal,
-      })
+      // Personas come only from a verified `kovo seed apply` generation admitted by the scan (never seeded at boot).
+      const seededPersonas: SeededPersonaSummary[] = []
       provisionLabPersonasAndCustody({
         runId: params.runId,
         seeded: seededPersonas,

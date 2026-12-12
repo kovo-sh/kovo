@@ -194,7 +194,6 @@ export interface V4LabConfig extends Partial<LabConfig> {
     command?: string
     dependsOn?: string[]
   }>
-  seedCommand?: string
   iastEnabled?: boolean
   iastRuntime?: 'node' | 'python' | 'jvm' | 'generic'
 }

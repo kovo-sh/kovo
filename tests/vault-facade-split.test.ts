@@ -18,7 +18,6 @@ const FACADE_VALUE_EXPORTS = [
   'buildSessionFromBrowserBundle',
   'bundleSecrets',
   'createBrowserSessionPersona',
-  'createLabForwarderPersona',
   'createProjectPersona',
   'createSecretNeedleBuilder',
   'deletePersonaCredentialFiles',

@@ -708,7 +708,6 @@
   "tests/lab-rpc-inflight-sentinel-race.test.ts": 400,
   "tests/lab-runner-lifecycle.test.ts": 200,
   "tests/lab-runner-module-split.test.ts": 200,
-  "tests/lab-seeded-persona-forwarder-origin-admission.test.ts": 300,
   "tests/layering-and-static-analysis-architecture.test.ts": 2300,
   "tests/lead-kis-link.test.ts": 500,
   "tests/lead-reverify-server-backed.test.ts": 700,

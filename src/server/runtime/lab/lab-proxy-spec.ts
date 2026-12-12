@@ -44,7 +44,6 @@ export interface LabConfig {
   cpus?: string
   pidsLimit?: number
   services?: LabServiceSpec[]
-  seedCommand?: string
   iastEnabled?: boolean
   iastRuntime?: 'node' | 'python' | 'jvm' | 'generic'
 }

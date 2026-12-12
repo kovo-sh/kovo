@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { isLocalLabAllowed, resolveSafetyConfig } from '../../core/config/index.ts'
 import {
   ContainerSupervisor,
@@ -10,15 +9,8 @@ import type {
   LabRecoveryResult,
   PersistedLabContainerRef,
 } from '../sandbox/container-supervisor.ts'
-import {
-  parseSeededPersonasFromStdout,
-  validateLabRunId,
-  waitForHealthCheck,
-  writeLabProxyTarget,
-} from '../../lab-proxy.ts'
+import { validateLabRunId, waitForHealthCheck, writeLabProxyTarget } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
-import { createLabForwarderPersona, listProjectPersonas } from '../../boundary/custody/vault.ts'
-import type { Store } from '../../store.ts'
 import { withLabExclusiveLease } from './lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from './lab-runner-repo-sandbox.ts'
 import type {
@@ -26,8 +18,8 @@ import type {
   LabTargetHandle,
   LaunchedLabService,
   LaunchLabServiceParams,
-  SeededPersonaSummary,
 } from './lab-runner-types.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 /** Compose socket-proxy service host (README topology: `DOCKER_HOST=tcp://docker-proxy:2375`). */
 const COMPOSE_DOCKER_PROXY_HOST = 'docker-proxy'
@@ -92,7 +84,34 @@ export function assertLabRunnerAllowed(environment: string): void {
   assertLocalLabOptIn()
 }
 
-/** Shared LabRunner state, seeding, patch rebuild, and supervisor delegation; launch/start live in the facade. */
+/**
+ * Where a run's primary service writes its DB state, recorded at primary launch. `volume` = per-run named volume
+ * (carried across patch swaps); `tmpfs` = ephemeral data dir (dies with its container); `none` = the primary holds no
+ * DB state (sidecar DBs are never swapped by a patch rebuild).
+ */
+export type LabPrimaryData =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'volume'
+      readonly volumeName: string
+      readonly volumeNonce: string
+      readonly dataDir: string
+    }
+  | { readonly kind: 'tmpfs'; readonly dataDir: string }
+
+/** Patch-rebuild telemetry on the run's event stream (the active run keeps the boot `Store` as its container store). */
+function patchRebuildEvent(
+  storage: LabContainerStore | undefined,
+  runId: string,
+  kind: string,
+  message: string,
+  detail: Record<string, unknown>,
+): void {
+  if (storage && 'event' in storage && typeof storage.event === 'function')
+    storage.event(runId, kind, message, detail)
+}
+
+/** Shared LabRunner state, patch rebuild, and supervisor delegation; launch/start live in the facade. */
 export abstract class LabRunnerBase {
   readonly supervisor: ContainerSupervisor
   protected readonly docker: DockerRunner
@@ -134,68 +153,18 @@ export abstract class LabRunnerBase {
     params: LaunchLabServiceParams,
   ): Promise<LaunchedLabService>
 
-  protected async runSeedCommand(params: {
-    seedCommand?: string
-    containerName: string
-    origin: string
-    storage?: Store
-    projectId?: string
-    signal?: AbortSignal
-  }): Promise<SeededPersonaSummary[]> {
-    const seededPersonas: SeededPersonaSummary[] = []
-    if (!params.seedCommand?.trim()) return seededPersonas
-    const seedSignal = AbortSignal.any([
-      AbortSignal.timeout(30_000),
-      ...(params.signal ? [params.signal] : []),
-    ])
-    const seedStdout = await this.docker(
-      ['exec', params.containerName, 'sh', '-c', params.seedCommand.trim()],
-      seedSignal,
-    )
-    const parsedPersonas = parseSeededPersonasFromStdout(seedStdout)
-    const existingHandles =
-      params.storage && params.projectId
-        ? new Set(listProjectPersonas(params.storage, params.projectId).map(p => p.handle))
-        : new Set<string>()
-
-    for (const p of parsedPersonas) {
-      let personaId: string | undefined
-      if (params.storage && params.projectId && !existingHandles.has(p.handle)) {
-        const created = createLabForwarderPersona(
-          params.storage,
-          {
-            requestId: randomUUID(),
-            projectId: params.projectId,
-            handle: p.handle,
-            roleLabel: p.roleLabel,
-            authKind: p.authKind,
-            headerName: p.headerName,
-            secret: p.secret,
-            canaryMarkers: p.canaryMarkers,
-          },
-          params.origin,
-        )
-        personaId = created.id
-        existingHandles.add(p.handle)
-      }
-      seededPersonas.push({
-        handle: p.handle,
-        roleLabel: p.roleLabel,
-        authKind: p.authKind,
-        // Legacy seed stdout attests no tenancy: unattributed until c57-cutover-lab replaces this parser.
-        tenantRef: null,
-        privilege: null,
-        ...(p.headerName ? { headerName: p.headerName } : {}),
-        ...(personaId ? { personaId } : {}),
-      })
-    }
-    return seededPersonas
-  }
+  /** Where the run's primary writes DB state (recorded by the facade at primary launch). */
+  protected abstract primaryDataOf(runId: string): LabPrimaryData
 
   /**
    * Apply `patchDiff` and swap the run's lab container under the per-run lab exclusivity lease, so no Verify-Fix
    * retest can replay mid-swap. Reentrant: a Gate-6 trial already holding the lease (apply → retest → rollback)
    * rebuilds without re-queueing, and Verify-Fix retests stay blocked until its rollback completes.
+   *
+   * Seeded state: a `volume`-backed primary is quiesced (stopped, sole writer) and its named data volume is carried
+   * into the patched container, so recorded object ids survive the swap byte-identical; a failed swap restarts the
+   * previous container on the same volume. `tmpfs` data cannot outlive its container: the reset is reported
+   * (`lab.patch_rebuild.state_reset`) so the seed owner re-applies the recipe with its `applyKey` (typed fallback).
    */
   async rebuildWithPatch(
     runId: string,
@@ -220,17 +189,46 @@ export abstract class LabRunnerBase {
         const prevBuiltImage = state.builtImages.includes(state.handle.imageName)
           ? state.handle.imageName
           : undefined
+        const data = this.primaryDataOf(runId)
+        switch (data.kind) {
+          case 'volume':
+            await this.docker(['stop', prevContainer], signal)
+            break
+          case 'tmpfs':
+            patchRebuildEvent(
+              state.storage,
+              runId,
+              'lab.patch_rebuild.state_reset',
+              'Primary DB state is tmpfs-backed and resets on the patch swap',
+              { dataDir: data.dataDir, fallback: 'recipe_reapply' },
+            )
+            break
+          case 'none':
+            break
+          default:
+            assertNever(data, 'Unhandled lab primary data')
+        }
+        // Rollback for a carried volume: the previous container resumes on the same (unswapped) volume.
+        const resumePrevious = async (): Promise<void> => {
+          if (data.kind === 'volume') await this.docker(['start', prevContainer])
+        }
 
-        const launched = await this.launchServiceContainer({
-          runId,
-          networkName: state.handle.networkName,
-          sanitizedRepoDir: state.handle.sanitizedRepoDir,
-          service: state.primaryService,
-          labConfig: state.labConfig,
-          isPrimary: true,
-          storage: state.storage,
-          signal,
-        })
+        let launched: LaunchedLabService
+        try {
+          launched = await this.launchServiceContainer({
+            runId,
+            networkName: state.handle.networkName,
+            sanitizedRepoDir: state.handle.sanitizedRepoDir,
+            service: state.primaryService,
+            labConfig: state.labConfig,
+            isPrimary: true,
+            storage: state.storage,
+            signal,
+          })
+        } catch (err) {
+          await resumePrevious()
+          throw err
+        }
 
         writeLabProxyTarget(state.proxyDir, launched.containerName, state.handle.internalPort)
 
@@ -250,8 +248,17 @@ export abstract class LabRunnerBase {
             volumes: launched.volumes,
             images: launched.builtImage ? [launched.imageName] : [],
           })
+          await resumePrevious()
           throw err
         }
+        if (data.kind === 'volume')
+          patchRebuildEvent(
+            state.storage,
+            runId,
+            'lab.patch_rebuild.volume_carried',
+            'Primary DB volume carried across the patch swap',
+            { volumeName: data.volumeName, dataDir: data.dataDir },
+          )
 
         const prevIndex = state.containerNames.indexOf(prevContainer)
         state.containerNames = state.containerNames.filter(c => c !== prevContainer)

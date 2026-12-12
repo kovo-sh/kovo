@@ -106,7 +106,7 @@ test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist c
   assert.equal(storage.project(pubId).sandboxWriteAllowlist[0]?.pathPattern, '/api/orders')
 })
 
-test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Persona Vault + 0 orphans', async t => {
+test('M5-4 LabRunner multi-service --internal stack boots unseeded + 0 orphans', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-docker-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -132,9 +132,6 @@ test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Person
     "  res.end('APP_LIVE')",
     "}).listen(8080, '0.0.0.0')",
   ].join('\n'))
-  writeFileSync(join(repoDir, 'seed.js'), [
-    "console.log(JSON.stringify({ personas: [{ handle: 'seeded_a', roleLabel: 'Tenant A', authKind: 'bearer', secret: 'seeded-secret-a' }] }))",
-  ].join('\n'))
 
   const storage = new Store(join(dir, 'data'))
   t.after(() => storage.close())
@@ -159,7 +156,6 @@ test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Person
         enabled: true,
         internalPort: 8080,
         healthPath: '/health',
-        seedCommand: 'node /app/seed.js',
         services: [
           { name: 'app', image: 'node:24-bookworm-slim', command: 'node /app/app.js', internalPort: 8080, healthPath: '/health' },
           { name: 'sidecar', image: 'node:24-bookworm-slim', command: 'node /app/sidecar.js', internalPort: 9091, healthPath: '/health' },
@@ -170,9 +166,9 @@ test('M5-4 LabRunner multi-service --internal stack + seedCommand -> 0600 Person
 
     assert.equal(handle.containerNames.length, 2)
     assert.equal(await (await fetch(`${handle.origin}/sidecar`)).text(), 'SIDECAR_LIVE')
-    assert.equal(handle.seededPersonas.length, 1)
-    assert.equal(handle.seededPersonas[0].handle, 'seeded_a')
-    assert.equal(listProjectPersonas(storage, projectId).some(p => p.handle === 'seeded_a'), true)
+    // Boot never seeds (no in-container seed command): personas come only from a verified `kovo seed apply` generation.
+    assert.deepEqual(handle.seededPersonas, [])
+    assert.deepEqual(listProjectPersonas(storage, projectId), [])
 
     const broker = new RequestBroker({ rejectUnauthorized: false })
     const traceId = `m5-trace-${randomUUID().slice(0, 8)}`
