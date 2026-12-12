@@ -213,6 +213,8 @@ interface ModeRow {
   readonly aliases?: Readonly<Record<string, readonly string[]>>
   readonly params?: readonly OracleParamSpec[]
   readonly syntax?: OracleModeSyntax
+  /** This mode's persona pairing when it differs from its route's (the route's `personas` is the default). */
+  readonly personas?: PersonaPairing
 }
 /** `route` = `'<canonical> <settlement> <kernelVulnClass>'`. */
 interface RouteRow {
@@ -510,8 +512,7 @@ function compileRegistry(): readonly OracleSpec[] {
     // Load-time invariant: every route documents >= 1 runnable mode contract (help, kovo.d.ts, preflight --mode).
     if (modes.length === 0)
       throw new TypeError(`oracle-spec-registry: route "${canonicalName}" declares no mode row`)
-    const preamble = personaPreamble(personas)
-    const compiled = modes.map(m => compileMode(m, preamble))
+    const compiled = modes.map(m => compileMode(m, personaPreamble(m.personas ?? personas)))
     for (const m of compiled) claim(dialectIds, m.dialectId, 'dialect id')
     return Object.freeze({
       ...row,

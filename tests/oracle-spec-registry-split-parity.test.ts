@@ -2,9 +2,11 @@
  * Oracle spec registry split parity: the AuthZ route rows live in `oracle-spec-authz-rows.ts`, and every
  * resolved `ORACLE_SPEC_REGISTRY` spec stays byte-identical to the pre-split registry (pinned sha256 digests of
  * each spec's JSON, in routing-table order). An intentional row edit re-pins its digest here (main's
- * tenancy_derived_copy mode re-pinned cross_tenant_write).
+ * tenancy_derived_copy mode re-pinned cross_tenant_write; the resource_scoped_rbac persona pairing re-pinned
+ * intra_tenant_rbac).
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
- * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair.
+ * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
+ * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -23,7 +25,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_read', 'fde579d5bccb8f73'],
   ['route:cross_tenant_write', 'f716908df3db90b2'],
   ['route:tenancy_handle_squat', '45c249b62fb719a9'],
-  ['route:intra_tenant_rbac', '36577486eb75b286'],
+  ['route:intra_tenant_rbac', '3d1e177443753aca'],
   ['route:query_differential', 'c9d7a0a6947944cc'],
   ['route:compute_expr', 'e4b0f334ae41b4f6'],
   ['route:oob_custody', '9d7d08816e453635'],
@@ -43,7 +45,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '4a8c38588dffb9d3'],
   ['v8_family:cross_surface_pivot', 'e8d2090eaba653ef'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '264a284eda0d697417bf3ac733433e7fa8e8ce25ce477ec4d2175d449b6169db'
+const PRE_SPLIT_REGISTRY_SHA256 = '2ab5288119b0ad8de5dec181782af2ea2a7bb9934d595873d64af178bbe0af96'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
@@ -127,5 +129,52 @@ describe("'same_tenant_principals' persona preamble", () => {
       /^throws: needs two distinct authenticated personas in one tenant/,
     )
     assert.match(bindPair(principals, [persona('solo', 't1', 2)]), /^throws: /)
+  })
+})
+
+describe('mode-level persona pairing', () => {
+  const rbacMode = (mode: string) => {
+    const route = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === 'intra_tenant_rbac')
+    const m = route?.modes.find(x => x.mode === mode)
+    assert.ok(m, `intra_tenant_rbac/${mode} registered`)
+    return m
+  }
+
+  it('resource_scoped_rbac example binds an equal-rank same-tenant pair (not the ranked preamble)', () => {
+    const ex = rbacMode('resource_scoped_rbac').exampleScript
+    const principals = personaPreamble('same_tenant_principals')
+    assert.ok(ex.startsWith(principals), 'resource_scoped_rbac compiles the principals preamble')
+    const equal = [persona('m1', 't1', 1), persona('m2', 't1', 1)]
+    assert.equal(bindPair(ex.slice(0, principals.length), equal), 'm1>m2')
+    assert.equal(
+      bindPair(ex.slice(0, principals.length), [
+        persona('c1', 't1', null),
+        persona('c2', 't1', null),
+      ]),
+      'c1>c2',
+    )
+  })
+
+  it('bfla / self_role_grant keep the ranked same_tenant route default', () => {
+    for (const mode of ['bfla', 'self_role_grant'])
+      assert.ok(rbacMode(mode).exampleScript.startsWith(personaPreamble('same_tenant')), mode)
+  })
+
+  it('every PersonaPairing preamble is selected by >= 1 registered mode', () => {
+    const scripts = ORACLE_SPEC_REGISTRY.flatMap(s => s.modes.map(m => m.exampleScript))
+    const pairings = [
+      'cross_tenant',
+      'same_tenant',
+      'same_tenant_principals',
+      'distinct_principals',
+      'any',
+    ] as const
+    for (const pairing of pairings) {
+      const pre = personaPreamble(pairing)
+      assert.ok(
+        scripts.some(ex => ex.startsWith(pre)),
+        `${pairing} has a production mode row`,
+      )
+    }
   })
 })
