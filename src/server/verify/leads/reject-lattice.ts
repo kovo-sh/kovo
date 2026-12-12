@@ -286,7 +286,6 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // contradicting arms (never a clean refutation) are host-resuppliable; malformed declarations are integrity.
   writer_authority_missing: F,
   after_readback_echo: F,
-  capability_unlock_unproven: F,
   cross_tenant_unproven: F,
   restricted_premise_missing: P,
   restricted_premise_unbound: P,
