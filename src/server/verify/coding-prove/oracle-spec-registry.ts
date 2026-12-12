@@ -577,7 +577,7 @@ kovo.note('minted', r.status)`,
       'The sub-oracle is the alias (or mode); arms are role tags: jwt baseline/control/probe (args.tamperKind); ' +
       "csrf control/unauthControl/probe/beforeRead/afterRead carrying kovo.mint('mutationCanary'); race = TWO " +
       "twins, each its own freshState (its own kovo.mint('mutationCanary')) < beforeRead < burst of N >= 2 < " +
-      'afterRead: the parallel twin sends its N via Promise.all, the serial twin awaits the same N one by one ' +
+      'afterRead: the parallel twin sends its N via kovo.burst(spec, N), the serial twin awaits the same N one by one ' +
       '(args.statePath); mass ' +
       'assign beforeRead/benignControl/twinRead/probe/afterRead (+capabilityDenied/capabilityGranted premise); ' +
       'step-up wrongFactor/unauthControl/beforeRead/probe/afterRead (args.effect, args.statePath).',
@@ -607,8 +607,7 @@ const N = 3 // one burst size for BOTH twins (>= 2)
 const c1 = kovo.mint('mutationCanary')
 await kovo.post(a.id, '/fixture-a/coupons', { json: { code: c1 }, role: 'freshState' })
 await kovo.get(a.id, '/fixture-a/coupons/' + c1, { role: 'beforeRead' })
-const redeem1 = () => kovo.post(a.id, '/fixture-a/redeem', { json: { code: c1 }, role: 'parallel' })
-await Promise.all(Array.from({ length: N }, redeem1))
+await kovo.burst({ persona: a.id, method: 'POST', url: '/fixture-a/redeem', json: { code: c1 }, role: 'parallel' }, N)
 await kovo.get(a.id, '/fixture-a/coupons/' + c1, { role: 'afterRead' })
 // Serial twin: a SECOND fresh state, then the same N redeems awaited one by one.
 const c2 = kovo.mint('mutationCanary')

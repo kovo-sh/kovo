@@ -48,6 +48,7 @@ import {
   proveWireBodyRequestText,
   proveWireBodyTranscript,
   rememberProveWireBody,
+  type ProveWireBody,
 } from './prove-wire-body.ts'
 import {
   normalizeProveWsCall,
@@ -117,6 +118,54 @@ export async function dispatchExchange(
   rawReq: ProveHttpRequest,
   followRedirects = false,
 ): Promise<RecordedRoundExchange> {
+  const prepared = await prepareExchange(core, state, requestedPersona, rawReq, followRedirects)
+  let res: RuntimeHttpResponse
+  try {
+    // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
+    // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
+    const quiesce = await roundHopQuiesceOf(
+      core,
+      state,
+      prepared.resolvedUrl.origin,
+      prepared.signal,
+    )
+    res = await sendPreparedExchange(core, state, prepared, quiesce)
+  } catch (err) {
+    throw proveSendFailureOf(err, 'http')
+  }
+  return recordPreparedExchange(core, state, prepared, res)
+}
+
+/** One `kovo.http` request resolved for the wire (handles substituted, scope pinned) but not yet sent. */
+export interface PreparedExchange {
+  readonly persona: string
+  readonly rawReq: ProveHttpRequest
+  readonly followRedirects: boolean
+  readonly signal: AbortSignal
+  readonly method: string
+  readonly rawHeaders: Readonly<Record<string, string>>
+  readonly rawBody: string | undefined
+  readonly wireBody: ProveWireBody | undefined
+  readonly usedHandles: ReadonlySet<string>
+  readonly resolvedHref: string
+  readonly resolvedUrl: URL
+  readonly resolvedHeaders: Readonly<Record<string, string>>
+  readonly resolvedWireBody: ProveWireBody | undefined
+  readonly resolvedBody: string | undefined
+  readonly postRevocation: boolean
+}
+
+/**
+ * Everything a hop does before the wire: persona / scope / redirect checks fail closed here, mint handles resolve, and
+ * a due pre-probe anonymous control is sent. `kovo.burst` prepares EVERY arm before it releases any of them.
+ */
+export async function prepareExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  requestedPersona: string,
+  rawReq: ProveHttpRequest,
+  followRedirects: boolean,
+): Promise<PreparedExchange> {
   if (followRedirects && !state.explore) {
     throw new ProveSandboxApiMisuseError(
       'kovo.http: followRedirects is explore-only; a proof exchange pairs one request with its own response',
@@ -173,41 +222,72 @@ export async function dispatchExchange(
     await sendPreProbeAnonControl(core, state, method, resolvedHref, resolvedHeaders, resolvedBody)
   const postRevocation = revocationEventRecorded(state)
   if (postRevocation) core.onCounter?.('coding_prove.temporal_revocation.auto_reauth_disabled')
-  let res: RuntimeHttpResponse
-  try {
-    // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
-    // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
-    const quiesce = await roundHopQuiesceOf(core, state, resolvedUrl.origin, signal)
-    res = await sendThroughThrottle(core, state.clock, signal, () =>
-      core.sendFn(
-        persona,
-        {
-          method,
-          url: resolvedHref,
-          headers: resolvedHeaders,
-          ...(resolvedWireBody ?? {}),
-          ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
-          ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
-          ...(followRedirects ? { followRedirects } : {}),
-          ...(postRevocation ? { disableAutoReauth: true } : {}),
-          session: state.session,
-          ...(quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}),
-        },
-        signal,
-        // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
-        state.explore
-          ? undefined
-          : proveExchangeStamper(
-              core.mintOracle,
-              custodyMintsOf(state, usedHandles),
-              resolvedWireBody?.multipartParts,
-            ),
-      ),
-    )
-  } catch (err) {
-    throw proveSendFailureOf(err, 'http')
+  return {
+    ...{
+      persona,
+      rawReq,
+      followRedirects,
+      signal,
+      method,
+      rawHeaders,
+      rawBody,
+      wireBody,
+      usedHandles,
+    },
+    ...{
+      resolvedHref,
+      resolvedUrl,
+      resolvedHeaders,
+      resolvedWireBody,
+      resolvedBody,
+      postRevocation,
+    },
   }
+}
 
+/** The wire leg of one prepared hop under its resolved quiesce admission (throttle deferrals paced, never failed). */
+export function sendPreparedExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  p: PreparedExchange,
+  quiesce: ProveHopQuiesce,
+): Promise<RuntimeHttpResponse> {
+  return sendThroughThrottle(core, state.clock, p.signal, () =>
+    core.sendFn(
+      p.persona,
+      {
+        method: p.method,
+        url: p.resolvedHref,
+        headers: p.resolvedHeaders,
+        ...(p.resolvedWireBody ?? {}),
+        ...(!p.wireBody && p.resolvedBody !== undefined ? { body: p.resolvedBody } : {}),
+        ...(p.rawReq.skipOrigin !== undefined ? { skipOrigin: p.rawReq.skipOrigin } : {}),
+        ...(p.followRedirects ? { followRedirects: true } : {}),
+        ...(p.postRevocation ? { disableAutoReauth: true } : {}),
+        session: state.session,
+        ...(quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}),
+      },
+      p.signal,
+      // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
+      state.explore
+        ? undefined
+        : proveExchangeStamper(
+            core.mintOracle,
+            custodyMintsOf(state, p.usedHandles),
+            p.resolvedWireBody?.multipartParts,
+          ),
+    ),
+  )
+}
+
+/** Record one answered hop on the round (seq, exchange id, canary attribution, persona custody). */
+export function recordPreparedExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  p: PreparedExchange,
+  res: RuntimeHttpResponse,
+): RecordedRoundExchange {
+  const { persona, rawReq, resolvedUrl, usedHandles } = p
   // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
   const resHeaders: Readonly<Record<string, string>> = res.headers ?? {}
   const resBody = typeof res.body === 'string' ? res.body : ''
@@ -230,16 +310,16 @@ export async function dispatchExchange(
     exchangeId,
     seq,
     origin: resolvedUrl.origin,
-    method,
+    method: p.method,
     path: resolvedUrl.pathname,
     pathAndQuery: `${resolvedUrl.pathname}${resolvedUrl.search}`,
     query: queryRecordOf(resolvedUrl),
     rawRequestUrl: rawReq.url,
-    rawRequestHeaders: rawHeaders,
-    rawRequestBody: rawBody,
-    requestHeaders: resolvedHeaders,
-    requestBody: resolvedBody,
-    requestJson: tryParseJson(resolvedBody),
+    rawRequestHeaders: p.rawHeaders,
+    rawRequestBody: p.rawBody,
+    requestHeaders: p.resolvedHeaders,
+    requestBody: p.resolvedBody,
+    requestJson: tryParseJson(p.resolvedBody),
     status: res.status,
     responseHeaders: resHeaders,
     responseBody: resBody,
@@ -252,7 +332,7 @@ export async function dispatchExchange(
     ...(rawReq.role ? { roleTag: rawReq.role } : {}),
     usedHandles: [...usedHandles],
   }
-  rememberProveWireBody(recorded, resolvedWireBody)
+  rememberProveWireBody(recorded, p.resolvedWireBody)
   state.exchanges.push(recorded)
   return recorded
 }
