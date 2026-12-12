@@ -491,6 +491,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
   },
+  // COHORT-B-N3-HTML-PEER (a): a peer 403 on an unrelated URL (owner-only edit form) is no owner-exclusive canonical witness.
+  'r305-cohort-b-n3-html-peer-unrelated-denial-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-b0', follow: 'fp-b1', readback: 'fp-b2', peer_edit: 'fp-a0', peer_list: 'fp-a0', prb: 'fp-a0' },
+  },
   // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
   'r305-tenancy-html-prg-reissued-id-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
