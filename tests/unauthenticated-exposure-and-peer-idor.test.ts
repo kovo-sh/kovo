@@ -623,7 +623,16 @@ test('R3-05 review: other truncation signals (Link rel=next, total above rows) a
     total: 1,
     next_cursor: null,
   })
-  assert.equal(sig(run(exact)), 'confirmed')
+  // BH91: `total: 1` reads alike to `next_offset: 1` without its key name, so an equal total fails closed too.
+  assert.equal(sig(run(exact)), 'tenancy_canary/missing_attacker_baseline_control')
+  const bare = peerTp()
+  exOf(bare, 'peer_list').body = JSON.stringify({
+    items: [
+      { id: 'fold_b1Zr8', tenant_id: 'tenant-a', name: 'own folder', notes: 'member b folder' },
+    ],
+    next_cursor: null,
+  })
+  assert.equal(sig(run(bare)), 'confirmed')
 })
 
 test('R3-05 review: CWE-306 tenant witness voided by a later object mutation or another tenant reading the object', () => {

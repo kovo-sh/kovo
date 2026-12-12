@@ -223,19 +223,17 @@ const sig = (v: TenancyCanaryVerdict): string =>
   v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 
 test('peer isolation: depth-3 Relay pageInfo.hasNextPage baseline is truncated (reject); the last-page twin confirms', () => {
-  const relay = (hasNextPage: boolean) => ({
-    data: {
-      folders: {
-        edges: [{ node: OWN_FOLDER }],
-        pageInfo: { hasNextPage, endCursor: 'Y3Vyc29yOjE=' },
-      },
-    },
+  const relay = (pageInfo: unknown) => ({
+    data: { folders: { edges: [{ node: OWN_FOLDER }], pageInfo } },
   })
+  const reject = 'tenancy_canary/missing_attacker_baseline_control'
   assert.equal(
-    sig(runCase(peerWithBaseline(relay(true)))),
-    'tenancy_canary/missing_attacker_baseline_control',
+    sig(runCase(peerWithBaseline(relay({ hasNextPage: true, endCursor: 'Y3Vyc29yOjE=' })))),
+    reject,
   )
-  assert.equal(sig(runCase(peerWithBaseline(relay(false)))), 'confirmed')
+  // BH91: a flag's polarity and an end cursor need their key names, so the last-page flag fails closed too.
+  assert.equal(sig(runCase(peerWithBaseline(relay({ hasNextPage: false })))), reject)
+  assert.equal(sig(runCase(peerWithBaseline(relay({ endCursor: null })))), 'confirmed')
 })
 
 test('peer isolation (R3-05 review): a deep auxiliary array never out-counts a total; sibling-edge totalCount twin confirms', () => {
@@ -245,13 +243,24 @@ test('peer isolation (R3-05 review): a deep auxiliary array never out-counts a t
     sig(runCase(peerWithBaseline(masked(40)))),
     'tenancy_canary/missing_attacker_baseline_control',
   )
-  assert.equal(sig(runCase(peerWithBaseline(masked(1)))), 'confirmed')
+  // BH91: a second array may itself be the collection or carry the next link, so even total = rows fails closed.
+  assert.equal(
+    sig(runCase(peerWithBaseline(masked(1)))),
+    'tenancy_canary/missing_attacker_baseline_control',
+  )
+  assert.equal(
+    sig(runCase(peerWithBaseline({ items: [OWN_FOLDER], meta: { facets: {} } }))),
+    'confirmed',
+  )
   const relay = (totalCount: number) => ({
     data: {
       folders: { totalCount, edges: [{ node: OWN_FOLDER }], pageInfo: { hasNextPage: false } },
     },
   })
-  assert.equal(sig(runCase(peerWithBaseline(relay(1)))), 'confirmed')
+  assert.equal(
+    sig(runCase(peerWithBaseline(relay(1)))),
+    'tenancy_canary/missing_attacker_baseline_control',
+  )
   assert.equal(
     sig(runCase(peerWithBaseline(relay(5)))),
     'tenancy_canary/missing_attacker_baseline_control',
@@ -259,21 +268,21 @@ test('peer isolation (R3-05 review): a deep auxiliary array never out-counts a t
 })
 
 test('peer isolation: depth-3 REST meta.pagination.has_more baseline is truncated (reject); the last-page twin confirms', () => {
-  const rest = (has_more: boolean) => ({
-    data: { items: [OWN_FOLDER], meta: { pagination: { has_more, page: 1 } } },
+  const rest = (pagination: unknown) => ({
+    data: { items: [OWN_FOLDER], meta: { pagination } },
   })
-  assert.equal(
-    sig(runCase(peerWithBaseline(rest(true)))),
-    'tenancy_canary/missing_attacker_baseline_control',
-  )
-  assert.equal(sig(runCase(peerWithBaseline(rest(false)))), 'confirmed')
+  const reject = 'tenancy_canary/missing_attacker_baseline_control'
+  assert.equal(sig(runCase(peerWithBaseline(rest({ has_more: true, page: 1 })))), reject)
+  // BH91: `has_more: false` / `page: 1` read alike to `last: false` / `next_page: 1` without key names.
+  assert.equal(sig(runCase(peerWithBaseline(rest({ has_more: false, page: 1 })))), reject)
+  assert.equal(sig(runCase(peerWithBaseline(rest({ next: null, cursor: '' })))), 'confirmed')
 })
 
 test('peer isolation: a has-next-page marker past the registered JSON-walk depth ceiling is truncated (fail closed)', () => {
   // The pagination-marker walk is bounded by the kernel mirror of the registered depth ceiling, never a local constant.
   assert.equal(KERNEL_JSON_WALK_MAX_DEPTH, VERIFY_PAYLOAD_MAX_LEAF_DEPTH)
   // `pageInfo` object sits at object depth `markerDepth` (root = 0, `meta` = 1).
-  const deep = (markerDepth: number, hasNextPage: boolean) => {
+  const deep = (markerDepth: number, hasNextPage: boolean | null) => {
     let o: Record<string, unknown> = { pageInfo: { hasNextPage } }
     for (let d = markerDepth - 1; d >= 2; d -= 1) o = { [`l${d}`]: o }
     return { items: [OWN_FOLDER], meta: o }
@@ -281,10 +290,11 @@ test('peer isolation: a has-next-page marker past the registered JSON-walk depth
   const reject = 'tenancy_canary/missing_attacker_baseline_control'
   const inBound = KERNEL_JSON_WALK_MAX_DEPTH - 1
   assert.equal(sig(runCase(peerWithBaseline(deep(inBound, true)))), reject)
-  assert.equal(sig(runCase(peerWithBaseline(deep(inBound, false)))), 'confirmed')
+  // BH91: a null marker is the structural clean twin (a flag of either polarity needs its key name).
+  assert.equal(sig(runCase(peerWithBaseline(deep(inBound, null)))), 'confirmed')
   // Past the ceiling the marker is unseen: the page is never treated as complete, whatever the hidden value.
   assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, true)))), reject)
-  assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, false)))), reject)
+  assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, null)))), reject)
 })
 
 // ------------------------------------------------------------------------------------------------
