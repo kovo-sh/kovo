@@ -42,9 +42,9 @@ import {
 } from '../discovery/audit/policy-source-walk.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
+import { ENTRYPOINT_SINK_INDEX_MAX_BYTES } from '../core/budgets/run-safety-budgets-whitebox.ts'
 import {
   buildEntrypointSinkIndex,
-  ENTRYPOINT_SINK_INDEX_MAX_BYTES,
   writeEntrypointSinkIndex,
   type EntrypointSinkIndex,
 } from '../discovery/surface-entrypoint-sink-index.ts'

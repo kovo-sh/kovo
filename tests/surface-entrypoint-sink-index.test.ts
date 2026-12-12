@@ -13,15 +13,16 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import * as whiteboxBudgets from '../src/server/core/budgets/run-safety-budgets-whitebox.ts'
 import type { PolicyModel } from '../src/server/discovery/audit/policy-model-types.ts'
 import {
   buildEntrypointSinkIndex,
   ENTRYPOINT_SINK_INDEX_DOC,
-  ENTRYPOINT_SINK_INDEX_MAX_BYTES,
   publishStagedEntrypointSinkIndex,
   writeEntrypointSinkIndex,
   type EntrypointSinkIndexInput,
 } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
+import * as sinkIndexModule from '../src/server/discovery/surface-entrypoint-sink-index.ts'
 import { createPolyglotSyntaxIndex } from '../src/server/discovery/syntax/index.ts'
 import {
   closePolyglotParseClient,
@@ -146,7 +147,7 @@ function build(over: Partial<EntrypointSinkIndexInput> = {}): { rows: Row[]; tex
     ],
     syntaxFiles: [],
     policy: null,
-    maxBytes: ENTRYPOINT_SINK_INDEX_MAX_BYTES,
+    maxBytes: whiteboxBudgets.ENTRYPOINT_SINK_INDEX_MAX_BYTES,
     shouldStop: () => false,
     ...over,
   })
@@ -281,6 +282,14 @@ describe('surface entrypoint sink index', () => {
     const last = JSON.parse(clipped.text.trim().split('\n').at(-1) ?? '{}') as Row
     assert.equal(last.kind, 'truncated')
     assert.equal(last.budgetId, 'ENTRYPOINT_SINK_INDEX_MAX_BYTES')
+    // R3: the trailer's budgetId resolves to a registered `core/budgets/` ceiling, not a module-local constant.
+    const registered = (whiteboxBudgets as Record<string, unknown>)[String(last.budgetId)]
+    assert.equal(registered, 4 * 1024 * 1024, 'budgetId names a registered core/budgets ceiling')
+    assert.equal(
+      String(last.budgetId) in sinkIndexModule,
+      false,
+      'no module-local duplicate of the ceiling',
+    )
     assert.ok(Number(clipped.counts.droppedRows) > 0)
     const stopped = build({ shouldStop: () => true })
     assert.equal(stopped.rows.length, 0)
@@ -288,7 +297,7 @@ describe('surface entrypoint sink index', () => {
       files: [{ rel: 'a.ts', ext: '.ts', text: EXPRESS }],
       syntaxFiles: [],
       policy: null,
-      maxBytes: ENTRYPOINT_SINK_INDEX_MAX_BYTES,
+      maxBytes: whiteboxBudgets.ENTRYPOINT_SINK_INDEX_MAX_BYTES,
       shouldStop: () => true,
     }).counts
     assert.equal(counts.filesSkipped, 1)
@@ -303,7 +312,7 @@ describe('surface entrypoint sink index', () => {
       files: [{ rel: 'src/routes.ts', ext: '.ts', text: EXPRESS }],
       syntaxFiles: [],
       policy: null,
-      maxBytes: ENTRYPOINT_SINK_INDEX_MAX_BYTES,
+      maxBytes: whiteboxBudgets.ENTRYPOINT_SINK_INDEX_MAX_BYTES,
       shouldStop: () => false,
     })
     writeEntrypointSinkIndex(index, runDir)
