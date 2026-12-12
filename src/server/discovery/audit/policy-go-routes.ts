@@ -10,7 +10,11 @@
  *   - chi `r.Route("/p", func(r chi.Router) { r.Use(mw); r.Get(...) })` (`Use` applies to later registrations);
  *   - Gin / Echo `g := r.Group("/p", mw...); g.GET(...)` (assigned group variables chain their parent prefix);
  *   - chi pathless `r.Group(func(r chi.Router) { r.Use(mw); ... })` and `r.With(mw...)` chains (`.Get`, `.Group`,
- *     `.Route`): middleware is bounded by the func-literal body / the chained call and never leaks to siblings.
+ *     `.Route`): middleware is bounded by the func-literal body / the chained call and never leaks to siblings;
+ *   - gorilla/mux builder chains: `sub := r.PathPrefix("/p").Subrouter()` (also `Path(...)`, `NewRoute()`) binds a
+ *     child router carrying the parent prefix + middleware, `sub.Use(mw...)` guards later registrations on `sub` and
+ *     its later child subrouters only, and `sub.Path("/x").HandlerFunc(h).Methods("DELETE")` /
+ *     `sub.HandleFunc("/x", h).Methods("GET", "POST")` bind one route per declared method (none declared -> `ANY`).
  *
  * Router bindings are lexically scoped: every closure parameter shadows the outer binding of the same name, and a
  * `Use` re-binds its receiver only in the current block. Local middleware aliases (`guard := mw.SomethingAdmin(cfg)`)
@@ -42,21 +46,31 @@ export type GoRolesOf = (calleeIdents: readonly string[], argText: string) => re
 export type GoLowerRole = (word: string) => boolean
 
 type CallExpr = Extract<Expr, { kind: 'call' }>
+/** Handler step of a mux builder chain and the router state (prefix after path matchers) it registers on. */
+interface MuxHandler {
+  readonly call: CallExpr
+  readonly pathArg: boolean
+  readonly router: Router
+}
 interface Router {
   readonly prefix: string
   readonly roles: readonly string[]
 }
 const ROOT: Router = { prefix: '', roles: [] }
-
-const GROUP_METHODS = new Set(['Group', 'Route'])
-const ROUTE_METHODS = new Set(
-  'Get Post Put Patch Delete Head Options Any GET POST PUT PATCH DELETE HEAD OPTIONS Handle HandleFunc'.split(
+/** gorilla/mux route-builder steps: path / method matchers, handler binders, and `Subrouter()` / `NewRoute()`. */
+const MUX_STEPS = new Set(
+  'Path PathPrefix Methods Subrouter NewRoute HandlerFunc Handler HandleFunc Handle Name Schemes Headers Queries'.split(
     ' ',
   ),
 )
+
+const GROUP_METHODS = new Set(['Group', 'Route'])
+const ROUTE_METHODS = new Set(
+  'Get Post Put Patch Delete Head Options Any GET POST PUT PATCH DELETE HEAD OPTIONS'.split(' '),
+)
 /** Parse-admission prefilter: only files spelling a route-method call can bind a route (no parse otherwise). */
 const ROUTE_CALL_TOKEN_RE =
-  /\.\s*(?:Get|Post|Put|Patch|Delete|Head|Options|Any|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Handle|HandleFunc)\s*\(/
+  /\.\s*(?:Get|Post|Put|Patch|Delete|Head|Options|Any|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Handle(?:r?Func|r)?)\s*\(/
 const IDENT_RE = /[A-Za-z_]\w*/g
 const PARAM_SEG_RE = /^(?::|\*|\{|<)/
 
@@ -103,6 +117,16 @@ function identsIn(e: Expr): string[] {
 }
 const stringOf = (e: Expr | undefined): string | undefined =>
   e?.kind === 'string' ? e.value : undefined
+/**
+ * Literal text of a mux path matcher: a string literal, or a `base + "lit"` concatenation whose non-literal leading
+ * operand is a mount base (`webPath + "api"`) contributing no resolvable segment; any other shape is unresolved.
+ */
+const muxPathOf = (e: Expr | undefined): string | undefined => {
+  if (e?.kind !== 'binary' || e.op !== '+') return stringOf(e)
+  const right = stringOf(e.right)
+  if (right === undefined) return undefined
+  return `${e.left.kind === 'string' || e.left.kind === 'binary' ? (muxPathOf(e.left) ?? '') : ''}${right}`
+}
 /** True when a call / route expression contains a route-group call (never a middleware alias definition). */
 const holdsGroupCall = (e: Expr): boolean => {
   let hit = false
@@ -242,6 +266,8 @@ function fileRoutes(
         }
       }
       if (m !== null && GROUP_METHODS.has(m)) return groupCall(e, scope)
+      const mux = muxChain(e, scope)
+      if (mux?.sub === true) return mux.router
       return { prefix: '', roles: roles([e]) }
     }
 
@@ -268,30 +294,85 @@ function fileRoutes(
       return router
     }
 
-    const routeCall = (c: CallExpr, verb: string, scope: RouterScope): void => {
-      if (c.callee.kind !== 'member') return
-      const path = stringOf(c.args[0]?.value)
+    /** Emit one binding per method for a route call (`pathArg`: the first argument is the route path). */
+    const emitRoute = (
+      c: CallExpr,
+      ctx: Router,
+      methods: readonly string[],
+      pathArg: boolean,
+    ): void => {
+      const path = pathArg ? stringOf(c.args[0]?.value) : ''
       const last = c.args.at(-1)?.value
-      if (path === undefined || (path && !path.startsWith('/')) || c.args.length < 2) return
+      if (path === undefined || (path && !path.startsWith('/')) || c.args.length < (pathArg ? 2 : 1))
+        return
       if (last === undefined || last.kind === 'func') return
       const ref = handlerRef(last)
       const symbol = ref?.at(-1)
       if (ref === null || symbol === undefined) return
       const selector = ref.slice(0, -1)
-      const ctx = routerOf(c.callee.object, scope)
-      const own = roles(c.args.slice(1, -1).map(a => a.value))
-      const upper = verb.toUpperCase()
-      out.push({
-        method: upper === 'HANDLE' || upper === 'HANDLEFUNC' ? 'ANY' : upper,
-        path: joinPath(ctx.prefix, path),
-        symbol,
-        ...(selector.length ? { qualifier: selector.at(-1)! } : {}),
-        ...(selector.length >= 2 ? { selector } : {}),
-        roles: uniq([...ctx.roles, ...own]),
-        file: sf.rel,
-        line: c.span.startLine,
-        text: src(c).trim(),
-      })
+      const own = roles(c.args.slice(pathArg ? 1 : 0, -1).map(a => a.value))
+      for (const method of methods)
+        out.push({
+          method,
+          path: joinPath(ctx.prefix, path),
+          symbol,
+          ...(selector.length ? { qualifier: selector.at(-1)! } : {}),
+          ...(selector.length >= 2 ? { selector } : {}),
+          roles: uniq([...ctx.roles, ...own]),
+          file: sf.rel,
+          line: c.span.startLine,
+          text: src(c).trim(),
+        })
+    }
+    const routeCall = (c: CallExpr, verb: string, scope: RouterScope): void => {
+      if (c.callee.kind !== 'member') return
+      emitRoute(c, routerOf(c.callee.object, scope), [verb.toUpperCase()], true)
+    }
+
+    /**
+     * gorilla/mux builder chain rooted at a router receiver: path matchers extend the prefix, `Methods(...)` narrows
+     * the verbs (also for a later `Subrouter()`'s routes), a handler step marks a registration, `Subrouter()` yields a
+     * child router inheriting the receiver's middleware. `null` when the call is no builder step.
+     */
+    const muxChain = (
+      e: CallExpr,
+      scope: RouterScope,
+    ): { router: Router; methods: string[]; handler: MuxHandler | null; sub: boolean } | null => {
+      const steps: { method: string; call: CallExpr }[] = []
+      let cur: Expr = e
+      while (cur.kind === 'call' && cur.callee.kind === 'member' && MUX_STEPS.has(cur.callee.property)) {
+        steps.unshift({ method: cur.callee.property, call: cur })
+        cur = cur.callee.object
+      }
+      // A Route-level handler binder (`HandlerFunc(h)` / `Handler(h)`) needs a preceding route-creating step.
+      const terminal = steps.some(
+        ({ method, call }, i) =>
+          method === 'Subrouter' ||
+          method === 'HandleFunc' ||
+          method === 'Handle' ||
+          ((method === 'HandlerFunc' || method === 'Handler') && i > 0 && call.args.length === 1),
+      )
+      if (!terminal) return null
+      let router = routerOf(cur, scope)
+      const methods: string[] = []
+      let handler: MuxHandler | null = null
+      let sub = false
+      for (const [i, { method, call }] of steps.entries()) {
+        if (method === 'Path' || method === 'PathPrefix') {
+          const p = muxPathOf(call.args[0]?.value)
+          router = { prefix: joinPath(router.prefix, p ?? ''), roles: router.roles }
+        } else if (method === 'Methods') {
+          for (const a of call.args) {
+            const v = stringOf(a.value)
+            if (v !== undefined) methods.push(v.toUpperCase())
+          }
+        } else if ((method === 'HandlerFunc' || method === 'Handler') && i > 0 && call.args.length === 1) {
+          handler = { call, pathArg: false, router }
+        } else if (method === 'HandleFunc' || method === 'Handle') {
+          handler = { call, pathArg: true, router }
+        } else if (method === 'Subrouter') sub = true
+      }
+      return { router, methods: uniq(methods), handler, sub }
     }
 
     const useCall = (c: CallExpr, scope: RouterScope): void => {
@@ -308,6 +389,11 @@ function fileRoutes(
     /** Route-relevant structure of one expression; other calls are searched for nested closures. */
     const visitExpr = (e: Expr, scope: RouterScope): void => {
       if (e.kind === 'call') {
+        const mux = muxChain(e, scope)
+        if (mux?.handler) {
+          const { call, pathArg, router } = mux.handler
+          return emitRoute(call, router, mux.methods.length ? mux.methods : ['ANY'], pathArg)
+        }
         const m = methodOf(e)
         if (m !== null && GROUP_METHODS.has(m)) return void groupCall(e, scope)
         if (m !== null && ROUTE_METHODS.has(m)) return routeCall(e, m, scope)
@@ -336,6 +422,9 @@ function fileRoutes(
       const m = v.kind === 'call' ? methodOf(v) : null
       if (target !== null && (m === 'With' || GROUP_METHODS.has(m ?? '')))
         return scope.set(target, routerOf(v, scope))
+      const mux = target !== null && v.kind === 'call' ? muxChain(v, scope) : null
+      if (target !== null && mux?.sub === true && mux.handler === null)
+        return scope.set(target, mux.router)
       return visitExpr(v, scope)
     }
     const walkBlock = (stmts: readonly Stmt[], scope: RouterScope): void => {
