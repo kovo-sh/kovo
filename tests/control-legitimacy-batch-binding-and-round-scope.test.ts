@@ -146,6 +146,9 @@ test('an issued value moved into a header, or never sent by the control, still r
       requestHeaders: { accept: 'application/json', authorization: `Bearer ${LINK}` },
     }),
     anon('prb', `/s/${LINK}?access_token=${ISSUED}`, 200),
+    // R3-05 review: the control addressed the issued link in its path, the probe carries it only as a query value
+    // on another object (never a shared address of both arms).
+    anon('prb', `/s/lnk-9a03c7e21f6b4d58?share=${LINK}`, 200),
   ]) {
     const res = priorCredVerdict(probe)
     assert.equal(res.ok, false)
