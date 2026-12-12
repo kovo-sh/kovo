@@ -62,6 +62,13 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# Every child runs under this `node` (process.execPath): upgrade an off-pin node to the mise.toml-pinned install, then
+# any remaining mismatch fails closed with NODE_RUNTIME_MISMATCH (exit 78), never as a test FAIL; a host without the
+# pinned install prints one NODE_RUNTIME_PIN_UNENFORCED line (scripts/lib/node-runtime-pin.mts).
+# shellcheck source=lib/prefer-mise-node.sh
+. scripts/lib/prefer-mise-node.sh
+prefer_mise_node
+node scripts/lib/node-runtime-pin.mts || exit $?
 
 QUARANTINE_PATH=""
 SUITES_ONLY=0
@@ -356,8 +363,10 @@ if (!process.env.KOVO_SUITE_STATE_ROOT) process.on('exit', () => rmSync(suiteSta
 const freshSuiteState = () => mkdtempSync(join(suiteStateRoot, 's-'))
 
 const {
+  autoQuarantineErrors,
   DEFAULT_STREAM_BACKLOG_REL,
   isCoreGateInvariantTestFile,
+  isAutoQuarantineEntry,
   isExplicitVerdictQuarantineEntry,
   isGenericTriageOwner,
   isKernelOrCriticalTestFile,
@@ -688,11 +697,21 @@ if (quarantinePath) {
           errors.push(`${quarantinePath}: entries must be an array`)
         } else {
           totalQuarantinedCases = parsed.entries.length
-          if (maxQuarantinedCases !== null && parsed.entries.length > maxQuarantinedCases) {
+          // FLAKY-TESTS rule c: merge-batch auto (flaky, <=24h) entries skip the manual cap; expired ones fail the gate.
+          const manualCases = parsed.entries.filter(e => !isAutoQuarantineEntry(e)).length
+          if (maxQuarantinedCases !== null && manualCases > maxQuarantinedCases) {
             errors.push(
-              `${quarantinePath}: quarantine cap exceeded (${parsed.entries.length} entries > maxQuarantinedCases=${maxQuarantinedCases}); fix or remove existing quarantined tests instead of growing the cap`,
+              `${quarantinePath}: quarantine cap exceeded (${manualCases} entries > maxQuarantinedCases=${maxQuarantinedCases}); fix or remove existing quarantined tests instead of growing the cap`,
             )
           }
+          const nowEnv = (process.env.FAST_TEST_NOW || '').trim()
+          const absTestOf = f => (isDefaultTestsDir ? resolve(repoRoot, f) : join(testsDirAbs, f.replace(/^tests\//, '')))
+          const autoCtx = {
+            label: quarantinePath,
+            nowMs: nowEnv && Number.isFinite(Date.parse(nowEnv)) ? Date.parse(nowEnv) : Date.now(),
+            isKernelTest: f => isKernelOrCriticalTestFile(f) || (existsSync(absTestOf(f)) && readTestFileTags(absTestOf(f)).kernel),
+          }
+          for (const e of parsed.entries) if (isAutoQuarantineEntry(e)) errors.push(...autoQuarantineErrors(e, autoCtx))
           if (!isValidIsoDate(todayStr)) {
             errors.push(`Invalid --now date '${todayStr}' (expected YYYY-MM-DD)`)
           }
@@ -841,6 +860,7 @@ if (quarantinePath) {
                     expires,
                     triageClass: triageClass || undefined,
                     assertionKind: assertionKind || undefined,
+                    auto: isAutoQuarantineEntry(e),
                   })
                 }
               }
@@ -2001,7 +2021,8 @@ if (filesWithNowPassing.length > 0) {
       const firstRun = filesWithNowPassing[sIdx++]
       const secondRun = await runOne(firstRun.file)
       for (const entry of firstRun.nowPassingQuarantined) {
-        if (secondRun.passingSet.has(entry.testName)) {
+        // A flaky auto entry passing 2/2 is expected (it fails sometimes); it retires by its <=24h expiry instead.
+        if (secondRun.passingSet.has(entry.testName) && !entry.auto) {
           staleEntries.push({
             file: entry.file,
             testName: entry.testName,

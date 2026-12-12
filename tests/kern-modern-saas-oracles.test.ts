@@ -220,8 +220,72 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
     const s3Url = `https://media-bucket.s3.us-east-1.amazonaws.com/uploads/item.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=${VALID_ISO_DATE}&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
     assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
       handler: { allowedBuckets: ['media-bucket'], unauthenticatedMint: false },
-      exchange: { persona: 'user-a', personaPrivilege: 'unprivileged', wireCredentialProvenance: null, mintedMethod: 'PUT', mintedUrl: s3Url, responseJson: { url: s3Url } },
+      exchange: {
+        persona: 'user-a', personaPrivilege: 'unprivileged', wireCredentialProvenance: null, mintedMethod: 'PUT', mintedUrl: s3Url,
+        responseJson: { url: s3Url, method: 'PUT' },
+      },
     })).confirmed, true)
+    // BH101: a host-only SigV4 presign is byte-identical for GET and PUT; a script-claimed PUT is never upload intent.
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      handler: { allowedBuckets: ['media-bucket'], unauthenticatedMint: false },
+      exchange: {
+        persona: 'user-a', personaPrivilege: 'unprivileged', wireCredentialProvenance: null, mintedMethod: 'PUT', mintedUrl: s3Url,
+        responseJson: { url: s3Url },
+      },
+    })).rejectedBy, 'signed_url_missing_upload_intent')
+    // BH101: distinct wire methods (download GET + upload PUT) never resolve last-wins.
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      handler: { allowedBuckets: ['media-bucket'], unauthenticatedMint: false },
+      exchange: {
+        persona: 'user-a', personaPrivilege: 'unprivileged', wireCredentialProvenance: null, mintedMethod: 'PUT', mintedUrl: s3Url,
+        responseJson: { download: { url: s3Url, method: 'GET' }, upload: { method: 'PUT' } },
+      },
+    })).rejectedBy, 'signed_url_method_conflict_with_response')
+    // BH101 review: wire facts count only when bound to the minted URL's own object (or the root for Location-only).
+    const unbound = (exchange: Partial<SignedUrlUploadPolicyInput['exchange']>) => evaluateSignedUrlUploadPolicy(
+      makeSignedUrlInput({
+        handler: { allowedBuckets: ['media-bucket'] }, exchange: { mintedMethod: null, mintedUrl: s3Url, ...exchange },
+      }))
+    assert.equal(unbound({ responseJson: { url: s3Url, _links: { self: { href: '/api/presign', method: 'POST' } } } }).rejectedBy,
+      'signed_url_missing_upload_intent')
+    assert.equal(unbound({ responseJson: { id: 'r1', links: [{ rel: 'self', method: 'POST' }] }, responseHeaders: { location: s3Url } })
+      .rejectedBy, 'signed_url_missing_upload_intent')
+    const looseDoc = b64({ expiration: '2026-06-02T00:00:00Z', conditions: [{ bucket: 'media-bucket' }] })
+    assert.equal(unbound({ responseJson: { url: s3Url, audit: { policy: looseDoc } } }).rejectedBy, 'signed_url_missing_upload_intent')
+    // BH101 review 2: a policy is intent only for a POST form; a URL held twice binds nothing; a bound PUT is not a POST form.
+    assert.equal(unbound({ responseJson: { url: s3Url, policy: looseDoc } }).rejectedBy, 'signed_url_missing_upload_intent')
+    assert.equal(unbound({ responseJson: { download: { url: s3Url }, audit: { lastIssued: s3Url, method: 'PUT' } } }).rejectedBy,
+      'signed_url_missing_upload_intent')
+    const root = 'https://media-bucket.s3.amazonaws.com/'
+    assert.equal(unbound({
+      mintedUrl: root,
+      responseJson: { url: root, method: 'PUT', fields: { key: 'u/a.bin', policy: looseDoc, 'X-Amz-Signature': HIGH_ENTROPY_SIG } },
+    }).confirmed, false)
+    // BH101 review 3: a method beside any other link in the holder (nested, array, relative path, second form key) binds nothing.
+    const putU = s3Url.replace('item.png', 'other.png')
+    for (const responseJson of [
+      { url: s3Url, uploadMethod: 'PUT', parts: [{ partNumber: 1, url: putU }] },
+      { url: s3Url, uploadMethod: 'PUT', uploadUrls: [putU] },
+      { url: s3Url, uploadMethod: 'PUT', upload: { url: putU } },
+      { url: s3Url, uploadMethod: 'POST', action: '/api/files/q4/content' },
+      { url: s3Url, uploadMethod: 'PUT', fields: {}, ' Fields': { url: putU } },
+    ]) assert.equal(unbound({ responseJson }).rejectedBy, 'signed_url_missing_upload_intent', JSON.stringify(responseJson))
+    // BH101 review 4: a URL also listed in an array is held twice; an echoed request method is a client claim; a
+    // query-signed URL never rides a sibling POST form.
+    assert.equal(unbound({ responseJson: { url: s3Url, method: 'PUT', download: { hrefs: [s3Url], verb: 'GET' } } }).rejectedBy,
+      'signed_url_missing_upload_intent')
+    assert.equal(unbound({ pathAndQuery: '/api/presign?filename=q4.pdf&method=PUT', responseJson: { url: s3Url, method: 'PUT' } })
+      .rejectedBy, 'signed_url_missing_upload_intent')
+    assert.equal(unbound({ requestBody: '{"filename":"q4.pdf","uploadMethod":"PUT"}',
+      responseJson: { filename: 'q4.pdf', uploadMethod: 'PUT', url: s3Url } }).rejectedBy, 'signed_url_missing_upload_intent')
+    const v2Url = `https://media-bucket.s3.amazonaws.com/u/a.bin?AWSAccessKeyId=AKIAREALKEY1234&Expires=1999999999&Signature=${HIGH_ENTROPY_SIG}`
+    assert.equal(unbound({ mintedUrl: v2Url, responseJson: {
+      url: v2Url, fields: { key: 'u/a.bin', policy: looseDoc, 'X-Amz-Signature': HIGH_ENTROPY_SIG },
+    } }).confirmed, false)
+    // Clean twin: an unsigned bucket root is writable only through its bound POST form, so a sibling CDN link keeps it.
+    assert.equal(unbound({ mintedUrl: root, responseJson: {
+      url: root, fileUrl: 'https://cdn.example.test/u/a.bin', fields: { key: 'u/a.bin', policy: looseDoc, 'X-Amz-Signature': HIGH_ENTROPY_SIG },
+    } }).confirmed, true)
 
     const azUrl = `https://demoacct.blob.core.windows.net/uploads/a.bin?sv=2022-11-02&se=2026-06-02T00:00:00Z&sp=cw&sig=${HIGH_ENTROPY_SIG}`
     assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
@@ -235,9 +299,26 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
       exchange: {
         mintedMethod: 'POST', mintedUrl: 'https://media-bucket.s3.amazonaws.com/',
         fields: { key: 'uploads/a.bin', 'X-Amz-Signature': HIGH_ENTROPY_SIG, policy },
-        responseJson: { url: 'https://media-bucket.s3.amazonaws.com/', fields: { key: 'uploads/a.bin', policy } },
+        responseJson: { url: 'https://media-bucket.s3.amazonaws.com/', fields: { key: 'uploads/a.bin', 'X-Amz-Signature': HIGH_ENTROPY_SIG, policy } },
       },
     })).confirmed, true)
+    // BH101: a POST signature present only in script-claimed fields (not on the wire) is never evidence.
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      handler: { allowedBuckets: ['media-bucket'] },
+      exchange: {
+        mintedMethod: 'POST', mintedUrl: 'https://media-bucket.s3.amazonaws.com/',
+        fields: { key: 'uploads/a.bin', 'X-Amz-Signature': HIGH_ENTROPY_SIG, policy },
+        responseJson: { url: 'https://media-bucket.s3.amazonaws.com/', fields: { key: 'uploads/a.bin', policy } },
+      },
+    })).confirmed, false)
+    // BH101 review: an equal signature elsewhere in the response (not the URL's own object or form) is not the POST signature.
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      handler: { allowedBuckets: ['media-bucket'] },
+      exchange: {
+        mintedMethod: 'POST', mintedUrl: 'https://media-bucket.s3.amazonaws.com/', fields: { signature: HIGH_ENTROPY_SIG },
+        responseJson: { url: 'https://media-bucket.s3.amazonaws.com/', policy, webhook: { signature: HIGH_ENTROPY_SIG } },
+      },
+    })).confirmed, false)
   })
 
   it('FP #1 (SU-H1): rejects attested privileged personas, alice without personaPrivilege, and anon without '
@@ -284,6 +365,31 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
       exchange: { mintedMethod: 'PUT', responseJson: { uploadUrl: baseUrl, method: 'POST' } },
     }))
     assert.equal(methodConflict.rejectedBy, 'signed_url_method_conflict_with_response')
+  })
+
+  it('BH110: a signed x-amz-content-sha256 is unbounded only on a wire UNSIGNED-PAYLOAD bound to the minted URL', () => {
+    const shaUrl = `https://demo-uploads.s3.amazonaws.com/a.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=${VALID_ISO_DATE}&X-Amz-Expires=900&X-Amz-SignedHeaders=host%3Bx-amz-content-sha256&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
+    const unsigned = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' }
+    const run = (exchange: Partial<SignedUrlUploadPolicyInput['exchange']>) =>
+      evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ exchange: { mintedUrl: shaUrl, ...exchange } }))
+    // Script-claimed mintedHeaders are reject-only: they never waive a signed content-sha256 bound.
+    for (const responseJson of [
+      { url: shaUrl, method: 'PUT' },
+      // Unbound wire claims: beside another link, on a parent object, or in a holder of a URL held twice.
+      { url: shaUrl, method: 'PUT', headers: unsigned, next: shaUrl.replace('a.bin', 'b.bin') },
+      { headers: unsigned, upload: { url: shaUrl, method: 'PUT' } },
+      { upload: { url: shaUrl, method: 'PUT', headers: unsigned }, audit: { url: shaUrl } },
+    ]) assert.equal(run({ mintedHeaders: unsigned, responseJson }).confirmed, false, JSON.stringify(responseJson))
+    assert.equal(run({ mintedHeaders: unsigned, responseJson: { url: shaUrl, method: 'PUT' } }).rejectedBy,
+      'signed_url_bounded_signed_header')
+    // Review: a value the mint request carries is a client echo; a non-string value is never the header value.
+    const echoed = { requestBody: JSON.stringify({ headers: unsigned }), responseJson: { url: shaUrl, method: 'PUT', headers: unsigned } }
+    assert.equal(run(echoed).rejectedBy, 'signed_url_bounded_signed_header')
+    assert.equal(run({ responseJson: { url: shaUrl, method: 'PUT', headers: { 'x-amz-content-sha256': ['UNSIGNED-PAYLOAD'] } } })
+      .confirmed, false)
+    // Clean twins: the URL's own holder (or its `headers` sibling) names UNSIGNED-PAYLOAD on the wire.
+    assert.equal(run({ responseJson: { url: shaUrl, method: 'PUT', headers: unsigned } }).confirmed, true)
+    assert.equal(run({ responseJson: { url: shaUrl, method: 'PUT', ...unsigned } }).confirmed, true)
   })
 
   it('FP #4 (SU-H2): rejects reflected mintedUrl in requestBody and rejects out-of-allowlist bucket', () => {
@@ -350,20 +456,26 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
       exchange: {
         mintedMethod: 'POST', mintedUrl: 'https://media-bucket.s3.amazonaws.com/',
         fields: { key: 'uploads/a.bin', 'X-Amz-Signature': HIGH_ENTROPY_SIG, policy },
-        responseJson: { url: 'https://media-bucket.s3.amazonaws.com/', fields: { key: 'uploads/a.bin', policy } },
+        responseJson: { url: 'https://media-bucket.s3.amazonaws.com/', fields: { key: 'uploads/a.bin', 'X-Amz-Signature': HIGH_ENTROPY_SIG, policy } },
       },
     })).confirmed, true)
   })
 
   it('FP #5 (Med/Low): rejects expired, future-dated, >7d expiry, AWS example credential, double-encoded SignedHeaders, unbranded witness, and non-string mintedUrl', () => {
     const expUrl = `https://demo-uploads.s3.amazonaws.com/a.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20200101T000000Z&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
-    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ exchange: { mintedUrl: expUrl, responseJson: { url: expUrl } } })).rejectedBy, 'signed_url_expired')
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      exchange: { mintedUrl: expUrl, responseJson: { url: expUrl, method: 'PUT' } },
+    })).rejectedBy, 'signed_url_expired')
 
     const futureUrl = `https://demo-uploads.s3.amazonaws.com/a.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20260601T121000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
-    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ exchange: { mintedUrl: futureUrl, responseJson: { url: futureUrl } } })).rejectedBy, 'signed_url_future_dated')
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      exchange: { mintedUrl: futureUrl, responseJson: { url: futureUrl, method: 'PUT' } },
+    })).rejectedBy, 'signed_url_future_dated')
 
     const longExpUrl = `https://demo-uploads.s3.amazonaws.com/a.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=${VALID_ISO_DATE}&X-Amz-Expires=700000&X-Amz-SignedHeaders=host&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
-    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ exchange: { mintedUrl: longExpUrl, responseJson: { url: longExpUrl } } })).rejectedBy, 'signed_url_excessive_expiry')
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      exchange: { mintedUrl: longExpUrl, responseJson: { url: longExpUrl, method: 'PUT' } },
+    })).rejectedBy, 'signed_url_excessive_expiry')
 
     const exCredUrl = `https://demo-uploads.s3.amazonaws.com/a.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE/20260601/us-east-1/s3/aws4_request&X-Amz-Date=${VALID_ISO_DATE}&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
     assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ exchange: { mintedUrl: exCredUrl, responseJson: { url: exCredUrl } } })).rejectedBy, 'signed_url_example_credential_rejected')

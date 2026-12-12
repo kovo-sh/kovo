@@ -22,6 +22,10 @@
  *  - Headless gate floor: GATE_JOB_KINDS on headless nodes are admitted down to HEADLESS_GATE_FLOOR (15% actual
  *    headroom, 4 free cores, 8 GiB free RAM; 4 cores so the 15% ratio binds first on 32-core workers) and prefer any headless node at that floor over `local`.
  *
+ * Per-node gate cap (SCHEDULER-MELTDOWN-FIX c): a GATE_JOB_KINDS job never lands on a node already running
+ * `maxGatesFor(node)` gate leases (MAX_CONCURRENT_GATES_HEADLESS / _INTERACTIVE; `KOVO_MAX_GATES_PER_NODE` overrides
+ * the headless cap). The refusal is the transient `gates_saturated`: the job spills to a sibling or waits.
+ *
  * Admission (`admissionRefusal`): online -> capabilities -> `headlessOnly` kinds never land on interactive nodes
  * (`headless_only`) -> disk floor (pool-disk-quota.mjs `diskAdmission`) -> Docker container ceiling (active ephemeral
  * containers only; resting warm-farm containers do not count).
@@ -29,10 +33,11 @@
  * Selection (`selectNodeForProfile`): highest effectiveFreeRatio among nodes where the job fits; headless-first
  * while a headless node keeps >= HEADLESS_FIRST_MIN_RATIO (the gate floor ratio for gates); near-ties -> fewest slots,
  * LRP, fewest in-flight cores,
- * pool order. Wait reasons: `no_eligible_node` (every node permanently refused), `nodes_unavailable` (nothing
+ * pool order. Wait reasons: `no_eligible_node` (every node permanently refused), `gates_saturated` (no node admitted
+ * and at least one was at its gate cap; no `bestNode`), `nodes_unavailable` (nothing
  * admitted, but some node refused only for a TRANSIENT_REFUSAL_REASONS reason), `pool_saturated` (best capable node
  * below the healthy bar), `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit
- * it now).
+ * it now), `gate_priority` (a fresh merge-gate demand pauses this non-gate job; pool-gate-demand.mts).
  */
 
 import { readFileSync } from 'node:fs'
@@ -41,6 +46,7 @@ import { pathToFileURL } from 'node:url'
 import { HEAVY_KINDS, HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
 import { diskAdmission, dockerAdmission } from './pool-disk-quota.mjs'
 import { JOB_PROFILES, RESERVES } from './pool-profiles.mjs'
+import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 
 export const MIN_HEADROOM = 0.15
 /** A job's predicted cost counts in full until load1 / MemAvailable catch up with it ... */
@@ -72,6 +78,14 @@ export const GATE_JOB_KINDS = Object.freeze(['merge-gate', 'worker-gate', 'kvm-c
  */
 export const HEADLESS_GATE_FLOOR = Object.freeze({ ratio: 0.15, cores: 4, ramGb: 8 })
 /**
+ * Concurrent gate leases one node may hold: a gate suite saturates a worker's cores and disk I/O, so a third
+ * overlapping suite on one headless node (or a second on the interactive desktop) thrashes every suite into timeouts.
+ */
+export const MAX_CONCURRENT_GATES_HEADLESS = 2 // kovo-cap: physical:POOL_HEADLESS_GATE_CONCURRENCY
+export const MAX_CONCURRENT_GATES_INTERACTIVE = 1 // kovo-cap: physical:POOL_INTERACTIVE_GATE_CONCURRENCY
+/** Env override of MAX_CONCURRENT_GATES_HEADLESS (positive integer; anything else fails fast). */
+export const MAX_GATES_PER_NODE_ENV = 'KOVO_MAX_GATES_PER_NODE'
+/**
  * Sharded merge gate (remote-sharded-gate.mts) per-node floor: >= 5% effective headroom after the merge-gate
  * profile lands. Shards run in `kovo-gates.slice` (CPUWeight 400, worker-memcap SLICE_CAPS), which outweighs the
  * coding-worker slice 4:1, so worker load no longer starves a shard; the floor only keeps a fully saturated node
@@ -87,17 +101,24 @@ export const TRANSIENT_REFUSAL_REASONS = Object.freeze([
   'offline',
   'disk_low',
   'containers_saturated',
+  'gates_saturated',
 ])
 /**
  * Transient capacity waits: callers wait / apply their progress floor instead of failing the job.
  * `nodes_unavailable` (no node scores, but at least one was refused only transiently) carries no `bestNode`,
  * so no progress floor or lightweight force can bypass the refusal; callers just re-probe.
  */
+/**
+ * Gate-first admission pause (pool-gate-demand.mts): a fresh merge-gate demand in the lease ledger holds every
+ * non-gate, non-lightweight job. Like `nodes_unavailable` it carries no `bestNode`, so nothing bypasses it.
+ */
 export const CAPACITY_WAIT_REASONS = Object.freeze([
   'pool_saturated',
   'insufficient_cores',
   'insufficient_ram',
   'nodes_unavailable',
+  'gates_saturated',
+  GATE_PRIORITY_REASON,
 ])
 
 const KB_PER_GB = 1024 * 1024
@@ -265,7 +286,9 @@ export function billedProfile(prof, kind) {
         billing: 'io-bound',
       }
     : {}
-  const gate = GATE_JOB_KINDS.includes(kind) ? { headlessFloor: HEADLESS_GATE_FLOOR } : {}
+  const gate = GATE_JOB_KINDS.includes(kind)
+    ? { headlessFloor: HEADLESS_GATE_FLOOR, gateJob: true }
+    : {}
   return Object.freeze({ ...prof, ...io, ...gate })
 }
 
@@ -281,8 +304,9 @@ function leaseCost(lease) {
 }
 
 /**
- * Fold live pool-leases into `inflightByNode` ({ [node]: { cores, ramGb, jobs } }) with the turbo model: CPU decays
- * to 0 over LAUNCH_CPU_DECAY_MS, RAM follows `inflightWeight`, Claude leases are billed I/O-bound.
+ * Fold live pool-leases into `inflightByNode` ({ [node]: { cores, ramGb, jobs, gates } }) with the turbo model: CPU
+ * decays to 0 over LAUNCH_CPU_DECAY_MS, RAM follows `inflightWeight`, Claude leases are billed I/O-bound. `gates`
+ * counts the node's live GATE_JOB_KINDS leases (the per-node gate cap reads it; no decay: a gate holds its slot).
  */
 export function leaseInflight(leases, now = Date.now()) {
   const out = {}
@@ -290,10 +314,11 @@ export function leaseInflight(leases, now = Date.now()) {
     if (!l?.node) continue
     const age = l.startedAt ? now - Number(l.startedAt) : 0
     const cost = leaseCost(l)
-    const acc = (out[l.node] ??= { cores: 0, ramGb: 0, jobs: 0 })
+    const acc = (out[l.node] ??= { cores: 0, ramGb: 0, jobs: 0, gates: 0 })
     acc.cores += cost.cores * launchCpuWeight(age)
     acc.ramGb += cost.ramGb * inflightWeight(age)
     acc.jobs++
+    if (GATE_JOB_KINDS.includes(l.jobKind)) acc.gates++
   }
   return out
 }
@@ -313,22 +338,58 @@ export function admissionRefusal(node, prof) {
 }
 
 /**
- * Pick the node for one resolved job profile. `inflightByNode` maps node name -> { cores, ramGb, jobs };
+ * Concurrent gate cap of one node: MAX_CONCURRENT_GATES_INTERACTIVE on interactive nodes, else
+ * MAX_CONCURRENT_GATES_HEADLESS or the `KOVO_MAX_GATES_PER_NODE` override (a non-positive-integer value throws).
+ */
+export function maxGatesFor(node, env = process.env) {
+  if (node.interactive) return MAX_CONCURRENT_GATES_INTERACTIVE
+  const raw = env?.[MAX_GATES_PER_NODE_ENV]
+  if (raw === undefined || raw === '') return MAX_CONCURRENT_GATES_HEADLESS
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 1)
+    throw new Error(
+      `pool-headroom: ${MAX_GATES_PER_NODE_ENV} must be a positive integer (got "${raw}")`,
+    )
+  return n
+}
+
+/** `gates_saturated` refusal of a gate job on a node already at its gate cap (null = room for one more gate). */
+function gateCapRefusal(node, prof, inflight, env) {
+  if (!prof.gateJob) return null
+  const activeGates = Number(inflight?.gates) || 0
+  const maxGates = maxGatesFor(node, env)
+  if (activeGates < maxGates) return null
+  return { node: node.name, reason: 'gates_saturated', activeGates, maxGates }
+}
+
+/**
+ * Pick the node for one resolved job profile. `inflightByNode` maps node name -> { cores, ramGb, jobs, gates? }
+ * (`gates` omitted = 0); a `gateJob` profile skips nodes at their gate cap (`gates_saturated`).
  * `lastPlacedAt` maps node name -> epoch ms of its last placement (LRP tie-break).
+ * `gateHold` (pool-gate-demand `gateDemandHold`): the fresh gate demand pausing this job -> `gate_priority` wait.
  * Returns { action: 'place', node, ... } or { action: 'wait', reason, bestHeadroom, bestNode, rejected }.
  */
 export function selectNodeForProfile(
   nodes,
   prof,
   inflightByNode = {},
-  { minHeadroom = MIN_HEADROOM, lastPlacedAt = {} } = {},
+  { minHeadroom = MIN_HEADROOM, lastPlacedAt = {}, gateHold = null, env = process.env } = {},
 ) {
+  if (gateHold) {
+    const pause = { reason: GATE_PRIORITY_REASON, bestHeadroom: null, bestNode: null, rejected: [] }
+    return { action: 'wait', ...pause, gateDemand: gateHold }
+  }
   const rejected = []
   const rows = []
   nodes.forEach((node, order) => {
     const why = admissionRefusal(node, prof)
     if (why) {
       rejected.push({ node: node.name, reason: why })
+      return
+    }
+    const gateCap = gateCapRefusal(node, prof, inflightByNode?.[node.name], env)
+    if (gateCap) {
+      rejected.push(gateCap)
       return
     }
     const h = computeHeadroom(node, inflightByNode?.[node.name])
@@ -346,9 +407,11 @@ export function selectNodeForProfile(
   if (rows.length === 0)
     return {
       action: 'wait',
-      reason: rejected.some(r => TRANSIENT_REFUSAL_REASONS.includes(r.reason))
-        ? 'nodes_unavailable'
-        : 'no_eligible_node',
+      reason: rejected.some(r => r.reason === 'gates_saturated')
+        ? 'gates_saturated'
+        : rejected.some(r => TRANSIENT_REFUSAL_REASONS.includes(r.reason))
+          ? 'nodes_unavailable'
+          : 'no_eligible_node',
       bestHeadroom: null,
       bestNode: null,
       rejected,

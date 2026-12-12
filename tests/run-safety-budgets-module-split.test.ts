@@ -92,6 +92,7 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveLlmTurnTimeoutBudgets',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
+  'BROKER_RESPONSE_BODY_HARD_MAX_BYTES',
   'resolvePolicyModelScanBudget',
   'resolvePrepassRequestCeiling',
   'resolveReviewLeadRunBudget',

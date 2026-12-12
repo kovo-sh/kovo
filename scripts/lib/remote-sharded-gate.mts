@@ -9,7 +9,8 @@
  *      the caller's single-node gate runs unchanged; a ledger throw while placing releases what it picked);
  *   2. resolves the authoritative gate scope (`worker-gate.sh --print-plan`) in a temp tip worktree and
  *      shards every scope whose fast suites run (full, or a scoped graph / scripts selection; a docs-only
- *      scope runs no fast suites and stays on one node):
+ *      scope runs no fast suites and stays on one node). That is the gate's ONE lane decision: shards get no
+ *      `--full`, and the lane + selected/total head the gate log (`[sharded-gate] FAST_LANE=`) and GATE_TIMING:
  *      the selected runnable files are LPT-packed by historical gate timings (`gate-shard-balance.mts`) and
  *      every shard gets its explicit list (`--shard-files`), proven an exact disjoint cover of the selection;
  *   3. ships the merged tip to all K nodes in parallel through `pool-scheduler.mjs remote-gate` (git bundle,
@@ -65,9 +66,15 @@ export interface Shard {
   /** The coordinator-balanced fast-test files this shard runs (`--shard-files`). */
   readonly files: readonly string[]
 }
+/** The merged tree's ONE lane decision (`worker-gate.sh --print-plan`) for every lane whose fast suites run. */
+export type ShardLane = 'full' | 'graph' | 'scripts-only'
+const SHARD_LANES: ReadonlySet<string> = new Set<ShardLane>(['full', 'graph', 'scripts-only'])
 export type ShardPlan =
   | {
       readonly kind: 'planned'
+      readonly lane: ShardLane
+      /** The lane classifier's reason (why full, or what the graph / scripts selection covered). */
+      readonly reason: string
       /** Selected fast-test files across all shards / the runnable fast-test inventory. */
       readonly files: number
       readonly total: number
@@ -285,19 +292,26 @@ async function planInTipWorktree(req: ShardedGateRequest, total: number): Promis
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     })
-    let scope: { mode?: unknown; fastTestMode?: unknown; scopedTestFiles?: unknown }
+    let scope: {
+      mode?: unknown
+      reason?: unknown
+      fastTestMode?: unknown
+      scopedTestFiles?: unknown
+    }
     try {
       scope = JSON.parse(p.stdout) as typeof scope
     } catch (err) {
       return { kind: 'fallback', reason: `gate plan unreadable (${(err as Error).message})` }
     }
     // Any lane whose fast suites run (full, or a scoped graph / scripts selection) shards; a skip lane cannot.
+    // An unknown lane never shards: the single-node gate re-derives it with its own (identical) classifier.
     const scopedList = scope.fastTestMode === 'scoped' && Array.isArray(scope.scopedTestFiles)
-    if (scope.fastTestMode !== 'full' && !scopedList)
+    if ((scope.fastTestMode !== 'full' && !scopedList) || !SHARD_LANES.has(String(scope.mode)))
       return {
         kind: 'fallback',
         reason: `gate scope '${String(scope.mode)}' runs no shardable fast suites`,
       }
+    const lane = String(scope.mode) as ShardLane
     // Runnable inventory (quarantine/tier exclusions applied, validated); the selection is a subset of it.
     const inv = lib.planGateShards({ root: wt, total: 1, env })
     if (!inv.ok) return { kind: 'fallback', reason: inv.reason }
@@ -327,6 +341,8 @@ async function planInTipWorktree(req: ShardedGateRequest, total: number): Promis
     const spec = (i: number) => `${i + 1}/${total}`
     return {
       kind: 'planned',
+      lane,
+      reason: String(scope.reason ?? ''),
       files: selection.length,
       total: inv.all.length,
       expected: Object.fromEntries(lists.map((f, i) => [spec(i), f.length])),
@@ -343,7 +359,10 @@ export function shardGateCmd(gateCmd: string, spec: string, files: readonly stri
   return `KOVO_GATE_SHARD_CHILD=1 KOVO_GATE_SHARD_NODES=0 ${gateCmd} --shard ${spec} --shard-files ${files.join(',')}`
 }
 
-/** argv for one shard: `pool-scheduler.mjs remote-gate` (bundle ship, tsc seeds, build/ reuse, seed pull-back). */
+/**
+ * argv for one shard: `pool-scheduler.mjs remote-gate` (bundle ship, tsc seeds, build/ reuse, seed pull-back).
+ * No `--full`: the lane was decided once on the merged tree (`planInTipWorktree`); a shard runs its explicit list.
+ */
 export function remoteShardArgv(req: ShardedGateRequest, shard: Shard): string[] {
   const sched = new URL('../pool-scheduler.mjs', import.meta.url).pathname
   return [
@@ -362,7 +381,6 @@ export function remoteShardArgv(req: ShardedGateRequest, shard: Shard): string[]
     req.baseSha,
     '--base-ref',
     req.baseRef,
-    '--full',
     '--gate-cmd',
     shardGateCmd(req.gateCmd, shard.spec, shard.files),
   ]
@@ -451,7 +469,7 @@ function readLog(path: string): string {
 
 /**
  * Run the merge gate for `req` sharded across K = 2..3 leased headless nodes. Resolves `null` when the
- * single-node gate must run instead (custom gate command, < 2 placeable nodes, non-full scope, plan
+ * single-node gate must run instead (custom gate command, < 2 placeable nodes, a lane without fast suites, plan
  * unavailable, or a shard node unreachable); every lease taken here is released before returning.
  */
 export async function runShardedRemoteGate(
@@ -485,9 +503,9 @@ export async function runShardedRemoteGate(
     }))
     const host = `sharded:${nodes.map(n => n.name).join('+')}`
     const fan = shards.map(s => `${s.spec}@${s.node.name}=${plan.expected[s.spec]}`).join(', ')
-    deps.log(
-      `merge-batch: sharded gate for ${req.label}: ${plan.files}/${plan.total} fast-test files -> ${fan}`,
-    )
+    const lane = `FAST_LANE=${plan.lane} selected=${plan.files}/${plan.total} (${plan.reason})`
+    deps.log(`merge-batch: sharded gate for ${req.label}: ${lane} -> ${fan}`)
+    appendFileSync(req.logPath, `[sharded-gate] ${lane}\n`)
     const handles = shards.map(s => deps.spawnShard(deps.shardArgv(req, s), s.logPath))
     let first = -1
     const codes = await Promise.all(

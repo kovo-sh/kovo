@@ -365,7 +365,10 @@ describe('timing_dose custody adapter', () => {
     }),
   )
   const run = (mechanism: string) =>
-    dispatchNonAuthzCustody({ family: 'timing_dose', input: { mechanism, trials } })
+    dispatchNonAuthzCustody({
+      family: 'timing_dose',
+      input: { mechanism, baselineCarrier: '1', trials },
+    })
 
   it('settles host-carried trials under every registered linear mechanism', () => {
     for (const mechanism of [

@@ -54,6 +54,7 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left-lenses.json" --pool au
    - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-edit or auto-dispatch edits to the Harness Design Laws themselves, changes that introduce/expand/weaken mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating, or proposed non-budget caps; record `open` and emit ONE human-only `<pino-action>` card with no `recommended` option. Bug fixes, governor/parser fixes, and deleting dead KV middleware/cages that keep all six Laws intact may auto-dispatch normally.
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ONLY to a dedicated Gemini Neon worker ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
    - **Telemetry privacy boundary ([`.agents/rules/telemetry-privacy.md`](../../rules/telemetry-privacy.md)):** report-only unless routed to the telemetry owner with `tests/telemetry-privacy.test.ts` green.
+   - **Priority lane:** fix streams run in lane P3 (`low`), except a confirmed false positive or red `main` (P0) ([`routing-ladder.md`](../room-manager/rules/routing-ladder.md#priority-lanes-p0p3)).
 
 ## Step 4 — Close, quiet-on-green & Round-N convergence
 

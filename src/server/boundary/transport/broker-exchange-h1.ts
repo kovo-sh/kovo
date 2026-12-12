@@ -22,6 +22,7 @@ import {
   maxRedirects,
 } from './broker-types.ts'
 import { csrfCookieNameRegex } from '../../core/http/csrf-extract.ts'
+import { brokerCsrfSecretLabel } from './broker-csrf-attestation.ts'
 import {
   type ExchangeHopState,
   type HopCookieBinding,
@@ -39,6 +40,7 @@ import {
   rejectedFormSubmit,
   harvestFormCompanions,
   lookupFormCompanions,
+  mirrorOutgoingCsrfCookie,
 } from './broker-jar-csrf.ts'
 import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -424,11 +426,14 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.formConsumed = null
     if (jar && req.csrfBind && !s.isCrossOriginHop) {
       const cfg = req.csrfBind === true ? {} : req.csrfBind
-      const csrfToken = this.resolveHopCsrfToken(jar, url, cfg.cookieName, s.vaultCookies)
+      const stored = this.resolveHopCsrfToken(jar, url, cfg.cookieName, s.vaultCookies)
+      const csrfToken =
+        stored &&
+        mirrorOutgoingCsrfCookie(stored, s.cookies.mergedCookies, raw => this.decodeCsrfToken(raw))
       if (csrfToken) {
         this.registerSecret(
           jar.runId,
-          `csrf:${jar.session}:${csrfToken.detectedName ?? 'token'}`,
+          brokerCsrfSecretLabel(jar.session, csrfToken.detectedName ?? 'token', csrfToken.value),
           csrfToken.value,
           this.options.storage ?? grant.storage,
         )
@@ -467,7 +472,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
             if (fieldToken !== csrfToken)
               this.registerSecret(
                 jar.runId,
-                `csrf:${jar.session}:${fieldName}`,
+                brokerCsrfSecretLabel(jar.session, fieldName, fieldToken.value),
                 fieldToken.value,
                 this.options.storage ?? grant.storage,
               )

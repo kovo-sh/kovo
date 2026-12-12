@@ -44,7 +44,6 @@ describe('lab-proxy facade surface', () => {
       'labProxySocketMode',
       'normalizeImageRepository',
       'parseAndSanitizeComposeYaml',
-      'parseSeededPersonasFromStdout',
       'resolveLabContainerUser',
       'resolveLabServiceContainerUser',
       'resolveLabStackServices',

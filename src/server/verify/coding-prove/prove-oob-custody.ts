@@ -21,7 +21,10 @@
  * Nothing is synthesized: callbacks come only from the broker's run-scoped records, and a rejected kernel verdict is
  * relayed verbatim (its reason code), so a silent target / missing twin / blind webhook confirms nothing (0 FP).
  */
-import { toReadbackJsonUrl } from '../../boundary/transport/canary-broker-listeners.ts'
+import {
+  isPrivateOrInternalHost,
+  toReadbackJsonUrl,
+} from '../../boundary/transport/canary-broker-listeners.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { receiptRuleFor } from '../../proof-receipt.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
@@ -35,6 +38,7 @@ import {
 } from './support/oob-custody-assembly.ts'
 import type { OobAddressClass } from '../../kernel/oracles/oob-custody.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   evidenceFactLog,
@@ -46,11 +50,12 @@ import {
 } from './prove-host-ports.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
-// kovo-cap: physical:PROVE_OOB_DRAIN_MS — wall-clock a settling OOB round waits for an async broker callback.
-// Mirrors the kernel `oob_custody` fallback grace (a callback up to 15s after the probe still confirms there), so the
-// host never drops a slow callback the kernel would accept; the drain returns as soon as every carried live token has
-// called back, so a fast target settles without waiting the window out.
-export const PROVE_OOB_DRAIN_MS = 15_000
+/**
+ * Wall-clock a settling OOB round waits for an async broker callback: the registered host OOB custody grace
+ * ({@link OOB_CUSTODY_GRACE_DEFAULT_MS}, the kernel `oob_custody` fallback grace), so the host never drops a slow
+ * callback the kernel would accept; the drain returns as soon as every carried live token has called back.
+ */
+export const PROVE_OOB_DRAIN_MS = OOB_CUSTODY_GRACE_DEFAULT_MS
 /** This process's drain window: always `PROVE_OOB_DRAIN_MS` in production (only a test suite narrows it). */
 let proveOobDrainWindowMs = PROVE_OOB_DRAIN_MS
 
@@ -197,11 +202,16 @@ function mintInternalCarrier(
   return { token: m.token, carrier: 'internal', value: `${t.sentinelBaseUrl}/${m.token}` }
 }
 
-/** Bind the run's canary broker as the prove host's OOB custody port. */
+/**
+ * Bind the run's canary broker as the prove host's OOB custody port. `nowMs` is the clock that stamps the broker's
+ * receipts (`CanaryBroker` `now`): collector watches close on it, so the kernel's control-window comparison never
+ * mixes the receipt clock with another clock domain.
+ */
 export function bindBrokerOobCustody(
   broker: ProveOobBroker,
   runId: string,
   targetOrigin: string | undefined,
+  nowMs: () => number = Date.now,
 ): ProveOobCustodyPort {
   return {
     kind: 'bound',
@@ -232,7 +242,8 @@ export function bindBrokerOobCustody(
       }
     },
     drainOobEvents: (tokens, bound) => drainBrokerCallbacks(broker, runId, tokens, bound),
-    collector: sessionExchanges => hostOobCollectorFromBroker(broker, runId, sessionExchanges),
+    collector: sessionExchanges =>
+      hostOobCollectorFromBroker(broker, runId, sessionExchanges, nowMs),
   }
 }
 
@@ -425,7 +436,8 @@ function noHitCallbackBaseDiagnostic(
       ? ` loopbackFallback=true: the probe's target origin ${probe?.origin} is not loopback, so this broker has no ` +
         'routable callback base for it; configure KOVO_CANARY_PUBLIC_URL to a base the target can reach.'
       : '')
-  const facts = `${probeRejectionFact(live, probe)}${baseFact}`
+  const unminted = handWrittenInternalUrlFact(live, probe, imdsAvailable)
+  const facts = `${probeRejectionFact(live, probe)}${unminted}${baseFact}`
   if (!imdsAvailable)
     return (
       `${facts} This broker has no isolated internal metadata base (${IMDS_BASE_ENV}), so carrier: 'imds' is ` +
@@ -459,6 +471,56 @@ function probeRejectionFact(
     'help: read the handler for the accepted URL shape before re-running. '
   )
 }
+
+/** `http(s)` URL literals a request plane carries (raw and percent-decoded, so a form-encoded URL is seen too). */
+const URL_LITERAL_RE = /\bhttps?:\/\/[^\s"'<>`\\]+/gi
+
+/**
+ * The loopback / internal fact (`''` unless it applies): the probe's path, query or body carried an `http(s)` URL whose
+ * host is loopback / private / internal (`isPrivateOrInternalHost === true`) and whose origin is no live mint's origin
+ * (the target's own loopback origin included: a self-fetch is invisible too). The broker observes callbacks only on
+ * its minted URLs, so a fetch of a hand-written internal URL is invisible to it: name the host internal sentinel.
+ */
+function handWrittenInternalUrlFact(
+  live: readonly ProveOobMint[],
+  probe: Readonly<HostExchangeFact> | undefined,
+  imdsAvailable: boolean,
+): string {
+  if (!probe) return ''
+  const minted = new Set(
+    live.flatMap(m => (URL.canParse(m.value) ? [new URL(m.value).origin] : [])),
+  )
+  const planes = [probe.pathAndQuery, probe.rawRequestBody ?? ''].flatMap(v => [
+    v,
+    asciiPercentDecoded(v),
+  ])
+  const origins = [
+    ...new Set(
+      planes
+        .flatMap(v => [...v.matchAll(URL_LITERAL_RE)].map(m => m[0]))
+        .flatMap(u => {
+          if (!URL.canParse(u)) return []
+          const url = new URL(u)
+          return isPrivateOrInternalHost(url.hostname) === true ? [url.origin] : []
+        }),
+    ),
+  ].filter(o => !minted.has(o))
+  if (origins.length === 0) return ''
+  const instead = imdsAvailable
+    ? "send kovo.mint('oobCanary', { carrier: 'internal' }) (internal service sentinel; carrier: 'imds' for the " +
+      'metadata path) in its place, then re-run. '
+    : "carrier: 'internal' / 'imds' need an isolated internal base this broker lacks, so prove the internal " +
+      "fetch through a readback the target echoes (role:'afterRead') instead. "
+  return (
+    `probeInternalUrlUnminted=${origins.join(', ')}: the probe carried a loopback / internal URL that is not a ` +
+    'host OOB canary; the broker observes callbacks only on its minted relay / sentinel URLs, so a fetch of a ' +
+    `hand-written internal URL is never observed: ${instead}`
+  )
+}
+
+/** `v` with its ASCII `%XX` escapes decoded (URL syntax is ASCII; never throws on a malformed escape). */
+const asciiPercentDecoded = (v: string): string =>
+  v.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
 
 /** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
 const requestPlanes = (f: Readonly<HostExchangeFact>): string[] =>

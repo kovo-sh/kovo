@@ -154,7 +154,8 @@ Palette: Views, Runs, Findings, Workers, Hosts and core Actions are built in. Ad
 
 - **Only** mutate through `send(command)` from `useRun()` (`Command` = `runCommand` minus runId/requestId).
   It resolves after the detail refreshed, rejects on failure (an error toast is shown for you).
-  Real commands available: `decide_approval`, `approve_similar_endpoint`, `approve_all_pending`, `retest_finding`,
+  Real commands available: `decide_approval`, `approve_similar_endpoint`, `approve_all_pending` (carries the
+  operator-visible `approvalIds`; use `q.approveAllPending()`), `retest_finding`,
   `cancel_step`, `inject_hint`, `message`, `raise_budget`, `set_approval_policy`, `scope`, `candidate`, `revise`,
   `discover`, `pause`, `resume`, `stop`. There is **no** server API for accepting/dismissing/false-positive on
   findings: those stay local triage (decision store, persisted per run).

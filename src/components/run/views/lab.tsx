@@ -1,9 +1,10 @@
 // Local lab runner panel (local-lab projects only), shown on the Overview and
-// on the consent sheet: stack state, services, seed command,
+// on the consent sheet: stack state, services, seed recipe,
 // loopback origin; Start / Stop, Health check and Refresh.
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { checkRunLabHealthAction, startRunLabAction, stopRunLabAction } from '../../../actions.ts'
+import { legacyLabSeedCommandMigration } from '../../../domain.ts'
 import { useRun } from '../data.tsx'
 import { Props, Tag } from '../display.tsx'
 import { Icon } from '../icons.tsx'
@@ -31,6 +32,7 @@ export function LabPanel({ className }: { className?: string }) {
     }
   }
   const state = target ? 'Running' : cfg?.enabled ? 'Ready' : 'Disabled'
+  const seedMigration = legacyLabSeedCommandMigration(cfg)
   return <section className={cn('pt-4', className)} aria-label="Local lab runner">
     <h4 className="m-0 mb-1.5 flex items-center gap-2 text-[12px] font-medium text-fg-muted">Local lab runner</h4>
     <div className="mb-2 mt-0.5 flex flex-wrap gap-1.5">
@@ -44,7 +46,12 @@ export function LabPanel({ className }: { className?: string }) {
         ['Stack', <span>Isolated Docker <span className="font-mono text-[12px]">--internal</span> · port <span className="num">{cfg?.internalPort ?? 8080}</span> · health <span className="font-mono text-[12px]">{cfg?.healthPath ?? '/health'}</span></span>],
         ...(cfg?.dockerComposeFile ? [['Compose', <span className="font-mono text-[12px]">{cfg.dockerComposeFile}</span>] as [string, ReactNode]] : []),
         ...(cfg?.services?.length ? [['Services', <span className="font-mono text-[12px]">{cfg.services.map(s => s.name + (s.internalPort ? ':' + s.internalPort : '')).join(' · ')}</span>] as [string, ReactNode]] : []),
-        ...(cfg?.seedCommand ? [['Seed command', <span className="font-mono text-[12px]">{cfg.seedCommand}</span>] as [string, ReactNode]] : []),
+        ...(cfg?.seedRecipe
+          ? [['Seed recipe', <span className="font-mono text-[12px]">{cfg.seedRecipe}</span>] as [string, ReactNode]]
+          : []),
+        ...(seedMigration
+          ? [['Seed command', <span data-code={seedMigration.code}>{seedMigration.guidance}</span>] as [string, ReactNode]]
+          : []),
         ...(target ? [['Loopback origin', <span className="font-mono text-[12px]">{target.origin}</span>] as [string, ReactNode]] : []),
       ]}
     />

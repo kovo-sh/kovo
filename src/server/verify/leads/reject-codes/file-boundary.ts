@@ -1,0 +1,53 @@
+import type { OracleRejectCodes } from './types.ts'
+
+/** `file_boundary` oracle reject codes (`kernel/oracles/file-boundary*.ts`, `zip-boundary-parse.ts`). */
+export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
+  registry: 'file-boundary',
+  kernel: {
+    // C27-W1-K2 file boundary: an unattested / weak / mislocated sentinel, unsealed snapshot or exchange, or an unrecorded
+    // plane is integrity; arm-shape, chronology and dirty-sentinel-dir defects are host-resuppliable controls.
+    unknown_mode: 'integrity',
+    sentinel_unattested: 'integrity',
+    sentinel_kind_mismatch: 'integrity',
+    sentinel_short_or_malformed: 'integrity',
+    sentinel_predictable: 'integrity',
+    sentinel_location_invalid: 'integrity',
+    sentinel_inside_web_root: 'integrity',
+    snapshot_unattested: 'integrity',
+    snapshot_run_mismatch: 'integrity',
+    snapshot_dir_mismatch: 'integrity',
+    exchange_unattested: 'integrity',
+    sentinel_echoed_in_request: 'integrity',
+    response_unrecorded: 'integrity',
+    request_unrecorded: 'integrity',
+    arm_method_mismatch: 'flash_suppliable',
+    control_surface_mismatch: 'flash_suppliable',
+    arm_principal_mismatch: 'flash_suppliable',
+    chronology_mismatch: 'flash_suppliable',
+    baseline_not_2xx: 'flash_suppliable',
+    variant_identical_to_control: 'flash_suppliable',
+    sentinel_dir_not_empty: 'flash_suppliable',
+    nonce_in_control_request: 'flash_suppliable',
+    // C54-K4-ZIP archive_entry_traversal: a truncated archive or an echoed client-built archive is integrity; an invalid
+    // benign control or a self / non-distinct downloader is a host-resuppliable arm.
+    archive_body_truncated: 'integrity',
+    archive_uploaded_echo: 'integrity',
+    archive_control_invalid_zip: 'flash_suppliable',
+    archive_self_download: 'flash_suppliable',
+  },
+  host: {},
+  refuted: {
+    // C54-K4-ZIP file_boundary archive_entry_traversal: the download is no valid ZIP, has no canary-bound escaping entry,
+    // or the benign control archive escapes too (the server ships traversal regardless of the uploader).
+    archive_canary_missing: true,
+    archive_control_contaminated: true,
+    archive_invalid_zip: true,
+    archive_no_escaping_entry: true,
+    benign_control_tripped_sentinel: true,
+    no_out_of_root_write: true,
+    nonce_mismatch: true,
+    sentinel_absent_from_variant: true,
+    sentinel_in_baseline: true,
+    variant_not_2xx: true,
+  },
+}

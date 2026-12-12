@@ -20,6 +20,9 @@
  *   D node    — parity metadata: node version, umask, free disk GB; with Docker the worker image ID and rg/jq/curl
  *               presence inside it (reported, not gated: the runtime image ships no curl by design). Failure:
  *               WORKER_IMAGE_MISSING (image absent or cannot start a shell).
+ *   E worker deps — `worker/node_modules/just-bash` must exist in this checkout (`worker/bridge.ts` imports it; a
+ *               synced node without it fails `tsc` with TS2307). Failure: WORKER_DEPS_MISSING, remediation
+ *               `npm run worker:install`.
  *
  * Usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser]
  *          [--playwright-exec <path>] [--shared-check-dir <dir>]
@@ -73,6 +76,10 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 
 const SCHEMA = 'kovo.preflight-node-capabilities/v1'
+/** The checkout this script ships in: `worker/` deps are checked here (remote runs `cd <repo> && node scripts/...`). */
+const CHECKOUT_ROOT = resolve(import.meta.dirname, '..')
+/** `worker/bridge.ts` imports it; kovo-pool-sync / pool-join install `worker/node_modules` when it is absent. */
+const WORKER_DEPS_SENTINEL = join('worker', 'node_modules', 'just-bash')
 const WORKER_UID = 10001
 const BROWSER_OK_TEXT = 'kovo-preflight-ok'
 const BROWSER_DEADLINE_MS = 8_000
@@ -95,13 +102,14 @@ type FailCode =
   | 'PLAYWRIGHT_MISSING'
   | 'PLAYWRIGHT_LAUNCH_FAILED'
   | 'WORKER_IMAGE_MISSING'
+  | 'WORKER_DEPS_MISSING'
 type Check =
   | ({ readonly status: 'pass' } & Readonly<Record<string, unknown>>)
   | ({ readonly status: 'fail'; readonly code: FailCode; readonly detail: string } & Readonly<
       Record<string, unknown>
     >)
   | { readonly status: 'skipped'; readonly reason: string }
-type CheckName = 'shared' | 'scratch' | 'browser' | 'node'
+type CheckName = 'shared' | 'scratch' | 'browser' | 'node' | 'workerDeps'
 interface Ctx extends Options {
   readonly tmpRoot: string
   readonly image: string
@@ -417,12 +425,24 @@ function checkNode(ctx: Ctx): Check {
   return pass(tools)
 }
 
+/** Fast (one stat): the checkout's `worker/node_modules` must hold the deps `worker/bridge.ts` compiles against. */
+function checkWorkerDeps(): Check {
+  const sentinel = join(CHECKOUT_ROOT, WORKER_DEPS_SENTINEL)
+  if (existsSync(sentinel)) return pass({ path: WORKER_DEPS_SENTINEL })
+  return fail(
+    'WORKER_DEPS_MISSING',
+    `${WORKER_DEPS_SENTINEL} missing in ${CHECKOUT_ROOT} (worker/bridge.ts fails tsc TS2307); ` +
+      'remediation: npm run worker:install',
+  )
+}
+
 /** A check that throws fails closed under its own code (never an uncaught crash, never a silent pass). */
 const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   shared: 'SHARED_MOUNT_UNREADABLE',
   scratch: 'SCRATCH_SPILL_EACCES',
   browser: 'PLAYWRIGHT_LAUNCH_FAILED',
   node: 'WORKER_IMAGE_MISSING',
+  workerDeps: 'WORKER_DEPS_MISSING',
 }
 async function guarded(name: CheckName, fn: () => Check | Promise<Check>): Promise<Check> {
   try {
@@ -482,6 +502,7 @@ async function main(argv: readonly string[]): Promise<number> {
     ? await guarded('browser', () => checkBrowser(ctx))
     : skipped('--no-browser')
   checks.node = await guarded('node', () => checkNode(ctx))
+  checks.workerDeps = await guarded('workerDeps', checkWorkerDeps)
   const codes = Object.values(checks).flatMap(c => (c.status === 'fail' ? [c.code] : []))
   const ok = codes.length === 0
   const report = {

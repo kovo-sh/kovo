@@ -421,6 +421,8 @@ test('rail, shell, decisions, and queue wiring stay synchronized around activeDe
   assert.match(decisionsSrc, /activePendingApprovals/)
   assert.match(decisionsSrc, /approveAllPending/)
   assert.match(queueSrc, /q\.activePendingApprovals/)
-  assert.match(queueSrc, /q\.approveAllPending\(\{\s*action:\s*'approve_all_pending'\s*\}\)/)
+  assert.match(queueSrc, /q\.approveAllPending\(\)/)
+  // Bulk approve carries the exact client-visible ids, never a bare "approve everything" command
+  assert.match(decisionsSrc, /action:\s*'approve_all_pending',\s*approvalIds\s*\}/)
   assert.match(queueSrc, /QSEC\.filter/)
 })

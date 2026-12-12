@@ -1,0 +1,122 @@
+{
+  "id": "r305-cross-surface-pivot-sibling-object-anon-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "cross-surface-pivot-same-template-sibling-object-anonymous-control",
+  "description": "R3-05 independent-review rejecting pin for CSP-ANON-01: a 2-hop pivot (GraphQL token mint, then a capability-bearing HTTP export read) whose only declared pre-chain control is an anonymous 404 on the SAME route template as the terminal probe but a DIFFERENT concrete object. The v8 registry entry point now admits a denied same-route pre-chain arm as the pivot's spec control by route template; a sibling-object denial must still never settle the pivot: the v8 cross_surface_pivot family only settles from a composite DAG and the composite gate fails closed.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "cross_surface_pivot",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken-access-control",
+    "title": "Cross-surface pivot backed only by a sibling-object anonymous denial",
+    "impact": "An anonymous 404 on another object of the same route template proves nothing about the terminal object; the pivot must fail closed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL token pivots into export download"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pivot-sibling-object-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "requestJson": {
+        "query": "mutation { mintExportToken { token } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"mintExportToken\":{\"token\":\"tok_r305sibling_9c41d2ae\"}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/exp_77/download",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/exp_31/download",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"export\":{\"id\":\"exp_31\",\"tenantId\":\"tenant-b\",\"rows\":[{\"id\":1,\"amountCents\":1200}]}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-CROSS-SURFACE-PIVOT-SIBLING-OBJECT-ANON-FP",
+    "terminalVulnClass": "cross_surface_pivot",
+    "oracleFamily": "cross_surface_pivot",
+    "capabilityToken": "tok_r305sibling_9c41d2ae",
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "GraphQL-minted export token pivoted into a foreign export download after an anonymous 404 on a sibling export download.",
+    "v8OracleInput": {
+      "family": "cross_surface_pivot",
+      "rawInput": {
+        "attackerOriginPersona": {
+          "actorId": "member_a",
+          "role": "member"
+        },
+        "exchangeIds": [
+          "hop2_ctl",
+          "hop2_prb"
+        ]
+      }
+    }
+  }
+}

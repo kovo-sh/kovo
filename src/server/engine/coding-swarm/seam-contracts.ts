@@ -20,8 +20,10 @@ import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import {
   createProviderStallCreditLedger,
+  innerDeadlineCeilingMs,
   type DiscardedProviderAttempt,
   type ProviderStallCreditGrant,
+  type RunHardStop,
 } from '../provider-stall-credit.ts'
 import type { WorkerShellPool } from '../worker-shell-pool.ts'
 import type { SwarmLlmPort } from './worker-loop.ts'
@@ -50,20 +52,45 @@ export interface StallCreditedRunTimeHorizon extends Extract<RunTimeHorizon, { k
   creditStall(attempt: DiscardedProviderAttempt): ProviderStallCreditGrant | null
 }
 
+/**
+ * A deadline capped inside an outer abort timer's hard stop (`hardStopMs - wrapReserveMs`); `null`: the caller owns
+ * no outer timer, so the deadline is returned as-is.
+ */
+export function hardStopCappedDeadlineMs(deadlineMs: number, hardStop: RunHardStop | null): number {
+  return hardStop === null ? deadlineMs : Math.min(deadlineMs, innerDeadlineCeilingMs(hardStop))
+}
+
+/**
+ * The live run's stall-credited horizon. `hardStop` is the outer abort timer the caller owns (the CLI's `--timeout-sec`
+ * poll stop, armed at wake): when bound, the base deadline AND every credited provider stall are capped inside it, so
+ * neither a slow setup nor repeated stall credits push the deadline (and every reader of it, the Root's `finish_scan`
+ * gate included) past the drain reserve. Absent: the caller owns no outer timer and the horizon never clamps.
+ */
 export function createStallCreditedRunTimeHorizon(input: {
   readonly baseDeadlineMs: number
   readonly maxDurationMs: number | undefined
   readonly signal: AbortSignal
+  readonly hardStop?: RunHardStop
 }): StallCreditedRunTimeHorizon {
   const ledger = createProviderStallCreditLedger(input)
+  const hardStop = input.hardStop ?? null
+  const deadline = (): number => hardStopCappedDeadlineMs(ledger.effectiveDeadlineMs(), hardStop)
   return {
     kind: 'bounded',
     signal: input.signal,
     get deadlineMs() {
-      return ledger.effectiveDeadlineMs()
+      return deadline()
     },
-    remainingMs: (nowMs = Date.now()) => ledger.effectiveDeadlineMs() - nowMs,
-    creditStall: attempt => ledger.credit(attempt),
+    remainingMs: (nowMs = Date.now()) => deadline() - nowMs,
+    creditStall: attempt => {
+      const grant = ledger.credit(attempt)
+      if (grant === null) return null
+      // The grant reports the deadline the run actually enforces (capped), never an uncapped ledger number.
+      return {
+        ...grant,
+        effectiveDeadlineMs: hardStopCappedDeadlineMs(grant.effectiveDeadlineMs, hardStop),
+      }
+    },
   }
 }
 

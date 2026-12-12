@@ -23,6 +23,9 @@
  *                                                                       entry by updatedAt (fallback: range head).
  *                                                                       Never probes local Claude auth: the child's
  *                                                                       reviewer routes to authenticated pool nodes.
+ *                                                                       A safety-stopped reviewer walks the child's
+ *                                                                       opus -> opus-cyber ladder; REPLAY lines name
+ *                                                                       the `tier=` that produced the outcome.
  * Options: --state-dir <dir> (default KOVO_GATE_STATE_DIR or ~/.config/kovo), --ledger <file>, --root <repo> (cwd).
  * scripts/verify-flip-gates.sh runs `--fail-on-open --json` next to check-kernel-review --fail-on-pending, so
  * default-ON flips and releases fail closed until every post-merge P0 is closed.
@@ -278,9 +281,10 @@ async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
       const { reviews } = foldLedger(readLedger(o.ledger).records)
       const rv = reviews.find(r => r.reviewId === p.review.reviewId)
       const ok = rv?.state === 'done' && rv.outcomeAt !== p.review.outcomeAt
+      const tier = rv?.tier ? ` tier=${rv.tier}` : ''
       const detail = ok
-        ? `verdict=${rv.verdict}`
-        : `${rv?.errorClass ?? 'no_outcome'}: ${rv?.reason ?? `child exit ${exit}`}`
+        ? `verdict=${rv.verdict}${tier}`
+        : `${rv?.errorClass ?? 'no_outcome'}${tier}: ${rv?.reason ?? `child exit ${exit}`}`
       results.push({ reviewId: p.review.reviewId, exit, state: ok ? 'done' : 'error', detail })
       if (!o.json)
         process.stdout.write(`REPLAY ${label(p)} -> ${ok ? 'done' : 'error'} ${detail}\n`)

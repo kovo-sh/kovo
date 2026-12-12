@@ -332,7 +332,11 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
           : null
         arms.push({ seq: s.seq, doseSeconds: doses[d]!, latencyMs: durationMs, req })
       }
-      const input = { mechanism: 'mysql_sleep', trials: timingDoseTrials(arms) }
+      const input = {
+        mechanism: 'mysql_sleep',
+        baselineCarrier: '1',
+        trials: timingDoseTrials(arms),
+      }
       expectTwin(fam, dispatchNonAuthzCustody({ family: 'timing_dose', input }), 'blind_time_sqli')
     }
   })

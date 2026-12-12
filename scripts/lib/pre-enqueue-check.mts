@@ -10,6 +10,7 @@
  *      incremental `tsc --noEmit`, then the fail-closed reverse-import-graph selector (`test-impact.ts`, the
  *      selector behind `worker-gate.sh --scope=graph`) over `changed` picks every fast test that can observe
  *      the change, including untouched tests that import changed modules and tests main added since the fork;
+ *      a confirmation-kernel diff is graph-traced plus the kernel/parity suite (`kernelScope`), not FULL;
  *   4. the selection runs through the gate's runner (`scripts/run-fast-tests.sh`: affected-first ordering,
  *      isolated contention-flake retry). FULL selector mode runs the whole fast inventory; nothing is sampled.
  *      Build-artifact consumers are deferred to the merge gate (no vite prebuild here), as in gate preflight.
@@ -37,6 +38,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
 import {
   logPostJobFallback,
   POST_JOB_KIND,
@@ -74,6 +76,9 @@ const FAILED_FILES_SHOWN = 6
 const FIRST_ERROR_CHARS = 160
 const MAIN_REF = 'refs/heads/main'
 const RUNNER = join('scripts', 'run-fast-tests.sh')
+/** worker-gate.sh: its `--print-plan` lane classifier is the ONE docs-only decision (FAST_LANE=docs-only). */
+const GATE = join('scripts', 'worker-gate.sh')
+const DOCS_LANE = 'docs-only'
 const SELECTION_FILE = join('.kovo', 'pre-enqueue-tests.txt')
 /** This module, run by the pool node inside its checkout of the merged commit (`tree` mode). */
 const TREE_SCRIPT = 'scripts/lib/pre-enqueue-check.mts'
@@ -84,7 +89,16 @@ const SHA_RE = /^[0-9a-f]{40}$/
 const BUILD_PATH_RE = /^tests\/(?:ui\/|ux-|ui-|e2e-)/
 const BUILD_TEXT_RE = /build\/(?:server|client)|npm run build|['"]build['"]/
 
-export type PreEnqueueFailReason = 'tsc' | 'fast-test' | 'conflict' | CommitTrailerReason
+/**
+ * `node-runtime`: the gate runner (scripts/run-fast-tests.sh, which selects the mise.toml-pinned node itself) still
+ * ran off the pin on a host that has the pinned install (infra, never auto-repaired).
+ */
+export type PreEnqueueFailReason =
+  | 'tsc'
+  | 'fast-test'
+  | 'conflict'
+  | 'node-runtime'
+  | CommitTrailerReason
 export interface PreEnqueueStats {
   elapsedMs: number
   /** Fast tests handed to the runner (0 when skipped). */
@@ -138,7 +152,7 @@ export interface PreEnqueueJob {
 }
 
 /** worker-gate.sh phase labels (merge-gate-phases.mts maps them to the `tsc` / `fast-test` reasons). */
-const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, 'conflict'>, string> = {
+const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, 'conflict' | 'node-runtime'>, string> = {
   tsc: 'typecheck',
   'fast-test': 'fast behavioral suites (pre-enqueue impacted tests)',
   'contract-change': trailerGuardPhase('contract-change'),
@@ -206,8 +220,14 @@ export function selectPreEnqueueTests(
   worktreeDir: string,
   changedFiles: readonly string[],
   env: Env = {},
+  impactOpts: { readonly maxClosureRatio?: number } = {},
 ): { tests: string[]; deferred: string[]; selection: string } {
-  const impact = computeImpactedTests(worktreeDir, changedFiles, { env })
+  // Kernel diffs run kernel/parity + import-closure suites here; the merge train stays FULL.
+  const impact = computeImpactedTests(worktreeDir, changedFiles, {
+    ...impactOpts,
+    env,
+    kernelScope: 'pre-enqueue-closure',
+  })
   const picked =
     impact.mode === 'scoped' ? impact.selectedTests : listFastTests(worktreeDir).universe
   const tests: string[] = []
@@ -349,6 +369,7 @@ function checkMergedTree(
 ): PreEnqueueResult {
   const spawnSync = deps.spawnSync ?? (nodeSpawnSync as SpawnText)
   // A parent `node --test` context would make children report into it (exit 0) instead of failing.
+  // The gate runner selects the pinned node itself (scripts/lib/prefer-mise-node.sh), whatever node runs this check.
   const { NODE_TEST_CONTEXT: _parentTestContext, ...childEnv } = ensureKovoTmpEnv(
     deps.env ?? process.env,
   )
@@ -361,6 +382,9 @@ function checkMergedTree(
       killSignal: 'SIGKILL',
       maxBuffer: 64 << 20,
     })
+  const lane = gateLane(prep.main, run)
+  if (lane?.mode === DOCS_LANE)
+    return { ok: true, tsc: `skipped:${DOCS_LANE}`, ...stats(0, 0, `${DOCS_LANE}: ${lane.reason}`) }
   mkdirSync(join(wt, '.kovo'), { recursive: true })
   const tsc = typecheck(wt, deps.warmBuildInfo, run)
   if ('error' in tsc) {
@@ -384,6 +408,17 @@ function checkMergedTree(
   const done = stats(tests.length, deferred.length, selection)
   if (t.status === 0) return { ok: true, tsc: tsc.state, ...done }
   const output = [t.stdout, t.stderr, t.error?.message].filter(Boolean).join('\n')
+  const offPin = output.split('\n').find(l => l.startsWith(NODE_RUNTIME_MISMATCH))
+  if (t.status === NODE_RUNTIME_MISMATCH_EXIT && offPin) {
+    return {
+      ok: false,
+      reason: 'node-runtime',
+      detail: offPin,
+      failedFiles: [],
+      firstError: offPin,
+      ...done,
+    }
+  }
   return {
     ok: false,
     reason: 'fast-test',
@@ -391,6 +426,28 @@ function checkMergedTree(
     ...fastTestFailure(output),
     ...done,
   }
+}
+
+/**
+ * worker-gate.sh's lane for `main...HEAD` of the merged tree (`--print-plan` JSON), so a docs-only diff takes
+ * the gate's docs lane here too. Null when the plan is unavailable: the check then runs the full tsc + graph
+ * selection (fail closed to the heavier lane).
+ */
+function gateLane(
+  main: string,
+  run: (cmd: string, args: string[], env: Env) => SpawnSyncReturns<string>,
+): { mode: string; reason: string } | null {
+  const r = run('bash', [GATE, '--print-plan'], { KOVO_GATE_BASE_REF: main })
+  if (r.status !== 0) return null
+  let plan: unknown
+  try {
+    plan = JSON.parse(String(r.stdout ?? '').trim())
+  } catch {
+    return null // off-contract plan output: no lane, the full check runs
+  }
+  if (!plan || typeof plan !== 'object') return null
+  const { mode, reason } = plan as Record<string, unknown>
+  return typeof mode === 'string' && typeof reason === 'string' ? { mode, reason } : null
 }
 
 /**
@@ -479,6 +536,7 @@ const FAIL_REASONS: readonly string[] = [
   'tsc',
   'fast-test',
   'conflict',
+  'node-runtime',
   'contract-change',
   'verdict-flip',
   'fix-provenance',
@@ -606,7 +664,8 @@ export function formatPreEnqueueFailure(
 }
 
 function failureBody(result: Extract<PreEnqueueResult, { ok: false }>): string {
-  if (result.reason === 'conflict') return result.detail
+  // No gate phase: a conflict is a rebase bounce; an off-pin runtime is infra (never a FAILED_PHASES repair).
+  if (result.reason === 'conflict' || result.reason === 'node-runtime') return result.detail
   const label = PHASE_LABEL[result.reason]
   const tail = result.detail.split('\n')
   return [

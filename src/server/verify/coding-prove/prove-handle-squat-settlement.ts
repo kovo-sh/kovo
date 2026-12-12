@@ -14,6 +14,7 @@ import {
   type TenancyHandleSquatInput,
 } from '../../kernel/oracles/tenancy-handle-squat.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { handleVetoLineOf } from './prove-handle-veto-diagnostics.ts'
 import type { ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -168,7 +169,13 @@ export async function settleHandleSquat(
   const probeTemplate = normalizePathTemplate(probe.path)
   if (!verdict.confirmed) {
     const code = machineCode('tenancy_handle_squat_rejected', verdict.rejectedBy)
-    return rejectedSettlement(probeTemplate, code, verdict.reason)
+    // A handle-collision / id-freshness veto names the masked handle shape, its planes and issuer / redeemer hops.
+    const veto = handleVetoLineOf(code, handle, state.exchanges)
+    return rejectedSettlement(
+      probeTemplate,
+      code,
+      veto ? `${verdict.reason}\n${veto}` : verdict.reason,
+    )
   }
   return confirmedSettlement(verdict.confirmed, probeTemplate, verdict.reason, {
     oracle: verdict.oracleId,

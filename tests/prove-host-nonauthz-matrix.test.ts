@@ -406,6 +406,7 @@ const CELLS: readonly MatrixCell[] = [
     mode: 'mysql_sleep',
     script: `
       const dose = kovo.mint('timingDose', { unitSeconds: 0.06 })
+      ${http(`'/items?id=1'`)}
       ${http(`'/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')')`)}
     `,
     kind: 'wired',

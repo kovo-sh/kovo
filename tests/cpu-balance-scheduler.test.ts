@@ -107,11 +107,11 @@ describe('pool-leases: cross-process ledger', () => {
     const active = snap.leases
     assert.equal(active.length, 1)
     assert.deepEqual(leases.leasesToInflight(active, now), {
-      'kovo-worker-1': { cores: 14, ramGb: 10, jobs: 1 },
+      'kovo-worker-1': { cores: 14, ramGb: 10, jobs: 1, gates: 1 },
     })
     // Shared turbo fold: the CPU launch reservation decays to 0 (load1 carries it), RAM keeps the ramp residual.
     const faded = leases.leasesToInflight(active, now + 10 * pool.INFLIGHT_RAMP_MS)
-    assert.deepEqual(faded['kovo-worker-1'], { cores: 0, ramGb: 5, jobs: 1 })
+    assert.deepEqual(faded['kovo-worker-1'], { cores: 0, ramGb: 5, jobs: 1, gates: 1 })
     assert.equal(leases.releasePlacementLease(lease.id, { path, now: now + 2 }), true)
     assert.equal(leases.releasePlacementLease(lease.id, { path, now: now + 3 }), false)
     assert.deepEqual(leases.readLeaseSnapshot({ path, now: now + 4 }).leases, [])
@@ -143,7 +143,11 @@ describe('pool-leases: cross-process ledger', () => {
       return true
     }) as typeof process.stderr.write
     try {
-      assert.deepEqual(leases.readLeaseSnapshot({ path }), { leases: [], lastPlacedAt: {} })
+      assert.deepEqual(leases.readLeaseSnapshot({ path }), {
+        leases: [],
+        lastPlacedAt: {},
+        gateDemand: null,
+      })
     } finally {
       process.stderr.write = origWrite
     }
@@ -157,7 +161,11 @@ describe('pool-leases: cross-process ledger', () => {
     const env = { KOVO_POOL_LEASES_OFF: '1', KOVO_POOL_LEASES_PATH: path }
     const spec = { jobKind: 'generic', pid: process.pid, ttlMs: 60_000, cores: 1, ramGb: 1 }
     assert.equal(seedLease({ env }, 'local', spec), null)
-    assert.deepEqual(leases.readLeaseSnapshot({ env }), { leases: [], lastPlacedAt: {} })
+    assert.deepEqual(leases.readLeaseSnapshot({ env }), {
+      leases: [],
+      lastPlacedAt: {},
+      gateDemand: null,
+    })
     // Under the node --test runner the operator's default ledger is never touched.
     assert.equal(leases.leasesDisabled({ NODE_TEST_CONTEXT: 'child-v8' }), true)
     assert.equal(

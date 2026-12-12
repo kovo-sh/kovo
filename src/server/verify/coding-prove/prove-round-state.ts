@@ -92,6 +92,8 @@ export interface BrowserAttestationRecord {
   readonly entry: 'visit' | 'session'
   /** Host-observed: the armed nonce plaintext sat in live rendered markup (a tag / raw-text element), not escaped text. */
   readonly renderedMarkupCarriesNonce: boolean
+  /** Host-resolved: a `fill` / `selectOption` step value of the navigation carried the armed nonce plaintext. */
+  readonly stepsCarryNonce: boolean
   readonly persona: string
   /** Settlement slot of the navigation (`probe`, `control`, ...); `null` = untagged. */
   readonly roleTag: string | null

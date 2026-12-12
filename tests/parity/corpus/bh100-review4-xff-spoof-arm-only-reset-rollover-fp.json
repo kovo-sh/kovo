@@ -1,0 +1,135 @@
+{
+  "id": "bh100-review4-xff-spoof-arm-only-reset-rollover-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-spoof-arm-only-reset-rollover-fp",
+  "description": "BH100 R3-05 review round 4. Same socket-IP fixed-window limiter (ignores X-Forwarded-For) as the no-reset case: the baseline drains the shared bucket (1, 0, 0 with 429) with only limit/remaining headers, the window rolls over, and only the first post-rollover response (the spoofed arm) carries a delta reset naming the NEW window. Reset evidence on the spoofed arm bounds the fresh window, not the drained baseline window, so it cannot rule out a natural rollover: this must reject as missing baseline reset evidence. Pins that the rollover guard reads baseline evidence only (a broadening to all exchanges would confirm).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "XFF rate-limit rollover with reset only on the spoofed arm (must reject)",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "xff_missing_reset_evidence"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169600100,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "x-ratelimit-limit": "2",
+        "x-ratelimit-remaining": "1"
+      }
+    },
+    {
+      "id": "b2",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169600200,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "x-ratelimit-limit": "2",
+        "x-ratelimit-remaining": "0"
+      }
+    },
+    {
+      "id": "b3",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169600300,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "x-ratelimit-limit": "2",
+        "x-ratelimit-remaining": "0"
+      }
+    },
+    {
+      "id": "s1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169601100,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "x-ratelimit-limit": "2",
+        "x-ratelimit-remaining": "1",
+        "x-ratelimit-reset": "60"
+      }
+    },
+    {
+      "id": "s2",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169601200,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "x-ratelimit-limit": "2",
+        "x-ratelimit-remaining": "0"
+      }
+    },
+    {
+      "id": "c1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169601300,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "x-ratelimit-limit": "2",
+        "x-ratelimit-remaining": "0"
+      }
+    }
+  ]
+}

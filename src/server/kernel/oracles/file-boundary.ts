@@ -37,6 +37,11 @@ import {
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
 import {
+  assessFileBoundaryAsyncReadback,
+  type FileBoundaryAsyncReadback,
+  type FileBoundaryReadbackProbes,
+} from './file-boundary-async.ts'
+import {
   assessZipDownloadBinding,
   parseZipBoundary,
   type ZipBoundaryEntry,
@@ -82,6 +87,8 @@ export interface FileBoundaryReadInput {
   /** Same-shape request with a benign in-root path. */
   readonly benignControl: WitnessedWireExchange
   readonly variant: WitnessedWireExchange
+  /** C55 M4: async-job readback series (`file-boundary-async.ts`); absent: the variant response is the witness. */
+  readonly asyncReadback?: FileBoundaryAsyncReadback
 }
 export interface FileBoundaryWriteInput {
   readonly mode: 'out_of_root_write' | 'archive_slip'
@@ -598,21 +605,24 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
     return verdict(mode, 'chronology_mismatch')
   const unrecorded = [b, c, v].find(e => !requestRecorded(e))
   if (unrecorded) return verdict(mode, 'request_unrecorded', { seq: unrecorded.seq })
-  const forms = sentinelForms(s.value)
-  const echo = [b, c, v].find(
-    e => requestCarries(e, forms) || requestTexts(e).some(t => b64FragmentCarries(t, s.value)),
-  )
+  const probes = readbackProbes(s.value)
+  const echo = [b, c, v].find(probes.echoes)
   if (echo) return verdict(mode, 'sentinel_echoed_in_request', { seq: echo.seq })
   if (![b, c, v].every(bodyRecorded)) return verdict(mode, 'response_unrecorded')
   if (exchangeSurface(v) === exchangeSurface(b) || exchangeSurface(v) === exchangeSurface(c)) {
     return verdict(mode, 'variant_identical_to_control')
   }
   if (!exchangeSucceeded(b)) return verdict(mode, 'baseline_not_2xx', { status: b.status })
-  if (responseCarries(b, forms)) return verdict(mode, 'sentinel_in_baseline')
-  if (responseCarries(c, forms))
-    return verdict(mode, 'benign_control_tripped_sentinel', { status: c.status })
+  if (probes.leaks(b)) return verdict(mode, 'sentinel_in_baseline')
+  if (probes.leaks(c)) return verdict(mode, 'benign_control_tripped_sentinel', { status: c.status })
   if (!exchangeSucceeded(v)) return verdict(mode, 'variant_not_2xx', { status: v.status })
-  if (!variantCarriesSentinel(v.responseBody as string, s.value))
+  const late =
+    i.asyncReadback === undefined
+      ? null
+      : assessFileBoundaryAsyncReadback(i.asyncReadback, i, probes)
+  if (late && !late.ok) return verdict(mode, late.code, late.evidence)
+  const w = late ? late.witness : v
+  if (!variantCarriesSentinel(w.responseBody as string, s.value))
     return verdict(mode, 'sentinel_absent_from_variant')
   return verdict(mode, 'confirmed', {
     runId: s.runId,
@@ -620,7 +630,22 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
     controlSeq: c.seq,
     variantSeq: v.seq,
     variantStatus: v.status,
+    ...(late ? { readbackSeq: w.seq, controlReadbackSeq: late.controlSettledSeq } : {}),
   })
+}
+
+/** Sentinel / recording predicates of one read-mode sentinel (shared with the async readback admission). */
+const readbackProbes = (value: string): FileBoundaryReadbackProbes => {
+  const forms = sentinelForms(value)
+  return {
+    echoes: e =>
+      requestCarries(e, forms) || requestTexts(e).some(t => b64FragmentCarries(t, value)),
+    leaks: e => responseCarries(e, forms),
+    binding,
+    recorded,
+    requestRecorded,
+    bodyRecorded,
+  }
 }
 
 /** Request headers minus the broker-stamped trace id (the only header an exact replica may change). */
@@ -628,6 +653,7 @@ const replicaHeaders = (e: WitnessedWireExchange): string =>
   JSON.stringify(
     [...wireHeaderValues(e.requestHeaders).values].filter(([k]) => k !== 'x-kovo-trace-id'),
   )
+
 /** Wire arm as a host-recorded request (multi-valued headers joined) for the shared operation binding. */
 const recorded = (e: WitnessedWireExchange): RecordedRequest => ({
   origin: e.origin,

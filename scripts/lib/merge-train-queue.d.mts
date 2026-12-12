@@ -15,7 +15,8 @@ export interface MergeTrain {
       readonly priority?: 'critical' | 'normal'
     },
   ): Promise<MergeTrainOutcome>
-  resume(branch: string): Promise<MergeTrainOutcome> | null
+  /** Re-enqueue at the branch's CURRENT tip (a stale pinned SHA is dropped) and wait for that ticket. */
+  remerge(branch: string): Promise<MergeTrainOutcome>
 }
 export declare function createDagMergeTrain(opts: {
   readonly repo: string

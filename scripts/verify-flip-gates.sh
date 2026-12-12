@@ -132,7 +132,13 @@ done
 if [[ "$RUN_L1" == 0 && "$RUN_L2" == 0 ]]; then RUN_L1=1; RUN_L2=1; fi
 [[ "$DRY_RUN" == 1 && "$RESCORE" == 1 ]] && usage_error "--dry-run and --rescore are mutually exclusive"
 
+# Upgrade an off-pin node (e.g. an older distro node whose node:test harness activates promise hooks, so
+# tests/v9-durable-transcript.test.ts falsely fails) to the mise.toml-pinned install: the shared gate-runner selection.
+# shellcheck source=lib/prefer-mise-node.sh
+. "$ROOT/scripts/lib/prefer-mise-node.sh"
+prefer_mise_node
 command -v node >/dev/null 2>&1 || { log "missing prerequisite: node"; exit 3; }
+log "node: $(command -v node) $(node -v)"
 cd "$ROOT"
 
 # ------------------------------------------------------------------------------------------------

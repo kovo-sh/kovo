@@ -18,6 +18,7 @@ import { classifyAuthState, normalizeVerifyPath } from './session-liveness.ts'
 import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../core/http/csrf-extract.ts'
 import type { JsonLoginReplayProbe } from './persona-auth-json-bundle.ts'
 import { credentialOriginHeaders, mergeBundleCookies } from './persona-cookie-jar.ts'
+import { defaultUserAgent } from '../transport/transport-config.ts'
 import {
   frameForSessionOrigin,
   refreshPersonaSession,
@@ -49,6 +50,19 @@ interface JsonBearerContext {
   readonly tokenPath: string
   readonly refreshTokenPath: string
   readonly refreshIntervalSec: number
+}
+
+/**
+ * `User-Agent` for every JSON credential request: the operator-configured value (matched case-insensitively)
+ * wins, else the shared transport default — some JSON auth endpoints reject requests without one.
+ */
+function credentialUserAgent(explicit: Record<string, string> | null | undefined): {
+  'User-Agent': string
+} {
+  const configured = Object.entries(explicit ?? {}).find(
+    ([name]) => name.toLowerCase() === 'user-agent',
+  )?.[1]
+  return { 'User-Agent': configured || defaultUserAgent }
 }
 
 function jsonBearerRefresh(
@@ -88,6 +102,7 @@ function jsonBearerRefresh(
                     'Content-Type': 'application/json',
                     Accept: 'application/json',
                     ...credentialOriginHeaders(refreshUrl, config.headers),
+                    ...credentialUserAgent(config.headers),
                   },
                   body: JSON.stringify({ refresh_token: currentRefreshToken }),
                 },
@@ -243,6 +258,7 @@ export async function jsonLoginStrategy(
     'Content-Type': formEncoded ? contentType : 'application/json',
     Accept: 'application/json',
     ...credentialOriginHeaders(loginUrl, config.headers),
+    ...credentialUserAgent(config.headers),
   }
   const loginTarget = await deps.assertCredentialTarget(
     loginUrl,
@@ -263,7 +279,10 @@ export async function jsonLoginStrategy(
       config.csrfPrefetchUrl,
       {
         method: 'GET',
-        headers: { Accept: 'application/json,text/html;q=0.9,*/*;q=0.8' },
+        headers: {
+          Accept: 'application/json,text/html;q=0.9,*/*;q=0.8',
+          ...credentialUserAgent(config.headers),
+        },
         redirect: 'manual',
       },
       csrfTarget,
@@ -379,7 +398,10 @@ export async function jsonLoginStrategy(
     const frameCookies = jar
       ? (frameForSessionOrigin(jar, [probeOrigin], probeOrigin)?.cookies ?? [])
       : []
-    const headers: Record<string, string> = { Accept: '*/*' }
+    const headers: Record<string, string> = {
+      Accept: '*/*',
+      ...credentialUserAgent(config.headers),
+    }
     if (bearer) headers.Authorization = `Bearer ${bearer}`
     if (frameCookies.length)
       headers.Cookie = frameCookies.map(({ name, value }) => `${name}=${value}`).join('; ')

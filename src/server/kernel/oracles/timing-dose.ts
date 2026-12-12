@@ -4,8 +4,11 @@
  * baseline drift, strictly monotonic medians, one-sided Mann-Whitney p < 0.01 for every dose vs. zero, and an
  * OLS dose-response with a realistic slope and R² >= 0.85. Only registered linear sleep mechanisms qualify.
  * Dose provenance: each trial carries exactly one dose-varying request arg whose only varying span is the
- * dose numeral, opened by injection syntax; a bare / JSON-scalar `?wait_ms=` parameter never confirms.
+ * dose numeral, opened by injection syntax; a bare / JSON-scalar `?wait_ms=` parameter never confirms. Every
+ * carrier extends the arg's host-recorded benign `baselineCarrier`, a non-empty data literal (never a query clause),
+ * so a whole-statement intentional code slot (SQL console, query builder) never confirms.
  */
+import { booleanBaseClauseRejection } from '../support/boolean-base-scalar.ts'
 
 const TIMING_DOSE_ORACLE_ID = 'timing_dose' as const
 
@@ -26,6 +29,7 @@ export type TimingDoseReasonCode =
   | 'timing_dose_carrier_unbound'
   | 'timing_dose_carrier_frame_drift'
   | 'timing_dose_bare_scalar_carrier'
+  | 'timing_dose_intentional_code_slot'
 
 /** One host-timed trial: `seq` is the host send order, `doseSeconds` the requested delay. */
 export interface TimingDoseTrial {
@@ -40,6 +44,8 @@ export interface TimingDoseTrial {
 }
 export interface TimingDoseInput {
   readonly mechanism: string
+  /** Host-decoded value of the dose-carrying arg in the host-recorded benign request (no dose handle). */
+  readonly baselineCarrier: string
   readonly trials: readonly TimingDoseTrial[]
 }
 export interface TimingDoseVerdict {
@@ -84,6 +90,11 @@ const NEED_SIG = 'mann_whitney_p_below_alpha_every_dose'
 const NEED_SLOPE = 'realistic_dose_response_slope'
 const NEED_FIT = 'linear_dose_response_r2'
 const NEED_CARRIER = 'dose_numeral_embedded_in_injected_construct'
+const NEED_DATA_BASELINE = 'dose_carrier_extends_data_literal_baseline'
+/** Unquoted numeric baseline (`1`, `-2.5`): the only baseline a space may continue (`1 AND ...`). */
+const NUMERIC_BASELINE_RE = /^-?\d+(?:\.\d+)?$/
+/** A continuation that glues onto a word: another word char or a call paren. */
+const TOKEN_GLUE_RE = /^[\p{L}\p{N}_(]/u
 /** Dose numeral span (`2`, `0.06`, `00:00:02.000`): the only carrier part allowed to vary with the dose. */
 const DOSE_NUMERAL_RE = /^[0-9.:]+$/
 const DIGIT_RE = /[0-9]/
@@ -348,13 +359,34 @@ function jsonScalarCarrier(carrier: string, literal: string): boolean {
 }
 
 /**
+ * Intentional code slot: the carriers do not extend a data-literal `baseline`. The baseline must be non-empty,
+ * edge-whitespace-free, clause-free (`booleanBaseClauseRejection`) and a strict prefix of the carriers' invariant
+ * frame `pre`, whose continuation must break out of its last token, never extend it into a statement: word / call
+ * glue (`S` + `ELECT`, `SELECT` + `(`), or after a non-numeric word, blanks then a word / call (`WAITFOR DELAY`,
+ * `SELECT pg_sleep(`). A numeric baseline may continue with blanks and a keyword (`1 AND ...`).
+ * Known residuals: a lone keyword baseline continued by a quote or comment opener (`KW'..'`, `#c` + newline).
+ */
+function intentionalCodeSlot(baseline: string, pre: string): boolean {
+  if (baseline === '' || baseline.trim() !== baseline) return true
+  if (booleanBaseClauseRejection(baseline) !== null) return true
+  if (pre.length <= baseline.length || !pre.startsWith(baseline)) return true
+  if (!WORD_END_RE.test(baseline)) return false
+  const ext = pre.slice(baseline.length)
+  const afterBlanks = NUMERIC_BASELINE_RE.test(baseline) ? '' : ext.replace(/^[ \t]+/u, '')
+  return TOKEN_GLUE_RE.test(ext) || TOKEN_GLUE_RE.test(afterBlanks)
+}
+
+/**
  * Dose provenance gate. Strips the carriers' common prefix / suffix (never splitting a numeral), requires the
  * varying span to be a dose numeral that is a bijective function of the dose, opened by injection syntax in the
  * invariant prefix (lenient numeric parsers ignore trailing junk) and in a code-operand slot. A bare,
  * unit-suffixed, key-value / markup-slot or JSON-scalar dose (`?wait_ms=2000`, `?timeout=2s`, `cursor=a&wait=2`,
  * `?opts={"wait":2000}`) is a documented delay parameter.
  */
-function doseCarrierRejection(trials: readonly TimedTrial[]): TimingDoseVerdict | string[] {
+function doseCarrierRejection(
+  trials: readonly TimedTrial[],
+  baseline: unknown,
+): TimingDoseVerdict | string[] {
   const vals = trials.map(t => t.carrier)
   if (!vals.every((v): v is string => v !== null))
     return reject(
@@ -383,6 +415,12 @@ function doseCarrierRejection(trials: readonly TimedTrial[]): TimingDoseVerdict 
   if (!operand || jsonScalarCarrier(vals[top]!, literals[top]!)) {
     const reason = 'Dose is a bare scalar delay parameter, not an injected construct.'
     return reject('timing_dose_bare_scalar_carrier', NEED_CARRIER, reason)
+  }
+  if (typeof baseline !== 'string')
+    return reject('timing_dose_malformed_input', NEED_DATA_BASELINE, 'No baseline carrier.')
+  if (intentionalCodeSlot(baseline, pre)) {
+    const reason = 'Dose carriers do not extend a data-literal baseline (intentional code slot).'
+    return reject('timing_dose_intentional_code_slot', NEED_DATA_BASELINE, reason)
   }
   return [...byDose.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1])
 }
@@ -482,7 +520,7 @@ export function evaluateTimingDose(input: TimingDoseInput): TimingDoseVerdict {
     return reject('timing_dose_slope_out_of_bounds', NEED_SLOPE, 'Slope outside [0.65, 2].', stats)
   if (!(fit.r2 >= TIMING_DOSE_MIN_R2))
     return reject('timing_dose_poor_linear_fit', NEED_FIT, 'Dose-response R² < 0.85.', stats)
-  const doseLiterals = doseCarrierRejection(trials)
+  const doseLiterals = doseCarrierRejection(trials, input.baselineCarrier)
   if (!Array.isArray(doseLiterals)) return doseLiterals
   const reason =
     'Interleaved multi-dose trials show a significant, linear, dose-proportional delay.'

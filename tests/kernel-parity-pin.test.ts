@@ -49,7 +49,8 @@ interface Exchange {
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
-  consumedCapabilities?: string[]; actorCapability?: string
+  consumedCapabilities?: string[]; actorCapability?: string; cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
+  replayAttempt?: HostTranscriptEntry['replayAttempt']
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
   /** Broker-observed wire credential provenance (H-14) the host would sign onto this exchange. */
   wireCredentialProvenance?: WireCredentialProvenance
@@ -141,6 +142,8 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       actorRoleLabel: ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (p?.roleLabel ?? null), cleanSession: true,
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
+      ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
+      ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
   })
@@ -247,6 +250,8 @@ interface TenancyPin {
   seq?: Readonly<Record<string, number>>
   /** C53 R3-05 review: host fact-log stamps (`TenancyCanaryExchange.factLogSeq`) per exchange id. */
   factLogSeq?: Readonly<Record<string, number>>
+  /** BH90 R3-05 review: prove-host send/done stamps (`sentOrder` / `doneOrder`) per exchange id. */
+  hostOrder?: Readonly<Record<string, readonly [number, number]>>
   /** TENANCY-HTML-PRG-CREATED-ID: broker credential fingerprints (`TenancyCanaryExchange.credentialFingerprint`) per exchange id. */
   fingerprints?: Readonly<Record<string, string>>
   /** pmr-23f69465a817 R3-05 review: a stray runtime `format` key on the victim mint record (the deleted formatted-seed trigger). */
@@ -278,6 +283,12 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
+  'r305-tenancy-exact-object-blanked-secret-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review: nested container blanked to null, permuted probe keys, agreeing second owner readback.
+  'r305-tenancy-exact-object-blanked-nested-container-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
+  },
   // R3-05 review: nested numeric stripped key, agreeing second owner readback, permuted retained-key order.
   'v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
@@ -429,6 +440,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
   },
+  // fix-tenancy-location-freshness: a collection POST whose PRG child id an earlier page linked (href) still never binds.
+  'r305-tenancy-location-update-existing-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
+  // R3-05 review: an earlier page embedding the PRG child id as a path segment (img src / script, no href) still never binds.
+  'r305-tenancy-location-embedded-existing-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
   // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
   'r305-tenancy-html-prg-reissued-id-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
@@ -511,6 +532,69 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-bh58-review4-fp-tenancy-json-escaped-id-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'r305-bh58-review5-fp-tenancy-json-body-content-type-swap-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'r305-bh58-review6-fp-tenancy-json-batch-superset-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  // BH90: a read-mode control is bound to the probe state (no target / owner mutation between probe and control) and
+  // the wire self-denial is bound to the probed body-addressed object.
+  'bh90-fp-tenancy-post-probe-owner-delete-before-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // KERNEL-PARALLELISM-UNBLOCK-B R3-05 review: a non-delete owner update between probe and control voids the control too.
+  'r305-tenancy-stage-split-owner-privatize-patch-before-anon-control-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'bh90-fp-tenancy-wire-self-denial-off-object-body': {
+    mode: 'read', anchor: 'setup', anon: ['pre_anon_same_object', 'anon_same_object'],
+  },
+  // BH90 R3-05 review: a non-owner PRG archive voids both post-probe controls; the unauth private witness is bound too.
+  'r305-bh90-review-tenancy-post-probe-coworker-prg-archive-before-controls-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['third_same_object'],
+  },
+  'r305-bh90-review-tenancy-unauth-post-probe-owner-privatize-before-third-tenant-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_setup_denied'], controls: ['third_same_object'],
+  },
+  'r305-bh90-review2-tenancy-unauth-post-probe-workspace-lockdown-before-anon-parent-list-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_setup_denied', 'anon_parent_list'],
+  },
+  // BH90 R3-05 review 3: an owner lockdown whose 200 lands before the probe's (seq) but overlaps it (host order).
+  'r305-bh90-review3-tenancy-owner-lockdown-overlaps-probe-before-anon-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    hostOrder: { setup: [1, 2], owner_lockdown: [4, 5], prb: [3, 6], anon_same_object: [7, 8] },
+  },
+  // BH95: host event order places the tenancy window; run-wide grants share the in-window classifier.
+  'bh95-fp-tenancy-delete-victim-self-delete-straddles-after-read': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    hostOrder: {
+      before: [1, 2], attacker_list: [3, 4], anon_same_object: [5, 6], prb: [7, 8], after: [11, 12], victim_self_delete: [9, 14],
+    },
+  },
+  'bh95-fp-tenancy-read-run-wide-prober-self-join': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['join'], seq: { entitled: 1, join: 2, prb: 3, denied: 4 },
+  },
+  'bh95-fp-tenancy-read-prober-join-straddles-probe': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+    hostOrder: { entitled: [1, 2], join: [4, 9], prb: [5, 8], denied: [11, 12] },
+  },
+  // BH95 R3-05 independent review: unplaceable accept in a stamped round; baseline-mode windows in host order.
+  'r305-bh95-review-fp-tenancy-read-unstamped-container-share-stamped-run': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], hostOrder: { entitled: [1, 2], prb: [3, 4], denied: [5, 6] },
+  },
+  'r305-bh95-review-fp-tenancy-baseline-share-straddles-baseline': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_tdshare_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { victim_list: 1, owner_share: 2, attacker_list: 3, prb: 4, anon: 5 },
+    hostOrder: { victim_list: [1, 2], owner_share: [3, 6], attacker_list: [4, 7], prb: [8, 9], anon: [10, 11] },
+  },
+  'r305-bh95-review-fp-tenancy-baseline-sent-before-anchor-create': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_preseq_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, anon: 5 },
+    hostOrder: { create_proj: [1, 5], attacker_list: [2, 8], victim_list: [6, 7], prb: [9, 10], anon: [11, 12] },
+  },
+  // BH95 R3-05 review 2: an attacker collection read sent before the probe but landing after it is no post-probe crawl.
+  'r305-bh95-review2-fp-tenancy-attacker-feed-straddles-probe': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_feedstr_7c3e0b5d', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'],
+    seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, attacker_feed: 5, anon: 6 },
+    hostOrder: { create_proj: [1, 2], victim_list: [3, 4], attacker_list: [5, 6], attacker_feed: [7, 12], prb: [8, 11], anon: [13, 14] },
+  },
+  // BH95 R3-05 review 3: an owner sibling share that lands inside the anchor's flight is no scoped prior grant.
+  'r305-bh95-review3-fp-tenancy-pre-anchor-sibling-share-straddles-anchor': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { share: 1, entitled: 2, prb: 3, denied: 4 },
+    hostOrder: { entitled: [1, 4], share: [2, 3], prb: [5, 6], denied: [7, 8] },
+  },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
@@ -1072,6 +1156,22 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     readbackMarker: 'kovo_rb_c10f0e1d2c3b4a59687766554433221100', readbackField: 'label',
     fingerprints: { owner_a: 'fp:owner-a', member_a: 'fp:member-a' },
   },
+  // R3-05 review (H-P0-2): one shared anti-forgery value never launders two bearer sessions into one readback pair.
+  'c49-fp-rbac-shaping-header-credential-launder': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
+      effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
+    },
+  },
+  // R3-05 review (H-P0-2): a double-submit anti-forgery cookie + header never launders two session cookies.
+  'r305-fp-rbac-double-submit-csrf-cookie-launder': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
+      effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
+    },
+  },
   'c10-tp-rbac-role-change-capability-unlock': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
     premise: {
@@ -1139,7 +1239,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
     const t = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1), fl = cfg.factLogSeq?.[ex.id]
     const fp = cfg.fingerprints?.[ex.id], tf = fp === undefined ? t : { ...t, credentialFingerprint: fp }
-    return fl === undefined ? tf : { ...tf, factLogSeq: fl }
+    const ho = cfg.hostOrder?.[ex.id], th = ho === undefined ? tf : { ...tf, sentOrder: ho[0], doneOrder: ho[1] }
+    return fl === undefined ? th : { ...th, factLogSeq: fl }
   })
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
   const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
@@ -1262,6 +1363,27 @@ const FIELD_SCOPE_PINS: Readonly<Record<string, FieldScopePin>> = {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
   'r305-bh64-review-field-scope-credless-masks-share-window-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'bh102-field-scope-rest-mask-other-projection-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-bh102-review-field-scope-trailing-slash-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-bh102-review-field-scope-body-view-selector-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-bh102-review-field-scope-header-projection-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-bh102-review2-field-scope-prefer-minimal-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-bh102-review3-field-scope-anti-forgery-denial-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-bh102-review4-field-scope-duplicate-query-view-mask-fp': {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
 }

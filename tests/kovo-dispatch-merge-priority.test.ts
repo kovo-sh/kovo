@@ -1,5 +1,5 @@
 /**
- * kovo-dispatch `--merge-priority critical|normal` (DAG job field "mergePriority"): validated at parse time
+ * kovo-dispatch `--merge-priority critical|high|normal|low` (DAG job field "mergePriority"): validated at parse time
  * (unknown values exit 2), recorded on landing implement jobs, and threaded into the merge-train enqueue so
  * fix-forwards (post-merge P0, ci-auto-heal) ride the critical lane. Hermetic: temp git repos, real CLI
  * processes for parsing, and runKovoDispatch with a stub run-batch + a merge train backed by the real
@@ -54,7 +54,10 @@ describe('kovo-dispatch --merge-priority', () => {
     const base = ['--stream', 'fx', '--prompt-file', brief, '--dry-run', '--json']
     const bad = cli([...base, '--merge-priority', 'urgent'], repo)
     assert.equal(bad.code, 2)
-    assert.match(bad.stderr, /--merge-priority must be one of critical\|normal \(got "urgent"\)/)
+    assert.match(
+      bad.stderr,
+      /--merge-priority must be one of critical\|high\|normal\|low \(got "urgent"\)/,
+    )
 
     const crit = cli([...base, '--merge-priority=critical'], repo)
     assert.equal(crit.code, 0, crit.stderr)
@@ -89,7 +92,7 @@ describe('kovo-dispatch --merge-priority', () => {
     writeFileSync(dag, JSON.stringify([{ stream: 'p0', promptFile: brief, mergePriority: 'soon' }]))
     const badDag = cli(['--dag', dag, '--dry-run'], repo)
     assert.equal(badDag.code, 2)
-    assert.match(badDag.stderr, /mergePriority must be one of critical\|normal/)
+    assert.match(badDag.stderr, /mergePriority must be one of critical\|high\|normal\|low/)
   })
 
   /** Run one implement job end to end: stub run-batch writes the job-done result, the train enqueues for real. */
@@ -110,7 +113,7 @@ describe('kovo-dispatch --merge-priority', () => {
         mtq.enqueueBranch({ branch, sha, stream: t.stream, priority: t.priority }, { file: queue })
         return { exit: 0, status: 'LANDED', line: `merge-train: LANDED ${branch}` }
       },
-      resume: () => null,
+      remerge: async () => assert.fail('no re-merge expected'),
     }
     const runBatch = async (opts: { onJobDone: string; jobs: Array<{ name: string }> }) => {
       const ctxFile = /--ctx '([^']+)'/.exec(opts.onJobDone)![1]!

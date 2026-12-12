@@ -6,21 +6,15 @@
  * `ext-host-state.json` (the external-mock state). All three are staged `0600` in a sibling `0700` directory and
  * appear together through one `rename`, and only after the verification triad passed: any failure leaves zero files.
  * {@link readSeedManifest} rejects a manifest whose `bootGenerationId` is not the lab's current boot (stale seeds
- * fail closed). {@link rebuildLabWithPatch} keeps seeded object ids valid across a patch rebuild.
+ * fail closed). {@link rebuildLabWithPatch} is the one patch-rebuild path; it keeps seeded object ids valid across it.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { personaAuthKinds, personaPrivileges } from '../../../domain/persona.ts'
 import { collectRecipeRefs, containsHostMarkerLiteral } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import {
-  type LabVolumeRestore,
-  type LabVolumeSwap,
-  remapSeedCaptureIds,
-  snapshotAndRestoreLabVolume,
-} from './lab-seed-reset.ts'
 import {
   applySeedRecipe,
   interpolate,
@@ -86,10 +80,8 @@ export interface LabSeedGeneration {
   readonly manifest: SeedManifest
   /** Apply + verify counters (also published in the manifest). */
   readonly counters: Readonly<Record<string, number>>
-  /** In-memory only: live captures (object ids, principals) for the re-apply id remap. */
+  /** In-memory only: live captures (object ids, principals). */
   readonly captures: ReadonlyMap<string, string>
-  /** In-memory only: sha256 fingerprint of the apply key, so a re-apply can prove it reused the same key. */
-  readonly applyKeyFingerprint: string
   /** Host-only telemetry; never written to the published generation. */
   readonly hostTelemetry: { readonly foreignReadAtSeed: readonly ForeignReadAtSeed[] }
 }
@@ -99,10 +91,6 @@ async function pathExists(path: string): Promise<boolean> {
     () => true,
     (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? false : Promise.reject(err)),
   )
-}
-
-function applyKeyFingerprint(applyKey: string): string {
-  return createHash('sha256').update(`kovo-seed-apply-key/v1\0${applyKey}`).digest('hex')
 }
 
 function principalOf(report: SeedVerifyReport, handle: string): string {
@@ -280,48 +268,99 @@ export async function runLabSeedGeneration(
     manifest: await readSeedManifest(generationDir, input.bootGenerationId),
     counters: manifest.counters,
     captures: new Map(state.captures),
-    applyKeyFingerprint: applyKeyFingerprint(input.applyKey),
     hostTelemetry: { foreignReadAtSeed: report.hostOnly.foreignReadAtSeed },
   }
 }
 
+/**
+ * Docker named-volume swap (named volumes are not host directories, so the snapshot is a docker-native clone). The
+ * run's first patch rebuild freezes the live volume as the baseline; every patched container boots on a fresh clone of
+ * that baseline, so a Gate-6 rollback never inherits a trial's dirty writes. A failed swap discards the clone and
+ * resumes the previous container on its own volume.
+ */
+export interface LabVolumeCloneSwap {
+  /** Volume the previous (still running) container mounts. */
+  readonly liveVolume: string
+  /** Frozen pre-patch volume; `null` on the run's first patch rebuild (the live volume becomes the baseline). */
+  readonly baselineVolume: string | null
+  /** Stops the previous container (sole writer of `liveVolume`). */
+  quiesce(): Promise<void>
+  /** Creates a fresh volume holding a copy of `baseline`; removes its own partial volume on failure. */
+  cloneVolume(baseline: string): Promise<string>
+  /** Boots the patched container on `volume`; removes its own container on failure. */
+  rebuild(volume: string): Promise<void>
+  /** Restarts the previous container on `liveVolume` (failed-swap rollback). */
+  resume(): Promise<void>
+  /** Removes the previous (stopped) container after a successful swap, so its trial volume can be discarded. */
+  retirePrevious(): Promise<void>
+  /** Removes a volume no container mounts any more. */
+  removeVolume(volume: string): Promise<void>
+}
+
 export type LabPatchRebuildPlan =
-  | { readonly kind: 'volume_snapshot'; readonly swap: LabVolumeSwap }
+  | { readonly kind: 'volume_clone'; readonly swap: LabVolumeCloneSwap }
   | {
-      readonly kind: 'recipe_reapply'
-      readonly previous: LabSeedGeneration
-      /** Re-seed of the patched lab; must reuse the previous apply key. */
-      readonly next: LabSeedGenerationInput
+      /** Unseeded lab primary: `tmpfs` state resets with its container, `none` holds no state. */
+      readonly kind: 'container_swap'
+      readonly data: 'tmpfs' | 'none'
       rebuild(): Promise<void>
     }
 
 export type LabPatchRebuildOutcome =
-  | { readonly kind: 'volume_restored'; readonly restore: LabVolumeRestore }
   | {
-      readonly kind: 'recipe_reapplied'
-      readonly generation: LabSeedGeneration
-      /** `old captured value -> new captured value` for Verify-Fix exchange rewriting. */
-      readonly idRemap: ReadonlyMap<string, string>
+      readonly kind: 'volume_cloned'
+      readonly baselineVolume: string
+      /** Volume the patched container mounts. */
+      readonly volume: string
+      /** Previous trial volume removed by this swap (`null` when the previous volume is the baseline). */
+      readonly discardedVolume: string | null
     }
+  | { readonly kind: 'state_reset' }
+  | { readonly kind: 'stateless' }
 
-/** Patch rebuild that keeps seeded object ids valid: volume snapshot/restore, or explicit typed recipe re-apply. */
+function rollbackError(original: unknown, cleanup: readonly unknown[]): unknown {
+  if (cleanup.length === 0) return original
+  const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+  return new AggregateError(
+    [original, ...cleanup],
+    `lab patch rebuild failed (${reason(original)}) and its rollback also failed: ${cleanup.map(reason).join('; ')}`,
+  )
+}
+
+async function swapOnBaselineClone(
+  swap: LabVolumeCloneSwap,
+): Promise<LabPatchRebuildOutcome & { readonly kind: 'volume_cloned' }> {
+  const baselineVolume = swap.baselineVolume ?? swap.liveVolume
+  let clone: string | null = null
+  try {
+    await swap.quiesce()
+    clone = await swap.cloneVolume(baselineVolume)
+    await swap.rebuild(clone)
+  } catch (err) {
+    const cleanup: unknown[] = []
+    if (clone !== null) await swap.removeVolume(clone).catch((e: unknown) => cleanup.push(e))
+    await swap.resume().catch((e: unknown) => cleanup.push(e))
+    throw rollbackError(err, cleanup)
+  }
+  await swap.retirePrevious()
+  const discardedVolume = swap.liveVolume === baselineVolume ? null : swap.liveVolume
+  if (discardedVolume !== null) await swap.removeVolume(discardedVolume)
+  return { kind: 'volume_cloned', baselineVolume, volume: clone, discardedVolume }
+}
+
+/**
+ * The one patch-rebuild path (`LabRunner.rebuildWithPatch`): a seed-bound (volume-backed) primary boots on a docker
+ * named-volume baseline clone, so seeded object ids survive; an unseeded primary is a bare container swap.
+ */
 export async function rebuildLabWithPatch(
   plan: LabPatchRebuildPlan,
 ): Promise<LabPatchRebuildOutcome> {
   switch (plan.kind) {
-    case 'volume_snapshot':
-      return { kind: 'volume_restored', restore: await snapshotAndRestoreLabVolume(plan.swap) }
-    case 'recipe_reapply': {
-      if (applyKeyFingerprint(plan.next.applyKey) !== plan.previous.applyKeyFingerprint)
-        throw new Error('lab seed: recipe re-apply must reuse the previous apply key')
+    case 'volume_clone':
+      return swapOnBaselineClone(plan.swap)
+    case 'container_swap':
       await plan.rebuild()
-      const generation = await runLabSeedGeneration(plan.next)
-      return {
-        kind: 'recipe_reapplied',
-        generation,
-        idRemap: remapSeedCaptureIds(plan.previous.captures, generation.captures),
-      }
-    }
+      return { kind: plan.data === 'tmpfs' ? 'state_reset' : 'stateless' }
     default:
       return assertNever(plan, 'Unhandled lab patch rebuild plan')
   }

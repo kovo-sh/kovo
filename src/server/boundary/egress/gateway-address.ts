@@ -71,6 +71,17 @@ export function classifyAddress(address: string): AddressClass {
   return 'blocked'
 }
 
+/**
+ * Address class a URL host names WITHOUT a DNS lookup: `localhost` / `*.localhost` (RFC 6761, loopback by definition)
+ * and IP literals in any bracket / zone / IPv4-mapped form go through {@link classifyDetailedAddress}; any other DNS
+ * name is `null` (its resolved addresses are classified by the pinned lookup at dial time).
+ */
+export function classifyHostLiteral(host: string): DetailedAddressClass | null {
+  const bare = stripBracketsAndZone(host).toLowerCase().replace(/\.$/, '')
+  if (bare === 'localhost' || bare.endsWith('.localhost')) return 'loopback'
+  return isIpLiteralHost(bare) ? classifyDetailedAddress(bare) : null
+}
+
 export function isPublicIpAddress(address: string): boolean {
   return classifyDetailedAddress(address) === 'public'
 }

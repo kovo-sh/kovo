@@ -20,7 +20,12 @@
  *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
  *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
  *   p0_deferred       { id, ticket, reason }          (file under a post-merge-p0-defer.json rule: not claimed, the
- *                                                     finding stays open; a later p0_claimed supersedes it)
+ *                                                     finding stays open; a later p0_claimed or
+ *                                                     p0_deferral_lifted supersedes it)
+ *   p0_deferral_lifted { id, ticket }                (the dispatcher found no live rule for a deferred P0 any more:
+ *                                                     the deferral ends even when the P0 is already owned)
+ *   p0_grouped        { id, lead, stream, leadPid }   (folded into the lead P0's fix-forward stream by the dispatch
+ *                                                     whose brief named it; a later own p0_claimed dissolves it)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
  * `recordOrphanedReviews()` (every reader: `--status`, `--replay-errors`) ledgers each orphaned start once as a
  * `review_error { errorClass: 'review_orphaned' }`, so a silently killed review child is a replayable error.
@@ -88,13 +93,20 @@ export interface ReviewStartedRecord extends ReviewRangeFields {
  * opus-diff-review DEFAULT_TIMEOUT_SEC 1800 + driver grace 30; pinned equal to REVIEW_BACKSTOP_SEC by test.
  */
 export const LEGACY_REVIEW_BACKSTOP_SEC = 1830
-export interface ReviewDoneRecord extends ReviewRangeFields {
+/**
+ * Reviewer escalation tier that produced a review outcome (post-merge-review.mts: `opus`, or `opus-cyber` after a
+ * safety stop). Absent when no reviewer ran (spawn failure, orphaned child, signal) and on rows written before tiers.
+ */
+interface ReviewTierField {
+  tier?: string
+}
+export interface ReviewDoneRecord extends ReviewRangeFields, ReviewTierField {
   kind: 'review_done'
   verdict: string
   findings: number
   openP0: number
 }
-export interface ReviewErrorRecord extends ReviewRangeFields {
+export interface ReviewErrorRecord extends ReviewRangeFields, ReviewTierField {
   kind: 'review_error'
   reason: string
   errorClass: ReviewErrorClass
@@ -125,6 +137,13 @@ export interface P0DeferredRecord {
   reason: string
   ts: string
 }
+/** A deferred P0 whose rule lapsed or was removed: the deferral ends (it no longer supersedes its fix-forward). */
+export interface P0DeferralLiftedRecord {
+  kind: 'p0_deferral_lifted'
+  id: string
+  ticket: string
+  ts: string
+}
 /**
  * A P0 whose blamed landed branch is another P0's fix-forward stream (`agents/fix-p0-<predecessor>`): the second
  * patch in one subsystem (AGENTS.md rule 6). `predecessorInLedger` false = the predecessor id has no finding row.
@@ -136,6 +155,22 @@ export interface P0ChainRecord {
   predecessorInLedger: boolean
   ts: string
 }
+/**
+ * A P0 folded into another P0's fix-forward stream (post-merge-p0-group.mts: same review, same file or same edge
+ * function). `stream` = the lead's `fix-p0-<lead>`; the member's own later `p0_claimed` dissolves the grouping.
+ */
+export interface P0GroupedRecord {
+  kind: 'p0_grouped'
+  id: string
+  lead: string
+  stream: string
+  /**
+   * Dispatcher pid of the lead dispatch whose brief named this member. The grouping binds only while the lead's
+   * folded owner is that dispatch (`groupBoundToLead`); null = a pre-binding legacy row, never trusted.
+   */
+  leadPid: number | null
+  ts: string
+}
 export type LedgerRecord =
   | FindingRecord
   | CloseRecord
@@ -143,7 +178,9 @@ export type LedgerRecord =
   | ReviewSkippedRecord
   | P0OwnerRecord
   | P0DeferredRecord
+  | P0DeferralLiftedRecord
   | P0ChainRecord
+  | P0GroupedRecord
 const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord =>
   r.kind === 'p0_claimed' || r.kind === 'p0_dispatched' || r.kind === 'p0_dispatch_error'
 
@@ -187,6 +224,8 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
         records.push({ ...r, errorClass: 'review_failed' })
       else if (r.kind === 'review_started' && typeof r.backstopSec !== 'number')
         records.push({ ...r, backstopSec: LEGACY_REVIEW_BACKSTOP_SEC })
+      else if (r.kind === 'p0_grouped' && typeof r.leadPid !== 'number')
+        records.push({ ...r, leadPid: null })
       else records.push(r)
     } catch {
       malformed += 1
@@ -213,6 +252,8 @@ export interface FoldedReview {
   errorClass: ReviewErrorClass | null
   reason?: string
   verdict?: string
+  /** Tier of the latest outcome (null while pending or when no reviewer tier ran). */
+  tier: string | null
 }
 /** Latest fix-forward owner state of one P0: `pid` is the dispatcher once dispatched, else the claimant. */
 export interface FoldedOwner {
@@ -257,11 +298,26 @@ function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
   owners.set(r.id, cur)
 }
 
-/** Current deferral of one P0 (latest p0_deferred not superseded by a later p0_claimed). */
+/** Current deferral of one P0 (latest p0_deferred not superseded by a later p0_claimed / p0_deferral_lifted). */
 export interface FoldedDeferral {
   ticket: string
   reason: string
   ts: string
+}
+
+export type FoldedGroup = Omit<P0GroupedRecord, 'kind' | 'id'>
+
+/**
+ * A member's grouping only while it still binds: the lead's latest owner state is the very dispatch whose brief
+ * named the member (`dispatched`, same pid). A lead reclaim, dispatch error or legacy pid-less row unbinds it.
+ */
+export function groupBoundToLead(
+  group: FoldedGroup | undefined,
+  owners: ReadonlyMap<string, FoldedOwner>,
+): FoldedGroup | null {
+  if (!group || group.leadPid === null) return null
+  const o = owners.get(group.lead)
+  return o?.state === 'dispatched' && o.pid === group.leadPid ? group : null
 }
 
 /** Fold the event log into the current state of every finding, review, P0 owner, P0 deferral and P0 chain. */
@@ -271,18 +327,26 @@ export function foldLedger(records: readonly LedgerRecord[]): {
   owners: Map<string, FoldedOwner>
   deferrals: Map<string, FoldedDeferral>
   chains: Map<string, Omit<P0ChainRecord, 'kind'>>
+  groups: Map<string, FoldedGroup>
 } {
   const findings = new Map<string, FoldedFinding>()
   const reviews = new Map<string, FoldedReview>()
   const owners = new Map<string, FoldedOwner>()
   const deferrals = new Map<string, FoldedDeferral>()
   const chains = new Map<string, Omit<P0ChainRecord, 'kind'>>()
+  const groups = new Map<string, FoldedGroup>()
   for (const r of records) {
     if (isOwnerRecord(r)) {
       foldOwner(owners, r)
-      if (r.kind === 'p0_claimed') deferrals.delete(r.id)
-    } else if (r.kind === 'p0_deferred')
+      if (r.kind === 'p0_claimed') {
+        deferrals.delete(r.id)
+        groups.delete(r.id)
+      }
+    } else if (r.kind === 'p0_grouped')
+      groups.set(r.id, { lead: r.lead, stream: r.stream, leadPid: r.leadPid, ts: r.ts })
+    else if (r.kind === 'p0_deferred')
       deferrals.set(r.id, { ticket: r.ticket, reason: r.reason, ts: r.ts })
+    else if (r.kind === 'p0_deferral_lifted') deferrals.delete(r.id)
     else if (r.kind === 'p0_chain') {
       const { kind: _kind, ...chain } = r
       chains.set(r.id, chain)
@@ -304,16 +368,24 @@ export function foldLedger(records: readonly LedgerRecord[]): {
         outcomeAt: null,
         state: 'pending' as const,
         errorClass: null,
+        tier: null,
       }
       if (r.kind === 'review_started') cur.startedAt = r.ts
       else if (r.kind === 'review_done')
-        Object.assign(cur, { state: 'done', verdict: r.verdict, outcomeAt: r.ts, errorClass: null })
+        Object.assign(cur, {
+          state: 'done',
+          verdict: r.verdict,
+          outcomeAt: r.ts,
+          errorClass: null,
+          tier: r.tier ?? null,
+        })
       else
         Object.assign(cur, {
           state: 'error',
           reason: r.reason,
           outcomeAt: r.ts,
           errorClass: r.errorClass,
+          tier: r.tier ?? null,
         })
       reviews.set(r.reviewId, cur)
     }
@@ -324,6 +396,7 @@ export function foldLedger(records: readonly LedgerRecord[]): {
     owners,
     deferrals,
     chains,
+    groups,
   }
 }
 

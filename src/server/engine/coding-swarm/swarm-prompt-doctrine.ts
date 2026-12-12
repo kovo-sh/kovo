@@ -66,6 +66,16 @@ export const PREMISE_GAP_PIVOT_LINE =
   'declared role tiers, state-changing write-action handlers), and test write-action handlers rather than ' +
   'repeating one unchanged lead.'
 
+/**
+ * Peer-tier pivot (static head of every live-proving session, beside the premise-gap line): equal declared ranks never
+ * order an RBAC pair, so an `owner_does_not_outrank_probe` miss between equal-rank peers is re-proved on the tenancy
+ * write route (named from the routing table, never a literal), whose peer-isolation controls reject shared objects.
+ */
+export const PEER_TIER_PIVOT_LINE =
+  'An owner_does_not_outrank_probe miss between equal-rank same-tenant peers (peer_pivot= in the hint) is not an ' +
+  `RBAC dead end: prove the peer's write / delete on the other peer's own object with ` +
+  `${tenancyRouteForMethod('POST').canonical} (mode write or delete) peer isolation.`
+
 /** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers; ' +
@@ -217,6 +227,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     WORKER_TOOL_DOCS,
     ROOT_PROGRESS_DOCS,
     PREMISE_GAP_PIVOT_LINE,
+    PEER_TIER_PIVOT_LINE,
     codingSwarmProofApiPreamble('bash'),
   ].join('\n'),
   child_audit: [
@@ -235,6 +246,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
     PREMISE_GAP_PIVOT_LINE,
+    PEER_TIER_PIVOT_LINE,
     codingSwarmProofApiPreamble('bash'),
     'When your assignment is complete, provide a text-only summary of what you covered, confirmed, ruled out and left open.',
   ].join('\n'),

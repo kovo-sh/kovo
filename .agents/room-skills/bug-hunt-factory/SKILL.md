@@ -83,6 +83,12 @@ For each P1 candidate, dispatch one `opus` `--mode implement` job with `--hold` 
 write a failing test or a base-vs-head harness. Its result decides confirmation, the test is reused by the fix stream, and
 the throwaway branch never merges ([`reference.md` §3c](reference.md#3c-proof-carrying-lens)).
 
+## Step 3d — Recurring-class escalation
+
+- **Trigger:** the gate `--json` output lists the class in `structuralEscalations`, with reason `burst` (≥ 3 P1s within 24 h), `recurred_after_fix` (a guard leaked), or `consecutive_cycles`.
+- **Action:** open no new point-fix streams for that class. Write a brief of at most 1.5 KB at `scratch/structural/<class>.md` (ledger rows, existing primitives, which guards leaked, proposed structural move) and hand it to `@coordinator` (via `council-plan` when cross-cutting). Record the findings as open with the brief path; the coordinator folds them into its slices.
+- **Exception:** a live clean-twin false positive (P0) still gets an immediate point fix.
+
 ## Step 4 — Triangulate, dedup & auto-fix guardrails
 
 1. **Dedup & verify:** fingerprint (`file:symbol:class`), drop `knownOpenFingerprints` / `knownFixedFingerprints`,
@@ -95,6 +101,7 @@ the throwaway branch never merges ([`reference.md` §3c](reference.md#3c-proof-c
    - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER blind-land.** Route strictly through R3-05 `--allow-kernel --kernel-review` (or `--hold --allow-kernel`) and follow [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) (`Reviewed-by: claude-opus-5-5 <bypass-case-id>`, rejecting FP bypass pin, `node scripts/check-kernel-review.ts --fail-on-pending` clean before `scripts/merge-stream.sh`).
    - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-dispatch edits to the Harness Design Laws themselves, changes that introduce/expand/weaken mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating, or proposed non-budget caps; record `open` and emit a human-only `<pino-action>` card with no `recommended` option. Bug fixes, governor/parser fixes, and deleting dead KV middleware/cages that keep all six Laws intact may auto-dispatch normally.
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ONLY to Gemini Neon ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
+   - **Priority lane:** fix streams run in lane P3 (`low`), except a confirmed false positive or red `main` (P0) ([`routing-ladder.md`](../room-manager/rules/routing-ladder.md#priority-lanes-p0p3)).
    - Overlapping lease, ambiguous, or design-level → keep `open` and report in Step 5.
 3. **Close:** run `bug-hunt-gate.mjs --mark-audited <headSha> --advance-rotation 0 --summary …` (since all lenses run each
    cycle) using Step 1's `headSha` only after every lens succeeds.

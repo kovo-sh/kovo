@@ -128,14 +128,23 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
     )
   }
 
-  approveAllPending(run: Run): number {
+  /**
+   * Operator "Approve all pending": acts ONLY on `approvalIds` (the cards the operator saw). Rows created
+   * after the client's snapshot are left pending, and a listed row already past `expiresAt` is skipped
+   * (the run actor settles it to `expired`) — the bulk action never widens beyond the visible set.
+   */
+  approveAllPending(run: Run, approvalIds: readonly string[]): number {
     return this.session.transaction(
       () => {
         const currentRun = this.run(run.id)
         const now = Date.now()
-        const pending = this.listApprovalRequests(currentRun.id, 'pending')
+        const visible = new Set(approvalIds)
+        const pending = this.listApprovalRequests(currentRun.id, 'pending').filter(req =>
+          visible.has(req.id),
+        )
         let approvedCount = 0
         let leaseWithheldCount = 0
+        let lapsedCount = 0
         for (const req of pending) {
           if (req.scopeRevision !== currentRun.scopeRevision) {
             this.session.db
@@ -143,6 +152,10 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
               .set({ status: 'canceled', decidedAt: now })
               .where(eq(tables.approvalRequests.id, req.id))
               .run()
+            continue
+          }
+          if (req.expiresAt <= now) {
+            lapsedCount += 1
             continue
           }
           // Same fail-closed lease gate as unscoped `decide_approval`: ineligible cards approve once.
@@ -163,7 +176,8 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
         this.session.event(
           currentRun.id,
           'approval.batch_approved',
-          `Operator batch-approved ${approvedCount} pending Tier 3 ${approvedCount === 1 ? 'request' : 'requests'}.`,
+          `Operator batch-approved ${approvedCount} pending Tier 3 ${approvedCount === 1 ? 'request' : 'requests'}` +
+            (lapsedCount > 0 ? ` (${lapsedCount} past expiry left for settlement).` : '.'),
           { approvedCount, leaseWithheldCount },
         )
         if (approvedCount > 0) {

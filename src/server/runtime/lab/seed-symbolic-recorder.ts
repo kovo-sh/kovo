@@ -17,7 +17,6 @@
 import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
-import { createInterface } from 'node:readline'
 import {
   collectRecipeRefs,
   parseSeedRecipe,
@@ -99,18 +98,48 @@ export interface SeedingNeedInput {
   readonly unblockAction: string
 }
 
+/**
+ * Byte ceiling on a `declare_need` excerpt. The excerpt is resent to the model every turn and written to
+ * `SEEDING_NEEDS.md`. A longer line (minified bundle, single-line JSON) is clipped and the truncation is stated.
+ */
+// kovo-cap: physical:SEED_NEED_EXCERPT_MAX_BYTES (per-turn context + SEEDING_NEEDS.md size bound)
+const SEED_NEED_EXCERPT_MAX_BYTES = 1_024
+
+/** Truncation telemetry for a clipped excerpt: the cited line's full byte length vs the bytes shown. */
+export interface SeedNeedExcerptTruncation {
+  readonly lineBytes: number
+  readonly shownBytes: number
+  readonly budget: 'SEED_NEED_EXCERPT_MAX_BYTES'
+}
+
 /** A declared need whose `file:line` evidence was read from the target source tree. */
 export interface SeedingNeed extends SeedingNeedInput {
   readonly excerpt: string
+  readonly excerptTruncation: SeedNeedExcerptTruncation | null
 }
 
 export type SeedNeedEvidence =
-  | { readonly kind: 'verified'; readonly excerpt: string }
+  | {
+      readonly kind: 'verified'
+      readonly excerpt: string
+      readonly truncation: SeedNeedExcerptTruncation | null
+    }
   | { readonly kind: 'unverified'; readonly detail: string }
 
 const FILE_LINE_RE = /^(.+):([1-9][0-9]*)$/
+const LF = 0x0a
+const CR = 0x0d
 
-/** Reads line `n` of `file` (streamed, never whole-file) when it resolves inside `sourceRoot`. */
+function errnoCode(err: unknown): string | null {
+  const code = err instanceof Error ? (err as NodeJS.ErrnoException).code : undefined
+  return typeof code === 'string' ? code : null
+}
+
+/**
+ * Reads line `n` of `file` when it resolves inside `sourceRoot`. The model chooses the path, so every filesystem
+ * error on it (ENOENT, ENOTDIR, ELOOP, EACCES, EISDIR, ...) is an `unverified` result, never a throw. Only an
+ * unreadable operator `sourceRoot` throws.
+ */
 export async function verifyNeedEvidence(
   sourceRoot: string,
   fileLine: string,
@@ -121,29 +150,79 @@ export async function verifyNeedEvidence(
   const root = await realpath(sourceRoot)
   if (isAbsolute(file))
     return { kind: 'unverified', detail: 'path must be relative to the source root' }
-  let target: string
   try {
-    target = await realpath(resolve(root, file))
+    const target = await realpath(resolve(root, file))
+    const rel = relative(root, target)
+    if (rel.startsWith('..') || isAbsolute(rel))
+      return { kind: 'unverified', detail: 'path escapes the source root' }
+    if (!(await stat(target)).isFile()) return { kind: 'unverified', detail: 'path is not a file' }
+    return await readLineExcerpt(target, Number(lineText))
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT')
+    const code = errnoCode(err)
+    if (code === null) throw err
+    if (code === 'ENOENT')
       return { kind: 'unverified', detail: 'file does not exist under the source root' }
-    throw err
+    return { kind: 'unverified', detail: `path cannot be read (${code})` }
   }
-  const rel = relative(root, target)
-  if (rel.startsWith('..') || isAbsolute(rel))
-    return { kind: 'unverified', detail: 'path escapes the source root' }
-  if (!(await stat(target)).isFile()) return { kind: 'unverified', detail: 'path is not a file' }
-  const wanted = Number(lineText)
-  const lines = createInterface({ input: createReadStream(target), crlfDelay: Infinity })
-  let n = 0
-  for await (const line of lines) {
-    n += 1
-    if (n === wanted) {
-      lines.close()
-      return { kind: 'verified', excerpt: line.trim() }
+}
+
+/**
+ * Streams `target` once and keeps at most `SEED_NEED_EXCERPT_MAX_BYTES` of line `wanted` (LF / CRLF endings), so a
+ * huge single-line file never sits in memory. The full line length is still counted for the truncation telemetry.
+ */
+async function readLineExcerpt(target: string, wanted: number): Promise<SeedNeedEvidence> {
+  let line = 1
+  let lineBytes = 0
+  let lastByte = -1
+  let openLine = false
+  const kept: Buffer[] = []
+  let keptBytes = 0
+  const finish = (): SeedNeedEvidence => {
+    const bytes = lastByte === CR ? lineBytes - 1 : lineBytes
+    const shown = Buffer.concat(kept).subarray(0, Math.min(keptBytes, bytes))
+    const truncation =
+      bytes > shown.length
+        ? {
+            lineBytes: bytes,
+            shownBytes: shown.length,
+            budget: 'SEED_NEED_EXCERPT_MAX_BYTES' as const,
+          }
+        : null
+    return { kind: 'verified', excerpt: shown.toString('utf8').trim(), truncation }
+  }
+  const stream = createReadStream(target)
+  try {
+    for await (const chunk of stream as AsyncIterable<Buffer>) {
+      let start = 0
+      while (start < chunk.length) {
+        const newline = chunk.indexOf(LF, start)
+        const end = newline === -1 ? chunk.length : newline
+        if (end > start) {
+          openLine = true
+          if (line === wanted) {
+            lineBytes += end - start
+            lastByte = chunk[end - 1] ?? -1
+            const room = SEED_NEED_EXCERPT_MAX_BYTES - keptBytes
+            if (room > 0) {
+              const piece = chunk.subarray(start, start + Math.min(room, end - start))
+              kept.push(Buffer.from(piece))
+              keptBytes += piece.length
+            }
+          }
+        }
+        if (newline === -1) break
+        if (line === wanted) return finish()
+        line += 1
+        openLine = false
+        start = newline + 1
+      }
     }
+  } finally {
+    stream.destroy()
   }
-  return { kind: 'unverified', detail: `file has ${n} line(s); line ${wanted} does not exist` }
+  if (line === wanted && openLine) return finish()
+  const total = openLine ? line : line - 1
+  return { kind: 'unverified', detail: `file has ${total} line(s); line ${wanted} does not exist` }
 }
 
 // ------------------------------------------------------------------------------------------------ recorder
@@ -350,6 +429,11 @@ export function createSeedSymbolicRecorder(): SeedSymbolicRecorder {
 
 // ------------------------------------------------------------------------------------------------ SEEDING_NEEDS.md
 
+function truncationNote(truncation: SeedNeedExcerptTruncation | null): string {
+  if (truncation === null) return ''
+  return ` … (truncated: first ${truncation.shownBytes} of ${truncation.lineBytes} bytes, ${truncation.budget})`
+}
+
 /** Renders `SEEDING_NEEDS.md` from verified needs; `null` when none were declared. Text is scrubbed by `scrub`. */
 export function renderSeedingNeeds(
   needs: readonly SeedingNeed[],
@@ -361,7 +445,7 @@ export function renderSeedingNeeds(
       `## ${i + 1}. ${need.category}`,
       '',
       `- Evidence: \`${scrub(need.fileLine)}\``,
-      `  > ${scrub(need.excerpt)}`,
+      `  > ${scrub(need.excerpt)}${truncationNote(need.excerptTruncation)}`,
       `- Reason: ${scrub(need.reason)}`,
       `- Unblock: ${scrub(need.unblockAction)}`,
     ].join('\n'),

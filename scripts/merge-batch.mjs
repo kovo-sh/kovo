@@ -54,6 +54,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { isTrainSpecialPath } from './lib/kovo-dispatch-kernel-review.mjs'
 import { reviewCandidateRange, reviewLandingTip } from './lib/merge-train-kernel-review.mts'
+import { partitionKernelMembers } from './lib/merge-batch-kernel-isolation.mts'
 import {
   existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync, unlinkSync,
 } from 'node:fs'
@@ -61,7 +62,7 @@ import { homedir } from 'node:os'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
+import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, runRemoteJob, selectNode } from './pool-scheduler.mjs'
 import { leaseLocalGate } from './lib/merge-gate-local-lease.mts'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
 import { applyBatchResults, claimableCount, dequeueReadyBatch, describeRedLock, markLanded, releaseClaims, verifyPremergeReview }
@@ -79,6 +80,10 @@ import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
 import { GATE_TIMINGS_FILE, harvestGateLogTimings } from './lib/gate-shard-balance.mts'
 import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
+import { makeRemoteRerunOnBase } from './lib/merge-batch-remote-rerun.mts'
+import { createFlakyTracker } from './lib/merge-batch-flaky.mts'
+import { defaultFlakyDispatchDeps } from './lib/flaky-test-dispatch.mts'
+import { isKernelOrCriticalTestFileWithTags } from './test-tiers.ts'
 import { formatSoloFanoutLine, partitionSolo, runRollingFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
@@ -300,7 +305,8 @@ const soloHostPicker = (deps, remoteGate) => deps.pickSoloFanoutHosts
  * 60s while a remote or scheduler-held local gate runs and always released (lib/merge-gate-placement.mjs).
  * io (tests): { spawnSync, runLogged } replace the pool-scheduler pick/release and gate process runners; { sleep, now,
  * renewLease } replace the placement-wait clock / lease renewal. io.shardedGate (runBatch: lib/remote-sharded-gate.mts)
- * shards unpinned full-scope gates over 2..3 headless nodes (null => the single-node gate below).
+ * shards unpinned gates of every fast-suite lane (decided once on the merged tip) over 2..3 headless nodes
+ * (null => the single-node gate below).
  */
 export function makeDefaultGate(opts, io = {}) {
   const runSync = io.spawnSync || spawnSync
@@ -460,7 +466,10 @@ export function consumeMergeHookEnv(env = process.env) {
  *   kernelReview({ repo, worktree, base, branch }) => { ok, note? } (preflight per branch + every landing tip)
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
- *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
+ *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (ONE base re-run of failing tests; the
+ *     classifier runs it 3x: >=2/3 red -> MAIN_RED lock, 1/3 FLAKY -> land + ledger + auto-quarantine; default: a
+ *     pool node via runRemoteJob, local worktree fallback — lib/merge-batch-remote-rerun.mts)
+ *   flakyDispatch: Partial<FlakyDispatchDeps> (fix-worker spawn for the first FLAKY row per test; lib/flaky-test-dispatch.mts)
  *   wrapGate(gate) => gate (speculative train: reuse an exact base+tree speculative verdict, observe the head tip)
  *   pickBisectHosts() / pickSoloFanoutHosts() => Promise<string[] | null> (bisect pair / solo fan-out pool hosts)
  *   runHook(cmd, args, { cwd, timeoutMs }) => { status, stderr, error? } (push/fetch/post-landing hooks; landingGitTimeoutMs)
@@ -501,7 +510,12 @@ async function runBatch(rawOpts, deps, buildCache) {
   const soloHosts = soloHostPicker(deps, opts.remoteGate)
   const kernelReview = deps.kernelReview || defaultKernelReview
   const say = (m) => process.stderr.write(`${m}\n`)
-  const mainRed = createMainRedClassifier({ repo, rerunOnBase: deps.rerunOnBase || rerunTestsOnBase, say })
+  const isKernelTest = (f) => isKernelOrCriticalTestFileWithTags(f, repo) // kernel/FP-corpus: lock red, never FLAKY
+  const rerunOnBase = deps.rerunOnBase || makeRemoteRerunOnBase({ pickHosts: soloHosts, runRemoteJob, local: rerunTestsOnBase, say,
+    exists: (r, sha, f) => git(r, ['cat-file', '-e', `${sha}:${f}`], { allowFail: true }).ok })
+  const mainRed = createMainRedClassifier({ repo, rerunOnBase, say, isKernelTest })
+  const flaky = createFlakyTracker({ repo, stateDir: opts.stateDir, dryRun: opts.dryRun, identityEnv: identityEnv(repo), isKernelTest,
+    now, say, dispatch: { ...defaultFlakyDispatchDeps(say), ...deps.flakyDispatch } })
   const postMergeReview = deps.postMergeReview || startPostMergeReview
   const opusCleared = new Map() // branch sha -> 'PREMERGE_NOTE' (a bound premerge note; the range review may skip)
   const opusFindings = [] // never filled pre-merge any more (post-merge findings live in the ledger); wire-compat
@@ -619,18 +633,27 @@ async function runBatch(rawOpts, deps, buildCache) {
       return solve(res.group, externalRetries - 1)
     }
     const branches = res.group.map((b) => b.name)
+    if (!opts.dryRun) res = { ...res, tip: flaky.quarantineOnto(res.tip) } // FLAKY auto-quarantine rides this landing
     // R3-05 bound to the exact landing tip: manifest + kernel range read from res.tip's tree on res.baseSha.
     const kr = await reviewLandingTip({ repo, base: res.baseSha, tip: res.tip,
       review: (worktree) => kernelReview({ repo, worktree, base: res.baseSha, branch: branches.join(',') }) })
-    if (!kr.ok) {
+    if (!kr.ok) { // block only kernel-lane members; the rest are not to blame and re-gate solo
+      const tickets = res.group.filter((b) => !b.carry)
+      const iso = tickets.length > 1 ? partitionKernelMembers({ repo, baseSha: res.baseSha, tip: res.tip, members: tickets })
+        : { kernel: tickets, clean: [], failClosed: '' }
       const note = `landing tip ${short(res.tip)} on ${short(res.baseSha)}: ${kr.note || 'R3-05 review required'}`
-      for (const b of res.group) if (!b.carry) set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, note)
-      return
+      // No kernel-lane member: the review itself faulted (nobody to blame) -> transient, never a re-roll loop.
+      if (!iso.kernel.length) { for (const b of tickets) set(b.name, 'GATE_UNAVAILABLE', b.sha, note); return }
+      for (const b of iso.kernel) set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, iso.failClosed ? `${note}; ${iso.failClosed}` : note)
+      return iso.clean.length ? soloFanout(iso.clean, externalRetries) : undefined
     }
     // merge-stream.sh parity: Docker boundary fidelity + `--integration` early Layer-1 on the gated tip, pre-landing.
     const lc = await landingChecks({ repo, baseSha: res.baseSha, tipSha: res.tip, refs: branches,
       integration: opts.integration, stateDir: opts.stateDir })
-    if (!lc.ok) { for (const b of res.group) set(b.name, 'GATE_FAILED', b.sha, lc.reason); return }
+    // A landing fault takes the gate-failure path (MAIN_RED / transient classification), then splits down to solo
+    // runs; bisect (not the rolling fan-out, which re-groups passers) so every re-landing group strictly shrinks.
+    if (!lc.ok) return settleFail({ ...res, group: res.group.filter((b) => !b.carry), unavailable: lc.fault === 'infra',
+      logPath: lc.logPath, landingFault: lc.reason }, externalRetries, bisect)
     // Check for a new red lock. The flock'd fast-forward checks again before stamping the tip.
     if (!opts.dryRun && existsSync(lockFile) && !isWaivedRedLock(lockFile, waivedRedLock)) {
       blockRed(res.group, 'main became locked red while the gate ran'); return
@@ -654,8 +677,9 @@ async function runBatch(rawOpts, deps, buildCache) {
     if (out.kind === 'landed') {
       state.base = res.tip
       landings += 1
+      flaky.confirmLanded(res.tip)
       buildCache.promote(res.tip); clearNote(res.group, res.baseSha)
-      const note = `${res.host ? `gate@${res.host}` : 'gated'}; batch of ${res.group.length}`
+      const note = `${res.host ? `gate@${res.host}` : 'gated'}; batch of ${res.group.length}${res.flakyNote ? `; ${res.flakyNote}` : ''}`
       const lag = out.localLag ? `; local ${opts.base} lags origin (${out.localLag})` : ''
       for (const b of res.group) set(b.name, 'MERGED', res.tip, `${note}${opusNote(b)}${lag}`)
       return
@@ -670,16 +694,24 @@ async function runBatch(rawOpts, deps, buildCache) {
   }
   function fail(res) {
     const status = res.unavailable ? 'GATE_UNAVAILABLE' : 'GATE_FAILED'
-    const note = res.unavailable
+    const note = res.landingFault || (res.unavailable
       ? `remote gate unreachable (${res.host})`
-      : `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`
+      : `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`)
     for (const b of res.group) set(b.name, status, b.sha, note, res.logPath)
   }
-  /** A failed (non-unavailable) gate whose failing tests ALL fail on its base too is MAIN_RED; else blame/`split`. */
+  /** Failed gate: all failing tests red on base too -> MAIN_RED; blame unknown (base re-run errored) -> GATE_UNAVAILABLE
+   *  (bounded retry, never branch blame); else blame/`split`. */
   async function settleFail(res, retries, split = soloFanout) {
     const red = res.unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
+    if (red?.flaky.length) flaky.note(red.flaky)
+    if (red?.flakyOnly && !res.landingFault) { // FLAKY-only gate failure: noise, the group lands (ledger + quarantine)
+      say(`merge-batch: ${red.note}; landing`)
+      return land({ ...res, flakyNote: 'FLAKY gate' }, retries)
+    }
     if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
-    return res.unavailable || res.group.length === 1 ? fail(res) : split(res.group, retries)
+    if (red?.inconclusive) { for (const b of res.group) set(b.name, 'GATE_UNAVAILABLE', b.sha, red.note, res.logPath); return }
+    // An unreachable gate host is nobody's fault (no split); a transient landing fault still isolates per member.
+    return (res.unavailable && !res.landingFault) || res.group.length === 1 ? fail(res) : split(res.group, retries)
   }
   /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
   async function soloFanout(group, retries) {
@@ -725,6 +757,11 @@ async function runBatch(rawOpts, deps, buildCache) {
     if (isWaivedRedLock(lockFile, waivedRedLock)) { try { unlinkSync(lockFile) } catch { /* already cleared */ } }
     hooks = publisher.finish(revParse(repo, opts.base), opts, deps) // catch-up push / pool sync / warm-farm hooks
     postMerge = startLandedReview({ opts, repo, startBase, candidates, results, opusCleared, postMergeReview })
+  }
+  // FLAKY ledger rows, fix-landing markers and the rule-b action per flaky test (fix worker / structural ticket line).
+  const landedNames = order.filter((n) => results.get(n)?.status === 'MERGED')
+  try { await flaky.finish({ branches: landedNames, sha: revParse(repo, opts.base) }) } catch (err) {
+    say(`FLAKY_LEDGER_ERROR merge-batch: flaky ledger / fix dispatch failed: ${err?.message ?? err}`) // landings stand
   }
   // One clear signal: tests red on the CURRENT base (no green landing since) lock main until a PASS landing clears it.
   const redBase = revParse(repo, opts.base)

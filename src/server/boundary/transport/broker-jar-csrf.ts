@@ -420,3 +420,22 @@ export function attachFormCompanions(
     ...{ fieldNames, replayedSpentRender },
   }
 }
+
+/**
+ * Double-submit custody: a cookie-carried CSRF token is valid only as the value of the SAME cookie the hop sends. When
+ * the hop's outgoing `Cookie` header carries that cookie with another value (the app rotated it, a persona vault
+ * re-login superseded the jar copy, a sibling jar write), the binder mirrors the live outgoing value instead of the
+ * stored one. Non-cookie carriers (`<meta>` / body / response header) are never rewritten: a framework may keep a
+ * secret, not the token, in its CSRF-named cookie.
+ */
+export function mirrorOutgoingCsrfCookie(
+  token: StoredCsrfToken,
+  outgoingCookies: ReadonlyMap<string, string>,
+  decode: (raw: string) => string,
+): StoredCsrfToken {
+  if (token.sourceKind !== 'cookie' && token.sourceKind !== 'vault_cookie') return token
+  const raw = token.detectedName === undefined ? undefined : outgoingCookies.get(token.detectedName)
+  if (!raw) return token
+  const value = decode(raw)
+  return value === token.value ? token : { ...token, value, updatedAt: Date.now() }
+}

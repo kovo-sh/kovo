@@ -3,7 +3,7 @@
  * contracts plus the internal guard and handler-unit records its unit parser and assembly pass exchange.
  */
 import type { GuardStrengthTier } from './policy-surface-cohorts.ts'
-export type PolicyLanguage = 'typescript' | 'python' | 'ruby' | 'go' | 'php' | 'java'
+export type PolicyLanguage = 'typescript' | 'python' | 'ruby' | 'go' | 'php' | 'java' | 'csharp'
 export type PolicyGuardKind =
   | 'role_decorator'
   | 'permission_decorator'

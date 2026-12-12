@@ -65,6 +65,9 @@ import {
   sha256Hex,
   signHostRecord,
   verifyDerivedCryptoBindingWitness,
+  edgeTargetEntries,
+  derivedCryptoEdgeTargets,
+  receiptTerminalExchange,
   verifyHostRecordSignature,
   verifyStateTransitionWitness,
   isAnonEquivalentEntry,
@@ -1287,7 +1290,8 @@ function verifyValueBinding(
   toHop: HopReceipt,
   idx: IndexedTranscript,
   ci: CapOriginIndex,
-  dagMintedDigests?: StrSet,
+  dagMintedDigests: StrSet,
+  isTermTo: boolean,
 ): VerifiedEdgeResult {
   const allOut = collectHopOutputs(fromHop, idx, dagMintedDigests)
   const sealRec =
@@ -1304,9 +1308,7 @@ function verifyValueBinding(
           sealRec.emittedCapabilities?.includes(edge.capabilityHandle!)
         ? allOut.filter(o => o.capabilities.has(edge.capabilityHandle!))
         : directOut
-  const reqs = toHop.exchangeIds
-    .filter(id => !edge.targetExchangeId || id === edge.targetExchangeId)
-    .map(id => idx.entriesById.get(id)!)
+  const reqs = edgeTargetEntries(toHop, idx.entriesById, isTermTo, edge.targetExchangeId)
   if (outputs.length === 0)
     return edgeFail(base, `fromHop "${fromHop.hopId}" has no timestamped host outputs.`)
   if (reqs.length === 0)
@@ -1552,19 +1554,20 @@ function verifyCausalEdge(
   knownCaps: StrSet,
   dagMintedDigests: StrSet,
   capIdx: CapOriginIndex,
-  termHopId: string,
+  receipt: CompositeProofReceipt,
   alias: AliasResolver,
   signingKey?: string,
 ): VerifiedEdgeResult {
+  const isTermTo = toHop.hopId === receipt.terminalImpact.terminalHopId
   if (edge.kind === 'value_binding')
-    return verifyValueBinding(base, edge, fromHop, toHop, idx, capIdx, dagMintedDigests)
+    return verifyValueBinding(base, edge, fromHop, toHop, idx, capIdx, dagMintedDigests, isTermTo)
   if (edge.kind === 'derived_crypto_binding') {
     const w = verifyDerivedCryptoBindingWitness(
       edge,
       fromHop.hopId,
       toHop.hopId,
       collectHopOutputs(fromHop, idx).filter(o => o.capabilities.has(edge.sourceCapabilityId)),
-      toHop.exchangeIds.map(id => idx.entriesById.get(id)!),
+      derivedCryptoEdgeTargets(receipt, toHop, idx.entriesById, isTermTo),
     )
     return w.ok ? edgeOk(base, w.reason, w.evidence) : edgeFail(base, w.reason)
   }
@@ -1573,7 +1576,7 @@ function verifyCausalEdge(
       edge,
       fromHop,
       toHop,
-      termHopId,
+      termHopId: receipt.terminalImpact.terminalHopId,
       entriesById: idx.entriesById,
       dagDerivedCaps: knownCaps,
       actorOf,
@@ -1586,15 +1589,7 @@ function verifyCausalEdge(
     })
     return w.ok ? edgeOk(base, w.reason, w.evidence) : edgeFail(base, w.reason)
   }
-  return verifyAsyncPivotBinding(
-    base,
-    edge,
-    fromHop,
-    toHop,
-    idx,
-    signingKey,
-    toHop.hopId === termHopId,
-  )
+  return verifyAsyncPivotBinding(base, edge, fromHop, toHop, idx, signingKey, isTermTo)
 }
 
 function buildReceiptCtx(
@@ -1613,12 +1608,7 @@ function buildReceiptCtx(
     exMap = idx.entriesById
   const termHop = dag.hopsById.get(ti.terminalHopId)!,
     exOf = (id: string) => exMap.get(id)
-  const termEx = ti.terminalExchangeId
-    ? exOf(ti.terminalExchangeId)
-    : [...termHop.exchangeIds]
-        .reverse()
-        .map(id => exOf(id)!)
-        .find(e => e.step.arm === 'probe' && isSuccProbe(e))
+  const termEx = receiptTerminalExchange(ti, termHop, exMap)
   const chainIds = r.hops.flatMap(h => h.exchangeIds),
     chainExs = chainIds.map(id => exOf(id)!).filter(Boolean)
   const termHopSet = new Set(termHop.exchangeIds)
@@ -3209,35 +3199,29 @@ function verifyTerminalImpactGate(
   const isPrecondEdge = (ve: VerifiedEdgeResult): boolean =>
     ve.evidence?.bindingMode === 'decorative' ||
     (!isEconomicTerminal && ve.evidence?.bindingMode === 'state_precondition')
+  const liveTE = (e: VerifiedEdgeResult): boolean =>
+    !isPrecondEdge(e) && e.toHopId === termHop.hopId && e.verified
   const hasTermEdge = c.ves.some(e => {
-    if (isPrecondEdge(e)) return false
+    if (!liveTE(e)) return false
     const ce = c.r.causalEdges[e.edgeIndex],
       ev = e.evidence
     return (
-      e.toHopId === termHop.hopId &&
-      e.verified &&
-      (e.edgeIndex < explicitEdgeCount ||
-        e.kind === 'derived_crypto_binding' ||
-        (e.kind === 'value_binding' &&
-          Boolean(
-            (ce as { capabilityHandle?: string } | undefined)?.capabilityHandle ||
-            e.edgeIndex < suppStart,
-          )) ||
-        (e.edgeIndex < suppStart &&
-          ((e.kind === 'state_transition_binding' && !ev?.bindingMode) ||
-            (e.kind === 'async_pivot_binding' &&
-              ce?.kind === 'async_pivot_binding' &&
-              ((ce.channel === 'poll_convergence' && Boolean(ev?.pollRecordId)) ||
-                (ce.channel === 'async_job' && Boolean(ev?.correlationId)))))))
+      e.edgeIndex < explicitEdgeCount ||
+      e.kind === 'derived_crypto_binding' ||
+      (e.kind === 'value_binding' &&
+        Boolean(
+          (ce as { capabilityHandle?: string } | undefined)?.capabilityHandle ||
+          e.edgeIndex < suppStart,
+        )) ||
+      (e.edgeIndex < suppStart &&
+        ((e.kind === 'state_transition_binding' && !ev?.bindingMode) ||
+          (e.kind === 'async_pivot_binding' &&
+            ce?.kind === 'async_pivot_binding' &&
+            ((ce.channel === 'poll_convergence' && Boolean(ev?.pollRecordId)) ||
+              (ce.channel === 'async_job' && Boolean(ev?.correlationId))))))
     )
   })
-  const hasExpEdge = c.ves.some(
-    e =>
-      !isPrecondEdge(e) &&
-      e.toHopId === termHop.hopId &&
-      e.verified &&
-      e.edgeIndex < explicitEdgeCount,
-  )
+  const hasExpEdge = c.ves.some(e => liveTE(e) && e.edgeIndex < explicitEdgeCount)
   const hasTermCrypto = c.ves.some(
     e => e.toHopId === termHop.hopId && e.kind === 'derived_crypto_binding' && e.verified,
   )
@@ -3584,9 +3568,7 @@ function verifyTerminalImpactGate(
       isReadOnlyDir: readOnlyMetadataImpact,
       hasTermDerivedCrypto: hasTermCrypto,
       hasVerifiedTermStateTransition: termStEdges.some(e => !isPrecondEdge(e)),
-      hasVerifiedTermValueBinding: c.ves.some(
-        e => e.toHopId === termHop.hopId && e.verified && e.kind === 'value_binding',
-      ),
+      hasVerifiedTermValueBinding: c.ves.some(e => liveTE(e) && e.kind === 'value_binding'),
       hopCount: c.r.hops.length,
       upstreamEntries: c.upExs,
       sameAccount: c.sameAcct,
@@ -3765,7 +3747,7 @@ export function verifyCompositeReceipt(
         knownCaps,
         dagMintedDigests,
         capIdx,
-        receipt.terminalImpact.terminalHopId,
+        receipt,
         alias,
         options.signingKey,
       )
