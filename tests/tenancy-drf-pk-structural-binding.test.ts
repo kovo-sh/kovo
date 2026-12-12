@@ -330,3 +330,32 @@ test('corpus pin r305-drf-pk-mismatch-fp rejects on the binding; its pk-matched 
   const twin = evaluateTenancyCanary(corpusInput('/api/accounts/42/', { pk: 42, name: canary }))
   assert.equal(twin.confirmed, true, twin.reason)
 })
+
+test('R3-05 review: write after-read with the mutation canary only in an array element stays unproven', () => {
+  const base = writeInput()
+  const after = (body: unknown): TenancyCanaryInput => ({
+    ...base,
+    afterReadExchange: ex('after', 5, OWNER, 'GET', '/api/accounts/42/', 200, body),
+  })
+  const audit = evaluateTenancyCanary(
+    after({ pk: 42, name: CANARY, activity: [{ actor: 'member_b', attempted: MUTATION }] }),
+  )
+  assert.equal(audit.confirmed, false)
+  assert.equal(audit.rejectedBy, 'mutation_canary_not_in_bound_object', audit.reason)
+  const own = evaluateTenancyCanary(after({ pk: 42, name: MUTATION, activity: [] }))
+  assert.equal(own.confirmed, true, own.reason)
+})
+
+test('R3-05 review: a create whose request header carried the scalar is not server-minted', () => {
+  const r = drfRead()
+  const setup = r.victimSetupExchange!
+  const v = evaluateTenancyCanary({
+    ...r,
+    victimSetupExchange: {
+      ...setup,
+      requestHeaders: { ...setup.requestHeaders, 'x-object-key': '42' },
+    },
+  })
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+})

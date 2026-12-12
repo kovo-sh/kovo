@@ -427,6 +427,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
   },
+  // R3-05 review: echoed-create write; mutation canary only in an after-read array element (`holds` ownCanary).
+  'r305-drf-pk-write-after-read-activity-array-mutation-fp': {
+    mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
+  },
   'r3-05-tenancy-subresource-parent-create-after-write-fp': {
     mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
     victimCanary: 'kovo_tc_6d2a9f4e1c7b83a5d0e9f2b4c8a1e735',
