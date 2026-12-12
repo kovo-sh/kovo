@@ -22,6 +22,7 @@ import type {
   ProtocolStateOracleRequest,
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
+import { jwtTokenCustodyGap } from '../../kernel/oracles/protocol-state-jwt.ts'
 import {
   decodeOp,
   type RestrictedFieldPremise,
@@ -406,12 +407,22 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
       const forgedUnproven = [control, probe].some(ex => {
         if (!ex) return false
         const { principal, creds } = armCustodyOf(core, ex)
-        if (ex === probe && presentsRoundIssuedCredential(state.exchanges, ex, creds)) return true
         return !isCredentialFreeForgedArm(principal, creds, roundJarMayAttach(anonRound, ex))
       })
-      if (forgedUnproven)
-        return { reasonCode: 'missing_protocol_state_custody', gap: FORGED_ARM_CUSTODY_GAP }
+      const forgedGap = {
+        reasonCode: 'missing_protocol_state_custody',
+        gap: FORGED_ARM_CUSTODY_GAP,
+      }
+      if (forgedUnproven) return forgedGap
       const tamperKind = stringParam(state, 'tamperKind') as JwtTamperKind
+      const tokenCustody = jwtTokenCustodyOf(core, state.exchanges, { baseline, control, probe })
+      // BH109: a probe replaying an in-run issued credential is genuine auth. The kernel's attested JWS plane already
+      // vetoes a target-served probe JWS (never confirms, names it precisely); the host gap covers every other carrier.
+      const issued =
+        probe &&
+        presentsRoundIssuedCredential(state.exchanges, probe, armCustodyOf(core, probe).creds)
+      if (issued && jwtTokenCustodyGap(tamperKind, tokenCustody)?.[0] !== 'credential_custody')
+        return forgedGap
       const request = wrap({
         oracle,
         input: {
@@ -419,7 +430,7 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
           validBaseline: arm(baseline),
           invalidControl: arm(control),
           tamperedProbe: arm(probe),
-          tokenCustody: jwtTokenCustodyOf(core, state.exchanges, { baseline, control, probe }),
+          tokenCustody,
         },
       })
       return { request, cited: [baseline, control, probe], vulnClass: 'jwt' }
