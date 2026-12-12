@@ -282,6 +282,20 @@ that decodes as GraphQL / JSON-RPC under first-wins bound on route. The coverage
       pre-fix HEAD, and rejects after the fix.
     - Clean twin `r305-bh87-review11-balance-field-same-key-twin-tp` (both reads in one field; an uncredited
       transfer) confirms.
+- **Round 12** (`claude-opus-5-5`, fresh session): **APPROVE, no code change.**
+  - All six kernel-lane files were re-audited against main:
+    - `opMismatch` (no `requestJson` on `HostSignedRecord`, so it decodes the same body as `reqOf`), the own-scope,
+      ablation, intervening-write, fixed-point ablation and stale-generation conjuncts are positive selections that only
+      narrow.
+    - The `rbs` / `ctlRead` fold is equivalent: `rbs` has no other reader.
+    - Every new balance exit is `ok: false` or an unset hydrated map.
+  - **P3 (no FP).** `operationsAgree` now compares origins after RFC 6454 normalisation where `bindEvidence` compared
+    raw text. `normalizeHttpOrigin` rejects userinfo, paths, queries and non-HTTP schemes, so it only equates spellings
+    of one origin. The v8 call sites had no origin check on main.
+  - **Near-miss pin.** `r305-bh87-review12-alias-transfer-pair-unread-leg`: the transfer body carries two alias leg
+    pairs, one naming an unread account. With the leg check removed it confirms; HEAD rejects it with
+    `balance_account_set_unbound`. An object-valued leg (`{"from":{"id":…}}`) also rejects, because a leg must be a
+    string or a finite number.
 
 ## Notes
 
