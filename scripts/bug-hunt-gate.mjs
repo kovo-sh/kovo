@@ -9,6 +9,8 @@
  *   - `deltaShards`: `lastAuditedSha..HEAD` production changes grouped into directory shards, each with a
  *     git `pathspec` the room renders as one `git diff` per shard;
  *   - `siblingSweeps`: every P0/P1 fixed since the previous audit run (first-hit sibling sweep).
+ * Every non-red output also carries `classFlushAlerts` and `structuralEscalations` (recurring P0/P1 classes
+ * to escalate to the coordinator for a structural fix: `burst` / `recurred_after_fix` / `consecutive_cycles`).
  * `rotationCursor` / `--advance-rotation` are kept for ledger + CLI backward compatibility only; they no
  * longer select lenses.
  * State: atomic JSON ledger `~/.config/kovo/bug-hunt-ledger.json` (`--ledger` override).
@@ -25,6 +27,7 @@ import { CLOSED_STATUSES, OPEN_STATUSES, fail, isObj } from './lib/fingerprint-l
 import { git, intFlag, isP0OrP1, isReachable, jsonObject } from './lib/fingerprint-ledger.mjs'
 import {
   detectClassFlushAlerts,
+  detectStructuralEscalations,
   fixedSiblingSweeps,
   loadLedger as loadSharedLedger,
   recordFinding,
@@ -234,11 +237,17 @@ export function evaluateGate({ repo, ledgerPath, redLockPath, minCommits, minLoc
   if (existsSync(redLockPath)) {
     const reason = readFileSync(redLockPath, 'utf8').split('\n')[0].trim().slice(0, 200) || null
     // Red main yields before the ledger is read, so the class-flush scan is explicitly skipped.
-    const flush = { classFlushAlerts: [], classFlushAlertsSkipped: 'main_red_lock' }
+    const flush = {
+      classFlushAlerts: [],
+      classFlushAlertsSkipped: 'main_red_lock',
+      structuralEscalations: [],
+    }
     return { action: 'YIELD_RED_MAIN', redLock: redLockPath, reason, ...flush }
   }
   const ledger = loadLedger(ledgerPath)
-  const classFlushAlerts = detectClassFlushAlerts(ledger, { nowMs: Date.now() })
+  const nowMs = Date.now()
+  const classFlushAlerts = detectClassFlushAlerts(ledger, { nowMs })
+  const structuralEscalations = detectStructuralEscalations(ledger, { nowMs })
   const headSha = git(repo, ['rev-parse', 'HEAD']).trim()
   const initialRun = !isReachable(repo, ledger.lastAuditedSha)
   const delta = initialRun
@@ -258,6 +267,7 @@ export function evaluateGate({ repo, ledgerPath, redLockPath, minCommits, minLoc
     ...activeLeases(repo),
     ...fingerprintsByStatus(ledger),
     classFlushAlerts,
+    structuralEscalations,
     ledger: ledgerPath,
   }
 }
