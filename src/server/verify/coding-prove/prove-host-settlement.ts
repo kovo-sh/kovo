@@ -22,6 +22,7 @@ import {
   type HandleSquatSettlementDeps,
 } from './prove-handle-squat-settlement.ts'
 import { settleBrowserExecRound } from './prove-browser-exec-settlement.ts'
+import { attestComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
 import {
   settleAuthStateMachine,
   settleHeaderContract,
@@ -484,11 +485,13 @@ async function settleComputeExpr(
       [first.mc.exprHandle, secondMc.exprHandle],
     ])
   }
+  const actorBoundary = await attestComputeExprActorBoundary(core, state, secondEx)
 
   const out: NonAuthzCustodyOutcome = dispatchNonAuthzCustody({
     family: 'compute_expr',
     input: {
       vulnClass,
+      actorBoundary,
       benignControl: {
         literal: first.mc.benignLiteral,
         exchange: toOutcomeOracleExchange(benignEx),
@@ -511,6 +514,7 @@ async function settleComputeExpr(
   return relayCustodyOutcome(out, normalizePathTemplate(first.ex.path), {
     vulnClass,
     witnessId: out.witnessId,
+    actorPrivilege: actorBoundary.actorPrivilege,
     exchangeIds: [benignEx.exchangeId, first.ex.exchangeId, secondEx.exchangeId],
   })
 }
@@ -584,8 +588,10 @@ async function settleStoredComputeExpr(
   const secondUsed = stored[1]
   const secondEval = secondUsed ? readbackAfter(secondUsed.store) : undefined
   let challengeB: ReturnType<typeof challenge>
+  let bStore: RecordedRoundExchange
   if (secondUsed && secondEval) {
     challengeB = challenge(secondUsed.mc, secondUsed.store, secondEval)
+    bStore = secondUsed.store
   } else if (secondUsed) {
     return reject('missing_stored_readback', storePath)
   } else {
@@ -596,11 +602,12 @@ async function settleStoredComputeExpr(
       mode: vulnClass,
       disjointFrom: first.mc.factors,
     })
-    const secondStore = await replayExchange(core, state, first.store, [
+    bStore = await replayExchange(core, state, first.store, [
       [first.mc.exprHandle, secondMc.exprHandle],
     ])
-    challengeB = challenge(secondMc, secondStore, await replayExchange(core, state, firstEval, []))
+    challengeB = challenge(secondMc, bStore, await replayExchange(core, state, firstEval, []))
   }
+  const actorBoundary = await attestComputeExprActorBoundary(core, state, bStore)
 
   const out = dispatchStoredComputeExprCustody({
     mode: 'stored',
@@ -613,10 +620,12 @@ async function settleStoredComputeExpr(
     },
     challengeA: challenge(first.mc, first.store, firstEval),
     challengeB,
+    actorBoundary,
   })
   return relayCustodyOutcome(out, storePath, {
     vulnClass,
     witnessId: out.witnessId,
+    actorPrivilege: actorBoundary.actorPrivilege,
     exchangeIds: [
       baseline.exchangeId,
       benignStore.exchangeId,
