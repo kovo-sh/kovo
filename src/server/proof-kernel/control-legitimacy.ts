@@ -15,6 +15,11 @@ import {
 } from '../kernel/fact-graph/predicates.ts'
 import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-outcome.ts'
 import {
+  bindEvidence,
+  operationRequirement,
+  type RecordedRequest,
+} from '../kernel/support/evidence-binding.ts'
+import {
   ANTI_FORGERY_HEADER_NAMES,
   isPrincipalCredentialHeader,
 } from '../core/http/credential-headers.ts'
@@ -1179,6 +1184,14 @@ function checkControlSelfSabotage(
   return null
 }
 
+const recordedRequest = (e: ControlLegitimacyExchange): RecordedRequest => ({
+  origin: e.origin ?? '',
+  method: e.method ?? '',
+  pathAndQuery: e.pathAndQuery ?? e.route ?? '',
+  requestHeaders: e.requestHeaders ?? null,
+  requestBody: e.requestJson,
+})
+
 function checkAnonymousAblation(
   control: ControlLegitimacyExchange,
   probe: ControlLegitimacyExchange,
@@ -1202,17 +1215,21 @@ function checkAnonymousAblation(
   const method = (probe.method ?? '').toUpperCase(),
     route = normalizeRoutePath(probe.route ?? probe.pathAndQuery)
   if (!method || !route) return null
-  // Baseline (R3-05 review 2): every denied exchange on method + route; a key any of them sent is a value swap.
-  const denied = allEntries.filter(
+  // Baseline (R3-05 review 2): every denied exchange (a key any of them sent is a value swap; extra denials only shrink
+  // the differential), anchored on >= 1 denial bound to the probe's method, route and decoded operation; else none.
+  const denied = [
+    ...(isHttpAuthDenied(control.status) ? [control] : []),
+    ...allEntries.filter(
+      e => isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe),
+    ),
+  ]
+  const anchored = denied.some(
     e =>
       (e.method ?? '').toUpperCase() === method &&
       normalizeRoutePath(e.route ?? e.pathAndQuery) === route &&
-      (isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe)),
+      bindEvidence([operationRequirement(recordedRequest(e), recordedRequest(probe))]).bound,
   )
-  const differential = probeDifferentialValues(
-    probe,
-    isHttpAuthDenied(control.status) ? [control, ...denied] : denied,
-  )
+  const differential = probeDifferentialValues(probe, anchored ? denied : [])
   if (
     allEntries.some(
       e =>

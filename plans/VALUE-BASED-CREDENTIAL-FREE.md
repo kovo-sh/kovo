@@ -50,3 +50,26 @@
   `assessPublicness` call they recorded. `node scripts/gen-kernel-manifest.ts --check` passes, and no membership is dropped.
 - Pins: `tests/parity/corpus/r305-vbcf-control-value-swap-headerless-public-read-fp.json`, plus three unit pins in
   `tests/value-based-credential-free-check.test.ts`. All of them fail on the review-1 head.
+
+## Evidence-binding repair (C-BIND-2G / BH85 guard)
+
+- Defect: the merge gate failed `tests/kernel-evidence-binding-coverage.test.ts`. Two baseline selections compared the
+  raw method / route against the probe outside `bindEvidence`: `checkAnonymousAblation` (`control-legitimacy.ts`) and
+  `deniedControlSteps` (`publicness.ts`).
+- Fix: both baselines now anchor on >= 1 denial bound to the probe's decoded operation. The raw method / route check
+  stays as a sibling `&&` conjunct. Without an anchor there are no differential values, which is the
+  pre-`VALUE-BASED-CREDENTIAL-FREE` behavior. Each change only shrinks the differential set compared with review 2, so no
+  new confirmation path opens.
+  - `control-legitimacy.ts` calls `bindEvidence` (`operationRequirement`: method, target, transport, operation key,
+    origin, opaque-op veto). The permit-all baseline is every denied exchange (claim control included), the same as the
+    publicness baseline.
+  - `publicness.ts` cannot import `evidence-binding.ts`: the edge adds 65 import cycles (`check-unwired` new-cycle), and
+    the reverse path runs `composite-terminal.ts` before `v8-oracle-families.ts` finishes initializing (TDZ). So it
+    binds through the `operation` dimension's decision delegate, `protocolOperationsAgree`, plus decoded operation-key
+    and origin equality. Follow-up: move the `operation` dimension into a cycle-free leaf module so this site can call
+    `bindEvidence` itself (and gain the opaque-op veto, already absent here on `main`).
+- `scripts/evidence-binding-baseline.json`: the `publicness.ts::evaluateMustBeNonPublicStage` exemption was pruned. The
+  function now reaches the binding layer, and the guard fails stale exemptions.
+- Pins (`tests/value-based-credential-free-check.test.ts`, both fail on the review-2 head): a same-route denial on
+  another origin binds no baseline, so the re-carrying anonymous witness stays public. A denial on another route that
+  sent the probe value shrinks the permit-all differential, so the re-carrying sibling is still a witness.

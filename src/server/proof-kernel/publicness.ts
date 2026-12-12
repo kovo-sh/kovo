@@ -26,6 +26,7 @@ import {
 } from '../protocol/operation-ir.ts'
 import type { ActorIdentity, ImpactStep, RegisteredCanaryMarker } from '../oracle-invariants.ts'
 import { isHttpAuthDenied, isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
+import { protocolOperationsAgree } from '../kernel/invariants/victim-setup-idor.ts'
 import {
   deRedactIdentityValue,
   isContentValue,
@@ -870,12 +871,23 @@ export function recarriesProbeDifferentialValue(
 
 /**
  * Auth-denied (`401/403`) control steps: the baseline for the probe's differential values. Empty unless >= 1 denied
- * control is on the probe's own operation (a denial elsewhere separates nothing on this surface). Otherwise unscoped by
- * operation on purpose: an extra denied control only shrinks the differential set (more public witnesses, never fewer).
+ * control is bound to the probe's own decoded operation (a denial elsewhere separates nothing on this surface). Bound via
+ * the evidence-binding `operation` delegate plus the decoded operation key and origin (this file cannot import
+ * `bindEvidence`: import cycle). Otherwise unscoped on purpose: an extra denied control only shrinks the differential.
  */
 function deniedControlSteps(steps: readonly ImpactStep[], probe: ImpactStep): ImpactStep[] {
   const denied = steps.filter(s => s !== probe && s.arm === 'control' && isHttpAuthDenied(s.status))
-  return denied.some(s => sameOperationSteps(s, probe)) ? denied : []
+  const pReq = decodeStepRequest(probe)
+  const bound = (s: ImpactStep): boolean => {
+    const sReq = decodeStepRequest(s)
+    return (
+      sameOperationSteps(s, probe, sReq, pReq) &&
+      protocolOperationsAgree(sReq, pReq) &&
+      sReq.operationKey === pReq.operationKey &&
+      sReq.key.origin === pReq.key.origin
+    )
+  }
+  return denied.some(bound) ? denied : []
 }
 
 const NO_ATTESTED_HEADERS: ReadonlySet<string> = new Set()

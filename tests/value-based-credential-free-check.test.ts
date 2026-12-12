@@ -129,6 +129,22 @@ describe('control legitimacy: permit-all witness', () => {
     assert.equal(res.rejectedBy, 'missing_anonymous_ablation')
   })
 
+  test('FP pin: a denial on another route that sent the probe value shrinks the differential (still a witness)', () => {
+    const prb = ex('prb', 200, {
+      requestHeaders: { [DIFF_HEADER]: 'synthetic-admin', 'x-client-build': '7' },
+    })
+    const sib = ex('sib', 200, { requestHeaders: { [DIFF_HEADER]: 'synthetic-admin' } })
+    const other = '/api/admin/billing'
+    const elsewhere = ex('elsewhere', 403, {
+      route: other,
+      pathAndQuery: other,
+      requestHeaders: { [DIFF_HEADER]: 'synthetic-admin' },
+    })
+    const res = ablation(ctl, prb, [elsewhere, sib])
+    assert.equal(res.ok, false)
+    assert.equal(res.rejectedBy, 'missing_anonymous_ablation')
+  })
+
   test('FP pin: the differential header name with a different value is not a re-carry', () => {
     const prb = ex('prb', 200, { requestHeaders: { [DIFF_HEADER]: 'synthetic-admin' } })
     const res = ablation(ctl, prb, [ex('sib', 200, { requestHeaders: { [DIFF_HEADER]: 'other' } })])
@@ -187,6 +203,13 @@ describe('publicness: anonymous same-route witness', () => {
     const sib = step({ id: 'sib', pathAndQuery: `${ROUTE}?access=synthetic-admin` })
     const res = stage([prb, sib])
     assert.equal(res.public, true, res.reason)
+  })
+
+  test('FP pin: a same-route denial on another origin binds no baseline (re-carrying witness stays public)', () => {
+    const sib = step({ id: 'sib', pathAndQuery: `${ROUTE}?access=synthetic-admin` })
+    const res = stage([{ ...ctl, origin: 'http://127.0.0.1:4411' }, prb, sib])
+    assert.equal(res.public, true, res.reason)
+    assert.equal(res.passed, false)
   })
 
   const mut = { method: 'POST', requestJson: { workspaceId: 'ws_7', text: 'a' } } as const
