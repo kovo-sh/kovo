@@ -58,6 +58,23 @@ export type BrowserInteractiveAction =
   | { type: 'dom_snapshot' }
   | { type: 'evaluate_builtin'; builtinCheck: BrowserBuiltinCheck }
   | { type: 'dom_xss_sink_hook' }
+  /** Populate an `<input type="file">` with host-minted in-memory canary files (never host filesystem paths). */
+  | { type: 'set_input_files'; selector: string; files: readonly BrowserInputFile[] }
+
+/** One in-memory file for `set_input_files`: basename-only name, MIME type, and UTF-8 text or base64 bytes. */
+export interface BrowserInputFile {
+  name: string
+  mimeType: string
+  content: string
+  encoding: 'utf8' | 'base64'
+}
+
+/** Playwright `FilePayload`: an in-memory file buffer (no path form is ever constructed). */
+export interface PlaywrightFilePayload {
+  name: string
+  mimeType: string
+  buffer: Buffer
+}
 
 export interface BrowserDomSinkTrace {
   sink:
@@ -349,6 +366,12 @@ export interface PlaywrightPage {
   click?(selector: string, options?: { timeout?: number }): Promise<void>
   selectOption?(selector: string, values: string, options?: { timeout?: number }): Promise<string[]>
   waitForSelector?(selector: string, options?: { timeout?: number }): Promise<unknown>
+  /** Absent on structural fakes only: `set_input_files` then fails closed (no DOM-side fallback path). */
+  setInputFiles?(
+    selector: string,
+    files: PlaywrightFilePayload[],
+    options: { strict: true; timeout: number },
+  ): Promise<void>
   url(): string
   title(): Promise<string>
   evaluate<T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A): Promise<T>
