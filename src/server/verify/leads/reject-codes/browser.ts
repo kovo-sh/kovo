@@ -10,6 +10,10 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     xss_nonce_mismatch: 'integrity',
     xss_nonce_run_mismatch: 'integrity',
     xss_clean_twin_origin_unobserved: 'flash_suppliable',
+    // C55-K5: host custody gaps (callback tuples / twin WireTap document / declared writer privilege never attested).
+    xss_executing_context_unattested: 'integrity',
+    xss_clean_twin_document_unattested: 'flash_suppliable',
+    xss_stored_writer_undeclared: 'flash_suppliable',
   },
   host: {},
   refuted: {
@@ -21,6 +25,11 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     // C-BIND-2D browser_exec: clean twin navigated another origin than the target.
     xss_clean_twin_origin_unbound: true,
     xss_clean_twin_persona_mismatch: true,
+    // C55-K5: twin document is another page than the one the payload executed in.
+    xss_clean_twin_document_mismatch: true,
+    // C55-K5: opaque (`CSP: sandbox` / sandboxed iframe) or foreign executing context; frame of another page.
+    xss_executing_context_origin_mismatch: true,
+    xss_executing_frame_off_page: true,
     xss_no_sink_witness: true,
     xss_not_isolated_binding: true,
     xss_origin_mismatch: true,
@@ -31,6 +40,8 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     xss_stored_missing_write: true,
     xss_stored_not_after_write: true,
     xss_stored_persona_missing: true,
+    // C55-K5: privileged-role authoring of rendered HTML / SVG / template content is the feature, not XSS.
+    xss_stored_privileged_writer: true,
     xss_stored_render_carries_payload: true,
     xss_stored_same_context: true,
     xss_stored_self_render: true,

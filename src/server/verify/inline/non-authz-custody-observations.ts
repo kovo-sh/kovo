@@ -12,7 +12,9 @@
 import type { BrowserExecutionAttestation } from '../../boundary/browser/scoped-browser-types.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type {
+  BrowserDocumentLoad,
   BrowserExecInput,
+  BrowserExecutingContexts,
   BrowserNavigation,
   BrowserWriteStep,
 } from '../../kernel/oracles/browser-exec.ts'
@@ -154,6 +156,8 @@ export interface CustodyAttestedNavigation {
   readonly carriesNonce: boolean
   /** `HostExecutionAttestor.snapshot()` taken when the navigation settled. */
   readonly attestation: BrowserExecutionAttestation
+  /** WireTap top-level document load of the navigation; `null` = none recorded (a clean twin then rejects). */
+  readonly documentLoad: BrowserDocumentLoad | null
 }
 
 /** Host isolated-binding sink custody of one browser trace (probe + same-page clean twin). */
@@ -169,6 +173,18 @@ export interface CustodyBrowserSinkCustody {
   readonly write: BrowserWriteStep | null
   /** Informational: payload reflected in markup (never sufficient on its own). */
   readonly reflectedInMarkup: boolean
+}
+
+/**
+ * Every verified callback's `(frameUrl, runtimeOrigin)` tuple of the attestor snapshot, relayed verbatim; tuples the
+ * attestor ceiling dropped stay counted in `omitted`. A snapshot without tuples (re-derived custody) forwards `null`.
+ */
+function executingContextsOf(a: BrowserExecutionAttestation): BrowserExecutingContexts | null {
+  if (a.callbacks === undefined) return null
+  return {
+    tuples: a.callbacks.map(c => ({ frameUrl: c.frameUrl, runtimeOrigin: c.runtimeOrigin })),
+    omitted: a.callbackCount - a.callbacks.length,
+  }
 }
 
 /**
@@ -203,6 +219,8 @@ function attestedNavigationOf(nav: CustodyAttestedNavigation): BrowserNavigation
           },
         ]
       : [],
+    executingContexts: executingContextsOf(a),
+    documentLoad: nav.documentLoad,
   }
 }
 

@@ -187,6 +187,18 @@ async function visit(
         ? { frameOrigin, attestedAtMs, frameUrl: `${origin}${path}` }
         : null,
     callbackCount,
+    // Every verified callback's executing-context tuple (no runtime reading without provenance).
+    callbacks: Array.from({ length: callbackCount }, () => ({
+      frameUrl: `${origin}${path}`,
+      runtimeOrigin: frame === 'no_provenance' ? null : frameOrigin,
+      attestedAtMs,
+    })),
+    documentLoad: {
+      url: `${origin}${path}`,
+      finalUrl: `${origin}${path}`,
+      status: res.status,
+      hops: [{ url: `${origin}${path}`, status: res.status }],
+    },
     rejectedAttempts,
     shortAlias: { status: 'unattached' },
     startedAtMs,
@@ -202,6 +214,8 @@ const settle = (state: RoundState) =>
     { oracle: 'xss_stored', script: '' },
     // `carol` is a second persona handle aliasing alice's credential session.
     { runId: RUN_ID, targetOrigin: origin, credentialOf: p => `fp-${p === 'carol' ? 'alice' : p}` },
+    // Every loopback writer is a declared low persona (the writer-privilege gate is pinned in its own suite).
+    () => 'low',
   )
 
 /** Stored-XSS round: plant the minted nonce + a benign twin comment, visit both (probe / clean twin). */

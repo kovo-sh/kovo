@@ -336,7 +336,16 @@
               "navigationId": "nav_probe_c13_01",
               "observedAtMs": 1796200005300
             }
-          ]
+          ],
+          "executingContexts": {
+            "tuples": [
+              {
+                "frameUrl": "https://app.example.test/profile/42",
+                "runtimeOrigin": "https://app.example.test"
+              }
+            ],
+            "omitted": 0
+          }
         },
         "cleanTwin": {
           "navigationId": "nav_twin_c13_01",
@@ -349,13 +358,18 @@
           "bindingInstalled": true,
           "bindingInvoked": false,
           "carriesNonce": false,
-          "witnesses": []
+          "witnesses": [],
+          "documentLoad": {
+            "finalUrl": "https://app.example.test/profile/42",
+            "status": 200
+          }
         },
         "write": {
           "exchangeId": "ex_write_c13_01",
           "browserContextId": "bctx_writer_01",
           "persona": "author",
-          "completedAtMs": 1796200004000
+          "completedAtMs": 1796200004000,
+          "writerPrivilege": "low"
         }
       },
       "expected": {

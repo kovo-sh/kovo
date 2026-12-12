@@ -27,6 +27,7 @@ import {
   type CustodyAttestedNavigation,
 } from '../inline/non-authz-custody-observations.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
+import type { BrowserWriterPrivilege } from '../../kernel/oracles/browser-exec.ts'
 import { KOVO_SHORT_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser-isolated-visit.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
@@ -278,8 +279,22 @@ function attestedNavigationOf(
       sinkTagsOmitted: 0,
       frameOrigin: cb?.frameOrigin ?? null,
       attestedAt: cb?.attestedAtMs ?? null,
+      // EVERY verified callback tuple (absent = never recorded: the kernel rejects the executing context).
+      ...(rec.callbacks === undefined
+        ? {}
+        : {
+            callbacks: rec.callbacks.map(c => ({
+              frameUrl: c.frameUrl,
+              runtimeOrigin: c.runtimeOrigin,
+              attestedAt: c.attestedAtMs,
+            })),
+          }),
       shortAlias: rec.shortAlias,
     },
+    documentLoad:
+      rec.documentLoad == null
+        ? null
+        : { finalUrl: rec.documentLoad.finalUrl, status: rec.documentLoad.status },
   }
 }
 
@@ -300,11 +315,21 @@ export interface BrowserExecHost {
   readonly credentialOf: (persona: string) => string | null
 }
 
+/**
+ * Host-declared privilege of a planting write's actor: `storedWriterPrivilegeOf` over the configured personas and the
+ * write exchange's broker wire-credential record (`anon` only for a wire-attested credential-free write).
+ */
+export type StoredWriterPrivilegeOf = (writer: string, exchangeId: string) => BrowserWriterPrivilege
+
+/** No writer custody: every writer is `undeclared`, so the kernel rejects stored XSS fail-closed. */
+const UNDECLARED_WRITERS: StoredWriterPrivilegeOf = () => 'undeclared'
+
 /** `browser_exec` -> shaped host custody -> the untouched `evaluateBrowserExec` verdict, relayed. */
 export function settleBrowserExecRound(
   state: RoundState,
   input: ProofScriptInput,
   host: BrowserExecHost,
+  writerPrivilegeOf: StoredWriterPrivilegeOf = UNDECLARED_WRITERS,
 ): RoundExecutionResult {
   const fallbackPath = inferPathTemplate(input, state.exchanges)
   const reject = (code: string, path = fallbackPath, hint = BROWSER_EXEC_HINT) => {
@@ -374,6 +399,7 @@ export function settleBrowserExecRound(
               browserContextId: contextOf(write.credentialFingerprint, `http:${write.exchangeId}`),
               persona: write.actorPersona,
               completedAtMs: probe.startedAtMs,
+              writerPrivilege: writerPrivilegeOf(write.actorPersona, write.exchangeId),
             },
       // Host-observed (informational to the kernel): the minted nonce sat in the probe's live rendered markup.
       reflectedInMarkup: probe.renderedMarkupCarriesNonce,

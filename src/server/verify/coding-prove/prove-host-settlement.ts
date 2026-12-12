@@ -23,6 +23,8 @@ import {
   type HandleSquatSettlementDeps,
 } from './prove-handle-squat-settlement.ts'
 import { settleBrowserExecRound } from './prove-browser-exec-settlement.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import { storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
 import { attestComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
 import {
   settleAuthStateMachine,
@@ -182,7 +184,12 @@ export async function settleRound(
       const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
       const host = { runId: core.runId, targetOrigin: core.targetOrigin, credentialOf }
       const oracle = input.oracle.trim().toLowerCase()
-      return settleBrowserExecRound(state, { ...input, oracle }, host)
+      // Stored writer privilege: declared tier, `anon` only when the write's broker wire record carries no credential.
+      const wireOf = (id: string) =>
+        evidenceFactLog(core.evidence)?.getExchange(id)?.wireCredentialProvenance
+      const writerPrivilegeOf = (writer: string, exchangeId: string) =>
+        storedWriterPrivilegeOf([...core.personaMap.values()], writer, wireOf(exchangeId) ?? null)
+      return settleBrowserExecRound(state, { ...input, oracle }, host, writerPrivilegeOf)
     }
     default:
       // The same-surface revocation mode settles through kernel `evaluateUniversalImpact`; every other v8 mode is terminal.

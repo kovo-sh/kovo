@@ -20,7 +20,7 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -73,6 +73,13 @@ const bindingCalls = (html: string): string[] =>
   )
 
 /** Loopback browser driver: real HTTP render + the C-8 attestor's counting rules. */
+/** The brokered top-level document GET the WireTap records (`documentLoad` is walked from the requested URL). */
+const documentExchange = (origin: string, pathAndQuery: string, status: number) =>
+  ({
+    ...{ method: 'GET', origin, finalOrigin: origin, redirectOrigins: [], pathAndQuery, status },
+    ...{ reqHeaders: {}, respHeaders: {} },
+  }) as unknown as BrokerExchangeResult
+
 function driver(): BrowserHandle {
   const visitPage = async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
@@ -127,7 +134,7 @@ function driver(): BrowserHandle {
       domSinkTraces: [],
       actionResults: [],
       exchangeIds: [],
-      exchanges: [],
+      exchanges: [documentExchange(req.origin, req.pathAndQuery, page.status)],
       durationMs: 1,
     }
     return result

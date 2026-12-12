@@ -205,6 +205,7 @@ const oobCustody = spec<OOB.OobCustodyInput>('oob_custody', {
 const WIT = 'probe.witnesses.0'
 const OBS = `${WIT}.observedAtMs`
 const NO_CARRY = { 'probe.carriesNonce': false }
+const CTX = 'probe.executingContexts.tuples.0'
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const browserExec = spec<BX.BrowserExecInput>('browser_exec', {
   gen: r => {
@@ -220,10 +221,15 @@ const browserExec = spec<BX.BrowserExecInput>('browser_exec', {
     const w = { nonce, origin, context: 'isolated_binding', bindingInvoked: true }
     const probe = { ...nav('nav_p', 'bctx_render', t0), bindingInvoked: true, carriesNonce: true }
     const witness = { ...w, navigationId: 'nav_p', observedAtMs: t0 + r.int(1, 1_199) }
+    const executingContexts = {
+      tuples: [{ frameUrl: `${origin}/search`, runtimeOrigin: origin }],
+      omitted: 0,
+    }
+    const documentLoad = { finalUrl: `${origin}/search`, status: 200 }
     return {
       ...{ vulnClass: 'xss_reflected', runId, targetOrigin: origin, sinkNonce: { runId, nonce } },
-      probe: { ...probe, witnesses: [witness] },
-      cleanTwin: nav('nav_twin', 'bctx_twin', t0 + 2_000),
+      probe: { ...probe, witnesses: [witness], executingContexts },
+      cleanTwin: { ...nav('nav_twin', 'bctx_twin', t0 + 2_000), documentLoad },
     }
   },
   run: p => BX.evaluateBrowserExec(p),
@@ -242,13 +248,29 @@ const browserExec = spec<BX.BrowserExecInput>('browser_exec', {
   fp_witness_after_navigation: set((p, r) => ({ [OBS]: p.probe.endedAtMs + r.int(1, 500) })),
   fp_dialog_channel_only: set(() => ({ [`${WIT}.context`]: 'dialog' })),
   fp_reflected_navigation_lacks_payload: set(() => NO_CARRY),
+  fp_sandboxed_opaque_runtime_origin: set(() => ({ [`${CTX}.runtimeOrigin`]: 'null' })),
+  fp_callback_in_other_page_frame: set(p => ({
+    [`${CTX}.frameUrl`]: `${p.targetOrigin}/uploads/a`,
+  })),
+  fp_callback_tuple_omitted: set(() => ({ 'probe.executingContexts.omitted': 1 })),
+  fp_clean_twin_document_other_page: set(p => ({
+    'cleanTwin.documentLoad.finalUrl': `${p.targetOrigin}/landing`,
+  })),
+  fp_stored_privileged_writer: set(({ probe: { startedAtMs: completedAtMs } }) => {
+    const write = { exchangeId: 'ex_w', browserContextId: 'bc_w', persona: 'qa', completedAtMs }
+    return {
+      ...NO_CARRY,
+      vulnClass: 'xss_stored',
+      write: { ...write, writerPrivilege: 'privileged' },
+    }
+  }),
   tp_witness_at_navigation_start: set(p => ({ [OBS]: p.probe.startedAtMs })),
   tp_witness_at_navigation_end: set(p => ({ [OBS]: p.probe.endedAtMs })),
   tp_extra_console_witness: set(() => ({ 'probe.witnesses': dup({ context: 'console' }) })),
   tp_dom_sink_without_payload_carry: set(() => ({ ...NO_CARRY, vulnClass: 'xss_dom' })),
   tp_stored_write_completes_at_render_start: set(({ probe: { startedAtMs: completedAtMs } }) => {
     const write = { exchangeId: 'ex_w', browserContextId: 'bc_w', persona: 'qa', completedAtMs }
-    return { ...NO_CARRY, vulnClass: 'xss_stored', write }
+    return { ...NO_CARRY, vulnClass: 'xss_stored', write: { ...write, writerPrivilege: 'low' } }
   }),
 })
 // ---- economic_conservation: serial twin vs concurrent burst over a host-witnessed leaf ----------

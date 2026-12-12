@@ -5,6 +5,8 @@
 import type {
   ProofScriptErrorClass,
   ProofScriptInput,
+  RuntimeBrowserAttestedCallback,
+  RuntimeBrowserDocumentLoad,
   RuntimeBrowserShortAlias,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -102,6 +104,14 @@ export interface BrowserAttestationRecord {
   readonly callback: BrowserAttestedCallback | null
   /** Host-counted binding callbacks that carried the armed nonce from an admitted frame (relayed verbatim). */
   readonly callbackCount: number
+  /**
+   * EVERY verified callback's `(frameUrl, runtimeOrigin)` tuple in arrival order, as the attestor recorded it
+   * (`callbackCount > callbacks.length` = tuples the attestor ceiling dropped). Absent = never recorded: the
+   * `browser_exec` kernel then rejects the probe's executing context fail-closed.
+   */
+  readonly callbacks?: readonly RuntimeBrowserAttestedCallback[]
+  /** The visit's WireTap top-level document load; `null` = the port recorded none, absent = never recorded. */
+  readonly documentLoad?: RuntimeBrowserDocumentLoad | null
   /** Host-counted rejected binding calls (wrong / missing nonce, foreign or opaque frame), relayed verbatim. */
   readonly rejectedAttempts: number
   /** Host outcome of the visit's C-8 short alias (a `collided` alias voided its nonce-matching calls), relayed. */
