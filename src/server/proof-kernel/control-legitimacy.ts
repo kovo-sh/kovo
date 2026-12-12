@@ -14,7 +14,10 @@ import {
   isHttpDeniedOrNotFound,
 } from '../kernel/fact-graph/predicates.ts'
 import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-outcome.ts'
-import { isPrincipalCredentialHeader } from '../core/http/credential-headers.ts'
+import {
+  ANTI_FORGERY_HEADER_NAMES,
+  isPrincipalCredentialHeader,
+} from '../core/http/credential-headers.ts'
 import {
   isNonTransportRequestHeader,
   normalizeRequestCarrier,
@@ -828,6 +831,48 @@ function controlOmittedProbeHeaders(
     .sort()
 }
 
+/** RFC 9110 §9 method tokens (exact upper-case wire grammar). */
+const HTTP_METHOD_TOKENS: ReadonlySet<string> = new Set(
+  'GET HEAD POST PUT PATCH DELETE OPTIONS TRACE CONNECT QUERY'.split(' '),
+)
+const ANTI_FORGERY_HEADERS: ReadonlySet<string> = new Set(ANTI_FORGERY_HEADER_NAMES)
+
+/**
+ * `AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT` (R3-05 review): an element the probe adds or changes over the control that
+ * re-shapes the operation, not the principal. That is an anti-forgery header, or any header, query or body value that
+ * names a different RFC 9110 method (a method-override carrier, e.g. a denied `POST` re-routed to a public `GET`). The
+ * control's denial is then its own omission. Rejection only: it never admits a pair.
+ */
+function probeOperationShapingAddition(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  ctlHeaders: Record<string, string>,
+  prbHeaders: Record<string, string>,
+): string | null {
+  const method = (probe.method ?? '').trim().toUpperCase()
+  const overrides = (v: string): boolean => {
+    const t = v.trim().toUpperCase()
+    return t !== method && HTTP_METHOD_TOKENS.has(t)
+  }
+  for (const [k, v] of Object.entries(prbHeaders)) {
+    if (!v || v === ctlHeaders[k]) continue
+    if (ANTI_FORGERY_HEADERS.has(k)) return 'anti-forgery header'
+    if (overrides(v)) return 'method-override header'
+  }
+  const ctlQuery = parseQueryMap(control.pathAndQuery),
+    ctlBody = collectBodyEntries(control.requestJson)
+  if (
+    Object.entries(parseQueryMap(probe.pathAndQuery)).some(
+      ([k, v]) => v !== ctlQuery[k] && overrides(v),
+    ) ||
+    Object.entries(collectBodyEntries(probe.requestJson)).some(
+      ([k, v]) => v !== ctlBody[k] && overrides(v),
+    )
+  )
+    return 'method-override parameter'
+  return null
+}
+
 function checkControlSelfSabotage(
   control: ControlLegitimacyExchange,
   probe: ControlLegitimacyExchange | null | undefined,
@@ -876,6 +921,8 @@ function checkControlSelfSabotage(
       return sabotage('control carried an extra non-transport header absent from the probe')
     }
   }
+  const shaping = probeOperationShapingAddition(control, probe, ctlHeaders, prbHeaders)
+  if (shaping) return sabotage(`control omitted the probe's ${shaping}`)
   if (ctlWire) {
     const prbCallerHeaders = toLowerSet(prbWire?.callerAuthHeaderNames)
     const prbAllHeaderKeys = new Set(

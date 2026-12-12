@@ -88,3 +88,20 @@ The cutover above closes all four stream-1 residuals:
 - `AUTH_BYPASS_PARAM_KEY_RE`.
 
 `AUTH_OR_BYPASS_HEADER_RE` remains only as noted above.
+
+## R3-05 independent review (2026-12-11)
+
+- **FP found and fixed.** `authBypassRequestDifferential` now counts any added non-transport probe header, plus strict
+  query/body additions with no key-name check. An operation-shaping element therefore read as a bypass. Examples are a
+  method-override header, or a `_method` query/body value re-routing a denied `POST` to the public `GET` read, or an
+  anti-forgery header satisfying a CSRF `403`. Each confirmed on the branch tip against a bare anonymous `401`; `main`
+  rejected them through its old wordlists.
+- **Fix:** a rejection-only stage, `probeOperationShapingAddition`, in `control-legitimacy.ts` `checkControlSelfSabotage`
+  (auth / `denied_unauthenticated` branch). A probe element the control lacks is the control's own omission when it is
+  either an anti-forgery header (canonical `ANTI_FORGERY_HEADER_NAMES`) or any value naming a different RFC 9110 method.
+- **Pins:** parity corpus `r305-auth-bypass-shaping-header-override-fp`, signature
+  `proof_receipt/auth_bypass:oracle_disagreement`. Unit pin in `tests/kernel-auth-bypass-structural-header.test.ts` covers
+  all four carriers and the same-method-value TP.
+- **Residual (not fixed here):** other request-shaping headers, for example framework action routing (`next-action`),
+  can still re-shape the operation. They are kept as differentials because the shaping vocabulary also holds real bypass
+  carriers (`x-forwarded-*`, `x-impersonate`, `x-role`).

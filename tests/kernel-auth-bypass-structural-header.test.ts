@@ -307,3 +307,43 @@ test('auth_bypass publicness witness is structural: a probe-artifact replay is n
   assert.equal(stage(step('anon', 'control', 200, { 'x-form-nonce': 'nonce-a' })).public, true)
   assert.equal(stage(step('bearer', 'control', 200, { authorization: 'Bearer x' })).public, false)
 })
+
+test('auth_bypass review pin: an operation-shaping probe element over a bare 401 is the control omission (0 FP)', () => {
+  const ctl = { ...bareControl, method: 'POST', requestJson: { q: 'lamp' } }
+  const post = { ...headerProbe, method: 'POST', requestJson: { q: 'lamp' } }
+  const shaped: Array<[string, Partial<ControlLegitimacyExchange>]> = [
+    [
+      'method-override header',
+      { requestHeaders: { ...base.requestHeaders, 'x-http-method-override': 'get' } },
+    ],
+    [
+      'anti-forgery header',
+      { requestHeaders: { ...base.requestHeaders, 'x-csrf-token': 'f3a9c1d07b2e4a6f' } },
+    ],
+    [
+      'method-override parameter',
+      { requestHeaders: base.requestHeaders, pathAndQuery: '/api/ops/settings?_method=GET' },
+    ],
+    [
+      'method-override parameter',
+      { requestHeaders: base.requestHeaders, requestJson: { q: 'lamp', _method: 'GET' } },
+    ],
+  ]
+  for (const [label, delta] of shaped) {
+    const res = verdict(ctl, { ...post, ...delta })
+    assert.equal(res.ok, false, label)
+    assert.match(res.reason, new RegExp(`control omitted the probe's ${label}`))
+  }
+  // A shaping element the control shares is no omission (it still fails structural bareness); a same-method token
+  // value is no override, so the credential-carrying probe still confirms.
+  const shared = { ...base.requestHeaders, 'x-csrf-token': 'f3a9c1d07b2e4a6f' }
+  const sharedRes = verdict(
+    { ...ctl, requestHeaders: shared },
+    { ...post, requestHeaders: { ...shared, 'x-api-token': 'v' } },
+  )
+  assert.equal(sharedRes.rejectedBy, 'missing_anonymous_ablation', sharedRes.reason)
+  assert.equal(
+    verdict(ctl, { ...post, requestHeaders: { ...base.requestHeaders, 'x-api-token': 'POST' } }).ok,
+    true,
+  )
+})
