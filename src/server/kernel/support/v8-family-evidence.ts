@@ -811,8 +811,25 @@ export const ledgerRows = (json: unknown, keys: readonly string[]): readonly unk
       ? keys.map(k => (Object.hasOwn(json, k) ? json[k] : null)).find(Array.isArray)
       : null) ?? []
 /**
+ * R3-05 (BH87): a mutable row's identity: every `id` string by value, every other leaf by type (its value may change),
+ * past the registered depth the exact subtree. A row whose balance key appears or vanishes (the balance moved) differs.
+ */
+const rowIdentity = (node: unknown, depth = 0, key = ''): unknown =>
+  depth > KERNEL_JSON_WALK_MAX_DEPTH || (key === 'id' && typeof node === 'string')
+    ? node
+    : Array.isArray(node)
+      ? node.map(x => rowIdentity(x, depth + 1))
+      : isObj(node)
+        ? Object.fromEntries(
+            Object.entries(node).map(([k, v]) => [k, rowIdentity(v, depth + 1, k.toLowerCase())]),
+          )
+        : node === null
+          ? null
+          : typeof node
+/**
  * A later read keeps every earlier row; a server page that drops a row reads no one history. A ledger read keeps each
- * row exactly (append-only); a balance read keeps each row's own `id` (one mutable entity), else the exact row.
+ * row exactly (append-only); a balance read keeps each row with an own `id` as one mutable entity ({@link rowIdentity}:
+ * its `id` values and field shape, so a balance that moves to another row or subtree is no read), else the exact row.
  */
 export function ledgerRowsRetained(
   before: unknown,
@@ -821,7 +838,7 @@ export function ledgerRowsRetained(
   ledger: boolean,
 ): boolean {
   const key = (r: unknown, id = !ledger && isObj(r) ? ownStringField(r, ['id']) : undefined) =>
-    id === undefined ? `row:${canonicalJson(r)}` : `id:${id}` // one key space per kind
+    id === undefined ? `row:${canonicalJson(r)}` : `id:${canonicalJson(rowIdentity(r))}` // one key space per kind
   const left = new Map<string, number>()
   for (const r of ledgerRows(after, keys)) left.set(key(r), (left.get(key(r)) ?? 0) + 1)
   return ledgerRows(before, keys).every(r => {

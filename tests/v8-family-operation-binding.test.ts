@@ -493,4 +493,45 @@ test('@kernel balance_minting row retention: a ledger read keeps each row, a bal
     'a row with no own id is kept only exactly',
   )
   assert.equal(ledgerRowsRetained({ balance: 5 }, { balance: 9 }, KEYS, false), true, 'no row list')
+  // R3-05 review 15: an id-bearing balance row keeps its id values and field shape; only other values may change
+  assert.equal(
+    ledgerRowsRetained(
+      [{ id: 'w1', balance: 30 }, { id: 'w2' }],
+      [{ id: 'w1' }, { id: 'w2', balance: 55 }],
+      KEYS,
+      false,
+    ),
+    false,
+    'the one balance moves to a sibling row',
+  )
+  assert.equal(
+    ledgerRowsRetained(
+      [{ id: 'w1', main: { balance: 30 }, spare: {} }],
+      [{ id: 'w1', main: {}, spare: { balance: 55 } }],
+      KEYS,
+      false,
+    ),
+    false,
+    'the one balance moves to another subtree of the row',
+  )
+  assert.equal(
+    ledgerRowsRetained(
+      [{ id: 'w1', primary: { id: 'p1', balance: 30 } }],
+      [{ id: 'w1', primary: { id: 'p2', balance: 55 } }],
+      KEYS,
+      false,
+    ),
+    false,
+    'a nested id names another entity',
+  )
+  assert.equal(
+    ledgerRowsRetained(
+      [{ id: 'w1', balance: 30, at: 't1' }],
+      [{ id: 'w1', balance: 55, at: 't2' }],
+      KEYS,
+      false,
+    ),
+    true,
+    'clean twin: one wallet row whose values change',
+  )
 })

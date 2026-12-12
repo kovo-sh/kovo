@@ -325,6 +325,19 @@ that decodes as GraphQL / JSON-RPC under first-wins bound on route. The coverage
     carrying both `Id` and `id`. Follow-up: bind the balance-carrying node's own id across reads.
   - **Follow-up (pre-existing).** Fail closed unless both reads parse the same way (both ledger or both balance); this
     also covers a single object body that is one entry rather than a wallet.
+- **Round 15** (`claude-opus-5-5`, fresh session): **APPROVE with a minimal fix.**
+  - **P1 (fixed).** Round 14's residual confirms on HEAD. Keying a balance read's rows by their own `id` alone lets the
+    single balance move between rows. It can move to a sibling id-bearing row of a bare-array wallet list, to another
+    subtree of the one row, or to a nested entity whose `id` changes. The account is still named by the first `id` in
+    the body, so a w1 -> w1 self-transfer confirms. The round-12 exact-row check rejected all three.
+  - **Fixed.** In `v8-family-evidence.ts`, a balance read's id-bearing row keys on `rowIdentity`: every `id` string by
+    value and every other leaf by type, with the exact subtree kept past the registered depth. A row whose balance key
+    appears or disappears, or whose nested `id` changes, is not retained. The single-wallet clean twin still confirms.
+  - **Pin.** `r305-bh87-review15-balance-moves-to-sibling-id-row` (the `Reviewed-by` case) confirms on the pre-fix HEAD
+    and rejects after the fix. Unit pins for all three shapes are in `tests/v8-family-operation-binding.test.ts`.
+  - **Residual (pre-existing; also confirms on the round-12 state).** An object-form body has no row list, so it is
+    never row-retained. If its one balance node is a nested entity whose `id` changes between reads, it still keys on
+    the top-level `id`. Follow-up: bind the balance-carrying node's own id across reads in `extractBalanceMap`.
 
 ## Notes
 
