@@ -35,16 +35,23 @@ const send = (res: ServerResponse, status: number, value: unknown): void => {
   res.end(JSON.stringify(value))
 }
 
-/** Victim org id: a slug the doc body echoes, or a UUID it never echoes (`echoOrg: false`). */
+/**
+ * Victim org id: a slug the doc body echoes, or a UUID it never echoes (`echoOrg: false`). `typed` echoes the static
+ * collection name as a JSON:API-style `type: 'docs'` leaf.
+ */
 interface Shape {
   readonly victimOrg: string
   readonly echoOrg: boolean
+  readonly typed?: boolean
 }
 const SLUG: Shape = { victimOrg: 'org-a', echoOrg: true }
 const UUID_ORG: Shape = { victimOrg: '6f1c2b8e-4d3a-4e5f-9a7b-1c2d3e4f5a6b', echoOrg: false }
+const TYPED: Shape = { ...SLUG, typed: true }
 
-const view = (d: Doc, echoOrg: boolean) =>
-  echoOrg ? { id: d.id, org: d.org, title: d.title } : { id: d.id, title: d.title }
+const view = (d: Doc, shape: Shape) => ({
+  ...(shape.typed ? { type: 'docs' } : {}),
+  ...(shape.echoOrg ? { id: d.id, org: d.org, title: d.title } : { id: d.id, title: d.title }),
+})
 
 /**
  * `listing` / `item`: whether `GET /orgs/:org/docs` and `GET /orgs/:org/docs/:id` check the caller's org membership.
@@ -86,7 +93,7 @@ async function harness(
             shared: guard.catalog === true,
           }
           docs.set(doc.id, doc)
-          return send(res, 201, view(doc, shape.echoOrg))
+          return send(res, 201, view(doc, shape))
         }
         if (method !== 'GET') return send(res, 405, { error: 'method' })
         if (!fid) {
@@ -94,13 +101,11 @@ async function harness(
           return send(
             res,
             200,
-            mine.map(d => view(d, shape.echoOrg)),
+            mine.map(d => view(d, shape)),
           )
         }
         const doc = docs.get(fid)
-        return doc
-          ? send(res, 200, view(doc, shape.echoOrg))
-          : send(res, 404, { error: 'not found' })
+        return doc ? send(res, 200, view(doc, shape)) : send(res, 404, { error: 'not found' })
       }
       const m = /^\/orgs\/([^/]+)\/docs(?:\/([^/]+))?$/.exec(url)
       if (!m) return send(res, 404, { error: 'not found' })
@@ -110,7 +115,7 @@ async function harness(
         if (!member) return send(res, 403, { error: 'forbidden' })
         const doc: Doc = { id: randomUUID(), org, title: String(body().title ?? ''), shared: false }
         docs.set(doc.id, doc)
-        return send(res, 201, view(doc, shape.echoOrg))
+        return send(res, 201, view(doc, shape))
       }
       if (method !== 'GET') return send(res, 405, { error: 'method' })
       if (!id) {
@@ -118,13 +123,13 @@ async function harness(
         return send(
           res,
           200,
-          [...docs.values()].filter(d => d.org === org).map(d => view(d, shape.echoOrg)),
+          [...docs.values()].filter(d => d.org === org).map(d => view(d, shape)),
         )
       }
       const doc = docs.get(id)
       if (!doc || doc.org !== org) return send(res, 404, { error: 'not found' })
       if (guard.item && !member) return send(res, 403, { error: 'forbidden' })
-      return send(res, 200, view(doc, shape.echoOrg))
+      return send(res, 200, view(doc, shape))
     })
   })
   const runtime = await createSeamScanRuntime({
@@ -213,5 +218,23 @@ test('flat session-scoped collection: a private doc absent from the prober own l
   const h = await harness(t, { listing: true, item: true })
   const out = await h.prove(FLAT_READ_SCRIPT)
   assert.ok(proberFlatListing(h.seen) >= 1, 'host read the prober own /docs listing')
+  assert.equal(out.confirmed, true, JSON.stringify(out))
+})
+
+test('flat catalog echoing its collection name as a body value (JSON:API type) keeps the own-listing witness (0 FP)', async t => {
+  const h = await harness(t, { listing: true, item: true, catalog: true }, TYPED)
+  const out = await h.prove(FLAT_READ_SCRIPT)
+  assert.ok(
+    proberFlatListing(h.seen) >= 1,
+    'the static `docs` segment is never read as a victim-side param',
+  )
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.match(JSON.stringify(out), /attacker_already_entitled/)
+})
+
+test('nested org-scoped IDOR with a typed body: the victim org segment still suppresses the listing', async t => {
+  const h = await harness(t, { listing: false, item: false }, TYPED)
+  const out = await h.prove(READ_SCRIPT)
+  assert.equal(victimOrgListingByProber(h.seen), 0)
   assert.equal(out.confirmed, true, JSON.stringify(out))
 })

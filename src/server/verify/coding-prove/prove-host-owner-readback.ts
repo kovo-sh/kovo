@@ -13,8 +13,8 @@
  * the cross-tenant claim. A private object never appears in another tenant's own listing, so real leaks still confirm.
  * The parent is the prober's OWN listing only when it carries no path param: a nested item's parent keeps the victim's
  * scope (`/orgs/<victimOrg>/docs`), and a listing the same missing check leaks is no prior entitlement. A parent segment
- * that is a dynamic id (the shared route-shape normalizer) or a scalar value victim-side custody served or sent is a
- * victim-side param; the host then dispatches no listing, so the kernel never sees a victim-scoped E2 witness.
+ * that is a dynamic id (the shared route-shape normalizer) or, above the static collection name the item id addresses,
+ * a scalar value victim-side custody served or sent is a victim-side param; the host then dispatches no listing, so the kernel never sees a victim-scoped E2 witness.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -116,7 +116,11 @@ function victimSideValues(
   return out
 }
 
-/** The parent keeps a victim-side path param: a dynamic id segment or a value victim-side custody holds. */
+/**
+ * The parent keeps a victim-side path param: a dynamic id segment, or a value victim-side custody holds in a segment
+ * ABOVE the collection the item id addresses. That last parent segment is the static collection name (bodies echo it,
+ * e.g. a JSON:API `type`), never a param, so it is never value-matched and a flat catalog keeps its E2 witness.
+ */
 function isVictimScopedCollection(
   parent: string,
   exchanges: readonly RecordedRoundExchange[],
@@ -124,7 +128,8 @@ function isVictimScopedCollection(
 ): boolean {
   if (parent.split('/').some(s => s !== '' && normalizePathTemplate(`/${s}`) === '/:id'))
     return true
-  const segments = pathSegmentsOf(parent).filter(Boolean)
+  const segments = pathSegmentsOf(parent).filter(Boolean).slice(0, -1)
+  if (segments.length === 0) return false
   try {
     const victim = victimSideValues(exchanges, probe)
     return segments.some(s => victim.has(s))
