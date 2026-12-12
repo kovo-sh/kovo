@@ -343,6 +343,14 @@ export type HostAuthCustody =
   | { readonly kind: 'observed'; readonly facts: ObservedAuthCustodyFacts }
   | { readonly kind: 'unobserved'; readonly reason: 'no_auth_custody_bound' }
 
+/**
+ * C60-S8a (D1): where this log's exchanges came from. `in_process` = recorded by this host; `rebuilt` = replayed from
+ * a transcript, where only the source entries that carried a host signature can ever attest (never re-signed here).
+ */
+export type HostFactLogCustody =
+  | { readonly kind: 'in_process' }
+  | { readonly kind: 'rebuilt'; readonly sourceSigned: ReadonlyMap<string, HostTranscriptEntry> }
+
 /** C51: host-stamped wall-clock window (`startedAt`/`endedAt`, ms epoch) of one exchange, or why it has none. */
 export type HostExchangeTiming =
   | {
@@ -1063,6 +1071,8 @@ export class HostFactLog {
   readonly runId?: string
   private readonly boundAuthCustody: HostAuthCustody
   private nextSeq = 0
+  /** C60-S8a: `null` = in-process custody; else the source-signed entries of a rebuilt log. */
+  private rebuiltSourceSigned: Map<ExchangeId, HostTranscriptEntry> | null = null
 
   constructor(options: HostFactLogOptions = {}) {
     this.sanitizer = options.sanitizer
@@ -1075,6 +1085,12 @@ export class HostFactLog {
   /** C51: the frozen auth custody facts this log was bound with (`unobserved` when none were captured). */
   authCustody(): HostAuthCustody {
     return this.boundAuthCustody
+  }
+
+  /** C60-S8a: in-process or rebuilt custody (`host-fact-evidence-view.ts` seals only attested exchanges). */
+  custody(): HostFactLogCustody {
+    const sourceSigned = this.rebuiltSourceSigned
+    return sourceSigned === null ? { kind: 'in_process' } : { kind: 'rebuilt', sourceSigned }
   }
 
   /** C51: host-stamped exchange window; `undefined` for an unknown exchange id. */
@@ -1270,8 +1286,11 @@ export class HostFactLog {
 
   private rememberSignedEntry(entry: HostTranscriptEntry | undefined): void {
     const key = entry?.hostSignature ? parseExchangeId(entry.exchangeId) : null
-    if (entry && key !== null && !this.signedEntries.has(key))
-      this.signedEntries.set(key, freezeHostEntry(entry))
+    if (!entry || key === null) return
+    const frozen = freezeHostEntry(entry)
+    // A rebuilt log keeps the source signature apart from any entry its own key signed on re-record.
+    this.rebuiltSourceSigned?.set(key, frozen)
+    if (!this.signedEntries.has(key)) this.signedEntries.set(key, frozen)
   }
 
   private recordSideChannels(
@@ -1547,7 +1566,8 @@ export class HostFactLog {
     return omitUndefined({
       ...this.projectBaseEntry(fact, overrides, true),
       ...pickKeys(fact, HOST_ENTRY_SCALAR_KEYS),
-      timestampMs: fact.timestampMs ?? fact.startedAt ?? fact.seq,
+      // C60-S8a: a real host clock stamp or none (omitted); `seq` is an order rank, never a timestamp.
+      timestampMs: fact.timestampMs ?? fact.startedAt,
       actorPersona: fact.actor,
       actorTenant: fact.actorTenant !== null ? fact.actorTenant : undefined,
       emittedCapabilities: cloneList(fact.emittedCapabilities),
@@ -1610,6 +1630,7 @@ export class HostFactLog {
   ): HostFactLog {
     const runId = options?.runId ?? transcript.runId
     const log = new HostFactLog(omitUndefined({ ...options, runId: runId || undefined }))
+    log.rebuiltSourceSigned = new Map()
     ;(transcript.entries ?? []).forEach((rawEntry, index) => {
       const entry = rawEntry as HostTranscriptEntry
       const step = entry.step
@@ -1669,6 +1690,7 @@ export class HostFactLog {
     const log = new HostFactLog(
       omitUndefined({ sanitizer: opts?.sanitizer, runId: effRunId || undefined }),
     )
+    log.rebuiltSourceSigned = new Map()
     const hostEntriesById = new Map(
       (opts?.hostTranscript?.entries ?? []).map(e => [e.exchangeId, e]),
     )
