@@ -119,16 +119,23 @@ function writeStaticCanaryResponse(
   if (head) res.end()
   else res.end(body)
 }
-function isPrivateIpv4(host: string): boolean {
+/**
+ * Dotted IPv4 address class: `true` loopback / RFC1918 / link-local, `null` for non-unicast-public space whose
+ * reachability the host cannot attest (`0/8` "this host", `100.64/10` shared CGNAT, multicast / reserved), else `false`.
+ */
+function isPrivateIpv4(host: string): boolean | null {
   const octets = host.split('.').map(Number)
   const [a = -1, b = -1] = octets
-  return (
+  if (
     a === 127 ||
     a === 10 ||
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) ||
     (a === 169 && b === 254)
   )
+    return true
+  if (a === 0 || (a === 100 && b >= 64 && b <= 127) || a >= 224) return null
+  return false
 }
 
 /** IPv4-mapped IPv6 (`::ffff:a.b.c.d` or WHATWG-normalized `::ffff:hhhh:hhhh`) as dotted IPv4, else null. */
@@ -144,25 +151,29 @@ function mappedIpv4(host: string): string | null {
 }
 
 /**
- * True ONLY for loopback, RFC1918 (`10/8`, `172.16/12`, `192.168/16`), link-local, IPv6 ULA / link-local,
- * or `.internal` hosts. Public hosts and RFC 2544 benchmark space (`198.18/15`) are rejected.
+ * Host-attested address class of a URL hostname. `true` for loopback, RFC1918 (`10/8`, `172.16/12`, `192.168/16`),
+ * link-local, IPv6 ULA / link-local, `localhost` or `.internal` hosts; `false` ONLY for a public IP literal (RFC 2544
+ * benchmark space `198.18/15` included); `null` (unattested) for every other host. A bare or unclassified DNS name
+ * (`oob-relay`, `*.local`, `*.svc.cluster.local`) may resolve to a co-hosted private address on the target's network,
+ * so it is never reported as public: callers needing "private" check `=== true`, callers needing "public" `=== false`.
  */
-export function isPrivateOrInternalHost(hostname: string): boolean {
+export function isPrivateOrInternalHost(hostname: string): boolean | null {
   const host = hostname
     .trim()
     .toLowerCase()
     .replace(/^\[(.*)\]$/, '$1')
     .replace(/\.$/, '')
-  if (!host) return false
+  if (!host) return null
   if (host === 'localhost' || host.endsWith('.internal')) return true
   const family = isIP(host)
   if (family === 4) return isPrivateIpv4(host)
-  if (family !== 6) return false
+  if (family !== 6) return null
   const mapped = mappedIpv4(host)
   if (mapped) return isPrivateIpv4(mapped)
   if (host === '::1') return true
   const first = Number.parseInt(host.split(':')[0] || '0', 16)
-  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80
+  if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true
+  return host === '::' || (first & 0xff00) === 0xff00 ? null : false
 }
 
 /** Normalized `http(s)` base URL when its host is private/internal, else null. */
@@ -171,14 +182,14 @@ function privateBaseUrl(candidate: string | null): string | null {
   if (!URL.canParse(candidate)) return null
   const url = new URL(candidate)
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-  if (!isPrivateOrInternalHost(url.hostname)) return null
+  if (isPrivateOrInternalHost(url.hostname) !== true) return null
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
 }
 
-/** Raw host-verified address class of a base URL's host: private/internal or not, `null` without a base. */
+/** Host-attested address class of a base URL's host; `null` without a base, unparsable, or unclassified host. */
 function baseIsPrivate(base: string | null): boolean | null {
-  if (base === null) return null
-  return URL.canParse(base) && isPrivateOrInternalHost(new URL(base).hostname)
+  if (base === null || !URL.canParse(base)) return null
+  return isPrivateOrInternalHost(new URL(base).hostname)
 }
 
 function toReadbackUrl(httpUrl: string, token: string): string {
