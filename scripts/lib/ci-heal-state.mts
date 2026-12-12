@@ -45,8 +45,6 @@ export interface HealState {
   lastGreen: unknown
 }
 
-/** Newest runs kept in the state file. */
-const MAX_PERSISTED_RUNS = 50
 // Same short read-modify-write lock budget as the pool-leases / worker-registry ledgers.
 const STATE_LOCK = Object.freeze({
   staleMs: 10_000,
@@ -94,11 +92,11 @@ export function writeFileAtomic(file: string, text: string, mode = 0o600): void 
   }
 }
 
-/** Raw atomic save (keeps the newest MAX_PERSISTED_RUNS runs). Callers outside this module use commit/update. */
+/** Raw atomic save (keeps the newest 50 runs). Callers outside this module use commit/update. */
 export function saveState(paths: HealStatePaths, state: HealState): void {
   mkdirSync(paths.stateDir, { recursive: true })
   const ids = Object.keys(state.runs)
-  for (const id of ids.slice(0, Math.max(0, ids.length - MAX_PERSISTED_RUNS))) delete state.runs[id]
+  for (const id of ids.slice(0, Math.max(0, ids.length - 50))) delete state.runs[id]
   writeFileAtomic(paths.stateFile, `${JSON.stringify(state, null, 2)}\n`)
 }
 
