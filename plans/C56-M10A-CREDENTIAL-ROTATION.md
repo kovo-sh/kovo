@@ -27,7 +27,7 @@ rotation (CWE-620, unverified password change) at a `0.0%` FP rate.
 ## Invariants (all fail closed)
 
 This replaces the unreadable JSON `statePath` and the `wrong_factor_accepted` conflation of `secret_rotation`. A
-password is never readable, and here the accepted factor-less or wrong-factor rotation *is* the finding.
+password is never readable, and here the accepted factor-less or wrong-factor rotation _is_ the finding.
 
 1. **Arm custody.** There are six distinct arms: `originalLogin`, `unauthControl`, `rotationProbe`,
    `oldCredentialLogin`, `newCredentialLogin` and `newSessionReadback`.
@@ -82,6 +82,7 @@ password is never readable, and here the accepted factor-less or wrong-factor ro
 
   The shield pin checks that a password change from the shared persona session, and from an isolated session of it,
   stays `session_guard:self_credential_rotation`.
+
 - `tests/parity/corpus/r305-c56-credential-rotation-pending-202-fp.json` is a rejecting FP for `202` pending email
   confirmation (`proof_receipt/auth_bypass:oracle_disagreement`). Its `c13Pins` hold 6 rejecting bypass variants and
   1 confirming twin.
