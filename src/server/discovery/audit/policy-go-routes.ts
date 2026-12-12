@@ -303,7 +303,11 @@ function fileRoutes(
     ): void => {
       const path = pathArg ? stringOf(c.args[0]?.value) : ''
       const last = c.args.at(-1)?.value
-      if (path === undefined || (path && !path.startsWith('/')) || c.args.length < (pathArg ? 2 : 1))
+      if (
+        path === undefined ||
+        (path && !path.startsWith('/')) ||
+        c.args.length < (pathArg ? 2 : 1)
+      )
         return
       if (last === undefined || last.kind === 'func') return
       const ref = handlerRef(last)
@@ -340,7 +344,11 @@ function fileRoutes(
     ): { router: Router; methods: string[]; handler: MuxHandler | null; sub: boolean } | null => {
       const steps: { method: string; call: CallExpr }[] = []
       let cur: Expr = e
-      while (cur.kind === 'call' && cur.callee.kind === 'member' && MUX_STEPS.has(cur.callee.property)) {
+      while (
+        cur.kind === 'call' &&
+        cur.callee.kind === 'member' &&
+        MUX_STEPS.has(cur.callee.property)
+      ) {
         steps.unshift({ method: cur.callee.property, call: cur })
         cur = cur.callee.object
       }
@@ -366,7 +374,11 @@ function fileRoutes(
             const v = stringOf(a.value)
             if (v !== undefined) methods.push(v.toUpperCase())
           }
-        } else if ((method === 'HandlerFunc' || method === 'Handler') && i > 0 && call.args.length === 1) {
+        } else if (
+          (method === 'HandlerFunc' || method === 'Handler') &&
+          i > 0 &&
+          call.args.length === 1
+        ) {
           handler = { call, pathArg: false, router }
         } else if (method === 'HandleFunc' || method === 'Handle') {
           handler = { call, pathArg: true, router }

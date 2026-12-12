@@ -74,7 +74,10 @@ test('gorilla/mux: PathPrefix(...).Subrouter() + Use(factoryMw(flag)) + Path(...
     routes.includes('PUT /api/project/{project_id}/environment UpdateEnvironment [manager]'),
     'a child subrouter created after the parent Use inherits its middleware; Methods before HandlerFunc binds',
   )
-  assert.ok(routes.includes('POST /api/options setOption [admin]'), 'NewRoute().Subrouter() keeps the prefix')
+  assert.ok(
+    routes.includes('POST /api/options setOption [admin]'),
+    'NewRoute().Subrouter() keeps the prefix',
+  )
 })
 
 test('gorilla/mux: a sibling subrouter without the guarded Use never inherits it (0-FP negative control)', () => {
@@ -134,7 +137,10 @@ test('gorilla/mux: bound handler units carry the mux route hint and the subroute
   const bound = applyGoRouteTable(units, [file, projects], syntaxOf, ROLES_OF, LOWER_ROLE)
   assert.equal(bound.size, 2)
   assert.equal(units[0]!.routeHint, 'DELETE /api/project/{project_id}/cache')
-  assert.deepEqual(units[0]!.guards.map(g => g.roles), [['manager']])
+  assert.deepEqual(
+    units[0]!.guards.map(g => g.roles),
+    [['manager']],
+  )
   assert.equal(units[1]!.routeHint, 'GET /api/project/{project_id}/role')
   assert.deepEqual(units[1]!.guards, [])
 })
