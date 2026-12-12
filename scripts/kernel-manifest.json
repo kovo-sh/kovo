@@ -89,6 +89,7 @@
     "src/server/kernel/support/conversion-guards.ts",
     "src/server/kernel/support/econ-binding.ts",
     "src/server/kernel/support/evidence-binding.ts",
+    "src/server/kernel/support/host-window.ts",
     "src/server/kernel/support/json-leaves.ts",
     "src/server/kernel/support/missing-authentication-prg.ts",
     "src/server/kernel/support/missing-authentication.ts",
@@ -1587,6 +1588,21 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/host-window.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/json-leaves.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1651,6 +1667,8 @@
         "src/server/kernel/support/econ-binding.ts::ctlRead",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"

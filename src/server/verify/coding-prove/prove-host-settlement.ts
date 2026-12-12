@@ -101,6 +101,7 @@ import {
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
 import { mintMathChallenge } from './prove-host-mints.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { replayFreshSecondPair, untriedBooleanStyleReplays } from './prove-query-diff-replays.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { noteQuietWindowRace } from './prove-quiet-window.ts'
@@ -390,6 +391,7 @@ async function settleIntraTenantRbac(
     onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
     originQuiesce: (window: readonly RecordedRoundExchange[], mode: string) =>
       quiesceWindowOf(core, state, window, mode, 'rbac'),
+    hostOrder: (id: string) => roundHostOrder(state, id),
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext

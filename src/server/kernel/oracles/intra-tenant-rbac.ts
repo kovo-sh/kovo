@@ -14,6 +14,7 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { hostOrderOf, mayLieInWindow, precedes } from '../support/host-window.ts'
 import {
   ROLE_FIELD_RE,
   assessCapabilityDominance,
@@ -143,6 +144,9 @@ export interface IntraTenantRbacExchange {
   readonly actorTenant: string | null
   readonly actorRole: string | null
   readonly credentialFingerprint?: string | null
+  /** BH83: prove-host event-order stamps; readback windows compare them (`seq` is completion-ordered). */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
 }
 type Ex = IntraTenantRbacExchange
 export interface IntraTenantRbacInput {
@@ -201,8 +205,13 @@ const UNLOCK_EFFECTS: ReadonlySet<string> = new Set([
 ])
 const isOk = (f: FactExchange): boolean => f.semanticOutcome === 'ok' && !f.hasTypedDenialError
 const isOk2xx = (f: FactExchange): boolean => isHttp2xx(f.status) && isOk(f)
+const armOf = (e: Ex) => ({
+  seq: e.seq as number,
+  hostOrder: hostOrderOf(e.sentOrder, e.doneOrder),
+})
+/** BH83: readback chain order; seq is completion-ordered, so stamped arms must not overlap. */
 const seqOrdered = (a: Ex, b: Ex): boolean =>
-  typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq < b.seq
+  typeof a.seq === 'number' && typeof b.seq === 'number' && precedes(armOf(a), armOf(b))
 function findInterveningMutationId(
   graph: EvidenceFactGraph,
   transcript: readonly Ex[],
@@ -211,15 +220,16 @@ function findInterveningMutationId(
   excludedKeys: ReadonlySet<string>,
 ): string | null {
   const tKeys = new Set(transcript.map(oracleFactId))
+  const fact = (k: string) => graph.exchangesById.get(k)
+  const s = fact(oracleFactId(start)),
+    e = fact(oracleFactId(end))
+  const arms = [...excludedKeys].flatMap(k => fact(k) ?? [])
   for (const mut of graph.interveningMutations) {
     if (!tKeys.has(mut.exchangeId) || excludedKeys.has(mut.exchangeId)) continue
-    if (
-      typeof start.seq === 'number' &&
-      typeof end.seq === 'number' &&
-      (mut.seq <= start.seq || mut.seq >= end.seq)
-    )
-      continue
-    const f = graph.exchangesById.get(mut.exchangeId)
+    const f = fact(mut.exchangeId)
+    // BH83: completion-ordered seq; an unplaceable window counts every mutation (fail closed).
+    const placed = s && e && typeof start.seq === 'number' && typeof end.seq === 'number'
+    if (f && placed && !mayLieInWindow(f, s, e, arms)) continue
     if (f && !f.isReadOperation) return mut.exchangeId
   }
   return null

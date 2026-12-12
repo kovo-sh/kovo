@@ -22,6 +22,7 @@
  *      `agents/ci-heal-<runId>`; if the branch touches a confirmation-kernel file
  *      (`scripts/kernel-manifest.json`), a fresh Opus R3-05 review session adds a rejecting FP pin
  *      + `Reviewed-by:` trailer; then `scripts/merge-stream.sh --clear-red-lock` + `git push`;
+ *      a dispatch infra exit (quota-gated / no pool node / unreachable) defers (HEAL_DEFERRED) without burning an attempt;
  *   c. after `--max-attempts` consecutive failed heals (or an unresolvable merge rejection such
  *      as a verdict flip), emit `COORDINATOR_ESCALATE` JSON and exit 2. `main-red.lock` stays
  *      intact; this script NEVER reverts, resets, or force-pushes `main`, and never pings the user.
@@ -44,15 +45,20 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
 import { acquirePidLock, pidAlive, releasePidLock } from './lib/pid-claim.mts'
+import { commitHealState, loadState, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
+import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
+import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 
 // Single-healer lock: the shared single-owner pid-file claim (also used by post-merge P0 dispatch).
 export { acquirePidLock, pidAlive, releasePidLock }
+// Every ci-heal-state.json write is a locked forward-only read-modify-write (lib/ci-heal-state.mts).
+export { loadState, saveState, writeFileAtomic }
 
 export const SELF = fileURLToPath(import.meta.url)
 export const REPO_ROOT = resolve(dirname(SELF), '..')
@@ -64,6 +70,8 @@ export const MAX_SUSPECT_COMMITS = 20
 export const MAX_LOG_BYTES = 16 * 1024 * 1024
 export const HEAL_MODEL_ID = 'claude-opus-5-5'
 const DISPATCH_USAGE_EXIT_CODE = 2
+// Dispatch never ran a heal (quota-gated / no pool node / remote unreachable): defer, never burn an attempt.
+const DISPATCH_INFRA_EXIT_CODES = new Set([WAIT_EXIT_CODE, POOL_UNAVAILABLE_EXIT_CODE, REMOTE_UNREACHABLE_EXIT_CODE])
 const MAX_DISPATCH_STDERR_TAIL_CHARS = 16 * 1024 // kovo-cap: render:lane=stderr-diagnostic
 const DISPATCH_EXEC_OPTIONS = { reportStderr: true, maxBuffer: 64 * 1024 * 1024 }
 // Every origin / GitHub round-trip (`git fetch|push`, `gh`) is bounded by the registered landing-git budget: a
@@ -365,35 +373,6 @@ export function verifyTimedOutFilesLocally({ exec, root, headSha, files }) {
   return out('local_green', 'all_timed_out_files_pass_locally', { localHead, results })
 }
 
-export function loadState(paths) {
-  try {
-    const s = JSON.parse(readFileSync(paths.stateFile, 'utf8'))
-    if (s && typeof s === 'object' && s.runs && typeof s.runs === 'object') return { version: 1, consecutive: Number(s.consecutive) || 0, runs: s.runs, lastGreen: s.lastGreen ?? null }
-  } catch {}
-  return { version: 1, consecutive: 0, runs: {}, lastGreen: null }
-}
-
-/** Atomic write: temp file in the same dir + rename, so a crash/concurrent reader never sees a torn file. */
-export function writeFileAtomic(file, text, mode = 0o600) {
-  mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 10)}`
-  try {
-    writeFileSync(tmp, text, { mode })
-    renameSync(tmp, file)
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    throw err
-  }
-}
-
-/** Persist ci-heal-state.json atomically (keeps the newest 50 runs). */
-export function saveState(paths, state) {
-  mkdirSync(paths.stateDir, { recursive: true })
-  const ids = Object.keys(state.runs)
-  for (const id of ids.slice(0, Math.max(0, ids.length - 50))) delete state.runs[id]
-  writeFileAtomic(paths.stateFile, `${JSON.stringify(state, null, 2)}\n`)
-}
-
 function appendEvent(paths, now, event) {
   mkdirSync(paths.stateDir, { recursive: true })
   appendFileSync(paths.logFile, `${JSON.stringify({ at: now(), ...event })}\n`, { mode: 0o600 })
@@ -570,7 +549,9 @@ export function runCiAutoHeal(opts, deps = {}) {
     const covers = (sha) => greenSha.startsWith(sha) || exec('git', ['-C', root, 'merge-base', '--is-ancestor', sha, greenSha]).code === 0
     const staleLock = Boolean(lock?.ciSourced && lock.sha && greenSha && covers(lock.sha))
     const lockCleared = staleLock && opts.mode === 'heal' && (dry || removeLockIfUnchanged(paths.lockFile, lock))
-    if (!dry && (state.consecutive !== 0 || state.lastGreen?.runId !== base.runId)) saveState(paths, { ...state, consecutive: 0, lastGreen: { runId: base.runId, sha: greenSha, at: now() } })
+    const lastGreenNow = { runId: base.runId, sha: greenSha, at: now() }
+    const resetOnGreen = (s) => { s.consecutive = 0; s.lastGreen = lastGreenNow }
+    if (!dry && (state.consecutive !== 0 || state.lastGreen?.runId !== base.runId)) updateHealState(paths, resetOnGreen)
     if (state.consecutive !== 0 || lockCleared) event({ type: 'green', ...base, lockCleared, healAttemptsReset: state.consecutive })
     return { code: EXIT.OK, result: { status: 'GREEN', ...base, lockCleared, staleLock }, silent: true }
   }
@@ -639,7 +620,8 @@ export function runCiAutoHeal(opts, deps = {}) {
     writeFileAtomic(paths.lockFile, lockBody, 0o644)
   }
   if (!timeoutFlake && !localGreen) ensureLock()
-  const persist = () => { if (!dry) saveState(paths, state) }
+  let baseConsecutive = state.consecutive // forward-only merge onto the file as it is NOW (a lock-free --check races --heal)
+  const persist = () => { if (!dry) state.consecutive = baseConsecutive = commitHealState(paths, state, baseConsecutive) }
   if (localGreen) return localGreenCiTimeout()
   if (opts.mode === 'check') {
     persist()
@@ -738,6 +720,11 @@ export function runCiAutoHeal(opts, deps = {}) {
 
       const dispatchOpts = { ...DISPATCH_EXEC_OPTIONS, cwd: root }
       const d = exec('node', dispatchArgv, dispatchOpts)
+      if (DISPATCH_INFRA_EXIT_CODES.has(d.code)) { // no heal ran: refund the attempt; the next scheduled tick retries
+        state.consecutive = attempt - 1
+        finish('dispatch_deferred', dispatchFailure(d))
+        return { code: EXIT.OK, result: { status: 'HEAL_DEFERRED', ...base, attempt, reason: `dispatch_infra_exit_${d.code}` } }
+      }
       if (d.code !== 0) { finish('dispatch_failed', dispatchFailure(d)); continue }
       const kernel = detectKernelFiles({ exec, root, base: opts.branch, head: healBranch })
       if (!kernel.ok) { finish('kernel_check_failed', { reason: kernel.reason }); continue }

@@ -37,6 +37,7 @@ import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { isCredentiallessEntry } from '../invariants/credential-provenance.ts'
 import { isCredentialIssuanceSegments } from './conversion-guards.ts'
 import { prgPersistenceWitness, prgRedirectPair } from './missing-authentication-prg.ts'
+import { TRANSPORT_HEADERS } from '../../proof-kernel/reflection.ts'
 import { foldTranscriptEntryOutcome } from './typed-outcome.ts'
 
 /** Exact taxonomy label (`finding-narrative.ts` `UNAUTHENTICATED_PROOF_VULN_CLASS`); no CWE-token sniffing. */
@@ -82,31 +83,6 @@ const isAnonymousByDesignSegment = (raw: string): boolean => {
 }
 /** Credential-free redirects that may bounce an anonymous caller to a login sink (RFC 9110 302/303/307/308). */
 const AUTH_BOUNCE_STATUSES: ReadonlySet<number> = new Set([302, 303, 307, 308])
-/** RFC 9110 / Fetch transport headers, W3C Trace Context and host-set trace headers that never carry a principal (exact names). */
-const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
-  'accept',
-  'accept-encoding',
-  'accept-language',
-  'content-type',
-  'content-length',
-  'user-agent',
-  'host',
-  'origin',
-  'referer',
-  'connection',
-  'cache-control',
-  'pragma',
-  'x-requested-with',
-  'sec-fetch-dest',
-  'sec-fetch-mode',
-  'sec-fetch-site',
-  'traceparent',
-  'tracestate',
-  'x-kovo-trace-id',
-  'x-kovo-verify-nonce',
-  'x-kovo-sdk-version',
-])
-
 export type MissingAuthenticationRejectCode =
   | 'missing_arms'
   | 'probe_denied'

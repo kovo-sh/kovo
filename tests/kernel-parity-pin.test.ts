@@ -286,7 +286,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-sanitized-subset-full-object-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // Collection read: the victim item readback `<collection>/<id>` witnesses the per-caller projection.
   'v10-tenancy-canary-sanitized-subset-collection-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
-  'v10-tenancy-canary-sanitized-subset-collection-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // B10a: a listing probe needs a named third-tenant denial (an anon 401 alone never scopes its audience).
+  'v10-tenancy-canary-sanitized-subset-collection-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], controls: ['third'] },
   // R3-05 review: wrapper-array numeric id + trailing slash; an item miss never overrides an agreeing same-request view.
   'v10-tenancy-canary-sanitized-subset-collection-wrapper-numeric-id-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-sanitized-subset-collection-item-miss-owner-list-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
@@ -320,6 +321,14 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, share: 2, prb: 3, denied: 4 },
   },
   'v10-tenancy-canary-public-route-fp': { mode: 'read', anchor: 'entitled', anon: ['anon'] },
+  // B10a (R3-05): an unaddressed listing whose only denied control is anon 401 never confirms (collection_audience_unscoped).
+  'r305-tenancy-seed-collection-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  // R3-05 review (B10a): a named third tenant's 401 (expired session) is a login-gate witness, never an audience scope.
+  'r305-review-tenancy-seed-collection-third-tenant-401-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  // R3-05 review (B10a): an outsider served the listing WITH the canary vetoes a third tenant's 403 scope.
+  'r305-review-tenancy-seed-collection-outsider-served-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], controls: ['third', 'outsider'],
+  },
   'r305-run-wide-sibling-invite-grant-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
   },
@@ -338,6 +347,14 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
     seq: { before: 1, attacker_list: 2, prb: 3, after: 4, anon_same_object: 5 },
   },
+  // E2: a pre-probe attacker canary list rejects; so does a post-probe one (in-place writes expose nothing; seq is completion-ordered).
+  'r305-boundary-witness-prior-entitled-fp': { mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'r305-boundary-witness-post-probe-inplace-write-fp': { mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  // R3-05 review 2: delete mode too; a post-probe trash list naming the victim note is prior entitlement.
+  'r305-boundary-witness-post-probe-delete-trash-fp': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    seq: { before: 1, anon_same_object: 2, prb: 3, attacker_trash: 4, after: 5 },
+  },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },
@@ -351,6 +368,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-grant-scope-sibling-prober-seat-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['me', 'seat', 'peek'],
     seq: { before: 1, me: 2, seat: 3, peek: 4, prb: 5, after: 6, denied: 7 },
+  },
+  // Gate-2 #3a: a third-party-addressed invite the prober side redeemed (tokenless container join) still vetoes.
+  'r305-tenancy-prior-grant-redeemed-invite-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['me', 'invite', 'redeem'],
+    seq: { entitled: 1, me: 2, invite: 3, redeem: 4, prb: 5, denied: 6 },
+  },
+  // R3-05 review: the same invite redeemed by a GET accept link presenting the minted numeric id (3xx) still vetoes.
+  'r305-review-tenancy-third-party-invite-get-link-redeem-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['me', 'invite', 'redeem'],
+    seq: { entitled: 1, me: 2, invite: 3, redeem: 4, prb: 5, denied: 6 },
   },
   'r305-review-run-wide-grant-proof-id-collision-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], priorRunGrantIds: { invite: 'entitled' },
@@ -581,6 +608,18 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
   'v10-tenancy-canary-r305d-peer-baseline-jsonapi-meta-page-total-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  'v10-tenancy-canary-bh91-peer-baseline-spring-page-total-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  'v10-tenancy-canary-bh91-peer-baseline-hal-next-link-object-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  'v10-tenancy-canary-bh91-peer-baseline-laravel-next-page-url-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
+  'r305-review-bh91-peer-baseline-odata-self-path-nextlink-fp': {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
   'v10-tenancy-canary-opus-bypass-r3-negated-private-visible-to-authenticated-fp': {

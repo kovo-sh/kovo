@@ -30,7 +30,7 @@ import { recordingWsSend } from './helpers/recording-ws-send.ts'
 const ORIGIN = 'http://127.0.0.1:4311'
 
 function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
-  const sent = req.sendMessages ?? []
+  const sent = (req.sendMessages ?? []).map(m => (typeof m === 'string' ? m : m.binaryBase64))
   const frame = (direction: 'sent' | 'received', data: string) => ({
     direction,
     opcode: 'text' as const,

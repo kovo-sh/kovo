@@ -21,6 +21,7 @@ import { attributeCanaryMints, proveOperationKeyOf } from './prove-tenant-choreo
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 import {
   WS_EXCHANGE_METHOD as WS_METHOD,
@@ -119,7 +120,7 @@ export async function dispatchExchange(
   followRedirects = false,
 ): Promise<RecordedRoundExchange> {
   const prepared = await prepareExchange(core, state, requestedPersona, rawReq, followRedirects)
-  let res: RuntimeHttpResponse
+  let sent: SentExchange
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
@@ -129,11 +130,11 @@ export async function dispatchExchange(
       prepared.resolvedUrl.origin,
       prepared.signal,
     )
-    res = await sendPreparedExchange(core, state, prepared, quiesce)
+    sent = await sendPreparedExchange(core, state, prepared, quiesce)
   } catch (err) {
     throw proveSendFailureOf(err, 'http')
   }
-  return recordPreparedExchange(core, state, prepared, res)
+  return recordPreparedExchange(core, state, prepared, sent)
 }
 
 /** One `kovo.http` request resolved for the wire (handles substituted, scope pinned) but not yet sent. */
@@ -245,15 +246,25 @@ export async function prepareExchange(
   }
 }
 
+/** A hop's response with its BH83 host order stamps (handed to the transport / response landed). */
+export interface SentExchange {
+  readonly res: RuntimeHttpResponse
+  readonly sentOrder: number
+  readonly doneOrder: number
+}
+
 /** The wire leg of one prepared hop under its resolved quiesce admission (throttle deferrals paced, never failed). */
-export function sendPreparedExchange(
+export async function sendPreparedExchange(
   core: ProveHostCore,
   state: RoundState,
   p: PreparedExchange,
   quiesce: ProveHopQuiesce,
-): Promise<RuntimeHttpResponse> {
-  return sendThroughThrottle(core, state.clock, p.signal, () =>
-    core.sendFn(
+): Promise<SentExchange> {
+  let sentOrder = 0
+  const res = await sendThroughThrottle(core, state.clock, p.signal, () => {
+    // First hand-off wins: a throttled re-admission never narrows the span (fail closed).
+    if (sentOrder === 0) sentOrder = nextHostTick(state)
+    return core.sendFn(
       p.persona,
       {
         method: p.method,
@@ -277,8 +288,9 @@ export function sendPreparedExchange(
             custodyMintsOf(state, p.usedHandles),
             p.resolvedWireBody?.multipartParts,
           ),
-    ),
-  )
+    )
+  })
+  return { res, sentOrder, doneOrder: nextHostTick(state) }
 }
 
 /** Record one answered hop on the round (seq, exchange id, canary attribution, persona custody). */
@@ -286,8 +298,9 @@ export function recordPreparedExchange(
   core: ProveHostCore,
   state: RoundState,
   p: PreparedExchange,
-  res: RuntimeHttpResponse,
+  sent: SentExchange,
 ): RecordedRoundExchange {
+  const { res } = sent
   const { persona, rawReq, resolvedUrl, usedHandles } = p
   // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
   const resHeaders: Readonly<Record<string, string>> = res.headers ?? {}
@@ -335,6 +348,7 @@ export function recordPreparedExchange(
     usedHandles: [...usedHandles],
   }
   rememberProveWireBody(recorded, p.resolvedWireBody)
+  recordHostOrder(state, exchangeId, sent.sentOrder, sent.doneOrder)
   state.exchanges.push(recorded)
   return recorded
 }
@@ -547,9 +561,11 @@ export async function runProveWebsocket(
     throw err
   }
   let res: Awaited<ReturnType<CodingProveWsSend>>
+  let sentOrder = 0
   const exchangeId = nextWsExchangeId(core, state)
   try {
     const quiesce = await wsQuiesceOf(core, state, req.origin)
+    sentOrder = nextHostTick(state)
     res = await wsSend(req.persona ?? null, req, quiesce, exchangeId)
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
@@ -560,7 +576,7 @@ export async function runProveWebsocket(
     state,
     persona,
     input,
-    { exchangeId, req, res },
+    { exchangeId, req, res, sentOrder },
     usedHandles,
   )
   wsInputsOf(state).set(recorded.exchangeId, { ...input, persona })
@@ -591,6 +607,8 @@ interface SettledWsConversation {
   readonly exchangeId: string
   readonly req: Parameters<CodingProveWsSend>[1]
   readonly res: Awaited<ReturnType<CodingProveWsSend>>
+  /** BH83: host order stamp taken when the conversation was handed to the transport. */
+  readonly sentOrder: number
 }
 
 /**
@@ -604,9 +622,10 @@ function recordWebsocketExchange(
   state: RoundState,
   persona: string,
   input: CodingProveWsInput,
-  { exchangeId, req, res }: SettledWsConversation,
+  { exchangeId, req, res, sentOrder }: SettledWsConversation,
   usedHandles: ReadonlySet<string>,
 ): RecordedRoundExchange {
+  recordHostOrder(state, exchangeId, sentOrder, nextHostTick(state))
   const [sentFrames, receivedFrames] = [wsFrameTexts(res, 'sent'), wsFrameTexts(res, 'received')]
   const [sent, received] = [joinWsFrameTexts(sentFrames), joinWsFrameTexts(receivedFrames)]
   const seq = ++state.seq
@@ -712,13 +731,15 @@ async function ensureWsAnonControl(
       ...(framing ? { headers: framing } : {}),
     }
     const exchangeId = nextWsExchangeId(core, state)
-    const res = await wsSend(null, req, await wsQuiesceOf(core, state, origin), exchangeId)
+    const quiesce = await wsQuiesceOf(core, state, origin)
+    const sentOrder = nextHostTick(state)
+    const res = await wsSend(null, req, quiesce, exchangeId)
     recordWebsocketExchange(
       core,
       state,
       ANONYMOUS_PERSONA,
       input,
-      { exchangeId, req, res },
+      { exchangeId, req, res, sentOrder },
       new Set(),
     )
   } catch (err) {
