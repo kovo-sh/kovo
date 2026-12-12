@@ -8,7 +8,7 @@
  *   2. a deterministic, non-empty rejection signature on every `confirmed: false` (`side: fp`) case —
  *      `failedStage` + `rejectedBy` for composite receipts, the rule + failure code for proof receipts —
  *      so no rejection is ever silent or reason-free;
- *   3. the exact stage/rejecter signature per FP case (`PINNED_FP_SIGNATURES`) so Cuts C2–C5 cannot
+ *   3. the exact stage/rejecter signature per FP case (`tests/parity/pin-signatures/<id>.json`) so Cuts C2–C5 cannot
  *      silently move which kernel gate rejects a known bypass. An intentional move updates the pin
  *      in the same reviewed kernel diff.
  * `modernSaas`-only cases need a sqlite Store + RequestBroker and stay pinned by path-parity's modernSaas kernel test.
@@ -1288,22 +1288,22 @@ const isPinnable = (c: Case): boolean =>
 
 /**
  * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts,
- * `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for proof receipts. Data lives in
- * `tests/parity/kernel-parity-pin-fp-signatures.json` (signature -> case ids); an intentional kernel gate move updates it
- * in the same reviewed diff.
+ * `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for proof receipts. Data lives in one file per case,
+ * `tests/parity/pin-signatures/<case-id>.json` (`{ id, signature }`), so disjoint kernel lanes never contend on one
+ * shared file; an intentional kernel gate move updates the affected case files in the same reviewed diff.
  */
-const PINNED_FP_SIGNATURES_PATH = join(dirname(CORPUS_DIR), 'kernel-parity-pin-fp-signatures.json')
+const PIN_SIGNATURES_DIR = join(dirname(CORPUS_DIR), 'pin-signatures')
 
 function pinnedSignatures(): Map<string, string> {
-  const raw: unknown = JSON.parse(readFileSync(PINNED_FP_SIGNATURES_PATH, 'utf8'))
-  assert.ok(raw && typeof raw === 'object' && !Array.isArray(raw), 'FP signature pins must be a JSON object')
   const out = new Map<string, string>()
-  for (const [sig, ids] of Object.entries(raw)) {
-    assert.ok(Array.isArray(ids) && ids.every(id => typeof id === 'string'), `pins for ${sig} must be a string[]`)
-    for (const id of ids as string[]) {
-      assert.ok(!out.has(id), `case ${id} pinned under two signatures`)
-      out.set(id, sig)
-    }
+  for (const f of readdirSync(PIN_SIGNATURES_DIR).sort()) {
+    assert.ok(f.endsWith('.json'), `non-JSON file in pin-signatures/: ${f}`)
+    const raw: unknown = JSON.parse(readFileSync(join(PIN_SIGNATURES_DIR, f), 'utf8'))
+    assert.ok(raw && typeof raw === 'object' && !Array.isArray(raw), `${f}: FP signature pin must be a JSON object`)
+    const { id, signature } = raw as { id?: unknown; signature?: unknown }
+    assert.ok(typeof id === 'string' && `${id}.json` === f, `${f}: pin id must equal the file name`)
+    assert.ok(typeof signature === 'string' && signature.length > 0, `${f}: pin signature must be a non-empty string`)
+    out.set(id, signature)
   }
   return out
 }
@@ -1364,9 +1364,9 @@ test('mk-c0 parity pin: FP stage/rejecter signatures match the C0 pin (no silent
     if (sig !== want) drift.push(`${c.id}: pinned ${want}, got ${sig}`)
   }
   const stale = [...pinned.keys()].filter(id => !seen.has(id))
-  assert.deepEqual(drift, [], `FP rejecter drift (update PINNED_FP_SIGNATURES only in a reviewed kernel diff):\n${drift.join('\n')}`)
-  assert.deepEqual(stale, [], `pinned FP cases missing from tests/parity/corpus (prune the pin):\n${stale.join('\n')}`)
-  assert.deepEqual(unpinned, [], `FP corpus cases not pinned (add to PINNED_FP_SIGNATURES in a reviewed diff):\n${unpinned.join('\n')}`)
+  assert.deepEqual(drift, [], `FP rejecter drift (update tests/parity/pin-signatures/<id>.json only in a reviewed kernel diff):\n${drift.join('\n')}`)
+  assert.deepEqual(stale, [], `pinned FP cases missing from tests/parity/corpus (delete tests/parity/pin-signatures/<id>.json):\n${stale.join('\n')}`)
+  assert.deepEqual(unpinned, [], `FP corpus cases not pinned (add tests/parity/pin-signatures/<id>.json in a reviewed diff):\n${unpinned.join('\n')}`)
 })
 
 test('mk-c0 parity pin: OOB proof receipts replay their recorded events; R3-05 clean twins confirm, bypass variants reject', () => {

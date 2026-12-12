@@ -27,8 +27,7 @@
  *     runway cannot fund ONE more prove at the run's realized per-prove cost, the runway spent since the last tier-0
  *     progress reaches the realized cost of attempting every unattempted one (`root-finish-runway.ts`: a declining
  *     Root never spins the hold into a loop), or the budget / window is spent (never a turn cap or a share cap).
- *     `disposition=verified` with `confirmed=0` and unresolved transport-error proves is refused toward `inconclusive`
- *     (a label honesty fact: `inconclusive` is always accepted, so this never holds the scan open).
+ *     `disposition=verified` at `confirmed=0` with pending owed work is refused (`root-finish-honesty.ts`).
  *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s` read off the
  *     run's live, stall-credited deadline; `active_children` / `idle_worker_slots` / `max_children`; proves and
  *     `confirmed` each split
@@ -69,6 +68,14 @@ import {
 } from './root-finish-runway.ts'
 import { renderPersonaAuth401Rate, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { unattemptedTier0 } from './root-tier0-confirmed-dedup.ts'
+import {
+  renderSplit,
+  renderTransportFact,
+  splitTotal,
+  isDisposition,
+  verifiedLabelRefusal,
+  type OracleClassSplit,
+} from './root-finish-honesty.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
@@ -158,17 +165,7 @@ export interface RootOrchestrationHost {
   counter(name: string): void
 }
 
-/** A kernel tally split by the shared non-AuthZ oracle classifier (`isSwarmNonAuthzOracle`). */
-export interface OracleClassSplit {
-  readonly authz: number
-  readonly nonAuthz: number
-}
-
-const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
-
-/** `N (authz=A non_authz=B)`: the raw footer rendering of one split tally. */
-const renderSplit = (s: OracleClassSplit): string =>
-  `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
+export type { OracleClassSplit } from './root-finish-honesty.ts'
 
 /** One open coverage obligation as raw facts (a structural subset of the host ledger's obligation). */
 export interface RootFrontierLead {
@@ -313,8 +310,6 @@ const nonEmpty = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : null
 
 const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some(m => m === v)
-const isDisposition = (v: unknown): v is TerminalDisposition =>
-  ROOT_TERMINAL_DISPOSITIONS.some(d => d === v)
 
 /** Board head + dispatch / prove / frontier counts the previous reflection or hold showed the Root. */
 interface ReflectionSnapshot {
@@ -402,7 +397,7 @@ export class RootOrchestrator {
       this.runwayFact(host.spendUsd(), this.secondsLeft()),
       `active_children=${active} idle_worker_slots=${Math.max(0, maxChildren - active)} max_children=${maxChildren}`,
       `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}` +
-        this.transportFact() +
+        renderTransportFact(host.unresolvedTransportErrorProves()) +
         renderForbiddenShare(host.forbiddenShare()) +
         renderPersonaExchanges(host.personaExchanges()) +
         targetSurfaceCollapseFact(this.o.board, n => host.counter(n)),
@@ -506,32 +501,15 @@ export class RootOrchestrator {
       return output(
         `finish_scan: disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}) and a non-empty summary are required`,
       )
-    const refusal = this.verifiedRefusal(args.disposition)
+    const { board, host } = this.o
+    const leads = unclaimedBoardLeads(board.readDeltaSince(0).events).length
+    const refusal = verifiedLabelRefusal(args.disposition, host, leads)
     if (refusal !== null) return output(refusal)
     const held = this.heldFinish()
     if (held !== null) return output(held)
     this.finished = args.disposition
-    this.o.host.counter(`root.finish.${args.disposition}`)
+    host.counter(`root.finish.${args.disposition}`)
     return { kind: 'finished', disposition: args.disposition, summary }
-  }
-
-  /** ` transport_error_unresolved=<n>` when any prove key still ends in a transport failure (else empty). */
-  private transportFact(): string {
-    const n = this.o.host.unresolvedTransportErrorProves()
-    return n === 0 ? '' : ` transport_error_unresolved=${n}`
-  }
-
-  /** `verified` with zero confirmations while transport-failed proves stay unresolved is refused (`inconclusive`). */
-  private verifiedRefusal(disposition: TerminalDisposition): string | null {
-    const { host } = this.o
-    if (disposition !== 'verified' || splitTotal(host.confirmed()) !== 0) return null
-    const unresolved = host.unresolvedTransportErrorProves()
-    if (unresolved === 0) return null
-    host.counter('root.finish.verified_refused_transport_error')
-    return (
-      `[host facts] finish_scan disposition=verified refused: confirmed=0 transport_error_unresolved=${unresolved} ` +
-      '(those proves never reached the target); disposition=inconclusive is accepted.'
-    )
   }
 
   /** Live sub-worker ceiling: the resolved topology, re-sized by the realized per-agent burn over the live runway. */

@@ -93,7 +93,10 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
 
   test('per-run facts close the prompt; the verdict channel is always kovo-run (no brief fallback)', () => {
     assert.ok(a.indexOf('Target: ') > a.indexOf('Verdict channel (the kovo-run host builtin'))
-    assert.match(a, /\nUnavailable this run \(personas attest 1 tenant\): cross_tenant_write$/)
+    assert.match(
+      a,
+      /\nUnavailable this run \(personas attest 1 tenant\): cross_tenant_write, tenancy_handle_squat$/,
+    )
     assert.doesNotMatch(a, /Unavailable this run \(kernel\)/)
     assert.match(b, /\nUnavailable this run \(kernel\): cross_tenant_read\n/)
     assert.doesNotMatch(a, /Briefing channel|see the script API below/)

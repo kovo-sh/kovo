@@ -535,7 +535,18 @@ export interface RuntimeBrowserAttestation {
    * ceiling (`callbackCount > callbacks.length` marks the overflow).
    */
   readonly callbacks: readonly RuntimeBrowserAttestedCallback[]
+  /** Host outcome of the visit's C-8 short alias (its post-navigation collision check). */
+  readonly shortAlias: RuntimeBrowserShortAlias
 }
+
+/**
+ * C-8 short-alias outcome: `pending` until the post-navigation window check, then `intact` or `collided` (a page
+ * global shadows the alias, or the check was unreadable). `voidedCalls` = alias calls that carried the armed nonce
+ * from an admitted frame yet were voided by the collision (also counted in `rejectedAttempts`): the payload executed.
+ */
+export type RuntimeBrowserShortAlias =
+  | { readonly status: 'unattached' | 'pending' | 'intact' }
+  | { readonly status: 'collided'; readonly voidedCalls: number }
 
 /** One verified C-8 callback: invoking frame URL + the executing context's host-read `self.origin`. */
 export interface RuntimeBrowserAttestedCallback {

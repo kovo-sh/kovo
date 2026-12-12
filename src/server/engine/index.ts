@@ -7,6 +7,7 @@ import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-gr
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
+import type { ExternalReportIntake } from '../discovery/external-report-intake.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import type { PersistHostConfirmedReceipt } from './coding-swarm/seam-host-receipt.ts'
@@ -90,6 +91,8 @@ export interface V9Option7ExecutionSeam {
     readonly workerShellPool?: WorkerShellPool | null
     /** The run's persistent `/kovo-scratch` root (`<dataDir>/scratch/<runId>`), read by the operator run-file viewer. */
     readonly runScratchDir?: string | null
+    /** The run's stamped operator `--report` intake (`readExternalReportIntake`); absent/null => no report (arena cells). */
+    readonly externalReport?: ExternalReportIntake | null
     readonly closeWorkerShellPool?: () => Promise<void>
     readonly hostBreaker?: SwarmQuarantineView | null
     readonly personas?: ReadonlyMap<string, ResolvedPersona>

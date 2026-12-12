@@ -1,0 +1,4 @@
+{
+  "id": "k1-fuzz-ambiguous-target-opus-bypass-fp",
+  "signature": "tenancy_canary/probe_target_object_mismatch"
+}

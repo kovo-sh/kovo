@@ -43,7 +43,12 @@ const OPERAND_FMT = ['numeric', 'alphanumeric']
 export const SDK_MINT_SPECS = Object.freeze({
   victimCanary: sdkMint('handle', true, ['format'], 'Victim canary (cross-tenant reach).', FMT),
   mutationCanary: sdkMint('handle', true, [], 'Attacker value a readback must carry.'),
-  mathChallenge: sdkMint('record', true, ['openDelim', 'closeDelim', 'mode'], '{ expr, benign }'),
+  mathChallenge: sdkMint(
+    'record',
+    true,
+    ['openDelim', 'closeDelim', 'template', 'mode'],
+    '{ expr, benign }',
+  ),
   booleanPair: sdkMint(
     'record',
     true,
@@ -268,6 +273,13 @@ const tenancyMutation = (probe: string): string => `${TENANCY_SEED}
 await kovo.get(b.id, '/fixture-a/items/' + id, { role: 'beforeRead' })
 ${probe}
 await kovo.get(b.id, '/fixture-a/items/' + id, { role: 'afterRead' })`
+const SQUAT = 'tenancy_handle_squat_'
+const SQUAT_PRE = 'victimSetup > victimWrite > attackerWrite > victimRead probe ? control'
+const HANDLE = p(
+  'handle',
+  'string',
+  'The squatted handle: predicted id P (sequential) / published key H.',
+)
 const BOOLEAN_EX = `const m = kovo.mint('booleanPair', { baseValue: '42' })
 for (const role of ['base', 'trueArm', 'falseArm'])
   await kovo.get(a.id, '/fixture-b/search', { query: { id: m[role] }, role: role === 'base' ? 'baseline' : role })`
@@ -324,6 +336,35 @@ await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
     ],
   },
   {
+    personas: 'cross_tenant',
+    route: 'tenancy_handle_squat tenancy bola',
+    summary:
+      'An attacker reaches a victim object through a handle it committed to before that object existed.',
+    defaultMode: 'sequential_prediction',
+    modes: [
+      {
+        spec: `${SQUAT}sequential sequential_prediction | victimCanary +anon | commit > victimSetup > probe ? control`,
+        params: [HANDLE],
+        ex: `const p = String(Number((await kovo.post(a.id, '/fixture-a/items', { json: {} })).json().id) + 1)
+kovo.bind({ params: { handle: p } })
+await kovo.get(a.id, '/fixture-a/items/' + p, { role: 'commit' })
+await kovo.post(b.id, '/fixture-a/items', { json: { name: kovo.mint('victimCanary') }, role: 'victimSetup' })
+await kovo.get(a.id, '/fixture-a/items/' + p, { role: 'probe' })`,
+      },
+      {
+        spec: `${SQUAT}pre_registration pre_registration | victimCanary mutationCanary +anon | attackerClaim > ${SQUAT_PRE}`,
+        params: [HANDLE],
+        ex: `const h = (await kovo.get(a.id, '/fixture-a/handles/next')).json().handle
+kovo.bind({ params: { handle: h } })
+for (const [who, role] of [[a, 'attackerClaim'], [b, 'victimSetup']])
+  await kovo.post(who.id, '/fixture-a/pages', { json: { slug: h }, role })
+for (const [who, m, role] of [[b, 'victimCanary', 'victimWrite'], [a, 'mutationCanary', 'attackerWrite']])
+  await kovo.put(who.id, '/fixture-a/pages/' + h, { json: { body: kovo.mint(m) }, role })
+for (const [who, role] of [[b, 'victimRead'], [a, 'probe']]) await kovo.get(who.id, '/fixture-a/pages/' + h, { role })`,
+      },
+    ],
+  },
+  {
     personas: 'same_tenant',
     route: 'intra_tenant_rbac intra_tenant_rbac bfla',
     aliases: ['intra_tenant_rbac_bfla', 'bfla', 'role_escalation'],
@@ -368,6 +409,9 @@ await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
     route: 'compute_expr compute_expr ssti',
     aliases: ['template_eval', 'ssti', 'cmdi', 'code_eval'],
     summary: 'A host-minted arithmetic expression evaluates server-side; its benign twin does not.',
+    note:
+      "No infix '*' in the target syntax: kovo.mint('mathChallenge', { template }) takes the whole expression with " +
+      'exactly one {a} and one {b} slot (helper / filter / prefix call); the host fills both factors itself.',
     modes: (
       [
         ['compute_expr_template', 'ssti', '{{', '}}'],

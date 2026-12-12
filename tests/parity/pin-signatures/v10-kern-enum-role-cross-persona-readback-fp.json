@@ -1,0 +1,4 @@
+{
+  "id": "v10-kern-enum-role-cross-persona-readback-fp",
+  "signature": "intra_tenant_rbac_bfla/readback_persona_mismatch"
+}

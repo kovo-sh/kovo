@@ -150,6 +150,7 @@ function driver(stats: DriverStats): BrowserHandle {
                 verified: true,
                 callbackCount: 1,
                 rejectedAttempts: 0,
+                shortAlias: { status: 'unattached' },
                 attestedSinks: [],
                 sinkTagsOmitted: 0,
                 frameOrigin: req.origin,

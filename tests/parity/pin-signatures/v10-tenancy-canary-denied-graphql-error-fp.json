@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-denied-graphql-error-fp",
+  "signature": "tenancy_canary/probe_not_ok_or_empty_data"
+}

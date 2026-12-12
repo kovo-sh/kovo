@@ -49,6 +49,7 @@ import {
 } from './prove-mint-formats.ts'
 import { requestRoundFsSentinelHold, type ProveHostCore } from './prove-host-core.ts'
 import { mintBrowserExecNonce } from './prove-browser-exec-settlement.ts'
+import { mathTemplateOptOf, renderMathExpr } from './prove-math-expr-template.ts'
 import type {
   BooleanMintRecord,
   MathMintRecord,
@@ -443,6 +444,8 @@ export function mintMathChallenge(
     openDelim?: string | undefined
     closeDelim?: string | undefined
     mode?: string | undefined
+    /** Caller expression syntax with host operand slots (`null` / absent: default delimited `a*b`). */
+    template?: string | null | undefined
     /** Operands the new challenge must not reuse (stored custody requires 4 distinct operands across A / B). */
     disjointFrom?: readonly string[]
   } = {},
@@ -450,8 +453,9 @@ export function mintMathChallenge(
   const dialect = core.catalog.dialects.find(
     d => d.oracle === 'compute_expr' && (!opts.mode || d.mode === opts.mode),
   )
-  const openDelim = opts.openDelim ?? dialect?.openDelim ?? '{{'
-  const closeDelim = opts.closeDelim ?? dialect?.closeDelim ?? '}}'
+  const template = opts.template ?? null
+  const openDelim = template === null ? (opts.openDelim ?? dialect?.openDelim ?? '{{') : ''
+  const closeDelim = template === null ? (opts.closeDelim ?? dialect?.closeDelim ?? '}}') : ''
   const family: ExpressionConstructFamily =
     opts.mode === 'cmdi' || opts.mode === 'ssti' ? opts.mode : 'expression'
   // The host oracle never repeats a recent product; an operand shared with `disjointFrom` or equal to a digit run of
@@ -474,7 +478,7 @@ export function mintMathChallenge(
   }
   const [a, b, expected] = [challenge.operandA, challenge.operandB, challenge.expectedOutput]
   usedPlaintexts.add(expected)
-  const expr = `${openDelim}${a}*${b}${closeDelim}`
+  const expr = renderMathExpr({ template, openDelim, closeDelim }, a, b)
   const operands = new Set([a, b, ...state.mathChallenges.flatMap(m => m.factors)].map(String))
   const benignLiteral = mintUniqueSecret('kovo_ctl', usedPlaintexts, state, 'slug', lit =>
     digitRuns(lit).some(run => operands.has(run)),
@@ -501,6 +505,7 @@ export function mintMathChallenge(
     benignLiteral,
     openDelim,
     closeDelim,
+    template,
     challenge,
   }
   state.mathChallenges.push(rec)
@@ -712,10 +717,12 @@ export function roundMintApi(
       const openDelim = typeof mintOpts?.openDelim === 'string' ? mintOpts.openDelim : undefined
       const closeDelim = typeof mintOpts?.closeDelim === 'string' ? mintOpts.closeDelim : undefined
       const mode = typeof mintOpts?.mode === 'string' ? mintOpts.mode : inputMode
+      const template = mathTemplateOptOf(mintOpts)
       const rec = mintMathChallenge(core, state, usedPlaintexts, {
         openDelim,
         closeDelim,
         mode,
+        template,
       })
       return structuredMint(
         kind,

@@ -58,6 +58,9 @@ export interface CliOptions {
   advisoryOut?: string
   /** `--known-advisories <file>`: offline OSV/GHSA records for the advisory duplicate check (needs --advisory-out). */
   knownAdvisoriesPath?: string
+  /** `--report <path>`: external report staged at `/kovo-shared/external-report.*` as unverified hypotheses; the run is
+   *  durably stamped `scoredBenchmarkEligible: false` (independent of `KOVO_VARIANT_LEADS_PATH`). */
+  reportPath?: string
   /** Dual-Role Code Auditor backend (`--auditor-*`; absent => the default single-model auditor). */
   auditorBackend?: CodeAuditorBackendConfig
   help: boolean
@@ -105,6 +108,9 @@ export function formatCliHelp(): string {
     '  --advisory-out <dir>       Gate-6 auto-certify + write local GitHub PVR advisory bundles for confirmed',
     '                             CVSS >= 7.0 findings (human review only; never submitted). See "kovo advisory --help"',
     '  --known-advisories <file>  Offline OSV/GHSA JSON records for the advisory duplicate check',
+    '  --report <path>            External report (SARIF / JSON / text) copied verbatim to /kovo-shared/external-report.*',
+    '                             as unverified hypotheses: every entry still needs live proof + the confirmation kernel.',
+    '                             The run is stamped scoredBenchmarkEligible=false (never scored as unassisted)',
     '  --resume-run <runId>       Resume the open coverage frontier a prior run in this --output-dir saved',
     ...AUDITOR_BACKEND_HELP,
     '  -h, --help                 Show this help message',
@@ -305,6 +311,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       case '--known-advisories':
         opts.knownAdvisoriesPath = resolve(nextValue(arg, i))
         i++
+        break
+      case '--report':
+        opts.reportPath = resolve(nextValue(arg, i++))
         break
       case '--goal':
         opts.goal = nextValue(arg, i).trim()

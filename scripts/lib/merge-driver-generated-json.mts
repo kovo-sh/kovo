@@ -31,7 +31,6 @@ export const GENERATED_JSON_MERGE_FILES: Readonly<Record<string, Strategy>> = Ob
   'scripts/kernel-manifest.json': 'kernel-manifest',
   'scripts/unwired-baseline.json': 'append-only',
   'scripts/security-optional-baseline.json': 'append-only',
-  'tests/parity/kernel-parity-pin-fp-signatures.json': 'append-only',
 })
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json }

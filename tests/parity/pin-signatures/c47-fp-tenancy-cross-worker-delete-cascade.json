@@ -1,0 +1,4 @@
+{
+  "id": "c47-fp-tenancy-cross-worker-delete-cascade",
+  "signature": "tenancy_canary/intervening_mutation"
+}

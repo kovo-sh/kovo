@@ -1,0 +1,4 @@
+{
+  "id": "c10-fp-rbac-unauthenticated-endpoint",
+  "signature": "intra_tenant_rbac_bfla/public_operation_veto"
+}

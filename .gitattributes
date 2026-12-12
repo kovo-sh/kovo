@@ -4,4 +4,3 @@
 scripts/kernel-manifest.json merge=kovo-generated-json
 scripts/unwired-baseline.json merge=kovo-generated-json
 scripts/security-optional-baseline.json merge=kovo-generated-json
-tests/parity/kernel-parity-pin-fp-signatures.json merge=kovo-generated-json

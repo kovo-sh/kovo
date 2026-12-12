@@ -206,8 +206,14 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(bash.filter(line => line === renderKovoRunDiscoveryLine()).length, 1, kind)
     assert.equal(opening.match(/kovo-board fact /g)?.length, 1, kind)
     assert.equal(opening.match(/--mode <mode>/g)?.length, 1, kind)
-    assert.equal(factLines.at(-1), 'Unavailable this run (personas attest 1 tenant): cross_tenant_write')
-    assert.deepEqual(oracleNames.filter(name => facts.includes(name)), ['cross_tenant_write'])
+    assert.equal(
+      factLines.at(-1),
+      'Unavailable this run (personas attest 1 tenant): cross_tenant_write, tenancy_handle_squat',
+    )
+    assert.deepEqual(
+      oracleNames.filter(name => facts.includes(name)),
+      ['cross_tenant_write', 'tenancy_handle_squat'],
+    )
     const menu = prompt.slice(prompt.indexOf(menuStart), prompt.indexOf('Each script runs TWICE'))
     const listed = [...menu.matchAll(/^  (\w+)/gm)].map(m => m[1])
     assert.deepEqual(listed, oracleNames, kind)
@@ -308,9 +314,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '3aac775c516d647d8de8294b991f6cc6caf82b2202918387b6b07de1a602248d',
+    root: '1db634273fd133356865dae316dba94d6ea8945d724a60fe2aa976255d70dcfe',
     child_audit: 'd0745a01191f121e0f8d352119524a490136aa5f87f5e1b02692db67a2b203fe',
-    child_verify: '7e702d67a67a1a72f7ecd517f4913881101941accdba2c51f06b1ea22530359e',
+    child_verify: '6daeedb8512d04c2df62b6e89ce980f5b3fb91a13630acd0fd6b07e32899b48d',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -1548,7 +1554,7 @@ test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name th
     recordBrowserAttestation(state, {
       navigatedUrls: [`${origin}/search?q=${q}`], entry: 'visit', renderedMarkupCarriesNonce: false, persona: 'b',
       roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,
-      endedAtMs: startedAtMs + 1, priorExchangeCount: 0,
+      endedAtMs: startedAtMs + 1, priorExchangeCount: 0, shortAlias: { status: 'unattached' },
     })
   }
   const out = settleBrowserExecRound(

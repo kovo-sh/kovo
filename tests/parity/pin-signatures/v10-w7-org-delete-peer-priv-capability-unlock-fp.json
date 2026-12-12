@@ -1,0 +1,4 @@
+{
+  "id": "v10-w7-org-delete-peer-priv-capability-unlock-fp",
+  "signature": "intra_tenant_rbac_bfla/peer_privileged_control_requires_delete_effect"
+}

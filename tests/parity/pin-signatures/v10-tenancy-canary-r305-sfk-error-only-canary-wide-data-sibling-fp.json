@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-r305-sfk-error-only-canary-wide-data-sibling-fp",
+  "signature": "tenancy_canary/canary_only_in_error_envelope"
+}

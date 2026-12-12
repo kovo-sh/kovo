@@ -1,0 +1,4 @@
+{
+  "id": "blfa-w0b-safe-regex-nonascii-run-past-haystack-cap-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

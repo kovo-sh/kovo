@@ -36,6 +36,7 @@ function fullResult(url: string): RuntimeBrowserVisitResult {
       verified: true,
       callbackCount: 1,
       rejectedAttempts: 0,
+      shortAlias: { status: 'unattached' },
       frameOrigin: ORIGIN,
       attestedAtMs: 7,
       callbacks: [{ frameUrl: `${ORIGIN}/home`, runtimeOrigin: ORIGIN, attestedAtMs: 7 }],
