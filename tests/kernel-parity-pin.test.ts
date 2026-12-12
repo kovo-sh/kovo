@@ -1282,6 +1282,9 @@ const FIELD_SCOPE_PINS: Readonly<Record<string, FieldScopePin>> = {
   'r305-bh102-review3-field-scope-anti-forgery-denial-mask-fp': {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
+  'r305-bh102-review4-field-scope-duplicate-query-view-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
 }
 
 function fieldScopeVerdict(c: Case): Verdict & { rejectedBy?: string } {
