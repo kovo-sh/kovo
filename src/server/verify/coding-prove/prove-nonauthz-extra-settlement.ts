@@ -94,6 +94,8 @@ const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>
   nonce_mismatch: "the file role:'variant' writes into s.dir must contain exactly s.nonce.",
   nonce_in_control_request:
     "keep s.nonce out of role:'benignControl'; only role:'variant' carries it.",
+  foreign_activity_in_window:
+    "after kovo.mint('fsSentinel') send only role:'benignControl', role:'variant' (or its exact retry); set up before the mint.",
 }
 /** The exchange holding `role`, else one holding a registry synonym of it for the call's (oracle, mode) contract. */
 const roleArmOf = (
