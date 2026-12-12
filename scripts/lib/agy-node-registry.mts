@@ -1,21 +1,25 @@
 /**
  * agy-node-registry: where one-off agy (Gemini) dispatches run (AGY-MULTI-NODE). Codex stays CODEX-LOCAL-ONLY.
  *
- *  - Node registry (`$KOVO_STATE_DIR/agy-nodes.json`, written ONLY by `refresh`): per pool node
- *    `{ node, online, agyVersion, signedIn, accountLabel, geminiRemainingPct, updatedAt }`. Probed through
- *    pool-capabilities agyProbeScript (`agy --version` + `agy auth status`, never token files); `accountLabel` is
- *    always a masked email (`ab***@example.com`) or null. Dispatch never probes: it reads the last refresh.
+ *  - Node registry (`$KOVO_STATE_DIR/agy-nodes.json`, written ONLY by `refresh` / `account`): per pool node
+ *    `{ node, online, agyVersion, signedIn, account, accountMasked, geminiRemainingPct, updatedAt }`. Probed through
+ *    pool-capabilities agyProbeScript (`agy --version` + `agy auth status`, never token files). `account` is an
+ *    opaque operator label (AGY_ACCOUNT_RE, e.g. `acct-a`; `acct-<node>` until assigned via `account <node> <label>`,
+ *    kept across refreshes) and never email-shaped: anything with `@` is refused fail-closed (AGY_ACCOUNT_INVALID).
+ *    `accountMasked` is the display-only masked email (`ab***@example.com`) or null. A legacy `accountLabel` reads as
+ *    `accountMasked`. Dispatch never probes: it reads the last refresh.
  *  - Session pins (`$KOVO_STATE_DIR/agy-session-pins/<key>.json`, one file per key so concurrent streams never
- *    race one JSON): `{ key, node, accountLabel, pinnedAt }`, keyed by stream. Recorded at job start (`local` too);
+ *    race one JSON): `{ key, node, account, pinnedAt }`, keyed by stream. Recorded at job start (`local` too);
  *    every later dispatch of the stream (follow-up, resume, repair, escalation) routes to that node, never
  *    silently elsewhere: an unavailable pinned node fails closed with AGY_PINNED_NODE_UNAVAILABLE unless the
  *    dispatch passes `--agy-move-session`.
- *  - Unpinned placement: remote pool nodes with agy installed + signed in, ranked by their masked account's Gemini
+ *  - Unpinned placement: remote pool nodes with agy installed + signed in, ranked by their opaque account's Gemini
  *    remaining % (latest snapshot per account; unknown ranks last), quota ties broken by live headroom at job
  *    start (pool-scheduler probePool + computeHeadroom). No qualified node -> local (AGY_REMOTE_FALLBACK_LOCAL when
  *    the registry knows remote agy nodes, AGY_LOCAL_ONLY when it knows none or the job must stay local).
  *
- * CLI: `node scripts/lib/agy-node-registry.mts refresh|status [--json] | unpin <stream>` (masked output only).
+ * CLI: `node scripts/lib/agy-node-registry.mts refresh|status [--json] | unpin <stream> | account <node> <label>`
+ * (masked output only).
  */
 import {
   existsSync,
@@ -49,6 +53,9 @@ export const AGY_PINNED_LOCAL = 'AGY_PINNED_LOCAL'
 export const AGY_REMOTE = 'AGY_REMOTE'
 export const AGY_PINNED_REMOTE = 'AGY_PINNED_REMOTE'
 export const AGY_PINNED_NODE_UNAVAILABLE = 'AGY_PINNED_NODE_UNAVAILABLE'
+export const AGY_ACCOUNT_INVALID = 'AGY_ACCOUNT_INVALID'
+/** Opaque agy account label: a lowercase slug, so never email-shaped (`@` / `•` cannot match). */
+export const AGY_ACCOUNT_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 export const AGY_LOCAL_ONLY_REASON =
   'agy (Gemini) runs on the local machine: no remote pool node is registered with agy installed + signed in ' +
   '(node scripts/lib/agy-node-registry.mts refresh)'
@@ -58,17 +65,20 @@ export type AgyNodeRecord = Readonly<{
   online: boolean
   agyVersion: string | null
   signedIn: boolean
-  accountLabel: string | null
+  /** Opaque operator label (AGY_ACCOUNT_RE): the Gemini quota group and the session-pin account. */
+  account: string
+  /** Display-only masked email (`ab***@example.com`) or null: never a grouping / pin key. */
+  accountMasked: string | null
   geminiRemainingPct: number | null
   updatedAt: string
 }>
 export type AgySessionPin = Readonly<{
   key: string
   node: string
-  accountLabel: string | null
+  account: string
   pinnedAt: string
 }>
-export type AgyCandidate = Readonly<{ node: string; accountLabel: string | null }>
+export type AgyCandidate = Readonly<{ node: string; account: string }>
 type LocalCode = typeof AGY_LOCAL_ONLY | typeof AGY_REMOTE_FALLBACK_LOCAL | typeof AGY_PINNED_LOCAL
 export type AgyPlacement =
   | Readonly<{
@@ -120,6 +130,27 @@ function writeJsonAtomic(path: string, value: unknown): void {
   renameSync(tmp, path)
 }
 
+/** `acct-<node>`, slugged to AGY_ACCOUNT_RE: a node's account until the operator assigns an explicit label. */
+export function defaultAgyAccount(node: string): string {
+  return `acct-${node.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}`.slice(0, 48)
+}
+
+/** A validated opaque account label; throws AGY_ACCOUNT_INVALID (never echoing the value: it may be an email). */
+export function assertAgyAccount(v: unknown, where: string): string {
+  if (typeof v === 'string' && AGY_ACCOUNT_RE.test(v)) return v
+  const why = String(v).includes('@')
+    ? 'email-shaped labels are refused'
+    : `must match ${AGY_ACCOUNT_RE}`
+  throw new Error(
+    `${AGY_ACCOUNT_INVALID}: ${where}: agy account label rejected (${why}); \`account\` is an opaque ` +
+      'operator label (e.g. acct-a), the masked email belongs in `accountMasked` only',
+  )
+}
+
+/** Stored account of `node`: absent -> `acct-<node>`, present -> validated (fail closed, never re-guessed). */
+const accountOf = (v: unknown, node: string, where: string) =>
+  v === undefined || v === null || v === '' ? defaultAgyAccount(node) : assertAgyAccount(v, where)
+
 /** Registry records of a parsed agy-nodes.json (re-masked: a hand-edited raw email never leaves the store). */
 export function parseNodeRecords(doc: unknown): AgyNodeRecord[] {
   const list = isObj(doc) && Array.isArray(doc.nodes) ? doc.nodes : []
@@ -132,7 +163,8 @@ export function parseNodeRecords(doc: unknown): AgyNodeRecord[] {
         online: r.online === true,
         agyVersion: str(r.agyVersion),
         signedIn: r.signedIn === true,
-        accountLabel: maskAccountLabel(r.accountLabel),
+        account: accountOf(r.account, node, `${AGY_NODES_FILE} node=${node}`),
+        accountMasked: maskAccountLabel(r.accountMasked ?? r.accountLabel), // legacy accountLabel
         geminiRemainingPct: pct(r.geminiRemainingPct),
         updatedAt: str(r.updatedAt) ?? '',
       },
@@ -143,10 +175,11 @@ export function parseNodeRecords(doc: unknown): AgyNodeRecord[] {
 function parsePin(doc: unknown): AgySessionPin | null {
   if (!isObj(doc) || !str(doc.key) || !str(doc.node)) return null
   const pinnedAt = str(doc.pinnedAt) ?? ''
+  const node = String(doc.node)
   return {
     key: String(doc.key),
-    node: String(doc.node),
-    accountLabel: maskAccountLabel(doc.accountLabel),
+    node,
+    account: accountOf(doc.account, node, `agy session pin ${String(doc.key)}`), // legacy pin: acct-<node>
     pinnedAt,
   }
 }
@@ -180,14 +213,19 @@ export function openAgyNodeStore({
     writePin(pin, { replace }) {
       mkdirSync(pinsDir, { recursive: true, mode: 0o700 })
       const path = join(pinsDir, pinFile(pin.key))
-      const masked = { ...pin, accountLabel: maskAccountLabel(pin.accountLabel) }
+      const checked: AgySessionPin = {
+        key: pin.key,
+        node: pin.node,
+        account: assertAgyAccount(pin.account, `agy session pin ${pin.key}`),
+        pinnedAt: pin.pinnedAt,
+      }
       if (replace) {
-        writeJsonAtomic(path, masked)
-        return masked
+        writeJsonAtomic(path, checked)
+        return checked
       }
       try {
-        writeFileSync(path, `${JSON.stringify(masked, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-        return masked
+        writeFileSync(path, `${JSON.stringify(checked, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
+        return checked
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
         const existing = readPin(pin.key)
@@ -212,14 +250,14 @@ export function unqualifiedReason(r: AgyNodeRecord | undefined): string | null {
   return r.signedIn ? null : 'agy-not-signed-in'
 }
 
-/** Gemini remaining % per masked account: the most recently refreshed record of that account that reports one. */
+/** Gemini remaining % per opaque account: the most recently refreshed record of that account that reports one. */
 export function accountQuota(records: readonly AgyNodeRecord[]): Map<string, number> {
   const latest = new Map<string, { at: string; pct: number }>()
   for (const r of records) {
-    if (!r.accountLabel || r.geminiRemainingPct === null) continue
-    const prev = latest.get(r.accountLabel)
+    if (r.geminiRemainingPct === null) continue
+    const prev = latest.get(r.account)
     if (!prev || r.updatedAt > prev.at)
-      latest.set(r.accountLabel, { at: r.updatedAt, pct: r.geminiRemainingPct })
+      latest.set(r.account, { at: r.updatedAt, pct: r.geminiRemainingPct })
   }
   return new Map([...latest].map(([k, v]) => [k, v.pct]))
 }
@@ -253,20 +291,16 @@ function pinnedPlacement<E extends Error>(
     (o.localPin ? `job must run locally: ${o.localPin}` : null) ??
     (store.remotePoolNodes().includes(pin.node) ? null : 'not-in-compute-pool') ??
     unqualifiedReason(record) ??
-    (record?.accountLabel === pin.accountLabel
-      ? null
-      : `account-changed:${record?.accountLabel ?? '-'}`)
+    (record?.account === pin.account ? null : `account-changed:${record?.account ?? '-'}`)
   if (problem) {
     throw new o.ErrorClass(
       `${AGY_PINNED_NODE_UNAVAILABLE}: ${o.key}: agy session pinned to node=${pin.node} ` +
-        `account=${pin.accountLabel ?? '-'} since ${pin.pinnedAt} is unavailable (${problem}); never moved silently: ` +
+        `account=${pin.account} since ${pin.pinnedAt} is unavailable (${problem}); never moved silently: ` +
         `bring ${pin.node} back, or pass ${AGY_MOVE_SESSION_FLAG} to re-place it (its session state stays on ${pin.node})`,
     )
   }
-  const quotaPct = record?.accountLabel
-    ? (accountQuota(store.nodes()).get(record.accountLabel) ?? null)
-    : null
-  const candidates = [{ node: pin.node, accountLabel: pin.accountLabel }]
+  const quotaPct = record ? (accountQuota(store.nodes()).get(record.account) ?? null) : null
+  const candidates = [{ node: pin.node, account: pin.account }]
   return {
     ...base,
     kind: 'remote',
@@ -312,14 +346,14 @@ export function placeAgyJob<E extends Error>(o: PlaceOpts<E>): AgyPlacement {
   }
   if (o.localPin) return local(AGY_LOCAL_ONLY, o.localPin, movedFrom)
   const quota = accountQuota(records)
-  const q = (n: AgyNodeRecord) => (n.accountLabel ? (quota.get(n.accountLabel) ?? null) : null)
+  const q = (n: AgyNodeRecord) => quota.get(n.account) ?? null
   const best = ready.reduce<number | null>(
     (m, n) => (q(n) !== null && (m === null || q(n)! > m) ? q(n) : m),
     null,
   )
   const top = ready
     .filter(n => q(n) === best)
-    .map(n => ({ node: n.node, accountLabel: n.accountLabel }))
+    .map(n => ({ node: n.node, account: n.account }))
     .sort((a, b) => a.node.localeCompare(b.node))
   const reason =
     best === null
@@ -353,7 +387,7 @@ export function agyPlacementLine(
   const head = `[kovo-dispatch] ${p.code} job=${job.stream} model=${job.model} requested_pool=${requestedPool}`
   const moved = p.movedFrom ? ` moved_from=${p.movedFrom}` : ''
   if (p.kind === 'local') return `${head} node=local${moved} reason=${JSON.stringify(p.reason)}`
-  const nodes = p.candidates.map(c => `${c.node}(${c.accountLabel ?? '-'})`).join(',')
+  const nodes = p.candidates.map(c => `${c.node}(${c.account})`).join(',')
   return `${head} nodes=${nodes} quota_pct=${p.quotaPct ?? '-'}${moved}`
 }
 
@@ -392,11 +426,14 @@ export async function startAgySession(
   if (!p) throw new Error(`agy-node-registry: ${job.stream} has no agy placement`)
   const pinnedAt = (o.now?.() ?? new Date()).toISOString()
   if (p.kind === 'local') {
-    if (!p.pinned)
+    if (!p.pinned) {
+      const account =
+        o.store.nodes().find(n => n.node === LOCAL_NODE)?.account ?? defaultAgyAccount(LOCAL_NODE)
       o.store.writePin(
-        { key: p.key, node: LOCAL_NODE, accountLabel: null, pinnedAt },
+        { key: p.key, node: LOCAL_NODE, account, pinnedAt },
         { replace: Boolean(p.movedFrom) },
       )
+    }
     return LOCAL_NODE
   }
   let pick = p.candidates[0]
@@ -409,16 +446,14 @@ export async function startAgySession(
     )
   }
   if (p.pinned) return pick.node
-  const want = { key: p.key, node: pick.node, accountLabel: pick.accountLabel, pinnedAt }
+  const want = { key: p.key, node: pick.node, account: pick.account, pinnedAt }
   const got = o.store.writePin(want, { replace: Boolean(p.movedFrom) })
   if (got.node !== want.node) {
     throw new Error(
       `${AGY_PINNED_NODE_UNAVAILABLE}: ${p.key}: pinned concurrently to node=${got.node}, not ${want.node}`,
     )
   }
-  o.say(
-    `[kovo-dispatch] AGY_SESSION_PIN job=${job.stream} node=${got.node} account=${got.accountLabel ?? '-'}`,
-  )
+  o.say(`[kovo-dispatch] AGY_SESSION_PIN job=${job.stream} node=${got.node} account=${got.account}`)
   return got.node
 }
 
@@ -477,10 +512,14 @@ export async function startAgyBatch<N extends { name: string }>(
 
 type RefreshDeps = { env?: Env; execCmd?: ExecCmd; now?: () => Date; nodes?: PoolNodeConfig[] }
 
-/** Probe one node; an ssh / probe failure records the node offline (never a guess). */
+/**
+ * Probe one node; an ssh / probe failure records the node offline (never a guess). The opaque `account` is never
+ * probed: the node's prior registry label carries over (an operator's `acct-a` survives every refresh).
+ */
 export async function probeAgyNode(
   node: PoolNodeConfig,
   d: Required<Omit<RefreshDeps, 'nodes'>>,
+  prior: AgyNodeRecord | undefined,
 ): Promise<AgyNodeRecord> {
   const stateExpr = node.local
     ? shellQuote(envLayoutPath('state', d.env))
@@ -498,14 +537,18 @@ export async function probeAgyNode(
       )
   const now = d.now()
   const probe = res.code === 0 ? parseAgyProbe(res.stdout, now.getTime()) : null
-  const base = { node: node.name, updatedAt: now.toISOString() }
+  const base = {
+    node: node.name,
+    account: prior?.account ?? defaultAgyAccount(node.name),
+    updatedAt: now.toISOString(),
+  }
   if (!probe)
     return {
       ...base,
       online: false,
       agyVersion: null,
       signedIn: false,
-      accountLabel: null,
+      accountMasked: null,
       geminiRemainingPct: null,
     }
   return { ...base, online: true, ...probe }
@@ -515,11 +558,27 @@ export async function refreshAgyNodes(deps: RefreshDeps = {}): Promise<AgyNodeRe
   const env = deps.env ?? process.env
   const d = { env, execCmd: deps.execCmd ?? execFilePromise, now: deps.now ?? (() => new Date()) }
   const nodes = deps.nodes ?? loadPoolConfig({ env })
-  const records = await Promise.all(nodes.map(n => probeAgyNode(n, d)))
   const dir = envLayoutPath('state', env)
+  const prior = new Map(parseNodeRecords(readJson(join(dir, AGY_NODES_FILE))).map(r => [r.node, r]))
+  const records = await Promise.all(nodes.map(n => probeAgyNode(n, d, prior.get(n.name))))
   mkdirSync(dir, { recursive: true })
   writeJsonAtomic(join(dir, AGY_NODES_FILE), { updatedAt: d.now().toISOString(), nodes: records })
   return records
+}
+
+/** Operator assignment of a node's opaque account label (validated first; the node must be in the registry). */
+export function setAgyNodeAccount(o: { env: Env; node: string; account: string }): AgyNodeRecord {
+  const account = assertAgyAccount(o.account, `account ${o.node}`)
+  const path = join(envLayoutPath('state', o.env), AGY_NODES_FILE)
+  const doc = readJson(path)
+  const records = parseNodeRecords(doc)
+  const hit = records.find(r => r.node === o.node)
+  if (!hit)
+    throw new Error(`AGY_NODE_UNKNOWN: ${o.node} is not in ${AGY_NODES_FILE} (run refresh first)`)
+  const updatedAt = isObj(doc) ? str(doc.updatedAt) : null
+  const next = records.map(r => (r.node === o.node ? { ...r, account } : r))
+  writeJsonAtomic(path, { updatedAt, nodes: next })
+  return { ...hit, account }
 }
 
 export function formatAgyNodes(
@@ -530,7 +589,8 @@ export function formatAgyNodes(
     const n = pins.filter(p => p.node === r.node).length
     return (
       `${r.node}\tonline=${r.online ? 1 : 0}\tagy=${r.agyVersion ?? '-'}\tsigned_in=${r.signedIn ? 1 : 0}\t` +
-      `account=${r.accountLabel ?? '-'}\tgemini_pct=${r.geminiRemainingPct ?? '-'}\tpins=${n}\tqualified=${unqualifiedReason(r) ?? 'yes'}`
+      `account=${r.account}\tmasked=${r.accountMasked ?? '-'}\tgemini_pct=${r.geminiRemainingPct ?? '-'}\t` +
+      `pins=${n}\tqualified=${unqualifiedReason(r) ?? 'yes'}`
     )
   })
   return `${rows.join('\n')}\n`
@@ -554,6 +614,16 @@ export async function runAgyNodeRegistryCli(
     )
     return 0
   }
+  if (cmd === 'account' && arg && argv[2]) {
+    try {
+      const r = setAgyNodeAccount({ env, node: arg, account: argv[2] })
+      out.write(`AGY_ACCOUNT_SET node=${r.node} account=${r.account}\n`)
+      return 0
+    } catch (err) {
+      process.stderr.write(`${(err as Error).message}\n`)
+      return 2
+    }
+  }
   if (cmd === 'unpin' && arg) {
     out.write(
       `${store.removePin(arg) ? 'AGY_SESSION_UNPINNED' : 'AGY_SESSION_NOT_PINNED'} key=${arg}\n`,
@@ -561,7 +631,7 @@ export async function runAgyNodeRegistryCli(
     return 0
   }
   process.stderr.write(
-    'usage: node scripts/lib/agy-node-registry.mts refresh|status [--json] | unpin <stream>\n',
+    'usage: node scripts/lib/agy-node-registry.mts refresh|status [--json] | unpin <stream> | account <node> <label>\n',
   )
   return 2
 }
