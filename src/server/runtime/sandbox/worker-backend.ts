@@ -3,7 +3,6 @@
  * host-policy root: owns `process.env` reads, the exit live-resource ledger, container-create args, the stale reaper; re-exports the API.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from 'node:fs'
@@ -313,16 +312,6 @@ async function docker(args: string[], signal: AbortSignal, input?: string): Prom
 /** The real CLI executor, exported so Docker-gated tests can wrap it (e.g. force a start failure). */
 export const dockerCliRunner: DockerRunner = docker
 
-/** Default attach-session spawner: the admitted `container start --attach --interactive`, group-reaped on close. */
-function spawnWorkerSession(name: string): ChildProcess {
-  const teardown = new AsyncDisposableStack()
-  const { child } = spawnEngineArgv(teardown, ['container', 'start', '--attach', '--interactive', name], 'worker', workerHost.env)
-  child.once('close', () => {
-    teardown.disposeAsync().catch((error: unknown) => console.warn('[worker-docker] session process group reap failed:', error))
-  })
-  return child
-}
-
 export function stageReadableReposTree(
   resolvedRoot: string,
   targetDir?: string,
@@ -492,7 +481,7 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
   private reclaiming?: Promise<void>
 
   constructor(input: LinuxWorkerBackendInput = {}) {
-    super({ ...input, sessionSpawner: input.sessionSpawner ?? spawnWorkerSession }, workerHost)
+    super(input, workerHost)
     const { staleCreatedMs, foreignOwnerTtlMs, ownerPidNs, isPidAlive, readPidStartTime } = input
     this.staleCreatedMs = Math.max(0, staleCreatedMs ?? DEFAULT_STALE_CREATED_MS)
     this.foreignOwnerTtlMs = Math.max(0, foreignOwnerTtlMs ?? DEFAULT_FOREIGN_OWNER_TTL_MS)
