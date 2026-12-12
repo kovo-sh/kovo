@@ -431,6 +431,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
   },
+  // fix-tenancy-location-freshness: a collection POST whose PRG child id an earlier page linked (href) still never binds.
+  'r305-tenancy-location-update-existing-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
   // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
   'r305-tenancy-html-prg-reissued-id-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],

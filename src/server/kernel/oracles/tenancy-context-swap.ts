@@ -147,10 +147,45 @@ const pctDecoded = (s: string): string => new URLSearchParams(`x=${s}`).get('x')
 const plainRec = (n: unknown): Record<string, unknown> | null =>
   n && typeof n === 'object' && !Array.isArray(n) ? (n as Record<string, unknown>) : null
 /**
+ * J-N1 declared `tenant_ref` path equivalence: owner and probe path segments match one-to-one, and a segment may differ ONLY
+ * where the owner's segment spells the owner's declared `tenant_ref` and the probe's spells the probing persona's (named,
+ * distinct) `tenant_ref` (the host-attested `actorTenant`, case-insensitive). A third tenant's prefix, any other differing
+ * segment, or a same-tenant mismatch never matches. No vocabulary: only the two attested tenant refs may swap.
+ */
+export function tenantRefSegmentsMatch(
+  own: readonly string[],
+  prb: readonly string[],
+  owner: FactExchange,
+  prober: FactExchange,
+): boolean {
+  const ownT = normStr(owner.tenant),
+    prbT = normStr(prober.tenant),
+    swap = isNamedTenant(ownT) && isNamedTenant(prbT) && ownT !== prbT
+  return (
+    own.length === prb.length &&
+    own.every((s, i) => s === prb[i] || (swap && normStr(s) === ownT && normStr(prb[i]) === prbT))
+  )
+}
+/**
+ * Two raw request paths address the same route under J-N1 ({@link tenantRefSegmentsMatch}): both query- and fragment-free,
+ * with an identical `/` layout (same leading / trailing / doubled slashes), and segment-wise equal except the declared
+ * `tenant_ref` swap.
+ */
+export const tenantRefPathMatch = (
+  ownPath: string,
+  prbPath: string,
+  owner: FactExchange,
+  prober: FactExchange,
+): boolean =>
+  !/[?#]/.test(ownPath) &&
+  !/[?#]/.test(prbPath) &&
+  ownPath.replace(/[^/]+/g, '') === prbPath.replace(/[^/]+/g, '') &&
+  tenantRefSegmentsMatch(pathSegs(ownPath), pathSegs(prbPath), owner, prober)
+/**
  * Structural root-scalar object binding of a canary-ECHOING victim create `mint` (any server-minted primary key name, e.g.
  * `{pk: 42, name: <canary>}`). Null unless: `mint` is a 2xx non-read on a static collection path whose stripped response root
- * is a plain record owning the canary (`ownCanary`); the probe path is exactly that collection path plus one final object
- * segment `v` the probe targets exactly; `v` is the scalar of >= 1 mint root key `k`; the readback record (read: the probe;
+ * is a plain record owning the canary (`ownCanary`); the probe path is that collection path (J-N1: only the declared
+ * `tenant_ref` segment may swap, {@link tenantRefSegmentsMatch}) plus one final object segment `v` the probe targets exactly; `v` is the scalar of >= 1 mint root key `k`; the readback record (read: the probe;
  * write/delete: the anchor, a later same-principal read on the probe path) owns `v` under `k` and the canary; `mint` never
  * sent `v` (client-chosen values are not server-minted); and no earlier exchange sent `v` or returned it under `k` (first
  * appearance). Every later `tenancy_canary` gate still runs on the bound id.
@@ -175,7 +210,7 @@ function structuralAnchorId(
     !COLLECTION_SEG_RE.test(tpl.at(-1) ?? '') ||
     tpl.at(-1) !== base.at(-1) ||
     segs.length !== base.length + 1 ||
-    base.some((s, i) => segs[i] !== s) ||
+    !tenantRefSegmentsMatch(base, segs.slice(0, base.length), mint, probeFact) ||
     !v ||
     v.length > 128 ||
     v.includes(canary) ||
@@ -198,7 +233,7 @@ function structuralAnchorId(
         !(mint.seq < readback.seq) ||
         normStr(mint.actorPersona) !== normStr(readback.actorPersona) ||
         normStr(mint.tenant) !== normStr(readback.tenant) ||
-        pathSegs(readback.pathAndQuery).join('/') !== segs.join('/')))
+        !tenantRefSegmentsMatch(pathSegs(readback.pathAndQuery), segs, readback, probeFact)))
   )
     return null
   const firstSeen = !prior.some(
