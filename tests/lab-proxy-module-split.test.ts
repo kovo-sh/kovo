@@ -18,8 +18,9 @@ import * as spec from '../src/server/runtime/lab/lab-proxy-spec.ts'
 const C58_RETIRING_LAB_SYMBOLS: ReadonlySet<string> = new Set([
   'LAB_PROXY_SCRIPT',
   'detectLabDatabaseKind',
-  'resolveStartCommand',
 ])
+/** C58 legacy lab symbols already deleted: never exported again (the lab boot never infers a start command). */
+const C58_DELETED_LAB_SYMBOLS: readonly string[] = ['resolveStartCommand']
 function liveExportKeys(mod: object): string[] {
   return Object.keys(mod)
     .filter(key => !C58_RETIRING_LAB_SYMBOLS.has(key))
@@ -70,6 +71,13 @@ describe('lab-proxy facade surface', () => {
       'waitForLabProxySocket',
       'writeLabProxyTarget',
     ])
+  })
+
+  test('deleted C58 lab symbols are gone from the facade and every sub-module', () => {
+    for (const mod of [facade, compose, containerArgs, relay, spec]) {
+      for (const name of C58_DELETED_LAB_SYMBOLS)
+        assert.equal(Object.hasOwn(mod, name), false, name)
+    }
   })
 
   test('re-exported bindings are the sub-module originals', () => {

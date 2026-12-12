@@ -502,7 +502,8 @@ services:
           user: '1000:1000',
           scratchDir,
           resources: { memoryLimit: '256m', cpus: '0.5', pidsLimit: 64 },
-          ownerLabels: {},
+          // Law 8: owner labels are required (an unlabelled container reads as ownerless and is reapable).
+          ownerLabels: { 'dev.kovo.owner-pid': '4242' },
           signal: AbortSignal.timeout(2_000),
           probe: { intervalMs: 1, timeoutMs: 100 },
         },

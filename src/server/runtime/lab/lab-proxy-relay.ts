@@ -10,9 +10,8 @@ import {
   LAB_PROXY_SOCKET_FILE,
   LAB_PROXY_TARGET_FILE,
   SAFE_SERVICE_NAME,
-  assertSafeLabImageReference,
 } from './lab-proxy-spec.ts'
-import type { DockerRunner, LabConfig } from './lab-proxy-spec.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
 
 // ===========================================================================
 // Loopback -> proxy-container relay handshake (socket, target file, host forwarder)
@@ -142,7 +141,7 @@ export function createLoopbackSocketForwarder(
 }
 
 // ===========================================================================
-// Readiness probes & start-command inference
+// Readiness probes
 // ===========================================================================
 
 function readinessProbeCommand(kind: LabDatabaseKind | null, port: number): string[] | null {
@@ -183,41 +182,6 @@ export async function waitForContainerPort(
     }
   }
   // Readiness of optional sidecars is advisory: the app health check is the authoritative gate.
-}
-
-export function resolveStartCommand(
-  sanitizedRepoDir: string,
-  labConfig: LabConfig,
-): { image: string; cmd: string[] } {
-  const configuredImage =
-    labConfig.image !== undefined && labConfig.image !== ''
-      ? assertSafeLabImageReference(labConfig.image, 'labConfig.image')
-      : undefined
-  const image = configuredImage ?? 'node:24-bookworm-slim'
-  if (labConfig.startCommand?.trim()) {
-    return { image, cmd: ['sh', '-c', labConfig.startCommand.trim()] }
-  }
-  if (existsSync(join(sanitizedRepoDir, 'server.ts'))) {
-    return { image, cmd: ['node', '/app/server.ts'] }
-  }
-  if (existsSync(join(sanitizedRepoDir, 'server.mjs'))) {
-    return { image, cmd: ['node', '/app/server.mjs'] }
-  }
-  if (existsSync(join(sanitizedRepoDir, 'server.js'))) {
-    return { image, cmd: ['node', '/app/server.js'] }
-  }
-  if (existsSync(join(sanitizedRepoDir, 'index.js'))) {
-    return { image, cmd: ['node', '/app/index.js'] }
-  }
-  if (existsSync(join(sanitizedRepoDir, 'package.json'))) {
-    return { image, cmd: ['npm', 'start'] }
-  }
-  if (existsSync(join(sanitizedRepoDir, 'app.py'))) {
-    return { image: configuredImage ?? 'kovo-worker:local', cmd: ['python3', '/app/app.py'] }
-  }
-  throw new Error(
-    'Unable to infer lab start command. Specify labConfig.startCommand or labConfig.dockerfile.',
-  )
 }
 
 // ===========================================================================

@@ -39,8 +39,9 @@ export type LabRunnerFacadeTypes = [
 const C58_RETIRING_LAB_SYMBOLS: ReadonlySet<string> = new Set([
   'LAB_PROXY_SCRIPT',
   'detectLabDatabaseKind',
-  'resolveStartCommand',
 ])
+/** C58 legacy lab symbols already deleted: never exported again (the lab boot never infers a start command). */
+const C58_DELETED_LAB_SYMBOLS: readonly string[] = ['resolveStartCommand']
 function liveExportKeys(mod: object): string[] {
   return Object.keys(mod)
     .filter(key => !C58_RETIRING_LAB_SYMBOLS.has(key))
@@ -148,6 +149,11 @@ function withTempDir(fn: (dir: string) => void): void {
 describe('lab-runner facade split', () => {
   test('facade keeps the exact pre-split runtime export surface', () => {
     assert.deepEqual(liveExportKeys(facade), [...FACADE_VALUE_EXPORTS].sort())
+  })
+
+  test('deleted C58 lab symbols are gone from the facade', () => {
+    for (const name of C58_DELETED_LAB_SYMBOLS)
+      assert.equal(Object.hasOwn(facade, name), false, name)
   })
 
   test('re-exports are the sub-module-owned bindings, not copies', () => {

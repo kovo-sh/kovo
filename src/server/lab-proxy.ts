@@ -59,7 +59,6 @@ export type {
 export {
   createLoopbackSocketForwarder,
   labProxySocketMode,
-  resolveStartCommand,
   safeRemoveLabTempDir,
   validateLabRunId,
   waitForContainerPort,

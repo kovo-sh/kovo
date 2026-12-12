@@ -6,7 +6,10 @@
  * - a service that runs its image's own process (no command, no entrypoint) builds nothing;
  * - every boot container is named in the write-ahead run record BEFORE its `docker run`; a clean failed boot un-names
  *   it (no record left), while a container Docker still holds stays named in the disowned record for `recoverAll()`;
- * - a refused boot-env slot fails before any image build (nothing to strand).
+ * - a refused boot-env slot fails before any image build (nothing to strand);
+ * - a start command is never inferred from repo file names: a service with no image, command, entrypoint, or
+ *   Dockerfile fails closed with `LAB_START_COMMAND_REQUIRED`; a lab config with no declared boot source is refused
+ *   before any engine call (`resolveLabConfigBootSource`), and a service declaring only its image runs that image.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -217,4 +220,55 @@ test('an entrypoint-only sidecar runs from the overlay; database detection keeps
   assert.equal(image.declaredImage, 'node:24-bookworm-slim')
   assert.equal(image.entrypoint, 'node')
   assert.deepEqual(image.cmd, ['/app/w.js'])
+})
+
+test('a service with no image, command, entrypoint, or Dockerfile fails closed instead of guessing from repo files', async t => {
+  const calls: string[][] = []
+  // `imageInput` stages a `server.js` the retired file-name sniffer would have turned into `node /app/server.js`.
+  for (const isPrimary of [false, true]) {
+    await assert.rejects(
+      resolveLabServiceImage({ ...imageInput(t, { name: 'app' }, calls), isPrimary }),
+      (err: Error & { code?: string }) => err.code === 'LAB_START_COMMAND_REQUIRED',
+    )
+  }
+  assert.deepEqual(calls, [], 'nothing was built for a refused service')
+})
+
+test("a primary declaring only its image runs the image's own process: no inferred command, no build", async t => {
+  const calls: string[][] = []
+  const image = await resolveLabServiceImage({
+    ...imageInput(t, { name: 'app', image: 'node:24-bookworm-slim' }, calls),
+    isPrimary: true,
+  })
+  assert.deepEqual(calls, [])
+  assert.deepEqual(image, {
+    imageName: 'node:24-bookworm-slim',
+    declaredImage: 'node:24-bookworm-slim',
+    builtImage: false,
+    cmd: [],
+    entrypoint: undefined,
+  })
+})
+
+test('a lab config with only an image (no start command, compose, services, or Dockerfile) is refused before Docker', async t => {
+  const { repoDir, stateDir } = setup(t)
+  const calls: string[][] = []
+  const docker: DockerRunner = async args => {
+    calls.push(args)
+    return ''
+  }
+  const runner = new LabRunner({ docker, stateDir })
+  const runId = 'run-cutover-no-boot-source'
+  await assert.rejects(
+    runner.startLabTarget({
+      runId,
+      environment: 'local-lab',
+      repoDir,
+      labConfig: { enabled: true, image: 'node:24-bookworm-slim', internalPort: 8080 },
+    }),
+    (err: Error & { code?: string }) => err.code === 'LAB_START_COMMAND_REQUIRED',
+  )
+  assert.deepEqual(calls, [], 'no engine call for a config the plan refuses')
+  assert.equal(readLabRunRecord(stateDir, runId), null)
+  assert.equal(runner.supervisor.isBooting(runId), false)
 })

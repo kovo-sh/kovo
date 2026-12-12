@@ -59,6 +59,7 @@ import {
   LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, withLabContainerExitDiagnostics,
 } from './runtime/lab/lab-runner-base.ts'
 import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
+import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
 import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
@@ -510,6 +511,7 @@ export class LabRunner extends LabRunnerBase {
 
     try {
       // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
+      resolveLabConfigBootSource(labConfig) // a row with no declared boot source fails closed (never guessed)
       const safeComposeEnv = this.env !== process.env ? this.env : {}
       const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
       const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })

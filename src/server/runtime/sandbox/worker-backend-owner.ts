@@ -5,8 +5,8 @@
  * The facade re-exports the public probes unchanged, and the lab `ContainerSupervisor` reuses the same probes (one
  * definition).
  */
-import { spawnSync } from 'node:child_process'
 import { readFileSync, readlinkSync } from 'node:fs'
+import { runEngineArgvSyncAs } from '../lab/container-engine-runner.ts'
 
 /** Read current process PID namespace (`pid:[...]`), or `null` when `/proc` is unavailable. */
 export function currentPidNamespace(): string | null {
@@ -105,7 +105,8 @@ export function parseOwnerPid(raw: string | undefined): number | null {
 type WorkerImageIdentity = { imageId: string | null; sourceHash: string | null }
 /**
  * Lazy, process-cached `docker image inspect` lookup keyed by image ref (never fabricates a mutable tag): the immutable
- * `sha256:` image ID plus the build-time `kovo.worker.source_hash` label. `dockerEnv` is the facade-resolved CLI env.
+ * `sha256:` image ID plus the build-time `kovo.worker.source_hash` label. `dockerEnv` is the facade-resolved CLI env;
+ * the probe runs through the shared `container-engine-runner` admission under the `worker` role.
  */
 const inspectedWorkerImageCache = new Map<string, WorkerImageIdentity>()
 export function inspectWorkerImageIdentity(
@@ -115,24 +116,21 @@ export function inspectWorkerImageIdentity(
   const cached = inspectedWorkerImageCache.get(imageRef)
   if (cached) return cached
   let identity: WorkerImageIdentity = { imageId: null, sourceHash: null }
-  try {
-    const format = '{{.Id}}\t{{index .Config.Labels "kovo.worker.source_hash"}}'
-    const res = spawnSync('docker', ['image', 'inspect', '--format', format, imageRef], {
-      encoding: 'utf8',
-      env: dockerEnv,
-      timeout: 5_000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    if (res.status === 0 && typeof res.stdout === 'string') {
-      const [rawId = '', rawHash = ''] = (res.stdout.trim().split(/\r?\n/)[0] ?? '').split('\t')
-      const cleanId = normalizeDockerLabel(rawId)
-      identity = {
-        imageId: cleanId && cleanId.startsWith('sha256:') ? cleanId : null,
-        sourceHash: normalizeDockerLabel(rawHash),
-      }
+  const format = '{{.Id}}\t{{index .Config.Labels "kovo.worker.source_hash"}}'
+  // SANDBOX-RULE admission + validated worker endpoint; a refused / failed probe returns '' (and is logged there).
+  const stdout = runEngineArgvSyncAs(
+    ['image', 'inspect', '--format', format, imageRef],
+    'worker',
+    5_000,
+    dockerEnv,
+  )
+  if (stdout) {
+    const [rawId = '', rawHash = ''] = (stdout.trim().split(/\r?\n/)[0] ?? '').split('\t')
+    const cleanId = normalizeDockerLabel(rawId)
+    identity = {
+      imageId: cleanId && cleanId.startsWith('sha256:') ? cleanId : null,
+      sourceHash: normalizeDockerLabel(rawHash),
     }
-  } catch {
-    identity = { imageId: null, sourceHash: null }
   }
   inspectedWorkerImageCache.set(imageRef, identity)
   return identity

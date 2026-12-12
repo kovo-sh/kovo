@@ -18,8 +18,7 @@ import { join } from 'node:path'
 import type { ContainerSupervisor, LabContainerStore } from '../sandbox/container-supervisor.ts'
 import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
 import { buildLabImageBuildArgs } from './lab-build-executor.ts'
-import { resolveStartCommand } from './lab-proxy-relay.ts'
-import { assertSafeLabImageReference } from './lab-proxy-spec.ts'
+import { LabBootError, assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
 import { supervisorLaunchLedger, writeOwnerOnlyFile } from './lab-service-launcher.ts'
@@ -120,7 +119,7 @@ export async function resolveLabServiceImage(
       : []
   const withEntrypointTail = (cmd: string[]) => [...entrypointArgv.slice(1), ...cmd]
   const entrypoint = entrypointArgv[0]
-  let cmd = commandArgv(
+  const cmd = commandArgv(
     service.command ?? service.startCommand ?? (isPrimary ? labConfig.startCommand : undefined),
   )
 
@@ -139,15 +138,18 @@ export async function resolveLabServiceImage(
     }
   }
 
-  let base: string
-  if (service.image || service.command || service.startCommand) {
-    base = service.image || labConfig.image || LAB_FALLBACK_BASE_IMAGE
-    if (cmd.length === 0 && isPrimary)
-      ({ image: base, cmd } = resolveStartCommand(sanitizedRepoDir, { ...labConfig, image: base }))
-  } else {
-    ;({ image: base, cmd } = resolveStartCommand(sanitizedRepoDir, labConfig))
+  // Never inferred from repo file names: a service with neither its own image nor a declared process fails closed.
+  if (!service.image && cmd.length === 0 && entrypoint === undefined) {
+    throw new LabBootError(
+      'LAB_START_COMMAND_REQUIRED',
+      `lab service "${service.name}" declares no image, command, entrypoint, or Dockerfile; set its command ` +
+        '(or labConfig.startCommand for the primary): the lab never infers one from repo file names.',
+    )
   }
-  base = assertSafeLabImageReference(base, `lab service "${service.name}"`)
+  const base = assertSafeLabImageReference(
+    service.image || labConfig.image || LAB_FALLBACK_BASE_IMAGE,
+    `lab service "${service.name}"`,
+  )
   if (cmd.length === 0 && entrypoint === undefined) {
     return { imageName: base, declaredImage: base, builtImage: false, cmd: [], entrypoint }
   }
