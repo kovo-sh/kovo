@@ -13,8 +13,10 @@
  *    `POOL_REPROBE` and `GATE_FILE_MS` timing lines go to the log only.
  *  - Deterministic head + tail: kept lines stream live until the head budget is spent, later ones are held; at
  *    `finish()` they are emitted whole when they fit, else an `OUTPUT_TRUNCATED` notice + the newest suffix that
- *    fits. The first `DAG_RUN` line and the LAST `DONE exit=` / `DAG_DONE exit=` line are pinned (never dropped);
- *    `[kovo-dispatch] LOG path=<log>` is always the final line.
+ *    fits. The first `DAG_RUN` line and the LAST summary block (`DONE exit=` / `DAG_DONE exit=` plus the per-job
+ *    table rows that follow it on stdout) are pinned (never dropped, even past the cap: callers and rooms parse
+ *    them); a clipped summary row keeps its last `| LOG` field whole. `[kovo-dispatch] LOG path=<log>` is always
+ *    the final line.
  *  - Opt out: `--verbose` (stripped before parsing) or `KOVO_DISPATCH_VERBOSE=1`. A log that cannot be opened
  *    keeps full pass-through and says so (no transcript is ever lost).
  */
@@ -33,6 +35,8 @@ const TABLE_HEADER = /^(?:STREAM \| MODE|ID \| KIND) \|/
 const KEPT = /^\[[\w.-]+\] \S|^[A-Z][A-Z0-9_]{2,}(?: |$)|^\S+ \| \S/
 const DAG_RUN = /^\[kovo-dispatch\] DAG_RUN /
 const FINAL = /^\[kovo-dispatch\] (?:DAG_)?DONE exit=/
+const ROW = /^\S+ \| \S/
+const LAST_FIELD = ' | '
 
 type Stream = 'out' | 'err'
 interface Line {
@@ -40,6 +44,8 @@ interface Line {
   stream: Stream
   text: string
   bytes: number
+  /** Member of a DONE / DAG_DONE summary block (only the newest block is pinned). */
+  summary?: boolean
 }
 export interface ByteSink {
   write(chunk: string): unknown
@@ -64,6 +70,17 @@ export function clipBytes(line: string, max: number = LINE_MAX_BYTES): string {
 export function terminalLine(line: string): string | null {
   if (LOG_ONLY.test(line) || TABLE_HEADER.test(line) || !KEPT.test(line)) return null
   return clipBytes(line)
+}
+
+/** A summary table row clipped in its middle so the trailing `| LOG` field (a parsed path) is never cut. */
+export function clipSummaryRow(line: string, max: number = LINE_MAX_BYTES): string {
+  const at = line.lastIndexOf(LAST_FIELD)
+  if (byteLen(line) <= max || at < 0) return clipBytes(line, max)
+  const tail = line.slice(at)
+  const head = line.slice(0, at)
+  // A tail longer than the line budget still ships whole; the head keeps at least its leading identity fields.
+  const room = Math.max(max - byteLen(tail), Math.min(byteLen(head), LINE_MAX_BYTES / 4))
+  return `${clipBytes(head, room)}${tail}`
 }
 
 /** Strip `--verbose` and decide whether this coordinator invocation gets compact output. */
@@ -112,17 +129,32 @@ export function createCompactConsole(o: {
   let omitted = 0
   let dagRun: Line | null = null
   let dagRunShown = false
-  let final: Line | null = null
+  let finalBlock: Line[] = []
+  let inSummary = false
   const emit = (l: Line): void => {
     sinks[l.stream].write(`${l.text}\n`)
     used += l.bytes
   }
   const onLine = (stream: Stream, raw: string): void => {
-    const text = terminalLine(raw)
+    let text = terminalLine(raw)
     if (text === null) return
-    const l = { seq: seq++, stream, text, bytes: byteLen(text) + 1 }
+    const isFinal = FINAL.test(text)
+    // Summary rows follow their DONE line on stdout; any other kept stdout line closes the block.
+    if (stream === 'out' && !isFinal) inSummary = inSummary && ROW.test(raw)
+    const summary = isFinal || (stream === 'out' && inSummary)
+    if (summary && !isFinal) text = clipSummaryRow(raw)
+    const l: Line = { seq: seq++, stream, text, bytes: byteLen(text) + 1, summary }
     if (DAG_RUN.test(text) && !dagRun) dagRun = l
-    if (FINAL.test(text)) final = l
+    if (isFinal) {
+      // A newer block supersedes the older one: its rescued lines are now ordinary omissions.
+      for (let i = rescued.length - 1; i >= 0; i--)
+        if (rescued[i]!.summary && rescued[i] !== dagRun) {
+          rescued.splice(i, 1)
+          omitted++
+        }
+      finalBlock = [l]
+      inSummary = stream === 'out'
+    } else if (summary) finalBlock.push(l)
     if (!holding && used + l.bytes <= headLimit) {
       if (l === dagRun) dagRunShown = true
       return emit(l)
@@ -134,7 +166,7 @@ export function createCompactConsole(o: {
     while (heldBytes > cap && held.length > 1) {
       const gone = held.shift()!
       heldBytes -= gone.bytes
-      if (gone === dagRun || gone === final) rescued.push(gone) // pinned: survives eviction
+      if (gone === dagRun || finalBlock.includes(gone)) rescued.push(gone) // pinned: survives eviction
       else omitted++
     }
   }
@@ -164,7 +196,7 @@ export function createCompactConsole(o: {
       for (const s of ['out', 'err'] as const) if (partial[s]) onLine(s, partial[s])
       const foot = { seq: seq++, stream: 'out' as const, text: clipBytes(footer), bytes: 0 }
       foot.bytes = byteLen(foot.text) + 1
-      const pinned = [dagRunShown ? null : dagRun, final].filter((l): l is Line => l !== null)
+      const pinned = [dagRunShown ? null : dagRun, ...finalBlock].filter((l): l is Line => l !== null)
       const stale = rescued.filter(l => !pinned.includes(l)) // an older final, superseded
       const pool = [...rescued.filter(l => pinned.includes(l)), ...held].sort(
         (a, b) => a.seq - b.seq,

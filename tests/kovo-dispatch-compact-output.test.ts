@@ -249,6 +249,51 @@ describe('compact console: 12-job DAG', () => {
   })
 })
 
+describe('compact console: summary block pinning', () => {
+  it('>2 KB of tagged noise before the summary still leaves the DONE line and every row with its LOG path', () => {
+    const h = harness()
+    for (let i = 0; i < 40; i++)
+      h.con.stderr.write(`[run-batch] POOL_FLOOR job=gem-${i} node=local ${'n'.repeat(120)}\n`)
+    const deep = `/${'deep-gate-tmpdir/'.repeat(8)}state/logs`
+    const rows = ['gem-a', 'gem-b', 'gem-c'].map(stream => ({
+      stream,
+      mode: 'ops',
+      model: 'carbon',
+      node: 'local',
+      exit: 0,
+      detail: null,
+      out: `${deep}/${stream}.md`,
+      log: `${deep}/batch-20261211T000000Z-1-${stream}.log`,
+      tail: '',
+    }))
+    h.con.stdout.write(results.formatSummary(rows, 0))
+    h.con.stderr.write(`[run-batch] POOL_FLOOR job=late node=local ${'n'.repeat(120)}\n`)
+    const t = h.done()
+    assert.match(t.err, /OUTPUT_TRUNCATED/, 'the noise really overflowed the cap')
+    assert.match(t.out, /^\[kovo-dispatch\] DONE exit=0 jobs=3 ok=3 /m)
+    for (const r of rows) {
+      const m = new RegExp(`^${r.stream} \\| ops \\| carbon \\| local \\| 0 \\| .* \\| (\\S+\\.log)$`, 'm')
+      assert.equal(m.exec(t.out)?.[1], r.log, t.out)
+    }
+    assert.ok(t.out.trimEnd().endsWith(`[kovo-dispatch] LOG path=${h.path}`))
+    assert.match(t.log, new RegExp(`out=${deep}/gem-c\\.md`), 'the full row stays in the log')
+  })
+
+  it('a newer DONE block supersedes an older one; only the newest rows are pinned', () => {
+    const h = harness()
+    for (let i = 0; i < 20; i++)
+      h.con.stderr.write(`[kovo-dispatch] HEAD n=${i} ${'h'.repeat(120)}\n`)
+    h.con.stdout.write('[kovo-dispatch] DONE exit=1 jobs=1 ok=0\nold-job | x | y | z | 1 | gone | /old.log\n')
+    for (let i = 0; i < 40; i++)
+      h.con.stderr.write(`[kovo-dispatch] MERGE_WAIT n=${i} ${'w'.repeat(120)}\n`)
+    h.con.stdout.write('[kovo-dispatch] DONE exit=0 jobs=1 ok=1\nnew-job | x | y | z | 0 | ok | /new.log\n')
+    const t = h.done()
+    assert.ok(bytes(t.all) <= DISPATCH_OUTPUT_CAP_BYTES, `${bytes(t.all)} bytes`)
+    assert.match(t.out, /^new-job \| .* \| \/new\.log$/m)
+    assert.doesNotMatch(t.out, /old-job/)
+  })
+})
+
 describe('compact output mode + line filter', () => {
   it('--verbose / KOVO_DISPATCH_VERBOSE=1 / --help / --dry-run / --append stay full; --verbose is stripped', () => {
     assert.deepEqual(compactOutputMode(['--dag', 'x.json'], {}), {
