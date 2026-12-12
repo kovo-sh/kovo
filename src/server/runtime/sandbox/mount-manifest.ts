@@ -21,6 +21,7 @@ import {
   resolveDoodScratchConfig,
   resolveWorkerSharedGid,
 } from './worker-backend-docker.ts'
+import { cachedWorkerPortabilityPlan, withBindRelabel } from './worker-backend-portability.ts'
 import type { WorkerHost } from './worker-backend-types.ts'
 import { WORKER_IPC_CONTAINER_DIR } from './worker-ipc.ts'
 
@@ -50,7 +51,8 @@ export const MOUNTS = {
 /**
  * `['--mount', <spec>]` for one mount (long syntax only: a missing bind source fails fast instead of Docker
  * auto-creating a root-owned dir). Under DooD the path must sit inside `KOVO_CONTAINER_SCRATCH_DIR` (throws otherwise):
- * a server-container path is meaningless to the sibling daemon.
+ * a server-container path is meaningless to the sibling daemon. Bind specs carry the engine's SELinux `:Z` relabel
+ * (`relabel=private`) when the runtime profile requires it.
  */
 export function toMountArg(spec: MountSpec, hostPath: string, env: NodeJS.ProcessEnv): string[] {
   const { target, readonly } = spec
@@ -63,17 +65,21 @@ export function toMountArg(spec: MountSpec, hostPath: string, env: NodeJS.Proces
     if (/[\0,\r\n]/.test(hostPath)) throw new Error('Invalid host mount path.')
     const source = realpathSync(hostPath)
     if (/[\0,\r\n]/.test(source)) throw new Error('Invalid resolved host mount path.')
-    return ['--mount', `type=bind,source=${source},target=${target}${suffix}`]
+    return ['--mount', bindSpec(`type=bind,source=${source},target=${target}${suffix}`, env)]
   }
   const rel = relativeScratchSubpath(config.containerScratchDir, hostPath)
   if (config.mode === 'host_bind') {
     const source = posix.join(config.hostScratchDir, rel)
-    return ['--mount', `type=bind,source=${source},target=${target}${suffix}`]
+    return ['--mount', bindSpec(`type=bind,source=${source},target=${target}${suffix}`, env)]
   }
   return [
     '--mount',
     `type=volume,source=${config.volumeName},target=${target},volume-subpath=${rel}${suffix}`,
   ]
+}
+
+function bindSpec(spec: string, env: NodeJS.ProcessEnv): string {
+  return withBindRelabel(spec, cachedWorkerPortabilityPlan(env).bindRelabel)
 }
 
 export type MountPermissionKind = 'ro-dir' | 'rw-dir' | 'file' | 'socket'

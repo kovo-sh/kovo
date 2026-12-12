@@ -3,8 +3,9 @@
  * host-policy root: owns `process.env` reads, the exit live-resource ledger, container-create args, the stale reaper; re-exports the API.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawn, spawnSync } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { addAbortListener } from 'node:events'
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
@@ -13,8 +14,11 @@ import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME 
 import * as sandboxDocker from './worker-backend-docker.ts'
 import { clamp, formatWorkerFailure } from './worker-backend-docker.ts'
 import { assertDaemonMountMode } from './daemon-profile.ts'
-import { allocateMountDir, MOUNTS, normalizePermissions, toMountArg } from './mount-manifest.ts'
-import { cachedDaemonCpuCount, capWorkerCpus, resolveWorkerDockerHost, workerDockerCliEnv } from './worker-backend-portability.ts'
+import { allocateMountDir, MOUNTS, normalizePermissions, toMountArg, WORKER_UID } from './mount-manifest.ts'
+import {
+  cachedDaemonCpuCount, cachedWorkerPortabilityPlan, capWorkerCpus, resolveWorkerDockerHost, workerDockerCliEnv, workerIdentityArgs,
+} from './worker-backend-portability.ts'
+import { runEngineArgvSyncAs, spawnEngineArgv } from '../lab/container-engine-runner.ts'
 import {
   hasWorkerScratchMount, prepareReposMount as stageReposMount, resolveReposMountArgs,
   resolveRpcMountArgs, resolveScratchMountArgs, type WorkerScratchMountOptions,
@@ -80,12 +84,11 @@ function removeLiveStagedRepoDirs() {
 }
 function removeLiveContainers(budgetMs = 4_000) {
   const deadline = Date.now() + budgetMs
-  let env: NodeJS.ProcessEnv | undefined
-  try { env = dockerEnv() } catch { env = undefined }
   for (const container of [...liveContainers]) {
     const remaining = deadline - Date.now()
     if (remaining <= 0) break
-    try { spawnSync('docker', ['container', 'rm', '--force', container], { stdio: 'ignore', ...(env ? { env } : {}), timeout: Math.min(5_000, remaining) }) } catch { /* best-effort */ }
+    // SANDBOX-RULE admitted, best-effort (failures are logged by the runner; startup reconciliation reaps the rest).
+    runEngineArgvSyncAs(['container', 'rm', '--force', container], 'worker', Math.min(5_000, remaining), process.env)
     liveContainers.delete(container)
   }
   removeLiveStagedRepoDirs()
@@ -263,35 +266,36 @@ function resolveWorkerImage(explicitImage: string | undefined, env: NodeJS.Proce
   return explicitImage ?? (env.KOVO_WORKER_IMAGE?.trim() || image)
 }
 
-function docker(args: string[], signal: AbortSignal, input?: string) {
+/** Every worker engine command: SANDBOX-RULE admitted (`worker` role) and spawned in a process group reaped on exit. */
+async function docker(args: string[], signal: AbortSignal, input?: string): Promise<string> {
   signal.throwIfAborted()
-  return new Promise<string>((resolve, reject) => {
-    const cli = spawn('docker', args, {
-      signal,
-      env: dockerEnv(),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
+  await using teardown = new AsyncDisposableStack()
+  const { child: cli } = spawnEngineArgv(teardown, args, 'worker', process.env)
+  const { stdin, stdout, stderr } = cli
+  if (!stdin || !stdout || !stderr) throw new Error('Docker CLI stdio pipes are unavailable.')
+  return await new Promise<string>((resolve, reject) => {
+    teardown.use(addAbortListener(signal, () => reject(signal.reason)))
     const chunks: Buffer[] = []
     let size = 0
     const stderrChunks: Buffer[] = []
     let stderrBytes = 0
     const limit = 16 * 1024 * 1024
-    cli.stdout.on('data', (chunk: Buffer) => {
+    stdout.on('data', (chunk: Buffer) => {
       size += chunk.length
       if (size > limit) {
         cli.kill()
         reject(new Error('Worker output exceeded its limit.'))
       } else chunks.push(chunk)
     })
-    cli.stderr.on('data', (chunk: Buffer) => {
+    stderr.on('data', (chunk: Buffer) => {
       if (stderrBytes >= maxDockerStderrBytes) return
       const remaining = maxDockerStderrBytes - stderrBytes
       const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk
       stderrChunks.push(slice)
       stderrBytes += slice.length
     })
-    cli.stdin.on('error', () => { /* Early exit closes stdin. */ })
-    cli.stdin.end(input)
+    stdin.on('error', () => { /* Early exit closes stdin. */ })
+    stdin.end(input)
     cli.once('error', error => reject(signal.aborted ? signal.reason : error))
     cli.once('close', code => {
       if (code === 0) resolve(Buffer.concat(chunks).toString('utf8'))
@@ -308,6 +312,16 @@ function docker(args: string[], signal: AbortSignal, input?: string) {
 
 /** The real CLI executor, exported so Docker-gated tests can wrap it (e.g. force a start failure). */
 export const dockerCliRunner: DockerRunner = docker
+
+/** Default attach-session spawner: the admitted `container start --attach --interactive`, group-reaped on close. */
+function spawnWorkerSession(name: string): ChildProcess {
+  const teardown = new AsyncDisposableStack()
+  const { child } = spawnEngineArgv(teardown, ['container', 'start', '--attach', '--interactive', name], 'worker', process.env)
+  child.once('close', () => {
+    teardown.disposeAsync().catch((error: unknown) => console.warn('[worker-docker] session process group reap failed:', error))
+  })
+  return child
+}
 
 export function stageReadableReposTree(
   resolvedRoot: string,
@@ -374,8 +388,8 @@ export function workerContainerCreateArgs(input: ContainerArgsInput & { options?
     // daemon answers "removal of container ... is already in progress", which previously
     // surfaced as a failed worker session. Explicit removal is the single mechanism.
     'container', 'create', '--name', input.name, '--interactive', '--pull', 'never',
-    '--network', 'none', '--user', '10001:10001',
-    ...(sharedGid !== null ? ['--group-add', String(sharedGid)] : []),
+    '--network', 'none', '--user', `${WORKER_UID}:${WORKER_UID}`,
+    ...workerIdentityArgs(cachedWorkerPortabilityPlan(mountEnv), WORKER_UID, sharedGid),
     '--read-only', '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
     '--pids-limit', String(pidsLimit),
@@ -478,7 +492,7 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
   private reclaiming?: Promise<void>
 
   constructor(input: LinuxWorkerBackendInput = {}) {
-    super(input, workerHost)
+    super({ ...input, sessionSpawner: input.sessionSpawner ?? spawnWorkerSession }, workerHost)
     const { staleCreatedMs, foreignOwnerTtlMs, ownerPidNs, isPidAlive, readPidStartTime } = input
     this.staleCreatedMs = Math.max(0, staleCreatedMs ?? DEFAULT_STALE_CREATED_MS)
     this.foreignOwnerTtlMs = Math.max(0, foreignOwnerTtlMs ?? DEFAULT_FOREIGN_OWNER_TTL_MS)
