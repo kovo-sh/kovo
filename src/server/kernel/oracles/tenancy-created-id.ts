@@ -21,6 +21,13 @@ import {
 import { precedes } from '../support/host-window.ts'
 import { ID_KEY_RE, stripErrorSubtrees, targetsExactObject } from './tenancy-secondary-fk.ts'
 import {
+  carriesIdToken,
+  htmlAnchorReadId,
+  isIdSegment,
+  isStaticTail,
+  queryParams,
+} from './tenancy-created-id-html-read.ts'
+import {
   PUBLIC_TENANTS,
   ambiguousTarget,
   boundedContains,
@@ -39,7 +46,6 @@ import {
   tenantRefSegmentsMatch,
 } from './tenancy-context-swap.ts'
 import {
-  PRG_STATIC_SEGMENT_RE,
   exchangeMentions,
   extractPrgRedirectId,
   extractServerMintedLocationId,
@@ -311,10 +317,17 @@ function nonEchoingCreatedBinding(
     const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges)
     // A JSON probe stays on the record-owned binding; only a non-JSON (HTML / text) probe may bind via the PRG readback.
     if (id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))) return bound(id)
-    return (
-      prgHtmlReadBinding(graph, mf, pf, w, peer) ??
-      (peer ? null : ownerReadbackBinding(graph, mf, pf, w))
-    )
+    const prg = prgHtmlReadBinding(graph, mf, pf, w, peer)
+    if (prg || peer) return prg
+    const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
+    const reads = lineageAfter(graph, mf, raw)
+      .slice(1)
+      .filter(r => precedes(r, pf)) // CANARY10
+    const seen = (x: string) => foreignSighting(graph, mf, pf, x)
+    const anchored = htmlAnchorReadId(mf, pf, w, graph.exchanges, reads, seen)
+    const viaAnchor =
+      anchored === null ? null : { id: anchored, holds: () => false, collection: false }
+    return ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor
   }
   const prgWrite =
     !peer && w.mode === 'write' && viaLocation ? prgHtmlWriteBinding(graph, mf, pf, w) : null
@@ -431,10 +444,6 @@ function lineageAfter(
   return out
 }
 const isNonJsonText = (f: FactExchange): boolean => isNonJsonCreate(f) && !!f.responseBody
-const isStaticTail = (segs: readonly string[]): boolean =>
-  segs.every(s => PRG_STATIC_SEGMENT_RE.test(s))
-/** A digit-bearing, dot- and escape-free id path segment (the `extractPrgRedirectId` id shape). */
-const isIdSegment = (s: string): boolean => /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(s) && /\d/.test(s)
 /** A server-rendered PRG create's object: its id and the owner-readback path segments addressing it (`segments[index] === id`). */
 interface PrgObject {
   readonly id: string
@@ -583,16 +592,6 @@ function addressesByAlias(
     ![...o.segments, ...segs].some(s => tenants.has(normStr(s)))
   )
 }
-/** Decoded query parameters of a recorded request target; null on a repeated key (ambiguous, fail closed). */
-function queryParams(f: FactExchange): Map<string, string> | null {
-  const out = new Map<string, string>(),
-    q = f.pathAndQuery.split('#')[0]!.split('?').slice(1).join('?')
-  for (const [k, v] of new URLSearchParams(q)) {
-    if (out.has(k)) return null
-    out.set(k, v)
-  }
-  return out
-}
 /** The ONE query parameter separating the probe from the prober's own bound canary-free same-target baseline, else null. */
 function baselineQueryDelta(
   graph: EvidenceFactGraph,
@@ -625,14 +624,6 @@ function baselineQueryDelta(
   const key = keys.length === 1 ? keys[0]! : null,
     value = key === null ? undefined : pq.get(key)
   return value === undefined ? null : { value, base: bq.get(key!) }
-}
-/** The query value carries `id` as exactly one whole token beside only digit-free static words (`42`, `id 42`, `id:42`). */
-function carriesIdToken(value: string, id: string): boolean {
-  const toks = value.split(/[\s,;:|]+/).filter(Boolean)
-  return (
-    toks.filter(t => t === id).length === 1 &&
-    toks.every(t => t === id || PRG_STATIC_SEGMENT_RE.test(t))
-  )
 }
 /**
  * Server-rendered PRG binding for a `read` probe, else null: a non-JSON probe on the create's origin over {@link prgCreatedObject}
