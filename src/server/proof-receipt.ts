@@ -96,6 +96,7 @@ import {
   assertLegitimateControl,
   authBypassControlPrincipal,
   authBypassDenies,
+  differentialCookiePairs,
   transcriptEntryToControlExchange,
 } from './proof-kernel/control-legitimacy.ts'
 import {
@@ -3451,14 +3452,13 @@ function authBypassRequestDifferential(
   if (query === null || body === null) return null
   const controlHeaders = canonicalRequestHeaderMap(control.requestHeaders)
   const probeHeaders = canonicalRequestHeaderMap(probe.requestHeaders)
+  const cookieDiff = differentialCookiePairs(controlHeaders.cookie, probeHeaders.cookie) // vetted by control legitimacy
   for (const [key, raw] of Object.entries(probeHeaders)) {
-    const prbVal = raw.trim()
-    if (key !== 'cookie' && prbVal.length > 0 && prbVal !== (controlHeaders[key] ?? '').trim())
+    const v = raw.trim()
+    if (key === 'cookie' ? cookieDiff.length > 0 : v && v !== (controlHeaders[key] ?? '').trim())
       return 'header'
   }
-  if (query) return 'query'
-  if (body) return 'body'
-  return null
+  return query ? 'query' : body ? 'body' : null
 }
 
 function collectSubstantiveAuthDataFields(
