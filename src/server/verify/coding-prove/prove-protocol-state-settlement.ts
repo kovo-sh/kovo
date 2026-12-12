@@ -48,8 +48,8 @@ import {
 import {
   FORGED_ARM_CUSTODY_GAP,
   isCredentialFreeForgedArm,
-  presentsRoundIssuedCredential,
   protocolWireCredentialsOf,
+  replaysRoundIssuedCredential,
   roundJarMayAttach,
 } from './prove-protocol-wire-credentials.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
@@ -416,11 +416,12 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
       if (forgedUnproven) return forgedGap
       const tamperKind = stringParam(state, 'tamperKind') as JwtTamperKind
       const tokenCustody = jwtTokenCustodyOf(core, state.exchanges, { baseline, control, probe })
-      // BH109: a probe replaying an in-run issued credential is genuine auth. The kernel's attested JWS plane already
-      // vetoes a target-served probe JWS (never confirms, names it precisely); the host gap covers every other carrier.
+      // BH109: a probe replaying an in-run issued credential is genuine auth, whether it rides a header, the query or
+      // the body. The kernel's attested JWS plane already vetoes a target-served probe JWS (never confirms, names it
+      // precisely); the host gap covers every other carrier.
       const issued =
         probe &&
-        presentsRoundIssuedCredential(state.exchanges, probe, armCustodyOf(core, probe).creds)
+        replaysRoundIssuedCredential(state.exchanges, probe, armCustodyOf(core, probe).creds)
       if (issued && jwtTokenCustodyGap(tamperKind, tokenCustody)?.[0] !== 'credential_custody')
         return forgedGap
       const request = wrap({
