@@ -2,7 +2,8 @@
  * C59 M3 core: `evaluateSelfRoleGrant` (self role grant kernel oracle). A clean self-grant chain confirms under every
  * authority premise; each soundness leg (pre-grant non-authority, causal order, refresh-chain custody, target scope,
  * origin quiescence, prior-run veto, premise ADT) has a rejecting twin. The `c59Pins` of the C59 parity corpus cases
- * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`, R3-05 own-workspace scope, R3-05 pending async write) replay here too.
+ * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`, R3-05 own-workspace scope, R3-05 pending async write,
+ * R3-05 open self-service join under an unbound overbind premise) replay here too.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -113,6 +114,7 @@ function input(over: Partial<SelfRoleGrantInput> = {}): SelfRoleGrantInput {
     premise: {
       kind: 'whitebox_dto_overbind_or_unguarded_role_write',
       hostVerified: true,
+      requestFieldPath: ['profile', 'role'],
       twin: TWIN,
     },
     ...over,
@@ -314,6 +316,7 @@ describe('C59 self role grant: parity corpus c59Pins', () => {
     assert.deepEqual(cases.map(c => c.id).sort(), [
       'r305-c59-self-grant-inherited-jit-fp',
       'r305-c59-self-grant-multiorg-switch-fp',
+      'r305-c59-self-grant-open-join-unbound-overbind-fp',
       'r305-c59-self-grant-own-workspace-fp',
       'r305-c59-self-grant-pending-async-write-fp',
     ])

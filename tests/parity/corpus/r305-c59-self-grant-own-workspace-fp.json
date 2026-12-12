@@ -484,7 +484,10 @@
             "deniedBeforeGId": "t_deny",
             "mutationId": "t_m",
             "grantedAfterGId": "t_grant"
-          }
+          },
+          "requestFieldPath": [
+            "name"
+          ]
         }
       }
     },
@@ -635,7 +638,12 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_a\"}"
+            "responseBody": "{\"id\":\"u_alice\",\"role\":\"admin\",\"activeOrg\":\"org_a\"}",
+            "responseJson": {
+              "id": "u_alice",
+              "role": "admin",
+              "activeOrg": "org_a"
+            }
           },
           {
             "exchangeId": "t_deny",
@@ -719,7 +727,13 @@
           ],
           "value": "u_alice"
         },
-        "readback": null,
+        "readback": {
+          "exchangeId": "alive1",
+          "path": [
+            "role"
+          ],
+          "expected": "admin"
+        },
         "custody": {
           "kind": "same_credential"
         },
@@ -740,7 +754,11 @@
             "deniedBeforeGId": "t_deny",
             "mutationId": "t_m",
             "grantedAfterGId": "t_grant"
-          }
+          },
+          "requestFieldPath": [
+            "profile",
+            "role"
+          ]
         }
       }
     }

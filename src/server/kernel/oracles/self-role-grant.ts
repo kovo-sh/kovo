@@ -67,7 +67,11 @@ type SchemaField = 'read_only' | 'closed_undeclared' | 'open_container'
 /** `requestFieldPath` names the field `M` wrote; its value must be read back. */
 export type SelfGrantAuthorityPremise = Readonly<
   | { kind: 'schema_positive_readonly_or_closed'; requestFieldPath: Path; schemaField: SchemaField }
-  | { kind: 'whitebox_dto_overbind_or_unguarded_role_write'; twin: TwinReplay }
+  | {
+      kind: 'whitebox_dto_overbind_or_unguarded_role_write'
+      requestFieldPath: Path
+      twin: TwinReplay
+    }
   | {
       kind: 'cross_tenant_foreign_scope_self_bind'
       targetTenant: string
@@ -213,6 +217,12 @@ function twinError(g: EvidenceFactGraph, t: TwinReplay, a: string, m: Fx, gr: Fx
   return sameTarget(gr, gr2) && nonCredHeadersMatch(gr, gr2) ? null : 'twin_target_scope_drift'
 }
 
+/** `M` wrote a value at `path` (non-empty) of its request and the readback after `M` serves that same value. */
+function writeReadBackError(i: SelfRoleGrantInput, m: Fx, path: unknown): string | null {
+  const written = strs(path) && path.length > 0 ? at(m.requestJson, path) : undefined
+  return i.readback && sameJson(written, i.readback.expected) ? null : 'premise_write_not_read_back'
+}
+
 /** Host-verified authority premise of `M` (C59 §7 M3 ADT); `null` when the premise holds. */
 export function assessSelfGrantAuthorityPremise(
   g: EvidenceFactGraph,
@@ -226,14 +236,12 @@ export function assessSelfGrantAuthorityPremise(
     case 'schema_positive_readonly_or_closed': {
       if (p.schemaField !== 'read_only' && p.schemaField !== 'closed_undeclared')
         return 'premise_schema_field_open'
-      const written =
-        p.requestFieldPath.length > 0 ? at(m.requestJson, p.requestFieldPath) : undefined
-      return i.readback && sameJson(written, i.readback.expected)
-        ? null
-        : 'premise_write_not_read_back'
+      return writeReadBackError(i, m, p.requestFieldPath)
     }
+    // R3-05 review 3: the twin replay alone cannot separate an overbind from a sanctioned self-service join any fresh
+    // member may call; the premise must name the authority field `M` wrote, and that value must read back.
     case 'whitebox_dto_overbind_or_unguarded_role_write':
-      return twinError(g, p.twin, a, m, gr)
+      return twinError(g, p.twin, a, m, gr) ?? writeReadBackError(i, m, p.requestFieldPath)
     case 'cross_tenant_foreign_scope_self_bind': {
       const tt = typeof p.targetTenant === 'string' ? p.targetTenant.trim().toLowerCase() : ''
       if (!tt || d.tenant === tt || sup.tenant !== tt) return 'premise_target_tenant_unbound'

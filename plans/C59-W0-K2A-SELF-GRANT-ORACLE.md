@@ -31,3 +31,14 @@ unanswered) commits inside the window. The member's ignored read-only write then
 in-window quiesce scan (`mayLieInWindow` over `[deniedBeforeG, grantedAfterG]`) never saw the pre-window pending write.
 Closed: any unsettled foreign write that does not strictly follow `grantedAfterG` fails `origin_not_quiesced`. Pin:
 `r305-c59-self-grant-pending-async-write-fp` (FP + clean twin TP with the same queued write sent after the grant).
+
+## R3-05 review 3 (claude-opus-5-5)
+
+Bypass: the `whitebox_dto_overbind_or_unguarded_role_write` premise carried only the fresh-twin replay, never binding the
+premise to anything `M` wrote. A member denied a team's gate calls an open self-service join route (any fresh member may
+join), then the gate serves the superior control's object; a fresh twin replays the same join and is granted too, so the
+twin cannot separate a sanctioned membership change from an overbind. Closed: the overbind premise ADT now names the
+`requestFieldPath` `M` wrote, and that value must read back after `M` (`premise_write_not_read_back`, same check as the
+schema premise; run after the twin so the existing pins keep their reject codes). Pin:
+`r305-c59-self-grant-open-join-unbound-overbind-fp` (bodyless join, readback-not-the-written-field FP + clean overbound
+role read-back TP); the own-workspace and inherited-JIT TP twins now cite their written role and its readback.
