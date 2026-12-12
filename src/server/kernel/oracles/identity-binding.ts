@@ -337,12 +337,14 @@ function identityDisplaced(
   if (mintEx.transport !== 'rest' || r.transport !== 'rest') return false
   if (!['PUT', 'PATCH'].includes(mintEx.method) || mintEx.pathAndQuery !== r.pathAndQuery)
     return false
+  // R3-05 c55-k2 review #9: a shared context's root holds attested principals at reference keys (`ownerId`, `updatedById`
+  // after the victim's own write), so only a principal key (IDENT_KEYS, never a `*id` reference) displaces.
   return Object.entries(a).some(([k, v]) => {
     const kn = keyNorm(k),
       now = leaf(v),
       was = leaf(b[k])
     return (
-      (IDENT_KEYS.has(kn) || kn.endsWith('id')) &&
+      IDENT_KEYS.has(kn) &&
       now.length >= MIN_IDENT_LEN &&
       now !== c &&
       idents.has(now) &&

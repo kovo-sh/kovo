@@ -271,3 +271,14 @@ cannot show whether the route returns the caller or the caller's current context
 session-principal witness bound to the credential (for example, a rotated C' whose attested `sub` is the victim's). The
 attacker side of the swap (`was`) is still structural (seen on no non-attacker exchange), because out-of-lease callers
 supply victim custody only.
+
+## R3-05 review #9: shared-context root principal reference (closed in review)
+
+The review #8 `attested(now)` gate checked *what* displaces R's root, not *where*: `identityDisplaced` still admitted any
+`*id` reference key. A shared current-org / workspace root carries an attested principal at a reference key (owner,
+creator, or last editor right after the victim's own canary write), so a member's legitimate context switch swapped
+`updatedById` / `ownerId` / `createdById` from the attacker's attested id to the victim's beside c and confirmed.
+Fix (reviewer, minimal): only a principal key (`IDENT_KEYS`, never a `*id` reference) displaces. Pin
+`r305-c55k2-shared-context-principal-ref-fp`: 3 rejecting variants (mutation-checked) and 3 TP twins (`/me` at `id`
+under digests / custody, and at `userId` beside an unattested reference). The advisory residual above (an `IDENT_KEYS`
+key such as an org `email` holding its owner's login identity) stays open as a model limit.
