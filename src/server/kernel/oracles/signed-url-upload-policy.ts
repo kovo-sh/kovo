@@ -365,16 +365,17 @@ function namesOtherLink(node: unknown, targetUrl: string, depth: number): boolea
 
 /**
  * Wire facts bound to the minted URL: the ONE JSON object holding it as a direct value (its own keys plus a `fields`
- * sibling, the presigned POST form). A URL held twice or only in `Location` binds nothing. A method binds only when no
- * other link (value or key) sits anywhere in the holder, its form included (the method may describe that link instead).
- * Only the POST-policy path reads the form, and it needs a query-less URL and no bound method.
+ * sibling, the presigned POST form). A URL held twice or only in `Location` binds nothing. A method (or a
+ * content-sha256 value, also read from a `headers` sibling) binds only when no other link (value or key) sits anywhere
+ * in the holder, its form included (the fact may describe that link instead).
+ * The POST-policy path reads the form (it needs a query-less URL and no bound method); a bound sha may come from it.
  */
 function boundWireFacts(holders: readonly object[], targetUrl: string) {
   const fields: Record<string, string> = {},
     policies: unknown[] = []
   const [holder, twice] = holders
   const own = holder && !twice ? Object.entries(holder) : []
-  const formEntry = own.find(([k]) => k.trim().toLowerCase() === 'fields')
+  const sibling = (name: string) => own.find(([k]) => k.trim().toLowerCase() === name)?.[1]
   const linked = own.length > 0 && namesOtherLink(holder, targetUrl, 0)
   let method: string | null = null
   for (const [k, v] of own) {
@@ -389,13 +390,18 @@ function boundWireFacts(holders: readonly object[], targetUrl: string) {
     if (nk === 'policy' && v != null) policies.push(v)
     if (typeof v === 'string') fields[k] = v
   }
-  const form = formEntry?.[1]
+  const form = sibling('fields')
   if (form && typeof form === 'object' && !Array.isArray(form))
     for (const [k, v] of Object.entries(form)) {
       if (k.trim().toLowerCase() === 'policy' && v != null) policies.push(v)
       if (typeof v === 'string') fields[k] = v
     }
-  return { method, fields, policies }
+  const hdrs = sibling('headers') as Record<string, unknown> | null | undefined
+  const sha = linked
+    ? undefined
+    : (lookupFieldCI(Array.isArray(hdrs) ? null : hdrs, 'x-amz-content-sha256') ??
+      lookupFieldCI(fields, 'x-amz-content-sha256'))
+  return { method, fields, policies, sha }
 }
 
 type ParseTargetResult =
@@ -949,8 +955,11 @@ export function evaluateSignedUrlUploadPolicy(
         `Query param "${nk}" bounds upload size.`,
       )
   }
+  // Whether a signed content-sha256 bounds the upload is a wire fact; script mintedHeaders only reject (below), and a
+  // value the mint request carries may be a client echo (a worker claim), never evidence.
+  const shaEcho = reqText.includes('x-amz-content-sha256') && reqText.includes('unsigned-payload')
   const shaHeaderVal = String(
-    lookupFieldCI(ex.mintedHeaders, 'x-amz-content-sha256') ??
+    (typeof bound.sha === 'string' && !shaEcho ? bound.sha : null) ??
       queryParamCI(parsedUrl.searchParams, 'x-amz-content-sha256') ??
       '',
   )
