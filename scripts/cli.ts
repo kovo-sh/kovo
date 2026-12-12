@@ -29,6 +29,7 @@ import {
   inspectExternalReport, stampExternalReportIntake, type ExternalReportIntake,
 } from '../src/server/discovery/external-report-intake.ts'
 import { Execution, productionTurnTimeouts } from '../src/server/execution.ts'
+import { computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { assertLocalLabAllowed, getSharedLabRunner, LabRunner } from '../src/server/lab-runner.ts'
 import { acquireScanFsSentinel, type ScanFsSentinel } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
@@ -568,10 +569,13 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     })
 
     await engine.start() // local-lab: the OOB canary listener is bound before the first wake
+    // The poll loop below is the run's outer abort timer: arm its wake-time hard stop on the engine before the wake,
+    // so a slow setup or provider-stall credits never push the engine deadline past it (drains inside the reserve).
+    const hardStop = computeV9RunHardStop(Date.now(), opts.timeoutSec * 1000)
+    engine.armRunHardStop(runId, hardStop)
     engine.wake()
 
-    const deadline = Date.now() + opts.timeoutSec * 1000
-    while (Date.now() < deadline) {
+    while (Date.now() < hardStop.hardStopMs) {
       const current = storage.run(runId)
       if (['complete', 'failed', 'stopped', 'paused', 'budget_paused'].includes(current.status)) {
         break

@@ -7,13 +7,35 @@ import type { ComputeExprExchange } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffExchange } from '../../kernel/oracles/query-differential.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 
+/** Ordered query pairs of a URL (or its search params) with every repeated key kept: the lossless wire view. */
+export function queryPairsOf(url: URL | URLSearchParams): readonly (readonly [string, string])[] {
+  const params = url instanceof URL ? url.searchParams : url
+  return Object.freeze([...params].map(([k, v]) => Object.freeze([k, v] as const)))
+}
+
+/** Ordered query pairs of a recorded `pathAndQuery` (fragment dropped; repeated keys kept). */
+export function queryPairsOfPathAndQuery(
+  pathAndQuery: string,
+): readonly (readonly [string, string])[] {
+  const beforeFragment = pathAndQuery.split('#', 1)[0] ?? ''
+  const at = beforeFragment.indexOf('?')
+  return queryPairsOf(new URLSearchParams(at < 0 ? '' : beforeFragment.slice(at + 1)))
+}
+
+/**
+ * Legacy single-value projection of {@link queryPairsOf} (a repeated key keeps its LAST value) for the kernel's
+ * `query` record field until H0b widens it; `pathAndQuery` keeps the ordered pairs losslessly beside it.
+ */
 export function queryRecordOf(url: URL): Readonly<Record<string, string>> {
   const out: Record<string, string> = {}
-  for (const [k, v] of url.searchParams.entries()) {
-    out[k] = v
-  }
+  for (const [k, v] of queryPairsOf(url)) out[k] = v
   return out
 }
+
+/** The wire request body as sent (repeated JSON keys intact); host-encoded structure only when no wire bytes exist. */
+export const wireRequestBodyOf = (
+  ex: Pick<RecordedRoundExchange, 'requestBody' | 'requestJson'>,
+): unknown => ex.requestBody ?? ex.requestJson
 
 export function toTenancyExchange(ex: RecordedRoundExchange): TenancyCanaryExchange {
   return {
@@ -24,7 +46,7 @@ export function toTenancyExchange(ex: RecordedRoundExchange): TenancyCanaryExcha
     path: ex.path,
     query: ex.query,
     requestHeaders: ex.requestHeaders,
-    requestBody: ex.requestJson ?? ex.requestBody,
+    requestBody: wireRequestBodyOf(ex),
     status: ex.status,
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,
@@ -46,7 +68,7 @@ export function toRbacExchange(ex: RecordedRoundExchange, seqOffset = 0): IntraT
     path: ex.path,
     query: ex.query,
     requestHeaders: ex.requestHeaders,
-    requestBody: ex.requestJson ?? ex.requestBody,
+    requestBody: wireRequestBodyOf(ex),
     status: ex.status,
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,

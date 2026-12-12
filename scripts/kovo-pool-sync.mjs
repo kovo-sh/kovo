@@ -28,6 +28,16 @@
  * (`~/.config/kovo/anthropic-cyber.env`) to the same remote path the same way: SHA-256 digest + mode check first, the
  * bytes base64 over ssh STDIN only on drift, atomic 0600 write (`creds.cyberEnv`; `skip` when not provisioned
  * locally); (5) a final re-query reports the verified post-sync state.
+ * Worker deps ride on the guardian cell: a checkout with `worker/package-lock.json` must hold
+ * `worker/node_modules/just-bash` (worker/bridge.ts fails tsc TS2307 without it) and a `.kovo-worker-lock.sha256`
+ * stamp equal to the lockfile sha256 (shared with pool-join.sh step 3). `--check` reports `drift` +
+ * `worker_deps_missing|stale`; a sync run installs them (`npm ci --prefix worker`, the lockfile-exact
+ * `npm run worker:install`, under sandbox-dev when present) on a converged guardian checkout -> `synced` +
+ * `worker_deps_installed`.
+ * Root deps (scripts/lib/pool-sync-deps.mts): when the synced commit has a root `package-lock.json`, a converged
+ * guardian checkout runs that module's CLI remotely: lockfile SHA-256 == the coordinator's (at the synced sha), the
+ * shared `node_modules/.kovo-pool-join-lock.sha256` stamp, and every declared root package installed. `--check` ->
+ * `drift` + `root_deps_<reason>`; a sync run repairs under flock (`npm ci --ignore-scripts`) -> `root_deps_installed`.
  *
  * `--check` never writes to a node (it reads, plus the product load check). Remote stderr and raw output are
  * never echoed; only structured state codes are reported.
@@ -70,6 +80,12 @@ import {
   parseCredsResult,
   readLocalProfiles,
 } from './lib/pool-sync-creds.mts'
+import {
+  buildRootDepsSyncCmd,
+  foldRootDeps,
+  parseRootDepsResult,
+  rootDepsSpec,
+} from './lib/pool-sync-deps.mts'
 
 export {
   CREDS_RESULT_MARKER,
@@ -93,6 +109,11 @@ const SHA_RE = /^[0-9a-f]{40}$/
 const ERROR_STATES = new Set(['error', 'absent', 'nodocker'])
 const DRIFT_STATES = new Set(['drift', 'stale', 'missing'])
 const CHANGED_STATES = new Set(['synced', 'rebuilt'])
+/** Remote worker deps: probe states that a sync run repairs, and the file paths shared with pool-join.sh step 3. */
+const WORKER_DEPS_DRIFT = new Set(['missing', 'stale'])
+const WORKER_DEPS_SENTINEL = 'worker/node_modules/just-bash'
+const WORKER_DEPS_STAMP = 'worker/node_modules/.kovo-worker-lock.sha256'
+const WORKER_DEPS_LOCK = 'worker/package-lock.json'
 const STRING_ARGS = ['nodes', 'branch', 'data-dir', 'remote-data-dir']
 const BOOLEAN_ARGS = ['check', 'with-creds', 'with-image', 'json']
 const camel = k => k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
@@ -233,13 +254,19 @@ export function controlMasterRun(baseRun, { sshBin, scpBin, controlPath }) {
 
 export function buildStateScript({ repos, branch, image }) {
   const lines = [`PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`]
+  // Worker deps probe (guardian only), run inside the checkout: none (no worker lockfile) | missing | stale | ok.
+  const depsProbe = P =>
+    ` if [ ! -f ${WORKER_DEPS_LOCK} ]; then echo ${P}_WORKER_DEPS=none; ` +
+    `elif [ ! -d ${WORKER_DEPS_SENTINEL} ]; then echo ${P}_WORKER_DEPS=missing; ` +
+    `elif [ "$(cat ${WORKER_DEPS_STAMP} 2>/dev/null)" = "$(sha256sum <${WORKER_DEPS_LOCK} | cut -d' ' -f1)" ]; ` +
+    `then echo ${P}_WORKER_DEPS=ok; else echo ${P}_WORKER_DEPS=stale; fi;`
   for (const r of repos) {
     const P = r.key.toUpperCase()
     lines.push(
       `( cd ${remotePathExpr(r.dir)} 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1 || { echo ${P}_REPO=missing; exit 0; }; ` +
         `echo ${P}_REPO=ok; echo "${P}_HEAD=$(git rev-parse -q --verify 'HEAD^{commit}' || echo none)"; ` +
         `echo "${P}_REF=$(git rev-parse -q --verify ${shellQuote(`refs/heads/${branch}^{commit}`)} || echo none)"; ` +
-        `echo "${P}_ATTACHED=$(git symbolic-ref -q HEAD || echo detached)" )`,
+        `echo "${P}_ATTACHED=$(git symbolic-ref -q HEAD || echo detached)";${r.workerDeps ? depsProbe(P) : ''} )`,
     )
   }
   const fmt = shellQuote(`{{index .Config.Labels "${WORKER_IMAGE_LABEL}"}}`)
@@ -268,6 +295,7 @@ export function parseState(stdout, repoKeys) {
             head: sha(kv[`${P}_HEAD`]),
             ref: sha(kv[`${P}_REF`]),
             attached: kv[`${P}_ATTACHED`] ?? 'detached',
+            workerDeps: kv[`${P}_WORKER_DEPS`] ?? null,
           }
         : { repo: 'missing' }
   }
@@ -296,6 +324,21 @@ export function buildImageBuildScript({ dir, image }) {
     REMOTE_LOW_PRIORITY_SH,
     `cd ${remotePathExpr(dir)} || exit 3`,
     `$LP bash scripts/worker-source-hash.sh ${tags.join(' ')} >"$(git rev-parse --git-dir)/kovo-pool-sync-image.log" 2>&1`,
+  ].join('\n')
+}
+
+/** Install `worker/node_modules` lockfile-exact, verify the sentinel, then stamp the lockfile sha256. */
+export function buildWorkerDepsScript({ dir }) {
+  const npm = '--prefix worker --no-audit --no-fund'
+  return [
+    `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    REMOTE_LOW_PRIORITY_SH,
+    `cd ${remotePathExpr(dir)} || exit 3`,
+    'log="$(git rev-parse --git-dir)/kovo-pool-sync-worker-deps.log"',
+    `if command -v sandbox-dev >/dev/null 2>&1; then $LP sandbox-dev npm ci ${npm} >"$log" 2>&1; ` +
+      `else $LP npm ci ${npm} --ignore-scripts >"$log" 2>&1; fi || exit 4`,
+    `[ -d ${WORKER_DEPS_SENTINEL} ] || exit 5`,
+    `h="$(sha256sum <${WORKER_DEPS_LOCK} | cut -d' ' -f1)" && printf '%s\n' "$h" >${WORKER_DEPS_STAMP}`,
   ].join('\n')
 }
 
@@ -389,6 +432,16 @@ function classifyImage(value, expected) {
   return known ? blankImage(value) : { ...blankImage('stale'), detail: 'unlabeled' }
 }
 
+/** Fold the guardian checkout's worker deps into its repo cell (repo drift / errors dominate). */
+function foldWorkerDeps(cell, deps, attempt) {
+  if (cell.state !== 'ok' && cell.state !== 'synced') return cell
+  if (deps === 'ok' || deps === 'none')
+    return attempt ? { ...cell, state: 'synced', detail: 'worker_deps_installed' } : cell
+  if (attempt) return { ...cell, state: 'error', detail: attempt.error ?? 'worker_deps_unverified' }
+  if (WORKER_DEPS_DRIFT.has(deps)) return { ...cell, state: 'drift', detail: `worker_deps_${deps}` }
+  return { ...cell, state: 'error', detail: 'worker_deps_unprobed' }
+}
+
 async function syncNodeCreds(node, ctx) {
   const ssh = (mode, withKeys) =>
     ctx.ssh(node, buildCredsScript({ repoDir: node.repoDir, dataDir: node.dataDir, mode }), {
@@ -441,7 +494,7 @@ export async function syncNode(node, ctx) {
   const spec = (key, dir, l) => ({ key, dir, sha: l.sha, root: l.root })
   const { guardian, foundry } = ctx.local
   const repos = [
-    spec('guardian', node.repoDir, guardian),
+    { ...spec('guardian', node.repoDir, guardian), workerDeps: true },
     ...(foundry ? [spec('foundry', node.foundryDir, foundry)] : []),
   ]
   const query = async () => {
@@ -456,20 +509,39 @@ export async function syncNode(node, ctx) {
         )
       : null
   }
+  const rootDepsRun = async mode => {
+    if (!ctx.local.rootDeps) return null
+    const cmd = { remoteRepoDir: node.repoDir, ...ctx.local.rootDeps, mode }
+    const script = buildRootDepsSyncCmd({ ...cmd, lowPrioritySh: REMOTE_LOW_PRIORITY_SH })
+    const r = await ctx.ssh(node, script, { keepalive: mode === 'repair' })
+    return parseRootDepsResult(r.stdout)
+  }
   const result = emptyResult(node, ctx.local)
   const before = await query()
   if (!before) return { ...result, error: 'ssh_unreachable' }
   const details = {}
   let imageDetail = null
   let rebuilt = false
+  let depsAttempt = null
+  let rootDeps = null
+  if (ctx.check && classifyRepo(before.repos.guardian, guardian.sha).state === 'ok')
+    rootDeps = await rootDepsRun('check')
   if (!ctx.check) {
     for (const repo of repos)
       if (classifyRepo(before.repos[repo.key], repo.sha).state === 'drift')
         details[repo.key] = await syncRepo(node, repo, ctx)
+    const mid = Object.keys(details).length ? await query() : before
+    const guardianOk = mid && classifyRepo(mid.repos.guardian, guardian.sha).state === 'ok'
+    if (guardianOk) rootDeps = await rootDepsRun('repair')
+    if (guardianOk && WORKER_DEPS_DRIFT.has(mid.repos.guardian.workerDeps)) {
+      const d = await ctx.ssh(node, buildWorkerDepsScript({ dir: node.repoDir }), {
+        keepalive: true,
+      })
+      depsAttempt = { error: d.code === 0 ? null : `worker_deps_exit_${d.code}` }
+    }
     const img = classifyImage(before.image, ctx.local.image.sourceHash)
     if (ctx.withImage && (img.state === 'stale' || img.state === 'missing')) {
-      const mid = Object.keys(details).length ? await query() : before
-      if (mid && classifyRepo(mid.repos.guardian, ctx.local.guardian.sha).state === 'ok') {
+      if (guardianOk) {
         const script = buildImageBuildScript({ dir: node.repoDir, image: ctx.local.image.name })
         const b = await ctx.ssh(node, script, { keepalive: true })
         rebuilt = b.code === 0
@@ -485,6 +557,9 @@ export async function syncNode(node, ctx) {
     const state = c.state === 'ok' && wasDrift ? 'synced' : c.state
     result[repo.key] = { ...c, state, detail: details[repo.key] ?? c.detail }
   }
+  const depsNow = after.repos.guardian?.workerDeps ?? null
+  result.guardian = foldWorkerDeps(result.guardian, depsNow, depsAttempt)
+  result.guardian = foldRootDeps(result.guardian, rootDeps, { check: ctx.check })
   const img = classifyImage(after.image, ctx.local.image.sourceHash)
   const imageState = img.state === 'ok' && rebuilt ? 'rebuilt' : img.state
   const detail = imageDetail ?? img.detail
@@ -551,6 +626,8 @@ export async function poolSync(opts, deps = {}) {
     deps.repoRoot ?? env.KOVO_SYNC_REPO ?? resolve(fileURLToPath(new URL('..', import.meta.url)))
   const guardian = await localRepo(run, guardianRoot, opts.branch)
   const foundryRoot = localFoundryRoot(env, home, guardianRoot)
+  const rootDeps = rootDepsSpec(guardian.root, guardian.sha)
+  if (rootDeps?.skipped) warnings.push(rootDeps.skipped)
   const dataDir = opts.dataDir ?? env.KOVO_DATA_DIR ?? join(home, 'guardian-data')
   const local = {
     guardian,
@@ -558,6 +635,7 @@ export async function poolSync(opts, deps = {}) {
     image: { name: image, sourceHash: await gitSha(run, guardian.root, `${guardian.sha}:worker`) },
     creds: opts.withCreds ? readLocalProfiles(dataDir, { home }) : null,
     cyberEnv: opts.withCreds ? readLocalCyberEnv(env) : null,
+    rootDeps: rootDeps?.skipped ? null : rootDeps,
   }
   const connectSec = DEFAULT_CONNECT_TIMEOUT_SEC
   const sshBase = sshOptions([`ConnectTimeout=${connectSec}`, 'BatchMode=yes'])

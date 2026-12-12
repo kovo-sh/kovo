@@ -195,6 +195,9 @@ function settleWriteMode(
     snapshotAfterControl: attestSnap(snapAfterCtl),
     variant: sealRoundExchange(core, state, variant),
     snapshotAfterProbe: attestSnap(snapAfterProbe),
+    roundExchanges: state.exchanges
+      .filter(x => x !== benignControl && x !== variant)
+      .map(x => sealRoundExchange(core, state, x)),
   })
   return relayFileBoundary(v, variant, [benignControl.exchangeId, variant.exchangeId], null)
 }

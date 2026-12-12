@@ -431,7 +431,7 @@ function preProbeControlDue(
     path: url.pathname,
     query: queryRecordOf(url),
     headers,
-    body: tryParseJson(body) ?? body,
+    body, // raw wire bytes: the shared decoder parses JSON itself and flags repeated keys
   })
   return !decoded.isReadOperation && decoded.transport !== 'next-action'
 }

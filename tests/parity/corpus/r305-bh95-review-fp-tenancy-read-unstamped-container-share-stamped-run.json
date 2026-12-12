@@ -1,0 +1,123 @@
+{
+  "id": "r305-bh95-review-fp-tenancy-read-unstamped-container-share-stamped-run",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-bh95-host-order-window-partial-stamp",
+  "description": "BH95 R3-05 independent review bypass-variant pin (partially stamped round). The prove host stamps send/done host order on every proof-round exchange except one: the tenant-B prober's acceptance of an invitation to the annotation's parent project, which carries a completion seq after the probe (and after the anon control) but no host order stamps. An unstamped exchange in a stamped run cannot be placed, so the container grant may have committed before the tenant-B read. Before BH95 `windowGrantVetoes` dropped any grant whose seq sorted after the window end. Must reject with `intervening_share_or_grant`. Clean twin: the same accept stamped as sent after the probe completed confirms; a wholly unstamped run (seq-only) also confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unplaceable prober container accept in a host-ordered round vetoes a cross-tenant read",
+    "impact": "The prober may have joined the parent project before the read, so the read may be authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unplaceable prober container accept in a host-ordered round vetoes a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"project_id\": \"proj-77\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"project_id\": \"proj-77\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prober_accept",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/proj-77/invitations/accept",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project_id\": \"proj-77\", \"organization_id\": \"tenant-b\", \"role\": \"viewer\"}",
+      "requestJson": {}
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.prober_accept.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.prober_accept.status != 200), observed: .steps.prober_accept.status, expected: \"no prober container grant overlapping the probe\" }"
+  }
+}

@@ -133,6 +133,9 @@ describe('CI gate parity + merge-batch landing guard', { concurrency: true }, ()
         'scripts/lib/node-runtime-pin.mts',
         'mise.toml',
         'scripts/test-tiers.ts',
+        // test-tiers.ts import closure (FLAKY-TESTS auto-quarantine rules).
+        'scripts/lib/flaky-auto-quarantine.mts',
+        'scripts/lib/kovo-tmpdir.mjs',
         'scripts/runtime-profile.ts',
         // runtime-profile.ts import closure (canonical kovo-paths scratch layout).
         'scripts/lib/kovo-paths.mts',

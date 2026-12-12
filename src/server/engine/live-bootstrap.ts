@@ -36,6 +36,7 @@ import {
   type V9PriorQuarantine,
 } from './live-seam-helpers.ts'
 import type { V9TurnTimeoutOverrides } from './live-turn-driver.ts'
+import type { RunHardStop } from './provider-stall-credit.ts'
 import { resolveMatrixSweepActors } from './principal-topology.ts'
 import type { ArmScopedPrincipalPolicy } from './engine-contracts.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
@@ -58,6 +59,8 @@ export interface V9LiveMetrics {
 export interface LiveRunConfig {
   readonly maxDurationMs: number
   readonly turnTimeouts: V9TurnTimeoutOverrides
+  /** The outer abort timer's hard stop the run's driver owns (CLI `--timeout-sec`); `null`: none (never clamped). */
+  readonly hardStop: RunHardStop | null
 }
 export interface RunFindingSinkSlot {
   bind(deps: Omit<Parameters<typeof createFindingSink>[0], 'storage' | 'run'>): FindingSink

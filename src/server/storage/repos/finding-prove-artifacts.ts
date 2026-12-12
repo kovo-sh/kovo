@@ -7,8 +7,12 @@
  *
  * Storage holds the canonical JSON opaquely (layer rule: storage never imports `verify/**`); the schema, its
  * serializer and fail-closed validator live in `verify/coding-prove/prove-artifact.ts`, which every reader runs.
+ * Custody is enforced here too: every blob is structurally re-redacted before the INSERT (a no-op on the
+ * serializer's already-scrubbed JSON; a caller bypassing it can never land a plaintext credential, and a script it
+ * scrubs fails the artifact's seal at load instead of replaying).
  */
 import type { DatabaseSync } from 'node:sqlite'
+import { redactJsonValue } from '../../redact.ts'
 
 /** One stored artifact: the canonical JSON its `verify/coding-prove` serializer produced. */
 export interface FindingProveArtifactRow {
@@ -36,6 +40,11 @@ function ensureSchema(client: DatabaseSync): void {
   readyClients.add(client)
 }
 
+/** The blob as persisted: canonical JSON re-serialized after the structural secret redaction (non-JSON throws). */
+function custodyScrubbedArtifactJson(artifactJson: string): string {
+  return JSON.stringify(redactJsonValue(JSON.parse(artifactJson) as unknown))
+}
+
 /** Upsert (re-confirmation of the same finding replaces its artifact with the latest confirming script). */
 export function recordFindingProveArtifact(
   client: DatabaseSync,
@@ -51,7 +60,13 @@ export function recordFindingProveArtifact(
        ON CONFLICT (run_id, finding_id) DO UPDATE SET
          version = excluded.version, artifact_json = excluded.artifact_json, created_at = excluded.created_at`,
     )
-    .run(runId, findingId, row.version, row.artifactJson, row.createdAt)
+    .run(
+      runId,
+      findingId,
+      row.version,
+      custodyScrubbedArtifactJson(row.artifactJson),
+      row.createdAt,
+    )
 }
 
 /** The finding's stored artifact row, `null` for a finding without one (every historical record). */

@@ -130,6 +130,8 @@ const CASE_IDS = [
   'bh89-compute-expr-same-exchange-operand-outside-expr-fp',
   'bh89-r305-review7-stored-eval-word-operands-fp',
   'bh89-r305-review8-same-exchange-shared-factor-sibling-fp',
+  'bh89-compute-expr-stored-date-header-id-collision-fp',
+  'bh89-r305-stored-non-record-location-header-token-fp',
 ]
 type Pin = {
   id: string

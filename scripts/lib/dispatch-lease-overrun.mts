@@ -14,6 +14,9 @@
  * sidecar directory (`tests/**`, `tests/parity/corpus/**`) is not a claim on a new uniquely named file. Every
  * other file (modified sidecars, the shared `scripts/unwired-baseline.json`, source) keeps the glob rule.
  *
+ * Companion artifacts (`classifyCompanionAdmission`, below) are admitted before this overrun rule at every landing
+ * site, PRE_ENQUEUE_CHECK or not, when no sibling node or other active registry worker holds them.
+ *
  * The ledger is owned by ONE `--dag` dispatch run (created with its deps, dropped when the run returns).
  */
 
@@ -44,6 +47,21 @@ export function isPerIdSidecarPath(file: string): boolean {
 }
 
 const isLiteralGlob = (g: string) => !/[*?[{]/.test(g)
+
+/**
+ * Whether a sibling `lease` claims `file`: an ADDED per-ID sidecar is claimed only by a literal lease entry naming
+ * it (a directory glob is no claim on a new uniquely named file); every other file keeps the glob rule.
+ */
+function siblingLeaseClaims(
+  file: string,
+  lease: readonly string[],
+  added: ReadonlySet<string>,
+  inLease: (file: string, lease: readonly string[]) => boolean,
+): boolean {
+  return added.has(file) && isPerIdSidecarPath(file)
+    ? lease.some(g => isLiteralGlob(g) && g === file)
+    : inLease(file, lease)
+}
 
 export type LeaseOverrunReason = (typeof LEASE_OVERRUN_REASON)[keyof typeof LEASE_OVERRUN_REASON]
 
@@ -114,11 +132,120 @@ export function classifyLeaseOverrun(input: LeaseOverrunInput): LeaseOverrunClas
   if (outOfLease.includes(BENCH_LEDGER_PATH)) reasons.push(LEASE_OVERRUN_REASON.benchLedger)
   const others = siblings.filter(s => s.stream !== stream)
   const seen = ledger.observedByOthers(stream)
-  const claims = (f: string, lease: readonly string[]) =>
-    added.has(f) && isPerIdSidecarPath(f)
-      ? lease.some(g => isLiteralGlob(g) && g === f)
-      : inLease(f, lease)
-  const collides = (f: string) => seen.has(f) || others.some(s => claims(f, s.lease))
+  const collides = (f: string) =>
+    seen.has(f) || others.some(s => siblingLeaseClaims(f, s.lease, added, inLease))
   if (outOfLease.some(collides)) reasons.push(LEASE_OVERRUN_REASON.sibling)
   return reasons.length ? { ok: false, reasons } : { ok: true, files: [...outOfLease] }
+}
+
+/**
+ * Companion artifacts (COORD-AUTOMATION-UPGRADES a): additive bookkeeping a leased implement job may land OUTSIDE its
+ * declared lease at ANY landing site (main train, `--target-branch`, with or without a `--dag` / PRE_ENQUEUE_CHECK),
+ * provided no other active job holds the file. Production source never qualifies: anything not listed stays strict.
+ *   - `plans/*.md`, `tests/parity/corpus/*.json`, `tests/parity/pin-signatures/*.json`
+ *   - `tests/kernel-parity-pin.test.ts`, `scripts/unwired-baseline.json`
+ *   - a test file under `tests/**` the branch ADDS (absent at the plan base)
+ *   - `scripts/kernel-manifest.json` only when the job opts into the kernel lane (`--allow-kernel` / `--kernel-review`)
+ * Any confirmation-kernel lane file stays a companion only under that kernel opt-in.
+ */
+const COMPANION_PATH_RES: readonly RegExp[] = [
+  /^plans\/[^/]+\.md$/,
+  /^tests\/parity\/corpus\/[^/]+\.json$/,
+  /^tests\/parity\/pin-signatures\/[^/]+\.json$/,
+]
+const COMPANION_FILES: ReadonlySet<string> = new Set([
+  'tests/kernel-parity-pin.test.ts',
+  'scripts/unwired-baseline.json',
+])
+const ADDED_TEST_RE = /^tests\/(?:[^/]+\/)*[^/]+\.test\.m?ts$/
+const KERNEL_MANIFEST_PATH = 'scripts/kernel-manifest.json'
+
+/** True when `file` is a companion artifact for a job (see COMPANION_PATH_RES doc). */
+export function isCompanionPath(
+  file: string,
+  { added, kernelOptIn }: { added: ReadonlySet<string>; kernelOptIn: boolean },
+): boolean {
+  if (file === KERNEL_MANIFEST_PATH) return kernelOptIn
+  if (COMPANION_FILES.has(file) || COMPANION_PATH_RES.some(re => re.test(file))) return true
+  return added.has(file) && ADDED_TEST_RE.test(file)
+}
+
+/** Why no companion could be admitted at all (fail closed: every file keeps the strict lease rule). */
+export const COMPANION_ADMISSION_BLOCK = Object.freeze({
+  dagUnknown: 'dag_siblings_unknown',
+  registryUnreadable: 'active_registry_unreadable',
+  kernelManifestUnreadable: 'kernel_manifest_unreadable',
+})
+export type CompanionAdmissionBlock =
+  (typeof COMPANION_ADMISSION_BLOCK)[keyof typeof COMPANION_ADMISSION_BLOCK]
+
+export interface CompanionAdmissionInput {
+  readonly stream: string
+  readonly outOfLease: readonly string[]
+  /** The other DAG nodes and their declared leases; null when the landing site does not know its DAG. */
+  readonly siblings: readonly SiblingLease[] | null
+  /** Files other streams of this DAG run were observed touching (empty outside a `--dag` run). */
+  readonly observedByOthers: ReadonlySet<string>
+  /** file -> active registry workers whose worktree changes touch it; null when the registry is unreadable. */
+  readonly activeHolds: ReadonlyMap<string, readonly string[]> | null
+  /** Kernel-lane files among `outOfLease`, or null when the kernel manifest could not be read. */
+  readonly kernelFiles: readonly string[] | null
+  /** The job carries `--allow-kernel` or `--kernel-review`. */
+  readonly kernelOptIn: boolean
+  /** Files among `outOfLease` absent at the plan base. */
+  readonly added: ReadonlySet<string>
+  readonly inLease: (file: string, lease: readonly string[]) => boolean
+}
+
+export interface CompanionHold {
+  readonly file: string
+  readonly holders: readonly string[]
+}
+
+export interface CompanionAdmission {
+  /** Unheld companion files that may land outside the lease. */
+  readonly admitted: readonly string[]
+  /** Companion files another active job holds (they stay out-of-lease). */
+  readonly held: readonly CompanionHold[]
+  /** Every out-of-lease file NOT admitted (held companions + non-companions), for the strict / overrun rule. */
+  readonly rest: readonly string[]
+  readonly blocked: CompanionAdmissionBlock | null
+}
+
+/** Split an out-of-lease set into admitted companions and the rest (which keeps every existing lease rule). */
+export function classifyCompanionAdmission(input: CompanionAdmissionInput): CompanionAdmission {
+  const { stream, outOfLease, siblings, observedByOthers, activeHolds, kernelFiles } = input
+  const { kernelOptIn, added, inLease } = input
+  const block = (blocked: CompanionAdmissionBlock): CompanionAdmission => ({
+    admitted: [],
+    held: [],
+    rest: [...outOfLease],
+    blocked,
+  })
+  if (siblings === null) return block(COMPANION_ADMISSION_BLOCK.dagUnknown)
+  if (kernelFiles === null) return block(COMPANION_ADMISSION_BLOCK.kernelManifestUnreadable)
+  if (activeHolds === null) return block(COMPANION_ADMISSION_BLOCK.registryUnreadable)
+  const kernel = new Set(kernelFiles)
+  const others = siblings.filter(s => s.stream !== stream)
+  const admitted: string[] = []
+  const held: CompanionHold[] = []
+  const rest: string[] = []
+  for (const file of outOfLease) {
+    const companion =
+      isCompanionPath(file, { added, kernelOptIn }) && (kernelOptIn || !kernel.has(file))
+    if (!companion) {
+      rest.push(file)
+      continue
+    }
+    const holders = [
+      ...others.filter(s => siblingLeaseClaims(file, s.lease, added, inLease)).map(s => s.stream),
+      ...(observedByOthers.has(file) ? ['dag-observed'] : []),
+      ...(activeHolds.get(file) ?? []),
+    ]
+    if (holders.length) {
+      held.push({ file, holders: [...new Set(holders)] })
+      rest.push(file)
+    } else admitted.push(file)
+  }
+  return { admitted, held, rest, blocked: null }
 }

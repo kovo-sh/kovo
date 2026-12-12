@@ -329,6 +329,7 @@
     "src/server/probes/**": "discovery",
     "src/server/proof-kernel/boolean-differential.ts": "kernel",
     "src/server/proof-kernel/control-legitimacy.ts": "kernel",
+    "src/server/proof-kernel/control-object-address.ts": "kernel",
     "src/server/proof-kernel/index.ts": "kernel",
     "src/server/proof-kernel/json-leaf-path.ts": "kernel",
     "src/server/proof-kernel/owner-binding.ts": "kernel",

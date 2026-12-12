@@ -657,7 +657,7 @@ await kovo.get(a.id, '/fixture-a/payouts', { role: 'afterRead' })`,
     note:
       "mode = the delay mechanism; kovo.mint('timingDose', { unitSeconds }) returns a dose handle sent in ONE " +
       'request (dose 0); the host replays that request over a randomized interleaved 0 / u / 2u dose schedule ' +
-      'and times every trial itself.',
+      'and times every trial itself. The zero-dose baseline (same request, no handle) is required.',
     modes: (
       [
         ['timing_dose_mysql_sleep', 'mysql_sleep'],
@@ -669,7 +669,8 @@ await kovo.get(a.id, '/fixture-a/payouts', { role: 'afterRead' })`,
     ).map(([id, mode]) => ({
       spec: `${id} ${mode} | timingDose | probe`,
       ex: `const d = kovo.mint('timingDose', { unitSeconds: 2, mechanism: '${mode}' })
-await kovo.get(a.id, '/fixture-b/report', { query: { id: '1' + d }, role: 'probe' })`,
+await kovo.get(a.id, '/fixture-b/report', { query: { id: '1' }, role: 'baseline' })
+await kovo.get(a.id, '/fixture-b/report', { query: { id: '1 ' + d }, role: 'probe' }) // d inside the ${mode} delay call`,
     })),
   },
   {

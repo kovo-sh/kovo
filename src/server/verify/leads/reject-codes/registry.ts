@@ -1,0 +1,83 @@
+/**
+ * Deterministic aggregation of the per-oracle reject-code registries. `reject-lattice.ts` and
+ * `refuted-reject-codes.ts` merge their tables from here; a new oracle family adds one module and one line below.
+ * Pure, synchronous, no I/O. Load fails closed (throws) if any code is registered twice, because a duplicate would make
+ * its classification depend on merge order.
+ */
+import { ANTI_ABUSE_REJECT_CODES } from './anti-abuse.ts'
+import { AUTH_STATE_MACHINE_REJECT_CODES } from './auth-state-machine.ts'
+import { BROWSER_REJECT_CODES } from './browser.ts'
+import { COMPUTE_EXPR_REJECT_CODES } from './compute-expr.ts'
+import { CONSERVATION_REJECT_CODES } from './conservation.ts'
+import { FILE_BOUNDARY_REJECT_CODES } from './file-boundary.ts'
+import { HEADER_CONTRACT_REJECT_CODES } from './header-contract.ts'
+import { HOST_REJECT_CODES } from './host.ts'
+import { IDENTITY_BINDING_REJECT_CODES } from './identity-binding.ts'
+import { OOB_REJECT_CODES } from './oob.ts'
+import { PROTOCOL_STATE_REJECT_CODES } from './protocol-state.ts'
+import { QUERY_DIFFERENTIAL_REJECT_CODES } from './query-differential.ts'
+import { RBAC_REJECT_CODES } from './rbac.ts'
+import { SCA_REJECT_CODES } from './sca.ts'
+import { SHARED_REJECT_CODES } from './shared.ts'
+import { SIGNED_URL_REJECT_CODES } from './signed-url.ts'
+import { TEMPORAL_REVOCATION_REJECT_CODES } from './temporal-revocation.ts'
+import { TENANCY_REJECT_CODES } from './tenancy.ts'
+import { TIMING_DOSE_REJECT_CODES } from './timing-dose.ts'
+import type { OracleRejectCodes, RejectCodeTable } from './types.ts'
+import { UNIVERSAL_IMPACT_REJECT_CODES } from './universal-impact.ts'
+import { XFF_RATELIMIT_REJECT_CODES } from './xff-ratelimit.ts'
+
+const TABLES: readonly RejectCodeTable[] = ['kernel', 'host', 'refuted']
+
+/** Throws unless registry ids are unique and every code appears in exactly one table of exactly one registry. */
+export function assertRejectCodeRegistriesDisjoint(registries: readonly OracleRejectCodes[]): void {
+  const ids = new Set<string>()
+  const owner = new Map<string, string>()
+  const dups: string[] = []
+  for (const r of registries) {
+    if (ids.has(r.registry)) dups.push(`registry id ${r.registry}`)
+    ids.add(r.registry)
+    for (const table of TABLES) {
+      for (const code of Object.keys(r[table])) {
+        const at = `${r.registry}.${table}`
+        const prior = owner.get(code)
+        if (prior !== undefined) dups.push(`${code} (${prior}, ${at})`)
+        else owner.set(code, at)
+      }
+    }
+  }
+  if (dups.length > 0) throw new Error(`reject-code registries overlap: ${dups.join('; ')}`)
+}
+
+/** Every registry, in fixed id order (the merge order; disjointness makes it observationally irrelevant). */
+export const ORACLE_REJECT_CODE_REGISTRIES: readonly OracleRejectCodes[] = Object.freeze([
+  ANTI_ABUSE_REJECT_CODES,
+  AUTH_STATE_MACHINE_REJECT_CODES,
+  BROWSER_REJECT_CODES,
+  COMPUTE_EXPR_REJECT_CODES,
+  CONSERVATION_REJECT_CODES,
+  FILE_BOUNDARY_REJECT_CODES,
+  HEADER_CONTRACT_REJECT_CODES,
+  HOST_REJECT_CODES,
+  IDENTITY_BINDING_REJECT_CODES,
+  OOB_REJECT_CODES,
+  PROTOCOL_STATE_REJECT_CODES,
+  QUERY_DIFFERENTIAL_REJECT_CODES,
+  RBAC_REJECT_CODES,
+  SCA_REJECT_CODES,
+  SHARED_REJECT_CODES,
+  SIGNED_URL_REJECT_CODES,
+  TEMPORAL_REVOCATION_REJECT_CODES,
+  TENANCY_REJECT_CODES,
+  TIMING_DOSE_REJECT_CODES,
+  UNIVERSAL_IMPACT_REJECT_CODES,
+  XFF_RATELIMIT_REJECT_CODES,
+])
+
+assertRejectCodeRegistriesDisjoint(ORACLE_REJECT_CODE_REGISTRIES)
+
+/** One lattice table merged across every registry (frozen; keys in registry order, then module order). */
+export function mergeRejectCodeTable<T extends RejectCodeTable>(table: T): OracleRejectCodes[T] {
+  const entries = ORACLE_REJECT_CODE_REGISTRIES.flatMap(r => Object.entries(r[table]))
+  return Object.freeze(Object.fromEntries(entries)) as OracleRejectCodes[T]
+}

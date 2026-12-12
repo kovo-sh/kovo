@@ -12,9 +12,10 @@
  * HTTP redirect / deny status at its own top level (`header('Location: ...')`, `header('HTTP/1.1 403 ...')`) natively
  * or through a call whose every in-repo declaration does so at its body's top level, and (3) nothing operative follows
  * the `if` / `else` in its entrypoint scope: the next sibling statement (trailing declarations skipped) is a bare
- * leave (`break` / `continue` / `exit` / `die` / call-free `return`), or there is none and the guard sits in no dispatch
- * branch (it ends its file or function scope). A sibling statement after the `if` / `else`, or falling out of a dispatch
- * branch, runs for the denied principal too: the guard is `vacuous_guard`.
+ * leave (`break` / `continue` / `exit` / `die` / call-free `return`), or there is none and the `if` sits directly in its
+ * file or function scope (no enclosing dispatch / `try` / branch block). A sibling statement after the `if` / `else`, or
+ * falling out of any enclosing block (a dispatch arm, a `try` body: control resumes past it), runs for the denied
+ * principal too: the guard is `vacuous_guard`.
  */
 import type { RepoPolicyContext } from './cam-guard-polyglot-linkage.ts'
 import { opaqueRole } from './cam-guard-role-operands.ts'
@@ -175,21 +176,21 @@ function elseArmGuards(policy: RepoPolicyContext, s: PhpStructure, g: PhpPrincip
         const decls = phpDeclarations(policy, name)
         return decls.length > 0 && decls.every(d => bodyRedirects(d.source, d.line))
       }))
-  return redirects && nothingFollows(s, ifStmt, g.dispatch.length > 0)
+  return redirects && nothingFollows(s, ifStmt)
 }
 
 /**
  * True when the first operative sibling after `stmt` in its own block is a bare leave (see module doc). A statement
  * of another arm / case of the enclosing `if` / `switch` is never a sibling: control leaves the arm past it.
  */
-function nothingFollows(s: PhpStructure, stmt: Placed, inDispatch: boolean): boolean {
+function nothingFollows(s: PhpStructure, stmt: Placed): boolean {
   const { code } = s.masked
   for (const p of [...s.placed].sort((a, b) => a.span[0] - b.span[0])) {
     if (p.block !== stmt.block || p.span[0] < stmt.span[1]) continue
     const text = code.slice(p.span[0], p.span[1]).trim()
     if (!DECL_HEAD_RE.test(text)) return LEAVE_STMT_RE.test(text)
   }
-  return !inDispatch
+  return stmt.frames.length === 0
 }
 
 /** True when the predicate reads the session principal (see module doc). */

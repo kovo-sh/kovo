@@ -56,3 +56,13 @@ export function supersededRevisionDetail(
     runScopeRevision: fresh.scopeRevision,
   }
 }
+
+/**
+ * Release a run's single-owner task slot (a `RunOrchestrationStateStore.mapView` projection, the one source of truth
+ * for which task holds the run) only while `owner` still holds it. A task settling after its run was disposed (drain
+ * timeout) or resumed must never evict the successor that now owns the slot, or the next wake starts a duplicate.
+ */
+export function releaseOwnedTaskSlot<V>(slots: Map<string, V>, runId: string, owner: V): boolean {
+  if (slots.get(runId) !== owner) return false
+  return slots.delete(runId)
+}

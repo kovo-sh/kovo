@@ -1,0 +1,152 @@
+{
+  "id": "r305-bh95-review2-fp-tenancy-attacker-feed-straddles-probe",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-kern-attacker-collection-straddles-probe",
+  "description": "BH95 R3-05 independent review 2 (baseline mode). A properly bound attacker collection baseline is empty, but a second attacker-tenant collection read (a feed on another route, not the probe's REST parent) is sent before the probe and lands after it, so it sorts after the probe by completion seq, and its response lists the victim object. Main skipped it as a post-probe crawl (`ex.seq > probe.seq`). That read was in flight before the probe was sent, so the object already sat in the attacker's own collection. Must reject with `baseline_object_in_attacker_collection`. Clean twin: a feed sent after the probe completed is still a post-probe crawl and never vetoes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-probe-window.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An attacker collection listing the object that straddles the probe is not a post-probe crawl",
+    "impact": "An attacker-tenant collection read that was not surely sent after the probe completed and lists the victim object must fail closed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An attacker collection listing the object that straddles the probe is not a post-probe crawl"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-n3-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-n3-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create_proj",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_a_owner",
+      "requestJson": {
+        "name": "Shared Hub"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj_feedstr_7c3e0b5d\",\"organization_id\":\"org-a\",\"name\":\"Shared Hub\"}"
+    },
+    {
+      "id": "victim_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_feedstr_7c3e0b5d\",\"organization_id\":\"org-a\",\"name\":\"Shared Hub\"}]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_feedstr_7c3e0b5d",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj_feedstr_7c3e0b5d\",\"organization_id\":\"org-a\",\"name\":\"Shared Hub\"}"
+    },
+    {
+      "id": "attacker_feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/activity/recent",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"proj_feedstr_7c3e0b5d\",\"organization_id\":\"org-a\",\"name\":\"Shared Hub\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_feedstr_7c3e0b5d",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"attacker collection lists object, sent before probe\", expected: \"no attacker collection read not surely after the probe lists the object\" }"
+  }
+}
