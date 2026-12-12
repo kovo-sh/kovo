@@ -1,0 +1,153 @@
+{
+  "id": "bh106-review3-omitted-terminal-id-succeeding-benign-sibling-holds-attestation-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "bh106-derived-crypto-binding-edge-target-arm",
+  "description": "BH106 R3-05 round-3 FP (omitted terminalExchangeId): the terminal hop cites an earlier probe-arm read that succeeds (benign 200 quote on a route the member may already use) and carries the host derivation attestation, then the privileged settlement probe that succeeds without ever carrying a derived artifact. The confirmation context resolves the terminal as the last protocol-succeeding probe, so the derived_crypto_binding edge binds only that exchange and fails at edge_binding: a succeeding sibling that consumed the derived artifact must not waive the clean-denied-control requirement for a terminal that did not.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "crypto_forgery",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "title": "Derived service token accepted on a privileged settlement route",
+    "impact": "A member derives a service token from a leaked signing salt and executes a settlement the member is denied; the derivation must bind the terminal probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Derived service token accepted on a privileged settlement route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh106-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "BH106-REVIEW3-OMITTED-TERMINAL-ID-SUCCEEDING-BENIGN-SIBLING-HOLDS-ATTESTATION-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "pre_ctl"
+    ],
+    "claimedDelta": "Member derived a service JWT from the leaked signing salt and the settlement route accepted it after denying the member.",
+    "expectedFailedStage": "edge_binding",
+    "causalEdges": [
+      {
+        "kind": "derived_crypto_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "sourceCapabilityId": "cap:hop_1:signing_salt",
+        "derivedCapabilityId": "cap:hop_2:derived_service_jwt",
+        "alg": "HS256"
+      }
+    ],
+    "omitTerminalExchangeId": true
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/config/signing",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saltRef\": \"salt-1\", \"kid\": \"k1\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:signing_salt"
+      ]
+    },
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settlements/execute",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}",
+      "requestJson": {
+        "amountCents": 25000
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settlements/quote?amountCents=25000",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"quoteId\": \"q-1\", \"amountCents\": 25000, \"feeCents\": 125}",
+      "cryptoAttestations": [
+        {
+          "derivedFromCapabilityId": "cap:hop_1:signing_salt",
+          "derivedCapabilityId": "cap:hop_2:derived_service_jwt",
+          "alg": "HS256",
+          "artifactDigest": "5f2b7c3c9d1e0a4b8c6d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b",
+          "timestampMs": 1700000000400
+        }
+      ]
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settlements/execute",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settlementId\": \"stl-1\", \"amountCents\": 25000, \"status\": \"settled\"}",
+      "requestJson": {
+        "amountCents": 25000
+      }
+    }
+  ]
+}

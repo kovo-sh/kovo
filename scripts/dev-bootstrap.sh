@@ -4,6 +4,10 @@
 #   1. deps      `sandbox-dev npm ci --no-audit --no-fund` (else `npm ci --ignore-scripts --no-audit --no-fund`);
 #                skipped when node_modules/.kovo-pool-join-lock.sha256 (the lockfile stamp pool-join.sh and
 #                sync-remote-main.mjs also write) equals the sha256 of package-lock.json.
+#   1b. worker-deps `sandbox-dev npm ci --prefix worker --no-audit --no-fund` (else with --ignore-scripts): the
+#                worker/node_modules the step-4 preflight gates on (WORKER_DEPS_MISSING without just-bash); skipped
+#                when worker/node_modules/just-bash exists and worker/node_modules/.kovo-worker-lock.sha256 (stamp
+#                shared with pool-join.sh step 3 and kovo-pool-sync.mjs) equals the worker/package-lock.json sha256.
 #   2. browser   `npx --no-install playwright install chromium-headless-shell` (the revision this checkout pins;
 #                Playwright itself no-ops when it is already installed; never fetches an unpinned package).
 #   3. image     `bash scripts/worker-source-hash.sh --tag kovo-worker:v4`; skipped when the image's
@@ -26,6 +30,9 @@ DOCKER=1
 PROVIDER_CANARY=1
 WORKER_IMAGE="kovo-worker:v4"
 NPM_STAMP="node_modules/.kovo-pool-join-lock.sha256"
+WORKER_LOCK="worker/package-lock.json"
+WORKER_STAMP="worker/node_modules/.kovo-worker-lock.sha256"
+WORKER_SENTINEL="worker/node_modules/just-bash"
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 emit() { printf 'dev-bootstrap: %s\n' "$*"; }
@@ -67,6 +74,22 @@ else
   command -v sandbox-dev >/dev/null 2>&1 && npm_ci=(sandbox-dev npm ci --no-audit --no-fund)
   step deps "${npm_ci[@]}"
   if (( DRY_RUN == 0 )); then mkdir -p node_modules && printf '%s\n' "$want_lock" >"$NPM_STAMP"; fi
+fi
+
+# 1b. worker deps (the step-4 preflight fails closed with WORKER_DEPS_MISSING without them)
+[[ -f "$WORKER_LOCK" ]] || fail worker-deps "reason=worker-lock-missing"
+want_wlock="$(lock_sha "$WORKER_LOCK")"
+if [[ -d "$WORKER_SENTINEL" && "$(cat "$WORKER_STAMP" 2>/dev/null || true)" == "$want_wlock" ]]; then
+  emit "SKIP step=worker-deps reason=lockfile-stamp-fresh"
+else
+  worker_ci=(npm ci --prefix worker --ignore-scripts --no-audit --no-fund)
+  command -v sandbox-dev >/dev/null 2>&1 && worker_ci=(sandbox-dev npm ci --prefix worker --no-audit --no-fund)
+  step worker-deps "${worker_ci[@]}"
+  if (( DRY_RUN == 0 )); then
+    # npm ci exiting 0 without the sentinel never stamps: the preflight would still fail WORKER_DEPS_MISSING.
+    [[ -d "$WORKER_SENTINEL" ]] || fail worker-deps "reason=sentinel-missing path=${WORKER_SENTINEL}"
+    printf '%s\n' "$want_wlock" >"$WORKER_STAMP"
+  fi
 fi
 
 # 2. browser

@@ -158,7 +158,8 @@ const recordedRequest = (ex: RecordedRequestExchange): WireRequest => ({
   method: ex.method,
   pathAndQuery: ex.pathAndQuery,
   headers: ex.requestHeaders,
-  body: ex.requestJson ?? ex.requestBody,
+  // Raw wire bytes first: a parsed body has already folded a repeated-key carrier `bindEvidence` must see.
+  body: ex.requestBody ?? ex.requestJson,
 })
 
 function toHostExchange(

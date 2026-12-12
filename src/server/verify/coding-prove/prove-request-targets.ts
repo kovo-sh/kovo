@@ -20,6 +20,7 @@ import {
   walkJsonBfs,
 } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
+import { queryPairsOfPathAndQuery, wireRequestBodyOf } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
 
@@ -29,8 +30,12 @@ const protocolRequestOf = (ex: RecordedProveExchange): ProtocolRequestInput => (
   path: ex.path,
   query: ex.query,
   headers: ex.requestHeaders,
-  body: ex.requestJson ?? ex.requestBody,
+  body: wireRequestBodyOf(ex),
 })
+
+/** Every query value the wire request carried, repeated keys included, in wire order. */
+const queryValuesOf = (ex: RecordedProveExchange): string[] =>
+  queryPairsOfPathAndQuery(ex.pathAndQuery).map(([, v]) => v)
 
 /** The shared protocol decoder's view of a recorded exchange (`next-action` / GraphQL / tRPC / REST). */
 export const decodedRequestOf = (ex: RecordedProveExchange) =>
@@ -72,7 +77,7 @@ function decodedArgTargets(ex: RecordedProveExchange): readonly string[] {
 /** The values an exchange's request targets: path segments, query values, JSON string leaves, decoded args. */
 export const requestTargetsOf = (ex: RecordedProveExchange): string[] => [
   ...pathSegmentsOf(ex.path),
-  ...Object.values(ex.query),
+  ...queryValuesOf(ex),
   ...requestStringLeaves(ex),
   ...decodedArgTargets(ex),
 ]
@@ -153,7 +158,7 @@ export function secondaryFkModeNote(
 ): string {
   if (!isTenantAttributedActor(probe)) return ''
   const bodyLeaves = new Set(requestStringLeaves(probe))
-  const targeted = new Set([...pathSegmentsOf(probe.path), ...Object.values(probe.query)])
+  const targeted = new Set([...pathSegmentsOf(probe.path), ...queryValuesOf(probe)])
   for (const owner of exchanges) {
     if (owner.seq >= probe.seq || !isTenantAttributedActor(owner) || !isHttp2xx(owner.status))
       continue

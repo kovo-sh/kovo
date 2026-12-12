@@ -260,7 +260,8 @@ export function readLeaseSnapshot(opts = {}) {
 }
 
 /**
- * Fold leases into pool-scheduler's inflightByNode shape ({ [node]: { cores, ramGb, jobs } }) with THE shared
+ * Fold leases into pool-scheduler's inflightByNode shape ({ [node]: { cores, ramGb, jobs, gates } }; `gates` = live
+ * GATE_JOB_KINDS leases, read by the per-node gate cap) with THE shared
  * turbo model (pool-headroom `leaseInflight`: 45s decay-only CPU launch reservation, RAM ramp residual, I/O-bound
  * 0.5 core / 2 GiB `claude` billing), so pool-daemon, run-batch, warm-farm-placement and `pick` agree on headroom.
  * The pre-turbo per-caller `weight` override is retired: extra arguments are ignored.

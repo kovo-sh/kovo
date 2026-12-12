@@ -10,7 +10,9 @@
  * node home) and the real rsync: a node lacking the pinned `chromium_headless_shell-<rev>` receives it from the local
  * Playwright cache, a failing node preflight fails the sync closed, and a node with no browser anywhere is refused.
  * The Docker-enabled preflight leg runs against a `docker` PATH shim (image present / absent), the per-run FS sentinel
- * is pinned 0444 under umask 0077, and `scripts/dev-bootstrap.sh` runs end to end against PATH shims + stub scripts.
+ * is pinned 0444 under umask 0077, and `scripts/dev-bootstrap.sh` runs end to end against PATH shims + stub scripts,
+ * once against the real preflight: a fresh checkout's bootstrap must install `worker/node_modules` before the
+ * preflight's WORKER_DEPS_MISSING gate (pmr-38729197b9e2).
  *
  * Defensive QA verification only: temp dirs, benign canary contents, no external network.
  */
@@ -465,8 +467,15 @@ const BOOTSTRAP_SH = join(REPO_ROOT, 'scripts/dev-bootstrap.sh')
 /**
  * A copy of dev-bootstrap.sh in a fake checkout with recording stub scripts, PATH = shim bin (npm, npx, docker,
  * sandbox-dev as requested) + a tools dir holding only the coreutils/node the script needs (no host docker/npm leaks).
+ * The npm shim materializes worker/node_modules/just-bash for `--prefix worker` unless FAKE_WORKER_NPM_EMPTY=1.
+ * `realPreflight` copies the real preflight script (its `../src` imports resolve through a src symlink) so the
+ * WORKER_DEPS_MISSING gate checks this fake checkout.
  */
-function bootstrapFixture(t: TestContext, shims: readonly ('docker' | 'sandbox-dev')[]) {
+function bootstrapFixture(
+  t: TestContext,
+  shims: readonly ('docker' | 'sandbox-dev')[],
+  { realPreflight = false } = {},
+) {
   const root = tempDir(t, 'kovo-dev-bootstrap-')
   const [repo, bin, tools] = ['repo', 'bin', 'tools'].map(d => join(root, d)) as [
     string,
@@ -476,6 +485,8 @@ function bootstrapFixture(t: TestContext, shims: readonly ('docker' | 'sandbox-d
   for (const d of [join(repo, 'scripts'), bin, tools]) mkdirSync(d, { recursive: true })
   copyFileSync(BOOTSTRAP_SH, join(repo, 'scripts', 'dev-bootstrap.sh'))
   writeFileSync(join(repo, 'package-lock.json'), '{"lockfileVersion":3}\n')
+  mkdirSync(join(repo, 'worker'))
+  writeFileSync(join(repo, 'worker', 'package-lock.json'), '{"lockfileVersion":3,"name":"w"}\n')
   const log = join(root, 'calls.log')
   const rec = `echo "$(basename "$0") $*" >> ${JSON.stringify(log)}`
   writeFileSync(
@@ -486,11 +497,22 @@ function bootstrapFixture(t: TestContext, shims: readonly ('docker' | 'sandbox-d
     `process.getBuiltinModule('node:fs').appendFileSync(${JSON.stringify(log)}, ` +
     `[${JSON.stringify(name)}, ...process.argv.slice(2)].join(' ') + '\\n')\n` +
     `process.exitCode = Number(process.env.FAKE_${name.replace(/\W/g, '_').toUpperCase()}_RC ?? 0)\n`
-  writeFileSync(join(repo, 'scripts', 'preflight-node-capabilities.ts'), nodeStub('node-preflight'))
+  if (realPreflight) {
+    copyFileSync(PREFLIGHT, join(repo, 'scripts', 'preflight-node-capabilities.ts'))
+    symlinkSync(join(REPO_ROOT, 'src'), join(repo, 'src'))
+  } else
+    writeFileSync(
+      join(repo, 'scripts', 'preflight-node-capabilities.ts'),
+      nodeStub('node-preflight'),
+    )
   writeFileSync(join(repo, 'scripts', 'preflight-provider-canary.mjs'), nodeStub('provider'))
   const shim = (name: string, body: string) =>
     writeFileSync(join(bin, name), `#!/bin/sh\n${rec}\n${body}\n`, { mode: 0o755 })
-  shim('npm', 'exit 0')
+  shim(
+    'npm',
+    'case " $* " in *" --prefix worker "*) [ "$FAKE_WORKER_NPM_EMPTY" = 1 ] || ' +
+      'mkdir -p worker/node_modules/just-bash ;; esac\nexit 0',
+  )
   shim('npx', 'exit 0')
   if (shims.includes('sandbox-dev')) shim('sandbox-dev', 'exec "$@"')
   if (shims.includes('docker'))
@@ -535,16 +557,19 @@ describe('dev-bootstrap.sh', () => {
       first.lines.map(l => l.replace(/ sec=\d+$/, '')),
       [
         'dev-bootstrap: OK step=deps',
+        'dev-bootstrap: OK step=worker-deps',
         'dev-bootstrap: OK step=browser',
         'dev-bootstrap: OK step=image',
         'dev-bootstrap: OK step=node',
         'dev-bootstrap: OK step=provider',
-        'dev-bootstrap: DONE ran=5 dry_run=0',
+        'dev-bootstrap: DONE ran=6 dry_run=0',
       ],
     )
     assert.deepEqual(first.calls, [
       'sandbox-dev npm ci --no-audit --no-fund',
       'npm ci --no-audit --no-fund',
+      'sandbox-dev npm ci --prefix worker --no-audit --no-fund',
+      'npm ci --prefix worker --no-audit --no-fund',
       'npx --no-install playwright install chromium-headless-shell',
       'worker-source-hash.sh --print-hash',
       'docker image inspect -f {{ index .Config.Labels "kovo.worker.source_hash" }} kovo-worker:v4',
@@ -555,12 +580,18 @@ describe('dev-bootstrap.sh', () => {
     const sha = spawnSync('sha256sum', [join(fx.repo, 'package-lock.json')], { encoding: 'utf8' })
     const stamp = join(fx.repo, 'node_modules', '.kovo-pool-join-lock.sha256')
     assert.equal(readFileSync(stamp, 'utf8'), `${sha.stdout.split(' ')[0]}\n`)
+    const wsha = spawnSync('sha256sum', [join(fx.repo, 'worker', 'package-lock.json')], {
+      encoding: 'utf8',
+    })
+    const wstamp = join(fx.repo, 'worker', 'node_modules', '.kovo-worker-lock.sha256')
+    assert.equal(readFileSync(wstamp, 'utf8'), `${wsha.stdout.split(' ')[0]}\n`)
 
     const again = fx.run({ FAKE_IMAGE_HASH: 'a'.repeat(40) })
     assert.equal(again.status, 0, again.stdout + again.stderr)
     assert.equal(again.lines[0], 'dev-bootstrap: SKIP step=deps reason=lockfile-stamp-fresh')
+    assert.equal(again.lines[1], 'dev-bootstrap: SKIP step=worker-deps reason=lockfile-stamp-fresh')
     assert.equal(
-      again.lines[2],
+      again.lines[3],
       `dev-bootstrap: SKIP step=image reason=source-hash-fresh image=kovo-worker:v4 hash=${'a'.repeat(12)}`,
     )
     assert.equal(again.lines.at(-1), 'dev-bootstrap: DONE ran=3 dry_run=0')
@@ -600,6 +631,7 @@ describe('dev-bootstrap.sh', () => {
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.deepEqual(r.lines, [
       'dev-bootstrap: PLAN step=deps cmd=npm ci --ignore-scripts --no-audit --no-fund',
+      'dev-bootstrap: PLAN step=worker-deps cmd=npm ci --prefix worker --ignore-scripts --no-audit --no-fund',
       'dev-bootstrap: PLAN step=browser cmd=npx --no-install playwright install chromium-headless-shell',
       'dev-bootstrap: PLAN step=image cmd=bash scripts/worker-source-hash.sh --tag kovo-worker:v4',
       'dev-bootstrap: PLAN step=node cmd=node scripts/preflight-node-capabilities.ts',
@@ -608,8 +640,42 @@ describe('dev-bootstrap.sh', () => {
     ])
     assert.ok(!r.calls.some(c => /npm|npx|--tag|preflight|provider/.test(c)), r.calls.join('\n'))
     assert.ok(!existsSync(join(fx.repo, 'node_modules')))
+    assert.ok(!existsSync(join(fx.repo, 'worker', 'node_modules')))
     const bad = fx.run({}, '--bogus')
     assert.equal(bad.status, 2)
     assert.match(bad.stderr, /unknown argument: --bogus/)
+  })
+
+  test('fresh checkout: worker deps land before the real preflight WORKER_DEPS_MISSING gate', t => {
+    const fx = bootstrapFixture(t, [], { realPreflight: true })
+    const r = fx.run({}, '--no-docker', '--no-provider-canary')
+    assert.ok(
+      r.lines.some(l => /^dev-bootstrap: OK step=worker-deps sec=\d+$/.test(l)),
+      r.stdout + r.stderr,
+    )
+    assert.ok(existsSync(join(fx.repo, 'worker', 'node_modules', 'just-bash')))
+    // The real preflight ran in this checkout; the browser leg may fail on hosts without the headless shell, but the
+    // worker-deps gate must pass (it failed every fresh-clone bootstrap before the worker-deps step existed).
+    assert.match(r.stderr, /^preflight-node-capabilities: workerDeps PASS$/m, r.stderr)
+    assert.doesNotMatch(r.stderr, /WORKER_DEPS_MISSING/)
+  })
+
+  test('worker-deps fails closed: no sentinel after npm ci, or no worker lockfile; nothing stamped', t => {
+    const fx = bootstrapFixture(t, ['docker'])
+    const empty = fx.run({ FAKE_WORKER_NPM_EMPTY: '1' })
+    assert.equal(empty.status, 1, empty.stdout + empty.stderr)
+    assert.equal(
+      empty.lines.at(-1),
+      'dev-bootstrap: FAILED step=worker-deps reason=sentinel-missing path=worker/node_modules/just-bash',
+    )
+    assert.ok(!existsSync(join(fx.repo, 'worker', 'node_modules', '.kovo-worker-lock.sha256')))
+    assert.ok(!empty.calls.some(c => /^npx|node-preflight/.test(c)), empty.calls.join('\n'))
+    rmSync(join(fx.repo, 'worker', 'package-lock.json'))
+    const noLock = fx.run({})
+    assert.equal(noLock.status, 1)
+    assert.equal(
+      noLock.lines.at(-1),
+      'dev-bootstrap: FAILED step=worker-deps reason=worker-lock-missing',
+    )
   })
 })
