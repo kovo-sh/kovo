@@ -98,6 +98,10 @@
   residuals; the clean twins `bh84-role-mint-third-party-written-field-tp`, `bh74-role-mint-third-party-volatile-query-tp`
   and `bfla-vertical-tp` still confirm. Bypass-variant pin: `bh84-review10-role-mint-third-party-pending-grant-subresource-view-fp`
   (a pending grant read through a sub-resource; confirms on main and on the first cut, rejected now).
+- R3-05 review (round 11, independent `claude-opus-5-5` session): APPROVE. The diff only narrows the pass (the new
+  `observedReadKey` is strictly finer than main's `epKeyOf` key). Bypass-variant pin:
+  `bh84-review11-role-mint-third-party-case-only-baseline-delta-fp` (the observer baseline differs from the requested
+  role only by case; confirms on main, rejected now).
 - Every `bh84-*-fp` corpus pin confirms on main and rejects after the fix, except
   `bh84-review5-role-mint-third-party-volatile-query-revision-view-fp`: main's pairing key kept the `version` value, so
   it guards against a regression introduced by an intermediate cut (round 4) and rejects on both.
