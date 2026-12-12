@@ -539,12 +539,20 @@ function adoptDocumentOf(
 }
 
 /**
+ * `kovo.adopt` refusal guidance for a server-derived value carrying a minted handle (a slug the server built from a
+ * minted title): passing the handle cannot name that object, so the next step is a mint-free slug source or the id.
+ */
+const MINTED_DERIVED_VALUE_HINT =
+  'server-derived value embeds a minted handle; keep mints out of slug-source fields (title/name) or adopt /id'
+
+/**
  * `kovo.adopt(exchange, pointer, options)`: the scalar at `pointer` of a recorded authenticated, tenant-attributed
  * response of this round (its JSON body, or its created-object `Location` per {@link adoptDocumentOf}). A value
  * carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption never leaks a minted secret into
  * the script realm. Both refusals say what to do next: a response the host could not parse as structured JSON
  * reports its actual `Content-Type` (and a `201` `Location` it could adopt instead), and a minted value says to omit
- * `kovo.adopt` because the minted handle already names the object under host custody.
+ * `kovo.adopt` for the bare handle, or, for a server-derived value such as a `<id>-<slugified-title>` slug built from a
+ * minted title, to keep mints out of slug-source fields or adopt the id ({@link MINTED_DERIVED_VALUE_HINT}).
  */
 export function adoptRecordedValue(
   bindings: ProveRoundBindings,
@@ -601,8 +609,9 @@ export function adoptRecordedValue(
   }
   if (carriesMintedSecret(value)) {
     throw new ProveSandboxApiMisuseError(
-      `kovo.adopt: ${rawPointer} of ${id} reflects a host-minted value; omit kovo.adopt here — the minted ` +
-        'handle already names this object and carries host custody, so pass the handle itself',
+      `kovo.adopt: ${rawPointer} of ${id} reflects a host-minted value; omit kovo.adopt when it is the bare minted ` +
+        'handle (the minted handle already names this object and carries host custody). Otherwise it is a ' +
+        `${MINTED_DERIVED_VALUE_HINT}`,
       KOVO_ADOPT_USAGE,
     )
   }

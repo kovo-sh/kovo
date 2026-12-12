@@ -131,9 +131,13 @@ import {
   settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
-import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { adoptRecordedValue, newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import { newRoundExecLedgers, type RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  scrubMintedSecretsFromBody,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
@@ -1564,4 +1568,39 @@ test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name th
   )
   assert.equal(out.reasonCode, 'xss_no_sink_witness', JSON.stringify(out))
   assert.ok(out.hint?.includes(call), String(out.hint))
+})
+
+test('Check 22: kovo.adopt refuses a derived slug embedding a mint and names the slug-source / id next step', () => {
+  const plaintext = 'kovomint7f3a9c'
+  const state: RoundState = {
+    round: 1, explore: false, oracle: new HostMintedOracle(), mints: new Map(), canaries: [], mathChallenges: [],
+    booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [], seq: 0,
+    signal: new AbortController().signal, clock: new ProveRoundClock(), notes: new Map(),
+    console: new ProveConsoleBuffer(t => t), session: 'r1:1', bindings: newProveRoundBindings({}),
+    ...newRoundExecLedgers(),
+  }
+  state.mints.set('__KOVO_MINT_h1__', { handle: '__KOVO_MINT_h1__', kind: 'fsSentinel', plaintext })
+  const body = { id: 'd4k2m9', slug: `d4k2m9-${plaintext}-thread` }
+  const created = {
+    exchangeId: 'create', seq: 1, origin: 'http://app.test', method: 'POST', path: '/api/threads',
+    pathAndQuery: '/api/threads', query: {}, rawRequestUrl: '/api/threads', rawRequestHeaders: {},
+    rawRequestBody: undefined, requestHeaders: {}, requestBody: undefined, requestJson: undefined, status: 200,
+    responseHeaders: { 'content-type': 'application/json' }, responseBody: JSON.stringify(body), responseJson: body,
+    actorPersona: 'org_a', actorTenant: 'tenant-a', actorRole: 'owner', credentialFingerprint: 'fp-a', usedHandles: [],
+  }
+  // The production port (prove-host-sandbox.ts): a value carries a mint when the round's scrub rewrites it.
+  const adopt = (pointer: string) =>
+    adoptRecordedValue(state.bindings, [created], 'create', pointer, undefined, {
+      carriesMintedSecret: t => scrubMintedSecretsFromBody(t, state) !== t,
+      onCounter: () => {},
+    })
+  assert.throws(
+    () => adopt('/slug'),
+    (e: Error) =>
+      e.message.includes(
+        'server-derived value embeds a minted handle; keep mints out of slug-source fields (title/name) or adopt /id',
+      ) && !e.message.includes(plaintext),
+  )
+  assert.equal(state.bindings.adopted.length, 0, 'custody refusal adopts nothing')
+  assert.equal(adopt('/id'), 'd4k2m9')
 })
