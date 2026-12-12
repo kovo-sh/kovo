@@ -54,6 +54,7 @@ const CASES = [
   corpus('c55-k5-browser-sandboxed-iframe-fp'),
   corpus('c55-k5-browser-admin-authored-html-fp'),
   corpus('r305-c55-k5-browser-runtime-origin-near-miss-fp'),
+  corpus('r305b-c55-k5-browser-sibling-origin-near-miss-fp'),
 ]
 
 describe('browser_exec executing context + writer privilege pins (@kernel)', () => {
