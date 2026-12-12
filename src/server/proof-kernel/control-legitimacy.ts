@@ -15,6 +15,11 @@ import {
 } from '../kernel/fact-graph/predicates.ts'
 import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-outcome.ts'
 import {
+  bindEvidence,
+  operationRequirement,
+  type RecordedRequest,
+} from '../kernel/support/evidence-binding.ts'
+import {
   ANTI_FORGERY_HEADER_NAMES,
   isPrincipalCredentialHeader,
 } from '../core/http/credential-headers.ts'
@@ -24,6 +29,7 @@ import {
   normalizeRequestCarrier,
   swapsQueryObjectId,
 } from './reflection.ts'
+import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
 
 export interface ControlLegitimacyExchange {
   readonly id: string
@@ -403,15 +409,18 @@ const isStrictAnonymousAblation = (
 
 /**
  * Permit-all witness: a credential-free request that drops >= 1 probe element (loose on purpose, extra headers / params
- * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all.
+ * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all. A request
+ * re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`).
  */
 const isAnonymousAblationWitness = (
   e: ControlLegitimacyExchange,
   method: string,
   route: string,
   probe: ControlLegitimacyExchange,
+  differential: ReadonlySet<string>,
 ): boolean =>
   isCredentialFreeOn(e, method, route) &&
+  !recarriesProbeDifferentialValue(e, differential) &&
   (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route))
 
 const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
@@ -1175,6 +1184,14 @@ function checkControlSelfSabotage(
   return null
 }
 
+const recordedRequest = (e: ControlLegitimacyExchange): RecordedRequest => ({
+  origin: e.origin ?? '',
+  method: e.method ?? '',
+  pathAndQuery: e.pathAndQuery ?? e.route ?? '',
+  requestHeaders: e.requestHeaders ?? null,
+  requestBody: e.requestJson,
+})
+
 function checkAnonymousAblation(
   control: ControlLegitimacyExchange,
   probe: ControlLegitimacyExchange,
@@ -1198,11 +1215,26 @@ function checkAnonymousAblation(
   const method = (probe.method ?? '').toUpperCase(),
     route = normalizeRoutePath(probe.route ?? probe.pathAndQuery)
   if (!method || !route) return null
+  // Baseline (R3-05 review 2): every denied exchange (a key any of them sent is a value swap; extra denials only shrink
+  // the differential), anchored on >= 1 denial bound to the probe's method, route and decoded operation; else none.
+  const denied = [
+    ...(isHttpAuthDenied(control.status) ? [control] : []),
+    ...allEntries.filter(
+      e => isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe),
+    ),
+  ]
+  const anchored = denied.some(
+    e =>
+      (e.method ?? '').toUpperCase() === method &&
+      normalizeRoutePath(e.route ?? e.pathAndQuery) === route &&
+      bindEvidence([operationRequirement(recordedRequest(e), recordedRequest(probe))]).bound,
+  )
+  const differential = probeDifferentialValues(probe, anchored ? denied : [])
   if (
     allEntries.some(
       e =>
         evaluateOriginParity(e, probe).ok &&
-        isAnonymousAblationWitness(e, method, route, probe) &&
+        isAnonymousAblationWitness(e, method, route, probe, differential) &&
         is2xxStatus(e.status),
     )
   ) {
