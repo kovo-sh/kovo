@@ -1,0 +1,4 @@
+{
+  "id": "r305-tenancy-search-query-reflected-canary-fp",
+  "signature": "tenancy_canary/canary_reflected_from_request"
+}
