@@ -327,6 +327,18 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
       rb = g.exchangesById.get(exchangeId)
     if (!rb || !readBy(rb) || !precedes(m, rb) || !sameJson(at(rb.responseJson, rbPath), expected))
       return reject('readback_unbound')
+    // R3-05 review 4: the value reads back on principal_a's OWN record (the anchored self identity's record, never the
+    // identity leaf itself), not on another member's record an ignored write merely echoes (e.g. the superior's role).
+    // The leaf's path never enters a nested record keyed (by the identity key) to another principal.
+    const own = path.slice(0, -1),
+      key = path[path.length - 1]!
+    const foreign = rbPath.some((_, n) => {
+      const r = at(rb.responseJson, rbPath.slice(0, n))
+      return n > own.length && isObj(r) && Object.hasOwn(r, key) && String(r[key]) !== value
+    })
+    const inOwn = rbPath.length > own.length && own.every((k, n) => rbPath[n] === k)
+    if (!alive(rb) || !inOwn || foreign || sameJson(rbPath, path))
+      return reject('readback_not_self_record')
   }
   const premiseErr = assessSelfGrantAuthorityPremise(g, i, [d, m, gr, sup])
   if (premiseErr) return reject(premiseErr)

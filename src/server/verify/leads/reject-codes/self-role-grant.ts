@@ -15,6 +15,8 @@ export const SELF_ROLE_GRANT_REJECT_CODES: OracleRejectCodes = {
     alive_after_unbound: 'flash_suppliable',
     origin_quiesce_unproven: 'flash_suppliable',
     readback_unbound: 'flash_suppliable',
+    // R3-05 review 4: the readback cited another principal's record; a self-anchored readback is host-resuppliable.
+    readback_not_self_record: 'flash_suppliable',
     transcript_integrity: 'integrity',
     missing_exchange: 'integrity',
     principal_unbound: 'integrity',

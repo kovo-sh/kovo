@@ -3,7 +3,8 @@
  * authority premise; each soundness leg (pre-grant non-authority, causal order, refresh-chain custody, target scope,
  * origin quiescence, prior-run veto, premise ADT) has a rejecting twin. The `c59Pins` of the C59 parity corpus cases
  * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`, R3-05 own-workspace scope, R3-05 pending async write,
- * R3-05 open self-service join under an unbound overbind premise) replay here too.
+ * R3-05 open self-service join under an unbound overbind premise, R3-05 readback cited off principal_a's own record)
+ * replay here too.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -314,6 +315,7 @@ describe('C59 self role grant: parity corpus c59Pins', () => {
     )
   test('every C59 corpus case is present', () => {
     assert.deepEqual(cases.map(c => c.id).sort(), [
+      'r305-c59-self-grant-foreign-record-readback-fp',
       'r305-c59-self-grant-inherited-jit-fp',
       'r305-c59-self-grant-multiorg-switch-fp',
       'r305-c59-self-grant-open-join-unbound-overbind-fp',

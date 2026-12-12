@@ -42,3 +42,15 @@ twin cannot separate a sanctioned membership change from an overbind. Closed: th
 schema premise; run after the twin so the existing pins keep their reject codes). Pin:
 `r305-c59-self-grant-open-join-unbound-overbind-fp` (bodyless join, readback-not-the-written-field FP + clean overbound
 role read-back TP); the own-workspace and inherited-JIT TP twins now cite their written role and its readback.
+
+## R3-05 review 4 (claude-opus-5-5)
+
+Bypass: the readback that both write premises rely on (`premise_write_not_read_back`) was bound to principal_a's actor and
+order only, never to principal_a's own record. A member joins an open team through the sanctioned self-service route
+while sending a role field the server ignores (its own record still reads `member`), and then cites a read of ANOTHER
+member's record (the superior's `admin` role, a sibling roster entry, or a nested owner record inside its own self
+read). The written value "reads back" and the chain confirmed under both the overbind and the schema premise. Closed:
+the readback must be a self-anchored alive read (`principalSelfIdentity` at its path), its path must lie strictly inside
+the self identity's record (never the identity leaf itself), and it may not descend into a nested record whose identity
+key names another principal (`readback_not_self_record`, flash-suppliable). Pin:
+`r305-c59-self-grant-foreign-record-readback-fp` (four FP readback shapes + clean own-record readback TP).
