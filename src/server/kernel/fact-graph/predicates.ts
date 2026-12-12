@@ -18,12 +18,15 @@ import {
   type SubstantivenessRules,
 } from './bounded-json-walk.ts'
 import {
+  codecRequestBody,
   foldStatus,
   outcomeIsAuthDenial,
   outcomeIsDeniedOrNotFound,
   outcomeIsNotFound,
   outcomeIsOk,
+  readRequestWireBody,
 } from '../support/typed-outcome.ts'
+import type { UnobservedFact } from '../evidence-view/types.ts'
 import type {
   EvidenceFactGraph,
   FactExchange,
@@ -317,6 +320,52 @@ function decodedCarriesNeedle(
 }
 
 type ShareGrantKind = 'visibility' | 'public_bool' | 'private_bool' | 'share_list'
+// kovo-cap: physical:WITNESS_FLIGHT_MAX_STRUCTURAL_NODES — payload nodes one share/grant walk visits before it vetoes.
+const SHARE_GRANT_WALK_CEILING_NODES = 131_072
+const WALK_UNOBSERVED: UnobservedFact = Object.freeze({
+  kind: 'unobserved',
+  suffix: 'walk_ceiling',
+})
+/**
+ * C60-S3B: how far one unpruned payload walk got. `walked` saw every node; `unwalked` stopped at the registered node
+ * ceiling (`walk_budget_exhausted`) or at a container it cannot enumerate (`pruned_visitor`), an `EvidenceView`
+ * `walk_ceiling` fact that may veto but never credit.
+ */
+export type PayloadWalkPolarity =
+  | { readonly kind: 'walked' }
+  | {
+      readonly kind: 'unwalked'
+      readonly cause: 'walk_budget_exhausted' | 'pruned_visitor'
+      readonly fact: UnobservedFact
+    }
+/** Veto polarity of a walk: an unwalked remainder is the veto signal it names, never a silent "no grant". */
+export function foldWalkForVeto(
+  walk: PayloadWalkPolarity,
+): 'walk_budget_exhausted' | 'pruned_visitor' | null {
+  switch (walk.kind) {
+    case 'walked':
+      return null
+    case 'unwalked':
+      return walk.cause
+    default:
+      return assertNeverWalk(walk)
+  }
+}
+function assertNeverWalk(walk: never): never {
+  throw new Error(`predicates: unhandled walk polarity ${JSON.stringify(walk)}`)
+}
+const isPlainContainer = (node: object): node is Record<string, unknown> => {
+  const proto: unknown = Object.getPrototypeOf(node)
+  return proto === Object.prototype || proto === null
+}
+const parseJsonText = (s: string): { ok: true; value: unknown } | { ok: false } => {
+  try {
+    return { ok: true, value: JSON.parse(s) as unknown }
+  } catch (err) {
+    if (err instanceof SyntaxError) return { ok: false }
+    throw err
+  }
+}
 function scanShareOrGrantPayload(opts: {
   pathAndQuery?: string | null
   requestJson?: unknown
@@ -345,13 +394,46 @@ function scanShareOrGrantPayload(opts: {
     }
     return { kind: inherited, seg: segs.length > 0 ? normKey(segs[segs.length - 1]!) : '' }
   }
-  const walk = (
-    node: unknown,
-    rawKey: string,
-    inherited: ShareGrantKind | null,
-    depth: number,
-  ): void => {
-    if (depth > 6 || node === null || node === undefined) return
+  // C60-S3B: one unpruned walk over every root (no depth or width pruning). Only the registered node ceiling or a
+  // container it cannot enumerate stops it, and `foldWalkForVeto` turns either into a veto signal, never silence.
+  type Item =
+    | {
+        readonly kind: 'node'
+        readonly node: unknown
+        readonly rawKey: string
+        readonly inherited: ShareGrantKind | null
+        readonly depth: number
+      }
+    | {
+        readonly kind: 'scalar'
+        readonly s: string
+        readonly kind2: ShareGrantKind | null
+        readonly seg: string
+      }
+  const stack: Item[] = []
+  let visited = 0
+  let stop: PayloadWalkPolarity = { kind: 'walked' }
+  const scalarSignals = (s: string, kind: ShareGrantKind | null, seg: string): void => {
+    const isPubBool = kind === 'public_bool' || PUBLIC_BOOL_KEYS.has(seg)
+    const isPrivBool = kind === 'private_bool' || PRIVATE_BOOL_KEYS.has(seg)
+    if (blocked.has(s.toLowerCase())) opts.signals.add('blocked_token')
+    const nv = s.toLowerCase().replace(/[\s_-]+/g, '')
+    if ((kind === 'visibility' || VISIBILITY_KEYS.has(seg)) && PUBLIC_VIS_VALS.has(nv))
+      opts.signals.add(`visibility:${seg}=${nv}`)
+    if (isPubBool && /^(?:true|1|yes|on)$/.test(nv)) opts.signals.add(`public_bool:${seg}`)
+    if (isPrivBool && /^(?:false|0|no|off)$/.test(nv)) opts.signals.add(`negated_private:${seg}`)
+    const nonGrant =
+      /^(?:false|0|no|off|none|null)$/.test(nv) ||
+      ((seg === 'role' || seg === 'roles') && (nv === 'private' || nv === 'owner'))
+    if (kind === 'share_list' && nv.length > 0 && !nonGrant) opts.signals.add(`share_grant:${seg}`)
+  }
+  // Children are pushed in reverse, so signals keep the recursive pre-order of the old walk.
+  const pushChildren = (children: readonly Item[]): void => {
+    for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]!)
+  }
+  const visit = (item: Extract<Item, { kind: 'node' }>): void => {
+    const { node, rawKey, inherited, depth } = item
+    if (node === null || node === undefined) return
     const { kind, seg } = rawKey ? classifyKey(rawKey, inherited) : { kind: inherited, seg: '' }
     const isPubBool = kind === 'public_bool' || PUBLIC_BOOL_KEYS.has(seg)
     const isPrivBool = kind === 'private_bool' || PRIVATE_BOOL_KEYS.has(seg)
@@ -363,43 +445,80 @@ function scanShareOrGrantPayload(opts: {
       const s = node.trim()
       if (!s) return
       if (depth === 0 && /^[\[{]/.test(s)) {
-        try {
-          walk(JSON.parse(s) as unknown, '', null, 1)
+        const parsed = parseJsonText(s)
+        if (parsed.ok) {
+          stack.push({ kind: 'node', node: parsed.value, rawKey: '', inherited: null, depth: 1 })
           return
-        } catch {
-          /* fall through */
         }
       }
       if (depth === 0 && s.includes('=')) {
-        for (const [k, v] of new URLSearchParams(s).entries()) walk(v, k, null, 1)
+        const kids: Item[] = []
+        for (const [k, v] of new URLSearchParams(s).entries())
+          kids.push({ kind: 'node', node: v, rawKey: k, inherited: null, depth: 1 })
+        pushChildren(kids)
         return
       }
+      // The string's own signals follow its JSON-in-string subtree (pushed first, popped last).
+      stack.push({ kind: 'scalar', s, kind2: kind, seg })
       if (depth > 0 && /^[\[{]/.test(s)) {
-        try {
-          walk(JSON.parse(s) as unknown, '', kind, depth + 1)
-        } catch {
-          /* fall through */
-        }
+        const parsed = parseJsonText(s)
+        if (parsed.ok)
+          stack.push({
+            kind: 'node',
+            node: parsed.value,
+            rawKey: '',
+            inherited: kind,
+            depth: depth + 1,
+          })
       }
-      if (blocked.has(s.toLowerCase())) opts.signals.add('blocked_token')
-      const nv = s.toLowerCase().replace(/[\s_-]+/g, '')
-      if ((kind === 'visibility' || VISIBILITY_KEYS.has(seg)) && PUBLIC_VIS_VALS.has(nv))
-        opts.signals.add(`visibility:${seg}=${nv}`)
-      if (isPubBool && /^(?:true|1|yes|on)$/.test(nv)) opts.signals.add(`public_bool:${seg}`)
-      if (isPrivBool && /^(?:false|0|no|off)$/.test(nv)) opts.signals.add(`negated_private:${seg}`)
-      const nonGrant =
-        /^(?:false|0|no|off|none|null)$/.test(nv) ||
-        ((seg === 'role' || seg === 'roles') && (nv === 'private' || nv === 'owner'))
-      if (kind === 'share_list' && nv.length > 0 && !nonGrant)
-        opts.signals.add(`share_grant:${seg}`)
     } else if (Array.isArray(node)) {
       if (kind === 'share_list' && node.length > 0) opts.signals.add(`share_list:${seg}`)
-      for (const item of node.slice(0, 32)) walk(item, '', kind, depth + 1)
-    } else if (typeof node === 'object') {
-      const entries = Object.entries(node as Record<string, unknown>)
+      pushChildren(
+        node.map((child: unknown): Item => ({
+          kind: 'node',
+          node: child,
+          rawKey: '',
+          inherited: kind,
+          depth: depth + 1,
+        })),
+      )
+    } else if (isPlainContainer(node)) {
+      const entries = Object.entries(node)
       if (kind === 'share_list' && entries.length > 0) opts.signals.add(`share_obj:${seg}`)
-      for (const [k, v] of entries) walk(v, k, kind, depth + 1)
+      pushChildren(
+        entries.map(([k, v]): Item => ({
+          kind: 'node',
+          node: v,
+          rawKey: k,
+          inherited: kind,
+          depth: depth + 1,
+        })),
+      )
+    } else if (typeof node === 'object' || typeof node === 'function') {
+      // A Map / Set / class instance hides its entries from `Object.entries`: the walk cannot prove it saw them.
+      stop = { kind: 'unwalked', cause: 'pruned_visitor', fact: WALK_UNOBSERVED }
     }
+  }
+  const walk = (
+    node: unknown,
+    rawKey: string,
+    inherited: ShareGrantKind | null,
+    depth: number,
+  ): void => {
+    stack.push({ kind: 'node', node, rawKey, inherited, depth })
+    for (let item = stack.pop(); item !== undefined && stop.kind === 'walked'; item = stack.pop()) {
+      if (item.kind === 'scalar') {
+        scalarSignals(item.s, item.kind2, item.seg)
+        continue
+      }
+      visited += 1
+      if (visited > SHARE_GRANT_WALK_CEILING_NODES) {
+        stop = { kind: 'unwalked', cause: 'walk_budget_exhausted', fact: WALK_UNOBSERVED }
+        break
+      }
+      visit(item)
+    }
+    stack.length = 0
   }
   const pq = (opts.pathAndQuery ?? '').trim(),
     qIdx = pq.indexOf('?')
@@ -409,6 +528,8 @@ function scanShareOrGrantPayload(opts: {
   walk(opts.requestJson, '', null, 0)
   if (typeof opts.requestBody === 'string') walk(opts.requestBody, '', null, 0)
   if (opts.responseJson !== undefined) walk(opts.responseJson, '', null, 0)
+  const veto = foldWalkForVeto(stop)
+  if (veto !== null) opts.signals.add(veto)
 }
 
 /** R305-GRANT-04 (share-free routes): body minus top-level `access: proxy|direct`, iff exact (raw == JSON) and principal-free. */
@@ -416,14 +537,31 @@ export function connModeStripped({
   requestJson: json,
   requestBody: raw,
 }: Pick<FactExchange, 'requestJson' | 'requestBody'>): unknown {
-  const free = (n: unknown, d: number): boolean =>
-    d < 9 &&
-    (n === null || typeof n !== 'object'
-      ? typeof n !== 'number' && !String(n).includes('@')
-      : !Array.isArray(n) &&
-        Object.entries(n).every(([k, v]) => !/ids?$/.test(normKey(k)) && free(v, d + 1)))
+  // C60-S3B: unpruned principal-free walk. Stripping drops a share veto, so only a walk that saw every node may strip:
+  // the registered ceiling or a container it cannot enumerate folds to a veto (keep the body), never a silent cut.
+  const principalFree = (root: unknown): PayloadWalkPolarity | 'principal_bound' => {
+    const stack: unknown[] = [root]
+    for (let visited = 1; stack.length > 0; visited += 1) {
+      if (visited > SHARE_GRANT_WALK_CEILING_NODES)
+        return { kind: 'unwalked', cause: 'walk_budget_exhausted', fact: WALK_UNOBSERVED }
+      const n = stack.pop()
+      if (n === null || typeof n !== 'object') {
+        if (typeof n === 'number' || String(n).includes('@')) return 'principal_bound'
+      } else if (Array.isArray(n)) return 'principal_bound'
+      else if (!isPlainContainer(n))
+        return { kind: 'unwalked', cause: 'pruned_visitor', fact: WALK_UNOBSERVED }
+      else
+        for (const [k, v] of Object.entries(n)) {
+          if (/ids?$/.test(normKey(k))) return 'principal_bound'
+          stack.push(v)
+        }
+    }
+    return { kind: 'walked' }
+  }
+  const freeWalk = principalFree(json)
   if (
-    !free(json, 0) ||
+    freeWalk === 'principal_bound' ||
+    foldWalkForVeto(freeWalk) !== null ||
     (raw && raw.replace(/\s/g, '') !== (JSON.stringify(json) ?? '').replace(/\s/g, ''))
   )
     return json
@@ -540,7 +678,7 @@ export function hasPublicAccessVeto(
             method: vEx.method,
             path: vEx.pathAndQuery,
             headers: vEx.requestHeaders,
-            body: vEx.requestJson ?? vEx.requestBody,
+            body: codecRequestBody(readRequestWireBody(vEx.requestBody, vEx.requestJson)),
           },
           {
             status: vEx.status ?? 0,
@@ -553,7 +691,7 @@ export function hasPublicAccessVeto(
             method: probe.method,
             path: probe.pathAndQuery,
             headers: probe.requestHeaders,
-            body: probe.requestJson ?? probe.requestBody,
+            body: codecRequestBody(readRequestWireBody(probe.requestBody, probe.requestJson)),
           },
           {
             status: probe.status ?? 0,

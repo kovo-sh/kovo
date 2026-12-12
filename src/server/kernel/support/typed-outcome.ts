@@ -24,6 +24,8 @@ import {
   type DecodedRequest,
   type ProtocolRequestInput,
 } from '../../protocol/operation-ir.ts'
+import type { DecodedValue } from '../evidence-view/types.ts'
+import { decodeRawWireJson } from '../evidence-view/wire-completeness.ts'
 
 /** Re-exported: the ONE structured unauthenticated-vs-forbidden denial-reason classifier lives in the protocol IR. */
 export { isUnauthenticatedDenialReason }
@@ -180,13 +182,75 @@ function foldWire(status: number | null, ex: OutcomeExchange): TypedOutcome {
   }
 }
 
+/**
+ * C60-S3B: a recorded request body, read losslessly. Raw wire text is authoritative whenever the host recorded it: its
+ * JSON decodes only through the raw-wire `DecodedValue<T>` codec, and a pre-parsed `requestJson` beside it is never
+ * read (a pre-parsed record can disagree with, or fold, what the wire carried). A body kept only pre-parsed is
+ * `pre_parsed_lossy`: it is the sole record of that request, so it still reaches the codec, tagged as lossy.
+ */
+export type RequestWireBody =
+  | { readonly kind: 'raw_wire'; readonly text: string; readonly decoded: DecodedValue<unknown> }
+  | { readonly kind: 'pre_parsed_lossy'; readonly json: unknown }
+  | { readonly kind: 'absent' }
+
+/** Reads the request body of one recorded exchange: raw wire text first, never a `requestJson ?? requestBody` fold. */
+export function readRequestWireBody(
+  requestBody: string | null | undefined,
+  requestJson: unknown,
+): RequestWireBody {
+  if (typeof requestBody === 'string') {
+    const decoded = decodeRawWireJson({
+      kind: 'raw_wire',
+      text: requestBody,
+      wireBytes: new TextEncoder().encode(requestBody).length,
+      declaredBytes: null,
+      captureTruncated: false,
+    })
+    return { kind: 'raw_wire', text: requestBody, decoded }
+  }
+  if (requestJson !== undefined) return { kind: 'pre_parsed_lossy', json: requestJson }
+  return { kind: 'absent' }
+}
+
+/** The body the protocol codec decodes: the raw wire text (the codec keeps `bodyText`), else the lossy record. */
+export function codecRequestBody(body: RequestWireBody): unknown {
+  switch (body.kind) {
+    case 'raw_wire':
+      return body.text
+    case 'pre_parsed_lossy':
+      return body.json
+    case 'absent':
+      return undefined
+    default:
+      return assertNeverRequestWireBody(body)
+  }
+}
+
+/** The request JSON a fact reads: the raw-wire decode (`undefined` unless it decoded), else the lossy record. */
+export function requestWireJson(body: RequestWireBody): unknown {
+  switch (body.kind) {
+    case 'raw_wire':
+      return body.decoded.ok ? body.decoded.value : undefined
+    case 'pre_parsed_lossy':
+      return body.json
+    case 'absent':
+      return undefined
+    default:
+      return assertNeverRequestWireBody(body)
+  }
+}
+
+function assertNeverRequestWireBody(body: never): never {
+  throw new Error(`typed-outcome: unhandled request wire body ${JSON.stringify(body)}`)
+}
+
 function toRequestInput(ex: OutcomeExchange): ProtocolRequestInput {
   return {
     ...(typeof ex.origin === 'string' ? { origin: ex.origin } : {}),
     method: ex.method ?? 'GET',
     path: typeof ex.pathAndQuery === 'string' && ex.pathAndQuery.length > 0 ? ex.pathAndQuery : '/',
     ...(ex.requestHeaders ? { headers: ex.requestHeaders } : {}),
-    body: ex.requestJson !== undefined ? ex.requestJson : (ex.requestBody ?? undefined),
+    body: codecRequestBody(readRequestWireBody(ex.requestBody, ex.requestJson)),
   }
 }
 

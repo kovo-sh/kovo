@@ -635,12 +635,42 @@
     {
       "file": "src/server/kernel/evidence-view/wire-completeness.ts",
       "reasons": [
+        "call_graph_reachable",
         "export_signature"
       ],
       "matchedExports": [
         "assessEnvelopeCompleteness"
       ],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/kernel/oracles/browser-exec.ts::evaluateBrowserExec",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+      ]
     },
     {
       "file": "src/server/kernel/fact-graph/bounded-json-walk.ts",
@@ -2015,6 +2045,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-exec.ts::evaluateBrowserExec",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",

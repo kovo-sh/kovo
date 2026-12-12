@@ -49,6 +49,7 @@ import {
 } from './bounded-json-walk.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { hostOrderOf } from '../support/host-window.ts'
+import { codecRequestBody, readRequestWireBody, requestWireJson } from '../support/typed-outcome.ts'
 import {
   canonicalAttestedAuthHeaders,
   exchangeAuthHeaderPredicate,
@@ -383,7 +384,9 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     responseHeaders = lowerHeaders(raw.responseHeaders)
   const requestBody = typeof raw.requestBody === 'string' ? raw.requestBody : null
   const responseBody = typeof raw.responseBody === 'string' ? raw.responseBody : null
-  const requestJson = raw.requestJson !== undefined ? raw.requestJson : parseJsonSafe(requestBody)
+  // C60-S3B: raw wire text is authoritative; a pre-parsed `requestJson` is read only when no wire text was recorded.
+  const requestWire = readRequestWireBody(requestBody, raw.requestJson)
+  const requestJson = requestWireJson(requestWire)
   const responseJson =
     raw.responseJson !== undefined ? raw.responseJson : parseJsonSafe(responseBody)
   const status = typeof raw.status === 'number' && Number.isFinite(raw.status) ? raw.status : null
@@ -392,7 +395,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     method,
     path: pathAndQuery,
     headers: requestHeaders,
-    body: requestJson ?? requestBody,
+    body: codecRequestBody(requestWire),
   }
   const dReq = decodeProtocolRequest(reqIn)
   const { args, decodeSucceeded } = decodeRequestArgsMeta(reqIn, dReq)
