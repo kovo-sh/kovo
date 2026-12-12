@@ -353,19 +353,21 @@ function deepScanResponseJson(
 
 /** Whether `node` names a link other than `targetUrl` (absolute, protocol-relative or path), at any depth. */
 function namesOtherLink(node: unknown, targetUrl: string, depth: number): boolean {
-  if (typeof node === 'string') return node.trim() !== targetUrl && LINK_RE.test(node.trim())
+  const other = (s: string) => s.trim() !== targetUrl && LINK_RE.test(s.trim())
+  if (typeof node === 'string') return other(node)
   if (depth > MAX_SCAN_DEPTH) return true
   return (
     !!node &&
     typeof node === 'object' &&
-    Object.values(node).some(v => namesOtherLink(v, targetUrl, depth + 1))
+    Object.entries(node).some(([k, v]) => other(k) || namesOtherLink(v, targetUrl, depth + 1))
   )
 }
 
 /**
  * Wire facts bound to the minted URL: the ONE JSON object holding it as a direct value (its own keys plus a `fields`
  * sibling, the presigned POST form). A URL held twice or only in `Location` binds nothing. A method binds only when no
- * other link sits anywhere in the holder outside its form (the method may describe that link instead).
+ * other link (value or key) sits anywhere in the holder, its form included (the method may describe that link instead).
+ * Only the POST-policy path reads the form, and it needs a query-less URL and no bound method.
  */
 function boundWireFacts(holders: readonly object[], targetUrl: string) {
   const fields: Record<string, string> = {},
@@ -373,7 +375,7 @@ function boundWireFacts(holders: readonly object[], targetUrl: string) {
   const [holder, twice] = holders
   const own = holder && !twice ? Object.entries(holder) : []
   const formEntry = own.find(([k]) => k.trim().toLowerCase() === 'fields')
-  const linked = own.some(e => e !== formEntry && namesOtherLink(e[1], targetUrl, 0))
+  const linked = own.length > 0 && namesOtherLink(holder, targetUrl, 0)
   let method: string | null = null
   for (const [k, v] of own) {
     const nk = k.trim().toLowerCase()

@@ -73,6 +73,12 @@
 - **Delta verification (claude-opus-5-5, fresh session): APPROVE.** The round-4 fixes only remove confirm paths. All
   three findings are closed, both clean twins still confirm, and an empty minted URL does not crash. A GCS V2 URL with
   a sibling form, which main confirmed, now rejects as a fail-closed FN.
+- **Review round 5 (claude-opus-5-5, fresh session): APPROVE-WITH-FIX, fix applied.** The other-link scan skipped the
+  holder's `fields` form, so `{ url: <GET presign>, method: 'PUT', fields: { next: <PUT presign> } }` bound the method
+  to the download URL (main confirms it too, so not a regression). The form is no longer exempt: only the POST-policy
+  path reads it, and that path needs a query-less URL and never reads the bound method. Links used as object keys now
+  count as other links too. Pin: `bh101-review5-signed-url-form-nested-upload-link-method-get-download-fp` (modernSaas
+  only, so pinned by path-parity, not `pin-signatures/`).
 - **Follow-ups (P3, not regressions: the previous fix round and main confirm them too).** (a) The echo check compares
   method key names exactly, so a renamed echo (`upload_method` echoed as `uploadMethod`, or a method header echoed as
   `httpMethod`) still binds. Fix: fold keys and the request carrier to alphanumerics. (b) Only the last bound method
