@@ -774,6 +774,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-opus-bypass-r4-create-visible-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'v10-tenancy-canary-opus-bypass-r5-create-invisible-false-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-hidden-resource-public': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // JUDGE-C-PUBLIC: uppercase `PUBLIC` + `isPublic: true` still veto beside a `published_at` event time.
+  'r305-tenancy-visibility-public-enum-and-bool-read-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // R3-05 review: an epoch-scale integer audience reference is never an event time (only time-token keys are).
+  'r305-review-tenancy-visibility-epoch-scale-audience-id-read-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-ui-hidden-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-ui-hidden-routed-noun-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c26-fp-team-visibility-same-tenant-or-anon-ok': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
