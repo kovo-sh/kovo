@@ -44,6 +44,7 @@ import { buildSarifLog } from '../src/server/sarif-export.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { WORKER_UID } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import {
   loadSafeTemplates,
   selectSafeTemplates,
@@ -614,9 +615,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
 
   test('T1-12b: LinuxWorkerBackend enforces --network none, --read-only, --cap-drop ALL, UID 10001:10001', () => {
     const backendSrc = readFileSync(resolve(repoRoot, 'src/server/runtime/sandbox/worker-backend.ts'), 'utf8')
-    for (const flag of ['--network', 'none', '--read-only', '--cap-drop', 'ALL', 'no-new-privileges', '10001:10001']) {
+    // C58 derives `--user` from the shared WORKER_UID constant instead of a `10001:10001` literal: pin both halves.
+    const userFlag = "'--user', `${WORKER_UID}:${WORKER_UID}`"
+    for (const flag of ['--network', 'none', '--read-only', '--cap-drop', 'ALL', 'no-new-privileges', userFlag]) {
       assert.ok(backendSrc.includes(flag), `Missing hardened container flag: ${flag}`)
     }
+    assert.equal(WORKER_UID, 10001, 'worker container must run as non-root UID/GID 10001:10001')
   })
 
   test('T1-12c: worker-backend.ts upgrades worker cgroup limits to 1536m memory and 256 PIDs', () => {

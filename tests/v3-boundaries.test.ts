@@ -55,6 +55,9 @@ const labImageGap = await exec('docker', ['image', 'inspect', LAB_BASE_IMAGE], {
   () => `docker image ${LAB_BASE_IMAGE} absent (pre-pull it: docker pull ${LAB_BASE_IMAGE})`,
 )
 const labImageSkip = labImageGap !== null && process.env.KOVO_REQUIRE_DOCKER_TESTS !== '1' ? labImageGap : false
+// C58 zero-inference boot contract: the lab never guesses a start command from repo file names, so the A2 fixture
+// declares the process that serves `labRepo`'s `server.js` (staged at `/app`).
+const LAB_START_COMMAND = 'node /app/server.js'
 
 async function hostFixture(host = '0.0.0.0') {
   const server = createServer((_req, res) => res.end('HOST-SERVICE-REACHED')).listen(0, host)
@@ -231,7 +234,7 @@ test(
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const handle = await runner.startLabTarget({
       runId, environment: 'local-lab', repoDir,
-      labConfig: { internalPort: 8080, healthPath: '/health', image: LAB_BASE_IMAGE },
+      labConfig: { internalPort: 8080, healthPath: '/health', image: LAB_BASE_IMAGE, startCommand: LAB_START_COMMAND },
       signal: AbortSignal.timeout(90_000),
     })
     assert.match(handle.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -291,7 +294,7 @@ test(
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const handle = await runner.startLabTarget({
       runId: randomUUID(), environment: 'local-lab', repoDir,
-      labConfig: { internalPort: 8080, healthPath: '/health', image: LAB_BASE_IMAGE },
+      labConfig: { internalPort: 8080, healthPath: '/health', image: LAB_BASE_IMAGE, startCommand: LAB_START_COMMAND },
       signal: AbortSignal.timeout(90_000),
     })
     const targets = new Set<string>(['host.docker.internal'])
