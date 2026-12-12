@@ -4,7 +4,7 @@
  * resolve to DIFFERENT realpaths (so an install must re-anchor, not byte-copy).
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -19,7 +19,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   REMOTE_TSC_SEED_KEEP,
@@ -28,6 +28,7 @@ import {
   remoteTscCachePath,
   type RemoteTscCacheRoot,
 } from '../scripts/lib/remote-tsc-cache-seed.mts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const TSC_SEED_CLI = join(REPO_ROOT, 'scripts', 'lib', 'tsc-seed.mts')
@@ -65,11 +66,13 @@ function runSh(cmd: string): { code: number | null; stdout: string; stderr: stri
   return { code: r.status, stdout: r.stdout, stderr: r.stderr }
 }
 
-function runShAsync(cmd: string): Promise<{ code: number | null; stdout: string }> {
+function runShAsync(t: TestContext, cmd: string): Promise<{ code: number | null; stdout: string }> {
   return new Promise(resolve => {
-    const child = spawn('sh', ['-c', cmd], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const { child } = spawnDisposable(t, 'sh', ['-c', cmd], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
     let stdout = ''
-    child.stdout.setEncoding('utf8').on('data', d => (stdout += d))
+    child.stdout?.setEncoding('utf8').on('data', d => (stdout += d))
     child.on('close', code => resolve({ code, stdout }))
   })
 }
@@ -241,13 +244,14 @@ describe('remote-tsc-cache-seed: per-SHA seed cache for remote job worktrees', (
     assert.ok(existsSync(join(root, 'tsc-seed', '.lock')))
   })
 
-  test('concurrent publishes of one SHA serialize on flock: exactly one publisher wins', async () => {
+  test('concurrent publishes of one SHA serialize on flock: exactly one publisher wins', async t => {
     const cache = join(scratch, 'cache-race')
     const wts = [0, 1, 2, 3].map(i => makeWorktree(`job-race-${i}`))
     for (const wt of wts) writeBuildinfo(wt)
     const results = await Promise.all(
       wts.map(wt =>
         runShAsync(
+          t,
           buildRemoteTscPublishCmd({
             remoteWorktreeDir: wt,
             cacheRoot: rootAt(cache),
