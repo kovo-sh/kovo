@@ -7,6 +7,11 @@
  * reported in every reply), and every request ends with `done` or `fault` stored + notified inside `try/finally`, so
  * the blocked client wakes at once on any fault (an in-flight request also faults on worker `exit`). The grammar
  * runtime initializes lazily on the first request (no top-level `await`); it never reads host `process.env`.
+ *
+ * Attach: the attach task stores `POLYGLOT_CHANNEL.attached` in the channel's attach word before it acks, so the client
+ * can tell a worker that attached (whose pool attach task may still time out while the host thread is blocked) from
+ * one that never did. Bounds: each parse is cancelled at `POLYGLOT_LOWER_BUDGETS.parseTimeoutMs` (well inside the
+ * client's call deadline); every reply carries the WebAssembly linear memory size (`wasmMemoryBytes`).
  */
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,6 +20,7 @@ import * as treeSitterModule from '@vscode/tree-sitter-wasm'
 
 import { POLYGLOT_PARSE_BUDGETS } from '../../core/budgets/run-safety-budgets-whitebox.ts'
 import { serveComputeWorkerTasks } from '../../core/ports/runtime-discovery.ts'
+import { POLYGLOT_LOWER_BUDGETS } from '../../run-safety-budgets.ts'
 import { lowerSyntaxTree, type PolyglotSyntaxSpec } from './lower.ts'
 import {
   POLYGLOT_CHANNEL,
@@ -22,6 +28,7 @@ import {
   writeChannelPayload,
   type PolyglotParseWireReply,
   type PolyglotParseWireRequest,
+  type WasmMemoryReading,
 } from './polyglot-client.ts'
 import type { SyntaxFile, SyntaxLang } from './polyglot-ir.ts'
 import { CSHARP_SYNTAX_SPEC } from './specs/csharp.ts'
@@ -59,6 +66,15 @@ const require = createRequire(import.meta.url)
 const wasmPath = (name: string): string =>
   require.resolve(`@vscode/tree-sitter-wasm/wasm/${name}.wasm`)
 
+/**
+ * The grammar runtime's emscripten `Module`: `Parser.init` adopts this very object and its `updateMemoryViews` rebinds
+ * `HEAP8` to the linear memory buffer at init and after every `memory.grow`, so `HEAP8.buffer.byteLength` is the
+ * isolate's WebAssembly linear memory (grammars load as side modules into the same memory).
+ */
+const runtimeModule: { HEAP8?: Int8Array; locateFile: () => string } = {
+  locateFile: () => wasmPath('tree-sitter'),
+}
+
 let runtimeReady: Promise<void> | null = null
 /** One parser per grammar (bounded by `SyntaxLang`); a failed load stays cached, so the client recycles the worker. */
 const parsers = new Map<SyntaxLang, Promise<TreeSitterParser>>()
@@ -72,7 +88,7 @@ function parserFor(lang: SyntaxLang): Promise<TreeSitterParser> {
   if (cached !== undefined) return cached
   const loading = (async () => {
     const treeSitter = treeSitterRuntime()
-    await (runtimeReady ??= treeSitter.Parser.init({ locateFile: () => wasmPath('tree-sitter') }))
+    await (runtimeReady ??= treeSitter.Parser.init(runtimeModule))
     const language = await treeSitter.Language.load(
       readFileSync(wasmPath(`tree-sitter-${GRAMMARS[lang].grammar}`)),
     )
@@ -100,13 +116,36 @@ function admitRequest(raw: unknown): PolyglotParseWireRequest {
   return req as PolyglotParseWireRequest
 }
 
-async function lowerRequest(req: PolyglotParseWireRequest): Promise<SyntaxFile> {
+/** A lowered file plus the subtrees its snapshot clipped at `POLYGLOT_LOWER_BUDGETS.maxSyntaxDepth`. */
+interface ServedFile {
+  readonly file: SyntaxFile
+  readonly clippedSubtrees: number
+}
+
+async function lowerRequest(req: PolyglotParseWireRequest): Promise<ServedFile> {
   const spec = GRAMMARS[req.lang]
   const parser = await parserFor(req.lang)
   const parsed: PhpParseSource =
     req.lang === 'php' ? phpParseSource(req.text) : { kind: 'tagged', text: req.text }
-  const tree = parser.parse(parsed.text)
-  if (tree === null) throw new Error(`${spec.grammar} parser returned no tree`)
+  const started = Date.now()
+  const cancelAt = started + POLYGLOT_LOWER_BUDGETS.parseTimeoutMs
+  // `progressCallback` returning `true` cancels the parse (`parse` then returns `null`).
+  const tree = parser.parse(parsed.text, null, { progressCallback: () => Date.now() >= cancelAt })
+  if (tree === null) {
+    const elapsedMs = Date.now() - started
+    if (elapsedMs < POLYGLOT_LOWER_BUDGETS.parseTimeoutMs)
+      throw new Error(`${spec.grammar} parser returned no tree`)
+    const file: SyntaxFile = {
+      kind: 'unparsed',
+      reason: 'budget_exceeded',
+      rel: req.rel,
+      lang: req.lang,
+      budgetId: 'POLYGLOT_LOWER_BUDGETS.parseTimeoutMs',
+      limit: POLYGLOT_LOWER_BUDGETS.parseTimeoutMs,
+      observed: elapsedMs,
+    }
+    return { file, clippedSubtrees: 0 }
+  }
   liveTrees++
   try {
     const cursor = tree.walk()
@@ -121,7 +160,18 @@ async function lowerRequest(req: PolyglotParseWireRequest): Promise<SyntaxFile> 
   }
 }
 
-const health = () => ({ liveTrees, arrayBuffers: process.memoryUsage().arrayBuffers })
+/**
+ * Linear memory once the grammar runtime is up; before that (a request that faulted ahead of `Parser.init`) no linear
+ * memory exists yet and the isolate's `arrayBuffers` is reported instead, labelled as such.
+ */
+function wasmMemory(): WasmMemoryReading {
+  const heap = runtimeModule.HEAP8
+  return heap === undefined
+    ? { source: 'process_array_buffers', bytes: process.memoryUsage().arrayBuffers }
+    : { source: 'wasm_linear_memory', bytes: heap.buffer.byteLength }
+}
+
+const health = () => ({ liveTrees, wasmMemory: wasmMemory() })
 
 /** Write the reply and ALWAYS store + notify `done` / `fault` (a reply that cannot be written leaves a bare fault). */
 function publish(
@@ -143,7 +193,7 @@ function publish(
         limit: POLYGLOT_PARSE_BUDGETS.maxBatchBytes,
         observed: out.bytes,
       }
-      out = writeChannelPayload(channel, { ...reply, file })
+      out = writeChannelPayload(channel, { ...reply, file, clippedSubtrees: 0 })
     }
     if (out.written)
       state = reply.outcome === 'done' ? POLYGLOT_CHANNEL.done : POLYGLOT_CHANNEL.fault
@@ -163,8 +213,8 @@ async function serveRequest(channel: SharedArrayBuffer, control: Int32Array): Pr
   }
   try {
     req = admitRequest(readChannelPayload(channel))
-    const file = await lowerRequest(req)
-    reply = { outcome: 'done', file, ...health() }
+    const served = await lowerRequest(req)
+    reply = { outcome: 'done', ...served, ...health() }
   } catch (err) {
     const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
     reply = { outcome: 'fault', message, ...health() }
@@ -174,8 +224,7 @@ async function serveRequest(channel: SharedArrayBuffer, control: Int32Array): Pr
   }
 }
 
-async function serveChannel(channel: SharedArrayBuffer): Promise<void> {
-  const control = new Int32Array(channel, 0, 2)
+async function serveChannel(channel: SharedArrayBuffer, control: Int32Array): Promise<void> {
   for (;;) {
     const state = Atomics.load(control, POLYGLOT_CHANNEL.stateIndex)
     if (state === POLYGLOT_CHANNEL.request) {
@@ -202,7 +251,10 @@ serveComputeWorkerTasks(async (kind, payload) => {
     throw new TypeError('polyglot parse attach needs a SharedArrayBuffer channel')
   if (attached) throw new Error('polyglot parse worker is already attached to a channel')
   attached = true
-  serveChannel(channel).catch((err: unknown) => {
+  const control = new Int32Array(channel, 0, POLYGLOT_CHANNEL.controlWords)
+  // Published before the ack: the client trusts this word, not the pool task, for "this worker attached".
+  Atomics.store(control, POLYGLOT_CHANNEL.attachIndex, POLYGLOT_CHANNEL.attached)
+  serveChannel(channel, control).catch((err: unknown) => {
     console.error(
       `[polyglot-parse-worker] channel loop failed: ${err instanceof Error ? err.message : String(err)}`,
     )

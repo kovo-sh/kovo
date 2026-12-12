@@ -4,7 +4,8 @@
  * (a) the generic `TreeCursor` lowerer projects `ERROR` / `MISSING` subtrees to `Opaque` (closed over the whole
  *     statement, never over healthy siblings), keeps UTF-16 offsets / 1-based lines (PHP tag-less row-0 shift
  *     included), and returns frozen plain data with no grammar handle — driven by a scripted cursor, then by the
- *     pinned in-process tree-sitter grammars when installed;
+ *     pinned in-process tree-sitter grammars (a hard dependency: a missing install fails the suite); the snapshot
+ *     stops at `maxCstNodes` and clips past `maxSyntaxDepth` to `Opaque`;
  * (b) `alwaysExits` / `dominatingConds` / `bypassedBefore` over hand-built IR, fail-closed on `Opaque`;
  * (c) De Morgan condition formulas, including bitwise masks that fail closed unless in exact capability-flag form;
  * (d) the run-scoped `(realpath, byteLength, sha256)` cache plus `enclosingDecl` / `definitionsOf` / `referencesOf`
@@ -15,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { before, describe, test } from 'node:test'
+import { deserialize, serialize } from 'node:v8'
 
 import {
   alwaysExits,
@@ -50,6 +52,7 @@ import { GO_SYNTAX_SPEC } from '../src/server/discovery/syntax/specs/go.ts'
 import { JAVA_SYNTAX_SPEC } from '../src/server/discovery/syntax/specs/java.ts'
 import { PHP_SYNTAX_SPEC, phpParseSource } from '../src/server/discovery/syntax/specs/php.ts'
 import { PYTHON_SYNTAX_SPEC } from '../src/server/discovery/syntax/specs/python.ts'
+import { POLYGLOT_LOWER_BUDGETS } from '../src/server/run-safety-budgets.ts'
 
 // ---- IR builders ----------------------------------------------------------------------------------------------
 
@@ -206,7 +209,7 @@ const GO_SPEC: PolyglotSyntaxSpec = GO_SYNTAX_SPEC
 const fakeKey = syntaxCacheKey('/repo/a.go', 'x')
 
 function lowerFake(text: string, root: FakeNode): ParsedSyntaxFile {
-  const file = lowerSyntaxTree(fakeCursor(text, root), {
+  const { file } = lowerSyntaxTree(fakeCursor(text, root), {
     spec: GO_SPEC,
     rel: 'a.go',
     key: fakeKey,
@@ -215,6 +218,38 @@ function lowerFake(text: string, root: FakeNode): ParsedSyntaxFile {
   assert.equal(file.kind, 'parsed')
   return file as ParsedSyntaxFile
 }
+
+test('a CST past maxCstNodes stops the snapshot and lowers to budget_exceeded', () => {
+  const leaf: FakeNode = {
+    type: 'identifier',
+    named: true,
+    missing: false,
+    field: null,
+    start: 0,
+    end: 1,
+    children: [],
+  }
+  const children = Array.from({ length: POLYGLOT_LOWER_BUDGETS.maxCstNodes + 10 }, () => leaf)
+  const root: FakeNode = { ...leaf, type: 'source_file', children }
+  const lowered = lowerSyntaxTree(fakeCursor('x', root), {
+    spec: GO_SPEC,
+    rel: 'big.go',
+    key: fakeKey,
+    parsed: { kind: 'tagged', text: 'x' },
+  })
+  assert.deepEqual(lowered, {
+    file: {
+      kind: 'unparsed',
+      reason: 'budget_exceeded',
+      rel: 'big.go',
+      lang: 'go',
+      budgetId: 'POLYGLOT_LOWER_BUDGETS.maxCstNodes',
+      limit: POLYGLOT_LOWER_BUDGETS.maxCstNodes,
+      observed: POLYGLOT_LOWER_BUDGETS.maxCstNodes + 1,
+    },
+    clippedSubtrees: 0,
+  })
+})
 
 describe('lowerer: fail-closed Opaque projection (scripted cursor)', () => {
   // The guard's call is missing its `)`; a stray `}` after the function is an ERROR node.
@@ -325,16 +360,16 @@ interface TsModule {
 }
 const require = createRequire(import.meta.url)
 const TREE_SITTER_PKG = '@vscode/tree-sitter-wasm'
-const treeSitterGap = (() => {
-  try {
-    require.resolve(`${TREE_SITTER_PKG}/package.json`)
-    return null
-  } catch (err) {
-    return `${TREE_SITTER_PKG} not installed in node_modules (run npm ci): ${(err as Error).message}`
-  }
-})()
+// The pinned grammar package is a hard dependency: a missing install fails the suite, never skips it.
+try {
+  require.resolve(`${TREE_SITTER_PKG}/package.json`)
+} catch (err) {
+  throw new Error(
+    `${TREE_SITTER_PKG} is not installed in node_modules: run npm ci (${(err as Error).message})`,
+  )
+}
 
-describe('lowerer: pinned tree-sitter grammars', { skip: treeSitterGap ?? false }, () => {
+describe('lowerer: pinned tree-sitter grammars', () => {
   let sitter: TsModule | null = null
   const languages = new Map<string, unknown>()
   before(async () => {
@@ -355,9 +390,9 @@ describe('lowerer: pinned tree-sitter grammars', { skip: treeSitterGap ?? false 
     assert.ok(tree)
     const cursor = tree.walk()
     try {
-      const file = lowerSyntaxTree(cursor, { spec, rel, key: syntaxCacheKey(rel, text), parsed })
-      assert.equal(file.kind, 'parsed')
-      return file as ParsedSyntaxFile
+      const lowered = lowerSyntaxTree(cursor, { spec, rel, key: syntaxCacheKey(rel, text), parsed })
+      assert.equal(lowered.file.kind, 'parsed')
+      return { ...(lowered.file as ParsedSyntaxFile), clippedSubtrees: lowered.clippedSubtrees }
     } finally {
       cursor.delete()
       tree.delete()
@@ -404,6 +439,40 @@ describe('lowerer: pinned tree-sitter grammars', { skip: treeSitterGap ?? false 
     assert.equal(text.slice(drop.span.startOffset, drop.span.endOffset), 's.db.Drop(msg)')
     assert.equal(drop.span.startLine, 8)
     assert.equal(enclosingDecl(file, 6)?.qualifiedName, 'Del')
+  })
+
+  test('a CST deeper than maxSyntaxDepth clips to Opaque; the shallow part and siblings still lower', () => {
+    const depth = POLYGLOT_LOWER_BUDGETS.maxSyntaxDepth + 64
+    const nested = `${'('.repeat(depth)}1${')'.repeat(depth)}`
+    const text = `package d\nfunc f() {\n\tx := ${nested}\n\twork()\n}\n`
+    const file = lowerReal(GO_SYNTAX_SPEC, 'go', 'd.go', text)
+    assert.ok(file.clippedSubtrees > 0, 'the clip is counted')
+    assert.equal(file.errorSpans.length, 0, 'a depth clip is never a syntax error span')
+    const fn = file.decls[0]
+    assert.ok(fn?.kind === 'function' && fn.body !== null)
+    assert.deepEqual(
+      fn.body.map(s => s.kind),
+      ['assign', 'expr'],
+    )
+    let opaqueAtDepth = 0
+    let maxDepth = 0
+    const visit = (value: unknown, level: number): void => {
+      if (typeof value !== 'object' || value === null) return
+      maxDepth = Math.max(maxDepth, level)
+      if ((value as { kind?: unknown }).kind === 'opaque') opaqueAtDepth++
+      for (const child of Object.values(value)) visit(child, level + 1)
+    }
+    visit(fn.body[0], 0)
+    assert.ok(opaqueAtDepth > 0, 'the clipped subtree lowers to Opaque')
+    assert.ok(
+      maxDepth <= POLYGLOT_LOWER_BUDGETS.maxSyntaxDepth * 4,
+      `IR depth ${maxDepth} stays bounded by the CST clip`,
+    )
+    assert.deepEqual(
+      deserialize(serialize(file)),
+      file,
+      'the bounded IR round-trips the host deserializer',
+    )
   })
 
   test('Python: a recovered syntax error is contained to its own declaration', () => {

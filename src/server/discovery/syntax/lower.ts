@@ -26,6 +26,7 @@ import type {
   TemplatePart,
   TypeForm,
 } from './polyglot-ir.ts'
+import { POLYGLOT_LOWER_BUDGETS } from '../../run-safety-budgets.ts'
 import { literalBindings } from './flow.ts'
 import type { GO_SYNTAX_SPEC } from './specs/go.ts'
 import {
@@ -81,7 +82,7 @@ interface Cst {
   readonly rawEnd: number
   readonly span: Span
   readonly children: Cst[]
-  /** True when this node or any descendant is an `ERROR` / `MISSING` node. */
+  /** True when this node or any descendant is an `ERROR` / `MISSING` node, or this node is a depth clip. */
   error: boolean
 }
 
@@ -113,12 +114,22 @@ const LANG_LOWERING: Readonly<Record<SyntaxLang, LangLowering>> = {
   csharp: NO_LANG_LOWERING,
 }
 
-/** Snapshot the cursor's current tree (iterative: the CST depth never touches the JS call stack). */
-function snapshot(cursor: SyntaxCursor, parsed: PhpParseSource, errors: Span[]): Cst {
-  const record = (): Cst => {
+/** A completed snapshot (with the subtrees clipped at `maxSyntaxDepth`), or the node budget it stopped at. */
+type Snapshot =
+  | { readonly kind: 'complete'; readonly root: Cst; readonly clippedSubtrees: number }
+  | { readonly kind: 'node_budget'; readonly observed: number }
+
+/**
+ * Snapshot the cursor's current tree (iterative: the CST depth never touches the JS call stack). Stops at
+ * `POLYGLOT_LOWER_BUDGETS.maxCstNodes`; a node at `maxSyntaxDepth` that has children is kept childless and `broken`
+ * (it lowers to `Opaque`, never an error span) and the clip is counted.
+ */
+function snapshot(cursor: SyntaxCursor, parsed: PhpParseSource, errors: Span[]): Snapshot {
+  const { maxCstNodes, maxSyntaxDepth } = POLYGLOT_LOWER_BUDGETS
+  const record = (clip: boolean): Cst => {
     const start = phpSourcePoint(parsed, { index: cursor.startIndex, ...cursor.startPosition })
     const end = phpSourcePoint(parsed, { index: cursor.endIndex, ...cursor.endPosition })
-    const broken = cursor.nodeType === ERROR_TYPE || cursor.nodeIsMissing
+    const syntaxError = cursor.nodeType === ERROR_TYPE || cursor.nodeIsMissing
     const span: Span = {
       startOffset: start.index,
       endOffset: end.index,
@@ -127,47 +138,76 @@ function snapshot(cursor: SyntaxCursor, parsed: PhpParseSource, errors: Span[]):
       startCol: start.column + 1,
       endCol: end.column + 1,
     }
-    if (broken) errors.push(span)
+    if (syntaxError) errors.push(span)
     return {
       type: cursor.nodeType,
       named: cursor.nodeIsNamed,
-      broken,
+      broken: syntaxError || clip,
       field: cursor.currentFieldName,
       rawStart: cursor.startIndex,
       rawEnd: cursor.endIndex,
       span,
       children: [],
-      error: broken,
+      error: syntaxError || clip,
     }
   }
-  const root = record()
+  const hasChildren = (): boolean => cursor.gotoFirstChild() && cursor.gotoParent()
+  const root = record(false)
   const stack: Cst[] = [root]
-  if (!cursor.gotoFirstChild()) return root
+  let nodes = 1
+  let clippedSubtrees = 0
+  if (!cursor.gotoFirstChild()) return { kind: 'complete', root, clippedSubtrees }
   for (;;) {
-    const node = record()
+    if (++nodes > maxCstNodes) return { kind: 'node_budget', observed: nodes }
+    const clip = stack.length >= maxSyntaxDepth && hasChildren()
+    const node = record(clip)
     stack[stack.length - 1]?.children.push(node)
-    if (node.error) for (const open of stack) open.error = true
-    if (cursor.gotoFirstChild()) {
+    if (clip) clippedSubtrees++
+    // A clip marks only itself: its ancestors keep lowering, so the shallow part of the tree survives.
+    else if (node.error) for (const open of stack) open.error = true
+    if (!clip && cursor.gotoFirstChild()) {
       stack.push(node)
       continue
     }
     while (!cursor.gotoNextSibling()) {
       cursor.gotoParent()
       const closed = stack.pop()
-      if (closed === undefined || stack.length === 0) return root
+      if (closed === undefined || stack.length === 0)
+        return { kind: 'complete', root, clippedSubtrees }
     }
   }
 }
 
+/** One lowered file plus the subtrees the snapshot clipped at `POLYGLOT_LOWER_BUDGETS.maxSyntaxDepth` (telemetry). */
+export interface LoweredSyntax {
+  readonly file: SyntaxFile
+  readonly clippedSubtrees: number
+}
+
 /** Lower one parsed file; a JS stack overflow on pathological nesting surfaces as a `parse_fault`, never a throw. */
-export function lowerSyntaxTree(cursor: SyntaxCursor, input: LowerSyntaxInput): SyntaxFile {
+export function lowerSyntaxTree(cursor: SyntaxCursor, input: LowerSyntaxInput): LoweredSyntax {
   const errorSpans: Span[] = []
-  const root = snapshot(cursor, input.parsed, errorSpans)
+  const shot = snapshot(cursor, input.parsed, errorSpans)
+  if (shot.kind === 'node_budget') {
+    const file: SyntaxFile = {
+      kind: 'unparsed',
+      reason: 'budget_exceeded',
+      rel: input.rel,
+      lang: input.spec.lang,
+      budgetId: 'POLYGLOT_LOWER_BUDGETS.maxCstNodes',
+      limit: POLYGLOT_LOWER_BUDGETS.maxCstNodes,
+      // The walk stops at the first node past the ceiling: `observed` is a lower bound on the file's CST size.
+      observed: shot.observed,
+    }
+    return { file, clippedSubtrees: 0 }
+  }
+  const { root, clippedSubtrees } = shot
   try {
-    return deepFreeze(new Lowering(input.spec, input.parsed.text).file(root, input, errorSpans))
+    const lowering = new Lowering(input.spec, input.parsed.text)
+    return { file: deepFreeze(lowering.file(root, input, errorSpans)), clippedSubtrees }
   } catch (err) {
     if (!(err instanceof RangeError)) throw err
-    return {
+    const file: SyntaxFile = {
       kind: 'unparsed',
       reason: 'parse_fault',
       rel: input.rel,
@@ -175,6 +215,7 @@ export function lowerSyntaxTree(cursor: SyntaxCursor, input: LowerSyntaxInput): 
       key: input.key,
       message: `lowering exceeded the JS call stack: ${err.message}`,
     }
+    return { file, clippedSubtrees }
   }
 }
 

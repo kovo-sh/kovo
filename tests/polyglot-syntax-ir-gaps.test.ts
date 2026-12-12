@@ -196,32 +196,35 @@ test('without the runtime pool: calls parse through the standalone isolate; proc
   const url = (rel: string) => JSON.stringify(pathToFileURL(join(repoRoot, rel)).href)
   const script = [
     `const { createPolyglotSyntaxIndex } = await import(${url('src/server/discovery/syntax/index.ts')})`,
-    `const { createPolyglotLowerFn } = await import(${url('src/server/discovery/syntax/polyglot-client.ts')})`,
-    `const index = createPolyglotSyntaxIndex(createPolyglotLowerFn({ deadlineAtMs: Date.now() + 800 }))`,
+    `const { createPolyglotLowerFn, polyglotParseClientStats } = await import(${url('src/server/discovery/syntax/polyglot-client.ts')})`,
+    `const index = createPolyglotSyntaxIndex(createPolyglotLowerFn({ deadlineAtMs: Date.now() + 60000 }))`,
     `const text = '<?php switch ($x) { default: f(); }\\n'`,
     `const first = index.syntaxOf({ rel: 'a.php', realpath: '/a.php', text })`,
     `await new Promise(r => setImmediate(r))`,
-    `const started = Date.now()`,
     `const second = index.syntaxOf({ rel: 'b.php', realpath: '/b.php', text })`,
-    `console.log(JSON.stringify({ first, second, secondMs: Date.now() - started }))`,
+    `console.log(JSON.stringify({ first, second, stats: polyglotParseClientStats() }))`,
   ].join('\n')
   const env = { ...process.env }
   delete env.NODE_TEST_CONTEXT
-  const started = Date.now()
+  // Structural assertions only: a cold wasm start on a loaded host can take seconds, so no wall-clock deadlines. The
+  // generous spawn timeout only bounds a hang; exit status 0 proves the unclosed client never pinned process exit.
   const child = await spawnAsync(
     t,
     process.execPath,
     ['--disable-proto=delete', '--input-type=module', '-e', script],
-    { cwd: repoRoot, env, timeout: 4_500 },
+    { cwd: repoRoot, env, timeout: 60_000 },
   )
-  assert.equal(child.status, 0, child.stderr)
-  assert.ok(Date.now() - started < 4_500, 'exits without closing the client')
+  assert.equal(child.status, 0, `exits without closing the client: ${child.stderr}`)
   const out = JSON.parse(child.stdout.trim().split('\n').at(-1) ?? '{}') as {
     first: { kind: string }
     second: { kind: string }
-    secondMs: number
+    stats: { spawns: number; calls: number; faults: number }
   }
   assert.equal(out.first.kind, 'parsed', JSON.stringify(out.first))
   assert.equal(out.second.kind, 'parsed', JSON.stringify(out.second))
-  assert.ok(out.secondMs < 500, `second call reused the attached isolate (${out.secondMs} ms)`)
+  assert.deepEqual(
+    { spawns: out.stats.spawns, calls: out.stats.calls, faults: out.stats.faults },
+    { spawns: 1, calls: 2, faults: 0 },
+    'the second call reused the attached isolate',
+  )
 })

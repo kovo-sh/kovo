@@ -150,14 +150,14 @@ interface TsModule {
 
 const require = createRequire(import.meta.url)
 const TREE_SITTER_PKG = '@vscode/tree-sitter-wasm'
-const treeSitterGap = (() => {
-  try {
-    require.resolve(`${TREE_SITTER_PKG}/package.json`)
-    return null
-  } catch (err) {
-    return `${TREE_SITTER_PKG} not installed in node_modules (run npm ci): ${(err as Error).message}`
-  }
-})()
+// The pinned grammar package is a hard dependency: a missing install fails the suite, never skips it.
+try {
+  require.resolve(`${TREE_SITTER_PKG}/package.json`)
+} catch (err) {
+  throw new Error(
+    `${TREE_SITTER_PKG} is not installed in node_modules: run npm ci (${(err as Error).message})`,
+  )
+}
 
 interface GrammarVocabulary {
   readonly language: TsLanguage
@@ -209,9 +209,7 @@ function* walk(node: TsNode): Generator<TsNode> {
   for (const child of node.children) yield* walk(child)
 }
 
-const skip = treeSitterGap ?? false
-
-describe('C61 polyglot grammar specs', { skip }, () => {
+describe('C61 polyglot grammar specs', () => {
   before(async () => {
     const pkg = JSON.parse(readFileSync(require.resolve(`${TREE_SITTER_PKG}/package.json`), 'utf8'))
     assert.equal(pkg.version, '0.3.1')

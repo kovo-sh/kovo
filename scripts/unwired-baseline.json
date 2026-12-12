@@ -60,8 +60,6 @@
     "src/server/discovery/syntax/index.ts::enclosingDecl",
     "src/server/discovery/syntax/index.ts::referencesOf",
     "src/server/discovery/syntax/index.ts::resolveImport",
-    "src/server/discovery/syntax/polyglot-client.ts::closePolyglotParseClient",
-    "src/server/discovery/syntax/polyglot-client.ts::polyglotParseClientStats",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
@@ -562,18 +560,6 @@
       "owner": "c61-w1-flow-index",
       "ticket": "C61-W1-FLOW-INDEX",
       "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/discovery/syntax/polyglot-client.ts::closePolyglotParseClient",
-      "owner": "c61-w1-worker-bridge",
-      "ticket": "C61-W2-POLYGLOT-CLIENT-WIRING",
-      "expires": "2027-01-09"
-    },
-    {
-      "key": "src/server/discovery/syntax/polyglot-client.ts::polyglotParseClientStats",
-      "owner": "c61-w1-worker-bridge",
-      "ticket": "C61-W2-POLYGLOT-CLIENT-WIRING",
-      "expires": "2027-01-09"
     }
   ]
 }

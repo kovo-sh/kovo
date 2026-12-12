@@ -35,14 +35,12 @@ const GRAMMAR_SAMPLES = {
 // Loaded via createRequire (not a static import) so typecheck does not depend on a refreshed node_modules tree; the
 // version pin lives in package.json + package-lock.json and is asserted below once the package is installed.
 const TREE_SITTER_PKG = '@vscode/tree-sitter-wasm'
-const treeSitterGap = (() => {
-  try {
-    require.resolve(`${TREE_SITTER_PKG}/package.json`)
-    return null
-  } catch (err) {
-    return `${TREE_SITTER_PKG} not installed in node_modules (run npm ci): ${(err as Error).message}`
-  }
-})()
+// The pinned grammar package is a hard dependency: a missing install fails the suite, never skips it.
+try {
+  require.resolve(`${TREE_SITTER_PKG}/package.json`)
+} catch (err) {
+  throw new Error(`${TREE_SITTER_PKG} is not installed in node_modules: run npm ci (${(err as Error).message})`)
+}
 interface TreeSitterTree {
   rootNode: { type: string; hasError: boolean }
   delete(): void
@@ -62,9 +60,6 @@ const WORKER_ENTRY = 'src/server/discovery/providers/phase0/untrusted-task-worke
 
 test(
   'pinned tree-sitter wasm runtime loads every polyglot grammar and frees trees',
-  {
-    skip: treeSitterGap ?? false,
-  },
   async () => {
     const pkg = JSON.parse(readFileSync(require.resolve(`${TREE_SITTER_PKG}/package.json`), 'utf8'))
     assert.equal(pkg.version, '0.3.1')
