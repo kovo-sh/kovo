@@ -1,0 +1,355 @@
+/**
+ * c57 M2 `LabExternalServicesHost`: one host-side facade over the lab's external-party mocks (OIDC IdP, SMTP inbox,
+ * HTTP / webhook / OpenAI sink).
+ *
+ * - Listeners: each service binds a short AF_UNIX socket under `socketDir` (mode `0600`, relayed into target
+ *   containers) plus an optional `127.0.0.1` ephemeral port for host-side HTTP / browser access. Every listener is
+ *   data plane only; subject / client / route programming and capture queries are in-process methods on
+ *   `oidc` / `smtp` / `http`, never an HTTP route.
+ * - Bounds: request bodies and SMTP frames are bounded by the operator capture budget, validated against the
+ *   registered `CAPTURED_WIRE_VAULT_MAX_BYTES` ceiling; oversized frames are refused (`413` / `552`) and counted.
+ * - Persistence: the full state (signing JWK, subjects, clients, grants, capture rings, programmed routes) is written
+ *   atomically to `ext-host-state.json` (`write tmp` -> `chmod 0600` -> `rename`) so a split-process `seed apply` ->
+ *   `scan` sequence rehydrates byte-identical keys and claims via {@link LabExternalServicesHost.load}.
+ * - Custody isolation: this module owns its own state file and imports nothing from Kovo's auth vault / persona
+ *   custody, so no mutable state is shared with it.
+ */
+import { randomBytes } from 'node:crypto'
+import { chmod, lstat, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
+import type { AddressInfo, Server as NetServer, Socket } from 'node:net'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { MockHttpSink } from './ext-mock-http.ts'
+import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
+import { MockOidcProvider } from './ext-mock-oidc.ts'
+import { MockSmtpInbox } from './ext-mock-smtp.ts'
+
+/** `sun_path` is 108 bytes on Linux including the NUL terminator (unix(7)). */
+const UNIX_SOCKET_PATH_BYTES = 107
+
+/** Identity fixed when the state is first created (persisted; not overridable on load). */
+export interface LabExternalHostSeed {
+  /** Canonical issuer URL every client observes byte-identically (container, Chromium, undici, sandbox curl). */
+  issuer: string
+  tokenLifetimeSec: number
+  /** Capture budget for every ring and grant store, at most `CAPTURED_WIRE_VAULT_MAX_BYTES`. */
+  captureBudgetBytes: number
+}
+
+/** Per-process runtime wiring (not persisted). */
+export interface LabExternalHostRuntime {
+  statePath: string
+  socketDir: string
+  loopback: 'enabled' | 'disabled'
+  nowMs: () => number
+}
+
+export interface LabExternalEndpoint {
+  socketPath: string
+  loopback: { host: '127.0.0.1'; port: number } | null
+}
+
+export interface LabExternalEndpoints {
+  oidc: LabExternalEndpoint
+  smtp: LabExternalEndpoint
+  http: LabExternalEndpoint
+}
+
+/** Per-service listener fault telemetry (handler exception / client socket error): bounded count + last cause. */
+export type LabExternalListenerFaults = Record<
+  keyof LabExternalEndpoints,
+  { count: number; lastMessage: string | null }
+>
+
+const stateFileSchema = z.strictObject({
+  version: z.literal(1),
+  issuer: z.url(),
+  tokenLifetimeSec: z.number().int().positive(),
+  captureBudgetBytes: z.number().int().positive().max(CAPTURED_WIRE_VAULT_MAX_BYTES),
+  oidc: z.unknown(),
+  smtp: z.unknown(),
+  http: z.unknown(),
+})
+
+type Listener =
+  | { kind: 'http'; server: HttpServer }
+  | { kind: 'net'; server: NetServer; sockets: Set<Socket> }
+
+export class LabExternalServicesHost {
+  readonly oidc: MockOidcProvider
+  readonly smtp: MockSmtpInbox
+  readonly http: MockHttpSink
+  readonly #seed: LabExternalHostSeed
+  readonly #runtime: LabExternalHostRuntime
+  readonly #listeners: Listener[] = []
+  readonly #socketPaths: string[] = []
+  readonly #faults: LabExternalListenerFaults = {
+    oidc: { count: 0, lastMessage: null },
+    smtp: { count: 0, lastMessage: null },
+    http: { count: 0, lastMessage: null },
+  }
+
+  constructor(
+    seed: LabExternalHostSeed,
+    runtime: LabExternalHostRuntime,
+    services: { oidc: MockOidcProvider; smtp: MockSmtpInbox; http: MockHttpSink },
+  ) {
+    this.#seed = seed
+    this.#runtime = runtime
+    this.oidc = services.oidc
+    this.smtp = services.smtp
+    this.http = services.http
+  }
+
+  /** Fresh services (new signing key, empty rings). Refuses to clobber an existing state file: use {@link load}. */
+  static async create(
+    seed: LabExternalHostSeed,
+    runtime: LabExternalHostRuntime,
+  ): Promise<LabExternalServicesHost> {
+    const parsed = stateFileSchema
+      .pick({ issuer: true, tokenLifetimeSec: true, captureBudgetBytes: true })
+      .parse(seed)
+    if (
+      await lstat(runtime.statePath).then(
+        () => true,
+        (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? false : Promise.reject(err)),
+      )
+    ) {
+      throw new Error(
+        `lab external host: ${runtime.statePath} already exists; load() it instead of create()`,
+      )
+    }
+    const budget = parsed.captureBudgetBytes
+    const services = {
+      oidc: MockOidcProvider.create(
+        {
+          issuer: parsed.issuer,
+          tokenLifetimeSec: parsed.tokenLifetimeSec,
+          grantBudgetBytes: budget,
+        },
+        runtime.nowMs,
+      ),
+      smtp: MockSmtpInbox.create(budget, runtime.nowMs),
+      http: MockHttpSink.create(budget, runtime.nowMs),
+    }
+    const host = new LabExternalServicesHost(parsed, runtime, services)
+    await host.persist()
+    return host
+  }
+
+  /** Rehydrates the persisted state (keys, subjects, clients, grants, captures) for a new process. */
+  static async load(runtime: LabExternalHostRuntime): Promise<LabExternalServicesHost> {
+    const stat = await lstat(runtime.statePath)
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
+      throw new Error(
+        `lab external host: ${runtime.statePath} must be a regular file with mode 0600 (got ${(stat.mode & 0o777).toString(8)})`,
+      )
+    }
+    const state = stateFileSchema.parse(
+      JSON.parse(await readFile(runtime.statePath, 'utf8')) as unknown,
+    )
+    const services = {
+      oidc: MockOidcProvider.restore(state.oidc, runtime.nowMs),
+      smtp: MockSmtpInbox.restore(state.smtp, runtime.nowMs),
+      http: MockHttpSink.restore(state.http, runtime.nowMs),
+    }
+    if (services.oidc.issuer !== state.issuer)
+      throw new Error('lab external host: persisted OIDC issuer disagrees with the state envelope')
+    for (const [name, budget] of [
+      ['smtp', services.smtp.captureBudgetBytes],
+      ['http', services.http.captureBudgetBytes],
+    ] as const) {
+      if (budget !== state.captureBudgetBytes)
+        throw new Error(
+          `lab external host: persisted ${name} budget ${budget} != ${state.captureBudgetBytes}`,
+        )
+    }
+    return new LabExternalServicesHost(state, runtime, services)
+  }
+
+  /** Listener faults observed so far (handler exceptions, client socket errors). */
+  faults(): LabExternalListenerFaults {
+    return structuredClone(this.#faults)
+  }
+
+  /** Binds every service listener; resolves with the socket paths and loopback ports. */
+  async start(): Promise<LabExternalEndpoints> {
+    if (this.#listeners.length > 0) throw new Error('lab external host: already started')
+    return {
+      oidc: await this.#bindHttp('oidc', req => this.oidc.handle(req)),
+      smtp: await this.#bindSmtp(),
+      http: await this.#bindHttp('http', req => this.http.handle(req)),
+    }
+  }
+
+  /** Atomically writes the full state (`write tmp` -> `chmod 0600` -> `rename`). */
+  async persist(): Promise<void> {
+    const state: z.infer<typeof stateFileSchema> = {
+      version: 1,
+      issuer: this.#seed.issuer,
+      tokenLifetimeSec: this.#seed.tokenLifetimeSec,
+      captureBudgetBytes: this.#seed.captureBudgetBytes,
+      oidc: this.oidc.snapshot(),
+      smtp: this.smtp.snapshot(),
+      http: this.http.snapshot(),
+    }
+    const tmp = `${this.#runtime.statePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    await writeFile(tmp, JSON.stringify(state), { mode: 0o600, flag: 'wx' })
+    await chmod(tmp, 0o600)
+    await rename(tmp, this.#runtime.statePath)
+  }
+
+  /** Closes every listener, removes the sockets, and persists the final state. */
+  async close(): Promise<void> {
+    const listeners = this.#listeners.splice(0)
+    await Promise.all(
+      listeners.map(
+        listener =>
+          new Promise<void>((resolve, reject) => {
+            if (listener.kind === 'http') listener.server.closeAllConnections()
+            else for (const socket of listener.sockets) socket.destroy()
+            listener.server.close(err => (err === undefined ? resolve() : reject(err)))
+          }),
+      ),
+    )
+    await Promise.all(this.#socketPaths.splice(0).map(path => rm(path, { force: true })))
+    await this.persist()
+  }
+
+  #socketPath(service: keyof LabExternalEndpoints): string {
+    const path = join(this.#runtime.socketDir, `${service}.sock`)
+    if (Buffer.byteLength(path) > UNIX_SOCKET_PATH_BYTES) {
+      throw new Error(
+        `lab external host: socket path ${path} exceeds the ${UNIX_SOCKET_PATH_BYTES}-byte sun_path limit`,
+      )
+    }
+    return path
+  }
+
+  async #bindHttp(
+    service: 'oidc' | 'http',
+    handler: (req: ExtHttpRequest) => ExtHttpReply,
+  ): Promise<LabExternalEndpoint> {
+    const make = (): HttpServer => {
+      const server = createHttpServer((req, res) => this.#serveHttp(service, handler, req, res))
+      this.#listeners.push({ kind: 'http', server })
+      return server
+    }
+    return this.#bind(service, make)
+  }
+
+  async #bindSmtp(): Promise<LabExternalEndpoint> {
+    const make = (): NetServer => {
+      const sockets = new Set<Socket>()
+      const server = createNetServer(socket => {
+        sockets.add(socket)
+        socket.on('close', () => sockets.delete(socket))
+        socket.on('error', err => this.#fault('smtp', err))
+        const session = this.smtp.openSession('lab-mock-smtp')
+        socket.write(session.greeting())
+        socket.on('data', (chunk: Buffer) => {
+          const result = session.feed(chunk)
+          for (const reply of result.replies) socket.write(reply)
+          if (result.close) socket.end()
+        })
+      })
+      this.#listeners.push({ kind: 'net', server, sockets })
+      return server
+    }
+    return this.#bind('smtp', make)
+  }
+
+  async #bind(
+    service: keyof LabExternalEndpoints,
+    make: () => NetServer | HttpServer,
+  ): Promise<LabExternalEndpoint> {
+    const socketPath = this.#socketPath(service)
+    await rm(socketPath, { force: true })
+    await listen(make(), { path: socketPath })
+    this.#socketPaths.push(socketPath)
+    await chmod(socketPath, 0o600)
+    if (this.#runtime.loopback === 'disabled') return { socketPath, loopback: null }
+    const loopbackServer = make()
+    await listen(loopbackServer, { host: '127.0.0.1', port: 0 })
+    const address = loopbackServer.address() as AddressInfo
+    return { socketPath, loopback: { host: '127.0.0.1', port: address.port } }
+  }
+
+  #fault(service: keyof LabExternalEndpoints, err: unknown): void {
+    this.#faults[service] = {
+      count: this.#faults[service].count + 1,
+      lastMessage: err instanceof Error ? err.message : String(err),
+    }
+  }
+
+  #serveHttp(
+    service: 'oidc' | 'http',
+    handler: (req: ExtHttpRequest) => ExtHttpReply,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): void {
+    const budget = this.#seed.captureBudgetBytes
+    const refuse = (): void => {
+      this.http.recordOversize()
+      res.writeHead(413, { 'content-type': 'application/json', connection: 'close' })
+      res.end(JSON.stringify({ error: 'capture_budget_exceeded' }), () => req.socket.destroy())
+    }
+    req.on('error', err => this.#fault(service, err))
+    if (Number(req.headers['content-length'] ?? 0) > budget) return refuse()
+    const chunks: Buffer[] = []
+    let bytes = 0
+    let refused = false
+    req.on('data', (chunk: Buffer) => {
+      if (refused) return
+      bytes += chunk.length
+      if (bytes > budget) {
+        refused = true
+        chunks.length = 0
+        refuse()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (refused) return
+      const headers: Array<[string, string]> = []
+      for (let i = 0; i + 1 < req.rawHeaders.length; i += 2)
+        headers.push([req.rawHeaders[i] ?? '', req.rawHeaders[i + 1] ?? ''])
+      let reply: ExtHttpReply
+      try {
+        reply = handler({
+          method: req.method ?? 'GET',
+          path: req.url ?? '/',
+          headers,
+          body: Buffer.concat(chunks),
+        })
+      } catch (err) {
+        this.#fault(service, err)
+        reply = {
+          status: 500,
+          headers: [['content-type', 'application/json']],
+          body: JSON.stringify({ error: 'server_error' }),
+        }
+      }
+      res.writeHead(reply.status, reply.headers.flat())
+      res.end(reply.body)
+    })
+  }
+}
+
+function listen(
+  server: NetServer | HttpServer,
+  options: { path: string } | { host: string; port: number },
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(options, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+}
