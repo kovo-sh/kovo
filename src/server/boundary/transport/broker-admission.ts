@@ -58,6 +58,15 @@ const sessionHandleRegex = /^[a-z0-9_-]{1,32}$/
 export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   /** Route-scoped 429 cooldowns (`routeCircuitKey` -> state); self-pruned once cooled down and out of the window. */
   protected readonly routeThrottles = new Map<string, RouteThrottleHealth>()
+  /**
+   * Origin -> 429 escalation evidence: `latest` / `prior` are the latest admitted (2xx–4xx, non-429) answers from the
+   * two most recent distinct route templates (`null` = route unknown) — enough to answer "did ANOTHER route get
+   * admitted after this route's 429?" in O(1). Such a 429 came from a route-local limiter (the origin kept serving
+   * other traffic), so it never counts toward FIRST origin-wide escalation; the same route recovering after its own
+   * cooldown proves nothing about the limiter's scope. `escalatedAt` is the last origin-scope escalation, which holds
+   * for its circuit window. Same lifetime as `origins`.
+   */
+  protected readonly originThrottleEvidence = new Map<string, OriginThrottleEvidence>()
 
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signatures are derived from it.
   protected abstract isEphemeralTokenAuthorized(
@@ -242,8 +251,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       return
     }
 
-    // Any 2xx–4xx (non-429) response proves the origin is up.
+    // Any 2xx–4xx (non-429) response proves the origin is up — and that no origin-wide limiter rejected it.
     this.markOriginAnswered(state, now)
+    this.recordOriginAdmission(origin, meta?.routeTemplate, now)
     // Healthy response: recover an adaptive RPS cap toward the configured ceiling.
     if (statusClass === 'healthy') {
       state.throttleCooldowns = 0
@@ -276,6 +286,18 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       const throttle = this.routeThrottles.get(routeCircuitKey(origin, meta.routeTemplate))
       if (throttle && now >= throttle.retryAfterUntil) throttle.consecutive = 0
     }
+  }
+
+  /** Slide an admitted answer into the origin's two-distinct-route admission evidence. */
+  private recordOriginAdmission(origin: string, route: RouteScope | undefined, now: number): void {
+    const template = route === undefined ? null : routeScopeTemplate(route)
+    const evidence = this.originThrottleEvidence.get(origin) ?? emptyOriginThrottleEvidence()
+    if (template !== null && evidence.latest.template === template) evidence.latest.at = now
+    else {
+      evidence.prior = evidence.latest
+      evidence.latest = { template, at: now }
+    }
+    this.originThrottleEvidence.set(origin, evidence)
   }
 
   /**
@@ -320,15 +342,28 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         ? now + cooldownMs
         : Math.max(entry.retryAfterUntil, now + cooldownMs)
     this.routeThrottles.set(key, entry)
+    // Escalation evidence: distinct templates throttled in the window with NO admitted answer from ANOTHER route since
+    // their 429. A 429 followed by another route's admitted answer is a per-endpoint limiter, so sibling-endpoint 429s
+    // interleaved with admitted traffic stay route-scoped; an origin-wide limiter rejects everything, so >= 2 templates
+    // still escalate. Once escalated, the origin-wide verdict holds for the window (persisting throttling stays origin).
+    const evidence = this.originThrottleEvidence.get(origin) ?? emptyOriginThrottleEvidence()
+    const escalated = now - evidence.escalatedAt < windowMs
     const templates = new Set<string>()
     for (const t of this.routeThrottles.values()) {
-      if (t.origin === origin && now - t.lastAmbient429At < windowMs) templates.add(t.template)
+      if (t.origin !== origin || now - t.lastAmbient429At >= windowMs) continue
+      if (escalated || t.lastAmbient429At >= admittedElsewhereAt(evidence, t.template))
+        templates.add(t.template)
     }
-    return resolveThrottleScope({
+    const scope = resolveThrottleScope({
       exclusiveHolder,
       routeKnown: true,
       distinctThrottledTemplates: templates.size,
     })
+    if (scope === 'origin') {
+      evidence.escalatedAt = now
+      this.originThrottleEvidence.set(origin, evidence)
+    }
+    return scope
   }
 
   /**
@@ -413,8 +448,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     super.resetCircuit(origin)
     if (origin === undefined) {
       this.routeThrottles.clear()
+      this.originThrottleEvidence.clear()
       return
     }
+    this.originThrottleEvidence.delete(origin)
     const h = this.origins.get(origin)
     if (h) {
       h.throttlePacedAt = h.throttleEchoCredit = undefined
@@ -646,4 +683,21 @@ function brokerValidationUrl(hostname: string, origin: string): string {
   const bare = hostname.replace(/^\[|\]$/g, '')
   const host = bare.includes(':') ? `[${bare}]` : bare
   return `${scheme}//${host}${port === defaultPort ? '' : `:${port}`}/`
+}
+
+type AdmittedRoute = { readonly template: string | null; at: number }
+type OriginThrottleEvidence = { latest: AdmittedRoute; prior: AdmittedRoute; escalatedAt: number }
+
+function emptyOriginThrottleEvidence(): OriginThrottleEvidence {
+  const never = Number.NEGATIVE_INFINITY
+  return {
+    latest: { template: null, at: never },
+    prior: { template: null, at: never },
+    escalatedAt: never,
+  }
+}
+
+/** Latest admitted answer from a route OTHER than `template` (`latest` and `prior` hold distinct templates). */
+function admittedElsewhereAt(evidence: OriginThrottleEvidence, template: string): number {
+  return evidence.latest.template !== template ? evidence.latest.at : evidence.prior.at
 }
