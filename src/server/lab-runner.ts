@@ -630,6 +630,7 @@ export class LabRunner extends LabRunnerBase {
         targetHost: primaryLaunched.containerName,
         targetPort: internalPort,
         socketMode,
+        ownerLabels: this.supervisor.ownerExtraLabels(),
       }), params.signal)
       proxyStarted = true
       this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')
