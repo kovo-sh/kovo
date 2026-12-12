@@ -12,7 +12,8 @@
 #   --pool-config  pool registry to upsert (default: ${KOVO_STATE_DIR:-~/.config/kovo}/compute-pool.json, the file
 #                  scripts/pool-scheduler.mjs reads). A missing registry is seeded from the scheduler's DEFAULT_POOL
 #                  so enrolling a node never drops the nodes the pool already uses implicitly.
-#   --foundry-dir  local foundry checkout (default: <repo>/foundry, else ~/guardian-lab/foundry).
+#   --foundry-dir  local foundry checkout (default: <repo>/foundry, else $KOVO_FOUNDRY_DIR, else ~/guardian-lab/foundry,
+#                  else ~/foundry when that canonical checkout is absent and ~/foundry holds a git checkout).
 #   --targets      warm-farm apps to bring up on the node (`foundry/scripts/warm-oss-farm.sh up --targets <csv>`).
 #   --ref          guardian ref to sync (default: main); --foundry-ref: foundry ref to sync (default: main).
 #   --repo-dir     local guardian checkout to sync from (default: the checkout holding this script).
@@ -36,8 +37,11 @@
 #                 branch is realigned), then a secret-free git-bundle sync of the guardian and foundry refs through
 #                 scripts/sync-warm-farm.sh (committed history only, fast-forward only; no git config, no remotes,
 #                 no tokens). A REMOTE_AHEAD checkout -> NOT_READY (exit 1) unless --allow-ahead.
-#   3. deps       `npm ci` only when node_modules is missing or the package-lock.json sha256 stamp changed; build
-#                 kovo-worker:v4 only when it is missing or its kovo.worker.source_hash label != the worker/ hash.
+#   3. deps       `npm ci` only when node_modules is missing or the package-lock.json sha256 stamp changed; the same
+#                 for worker/node_modules (`npm ci --prefix worker`, lockfile-exact `npm run worker:install`) when
+#                 worker/node_modules/just-bash is missing or the worker/package-lock.json stamp changed (stamp shared
+#                 with kovo-pool-sync.mjs); build kovo-worker:v4 only when it is missing or its kovo.worker.source_hash
+#                 label != the worker/ hash.
 #   4. node-check `sync-warm-farm.sh --host <ssh-target> --checks-only --browser-parity --preflight` (no second sync:
 #                 Playwright headless-shell parity + scripts/preflight-node-capabilities.ts in the remote checkout as
 #                 step 2 left it, incl. an --allow-ahead newer checkout); any failure -> NOT_READY.
@@ -123,6 +127,8 @@ if [[ -z "$REPO_DIR" ]]; then
 fi
 if [[ -z "$FOUNDRY_DIR" ]]; then
   if [[ -d "$REPO_DIR/foundry/scripts" ]]; then FOUNDRY_DIR="$REPO_DIR/foundry"; else FOUNDRY_DIR="$(kovo_path foundry)" || exit 2; fi
+  # Same home-layout fallback as kovo-pool-sync.mjs localFoundryRoot: an explicit KOVO_FOUNDRY_DIR is never overridden.
+  if [[ -z "${KOVO_FOUNDRY_DIR:-}" && ! -d "$FOUNDRY_DIR" && -e "$HOME/foundry/.git" ]]; then FOUNDRY_DIR="$HOME/foundry"; fi
 fi
 # The node's remote layout (`~/...` or absolute): its registry entry when re-joining, else the canonical layout.
 node_dir() { # $1 = layout key; an unreadable registry fails the run before any SSH (the register step would refuse it too)
@@ -266,7 +272,7 @@ CREDS_STEP="skipped (no --with-creds)"
 ((WITH_CREDS == 1)) && CREDS_STEP="node scripts/kovo-pool-sync.mjs --nodes ${TARGET} --with-creds --with-image --branch ${GUARDIAN_BRANCH}"
 
 print_plan() {
-  emit "PLAN node=${NAME} host=${TARGET} pool-config=${POOL_CONFIG}"
+  emit "PLAN node=${NAME} host=${TARGET} pool-config=${POOL_CONFIG} foundry-dir=${FOUNDRY_DIR}"
   emit "  1. preflight  ssh -o BatchMode=yes ${TARGET} (PATH+=${PATH_PREFIX}): cpus>=${CPU_FLOOR}, ram>=${RAM_FLOOR_GB}G," \
     "docker info, node>=${NODE_MIN}, git, rsync, claude, linger, /dev/kvm rw, qemu-system-x86_64, ~/.npmrc, uv.toml;" \
     "btrfs/reflink CoW (advisory)"
@@ -275,6 +281,7 @@ print_plan() {
     "git-bundle sync guardian ${REF}@${GUARDIAN_SHA:0:12} -> ${REMOTE_REPO}, foundry ${FOUNDRY_REF}@${FOUNDRY_SHA:0:12} -> ${REMOTE_FOUNDRY}" \
     "(scripts/sync-warm-farm.sh, committed history only)"
   emit "  3. deps       npm ci iff node_modules missing or package-lock.json sha256 changed;" \
+    "npm ci --prefix worker iff worker/node_modules/just-bash missing or worker/package-lock.json sha256 changed;" \
     "build kovo-worker:v4 iff missing or kovo.worker.source_hash != worker/ hash"
   emit "  4. node-check scripts/sync-warm-farm.sh --host ${TARGET} --checks-only --browser-parity --preflight" \
     "(PREFLIGHT_FAILED -> NOT_READY)"
@@ -467,13 +474,24 @@ else
   else npm ci --ignore-scripts --no-audit --no-fund >&2; fi
   printf "%s\n" "$h" >"$stamp"; echo npm=installed
 fi
+# worker/node_modules: worker/bridge.ts compiles against it (TS2307 just-bash without it); stamp shared with kovo-pool-sync.
+wh="$(sha256sum worker/package-lock.json | cut -d" " -f1)"
+wstamp=worker/node_modules/.kovo-worker-lock.sha256
+if [ -d worker/node_modules/just-bash ] && [ "$(cat "$wstamp" 2>/dev/null)" = "$wh" ]; then echo worker_npm=skip
+else
+  if command -v sandbox-dev >/dev/null 2>&1; then sandbox-dev npm ci --prefix worker --no-audit --no-fund >&2
+  else npm ci --prefix worker --ignore-scripts --no-audit --no-fund >&2; fi
+  [ -d worker/node_modules/just-bash ] \
+    || { echo "pool-join: worker/node_modules/just-bash missing after npm ci --prefix worker" >&2; exit 1; }
+  printf "%s\n" "$wh" >"$wstamp"; echo worker_npm=installed
+fi
 want="$(bash scripts/worker-source-hash.sh --print-hash)"
 have="$(docker image inspect -f "{{ index .Config.Labels \"kovo.worker.source_hash\" }}" kovo-worker:v4 2>/dev/null || true)"
 if [ "$have" = "$want" ]; then echo image=fresh; else bash scripts/worker-source-hash.sh --tag kovo-worker:v4 --tag kovo-worker:local >&2; echo image=built; fi
 echo "worker_hash=$want"'
 remote_step deps "$DEPS_SH"
 WORKER_HASH="$(kv worker_hash)"
-emit "DEPS node=${NAME} npm=$(kv npm) image=$(kv image) worker_hash=${WORKER_HASH:0:12}"
+emit "DEPS node=${NAME} npm=$(kv npm) worker_npm=$(kv worker_npm) image=$(kv image) worker_hash=${WORKER_HASH:0:12}"
 
 # 4. node-check: step 2 settled the checkout (synced, or --allow-ahead left it newer), so only the checks run here.
 nc_out="" nc_rc=0
