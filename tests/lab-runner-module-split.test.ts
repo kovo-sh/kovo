@@ -109,6 +109,7 @@ const LAB_RUNNER_METHODS = [
   'recoverOnStartup',
   'runSeedCommand',
   'startLabTarget',
+  'stopActiveStack',
   'stopAll',
   'stopLabTarget',
 ]
