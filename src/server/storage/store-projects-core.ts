@@ -71,18 +71,21 @@ function maskEnv(env: Readonly<Record<string, string>>): Record<string, string> 
 
 /**
  * The one client-facing project projection (RPC results, idempotency records): masks every write-only lab env
- * value, top-level and per-service, and drops a legacy row's retired `seedCommand`. Internal consumers (LabRunner
+ * value, top-level and per-service, and masks a legacy row's retired `seedCommand`. Internal consumers (LabRunner
  * launch) read the stored row instead.
  */
 export function toClientProject<T extends { readonly labConfig: LabConfig | null }>(project: T): T {
   const lab = project.labConfig
   if (!lab) return project
-  // A legacy row may still hold a retired shell `seedCommand`; it is never echoed to a client.
-  const { seedCommand: _retiredSeedCommand, ...clientLab } = lab
   return {
     ...project,
     labConfig: {
-      ...clientLab,
+      ...lab,
+      // A legacy row's retired shell `seedCommand` is masked, never echoed: its presence is what lets the client's
+      // `legacyLabSeedCommandMigration` surface typed LAB_SEED_COMMAND_RETIRED guidance (resubmits fail closed).
+      ...(lab.seedCommand !== undefined && lab.seedCommand !== null
+        ? { seedCommand: LAB_ENV_VALUE_MASK }
+        : {}),
       ...(lab.env ? { env: maskEnv(lab.env) } : {}),
       ...(lab.services
         ? { services: lab.services.map(svc => (svc.env ? { ...svc, env: maskEnv(svc.env) } : svc)) }

@@ -42,7 +42,7 @@ import {
   type LabPatchRebuildPlan,
   readSeedManifest,
 } from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
-import { toClientProject } from '../src/server/storage/store-projects-core.ts'
+import { LAB_ENV_VALUE_MASK, toClientProject } from '../src/server/storage/store-projects-core.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -141,7 +141,7 @@ test('client projections never echo a legacy seedCommand row', () => {
     } as ProjectLabConfig,
   }
   const client = toClientProject(legacy)
-  assert.equal(Object.hasOwn(client.labConfig ?? {}, 'seedCommand'), false)
+  assert.equal(client.labConfig?.seedCommand, LAB_ENV_VALUE_MASK)
   assert.equal(JSON.stringify(client).includes('node seed.mjs'), false)
   assert.equal(client.labConfig?.seedRecipe, 'seed-recipe.json')
   assert.equal(legacy.labConfig.seedCommand, 'node seed.mjs', 'the stored row is not mutated')
