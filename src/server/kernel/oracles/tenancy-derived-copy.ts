@@ -57,6 +57,29 @@ const namesRecord = (node: unknown, id: string): boolean =>
   findObjectById(stripErrorSubtrees(node), id) !== null
 const lastSeg = (p: string): string =>
   (p.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean).pop() ?? ''
+/**
+ * `pq` with every whole path segment and whole query value equal to `from` replaced by `to`; never a substring, so a
+ * short id never rewrites another token (`/api/v1/templates/1`: `v1` stays; QA-C56-M7B-FN-OVERTIGHTENING).
+ */
+const swapIdToken = (pq: string, from: string, to: string): string => {
+  const hash = pq.indexOf('#'),
+    head = hash < 0 ? pq : pq.slice(0, hash),
+    q = head.indexOf('?'),
+    path = q < 0 ? head : head.slice(0, q),
+    swap = (t: string) => (t === from ? to : t)
+  const query =
+    q < 0
+      ? ''
+      : `?${head
+          .slice(q + 1)
+          .split('&')
+          .map(kv => {
+            const eq = kv.indexOf('=')
+            return eq < 0 ? kv : `${kv.slice(0, eq + 1)}${swap(kv.slice(eq + 1))}`
+          })
+          .join('&')}`
+  return `${path.split('/').map(swap).join('/')}${query}${hash < 0 ? '' : pq.slice(hash)}`
+}
 /** Same origin + decoded operation as the claim exchange (C-BIND-2 binding). */
 const bound = (a: FactExchange, b: FactExchange): boolean =>
   bindEvidence([operationRequirement(a, b)]).bound
@@ -253,11 +276,13 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // R3-05 review round 3: the twin read at O_a's address decodes to the afterRead's own operation (the anonymous
   // derivation's binding). A REST twin's swapped URL is the afterRead's route; a GraphQL / RPC twin naming another
   // operation over the shared endpoint (a role-gated admin query) is never the afterRead's refusal. Only the URL is
-  // swapped: a body-carried id is an argument value, never part of the decoded operation key.
-  const atCopy = (f: FactExchange): string => f.pathAndQuery.split(victimId).join(copyId)
-  // R3-05 review round 4: a twin whose URL never carries O_b (a GraphQL / RPC body operation) is not kind-bound by the
-  // anchor's route segments: `project(id: O_b)` refuses a template id as a wrong-kind miss, never an authorization
-  // refusal. Such a twin credits only when the same operation serves principal_b its O_b with the seed bound to it.
+  // swapped: a body-carried id is an argument value, never part of the decoded operation key. Only a whole path segment
+  // or query value equal to O_b is swapped (QA-C56-M7B-FN-OVERTIGHTENING: a substring swap rewrote `/v1/` for id `1`).
+  const atCopy = (f: FactExchange): string => swapIdToken(f.pathAndQuery, victimId, copyId)
+  // R3-05 review round 4: a twin whose URL never carries O_b as a whole segment or query value (a GraphQL / RPC body
+  // operation, `/v1/graphql` for id `1` included) is not kind-bound by the anchor's route segments: `project(id: O_b)`
+  // refuses a template id as a wrong-kind miss, never an authorization refusal. Such a twin credits only when the same
+  // operation serves principal_b its O_b with the seed bound to it.
   const ownerServed = (t: FactExchange): boolean =>
     pending.some(x => {
       const f = fact(x)
@@ -284,7 +309,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       f.method === rf.method &&
       atCopy(f) === rf.pathAndQuery &&
       bound(rf, { ...f, pathAndQuery: atCopy(f) }) &&
-      (f.pathAndQuery.includes(victimId) || ownerServed(f))
+      (atCopy(f) !== f.pathAndQuery || ownerServed(f))
     )
   }
   for (const [prober, missing, served] of [
