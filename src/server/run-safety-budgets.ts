@@ -35,12 +35,13 @@ export type {
 } from './core/budgets/run-safety-budgets-run-scale.ts'
 export {
   DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS, DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS, DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
-  POLICY_MODEL_SCAN_DEFAULTS, POLICY_MODEL_SCAN_ENV_KEYS, POLICY_MODEL_SCAN_HARD_CEILINGS,
+  POLICY_MODEL_SCAN_DEFAULTS, POLICY_MODEL_SCAN_ENV_KEYS, POLICY_MODEL_SCAN_HARD_CEILINGS, POLYGLOT_PARSE_BUDGETS,
   resolveDataAccessObligationScanBudgets, resolvePolicyModelScanBudget,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export type {
   DataAccessObligationScanBudgets,
   PolicyModelScanBudget,
+  PolyglotParseBudgetId,
   PolicyModelScanOverrides,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export {
