@@ -1,0 +1,379 @@
+/**
+ * C59 M1 — custody-bound scoped capability lattice (pure confirmation-kernel support).
+ *
+ * One dominance solver `P <_(T,S) Q` over the K3 observed-outcome vocabulary (`capability-lattice.ts`):
+ *   - `tenant_global`: exactly the K3 lattice (one authoritative path, no second global solver).
+ *   - `resource` R: witness cells are byte-identical requests whose only custody-known slot value is R, with
+ *     scope-local purity: P only denied / Q only succeeded on every lossy counter key of the witness, over every
+ *     request touching R (slot-bound, a loose path segment, or any request mention). Operation-wide counter cells stay a
+ *     veto, keyed lossily (case/dot/escape-folded operation key, plus the path with each R slot wildcarded) and
+ *     counting replay-unstable evidence on both sides. The ONLY counter evidence dropped is a principal_a success on
+ *     a principal_a-entitled id E whose request is byte-identical to an R-bound request once its E path slots read R,
+ *     and that never names a principal_b id.
+ * Ids bind only through path segments or string body argument slots (never query, header, or numeric values) that
+ * byte-equal a custody id verified against the facts: principal_b's setup create mint (a collection create: principal_b
+ * later succeeds on `<create path>/<id>`) or owner read (id addressed in the path and echoed). A mint is a non-read
+ * success whose response's own primary id (never a secondary / foreign-key leaf, never a list member) is the id, absent from every decoded request form and named by no earlier fact. principal_a entitlements (Self /
+ * entityCreatedByAttacker) must mint through one of principal_b's verified create operations. An unverifiable
+ * claim, a custody id conflict, slot overflow, or cell overflow fails closed. Callers pass pre-probe facts only.
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
+ */
+import type { FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { precedes } from './host-window.ts'
+import {
+  assessCapabilityDominance,
+  buildCapabilityLattice,
+  bump,
+  classifyCapabilityOutcome,
+  exactKey,
+  opKey,
+  pureDenied,
+  pureSuccess,
+  type CapabilityFact,
+  type CellStats,
+  type CapabilityOutcome,
+} from './capability-lattice.ts'
+
+// Kernel-local mirrors of the registered ceilings in `core/budgets/run-safety-budgets-authz.ts` (the pure kernel may
+// not import host modules); `tests/kernel-scoped-capability-lattice.test.ts` pins both equal.
+// kovo-cap: physical:SCOPE_CELLS — mirrors registered `MAX_SCOPE_CELLS`.
+export const KERNEL_MAX_SCOPE_CELLS = 4096
+// kovo-cap: physical:SLOTS_PER_FACT — mirrors registered `MAX_SLOTS_PER_FACT`.
+export const KERNEL_MAX_SLOTS_PER_FACT = 256
+
+export type ScopedCapabilityFact = CapabilityFact &
+  Pick<FactExchange, 'args' | 'argSlots' | 'objectIds' | 'method'>
+export type CapabilityScope =
+  | { readonly kind: 'tenant_global' }
+  | { readonly kind: 'resource'; readonly id: string }
+/** Host claim: exchange `exchangeId` minted (create) or addressed (owner read) primary id `id`. */
+export interface CustodyIdClaim {
+  readonly exchangeId: string
+  readonly id: string
+}
+export interface ScopedDominanceQuery {
+  readonly facts: readonly ScopedCapabilityFact[]
+  readonly tenant: string
+  /** principal_a: the candidate inferior. */
+  readonly inferior: string
+  /** principal_b: the candidate superior. */
+  readonly superior: string
+  readonly scope: CapabilityScope
+  /** principal_b primary ids: setup create or pre-probe owner read. */
+  readonly superiorIds: readonly CustodyIdClaim[]
+  /** principal_a-entitled ids (Self / entityCreatedByAttacker): minted by principal_a's own create only. */
+  readonly inferiorEntitledIds: readonly CustodyIdClaim[]
+}
+
+type Binding =
+  | { readonly id: string; readonly slots: readonly string[] }
+  | 'none'
+  | 'ambiguous'
+  | 'overflow'
+type Cells = Map<string, Map<string, CellStats>>
+
+const SEP = '\u0000'
+const PRIMARY_ID_KEYS: readonly string[] = ['id', '_id', 'uuid']
+const MAX_PRIMARY_WRAPS = 4
+const norm = (v: string | null | undefined): string =>
+  typeof v === 'string' ? v.trim().toLowerCase() : ''
+const pass = (reasonCode: string): FactPredicateOutcome => ({ ok: true, reasonCode })
+const fail = (rejectedBy: string, failedStage: string): FactPredicateOutcome => ({
+  ok: false,
+  rejectedBy,
+  failedStage,
+})
+const pathSegments = (f: CapabilityFact): string[] =>
+  f.pathAndQuery.split('#')[0]!.split('?')[0]!.split('/')
+
+/** `[slot, value]` over path segments and string body slots (a name shared with a non-body slot is skipped). */
+function slotValues(f: ScopedCapabilityFact): Array<readonly [string, string]> | null {
+  const out: Array<readonly [string, string]> = []
+  for (const [i, seg] of pathSegments(f).entries()) if (seg) out.push([`p${i}`, seg])
+  const shared = new Set(f.argSlots.filter(s => s.location !== 'body').map(s => s.name))
+  for (const s of f.argSlots) {
+    const v = f.args[s.name]
+    if (s.location === 'body' && !shared.has(s.name) && typeof v === 'string')
+      out.push([`b${SEP}${s.name}`, v])
+  }
+  return out.length > KERNEL_MAX_SLOTS_PER_FACT ? null : out
+}
+
+function bindScope(f: ScopedCapabilityFact, known: ReadonlySet<string>): Binding {
+  const slots = slotValues(f)
+  if (!slots) return 'overflow'
+  const hits = slots.filter(([, v]) => known.has(v)),
+    ids = new Set(hits.map(([, v]) => v))
+  if (ids.size !== 1) return ids.size === 0 ? 'none' : 'ambiguous'
+  return { id: [...ids][0]!, slots: hits.map(([k]) => k) }
+}
+
+/** Exact response leaf `id` anywhere (lists included). */
+function responseCarries(f: CapabilityFact, id: string): boolean {
+  let hit = false
+  const onLeaf = (v: string | number | boolean): void => {
+    if (typeof v !== 'boolean' && String(v) === id) hit = true
+  }
+  walkJsonBounded(f.responseJson, leafVisitor(onLeaf))
+  return hit
+}
+
+/**
+ * R3-05 review 3: the response's own primary id (`id` / `_id` / `uuid` on the root record, or on one reached through at
+ * most `MAX_PRIMARY_WRAPS` single-key envelopes). A fresh secondary / foreign-key leaf (`portfolioId`, `team.id`) is
+ * never a mint: it would launder a third-party resource into principal_a's entitlements.
+ */
+function primaryIdOf(f: CapabilityFact, id: string): boolean {
+  let n = f.responseJson
+  for (let d = 0; d <= MAX_PRIMARY_WRAPS; d++) {
+    if (!n || typeof n !== 'object' || Array.isArray(n)) return false
+    const o = n as Record<string, unknown>,
+      vals = Object.values(o)
+    if (
+      PRIMARY_ID_KEYS.some(
+        k => (typeof o[k] === 'string' || typeof o[k] === 'number') && String(o[k]) === id,
+      )
+    )
+      return true
+    n = vals.length === 1 ? vals[0] : null
+  }
+  return false
+}
+
+/** Case-folded mention of `id` in any request form; undecodable or unwalked input counts as a mention. */
+function requestMentions(f: ScopedCapabilityFact, id: string): boolean {
+  const needle = id.toLowerCase(),
+    raw = `${f.pathAndQuery}${SEP}${f.requestBody ?? ''}`
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(raw.replaceAll('+', ' '))
+  } catch {
+    return true
+  }
+  if (`${raw}${SEP}${decoded}`.toLowerCase().includes(needle)) return true
+  const opaque = f.requestJson === undefined || f.requestJson === null
+  if (opaque && (raw.includes('\\') || raw.includes('&#'))) return true
+  let hit = false
+  const walk = walkJsonBounded(
+    [f.requestJson ?? null, f.args],
+    leafVisitor(v => {
+      if (String(v).toLowerCase().includes(needle)) hit = true
+    }),
+  )
+  return hit || walk.kind === 'budget_exhausted'
+}
+
+/** `f` names `id` anywhere: request forms, an exact response leaf, or a builder-extracted object id. */
+const namesId = (f: ScopedCapabilityFact, id: string): boolean =>
+  requestMentions(f, id) ||
+  responseCarries(f, id) ||
+  f.objectIds.some(o => o.toLowerCase() === id.toLowerCase())
+
+/**
+ * A server mint: object-path (never array) response leaf, absent from every request form, named by no earlier fact.
+ * With `owner`, also a collection create: a later `owner` success addresses `<create path>/<id>` (a lookup, resolve or
+ * accept echo never opens a create operation).
+ */
+function isMint(
+  f: ScopedCapabilityFact,
+  id: string,
+  facts: readonly ScopedCapabilityFact[],
+  owner: string | null,
+): boolean {
+  if (f.isReadOperation || !primaryIdOf(f, id) || requestMentions(f, id)) return false
+  if (!facts.every(g => g === f || precedes(f, g) || !namesId(g, id))) return false
+  const item = [...loosePath(f.pathAndQuery), id.toLowerCase()]
+  const addressesItem = (g: ScopedCapabilityFact): boolean => {
+    const gp = loosePath(g.pathAndQuery)
+    return item.every((seg, i) => gp[i] === seg)
+  }
+  return (
+    owner === null ||
+    facts.some(
+      g =>
+        precedes(f, g) &&
+        norm(g.canonicalActor) === owner &&
+        classifyCapabilityOutcome(g) === 'success' &&
+        addressesItem(g),
+    )
+  )
+}
+
+/**
+ * Verified ids + their mint operations, or `null` when ANY claim fails custody verification (fail closed).
+ * principal_b: setup create mint or addressed owner read. principal_a: a mint through one of principal_b's
+ * verified create operations only (a search, join or accept echo is never entityCreatedByAttacker).
+ */
+function verifiedIds(
+  facts: readonly ScopedCapabilityFact[],
+  claims: readonly CustodyIdClaim[],
+  owner: string,
+  tenant: string,
+  createOps: ReadonlySet<string> | null,
+): { readonly ids: Set<string>; readonly mintOps: Set<string> } | null {
+  const ids = new Set<string>(),
+    mintOps = new Set<string>()
+  for (const c of claims) {
+    const hits = facts.filter(f => f.exchangeId === c.exchangeId),
+      f = hits[0]
+    if (hits.length !== 1 || !f || !c.id) return null
+    if (norm(f.canonicalActor) !== owner || norm(f.tenant) !== tenant) return null
+    if (classifyCapabilityOutcome(f) !== 'success') return null
+    const minted =
+      isMint(f, c.id, facts, createOps === null ? owner : null) &&
+      (createOps === null || createOps.has(opKey(f)))
+    const addressed =
+      createOps === null &&
+      f.isReadOperation &&
+      pathSegments(f).includes(c.id) &&
+      responseCarries(f, c.id)
+    if (!minted && !addressed) return null
+    if (minted) mintOps.add(opKey(f))
+    ids.add(c.id)
+  }
+  return { ids, mintOps }
+}
+
+/** Lossy path segments (decoded, case-folded, matrix params and dot segments resolved): ONLY widens counters. */
+function loosePath(raw: string): string[] {
+  const out: string[] = []
+  for (const seg of raw.split('#')[0]!.split('?')[0]!.split('/')) {
+    let d: string
+    try {
+      d = decodeURIComponent(seg.split(';')[0]!).toLowerCase()
+    } catch {
+      d = '*'
+    }
+    if (d === '..') out.pop()
+    else if (d !== '' && d !== '.') out.push(d)
+  }
+  return out
+}
+
+/** Counter keys: the case/dot-folded operation key, plus the path with each R slot position wildcarded. */
+function counterKeys(f: ScopedCapabilityFact, rPos: ReadonlySet<number>): string[] {
+  const head = `${norm(f.origin)}${SEP}${f.method.toUpperCase()}`,
+    segs = loosePath(f.pathAndQuery)
+  const keys = [`${norm(f.origin)}${SEP}${loosePath(f.operationKey).join('/')}`]
+  for (const i of rPos)
+    if (i < segs.length)
+      keys.push([head, segs.length, i, segs.map((x, j) => (j === i ? '*' : x)).join('/')].join(SEP))
+  return keys
+}
+
+/** `f`'s exact key with its path-bound custody id replaced by `r` (`null` when any bound slot is not a path slot). */
+function swappedExactKey(f: CapabilityFact, slots: readonly string[], r: string): string | null {
+  if (!slots.every(k => k.startsWith('p'))) return null
+  const path = f.pathAndQuery.split('#')[0]!.split('?')[0]!,
+    at = new Set(slots.map(k => Number(k.slice(1))))
+  const swapped = path
+    .split('/')
+    .map((seg, i) => (at.has(i) ? r : seg))
+    .join('/')
+  return exactKey({ ...f, pathAndQuery: swapped + f.pathAndQuery.slice(path.length) })
+}
+
+/** `bump` that reports whether it opened a new (key, principal) cell entry. */
+function tally(cells: Cells, key: string, actor: string, o: CapabilityOutcome): number {
+  const fresh = !cells.get(key)?.has(actor)
+  bump(cells, key, actor, o)
+  return fresh ? 1 : 0
+}
+
+function reachable(edges: ReadonlyMap<string, ReadonlySet<string>>, from: string): Set<string> {
+  const seen = new Set<string>(),
+    queue = [...(edges.get(from) ?? [])]
+  for (let n = queue.shift(); n !== undefined; n = queue.shift()) {
+    if (seen.has(n)) continue
+    seen.add(n)
+    queue.push(...(edges.get(n) ?? []))
+  }
+  return seen
+}
+
+/** `P <_(T,S) Q`: principal_a strictly below principal_b inside tenant T on scope S (never cross-tenant). */
+export function assessScopedCapabilityDominance(q: ScopedDominanceQuery): FactPredicateOutcome {
+  const tenant = norm(q.tenant),
+    a = norm(q.inferior),
+    b = norm(q.superior)
+  if (!tenant || !a || !b || a === b) return fail('missing_principal', 'principal_binding')
+  if (q.scope.kind === 'tenant_global') {
+    const dom = assessCapabilityDominance(buildCapabilityLattice(q.facts), tenant, a, b)
+    return dom ? pass('tenant_global_dominance') : fail('not_dominated', 'scoped_lattice')
+  }
+  const r = q.scope.id,
+    sup = verifiedIds(q.facts, q.superiorIds, b, tenant, null),
+    ent = sup && verifiedIds(q.facts, q.inferiorEntitledIds, a, tenant, sup.mintOps)
+  if (!sup || !ent) return fail('custody_claim_unverified', 'custody_binding')
+  if ([...ent.ids].some(id => sup.ids.has(id)))
+    return fail('custody_id_conflict', 'custody_binding')
+  if (!sup.ids.has(r)) return fail('scope_not_custody_attested', 'custody_binding')
+  const known = new Set([...sup.ids, ...ent.ids])
+  const rows = q.facts.flatMap(f => {
+    const actor = norm(f.canonicalActor),
+      o = classifyCapabilityOutcome(f)
+    if (norm(f.tenant) !== tenant || !actor || o === 'neutral') return []
+    return [{ f, actor, o, op: opKey(f), bind: bindScope(f, known) }]
+  })
+  const onR = rows.filter(x => typeof x.bind === 'object' && x.bind.id === r)
+  const rExact = new Set(onR.flatMap(x => exactKey(x.f) ?? [])),
+    rl = r.toLowerCase()
+  const rPos = new Set(
+    onR.flatMap(x => loosePath(x.f.pathAndQuery).flatMap((seg, i) => (seg === rl ? [i] : []))),
+  )
+  // `scoped`: every row touching R (bound, a loose path segment, or any request mention) under the lossy counter keys,
+  // so an aliased principal_a success on R itself breaks witness purity.
+  const op: Cells = new Map(),
+    scoped: Cells = new Map(),
+    exact: Cells = new Map(),
+    exactKeys = new Map<string, string[]>()
+  let cells = 0
+  for (const { f, actor, o, bind } of rows) {
+    const entitled =
+      actor === a &&
+      o === 'success' &&
+      typeof bind === 'object' &&
+      ent.ids.has(bind.id) &&
+      rExact.has(swappedExactKey(f, bind.slots, r) ?? SEP) &&
+      ![...sup.ids].some(id => namesId(f, id))
+    const keys = counterKeys(f, rPos),
+      ek = exactKey(f),
+      onScope = typeof bind === 'object' && bind.id === r
+    if (!entitled) for (const ck of keys) cells += tally(op, ck, actor, o)
+    if (onScope || loosePath(f.pathAndQuery).includes(rl) || requestMentions(f, r))
+      for (const ck of keys) cells += tally(scoped, ck, actor, o)
+    if (onScope && ek !== null) {
+      cells += tally(exact, ek, actor, o)
+      exactKeys.set(ek, keys)
+    }
+    if (cells > KERNEL_MAX_SCOPE_CELLS) return fail('scope_cells_oversized', 'scoped_lattice')
+  }
+  // Replay-unstable evidence counts on BOTH counter sides (it may be either outcome).
+  const succOps = new Map<string, Set<string>>(),
+    denOps = new Map<string, Set<string>>()
+  for (const [k, byActor] of op) {
+    for (const [p, st] of byActor) {
+      if (st.s > 0 || st.u > 0) succOps.set(p, (succOps.get(p) ?? new Set()).add(k))
+      if (st.d > 0 || st.u > 0) denOps.set(p, (denOps.get(p) ?? new Set()).add(k))
+    }
+  }
+  const counter = (p: string, s: string): boolean =>
+    [...(succOps.get(p) ?? [])].some(k => denOps.get(s)?.has(k))
+  if (counter(a, b)) return fail('counter_cell_veto', 'scoped_lattice')
+  const edges = new Map<string, Set<string>>()
+  for (const [ek, byActor] of exact) {
+    const sc = exactKeys.get(ek)!.map(ck => scoped.get(ck)!)
+    for (const [p, sp] of byActor) {
+      if (!pureDenied(sp) || !sc.every(m => pureDenied(m.get(p)))) continue
+      for (const [s, ss] of byActor)
+        if (p !== s && pureSuccess(ss) && sc.every(m => pureSuccess(m.get(s))) && !counter(p, s))
+          edges.set(p, (edges.get(p) ?? new Set()).add(s))
+    }
+  }
+  const fromA = reachable(edges, a)
+  if (!fromA.has(b)) return fail('not_dominated_on_scope', 'scoped_lattice')
+  if (fromA.has(a) || reachable(edges, b).has(b)) return fail('dominance_cycle', 'scoped_lattice')
+  return pass('scoped_resource_dominance')
+}

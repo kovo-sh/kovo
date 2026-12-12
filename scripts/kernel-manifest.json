@@ -104,6 +104,7 @@
     "src/server/kernel/support/observed-operation.ts",
     "src/server/kernel/support/request-credentials.ts",
     "src/server/kernel/support/resource-identity.ts",
+    "src/server/kernel/support/scoped-capability-lattice.ts",
     "src/server/kernel/support/signed-url-exchange.ts",
     "src/server/kernel/support/signed-url-mint.ts",
     "src/server/kernel/support/signed-url-parse.ts",
@@ -1830,6 +1831,16 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/scoped-capability-lattice.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessScopedCapabilityDominance"
+      ],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/signed-url-exchange.ts",

@@ -39,7 +39,7 @@ export type CapabilityFact = Pick<
   | 'hostOrder'
 > & { readonly replayVerified?: boolean | null }
 
-type CapabilityOutcome = 'success' | 'denied' | 'neutral' | 'unstable'
+export type CapabilityOutcome = 'success' | 'denied' | 'neutral' | 'unstable'
 
 export interface TenantCapabilityLattice {
   readonly principals: readonly string[]
@@ -100,7 +100,7 @@ function isGraphqlAuthzDenial(json: unknown): boolean {
 }
 
 /** Only 401/403 or an all-authz GraphQL envelope is `denied`. */
-function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome {
+export function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome {
   if (f.replayVerified === false) return 'unstable'
   if (isHttpAuthDenied(f.status)) return f.isSubstantive ? 'neutral' : 'denied'
   if (!isHttp2xx(f.status)) return 'neutral'
@@ -174,7 +174,7 @@ function looseTarget(pathAndQuery: string): string {
 }
 
 /** Witness identity: byte-exact target + request values; `null` = never a witness. */
-function exactKey(f: CapabilityFact): string | null {
+export function exactKey(f: CapabilityFact): string | null {
   const body =
     f.requestJson !== undefined && f.requestJson !== null
       ? canonValue(f.requestJson)
@@ -186,10 +186,10 @@ function exactKey(f: CapabilityFact): string | null {
 const targetKey = (f: CapabilityFact): string =>
   [norm(f.origin), f.operationKey, looseTarget(f.pathAndQuery), argShape(f.requestJson)].join(SEP)
 /** Capability identity: operation + argument shape across ALL objects (object ACLs are not role evidence). */
-const opKey = (f: CapabilityFact): string =>
+export const opKey = (f: CapabilityFact): string =>
   [norm(f.origin), f.operationKey, argShape(f.requestJson)].join(SEP)
 
-interface CellStats {
+export interface CellStats {
   s: number
   d: number
   u: number
@@ -201,7 +201,7 @@ interface TenantCells {
   readonly exactOp: Map<string, string>
 }
 
-function bump(
+export function bump(
   cells: Map<string, ActorStats>,
   key: string,
   actor: string,
@@ -237,9 +237,9 @@ function groupByTenant(facts: readonly CapabilityFact[]): Map<string, TenantCell
   return out
 }
 
-const pureDenied = (st: CellStats | undefined): boolean =>
+export const pureDenied = (st: CellStats | undefined): boolean =>
   Boolean(st && st.d > 0 && st.s === 0 && st.u === 0)
-const pureSuccess = (st: CellStats | undefined): boolean =>
+export const pureSuccess = (st: CellStats | undefined): boolean =>
   Boolean(st && st.s > 0 && st.d === 0 && st.u === 0)
 
 function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
