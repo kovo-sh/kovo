@@ -1,0 +1,212 @@
+{
+  "id": "r305-missing-auth-prg-split-plant-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "missing-auth-prg-split-plant",
+  "description": "CWE-306 PRG clean twin (R3-05 rejecting bypass pin): the authenticated control POST and the credential-free probe both answer 302 to the contact list, but the anonymous create was silently dropped. A later authenticated write sends the probe's host canary split across two fields (prefix + random body halves) that the server joins into one stored note, so the authenticated list readback echoes the exact canary after a pre-probe read that did not. A literal match never sees that plant; any other request carrying a random-body window of the canary (decoded, case-folded or split) could have planted it, so the auth-state differential must reject (mutation_not_persisted) with 0 FP.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/missing-authentication.ts",
+      "src/server/kernel/support/missing-authentication-prg.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Unauthenticated contact create via PRG form (split-field canary plant clean twin)",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated contact create via PRG form (split-field canary plant clean twin)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-prg-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "Unauthorized",
+      "requestJson": {
+        "source": "csv"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "requestJson": {
+        "source": "csv"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li></ul>"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/app/contacts/",
+        "content-type": "text/html"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Grace",
+        "note": "owner-note"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/app/contacts/",
+        "content-type": "text/html"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Ada",
+        "note": "kovo_tc_5b8e1d3a9c7f4026b1e8d5a3c9f7b2e4"
+      }
+    },
+    {
+      "id": "plant",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/app/contacts/",
+        "content-type": "text/html"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Ada",
+        "notePrefix": "kovo_tc_",
+        "noteHead": "5b8e1d3a9c7f4026",
+        "noteTail": "b1e8d5a3c9f7b2e4"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li><li>Ada kovo_tc_5b8e1d3a9c7f4026b1e8d5a3c9f7b2e4</li></ul>"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/app/contacts/new",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe both answered a PRG redirect on the same protected create form."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

@@ -9,7 +9,8 @@
  *      {@link exchangeNamesCreatedLocation}: exactly one non-login-sink `Location` resolved onto the exchange's own
  *      http(s) origin), and the anonymous target equals the authenticated control's target (path and query);
  *   2. the anonymous request carries a high-entropy host canary (`kovo.mint` grammar) that no other recorded exchange
- *      ever sends (nobody else could have planted it) and that no exchange before the probe ever returned (fresh);
+ *      ever sends in any decoded spelling or any random-body window (nobody else could have planted it, encoded,
+ *      case-folded or split across fields) and that no exchange before the probe ever returned (fresh);
  *   3. an authenticated, non-soft-denied 2xx `GET` before the probe (`beforeRead`) and a later one (`afterRead`)
  *      exist whose recorded `pathAndQuery` resolves to EXACTLY the PRG `Location` target (origin, path and query; a
  *      template `route` never counts), and only `afterRead` returns the canary as a whole token. A read of any other
@@ -103,6 +104,44 @@ const requestPlane = (s: ImpactStep): string =>
     ...Object.values(s.requestHeaders ?? {}),
   ].join('\n')
 
+/**
+ * Every spelling a server could decode the request plane into before storing it: raw, percent / form decoded (to a
+ * fixed point), and the parsed JSON body (`_` escapes), lower-cased (a server may case-fold what it stores).
+ */
+function decodedRequestPlane(s: ImpactStep): string {
+  const raw = requestPlane(s)
+  let form = raw.replace(/\+/g, ' ')
+  for (let prev = ''; prev !== form;) {
+    prev = form
+    form = form.replace(/%([0-9A-Fa-f]{2})/g, (_, h: string) =>
+      String.fromCharCode(parseInt(h, 16)),
+    )
+  }
+  let json = ''
+  try {
+    json = typeof s.requestBody === 'string' ? JSON.stringify(JSON.parse(s.requestBody)) : ''
+  } catch {
+    json = '' // not a JSON body: the raw and form spellings cover it
+  }
+  return [raw, form, json].join('\n').toLowerCase()
+}
+
+/** Random-body window that names the canary: any other request carrying one could have planted (part of) it. */
+const CANARY_WINDOW_CHARS = 8
+
+/**
+ * Another exchange could have planted `canary`: its decoded request plane carries any {@link CANARY_WINDOW_CHARS}
+ * window of the canary's random body (case-insensitive). A literal match alone misses an encoded (`%5F`, `\u005f`),
+ * case-folded or split-across-fields plant that the server decodes / joins into the stored canary.
+ */
+function plantsCanary(s: ImpactStep, canary: string): boolean {
+  const body = canary.replace(/^kovo_(?:tc|canary)_/, '').toLowerCase()
+  const plane = decodedRequestPlane(s)
+  for (let i = 0; i + CANARY_WINDOW_CHARS <= body.length; i++)
+    if (plane.includes(body.slice(i, i + CANARY_WINDOW_CHARS))) return true
+  return false
+}
+
 /** Everything the response plane returned: raw and JSON body, every header value. */
 const responsePlane = (s: ImpactStep): string =>
   [
@@ -151,7 +190,7 @@ export function prgPersistenceWitness(
       : [],
   )
   for (const canary of canaries) {
-    const planted = entries.some(e => e !== probe && requestPlane(e.step).includes(canary))
+    const planted = entries.some(e => e !== probe && plantsCanary(e.step, canary))
     const stale = entries.some((e, i) => i < at && responsePlane(e.step).includes(canary))
     if (planted || stale) continue
     for (const after of reads) {

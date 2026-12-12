@@ -29,3 +29,8 @@ regardless of how strongly the round proved persistence.
   different Location, unpersisted, pre-existing canary, planted canary, no baseline, low-entropy marker, reflected
   readback, and a 2xx control paired with a PRG probe.
 - R3-05 rejecting pin `r305-missing-auth-prg-login-redirect-fp`: login-bounced probe with an echoing readback rejects.
+- R3-05 rejecting pin `r305-missing-auth-prg-audit-log-echo-fp`: an echo on any page other than the exact PRG
+  `Location` target rejects.
+- R3-05 rejecting pin `r305-missing-auth-prg-split-plant-fp` (independent review fix): another exchange that sends the
+  canary split across fields, percent / JSON encoded or case-folded could have planted it. The planted check matches
+  every decoded spelling and any 8-char window of the canary's random body, so the readback rejects.

@@ -217,6 +217,32 @@ describe('missing_authentication PRG readback (CWE-306)', () => {
     assert.equal(v.evidence?.rejectedBy, 'mutation_not_persisted')
   })
 
+  test('clean twin: an authenticated write plants the canary encoded, case-folded or split across fields -> REJECTED', () => {
+    const body = CANARY.slice('kovo_tc_'.length)
+    const plants = [
+      `name=Ada&note=${CANARY.replace(/_/g, '%5F')}`,
+      JSON.stringify({ name: 'Ada', note: CANARY.replace(/_/g, '\\u005f') }).replace(/\\\\/g, '\\'),
+      `name=Ada&note=${CANARY.toUpperCase()}`,
+      `name=Ada&prefix=kovo_tc_&a=${body.slice(0, 16)}&b=${body.slice(16)}`,
+    ]
+    for (const requestBody of plants) {
+      const planted = owner('ex-plant', 302, {
+        requestBody,
+        requestHeaders: { 'content-type': FORM, cookie: 'sessionid=sess-alice-0123456789abcdef' },
+        responseHeaders: redirect(LIST),
+      })
+      const v = verdict([
+        ...guardPair(),
+        read('ex-before', BEFORE),
+        control(),
+        probe(),
+        planted,
+        read('ex-after', AFTER),
+      ])
+      assert.equal(v.evidence?.rejectedBy, 'mutation_not_persisted', requestBody)
+    }
+  })
+
   test('fail closed: no pre-probe baseline read, a low-entropy marker, or a reflecting readback -> REJECTED', () => {
     const noBaseline = verdict([...guardPair(), control(), probe(), read('ex-after', AFTER)])
     assert.equal(noBaseline.evidence?.rejectedBy, 'mutation_not_persisted')
