@@ -192,16 +192,6 @@ function parseFault(
   return { kind: 'unparsed', reason: 'parse_fault', rel: source.rel, lang, key, message }
 }
 
-function deepFreeze<T>(value: T): T {
-  const pending: unknown[] = [value]
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (typeof next !== 'object' || next === null || Object.isFrozen(next)) continue
-    Object.freeze(next)
-    for (const child of Object.values(next)) pending.push(child)
-  }
-  return value
-}
-
 /** Block until the worker leaves `request` or `waitMs` elapses; returns the final channel state. */
 function awaitReply(control: Int32Array, waitMs: number): number {
   const until = Date.now() + waitMs
@@ -252,7 +242,7 @@ function settleReply(
       {},
     )
   }
-  return deepFreeze(reply.file)
+  return reply.file
 }
 
 function lowerInWorker(

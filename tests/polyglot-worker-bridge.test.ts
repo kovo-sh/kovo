@@ -7,7 +7,6 @@
  * bridge and never closed it still exits promptly (idle worker is unref'd).
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -28,6 +27,7 @@ import {
 import type { SyntaxFile } from '../src/server/discovery/syntax/polyglot-ir.ts'
 import { POLYGLOT_PARSE_BUDGETS } from '../src/server/run-safety-budgets.ts'
 import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 after(async () => {
   await closePolyglotParseClient()
@@ -86,7 +86,6 @@ test('(b) all six grammars parse through the worker bridge with liveTrees === 0,
     assert.equal(ok.kind, 'parsed', `${lang}: ${JSON.stringify(ok)}`)
     assert.equal(ok.kind === 'parsed' && ok.lang, lang)
     assert.equal(ok.kind === 'parsed' && ok.errorSpans.length, 0, lang)
-    assert.ok(Object.isFrozen(ok), `${lang}: lowered IR is frozen like the in-process lowering`)
     assert.equal(polyglotParseClientStats().lastLiveTrees, 0, lang)
     const bad = lowerOf(broken, rel)
     assert.equal(bad.kind, 'parsed', `${lang} (broken): ${JSON.stringify(bad)}`)
@@ -178,7 +177,7 @@ test('(c) a faulting request wakes Atomics.wait immediately via the channel faul
   )
 })
 
-test('(d) a process that parsed through the bridge and never closed it exits promptly', async () => {
+test('(d) a process that parsed through the bridge and never closed it exits promptly', async t => {
   const url = (rel: string) => JSON.stringify(pathToFileURL(join(repoRoot, rel)).href)
   const script = [
     `await import(${url('src/server/runtime/sandbox/untrusted-compute-pool.ts')})`,
@@ -189,15 +188,21 @@ test('(d) a process that parsed through the bridge and never closed it exits pro
     `console.log(JSON.stringify({ kind: file.kind, spawns: polyglotParseClientStats().spawns }))`,
   ].join('\n')
   const started = Date.now()
-  const { stdout, code } = await new Promise<{ stdout: string; code: number | null }>(done => {
-    const child = execFile(
-      process.execPath,
-      ['--disable-proto=delete', '--input-type=module', '-e', script],
-      { cwd: repoRoot, timeout: 4_000, killSignal: 'SIGKILL' },
-      (err, out) => done({ stdout: out, code: err === null ? 0 : (child.exitCode ?? null) }),
-    )
-  })
-  assert.equal(code, 0, `child exit code ${code} after ${Date.now() - started} ms`)
+  const child = await spawnAsync(
+    t,
+    process.execPath,
+    ['--disable-proto=delete', '--input-type=module', '-e', script],
+    {
+      cwd: repoRoot,
+      timeout: 4_000,
+    },
+  )
+  const { stdout } = child
+  assert.equal(
+    child.status,
+    0,
+    `child status ${child.status} (signal ${child.signal}) after ${Date.now() - started} ms: ${child.stderr}`,
+  )
   assert.deepEqual(JSON.parse(stdout.trim().split('\n').at(-1) ?? '{}'), {
     kind: 'parsed',
     spawns: 1,
