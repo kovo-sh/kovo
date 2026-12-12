@@ -40,6 +40,38 @@ export const labServiceSchema = z.object({
 })
 export type LabServiceConfig = z.output<typeof labServiceSchema>
 
+/** Typed migration code for persisted / submitted lab configs still carrying the retired shell `seedCommand`. */
+export const LAB_SEED_COMMAND_RETIRED = 'LAB_SEED_COMMAND_RETIRED'
+export const LAB_SEED_COMMAND_RETIRED_GUIDANCE =
+  'Shell seed commands are retired and never run. Generate a secret-free seed-recipe.json with ' +
+  '`kovo seed synthesize`, commit it to the repo, and set its path as the seed recipe. ' +
+  'Saving lab settings drops the legacy command.'
+
+export interface LabSeedCommandRetired {
+  readonly code: typeof LAB_SEED_COMMAND_RETIRED
+  readonly guidance: string
+}
+
+/** Fail-closed rejection of a lab config write that still carries `seedCommand` (store boundary, non-RPC callers). */
+export class LabSeedCommandRetiredError extends Error {
+  readonly code = LAB_SEED_COMMAND_RETIRED
+  constructor() {
+    super(`${LAB_SEED_COMMAND_RETIRED}: ${LAB_SEED_COMMAND_RETIRED_GUIDANCE}`)
+    this.name = 'LabSeedCommandRetiredError'
+  }
+}
+
+/**
+ * Migration guidance for a stored lab config (an untyped persisted JSON row) that still carries `seedCommand`.
+ * Never echoes the legacy shell string; `null` when the config is recipe-only.
+ */
+export function legacyLabSeedCommandMigration(labConfig: unknown): LabSeedCommandRetired | null {
+  if (typeof labConfig !== 'object' || labConfig === null) return null
+  const legacy: unknown = (labConfig as { readonly seedCommand?: unknown }).seedCommand
+  if (legacy === undefined || legacy === null) return null
+  return { code: LAB_SEED_COMMAND_RETIRED, guidance: LAB_SEED_COMMAND_RETIRED_GUIDANCE }
+}
+
 export const labConfigSchema = z.object({
   enabled: z.boolean().default(false),
   repo: z.string().trim().min(1).max(200).optional(),
@@ -56,7 +88,26 @@ export const labConfigSchema = z.object({
   cpus: z.string().trim().max(16).optional(),
   pidsLimit: z.number().int().min(16).max(1024).optional(),
   services: z.array(labServiceSchema).max(6).optional(),
-  seedCommand: z.string().trim().min(1).max(500).optional(),
+  /** Repo-relative path to the secret-free `seed-recipe.json` (`kovo seed synthesize`); replaces `seedCommand`. */
+  seedRecipe: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .refine(path => path.endsWith('.json') && !path.startsWith('/'), {
+      error: 'Enter a repo-relative path to a seed-recipe.json file.',
+    })
+    .optional(),
+  /**
+   * Retired shell seed command: any present value fails closed with typed `LAB_SEED_COMMAND_RETIRED` guidance.
+   * Typed `string` only so pre-cutover producers/consumers outside this slice still compile; no value ever parses.
+   */
+  seedCommand: z
+    .custom<string>(() => false, {
+      error: `${LAB_SEED_COMMAND_RETIRED}: ${LAB_SEED_COMMAND_RETIRED_GUIDANCE}`,
+      params: { code: LAB_SEED_COMMAND_RETIRED },
+    })
+    .optional(),
   iastEnabled: z.boolean().optional(),
   iastRuntime: z.enum(iastRuntimes).optional(),
   /** Per-project opt-out of `kovo.repoExec` Tier-2 public-registry dependency installs (absent = allowed). */

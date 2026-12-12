@@ -7,6 +7,8 @@ import type { z } from 'zod'
 import {
   assetOriginForEnvironment,
   isLocalLabEnvEnabled,
+  LabSeedCommandRetiredError,
+  legacyLabSeedCommandMigration,
   maxProjectSeeds,
   shortText,
 } from '../../domain.ts'
@@ -69,6 +71,7 @@ function unmaskLabConfigEnv(next: LabConfig | null, stored: LabConfig | null): L
 export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore {
   createProject(input: z.output<typeof newProject>) {
     return this.session.operate(input, () => {
+      if (legacyLabSeedCommandMigration(input.labConfig)) throw new LabSeedCommandRetiredError()
       const environment = input.environment ?? 'public'
       const originValidator = assetOriginForEnvironment(environment)
       const validatedSeeds = [...new Set(input.seeds.map(seed => originValidator.parse(seed)))]
@@ -274,6 +277,7 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
   }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
+      if (legacyLabSeedCommandMigration(input.labConfig)) throw new LabSeedCommandRetiredError()
       if (input.labConfig?.enabled || input.labConfig?.iastEnabled) {
         if (project.environment !== 'local-lab') {
           throw new Error(
@@ -285,6 +289,15 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
             'Local-lab app execution and IAST telemetry require KOVO_ALLOW_LOCAL_LAB=1 on the server.',
           )
         }
+      }
+      // Persisted legacy rows may still carry the retired shell `seedCommand`. It never runs: the saved config is
+      // rebuilt from the validated (recipe-only) input, and the load surfaces typed migration guidance.
+      const retired = legacyLabSeedCommandMigration(project.labConfig)
+      if (retired) {
+        this.session.event(null, 'project.lab_seed_command_retired', retired.guidance, {
+          projectId: project.id,
+          code: retired.code,
+        })
       }
       const nextConfig =
         project.environment === 'local-lab'
