@@ -15,8 +15,8 @@
  *
  * Telemetry (`probePool`):
  *  - local: os.loadavg(), os.cpus().length, /proc/meminfo (MemTotal, MemAvailable), /proc/pressure/{cpu,memory,io} + /proc/stat,
- *    and heavy process groups classified by executable, deduplicated by pgid, weighted per kind with a 45s
- *    launch ramp (scripts/lib/pool-heavy-procs.mjs).
+ *    and heavy process trees classified by executable, grouped by ppid ancestry (+ pgid), weighted per kind with a
+ *    45s launch ramp (scripts/lib/pool-heavy-procs.mjs).
  *  - remote: ONE `ssh -o ConnectTimeout=3 -o BatchMode=yes -- <host> <probe>` call. It prints `load1 load5 nproc
  *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [0 [bench]]]]]]`
  *    (`heavy` = a bare total from legacy probes, or the per-kind `total:counts:cores` breakdown).
@@ -86,7 +86,7 @@ import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, se
 import { gcPool } from './lib/docker-node-gc.mjs'
 import { REMOTE_KVM_PROBE_SH, assertNodeCapability, localCodexAvailable, localKvmAvailable } from './lib/pool-capabilities.mts'
 import { nodeCapabilities, partitionByCapability } from './lib/pool-capabilities.mts'
-import { HEAVY_PS_ARGS, REMOTE_HEAVY_PROC_AWK, countHeavyProcesses, parseHeavyField } from './lib/pool-heavy-procs.mjs'
+import { HEAVY_PS_ARGS, PGID_PS_ARGS, REMOTE_HEAVY_PROC_AWK, countHeavyProcesses, parseHeavyField } from './lib/pool-heavy-procs.mjs'
 import {
   REMOTE_CMD_PID_LINE,
   REMOTE_SIGNAL_PID_WAIT_MS,
@@ -190,10 +190,10 @@ export function dockerSocketWritable(env = process.env) {
   }
 }
 
-function defaultPs() {
+function defaultPs(psArgs) {
   return new Promise((r) => {
     const opts = { encoding: 'utf8', timeout: 2000, maxBuffer: 8 * 1024 * 1024 };
-    execFile('ps', [...HEAVY_PS_ARGS], opts, (err, stdout) => r(err ? null : stdout));
+    execFile('ps', [...psArgs], opts, (err, stdout) => r(err ? null : stdout));
   })
 }
 
@@ -210,7 +210,8 @@ export async function probeLocal(node = DEFAULT_POOL[0], deps = {}) {
   }
   const memTotalKb = mem.memTotalKb ?? Math.round((deps.totalmem ?? totalmem)() / 1024)
   const memAvailKb = mem.memAvailKb ?? Math.round((deps.freemem ?? freemem)() / 1024)
-  const psText = await (deps.ps ?? defaultPs)()
+  const ps = deps.ps ?? defaultPs
+  const [psText, benchPsText] = await Promise.all([ps(HEAVY_PS_ARGS), ps(PGID_PS_ARGS)]) // tree vs pgid census
   return {
     ...node,
     online: true,
@@ -224,7 +225,7 @@ export async function probeLocal(node = DEFAULT_POOL[0], deps = {}) {
     hasDocker: onPath('docker', env) && (deps.dockerWritable ?? dockerSocketWritable)(env),
     hasKvm: (deps.kvmAvailable ?? localKvmAvailable)(env),
     heavyProcs: psText == null ? null : countHeavyProcesses(psText),
-    benchmarkProcs: psText == null ? null : countBenchmarkProcesses(psText),
+    benchmarkProcs: benchPsText == null ? null : countBenchmarkProcesses(benchPsText),
     ...(deps.disk ?? probeLocalDiskAndContainers)({ env }),
     ...(deps.containers ?? probeLocalContainerActivity)(),
     pressure: readFastNodePressure({ readFile }), // avg10/avg60 PSI + run/IO queues; unreadable -> null (fail-open)
@@ -248,7 +249,7 @@ export const REMOTE_PROBE_SCRIPT = [
   'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
   REMOTE_KVM_PROBE_SH,
   `h=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
-  `b=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk '${REMOTE_BENCH_PROC_AWK}')`,
+  `b=$(ps ${PGID_PS_ARGS.join(' ')} 2>/dev/null | awk '${REMOTE_BENCH_PROC_AWK}')`,
   ...REMOTE_DISK_PROBE_SH,
   REMOTE_FAST_PSI_PROBE_SH,
   // Fields 13-14: retired avg60 PSI (`-1`); 15: reserved `0` (CODEX-LOCAL-ONLY); fast pressure follows bench.
