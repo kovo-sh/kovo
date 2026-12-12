@@ -138,7 +138,8 @@ export function selectPriorityBatch<T extends QueuedTicket>(
   // A ticket enqueued as critical (its OWN priority, not age-boosted) always takes the next batch: the anti-starvation
   // rotation must not hand a true P0's turn to a lower lane. Boosted tickets still fill the batch's spare slots.
   const trueP0 = ready.some(e => entryPriority(e) === 'critical')
-  const starved = lastLane === null || trueP0 ? undefined : ready.find(e => rank(laneOf(e)) > rank(lastLane))
+  const starved =
+    lastLane === null || trueP0 ? undefined : ready.find(e => rank(laneOf(e)) > rank(lastLane))
   const lane: TicketPriority = starved
     ? laneOf(starved)
     : ready.map(laneOf).reduce((a, b) => (rank(b) < rank(a) ? b : a))

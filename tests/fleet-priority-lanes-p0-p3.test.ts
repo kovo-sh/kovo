@@ -487,7 +487,10 @@ test('merge-train lane pick: lane rotation never hands a waiting true P0 turn to
   ]
   const pick = selectPriorityBatch(ready, 'critical', 1, { nowMs: now, boostMs: 20 * MIN })
   assert.equal(pick.lane, 'critical')
-  assert.deepEqual(pick.picked.map(e => e.branch), ['agents/true-p0'])
+  assert.deepEqual(
+    pick.picked.map(e => e.branch),
+    ['agents/true-p0'],
+  )
   const noP0 = selectPriorityBatch([ready[0]!], 'critical', 1, { nowMs: now, boostMs: 20 * MIN })
   assert.equal(noP0.lane, 'high', 'without a true P0 the rotation still serves lower lanes')
 })
