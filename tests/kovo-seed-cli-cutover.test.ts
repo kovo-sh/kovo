@@ -1,12 +1,17 @@
 /**
  * c57 W3 cutover of `scripts/cli.ts` onto the `kovo seed` primitives:
- *   - `kovo seed ...` routes to `runSeedCli` ahead of the scan parser (real process), including `--compose-network`.
- *   - the retired `--lab-seed` scan flag fails closed with typed `LAB_SEED_COMMAND_RETIRED` guidance (real process).
+ *   - `kovo seed ...` routes to `runSeedCli` over the REAL host ports (real process): the pin is observed from a real git
+ *     work tree + compose file, the ext host opens and closes, and `--compose-network` fails closed typed
+ *     (`SEED_LAB_EXT_BRIDGE_UNAVAILABLE`) instead of a stub port.
+ *   - the retired `--lab-seed` scan flag fails closed with typed `LAB_SEED_COMMAND_RETIRED` guidance (real process);
+ *     a non-`0600` `--persona-bundle` and a `--seed-manifest` on a lab the scan boots itself are refused (real process).
  *   - `--seed-manifest` / `--seed-recipe` / `--persona-bundle` parse, and a published generation admits 100% of its
  *     verified personas into the vault, the run scope, and `readLabProvisioning(run.id)` under one run id; a manifest
- *     from another lab boot, a foreign recipe, or an out-of-scope origin fails closed.
+ *     whose boot generation differs from the LIVE lab's (independent observer), a foreign recipe, or an out-of-scope
+ *     origin fails closed.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,6 +19,18 @@ import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { admitCliSeedPersonas, loadCliSeedGeneration, parseCliArgs } from '../scripts/cli.ts'
+import {
+  createSeedLabPort,
+  observeSeedOriginBootGeneration,
+  type SeedDockerCli,
+  type SeedLabRunner,
+} from '../src/server/app/cli/seed-cli-ports.ts'
+import type { SeedComposeTarget } from '../src/server/app/cli/seed-cli-args.ts'
+import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
+import type {
+  LabTargetHandle,
+  StartLabTargetParams,
+} from '../src/server/runtime/lab/lab-runner-types.ts'
 import {
   provisionLabPersonasAndCustody,
   readLabProvisioning,
@@ -45,7 +62,7 @@ function runCliProcess(...args: string[]): Promise<CliRun> {
     [...CLI_NODE_FLAGS, 'scripts/cli.ts', ...args],
     {
       cwd: REPO_ROOT,
-      env: { ...process.env, NODE_TEST_CONTEXT: '' },
+      env: { ...process.env, NODE_TEST_CONTEXT: '', KOVO_ALLOW_LOCAL_LAB: '1' },
     },
   )
   let stdout = ''
@@ -68,9 +85,21 @@ const PERSONAS = [
   { handle: 'carol', tenantRef: 'acme', principalId: 'u3' },
 ] as const
 
+/** Boot generation each published generation dir was seeded on. */
+const bootOf = new Map<string, string>()
+/** Origins the independent live-boot observer was asked about. */
+const observed: string[] = []
+const liveBoot =
+  (boot: string) =>
+  async (origin: string): Promise<string> => {
+    observed.push(origin)
+    return boot
+  }
+
 /** A generation as `kovo seed apply` publishes it (custody `personas.json` 0600 + canary-free manifest). */
 function publishGeneration(name: string, bootGenerationId: string, origin = ORIGIN): string {
   const gen = join(dir, name)
+  bootOf.set(gen, bootGenerationId)
   mkdirSync(gen, { mode: 0o700 })
   const manifest = {
     version: 1,
@@ -113,15 +142,25 @@ writeFileSync(recipePath, RECIPE)
 const keyFile = join(dir, 'apply.key')
 writeFileSync(keyFile, 'k'.repeat(64), { mode: 0o600 })
 
+/** A real git work tree with a build-only compose file (no registry image: the pin needs no Docker). */
+const labRepo = join(dir, 'lab-repo')
+mkdirSync(labRepo)
+writeFileSync(
+  join(labRepo, 'compose.yml'),
+  'services:\n  web:\n    build: .\n    ports:\n      - "3000"\n',
+)
+writeFileSync(join(labRepo, 'server.js'), 'console.log("lab")\n')
+execFileSync('git', ['init', '-q', labRepo])
+
 const helpRun = runCliProcess('seed', '--help')
 const applyRun = runCliProcess(
   'seed',
   'apply',
   '--replay',
   '--repo',
-  dir,
+  labRepo,
   '--compose-file',
-  'compose.yml',
+  join(labRepo, 'compose.yml'),
   '--compose-network',
   'labnet',
   '--recipe',
@@ -131,6 +170,47 @@ const applyRun = runCliProcess(
   '--apply-key-file',
   keyFile,
   '--json',
+)
+const notGitRepo = join(dir, 'not-git')
+mkdirSync(notGitRepo)
+writeFileSync(join(notGitRepo, 'compose.yml'), 'services:\n  web:\n    build: .\n')
+const unpinnedRun = runCliProcess(
+  'seed',
+  'apply',
+  '--replay',
+  '--repo',
+  notGitRepo,
+  '--compose-file',
+  join(notGitRepo, 'compose.yml'),
+  '--recipe',
+  recipePath,
+  '--out-dir',
+  join(dir, 'gen-unpinned'),
+  '--apply-key-file',
+  keyFile,
+  '--json',
+)
+const looseBundle = join(dir, 'loose-bundle.json')
+writeFileSync(looseBundle, '{"personas":[]}', { mode: 0o644 })
+chmodSync(looseBundle, 0o644)
+const looseBundleRun = runCliProcess(
+  'scan',
+  '--origin',
+  ORIGIN,
+  '--persona-bundle',
+  looseBundle,
+  '--output-dir',
+  join(dir, 'never-bundle'),
+)
+const freshBootSeedRun = runCliProcess(
+  'scan',
+  '--local-lab',
+  '--repo',
+  labRepo,
+  '--seed-manifest',
+  join(dir, 'any-gen'),
+  '--output-dir',
+  join(dir, 'never-fresh'),
 )
 const labSeedRun = runCliProcess(
   'scan',
@@ -143,25 +223,49 @@ const labSeedRun = runCliProcess(
 )
 
 describe('kovo seed CLI cutover', () => {
-  it('routes `kovo seed` to runSeedCli ahead of the scan parser, parsing --compose-network', async () => {
+  it('routes `kovo seed` to runSeedCli over the real host ports; --compose-network fails closed typed', async () => {
     const help = await helpRun
     assert.equal(help.status, 0, help.stderr)
     assert.match(help.stdout, /kovo seed synthesize/)
     assert.match(help.stdout, /--compose-network <name>/)
 
-    const apply = await applyRun
-    assert.equal(apply.status, 1, apply.stderr)
-    const out = JSON.parse(apply.stdout.trim().split('\n').at(-1) ?? '{}') as {
+    type Out = {
       ok: boolean
       command: string
       error: { code: string; message: string }
-      lifecycle: { lingering: { stacks: number; extHosts: number } }
+      lifecycle: Record<string, number> & { lingering: { stacks: number; extHosts: number } }
     }
+    const lastJson = (r: CliRun): Out =>
+      JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as Out
+    const apply = await applyRun
+    assert.equal(apply.status, 1, apply.stderr)
+    const out = lastJson(apply)
     assert.equal(out.ok, false)
     assert.equal(out.command, 'apply')
     assert.equal(out.error.code, 'SEED_CLI_ERROR')
-    assert.match(out.error.message, /^SEED_LAB_PORT_UNAVAILABLE:/)
+    // Past the real pin + a real ext host, the lab boot refuses the unbridged operator network (no stub port left).
+    assert.match(out.error.message, /^SEED_LAB_EXT_BRIDGE_UNAVAILABLE: --compose-network labnet/)
+    assert.doesNotMatch(apply.stdout + apply.stderr, /SEED_LAB_PORT_UNAVAILABLE/)
+    assert.equal(out.lifecycle['seed.cli.ext_hosts_opened'], 1)
+    assert.equal(out.lifecycle['seed.cli.ext_hosts_closed'], 1)
     assert.deepEqual(out.lifecycle.lingering, { stacks: 0, extHosts: 0 })
+
+    const unpinned = lastJson(await unpinnedRun)
+    assert.equal(unpinned.error.code, 'SEED_CLI_ERROR')
+    assert.match(unpinned.error.message, /seed pin: --repo .* is not a git work tree/)
+    assert.equal(unpinned.lifecycle['seed.cli.ext_hosts_opened'], 0)
+  })
+
+  it('refuses a non-0600 --persona-bundle and a --seed-manifest on a lab the scan boots (real process)', async () => {
+    const bundle = await looseBundleRun
+    assert.equal(bundle.status, 1)
+    assert.match(bundle.stderr, /unsafe permissions \(644\); must be owner-only \(0600\)/)
+    const fresh = await freshBootSeedRun
+    assert.equal(fresh.status, 1)
+    assert.match(
+      fresh.stderr,
+      /SEED_MANIFEST_FRESH_LAB_BOOT: --seed-manifest needs the running lab/,
+    )
   })
 
   it('fails closed on the retired --lab-seed scan flag with typed migration guidance', async () => {
@@ -206,7 +310,7 @@ describe('kovo seed CLI cutover', () => {
     const generation = await loadCliSeedGeneration({
       dir: gen,
       recipePath,
-      boot: { kind: 'external_origin' },
+      observeBoot: liveBoot(bootOf.get(gen) ?? ''),
       origins: [ORIGIN],
       localLab: false,
     })
@@ -215,6 +319,7 @@ describe('kovo seed CLI cutover', () => {
       ['cookie', 'header', 'cookie'],
     )
     assert.equal(generation.personas[1]?.config.headerName, 'x-api-key')
+    assert.equal(observed.at(-1), ORIGIN) // the boot is read from the seeded origin's live lab
     assert.deepEqual(generation.personas[0]?.config.canaryMarkers, ['kovo-canary-alice-n1'])
 
     const storage = new Store(join(dir, 'data'), { autoRecover: false })
@@ -256,7 +361,7 @@ describe('kovo seed CLI cutover', () => {
     await assert.rejects(
       loadCliSeedGeneration({
         dir: gen,
-        boot: { kind: 'fresh_lab_boot', bootGenerationId: randomUUID() },
+        observeBoot: liveBoot(randomUUID()), // the live lab restarted since the seed apply
         origins: [ORIGIN],
         localLab: false,
       }),
@@ -268,7 +373,7 @@ describe('kovo seed CLI cutover', () => {
       loadCliSeedGeneration({
         dir: gen,
         recipePath: otherRecipe,
-        boot: { kind: 'external_origin' },
+        observeBoot: liveBoot(bootOf.get(gen) ?? ''),
         origins: [ORIGIN],
         localLab: false,
       }),
@@ -278,7 +383,7 @@ describe('kovo seed CLI cutover', () => {
     await assert.rejects(
       loadCliSeedGeneration({
         dir: foreign,
-        boot: { kind: 'external_origin' },
+        observeBoot: liveBoot(bootOf.get(gen) ?? ''),
         origins: [ORIGIN],
         localLab: false,
       }),
@@ -288,11 +393,223 @@ describe('kovo seed CLI cutover', () => {
     await assert.rejects(
       loadCliSeedGeneration({
         dir: gen,
-        boot: { kind: 'external_origin' },
+        observeBoot: liveBoot(bootOf.get(gen) ?? ''),
         origins: [ORIGIN],
         localLab: false,
       }),
       /mode 0600/,
+    )
+  })
+})
+
+// ------------------------------------------------------------------------------------------------ seed lab port
+
+/** The one fake Docker CLI for the seed lab port: `answer` serves `output`, every call is recorded. */
+function fakeDocker(answer: (args: readonly string[]) => string, exitCode = 0) {
+  const calls: Array<{ kind: 'output' | 'status'; args: readonly string[] }> = []
+  const docker: SeedDockerCli = {
+    output: async args => {
+      calls.push({ kind: 'output', args })
+      return answer(args)
+    },
+    status: async args => {
+      calls.push({ kind: 'status', args })
+      return exitCode
+    },
+  }
+  return { docker, calls }
+}
+
+/** The one fake `LabRunner` for the seed lab port: records boots, counts stops. */
+function fakeRunner(origin: string) {
+  const boots: StartLabTargetParams[] = []
+  let stops = 0
+  const runner: SeedLabRunner = {
+    startLabTarget: async params => {
+      boots.push(params)
+      const handle: LabTargetHandle = {
+        targetId: params.runId,
+        runId: params.runId,
+        networkName: 'kovo-lab-net',
+        containerName: 'kovo-lab-web',
+        containerNames: ['kovo-lab-web'],
+        containerIp: '10.0.0.2',
+        imageName: 'web',
+        origin,
+        baseUrls: { web: origin, primary: origin, api: 'http://api:4000' },
+        hostPort: 0,
+        internalPort: 3000,
+        healthPath: '/health',
+        sanitizedRepoDir: params.repoDir,
+        seededPersonas: [],
+        startedAt: 0,
+        stop: async () => {
+          stops += 1
+        },
+      }
+      return handle
+    },
+  }
+  return { runner, boots, stops: () => stops }
+}
+
+const EXT: LabExternalEndpoints = {
+  oidc: { socketPath: '/kovo-ext/oidc.sock', loopback: null },
+  smtp: { socketPath: '/kovo-ext/smtp.sock', loopback: null },
+  http: { socketPath: '/kovo-ext/http.sock', loopback: null },
+}
+const target = (composeNetwork: string | null = null): SeedComposeTarget => ({
+  repo: labRepo,
+  composeFile: join(labRepo, 'compose.yml'),
+  composeNetwork,
+})
+const LAB_ORIGIN = 'http://127.0.0.1:3000'
+const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+/** A running compose lab publishing :3000, started at `startedAt`. */
+const composeLab =
+  (startedAt: string, publishers = 'cid-web\n') =>
+  (args: readonly string[]): string => {
+    if (args[0] === 'ps' && args.includes('publish=3000')) return publishers
+    if (args[0] === 'inspect')
+      return JSON.stringify([
+        'cid-web',
+        startedAt,
+        { 'com.docker.compose.project': 'shop', 'com.docker.compose.service': 'web' },
+      ])
+    if (args[0] === 'ps' && args.includes('label=com.docker.compose.service=worker'))
+      return 'cid-worker\n'
+    throw new Error(`unexpected docker ${args.join(' ')}`)
+  }
+
+describe('kovo seed lab port', () => {
+  it('attaches with the live boot generation and execs into compose services by label', async () => {
+    const { docker, calls } = fakeDocker(composeLab('2026-12-11T00:00:00Z'), 3)
+    const port = createSeedLabPort({ runner: fakeRunner(LAB_ORIGIN).runner, docker })
+    const signal = AbortSignal.timeout(4000)
+    const stack = await port.attach({
+      target: target(),
+      origin: `${LAB_ORIGIN}/app`,
+      ext: EXT,
+      signal,
+    })
+    assert.equal(stack.bootGenerationId, `docker-boot:${sha('cid-web\u00002026-12-11T00:00:00Z')}`)
+    assert.equal(stack.baseOrigin, LAB_ORIGIN)
+    assert.deepEqual([...stack.origins], [['web', LAB_ORIGIN]])
+    assert.equal(stack.browser.kind, 'unavailable')
+    assert.deepEqual(
+      await stack.exec.run({ service: 'worker', argv: ['bin/seed', '--x'], signal }),
+      { exitCode: 3 },
+    )
+    assert.deepEqual(calls.at(-1), {
+      kind: 'status',
+      args: ['exec', 'cid-worker', 'bin/seed', '--x'],
+    })
+    await stack.dispose() // attached: the operator's lab keeps running
+
+    // A restarted lab is a new boot generation (a stale seed can never match it).
+    const restarted = await observeSeedOriginBootGeneration(
+      fakeDocker(composeLab('2026-12-11T01:00:00Z')).docker,
+      LAB_ORIGIN,
+      signal,
+    )
+    assert.notEqual(restarted.bootGenerationId, stack.bootGenerationId)
+  })
+
+  it('fails closed on unattestable origins and an unbridged --compose-network', async () => {
+    const signal = AbortSignal.timeout(4000)
+    const { docker } = fakeDocker(composeLab('t0', 'cid-a\ncid-b\n'))
+    await assert.rejects(
+      observeSeedOriginBootGeneration(docker, ORIGIN, signal),
+      /^Error: SEED_LAB_BOOT_UNATTESTED/,
+    )
+    await assert.rejects(
+      observeSeedOriginBootGeneration(docker, LAB_ORIGIN, signal),
+      /matches 2 running containers/,
+    )
+    const lab = fakeRunner(LAB_ORIGIN)
+    const port = createSeedLabPort({ runner: lab.runner, docker })
+    await assert.rejects(
+      port.bootFresh({ target: target('labnet'), recipe: { kind: 'none' }, ext: EXT, signal }),
+      /^Error: SEED_LAB_EXT_BRIDGE_UNAVAILABLE: --compose-network labnet/,
+    )
+    await assert.rejects(
+      port.attach({ target: target('labnet'), origin: LAB_ORIGIN, ext: EXT, signal }),
+      /SEED_LAB_EXT_BRIDGE_UNAVAILABLE/,
+    )
+    await assert.rejects(
+      port.bootFresh({
+        target: target(),
+        recipe: { kind: 'recipe', recipeText: '{', applyKey: 'k' },
+        ext: EXT,
+        signal,
+      }),
+      /RECIPE_JSON_INVALID/,
+    )
+    assert.equal(lab.boots.length, 0)
+  })
+
+  it('boots a fresh LabRunner stack under its boot generation id and disposes it', async () => {
+    const origin = 'http://127.0.0.1:41000'
+    const lab = fakeRunner(origin)
+    const { docker, calls } = fakeDocker(args => (args[0] === 'ps' ? 'cid-api\n' : ''))
+    const port = createSeedLabPort({ runner: lab.runner, docker })
+    const signal = AbortSignal.timeout(4000)
+    const stack = await port.bootFresh({
+      target: target(),
+      recipe: { kind: 'none' },
+      ext: EXT,
+      signal,
+    })
+    const [boot] = lab.boots
+    assert.equal(boot?.runId, stack.bootGenerationId)
+    assert.equal(boot?.environment, 'local-lab')
+    assert.deepEqual(boot?.labConfig, { enabled: true, dockerComposeFile: 'compose.yml', env: {} })
+    // Only host-reachable origins (lab-network sidecar URLs are not).
+    assert.deepEqual([...stack.origins].sort(), [
+      ['primary', origin],
+      ['web', origin],
+    ])
+    assert.deepEqual(await stack.exec.run({ service: 'api', argv: ['true'], signal }), {
+      exitCode: 0,
+    })
+    assert.ok(calls.some(c => c.args.includes(`label=dev.kovo.run=${stack.bootGenerationId}`)))
+    await stack.dispose()
+    assert.equal(lab.stops(), 1)
+  })
+
+  it('observes the pin from the live git tree, compose bytes, and local image digests', async () => {
+    const signal = AbortSignal.timeout(4000)
+    const repo = join(dir, 'pin-repo')
+    mkdirSync(repo)
+    writeFileSync(join(repo, 'compose.yml'), 'services:\n  web:\n    image: alpine:3\n')
+    writeFileSync(join(repo, 'app.js'), 'v1\n')
+    writeFileSync(join(repo, '.gitignore'), 'ignored.log\n')
+    execFileSync('git', ['init', '-q', repo])
+    const digest = `sha256:${'a'.repeat(64)}`
+    const { docker } = fakeDocker(args => {
+      assert.deepEqual(args.slice(0, 2), ['image', 'inspect'])
+      return JSON.stringify([[`alpine@${digest}`], `sha256:${'b'.repeat(64)}`])
+    })
+    const port = createSeedLabPort({ runner: fakeRunner(LAB_ORIGIN).runner, docker })
+    const t: SeedComposeTarget = {
+      repo,
+      composeFile: join(repo, 'compose.yml'),
+      composeNetwork: null,
+    }
+    const pin = await port.observePin({ target: t, signal })
+    assert.equal(pin.composeSha256, sha('services:\n  web:\n    image: alpine:3\n'))
+    assert.deepEqual(pin.registryBaseImageDigests, { 'alpine:3': digest })
+    writeFileSync(join(repo, 'ignored.log'), 'noise\n')
+    assert.equal((await port.observePin({ target: t, signal })).baseTreeSha256, pin.baseTreeSha256)
+    writeFileSync(join(repo, 'app.js'), 'v2\n')
+    assert.notEqual(
+      (await port.observePin({ target: t, signal })).baseTreeSha256,
+      pin.baseTreeSha256,
+    )
+    await assert.rejects(
+      port.observePin({ target: { ...t, composeFile: join(dir, 'outside.yml') }, signal }),
+      /--compose-file must live under --repo/,
     )
   })
 })

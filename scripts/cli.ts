@@ -10,8 +10,10 @@ import type { CapabilityTier } from '../src/domain.ts'
 import { formatUnverifiedLeadsJson, selectStoredLeads, selectUnverifiedLeads } from '../src/server/app/export/leads-export.ts'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
-import { runSeedCli, type SeedCliDeps } from '../src/server/app/cli/seed-cli.ts'
-import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
+import { runSeedCli } from '../src/server/app/cli/seed-cli.ts'
+import {
+  createSeedCliDeps, createSeedDockerCli, createSeedLabPort, observeSeedOriginBootGeneration, type SeedDockerCli,
+} from '../src/server/app/cli/seed-cli-ports.ts'
 import { readSeedManifest } from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from '../src/server/runtime/lab/lab-persona-provisioner.ts'
 import type { SeededPersonaSummary } from '../src/server/runtime/lab/lab-runner-types.ts'
@@ -107,10 +109,11 @@ export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number {
   return typeof run.spentUsd === 'number' && Number.isFinite(run.spentUsd) ? run.spentUsd : 0
 }
 
-/** Lab boot generation a `--seed-manifest` must match: a lab this scan boots is fresh, so no published seed fits it. */
-export type CliSeedBootExpectation =
-  | { readonly kind: 'fresh_lab_boot'; readonly bootGenerationId: string }
-  | { readonly kind: 'external_origin' }
+/**
+ * Live boot generation of the lab serving a seeded origin, read independently of the published generation (production:
+ * the Docker container publishing the origin, `observeSeedOriginBootGeneration`); a restarted lab yields a new id.
+ */
+export type CliSeedBootObserver = (origin: string) => Promise<string>
 
 /** A verified `kovo seed apply` generation, staged for single-`runId` admission (vault + scope + lab provisioning). */
 export interface CliSeedGeneration {
@@ -142,14 +145,15 @@ function seededSessionCredential(
 }
 
 /**
- * Read a published generation fail-closed: `personas.json` must be a 0600 regular file, the manifest must belong to
- * the expected lab boot (`readSeedManifest`), an optional recipe must match the seeded `recipeSha256`, and every
- * persona must be bound to a scan origin. Returns 100% of the manifest's verified personas or throws.
+ * Read a published generation fail-closed: `personas.json` must be a 0600 regular file, every persona must be bound
+ * to one scan origin, the manifest must belong to the boot generation `observeBoot` reads LIVE from that origin's lab
+ * (`readSeedManifest`; never the generation's own claim), custody and manifest must come from one apply, and an
+ * optional recipe must match the seeded `recipeSha256`. Returns 100% of the manifest's verified personas or throws.
  */
 export async function loadCliSeedGeneration(input: {
   dir: string
   recipePath?: string
-  boot: CliSeedBootExpectation
+  observeBoot: CliSeedBootObserver
   origins: readonly string[]
   localLab: boolean
 }): Promise<CliSeedGeneration> {
@@ -158,9 +162,17 @@ export async function loadCliSeedGeneration(input: {
   if (!stat.isFile() || (stat.mode & 0o077) !== 0)
     throw new Error(`--seed-manifest: ${custodyPath} must be a regular file with mode 0600.`)
   const custody = seedCustodySchema.parse(JSON.parse(readFileSync(custodyPath, 'utf8')) as unknown)
-  const expectedBoot = input.boot.kind === 'fresh_lab_boot' ? input.boot.bootGenerationId : custody.bootGenerationId
-  const manifest = await readSeedManifest(input.dir, expectedBoot)
-  if (manifest.recipeSha256 !== custody.recipeSha256)
+  const originOf = new Map(custody.personas.map(p => {
+    const origin = validateOriginForCli(p.origin, input.localLab)
+    if (!input.origins.includes(origin))
+      throw new Error(`--seed-manifest: persona "${p.handle}" was seeded against ${origin}, which is not a scan --origin.`)
+    return [p.handle, origin] as const
+  }))
+  const [labOrigin, ...otherOrigins] = [...new Set(originOf.values())]
+  if (labOrigin === undefined || otherOrigins.length > 0)
+    throw new Error('--seed-manifest: a generation must be seeded against exactly one lab origin.')
+  const manifest = await readSeedManifest(input.dir, await input.observeBoot(labOrigin))
+  if (manifest.recipeSha256 !== custody.recipeSha256 || manifest.bootGenerationId !== custody.bootGenerationId)
     throw new Error('--seed-manifest: personas.json and seed-manifest.json come from different seed applies.')
   if (input.recipePath) {
     const recipeSha256 = createHash('sha256').update(readFileSync(input.recipePath)).digest('hex')
@@ -171,15 +183,12 @@ export async function loadCliSeedGeneration(input: {
   const personas = manifest.personas.map(m => {
     const held = custodyOf.get(m.handle)
     if (!held) throw new Error(`--seed-manifest: verified persona "${m.handle}" has no custody entry in personas.json.`)
-    const origin = validateOriginForCli(held.origin, input.localLab)
-    if (!input.origins.includes(origin))
-      throw new Error(`--seed-manifest: persona "${m.handle}" was seeded against ${origin}, which is not a scan --origin.`)
     const config: ParsedStaticPersonaConfig = {
       handle: m.handle,
       roleLabel: m.roleLabel,
       tenantRef: m.tenantRef,
       privilege: m.privilege,
-      originAllowlist: [origin],
+      originAllowlist: [labOrigin],
       canaryMarkers: custody.canaries.filter(c => c.ownerHandle === m.handle).map(c => c.canary),
       ...seededSessionCredential(m.handle, held.cookies, held.headers),
     }
@@ -199,39 +208,9 @@ export function admitCliSeedPersonas(storage: Store, projectId: string, generati
   })
 }
 
-class SeedLabPortUnavailableError extends Error {
-  constructor(step: string) {
-    super(`SEED_LAB_PORT_UNAVAILABLE: kovo seed ${step} needs the Docker-backed seed lab port, which is not wired ` +
-      'into the CLI yet; seed a running lab elsewhere and use "kovo seed verify --origin <url>".')
-    this.name = 'SeedLabPortUnavailableError'
-  }
-}
-
-/** Lifetime of tokens the lab's mock IdP issues during a seed apply. */
-const SEED_EXT_TOKEN_LIFETIME_SEC = 3_600
-
-/** Production `kovo seed` ports: operator SIGINT / SIGTERM abort, stdio, and the lab ext-host seed. */
-function cliSeedDeps(signal: AbortSignal): SeedCliDeps {
-  const unavailable = (step: string) => async (): Promise<never> => {
-    throw new SeedLabPortUnavailableError(step)
-  }
-  return {
-    lab: { observePin: unavailable('lab pin'), bootFresh: unavailable('lab boot'), attach: unavailable('lab attach') },
-    synth: { kind: 'unavailable', reason: 'no seed synthesis turn driver is wired into the CLI' },
-    ext: {
-      seed: {
-        issuer: 'http://mock-idp:8080/',
-        tokenLifetimeSec: SEED_EXT_TOKEN_LIFETIME_SEC,
-        captureBudgetBytes: CAPTURED_WIRE_VAULT_MAX_BYTES,
-      },
-      socketBaseDir: tmpdir(),
-      socketAccess: { kind: 'owner_only' },
-    },
-    signal,
-    nowMs: () => Date.now(),
-    stdout: line => console.log(line),
-    stderr: line => console.error(line),
-  }
+/** The shared lab runner's Docker CLI (same DooD host as every lab boot). */
+function cliLabDocker(labRunner: LabRunner): SeedDockerCli {
+  return createSeedDockerCli((args, signal) => labRunner.supervisor.docker(args, signal))
 }
 
 /** `kovo seed ...`: dispatched ahead of `parseCliArgs`, with SIGINT / SIGTERM aborting the seed run. */
@@ -241,7 +220,11 @@ async function runCliSeed(argv: readonly string[]): Promise<0 | 1 | 2> {
   process.once('SIGINT', abort)
   process.once('SIGTERM', abort)
   try {
-    return await runSeedCli(argv, cliSeedDeps(operator.signal))
+    const labRunner = getSharedLabRunner()
+    const lab = createSeedLabPort({ runner: labRunner, docker: cliLabDocker(labRunner) })
+    return await runSeedCli(argv, createSeedCliDeps({
+      lab, signal: operator.signal, stdout: line => console.log(line), stderr: line => console.error(line),
+    }))
   } finally {
     process.off('SIGINT', abort)
     process.off('SIGTERM', abort)
@@ -337,15 +320,23 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
   const shouldBootLab = opts.localLab && opts.repos.length > 0 && (
     validatedOrigins.length === 0 || Boolean(opts.composeFile) || opts.iast
   )
-  const labBootId = randomUUID()
+  // A lab this scan boots is fresh: no published generation can be bound to it (seed the running lab instead).
+  if (opts.seedManifestDir && shouldBootLab) {
+    console.error('[kovo] SEED_MANIFEST_FRESH_LAB_BOOT: --seed-manifest needs the running lab it was seeded on; ' +
+      'pass that lab as --origin (kovo seed apply --origin <url>) instead of booting a fresh --local-lab stack.')
+    return 1
+  }
 
   // Seeded personas: read + verify the published generation before touching SQLite (stale lab boots fail closed).
   let seedGeneration: CliSeedGeneration | null = null
   try {
+    const seedDocker = cliLabDocker(getSharedLabRunner())
     seedGeneration = opts.seedManifestDir ? await loadCliSeedGeneration({
       dir: opts.seedManifestDir,
       ...(opts.seedRecipePath ? { recipePath: opts.seedRecipePath } : {}),
-      boot: shouldBootLab ? { kind: 'fresh_lab_boot', bootGenerationId: labBootId } : { kind: 'external_origin' },
+      observeBoot: async origin => (await observeSeedOriginBootGeneration(
+        seedDocker, origin, AbortSignal.timeout(Math.min(opts.timeoutSec * 1000, CLI_LAB_BOOT_TIMEOUT_MS)),
+      )).bootGenerationId,
       origins: validatedOrigins,
       localLab: opts.localLab,
     }) : null
@@ -396,7 +387,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     let labHandle: Awaited<ReturnType<LabRunner['startLabTarget']>> | undefined
     if (shouldBootLab) {
       labHandle = await labRunner.startLabTarget({
-        runId: labBootId,
+        runId: randomUUID(),
         environment: 'local-lab',
         repoDir: opts.repos[0],
         storage,
