@@ -11,7 +11,7 @@
  * stderr and exits NODE_RUNTIME_MISMATCH_EXIT. The pin file is resolved from this module's realpath, so a
  * checkout that symlinks `scripts/` still reads its owning repo's pin.
  */
-import { readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -69,8 +69,13 @@ export function assertPinnedNode(
   if (mismatch) throw new Error(mismatch)
 }
 
+// Importers (e.g. `node -e <src> <arg>`) may carry a non-file argv[1]: only an existing path can be this CLI.
 const invokedAs = process.argv[1]
-if (invokedAs && realpathSync(invokedAs) === fileURLToPath(import.meta.url)) {
+if (
+  invokedAs &&
+  existsSync(invokedAs) &&
+  realpathSync(invokedAs) === fileURLToPath(import.meta.url)
+) {
   try {
     assertPinnedNode()
   } catch (err) {

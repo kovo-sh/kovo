@@ -88,6 +88,16 @@ describe('node runtime pin', () => {
     assert.equal(on.status, 0, on.stderr)
     assert.equal(on.stderr, '')
   })
+
+  it('importing the pin from `node -e` with a not-yet-existing path argument never throws', () => {
+    const missing = join(scratch, 'absent', 'merge-queue.lock')
+    const src = `await import(${JSON.stringify(join(REPO_ROOT, 'scripts/lib/node-runtime-pin.mts'))}); console.log('ok')`
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', src, missing], {
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout.trim(), 'ok')
+  })
 })
 
 describe('pre-enqueue check runtime + docs lane', () => {
