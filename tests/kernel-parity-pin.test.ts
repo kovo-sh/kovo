@@ -302,6 +302,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
   },
+  // R3-05 review (pmr-9f548e4275c0): 200 partial-error anon control whose surviving sibling root truncates the walk.
+  'v10-tenancy-canary-pmr-gql-partial-deep-surviving-denied-control-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
   // R3-05 review (C-BIND-2E): JSON-only exchanges; the denied control runs another operation.
   'v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },

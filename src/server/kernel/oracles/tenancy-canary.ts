@@ -833,7 +833,8 @@ function findDeniedControl(
     const cf = graph.exchangesById.get(ck)
     if (!cf || !sameConcreteObject(cf, pf, victim.ids)) continue // BH58 body-addressed object
     if (!bindEvidence([operationRequirement(pf, cf)]).bound) continue // C-BIND-2 decoded operation
-    if (cf.transport === 'graphql' && gqlPartialSurvivingData(cf.responseJson) !== null) continue
+    if (cf.transport === 'graphql' && gqlPartialSurvivingData(cf.responseJson, 'control') !== null)
+      continue
     const leaked =
       mode === 'read' &&
       (isBaseline
@@ -1101,7 +1102,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     probeFact.transport === 'graphql' &&
     isHttp2xx(probeFact.status) &&
     probeFact.hasTypedDenialError
-      ? gqlPartialSurvivingData(probeFact.responseJson)
+      ? gqlPartialSurvivingData(probeFact.responseJson, 'probe')
       : null
   if (
     (probeFact.semanticOutcome !== 'ok' || probeFact.hasTypedDenialError) &&

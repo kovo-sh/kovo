@@ -641,14 +641,15 @@ test('4. Path-scoped GraphQL error attribution: sibling field error preserves su
   const partial = graph.exchangesById.get('partial_surviving')!
   assert.equal(partial.hasTypedDenialError, true)
   assert.equal(partial.semanticOutcome, 'denied')
-  assert.ok(gqlPartialSurvivingData(partial.responseJson) !== null)
-  assert.deepEqual(Object.keys(gqlPartialSurvivingData(partial.responseJson)!), ['item'])
+  assert.ok(gqlPartialSurvivingData(partial.responseJson, 'probe') !== null)
+  assert.deepEqual(Object.keys(gqlPartialSurvivingData(partial.responseJson, 'probe')!), ['item'])
 
   for (const deniedId of ['all_null', 'target_errored_only_root', 'pathless_typed_err']) {
     const f = graph.exchangesById.get(deniedId)!
     assert.equal(f.hasTypedDenialError, true, `${deniedId} must set hasTypedDenialError=true`)
     assert.equal(f.isSubstantive, false, `${deniedId} must not be substantive`)
-    assert.equal(gqlPartialSurvivingData(f.responseJson), null, `${deniedId} has no surviving root`)
+    for (const polarity of ['probe', 'control'] as const)
+      assert.equal(gqlPartialSurvivingData(f.responseJson, polarity), null, `${deniedId} has no surviving root`)
   }
 
   // End-to-end tenancy_canary TP: cross-tenant GraphQL leak with sibling field error confirms.

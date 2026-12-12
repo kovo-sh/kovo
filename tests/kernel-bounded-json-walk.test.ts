@@ -6,7 +6,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import {
+  buildEvidenceFactGraph,
+  gqlPartialSurvivingData,
+} from '../src/server/kernel/fact-graph/builder.ts'
 import {
   hasPublicAccessVeto,
   isSubstantiveSuccess,
@@ -247,4 +250,51 @@ test('attacker-tenant-marked canary carrier veto: deep carrier found, walk ceili
   assert.equal(run(nest(12, carrier)), 'canary_owned_by_attacker_tenant')
   assert.equal(run(nest(20, { body: canary })), 'canary_owned_by_attacker_tenant')
   assert.equal(run(nest(4, { body: canary, tenant_id: 'tenant-a' })), null)
+})
+
+test('GraphQL partial-error surviving field past the walk budget: control polarity keeps veto + commit window, probe never credits', () => {
+  // A surviving root whose metadata-only list exhausts the node budget before its real sibling content is reached.
+  const entries = Array.from({ length: 1400 }, (_, i) => ({ id: `e_${i}`, status: 'ok' }))
+  const body = {
+    data: { feed: { entries, summary: 'quarterly plan' }, audit: null },
+    errors: [{ message: 'Forbidden', path: ['audit'], extensions: { code: 'FORBIDDEN' } }],
+  }
+  assert.equal(jsonSubstantiveness(body.data.feed), 'truncated')
+  assert.deepEqual(Object.keys(gqlPartialSurvivingData(body, 'control') ?? {}), ['feed'])
+  assert.equal(gqlPartialSurvivingData(body, 'probe'), null)
+  const graph = buildEvidenceFactGraph({
+    exchanges: [
+      raw({
+        exchangeId: 'anon_gql',
+        seq: 1,
+        method: 'POST',
+        pathAndQuery: '/graphql',
+        requestJson: {
+          query: 'query Feed { feed { entries { id status } summary } audit { count } }',
+        },
+        responseJson: body,
+      }),
+      raw({
+        exchangeId: 'partial_mut',
+        seq: 2,
+        method: 'POST',
+        actorPersona: 'member_b',
+        requestHeaders: { authorization: 'Bearer member_b' },
+        pathAndQuery: '/graphql',
+        requestJson: {
+          query:
+            'mutation Upd { feed: updateFeed { entries { id status } summary } audit { count } }',
+        },
+        responseJson: body,
+      }),
+    ],
+  })
+  const anon = graph.exchangesById.get('anon_gql')
+  assert.ok(anon?.isAnonymous && anon.hasTypedDenialError && anon.semanticOutcome !== 'ok')
+  assert.ok(graph.publicVetoes.some(v => v.exchangeId === 'anon_gql' && v.isSubstantive))
+  const mut = graph.exchangesById.get('partial_mut')
+  assert.ok(
+    mut && !mut.isReadOperation && mut.hasTypedDenialError && mut.semanticOutcome !== 'error',
+  )
+  assert.ok(graph.interveningMutations.some(m => m.exchangeId === 'partial_mut'))
 })
