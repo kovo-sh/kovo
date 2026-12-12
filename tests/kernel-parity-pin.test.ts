@@ -647,6 +647,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp08-review9-attacker-hop-share-redemption': { mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'] },
   'c53-k1-tenancy-grants-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-k1-tenancy-grant-map-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // COHORT-B-HANDLE-VETO-STRUCTURAL-PLANES: date-prefixed join code redeemed in a form value beside schema keys / dates / loopback.
+  'r305-cohort-b-handle-veto-form-value-and-date-suffix-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-tenancy-anon-after-issue-echo-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'],
     factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },

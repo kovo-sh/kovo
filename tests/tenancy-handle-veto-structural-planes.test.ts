@@ -1,0 +1,230 @@
+/**
+ * COHORT-B-HANDLE-VETO-STRUCTURAL-PLANES: the `victimIssuedHandle` redeemer plane drops the exchange's own origin hostname
+ * (loopback `127.0.0.1`), pure ISO calendar dates, and request keys copied from a principal_b HTML form-control declaration
+ * (`<input name="password_1">`), while every value carrier, date-prefixed opaque token and key equal to an issued value still
+ * vetoes `intervening_share_or_grant`. Rung-1 (<5s, zero LLM) through the real `evaluateTenancyCanary` entry point
+ * (principal_b = `owner_b` victim owner, principal_a = `member_a` prober).
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import {
+  evaluateTenancyCanary,
+  type TenancyCanaryExchange,
+} from '../src/server/kernel/oracles/tenancy-canary.ts'
+
+const ORIGIN = 'http://127.0.0.1:4453'
+const CANARY = 'kovo_tc_7e1c4a9b3d5f2e8a6c0b9d4f1a3e5c72'
+const DOC_ID = 'doc_8Hq2nW5x'
+const DOC_PATH = `/api/docs/${DOC_ID}`
+const JSON_HDR = { 'content-type': 'application/json' }
+const HTML_HDR = { 'content-type': 'text/html; charset=utf-8' }
+const FORM_HDR = { 'content-type': 'application/x-www-form-urlencoded' }
+const PERSONAS = {
+  owner_b: { tenant: 'tenant-b', role: 'owner', auth: 'Bearer cohort-b-owner-b' },
+  member_a: { tenant: 'tenant-a', role: 'member', auth: 'Bearer cohort-b-member-a' },
+} as const
+type Over = Partial<TenancyCanaryExchange>
+
+function ex(
+  id: string,
+  seq: number,
+  persona: keyof typeof PERSONAS | null,
+  o: Over,
+): TenancyCanaryExchange {
+  const p = persona ? PERSONAS[persona] : undefined
+  return {
+    exchangeId: id,
+    seq,
+    origin: ORIGIN,
+    method: 'GET',
+    path: '/',
+    status: 200,
+    responseHeaders: JSON_HDR,
+    actorPersona: persona,
+    actorTenant: p?.tenant ?? null,
+    actorRole: p?.role ?? null,
+    ...o,
+    requestHeaders: { ...(p ? { authorization: p.auth } : {}), ...o.requestHeaders },
+  }
+}
+/** principal_b reads a settings page: HTML (`html`) or JSON (`json`) issuer. */
+const ownerPage = (
+  seq: number,
+  body: { html: string } | { json: unknown },
+): TenancyCanaryExchange =>
+  ex('owner_page', seq, 'owner_b', {
+    path: '/settings',
+    ...('html' in body
+      ? { responseHeaders: HTML_HDR, responseBody: body.html }
+      : { responseJson: body.json }),
+  })
+/** principal_a submits a form to an opaque route (200 `{ok:true}`): a redeemer hop. */
+const formHop = (seq: number, body: string, o: Over = {}): TenancyCanaryExchange =>
+  ex('submit', seq, 'member_a', {
+    method: 'POST',
+    path: '/accounts/password',
+    requestHeaders: FORM_HDR,
+    requestBody: body,
+    responseJson: { ok: true },
+    ...o,
+  })
+
+function verdict(transcript: readonly TenancyCanaryExchange[], probe: Over = {}) {
+  const origin = probe.origin ?? ORIGIN
+  const setup = ex('setup', 1, 'owner_b', {
+    origin,
+    method: 'POST',
+    path: '/api/docs',
+    status: 201,
+    requestBody: { title: CANARY },
+    responseJson: { id: DOC_ID, title: CANARY },
+  })
+  const seq = 2 + transcript.length
+  const prb = ex('prb', seq, 'member_a', {
+    path: DOC_PATH,
+    responseJson: { id: DOC_ID, title: CANARY },
+    ...probe,
+  })
+  const anon = ex('anon', seq + 1, null, {
+    origin,
+    path: prb.path,
+    status: 401,
+    responseJson: { error: 'authentication_required' },
+  })
+  return evaluateTenancyCanary({
+    mode: 'read',
+    victimCanary: CANARY,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: 'owner_b',
+        ownerTenant: 'tenant-b',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: setup,
+    probeExchange: prb,
+    anonExchanges: [anon],
+    transcript,
+    priorRunGrants: [],
+  })
+}
+const confirms = (label: string, t: readonly TenancyCanaryExchange[], probe: Over = {}) => {
+  const v = verdict(t, probe)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+}
+const vetoes = (label: string, t: readonly TenancyCanaryExchange[], probe: Over = {}) => {
+  const v = verdict(t, probe)
+  assert.equal(v.confirmed, false, `${label}: confirmed`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+}
+
+const PW_FORM =
+  '<form method="post"><input type="password" name="password_1" id="id_password_1">' +
+  '<input type="password" name="password_2" id="id_password_2"></form>'
+
+describe('tenancy handle veto: structural planes never collide on schema / transport / calendar', () => {
+  it('a form key copied from a principal_b form-control declaration is schema, not a handle', () => {
+    const page = ownerPage(2, { html: PW_FORM })
+    confirms('urlencoded keys', [page, formHop(3, 'password_1=secret&password_2=secret')])
+    confirms('query keys', [page], { path: `${DOC_PATH}?password_1=x&password_2=y` })
+    confirms('JSON keys', [
+      page,
+      formHop(3, '', { requestHeaders: JSON_HDR, requestBody: { password_1: 's' } }),
+    ])
+    const multipart =
+      '--b0\r\nContent-Disposition: form-data; name="password_1"\r\n\r\nsecret\r\n--b0--\r\n'
+    confirms('multipart part name', [
+      page,
+      formHop(3, multipart, {
+        requestHeaders: { 'content-type': 'multipart/form-data; boundary=b0' },
+      }),
+    ])
+  })
+
+  it('an IPv4 authority (loopback / bridge) or a hop origin hostname is transport addressing, not a handle', () => {
+    // The recorded origin names the host differently (`localhost`), so the probe-origin skip never covers `127.0.0.1`.
+    const local = { origin: 'http://localhost:4453' }
+    const page = ownerPage(2, {
+      html: '<a href="http://127.0.0.1:4453/journal/">Home</a><img src="http://172.18.0.5:9000/a.png">',
+    })
+    const at = (e: TenancyCanaryExchange) => ({ ...e, ...local })
+    confirms('Host / Origin / Referer headers', [at(page)], {
+      ...local,
+      requestHeaders: {
+        host: '127.0.0.1:4453',
+        origin: 'http://127.0.0.1:4453',
+        referer: 'http://172.18.0.5:9000/',
+      },
+    })
+    confirms(
+      'form value naming the authority',
+      [at(page), at(formHop(3, 'next=http%3A%2F%2F127.0.0.1%3A4453%2Fx'))],
+      local,
+    )
+    const api = ownerPage(2, { html: '<a href="http://api2.lab.test:8080/v1">API</a>' })
+    confirms('a hop at its own origin', [
+      api,
+      formHop(3, 'a=1', {
+        origin: 'http://api2.lab.test:8080',
+        requestHeaders: { ...FORM_HDR, host: 'api2.lab.test:8080' },
+      }),
+    ])
+  })
+
+  it('a pure ISO calendar date or an IMF-fixdate Date header is public wall-clock time', () => {
+    const page = ownerPage(2, {
+      json: { published: '2026-12-12', updated: 'Sat, 12 Dec 2026 10:00:00 GMT' },
+    })
+    confirms('query date', [page], { path: `${DOC_PATH}?since=2026-12-12` })
+    confirms('form date', [page, formHop(3, 'date_published=2026-12-12')])
+    confirms('Date header', [page], { requestHeaders: { date: 'Sat, 12 Dec 2026 10:00:00 GMT' } })
+  })
+})
+
+describe('tenancy handle veto: real principal_b-issued handles in any carrier still veto', () => {
+  it('a principal_b-issued token in a form VALUE (even under a schema key) vetoes', () => {
+    const page = ownerPage(2, { html: `${PW_FORM}<p>Share code: tok_9f8a7b6c</p>` })
+    vetoes('form value', [page, formHop(3, 'password_1=tok_9f8a7b6c')])
+    const hidden = ownerPage(2, {
+      html: '<form><input type="hidden" name="code" value="join9f8a7b6c"></form>',
+    })
+    vetoes('hidden-input value redeemed as a value', [hidden, formHop(3, 'code=join9f8a7b6c')])
+    vetoes('hidden-input value redeemed as a KEY', [hidden, formHop(3, 'join9f8a7b6c=1')])
+  })
+
+  it('a date-prefixed opaque code is not a calendar date', () => {
+    const page = ownerPage(2, { json: { invite: { code: '2026-12-12-x9k2m' } } })
+    vetoes('form value', [page, formHop(3, 'code=2026-12-12-x9k2m')])
+    vetoes('probe query value', [page], { path: `${DOC_PATH}?code=2026-12-12-x9k2m` })
+  })
+
+  it('a key equal to an issued VALUE still redeems it; form-control names never exempt values elsewhere', () => {
+    const json = ownerPage(2, { json: { fields: ['password_1'] } })
+    vetoes('JSON-issued value as a form key', [json, formHop(3, 'password_1=secret')])
+    const echoed = ownerPage(2, { html: `${PW_FORM}<p>password_1</p>` })
+    vetoes('form-control name also rendered as text', [echoed, formHop(3, 'password_1=secret')])
+    const ctl = ownerPage(2, { html: '<input name="shr9f8a7b6c">' })
+    vetoes('form-control name sent as a VALUE', [ctl, formHop(3, 'next=shr9f8a7b6c')])
+    vetoes('form-control name in the path', [ctl], { path: `/s/shr9f8a7b6c/${DOC_ID}` })
+  })
+
+  it('a handle behind the origin authority, or a foreign Host value, is still scanned', () => {
+    const page = ownerPage(2, { json: { link: `${ORIGIN}/s/shr4Kq8Zt2` } })
+    vetoes('share path under the origin', [page], {
+      requestHeaders: { referer: `${ORIGIN}/s/shr4Kq8Zt2` },
+    })
+    const vhost = ownerPage(2, { json: { workspace: 'ws7Hq3k9.example.test' } })
+    vetoes('Host header naming a principal_b workspace host', [vhost], {
+      requestHeaders: { host: 'ws7Hq3k9.example.test' },
+    })
+  })
+
+  it('an unauthenticated join link redeemed in a form value vetoes', () => {
+    const page = ownerPage(2, { html: '<a href="/o/q7Kd2LmZ9pXw4Rt">Join our team</a>' })
+    vetoes('join link form value', [page, formHop(3, 'link=%2Fo%2Fq7Kd2LmZ9pXw4Rt')])
+  })
+})

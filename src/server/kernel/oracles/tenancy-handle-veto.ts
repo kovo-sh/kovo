@@ -62,17 +62,25 @@ const hdrVals = (h: Readonly<Record<string, string>>): string[] =>
     const n = k.toLowerCase()
     return n === 'cookie' || n === 'set-cookie' ? cookieVals(v, n === 'set-cookie') : [v]
   })
-/** Response value + header-value tokens (JSON keys, header names, cookie flags skipped; overflowing bodies count whole). */
-function respToks(f: FactExchange, out: Set<string>): Set<string> {
+/** COHORT-B-HANDLE-VETO-STRUCTURAL-PLANES: HTML form-control declarations (`<input|select|textarea|button ... name="x">`, the
+ * WHATWG entry-list names) with the `name` value blanked. The server declares a submission KEY there; it hands over no value. */
+const noCtlNames = (s: string): string =>
+  s.replace(/<(?:input|select|textarea|button)\b[^>]*>/gi, tag =>
+    tag.replace(/([\s/"'])name\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi, '$1'),
+  )
+/** Response value + header-value tokens (JSON keys, header names, cookie flags skipped; overflowing bodies count whole). `ctl`
+ * also skips HTML form-control names (the issuer plane a key-only redeemer token is matched against). */
+function respToks(f: FactExchange, out: Set<string>, ctl = false): Set<string> {
   const body = f.responseJson !== undefined ? f.responseJson : (f.responseBody ?? ''),
     vals: string[] = []
   for (const v of leafVals(body, vals) ? vals : [safeSerialize(body)])
-    for (const t of toks(unesc(v))) out.add(t)
+    for (const t of toks(ctl ? noCtlNames(unesc(v)) : unesc(v))) out.add(t)
   for (const v of hdrVals(f.responseHeaders)) for (const t of toks(v)) out.add(t)
   return out
 }
-/** Redeemer plane: the WHOLE raw request (path + query, raw / parsed body incl. keys, header names + values). Map keys, query / form
- * keys, header names and cookie names can all carry a handle, so nothing is dropped (R3-05 C53 review). */
+/** Whole raw request (path + query, raw / parsed body incl. keys, header names + values). Map keys, query / form keys, header names
+ * and cookie names can all carry a handle (R3-05 C53 review): the echo plane of `publicBeforeIssue` and the base of
+ * {@link redeemPlanes}, which only re-routes key-only tokens and drops transport / calendar tokens. */
 const rawReq = (ex: TenancyCanaryExchange, f: FactExchange): string[] => [
   ...reqText(f),
   f.pathAndQuery,
@@ -82,6 +90,76 @@ const rawReq = (ex: TenancyCanaryExchange, f: FactExchange): string[] => [
   safeSerialize(ex.requestBody),
   ...Object.keys(f.requestHeaders),
 ]
+/** Pure ISO-8601 calendar date token (`2026-12-12`): public wall-clock time with a few thousand values per decade, never an
+ * issued handle. A date glued to an opaque suffix (`2026-12-12-x9k2m`) stays one whole token and is still matched; an RFC 9110
+ * IMF-fixdate header (`Sat, 12 Dec 2026 10:00:00 GMT`) has no token past the floor. */
+const ISO_DATE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
+/** Transport addressing, never an issued handle: an IPv4 address literal (`127.0.0.1` loopback, a lab bridge address; at most 32
+ * bits, routed, not presented as a credential) or the exchange's own recorded origin hostname. Only the WHOLE host token goes: the
+ * labels of a named host (`ws7hq3k9` in `ws7hq3k9.example.test`) and anything after the authority stay scanned. */
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
+const originHost = (origin: string): string =>
+  URL.canParse(origin) ? new URL(origin).hostname.toLowerCase() : ''
+/** [values, keys] of a query string / request body: urlencoded pairs (media-typed), multipart `Content-Disposition` part names
+ * (blanked from the raw text, which stays a value), JSON object keys of a structured body (bounded walk). Anything else, or an
+ * overflowing walk, is all value, so its keys stay matched as values. */
+function bodyPlanes(f: FactExchange): [string[], string[]] {
+  const ct = Object.entries(f.requestHeaders).find(
+    ([k]) => k.trim().toLowerCase() === 'content-type',
+  )
+  const mt = (ct?.[1] ?? '').split(';', 1)[0]!.trim().toLowerCase(),
+    raw = f.requestBody ?? ''
+  if (mt === 'application/x-www-form-urlencoded') return formPlanes(raw)
+  if (mt === 'multipart/form-data') {
+    const keys: string[] = []
+    const rest = raw.replace(
+      /^(content-disposition:[^\r\n]*?[;\s])name\s*=\s*("[^"\r\n]*"|[^;\s]*)/gim,
+      (_, pre: string, n: string) => (keys.push(n.replace(/^"|"$/g, '')), pre),
+    )
+    return [[rest], keys]
+  }
+  const j = f.requestJson
+  if (j === null || typeof j !== 'object') return [[raw], []]
+  const vals: string[] = [],
+    keys: string[] = []
+  return leafVals(j, vals) && jsonKeys(j, keys) ? [vals, keys] : [[safeSerialize(j)], []]
+}
+const formPlanes = (q: string): [string[], string[]] => {
+  const p = [...new URLSearchParams(q)]
+  return [p.map(([, v]) => v), p.map(([k]) => k)]
+}
+function jsonKeys(n: unknown, out: string[], d = 0): boolean {
+  if (!n || typeof n !== 'object') return true
+  if (!Array.isArray(n)) out.push(...Object.keys(n))
+  return d < 8 && Object.values(n as Record<string, unknown>).every(v => jsonKeys(v, out, d + 1))
+}
+/** COHORT-B-HANDLE-VETO-STRUCTURAL-PLANES redeemer planes. `t`: every {@link rawReq} token except key-only ones; `k`: tokens the
+ * request carries ONLY as a query / urlencoded-form / multipart / JSON key (matched against issued values minus HTML form-control
+ * names: a key copied from a form declaration is the form schema, a key equal to any issued value still redeems it). Both drop
+ * IPv4 literals, the exchange's own origin hostname and pure ISO calendar dates. Every other carrier (path, values, header names
+ * and values, cookie names, undecodable bodies) is unchanged. */
+function redeemPlanes(ex: TenancyCanaryExchange, f: FactExchange): { t: string[]; k: string[] } {
+  const ft = (ss: readonly string[]) => ss.flatMap(s => toks(s, true))
+  const [bv, bk] = bodyPlanes(f)
+  const qs = [f.pathAndQuery, ex.path].map(p => formPlanes(p.split('#', 1)[0]!.split('?')[1] ?? ''))
+  const vals = new Set(
+    ft([
+      ...[f.pathAndQuery, ex.path].map(p => p.split(/[?#]/, 1)[0]!),
+      ...(selectorValues(f) ?? []),
+      ...Object.values(f.requestHeaders),
+      ...Object.keys(f.requestHeaders),
+      ...qs.flatMap(([v]) => v),
+      ...bv,
+    ]),
+  )
+  const host = originHost(ex.origin),
+    keep = (t: string) => t !== host && !IPV4.test(t) && !ISO_DATE.test(t)
+  const keyOnly = new Set(ft([...qs.flatMap(([, k]) => k), ...bk]).filter(t => !vals.has(t)))
+  return {
+    t: [...new Set(ft(rawReq(ex, f)))].filter(t => keep(t) && !keyOnly.has(t)),
+    k: [...keyOnly].filter(keep),
+  }
+}
 const flOf = (ex: TenancyCanaryExchange): number | undefined =>
   typeof ex.factLogSeq === 'number' && Number.isFinite(ex.factLogSeq) ? ex.factLogSeq : undefined
 interface At {
@@ -259,18 +337,13 @@ export function victimIssuedHandle(
   ])
   const issued = vs.map(f => {
       const whole = new Set(wholeArgs(f))
-      return {
-        f,
-        at: at.get(f)!,
-        got: respToks(
-          f,
-          new Set(
-            argText(f)
-              .flatMap(s => toks(s))
-              .filter(t => !whole.has(t)),
-          ),
-        ),
-      }
+      const free = () =>
+        new Set(
+          argText(f)
+            .flatMap(s => toks(s))
+            .filter(t => !whole.has(t)),
+        )
+      return { f, at: at.get(f)!, got: respToks(f, free()), data: respToks(f, free(), true) }
     }),
     isIssued = (t: string) => issued.some(i => i.got.has(t))
   // redeemer side: the whole raw request of the probe AND of every non-victim-side hop (round + run-wide) that may have redeemed a
@@ -295,7 +368,7 @@ export function victimIssuedHandle(
   const hop = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) => {
     const f = fact(g)(ex)
     return f && redeems(f)
-      ? [{ run, seq: ex.seq, fl: flOf(ex), t: rawReq(ex, f), staticHop: isStatic(g)(ex) }]
+      ? [{ run, seq: ex.seq, fl: flOf(ex), ...redeemPlanes(ex, f), staticHop: isStatic(g)(ex) }]
       : []
   }
   const hops = [
@@ -307,9 +380,9 @@ export function victimIssuedHandle(
   // The probe always counts (no `fl`): the whole run log is passed because a sibling grant recorded after the probe may have raced
   // ahead of it on the target (R3-05 C53 review: fact-log order only exempts earlier hops, never the probe itself).
   const want = [
-    { run: false, seq: Infinity, fl: undefined, t: rawReq(probe, pf), staticHop: false },
+    { run: false, seq: Infinity, fl: undefined, ...redeemPlanes(probe, pf), staticHop: false },
     ...hops,
-  ].map(c => ({ ...c, t: c.t.flatMap(s => toks(s, true)).filter(t => !skip.has(t)) }))
+  ].map(c => ({ ...c, t: c.t.filter(t => !skip.has(t)), k: c.k.filter(t => !skip.has(t)) }))
   let pub: ((t: string) => boolean) | undefined
   const isPub = (t: string) =>
     (pub ??= publicBeforeIssue(
@@ -322,11 +395,13 @@ export function victimIssuedHandle(
       attackerP,
     ))(t)
   const hit = issued.find(i =>
-    want.some(
-      c =>
+    want.some(c => {
+      const free = (t: string) => !(c.staticHop && (staticIssuer.has(i.f) || isPub(t)))
+      return (
         mayFollow(c, i.at) &&
-        c.t.some(t => i.got.has(t) && !(c.staticHop && (staticIssuer.has(i.f) || isPub(t)))),
-    ),
+        (c.t.some(t => i.got.has(t) && free(t)) || c.k.some(t => i.data.has(t) && free(t)))
+      )
+    }),
   )
   return hit ? hit.f.exchangeId : null
 }
