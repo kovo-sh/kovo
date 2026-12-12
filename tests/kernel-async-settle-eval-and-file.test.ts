@@ -183,3 +183,30 @@ describe('async settle readbacks: R3-05 foreign-job readback pins (@kernel)', ()
     })
   }
 })
+
+describe('async settle readbacks: R3-05 incidental-token readback id pins (@kernel)', () => {
+  const review = JSON.parse(
+    readFileSync(
+      CASE_PATH.replace('async-settle-preexisting-witness', 'async-readback-incidental-token'),
+      'utf8',
+    ),
+  ) as AsyncCase
+
+  it('is a rejecting FP case covering file-boundary-async.ts with body and Location TP twins', () => {
+    assert.equal(review.id, 'r305-async-readback-incidental-token-fp')
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.ok(review.covers.files.includes('src/server/kernel/oracles/file-boundary-async.ts'))
+    assert.equal(review.kernelPins.filter(p => p.side === 'tp' && p.expected.confirmed).length, 2)
+    assert.ok(review.kernelPins.filter(p => p.side === 'fp').length >= 4)
+  })
+
+  for (const p of review.kernelPins) {
+    it(`${p.side} ${p.oracle} ${p.id} -> ${p.expected.reasonCode}`, () => {
+      const v = runFile(structuredClone(p.input))
+      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
+      assert.equal(v.confirmed, p.expected.confirmed, p.id)
+      if (p.side === 'fp') assert.equal(v.evidence.detail, 'readback_id_not_from_variant', p.id)
+    })
+  }
+})

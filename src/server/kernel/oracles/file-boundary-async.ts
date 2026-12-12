@@ -13,8 +13,9 @@
  * method request that never carries the sentinel. Each series re-issues ONE request (same surface, bound operation);
  * both series share the route shape (concrete id segments folded, query exact) and decoded operation, so a static,
  * cached or unrelated surface cannot stand in for the triggered job's output. An id segment where the variant readback
- * differs from the control readback must be handed back by the variant trigger's response and named by no earlier arm
- * or control readback response, so another (e.g. pre-arm) job's output cannot stand in for the variant's.
+ * differs from the control readback must be handed back by the variant trigger's response on the same response leaf
+ * (JSON / form field, header, Location segment) that handed a legitimate trigger the control readback's id, and named by
+ * no earlier arm or control readback response, so another (e.g. pre-arm) job's output cannot stand in for the variant's.
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import {
@@ -28,6 +29,7 @@ import {
   exchangeSurface,
   isReadMethod,
   normalizeWireOrigin,
+  responseWireLeaves,
   wireHeaderValues,
   witnessedExchangesError,
   type WitnessedWireExchange,
@@ -131,25 +133,46 @@ function hasToken(text: string, id: string): boolean {
   return false
 }
 
+/** Response leaf paths whose value is `id` whole, or names it as one `/` segment (a Location / URL field). */
+function idLeafPaths(ex: WitnessedWireExchange, id: string): Set<string> {
+  const out = new Set<string>()
+  for (const l of responseWireLeaves(ex).leaves) {
+    const value = l.value.trim().toLowerCase()
+    if (value === id || value.split('?', 1)[0]!.split('#', 1)[0]!.split('/').includes(id))
+      out.add(l.path)
+  }
+  return out
+}
+
 /**
- * A variant readback id segment that differs from the control readback's (same route shape) must name the job the
- * variant trigger handed back, and no earlier arm / control readback response may already name it: otherwise the
- * witness may be an unrelated (e.g. pre-arm) job's output. Returns the first unbound id, else `null`.
+ * A variant readback id segment that differs from the control readback's (same route shape) must be handed back by the
+ * variant trigger on the very response leaf that handed a legitimate trigger (baseline / benign control) the control
+ * readback's id, and no earlier arm / control readback response may already name it. A token that merely occurs in
+ * the variant response (a queue position, length, timestamp part) does not name the variant's job, so the witness may
+ * be an unrelated (e.g. pre-arm) job's output. Returns the first unbound id, else `null`.
  */
 function readbackIdUnbound(
   c0: WitnessedWireExchange,
   v0: WitnessedWireExchange,
-  variant: WitnessedWireExchange,
+  arms: {
+    readonly baseline: WitnessedWireExchange
+    readonly benignControl: WitnessedWireExchange
+    readonly variant: WitnessedWireExchange
+  },
   earlier: readonly WitnessedWireExchange[],
 ): string | null {
   const [cSeg, vSeg] = [pathSegments(c0), pathSegments(v0)]
   if (cSeg.length !== vSeg.length) return vSeg.join('/')
-  const handedBack = responseText(variant),
-    before = earlier.map(responseText)
+  const before = earlier.map(responseText)
   for (const [k, seg] of vSeg.entries()) {
     if (seg === cSeg[k]) continue
-    const id = seg.toLowerCase()
-    if (!hasToken(handedBack, id) || before.some(t => hasToken(t, id))) return seg
+    const id = seg.toLowerCase(),
+      planes = idLeafPaths(arms.variant, id),
+      controlId = cSeg[k]!.toLowerCase()
+    const samePlane = [arms.baseline, arms.benignControl].some(t =>
+      [...idLeafPaths(t, controlId)].some(p => planes.has(p)),
+    )
+    if (!samePlane || before.some(t => hasToken(t, id))) return seg
   }
   return null
 }
@@ -221,7 +244,7 @@ export function assessFileBoundaryAsyncReadback(
     operationUnbound(probes, c0, v0) === null
   if (!sameReadback) return no('control_surface_mismatch', { seq: v0.seq })
   if (!reads.every(probes.bodyRecorded)) return no('response_unrecorded')
-  const unboundId = readbackIdUnbound(c0, v0, v, [b, c, ...cs])
+  const unboundId = readbackIdUnbound(c0, v0, arms, [b, c, ...cs])
   if (unboundId !== null)
     return no('control_surface_mismatch', { seq: v0.seq, detail: 'readback_id_not_from_variant' })
   const leaked = cs.find(probes.leaks)
