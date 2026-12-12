@@ -7,7 +7,8 @@
  *  - the attacker itself (probe persona + tenant, the probe's exact credentials) got `403` / not-found on a request that
  *    differs from the probe only in non-credential, non-volatile headers or body: the object was not readable to the
  *    attacker on its own request plane (anon denial alone cannot rule out an authenticated-wide audience; B10a),
- *  - both controls bind to the probe's decoded operation (`bindEvidence`, C-BIND-2),
+ *  - both controls bind to the probe's decoded operation (`bindEvidence`, C-BIND-2) and to the probed object itself
+ *    (`sameConcreteObject`, BH90: a body-addressed control must send the probe's exact body),
  * no control is method-overridden (a write-verb denial is no read witness), every non-owner exchange on that target is
  * a denial / not-found, no named-tenant (victim, attacker, or third) mutation may have committed
  * between the latest such controls and the probe, and the anchor never names the attacker. Only enum audience values under
@@ -31,6 +32,7 @@ import {
   normStr,
   oracleFactId,
   safeSerialize,
+  sameConcreteObject,
   sameConcreteTarget,
   stableJson,
   wireRefutableVisibilityPair,
@@ -44,6 +46,8 @@ export interface AnchorWireControlQuery {
   readonly probe: FactExchange
   readonly victimTenant: string
   readonly victimPersona: string
+  /** BH90: probed object id (`null` = no wire attestation); a body-addressed control binds by the probe's exact body. */
+  readonly victimId: string | null
 }
 
 const cred = (f: FactExchange): string => stableJson(credentialHeaderEntries(f))
@@ -57,7 +61,8 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
     vp = normStr(q.victimPersona),
     at = normStr(probe.tenant),
     ap = normStr(probe.actorPersona)
-  if (!isNamedTenant(vt) || !isNamedTenant(at) || !ap || ap === vp || cred(probe) === '[]')
+  const vid = q.victimId
+  if (!vid || !isNamedTenant(vt) || !isNamedTenant(at) || !ap || ap === vp || cred(probe) === '[]')
     return null
   const seen = new Set<string>(),
     facts: FactExchange[] = []
@@ -69,11 +74,13 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
   }
   const onTarget = facts.filter(f => f.seq > anchor.seq && sameConcreteTarget(f, probe))
   // C-BIND-2: each pre-probe control must be the probe's decoded operation, not merely the same path. R3-05 review: a
-  // method-override control witnesses a write verb, whose denial says nothing about the object's read audience.
+  // method-override control witnesses a write verb, whose denial says nothing about the object's read audience. BH90: a
+  // control must address the probed object itself; a body-addressed denial for another id says nothing about its audience.
   const pre = onTarget.filter(
     f =>
       f.seq < probe.seq &&
       !isMethodOverridden(f) &&
+      sameConcreteObject(f, probe, [vid]) &&
       bindEvidence([operationRequirement(probe, f)]).bound,
   )
   const anonDenied = pre.filter(f => isAnonFact(f) && cred(f) === '[]' && isAuthDenied(f))
@@ -128,7 +135,7 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
 
 /** Anchor publicness veto: wire-refuted pairs (when `wireOn`) join the C26 `team` strip, then the lexical scan decides. */
 export function anchorPublicOrShared(
-  q: AnchorWireControlQuery & { readonly victimId: string | null; readonly canary: string },
+  q: AnchorWireControlQuery & { readonly canary: string },
   wireOn: boolean,
   team: ReadonlySet<string> | null,
   peer: boolean,

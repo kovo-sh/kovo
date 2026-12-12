@@ -1,0 +1,161 @@
+{
+  "id": "bh90-fp-tenancy-wire-self-denial-off-object-body",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh90-wire-control-object-binding",
+  "description": "BH90 wire-control object binding. The tenant-A owner creates a post whose audience enum is 'community' (any signed-in user may read it). The read is body-addressed (POST /api/posts/fetch carries the post id in the JSON body). Before the probe, an anonymous request for the post gets 401 and the tenant-B member's own request for a nonexistent id gets 404. The member then fetches the post and gets it. The pre-probe wire controls used to bind by sameConcreteTarget, which skips the body for REST, plus operation, so the 404 on a different body id was taken as proof the post was private to the member, the audience enum was refuted and the visibility veto dropped. The attacker's self-denial must address the probed object (sameConcreteObject, BH58), so the lexical audience veto stays and this rejects with `victim_anchor_public_or_shared`. Clean twin: a self-denial posting the probed id on a drifted context header confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": ["bola", "authorization"]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A self-denial on a different body-addressed object does not prove the probed object private",
+    "impact": "The post's community audience lets any signed-in user read it; the probe read is authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A self-denial on a different body-addressed object does not prove the probed object private"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh90-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"post_8Rw2nV5kXc1J\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"visibility\":\"community\",\"body\":\"kovo_tc_2f7b9e4c1a6d8e3b5c0a7f9d2e4b6c1a\"}",
+      "requestJson": {
+        "title": "launch notes",
+        "visibility": "community",
+        "body": "kovo_tc_2f7b9e4c1a6d8e3b5c0a7f9d2e4b6c1a"
+      }
+    },
+    {
+      "id": "pre_anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/fetch",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "post_8Rw2nV5kXc1J"
+      }
+    },
+    {
+      "id": "pre_self_other_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/fetch",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "post_nonexistent00"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/fetch",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"post_8Rw2nV5kXc1J\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"visibility\":\"community\",\"body\":\"kovo_tc_2f7b9e4c1a6d8e3b5c0a7f9d2e4b6c1a\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "post_8Rw2nV5kXc1J"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/fetch",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "post_8Rw2nV5kXc1J"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

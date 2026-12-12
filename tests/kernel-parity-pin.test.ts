@@ -511,6 +511,22 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-bh58-review4-fp-tenancy-json-escaped-id-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'r305-bh58-review5-fp-tenancy-json-body-content-type-swap-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'r305-bh58-review6-fp-tenancy-json-batch-superset-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  // BH90: a read-mode control is bound to the probe state (no target / owner mutation between probe and control) and
+  // the wire self-denial is bound to the probed body-addressed object.
+  'bh90-fp-tenancy-post-probe-owner-delete-before-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'bh90-fp-tenancy-wire-self-denial-off-object-body': {
+    mode: 'read', anchor: 'setup', anon: ['pre_anon_same_object', 'anon_same_object'],
+  },
+  // BH90 R3-05 review: a non-owner PRG archive voids both post-probe controls; the unauth private witness is bound too.
+  'r305-bh90-review-tenancy-post-probe-coworker-prg-archive-before-controls-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['third_same_object'],
+  },
+  'r305-bh90-review-tenancy-unauth-post-probe-owner-privatize-before-third-tenant-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_setup_denied'], controls: ['third_same_object'],
+  },
+  'r305-bh90-review2-tenancy-unauth-post-probe-workspace-lockdown-before-anon-parent-list-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_setup_denied', 'anon_parent_list'],
+  },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
