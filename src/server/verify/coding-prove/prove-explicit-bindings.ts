@@ -465,7 +465,7 @@ function locationPointerFacts(doc: CreatedLocationDocument): string {
 }
 
 /** The recorded response `Content-Type` (header names compared case-insensitively), else `(none)`. */
-function responseContentType(ex: RecordedProveExchange): string {
+export function responseContentType(ex: RecordedProveExchange): string {
   const hit = Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'content-type')
   return hit?.[1].trim() || '(none)'
 }
@@ -614,8 +614,10 @@ export function adoptRecordedValue(
         ? `; its ${ex.status} names a created Location: kovo.adopt(res, '/location/path/<i>', { from: 'location' })`
         : ''
     throw new ProveSandboxApiMisuseError(
-      `kovo.adopt: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); kovo.adopt reads ` +
-        'JSON responses only: resend the request with an Accept: application/json header, or omit kovo.adopt ' +
+      `kovo.adopt: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); a server-rendered ` +
+        "app names its object in HTML or a redirect, so read it there: kovo.adopt(res, '<text right before " +
+        "the id>', { from: 'text', until: '<text right after>' }) over this 2xx body or the owner's 2xx " +
+        "readback page, or { from: 'location' } on a 201 / PRG 302 / 303 create; or omit kovo.adopt " +
         `(a minted handle or an id you already hold can name the object directly)${hint} ` +
         `[${unusableResponseFacts(ex, carriesMintedSecret)}]`,
       KOVO_ADOPT_USAGE,

@@ -63,7 +63,10 @@ const outcomeOf = (r: SecondaryFkSettlementPlan | SecondaryFkBindingRejection): 
     ? `plan:${r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' }).victimCanary}`
     : r.reasonCode
 
-/** Victim setup (tenant b) returning ids 42 / 7 / 19 / 77; the tenant-a probe sends `probeOver`. */
+/**
+ * Victim setup (tenant b) returning opaque ids (the kernel's baseline-id gate refuses small integers, and the planner
+ * pre-checks it); the tenant-a probe sends `probeOver`.
+ */
 function planFor(probeOver: Partial<RecordedProveExchange>, fkLeafPath: readonly string[]) {
   const setup = ex({
     exchangeId: 'setup',
@@ -74,7 +77,12 @@ function planFor(probeOver: Partial<RecordedProveExchange>, fkLeafPath: readonly
     actorPersona: 'owner-b',
     actorTenant: 'tenant-b',
     credentialFingerprint: 'fp-b',
-    responseJson: { org: { id: 42 }, location: { id: 7 }, contact: { id: 19 }, blob: { id: 77 } },
+    responseJson: {
+      org: { id: 'org_9f2c41a7' },
+      location: { id: 'loc_7b3e95d2' },
+      contact: { id: 'ct_4a8f1e63' },
+      blob: { id: 'blob_2c9d7a51' },
+    },
   })
   const probe = ex({
     exchangeId: 'probe',
@@ -103,9 +111,12 @@ const form = (body: string): Partial<RecordedProveExchange> => ({
 
 describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
   it('resolves flat and verbatim bracketed url-encoded keys', () => {
-    const body = 'organization_id=42&request%5Bstorage_location_id%5D=7&note=x'
-    assert.equal(outcomeOf(planFor(form(body), ['organization_id'])), 'plan:42')
-    assert.equal(outcomeOf(planFor(form(body), ['request[storage_location_id]'])), 'plan:7')
+    const body = 'organization_id=org_9f2c41a7&request%5Bstorage_location_id%5D=loc_7b3e95d2&note=x'
+    assert.equal(outcomeOf(planFor(form(body), ['organization_id'])), 'plan:org_9f2c41a7')
+    assert.equal(
+      outcomeOf(planFor(form(body), ['request[storage_location_id]'])),
+      'plan:loc_7b3e95d2',
+    )
     // Keys are never split on brackets: a host-invented nesting resolves nothing.
     assert.equal(
       outcomeOf(planFor(form(body), ['request', 'storage_location_id'])),
@@ -115,16 +126,16 @@ describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
 
   it('resolves a multipart text field and never offers a file part as an FK value', () => {
     const body = multipartBody([
-      { name: 'contact_id', value: '19' },
-      { name: 'attachment', value: '77', filename: 'a.bin' },
+      { name: 'contact_id', value: 'ct_4a8f1e63' },
+      { name: 'attachment', value: 'blob_2c9d7a51', filename: 'a.bin' },
     ])
     const mp = { requestHeaders: { 'content-type': MULTIPART }, requestBody: body }
-    assert.equal(outcomeOf(planFor(mp, ['contact_id'])), 'plan:19')
+    assert.equal(outcomeOf(planFor(mp, ['contact_id'])), 'plan:ct_4a8f1e63')
     assert.equal(outcomeOf(planFor(mp, ['attachment'])), 'fk_leaf_path_unresolved')
   })
 
   it('keeps JSON body extraction unchanged (requestJson wins over the raw text)', () => {
-    const json = { item: { partner_id: 42 } }
+    const json = { item: { partner_id: 'org_9f2c41a7' } }
     const r = planFor(
       {
         requestHeaders: { 'content-type': 'application/json' },
@@ -133,7 +144,7 @@ describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
       },
       ['item', 'partner_id'],
     )
-    assert.equal(outcomeOf(r), 'plan:42')
+    assert.equal(outcomeOf(r), 'plan:org_9f2c41a7')
   })
 
   it('fails closed without throwing on empty or malformed bodies', () => {

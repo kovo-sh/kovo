@@ -283,7 +283,8 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
         /x1 response is not JSON \(Content-Type: application\/xml; charset=UTF-8\)/.test(
           e.message,
         ) &&
-        /Accept: application\/json/.test(e.message) &&
+        !/Accept: application\/json/.test(e.message) &&
+        /from: 'text'/.test(e.message) &&
         /omit kovo\.adopt/.test(e.message),
     )
     const text = recorded({ responseHeaders: {}, responseBody: 'ok' })
