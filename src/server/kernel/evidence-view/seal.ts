@@ -242,8 +242,16 @@ function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceVi
     if (!orderable([claim, cite]) || !precedes(claim.arm, cite.arm)) return 'readback_unbound'
     if (!sameImpactTarget(bindingStep(base.x, base.req), bindingStep(cite.x, cite.req)))
       return 'readback_unbound'
+    // R3-05: the baseline is the readback's own read on an earlier clock (same origin, principal and header plane):
+    // another persona's, origin's or projection's view of the object differs without any write.
+    const sameRead = (['origin', 'principal', 'requestPlane'] as const).every(
+      d => requestDimensionReason(d, base, cite) === null,
+    )
+    if (!sameRead) return 'readback_unbound'
     const [op, rb] = [decodedOperation(claim.x, claim.req), decodedOperation(cite.x, cite.req)]
     if (op?.transport !== 'rest' || rb?.transport !== 'rest') return 'readback_unbound'
+    // A repeated write is its own delta: only a read observes the claim's persisted state.
+    if (rb.isReadOperation !== true) return 'readback_unbound'
     if (originReason(claim.req, cite.req) !== null) return 'readback_unbound'
     if (
       exactResourceKey({ pathAndQuery: claim.x.target }) !==

@@ -235,6 +235,43 @@ describe('EvidenceView.bind dimensions (@kernel)', () => {
     )
   })
 
+  it('delta: the baseline must be the readback request on another clock (origin, principal, plane, read)', () => {
+    const write = request({ method: 'PATCH', body: '{"title":"two"}' })
+    const alice = request({
+      headers: { authorization: 'Bearer bind-alice', accept: 'application/json' },
+    })
+    const bindWith = (baseReq: SealInputRequest, rbReq: SealInputRequest = request()) => {
+      const view = sealLiveEvidenceView([
+        exchange('base', '/api/items/item-1', baseReq, '{"id":"item-1","title":"one"}'),
+        exchange('claim', '/api/items/item-1', write),
+        exchange('rb', '/api/items/item-1', rbReq, '{"id":"item-1","title":"two"}'),
+      ])
+      return view.bind(refOf(view, 'claim'), refOf(view, 'rb'), ['delta'], {
+        baseline: refOf(view, 'base'),
+      })
+    }
+    const deltaMiss = { kind: 'unobserved', suffix: 'delta_unobserved' }
+    assert.equal('kind' in bindWith(request()), false)
+    // Another principal's view of the object differs without any write.
+    assert.deepEqual(missOf(bindWith(alice)).fact, deltaMiss)
+    // An anonymous baseline (a public projection) is no pre-claim state of the reader.
+    const anon = request({ headers: { accept: 'application/json' }, attestedAuthHeaders: [] })
+    assert.deepEqual(missOf(bindWith(anon)).fact, deltaMiss)
+    // The same path on another origin is another deployment's object.
+    assert.deepEqual(
+      missOf(bindWith(request({ origin: 'https://other.example.test' }))).fact,
+      deltaMiss,
+    )
+    // A one-sided shaping header changes the projection, not the state.
+    const shaped = request({
+      headers: { authorization: 'Bearer bind-bob', accept: 'application/json', 'x-fields': 'all' },
+    })
+    assert.deepEqual(missOf(bindWith(shaped)).fact, deltaMiss)
+    // A repeated write is its own delta: the readback must be a read.
+    const post = request({ method: 'POST', body: '{"step":1}' })
+    assert.deepEqual(missOf(bindWith(post, post)).fact, deltaMiss)
+  })
+
   it('a response-only exchange leaves every request dimension unobserved; unobserved outranks contradiction', () => {
     assert.deepEqual(missOf(bindPair(request(), null, ['principal']).result).fact, {
       kind: 'unobserved',
