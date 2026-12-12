@@ -10,14 +10,30 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { containsHostMarkerLiteral, HOST_MARKER_RE } from '../src/domain/seed-recipe.ts'
+import {
+  containsHostMarkerLiteral,
+  HOST_MARKER_RE,
+  parseSeedRecipe,
+  type SeedRecipeStep,
+} from '../src/domain/seed-recipe.ts'
 import { parseSeedCliArgs } from '../src/server/app/cli/seed-cli-args.ts'
 import { runSeedCli, type SeedCliDeps, type SeedLabStack } from '../src/server/app/cli/seed-cli.ts'
 import { createSeedSynthPort } from '../src/server/app/cli/seed-cli-ports.ts'
+import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
+import {
+  createV9TurnDriver,
+  UNDECLARED_TOOL_DROPPED_COUNTER,
+  type V9TurnDriverMetrics,
+} from '../src/server/engine/live-turn-driver.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import type { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
+import { createSeedExploreSession } from '../src/server/runtime/lab/seed-apply.ts'
+import { SEED_SYNTH_TOOL_NAMES } from '../src/server/runtime/lab/seed-synthesizer-prompt.ts'
+import { SEED_SYNTH_TOOL_SCHEMAS } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { createMockResponsesServer } from './sim/mock-provider.ts'
 
@@ -238,6 +254,57 @@ async function harness(t: TestContext, origin: string, signupStatus = 201): Prom
 
 const lastJson = (h: Harness): Record<string, unknown> =>
   JSON.parse(h.stdout.at(-1) ?? '{}') as Record<string, unknown>
+
+/** Loopback model profile for the mock Responses provider (zero-cost pricing). */
+function profileFixture(endpoint: string): ResolvedModelProfile {
+  return {
+    id: 'seed-synth-fixture',
+    name: 'seed-synth-fixture',
+    endpoint,
+    model: 'seed-synth-fixture-model',
+    protocol: 'responses',
+    key: 'sk-seed-synth-fixture-0123456789abcdef',
+    enabled: true,
+    priority: 100,
+    contextWindow: 128_000,
+    maxTokens: 2048,
+    thinkingLevel: 'off',
+    roleAffinity: 'any',
+    inputCostPerMtok: 0,
+    cachedInputCostPerMtok: 0,
+    outputCostPerMtok: 0,
+    healthState: 'closed',
+    cooldownUntil: null,
+    lastError: null,
+  }
+}
+
+/** Loopback lab + model env for one test (restored on teardown). */
+function localModelEnv(t: TestContext, dataDir: string): void {
+  const env = withEnv({
+    KOVO_DATA_DIR: dataDir,
+    KOVO_OFFLINE: undefined,
+    KOVO_ALLOW_LOCAL_LAB: '1',
+    KOVO_ALLOW_LOCAL_MODEL: '1',
+  })
+  t.after(() => env[Symbol.dispose]())
+}
+
+/** One probe step parsed through the one recipe schema (exactly what the synthesizer hands the explore port). */
+function probe(step: Record<string, unknown>) {
+  const draft = { boot: { env: {} }, personas: [persona('alice', 'acme')], objects: [] }
+  const recipe = parseSeedRecipe({ version: 1, pin: PIN, ...draft, steps: [step] })
+  const { boot, personas, objects } = recipe
+  return { step: recipe.steps[0] as SeedRecipeStep, draft: { boot, personas, objects } }
+}
+
+const NO_LAB_EXT = {
+  origins: new Map<string, string>(),
+  // HTTP probes never read the ext host (only `ext_mock` steps do).
+  extHost: {} as LabExternalServicesHost,
+  containerExec: { kind: 'denied', reason: 'no --allow-exec in this test' },
+  browser: { kind: 'unavailable', reason: 'no browser hook in this test' },
+} as const
 
 describe('kovo seed CLI', () => {
   it('parses synthesize / apply --replay / apply --origin / verify and rejects invalid argv', () => {
@@ -519,13 +586,7 @@ describe('kovo seed CLI', () => {
   it('synthesize drives the shared live turn driver to a clean-room verified recipe (mock provider)', async t => {
     const app = await startApp(t)
     const h = await harness(t, app.origin)
-    const env = withEnv({
-      KOVO_DATA_DIR: join(h.root, 'data'),
-      KOVO_OFFLINE: undefined,
-      KOVO_ALLOW_LOCAL_LAB: '1',
-      KOVO_ALLOW_LOCAL_MODEL: '1',
-    })
-    t.after(() => env[Symbol.dispose]())
+    localModelEnv(t, join(h.root, 'data'))
     const { boot, personas, objects } = recipe()
     const note = {
       kind: 'http',
@@ -562,29 +623,9 @@ describe('kovo seed CLI', () => {
       for (const run of storage.listRunsForTenant('default')) runAllRunDisposers(run.id)
       storage.close()
     })
-    const fixture: ResolvedModelProfile = {
-      id: 'seed-cli-synth',
-      name: 'seed-cli-synth',
-      endpoint: provider.baseUrl,
-      model: 'seed-cli-synth-model',
-      protocol: 'responses',
-      key: 'sk-seed-cli-synth-0123456789abcdef',
-      enabled: true,
-      priority: 100,
-      contextWindow: 128_000,
-      maxTokens: 2048,
-      thinkingLevel: 'off',
-      roleAffinity: 'any',
-      inputCostPerMtok: 0,
-      cachedInputCostPerMtok: 0,
-      outputCostPerMtok: 0,
-      healthState: 'closed',
-      cooldownUntil: null,
-      lastError: null,
-    }
     const synth = createSeedSynthPort({
       openStore: () => storage,
-      profiles: () => [fixture],
+      profiles: () => [profileFixture(provider.baseUrl)],
       signal: h.deps.signal,
       observedPin: () => PIN,
     })
@@ -635,5 +676,167 @@ describe('kovo seed CLI', () => {
     assert.equal(run?.budgetUsd, 1)
     // Dirty exploratory stack + one clean-room replay, both disposed.
     assert.equal(h.disposed(), 2)
+  })
+})
+
+describe('kovo seed synthesize port', () => {
+  it('SEED_SYNTH_TOOL_SCHEMAS covers exactly SEED_SYNTH_TOOL_NAMES with strict object parameters', () => {
+    assert.deepEqual(
+      SEED_SYNTH_TOOL_SCHEMAS.map(s => s.name),
+      [...SEED_SYNTH_TOOL_NAMES],
+    )
+    for (const schema of SEED_SYNTH_TOOL_SCHEMAS) {
+      assert.ok(schema.description.length > 0, schema.name)
+      assert.equal(schema.parameters.type, 'object', schema.name)
+      assert.equal(schema.parameters.additionalProperties, false, schema.name)
+    }
+    const byName = new Map(SEED_SYNTH_TOOL_SCHEMAS.map(s => [s.name, s.parameters]))
+    assert.deepEqual(byName.get('set_draft')?.required, ['boot', 'personas', 'objects'])
+    assert.deepEqual(byName.get('propose_recipe')?.required, ['stepIds'])
+    assert.deepEqual(byName.get('declare_need')?.required, [
+      'reason',
+      'fileLine',
+      'category',
+      'unblockAction',
+    ])
+  })
+
+  it('the live driver offers caller-injected tool schemas; the default surface stays OPTION7_PI_TOOLS', async t => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kovo-seed-synth-data-'))
+    t.after(() => rm(dataDir, { recursive: true, force: true }))
+    localModelEnv(t, dataDir)
+    const server = await createMockResponsesServer({
+      strategy: () => ({ kind: 'text', text: 'ok' }),
+    })
+    const runIds = [`seed-tools-${process.pid}-a`, `seed-tools-${process.pid}-b`]
+    t.after(async () => {
+      await server.close()
+      for (const id of runIds) runAllRunDisposers(id)
+    })
+    const drive = (runId: string, tools: typeof SEED_SYNTH_TOOL_SCHEMAS | null) => {
+      const metrics: V9TurnDriverMetrics = { costUsd: 0, tokens: 0, terminationReason: 'completed' }
+      const turn = {
+        asset: { assetId: 'seed-synth', title: 'seed-synth', routes: [], invariants: [] } as never,
+        branchId: 'seed-synth',
+        turn: 1,
+        toolNames: [...SEED_SYNTH_TOOL_NAMES],
+        messages: [
+          { role: 'system', content: 'Synthesize.' },
+          { role: 'user', content: 'Dossier.' },
+        ],
+      } as Option7TurnRequest
+      const driver = createV9TurnDriver({
+        storage: { event: () => undefined, recordLlmSpend: () => undefined } as never,
+        signal: new AbortController().signal,
+        run: { id: runId, projectId: 'p', budgetUsd: 5, candidates: [], approved: [] } as never,
+        pool: [profileFixture(server.baseUrl)],
+        secrets: [],
+        metrics,
+        horizon: testRunHorizon(Date.now() + 30_000),
+        turnTimeouts: { firstEventTimeoutMs: 2_000, idleTimeoutMs: 2_000, totalTimeoutMs: 4_000 },
+        checkRunLimit: () => null,
+        assertRunLimit: () => undefined,
+        ...(tools === null ? {} : { tools }),
+      })
+      return { metrics, served: driver(turn) }
+    }
+    const injected = drive(runIds[0]!, SEED_SYNTH_TOOL_SCHEMAS)
+    await injected.served
+    const defaulted = drive(runIds[1]!, null)
+    await defaulted.served
+    const [seedTurn, scanTurn] = server.telemetry.requests
+    assert.deepEqual(seedTurn!.toolNames, [...SEED_SYNTH_TOOL_NAMES])
+    const wire = (seedTurn!.body as { tools: { name: string; parameters: unknown }[] }).tools
+    assert.deepEqual(
+      wire.find(tool => tool.name === 'propose_recipe')?.parameters,
+      SEED_SYNTH_TOOL_SCHEMAS.find(s => s.name === 'propose_recipe')?.parameters,
+    )
+    assert.equal(injected.metrics.traceCounters?.[UNDECLARED_TOOL_DROPPED_COUNTER], undefined)
+    // A scan driver (no `tools`) never offers a seed tool: the names are counted as undeclared and dropped.
+    assert.deepEqual(scanTurn!.toolNames, [])
+    assert.equal(defaulted.metrics.traceCounters?.[UNDECLARED_TOOL_DROPPED_COUNTER], 1)
+  })
+
+  it('the explore session runs probes through the applier executor: facts, secrets, stable mints, drift', async t => {
+    const { origin } = await startApp(t)
+    const session = createSeedExploreSession({
+      ...NO_LAB_EXT,
+      observedPin: PIN,
+      baseOrigin: origin,
+    })
+    const signal = AbortSignal.timeout(3000)
+    const done = await session.runStep({ ...probe(signup('alice', 'acme')), signal })
+    assert.equal(done.kind, 'completed')
+    if (done.kind !== 'completed') return
+    assert.equal(done.status, 201)
+    assert.equal(done.exitCode, null)
+    assert.match(done.headers['set-cookie'] ?? '', /^sid=/)
+    assert.deepEqual(JSON.parse(done.body), { ok: true })
+    assert.deepEqual(
+      done.cookies.map(c => c.name),
+      ['sid'],
+    )
+    const email = done.minted.find(m => m.ref === '$ref(mint:email:alice)')
+    assert.ok(email && email.value.length > 0)
+
+    // The persona's jar carries across probes; the same mint slot resolves to the same value.
+    const me = probe({
+      kind: 'assert',
+      id: 'me-alice',
+      as: 'alice',
+      method: 'GET',
+      path: '/me',
+      expectStatus: 200,
+      expectContains: ['"id"'],
+    })
+    const second = await session.runStep({ ...me, signal })
+    assert.equal(second.kind, 'completed')
+    assert.equal(second.minted.find(m => m.ref === email.ref)?.value, email.value)
+
+    // A failed expectation is a typed drift observation that still carries the response body.
+    const anon = probe({
+      kind: 'http',
+      id: 'me-anon',
+      as: null,
+      method: 'GET',
+      path: '/me',
+      expectStatus: 200,
+    })
+    const drift = await session.runStep({ ...anon, signal })
+    assert.equal(drift.kind, 'drift')
+    if (drift.kind !== 'drift') return
+    assert.equal(drift.site.reason, 'STATUS_MISMATCH')
+    assert.equal(drift.site.path, '$.steps[0]')
+    assert.deepEqual(JSON.parse(drift.body), { error: 'signed_out' })
+  })
+
+  it('the port fails closed: a turn before exploration, and a store without a tactical profile', async t => {
+    const storeDir = await mkdtemp(join(tmpdir(), 'kovo-seed-synth-store-'))
+    const storage = new Store(storeDir, { autoRecover: false })
+    t.after(async () => {
+      storage.close()
+      await rm(storeDir, { recursive: true, force: true })
+    })
+    const port = createSeedSynthPort({
+      openStore: () => storage,
+      profiles: () => [],
+      signal: new AbortController().signal,
+      observedPin: () => PIN,
+    })
+    assert.equal(port.kind, 'available')
+    if (port.kind !== 'available') return
+    const req = {
+      branchId: 'b',
+      turn: 1,
+      messages: [],
+      toolNames: SEED_SYNTH_TOOL_NAMES,
+      signal: AbortSignal.timeout(2000),
+      budgetUsd: 1,
+      deadlineMs: Date.now() + 10_000,
+    }
+    await assert.rejects(port.driver(req), /SEED_SYNTH_EXPLORE_UNBOUND/)
+    port.explore({ ...NO_LAB_EXT, baseOrigin: 'http://127.0.0.1:9' })
+    await assert.rejects(port.driver(req), /SEED_SYNTH_MODEL_REQUIRED/)
+    assert.deepEqual(storage.listRunsForTenant('default'), [], 'no orphan synthesis run row')
   })
 })
