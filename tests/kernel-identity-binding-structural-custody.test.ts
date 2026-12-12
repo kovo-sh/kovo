@@ -356,6 +356,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-identity-binding-short-code-handoff-fp',
     'r305-c55k2-identity-binding-argument-free-accept-fp',
     'r305-c55k2-nested-self-envelope-unattested-swap-fp',
+    'r305-c55k2-tenant-labelled-feed-item-follow-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(
