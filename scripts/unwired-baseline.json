@@ -72,6 +72,8 @@
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/runtime/lab/lab-ext-resolver.ts::LabExtResolverMap",
+    "src/server/runtime/lab/lab-ext-transport.ts::describeLabExtTransportError",
+    "src/server/runtime/lab/lab-ext-transport.ts::openLabExtTransport",
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
@@ -329,6 +331,18 @@
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
       "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-ext-transport.ts::describeLabExtTransportError",
+      "owner": "c58-w1-lab-bridge-launcher",
+      "ticket": "c58-cutover",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-ext-transport.ts::openLabExtTransport",
+      "owner": "c58-w1-lab-bridge-launcher",
+      "ticket": "c58-cutover",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
