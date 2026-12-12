@@ -356,9 +356,11 @@ function victimValues(
     steps.filter(st => st !== probe && isVictim(st.actor)).flatMap(tokensOf),
   )
   const tokens = new Set(tokensOf(probe).filter(v => !victimSent.has(v)))
+  // R3-05: a JSON record that never carries the addressed value back (a cursor/filter naming a victim id) is own rows.
+  const got = probe.json && typeof probe.json === 'object' ? new Set(served(probe)) : null
   return {
     values: new Set(only.filter(v => !echo.includes(v))),
-    addressed: only.some(v => tokens.has(v)),
+    addressed: only.some(v => tokens.has(v) && (got === null || got.has(v))),
   }
 }
 

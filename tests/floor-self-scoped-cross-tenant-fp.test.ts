@@ -137,6 +137,25 @@ describe('floor single-hop cross_tenant_read on a self-scoped collection (H-P0-1
     assert.equal(res.confirmed, true, res.reason)
   })
 
+  it('rejects a victim id named in a cursor query when only the probe tenant’s own row is served (R3-05)', () => {
+    const path = '/api/invoices?after=inv_b_3Hw8Kp'
+    const res = settle(
+      [
+        {
+          id: 'list_b',
+          actor: 'principal_b',
+          path: '/api/invoices',
+          status: 200,
+          body: ownInvoices('b', 22).replace('"22"', '"inv_b_3Hw8Kp"'),
+        },
+        { id: 'cur_a', actor: 'principal_a', path, status: 200, body: ownInvoices('a', 11) },
+        denied(path),
+      ],
+      'tenant-root',
+    )
+    assert.equal(res.confirmed, false, res.reason)
+  })
+
   it('confirms principal_a addressing an id learned only from principal_b’s own listing (0 FN)', () => {
     const res = settle(
       [
