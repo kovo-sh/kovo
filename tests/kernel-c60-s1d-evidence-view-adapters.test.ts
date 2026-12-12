@@ -436,3 +436,113 @@ describe('request-plane accessors', () => {
     assert.throws(() => view.foldWalkForCredit(forged, 'absent'), isForeign)
   })
 })
+
+describe('R3-05 review: minted walks, header planes, malformed stamps, truncation flag', () => {
+  const reviewView = () => sealLiveEvidenceView([plain('w', '/api/items', '{"note":"mk_present"}')])
+
+  it('folds read only walk results this view minted: reuse, edits and hand-built walks throw', () => {
+    const view = reviewView()
+    const w = refOf(view, 'w')
+    const absent = view.walkPayload(w, 'request', 'mk_absent')
+    assert.equal(absent.kind, 'absent')
+    assert.ok(Object.isFrozen(absent))
+    if (absent.kind !== 'absent') return
+    const relabelled = { ...absent, needle: 'mk_present' } as WalkPresence<string>
+    assert.throws(() => view.foldWalkForCredit(relabelled, 'absent'), isForeign)
+    assert.throws(() => view.foldWalkForVeto(relabelled, 'present'), isForeign)
+    assert.throws(() => Object.assign(absent, { needle: 'mk_present' }), TypeError)
+    const present = { kind: 'present', needle: 'mk_never', path: [] } as WalkPresence<string>
+    assert.throws(() => view.foldWalkForCredit(present, 'present'), isForeign)
+    assert.throws(() => view.foldWalkForVeto(present, 'absent'), isForeign)
+    const unwalked = {
+      kind: 'unwalked',
+      fact: { credited: true },
+    } as unknown as WalkPresence<string>
+    assert.throws(() => view.foldWalkForCredit(unwalked, 'present'), isForeign)
+    assert.equal(
+      view.foldWalkForVeto(view.walkPayload(w, 'request', 'mk_present'), 'absent'),
+      false,
+    )
+  })
+
+  it('header names that differ only in case never fold last-wins into a bound request plane', () => {
+    const exchanges = [
+      witnessed('w-claim', 1, {
+        requestHeaders: {
+          authorization: 'Bearer s1d-bob',
+          'X-Mode': 'mk_scope_a',
+          'x-mode': 'mk_scope_b',
+        },
+      }),
+      witnessed('w-cite', 2, {
+        requestHeaders: { authorization: 'Bearer s1d-bob', 'x-mode': 'mk_scope_b' },
+      }),
+    ]
+    const view = sealLiveEvidenceView({
+      kind: 'witnessed_exchanges',
+      epoch,
+      custody: 'live_custody',
+      exchanges,
+    })
+    const bound = view.bind(refOf(view, 'w-claim'), refOf(view, 'w-cite'), ['requestPlane'], {
+      baseline: null,
+    })
+    assert.equal('kind' in bound && bound.kind, 'miss')
+  })
+
+  it('an unrecorded request header plane is unobserved, never an empty plane that binds', () => {
+    const exchanges = [
+      witnessed('w-k5', 1, { requestHeaders: { 'x-k': 5 } as unknown as Record<string, string> }),
+      witnessed('w-k7', 2, { requestHeaders: { 'x-k': 7 } as unknown as Record<string, string> }),
+    ]
+    const view = sealLiveEvidenceView({
+      kind: 'witnessed_exchanges',
+      epoch,
+      custody: 'live_custody',
+      exchanges,
+    })
+    const [a, b] = [refOf(view, 'w-k5'), refOf(view, 'w-k7')]
+    assert.deepEqual(view.wireHeaders(a, 'request', 'x-k'), {
+      kind: 'unobserved',
+      suffix: 'headers_unrecorded',
+    })
+    const miss = view.bind(a, b, ['requestPlane'], { baseline: null })
+    assert.ok('kind' in miss && miss.kind === 'miss')
+    assert.deepEqual(miss.fact.kind, 'unobserved')
+    assert.deepEqual(assessDecodedValue(view.decodedOperation(a)), {
+      kind: 'unobserved',
+      suffix: 'headers_unrecorded',
+    })
+  })
+
+  it('legacy custody never seq-orders arms carrying malformed stamps', () => {
+    const view = sealLiveEvidenceView({
+      kind: 'witnessed_exchanges',
+      epoch,
+      custody: 'legacy_host_window',
+      exchanges: [
+        witnessed('w-a', 1, { sentOrder: 20, doneOrder: null }),
+        witnessed('w-b', 2, { sentOrder: 10, doneOrder: null }),
+      ],
+    })
+    assert.equal(view.order(refOf(view, 'w-a'), refOf(view, 'w-b')), 'unordered')
+  })
+
+  it('the witnessed truncation flag cuts the envelope even when response text is present', () => {
+    const view = sealLiveEvidenceView({
+      kind: 'witnessed_exchanges',
+      epoch,
+      custody: 'live_custody',
+      exchanges: [
+        witnessed('w-cut', 1, {
+          responseBody: '{"id":"item-1"',
+          responseBodyBase64: 'eyJpZCI6Iml0ZW0tMSI=',
+          responseBodyTruncated: true,
+        }),
+      ],
+    })
+    const cut = refOf(view, 'w-cut')
+    assert.deepEqual(view.envelope(cut), { kind: 'truncated', cause: 'capture_flagged' })
+    assert.equal(view.rawBodyText(cut, 'response'), null)
+  })
+})

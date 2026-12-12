@@ -80,3 +80,20 @@ with this view's exhaustive-walk proof, so a foreign or forged proof throws. `fo
   marker last, and the response echoes the marker. A folded query hides that the marker came from bob. No oracle
   reads the view yet, so this pins today's rejection for the Wave 2 migration to keep.
 - The S1a / S3a / S4b view suites and the firewall suite are unchanged and green.
+
+## R3-05 review (independent fresh session, `claude-opus-5-5`)
+
+First pass: REQUEST-CHANGES. The `bind()` lossy-body change and every decode rejection held. Each defect below is fixed
+and pinned in the `R3-05 review` suite of `tests/kernel-c60-s1d-evidence-view-adapters.test.ts`.
+
+| ID         | Defect                                                                                                                                                                                 | Fix                                                                                                                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C60-S1D-R1 | The walk folds trusted the walk object. An absence proof could be reused under another needle, and a mutable, hand-built `present` / `unwalked` walk could also lift a veto or credit. | Every walk result is frozen and registered in the view's slots with what it settled. The folds read only that record, so any other walk object throws `EvidenceViewForeignRefError`.   |
+| C60-S1D-R2 | `headerRecord` grouped by the name exactly as recorded. `X-Mode` / `x-mode` then folded last-wins inside `nonCredHeadersMatch`, so `requestPlane` bound.                               | Values are grouped by case-insensitive name and joined in recorded order.                                                                                                              |
+| C60-S1D-R3 | An unrecorded request header plane became `{}` and bound as an empty plane.                                                                                                            | Every dimension but `origin` is `unobserved_fact` on an unrecorded plane, and `decodedOperation` reports `headers_unrecorded`.                                                         |
+| C60-S1D-R4 | Legacy custody seq-ordered arms whose stamps were malformed (one side only, or `sent >= done`).                                                                                        | Any raw stamp counts as stamped, so a mixed or malformed comparison is `unordered` / `unplaced`. Fact-graph stamps arrive pre-validated (`hostOrder`), as documented on `SealCustody`. |
+| C60-S1D-R5 | The witnessed adapter ignored `responseBodyTruncated` when response text was also present.                                                                                             | `captureTruncated` follows the flag.                                                                                                                                                   |
+| C60-S1D-R6 | `wireHeaders` is only as faithful as the source record (the fact-graph builder already folds headers).                                                                                 | Documented on `EvidenceView.wireHeaders`.                                                                                                                                              |
+
+The reviewer's bypass pin is `r305-c60-s1d-review-walk-proof-reuse-public-control-fp`
+(`proof_receipt/impact:oracle_disagreement`).

@@ -110,6 +110,12 @@ type Slot =
   | Placed
   | { readonly kind: 'value'; readonly value: unknown }
   | { readonly kind: 'proof' }
+  | {
+      readonly kind: 'walk'
+      /** What the minting walk settled (`null` = unwalked, with its fact). */
+      readonly settled: 'present' | 'absent' | null
+      readonly fact: UnobservedFact | ContradictedFact | null
+    }
   | { readonly kind: 'bound' }
 
 const unobserved = (suffix: UnobservedRejectSuffix): UnobservedFact => ({
@@ -134,6 +140,9 @@ const isLossy = (body: SealInputRequest['body']): body is PreParsedLossyBody =>
   typeof body === 'object' && body !== null
 const wireText = (body: SealInputRequest['body']): string | undefined =>
   typeof body === 'string' ? body : undefined
+
+/** The carrier recorded no request header plane: no header-reading dimension or decode may treat it as empty. */
+const headersUnrecorded = (p: Placed): boolean => p.wire !== null && p.wire.requestHeaders === null
 
 const headerPlane = (r: SealInputRequest): HeaderPlane => ({
   requestHeaders: r.headers,
@@ -162,6 +171,9 @@ function requestDimensionReason(
   claim: Placed & { readonly req: SealInputRequest },
   cite: Placed & { readonly req: SealInputRequest },
 ): EvidenceUnboundReason | null {
+  // R3-05: every dimension but `origin` reads the request headers; an unrecorded plane is not an empty one.
+  if (dimension !== 'origin' && (headersUnrecorded(claim) || headersUnrecorded(cite)))
+    return 'unobserved_fact'
   switch (dimension) {
     case 'origin':
       return originReason(claim.req, cite.req)
@@ -233,6 +245,7 @@ function decodeQueryPairs(
 function decodeRequestOperation(p: Placed): DecodedRequestValue<DecodedRequest> {
   if (p.req === null) return decodeFailure('request_absent')
   if (isLossy(p.req.body)) return LOSSY_DECODE
+  if (headersUnrecorded(p)) return decodeFailure('headers_unrecorded')
   const query = decodeQueryPairs(p.x.target)
   if (!query.ok) return query
   if (new Set(query.value.map(([key]) => key)).size !== query.value.length)
@@ -312,11 +325,13 @@ function sealView(
   const orderable = (arms: readonly Placed[]): boolean => {
     if (!arms.every(p => p.x.epoch.id === arms[0]?.x.epoch.id)) return false
     const stamped = arms.filter(p => p.arm.hostOrder !== null).length
+    // R3-05: a malformed stamp (one side only, `sent >= done`) is still a stamp, never a licence for the seq fallback.
+    const unstamped = arms.filter(p => p.x.sent === null && p.x.done === null).length
     switch (custody) {
       case 'live_custody':
         return stamped === arms.length
       case 'legacy_host_window':
-        return stamped === 0 || stamped === arms.length
+        return unstamped === arms.length || stamped === arms.length
       case 'offline_snapshot':
         return true
       default:
@@ -431,23 +446,35 @@ function sealView(
     slots.set(bound, { kind: 'bound' })
     return bound
   }
+  /** Freezes a walk result and records what it settled, so the folds read the minting walk, never the object. */
+  const mintWalk = <T extends WireScalar>(walk: WalkPresence<T>): WalkPresence<T> => {
+    const frozen = Object.freeze(walk)
+    const fact = frozen.kind === 'unwalked' ? Object.freeze(frozen.fact) : null
+    slots.set(frozen, {
+      kind: 'walk',
+      settled: frozen.kind === 'unwalked' ? null : frozen.kind,
+      fact,
+    })
+    return frozen
+  }
   const walkValue = <T extends WireScalar>(value: unknown, needle: T): WalkPresence<T> => {
     const walked = walkPayload(value, needle)
-    if (walked.kind === 'found') return { kind: 'present', needle, path: walked.path }
-    if (walked.kind === 'ceiling') return { kind: 'unwalked', fact: unobserved('walk_ceiling') }
+    if (walked.kind === 'found')
+      return mintWalk({ kind: 'present', needle, path: Object.freeze([...walked.path]) })
+    if (walked.kind === 'ceiling')
+      return mintWalk({ kind: 'unwalked', fact: unobserved('walk_ceiling') })
     const proof = Object.freeze({}) as ExhaustiveWalkProof
     slots.set(proof, { kind: 'proof' })
-    return { kind: 'absent', needle, proof }
+    return mintWalk({ kind: 'absent', needle, proof })
   }
-  /** Only this view's exhaustive-walk proof backs an `absent` reading (a forged or foreign proof throws). */
-  const settledWalk = <T extends WireScalar>(
-    walk: WalkPresence<T>,
-    operation: string,
-  ): 'present' | 'absent' | null => {
-    if (walk.kind === 'unwalked') return null
-    if (walk.kind === 'absent' && slots.get(walk.proof)?.kind !== 'proof')
-      throw new EvidenceViewForeignRefError(operation)
-    return walk.kind
+  /**
+   * R3-05: a fold reads only a walk result this view minted (identity, never structure), so a hand-built, edited,
+   * re-labelled (proof reused under another needle) or foreign walk throws.
+   */
+  const mintedWalk = (walk: object, operation: string) => {
+    const slot = slots.get(walk)
+    if (slot?.kind !== 'walk') throw new EvidenceViewForeignRefError(operation)
+    return slot
   }
   const request = {
     decodedOperation: (handle: AttestedExchangeRef) =>
@@ -474,21 +501,21 @@ function sealView(
       const folded = assessDecodedValue(planeJson(placed(handle, 'walkPayload'), plane))
       return folded.kind === 'decoded'
         ? walkValue(folded.value, needle)
-        : { kind: 'unwalked', fact: folded }
+        : mintWalk<T>({ kind: 'unwalked', fact: folded })
     },
     foldWalkForCredit: <T extends WireScalar>(
       walk: WalkPresence<T>,
       expect: 'present' | 'absent',
     ): WalkCredit => {
-      const settled = settledWalk(walk, 'foldWalkForCredit')
-      if (settled === null && walk.kind === 'unwalked') return walk.fact
+      const { settled, fact } = mintedWalk(walk, 'foldWalkForCredit')
+      if (settled === null) return fact ?? unobserved('walk_ceiling')
       return settled === expect ? { credited: true } : contradicted('walk_presence_mismatch')
     },
     foldWalkForVeto: <T extends WireScalar>(
       walk: WalkPresence<T>,
       vetoOn: 'present' | 'absent',
     ): boolean => {
-      const settled = settledWalk(walk, 'foldWalkForVeto')
+      const { settled } = mintedWalk(walk, 'foldWalkForVeto')
       return settled === null || settled === vetoOn
     },
     rawBodyText: (handle: AttestedExchangeRef, plane: WirePlane): Attested<string> | null => {
@@ -571,10 +598,16 @@ function headerLines(
   return Object.freeze(lines)
 }
 
-/** The request header record `bind()` reads: repeated values of one recorded name joined in order (RFC 9110 5.3). */
+/**
+ * The request header record `bind()` reads: every value of one case-insensitive name joined in recorded order (RFC 9110
+ * 5.3), so `X-Mode` and `x-mode` never fold last-wins into one value.
+ */
 function headerRecord(lines: WireHeaderLines | null): Readonly<Record<string, string>> {
   const joined = new Map<string, string[]>()
-  for (const [name, value] of lines ?? []) joined.set(name, [...(joined.get(name) ?? []), value])
+  for (const [raw, value] of lines ?? []) {
+    const name = raw.trim().toLowerCase()
+    joined.set(name, [...(joined.get(name) ?? []), value])
+  }
   return Object.freeze(Object.fromEntries([...joined].map(([n, vs]) => [n, vs.join(', ')])))
 }
 
@@ -669,7 +702,12 @@ function admitWitnessedExchanges(
       status: ex.status,
       responseBody: binaryOnly
         ? LOSSY_BODY
-        : recordedResponseBody(ex.responseBody, null, responseHeaders, false),
+        : recordedResponseBody(
+            ex.responseBody,
+            null,
+            responseHeaders,
+            ex.responseBodyTruncated === true,
+          ),
       request: {
         origin: ex.origin,
         method: ex.method,

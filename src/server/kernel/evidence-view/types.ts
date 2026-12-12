@@ -161,8 +161,9 @@ export type SealInput = SealInputExchange | SealInputRequestedExchange | SealInp
  * How a view orders its arms (D2 custody; every mode requires one epoch):
  *   - `live_custody`: every compared arm carries host `sentOrder` / `doneOrder` stamps, else `unordered` / `unplaced`;
  *   - `legacy_host_window`: unmigrated (pre-H0b) host transcripts. `kernel/support/host-window.ts`'s rule: wholly
- *     unstamped arms keep its completion-seq fallback, wholly stamped arms compare stamps, and a mixed (partially
- *     stamped) comparison fails closed as `unordered` / `unplaced`. No stamp is ever fabricated.
+ *     unstamped arms keep its completion-seq fallback, wholly (validly) stamped arms compare stamps, and a mixed
+ *     comparison, including any malformed stamp, fails closed as `unordered` / `unplaced`. No stamp is ever fabricated.
+ *     `FactExchange` carries only validated stamps (`hostOrder`), so a malformed fact-graph stamp reads as unstamped.
  */
 export type SealCustody = 'live_custody' | 'legacy_host_window'
 
@@ -198,6 +199,7 @@ export type DecodeUnobservedReason =
   | 'envelope_truncated'
   | 'envelope_absent'
   | 'request_absent'
+  | 'headers_unrecorded'
   | 'query_undecodable'
   | 'operation_undecodable'
   | 'operation_opaque'
@@ -295,7 +297,11 @@ export interface EvidenceView extends EvidenceViewSeal {
   decodedOperation(x: AttestedExchangeRef): DecodedRequestValue<DecodedRequest>
   /** Decoded query pairs in exact wire order, repeated keys kept (never sorted or folded). */
   queryPairs(x: AttestedExchangeRef): DecodedRequestValue<readonly (readonly [string, string])[]>
-  /** Every value of one header (case-insensitive name) in recorded order, never last-wins. */
+  /**
+   * Every value of one header (case-insensitive name) in recorded order, never last-wins. Only as faithful as the
+   * source record: a source that already folded its headers into a single-value record (the fact-graph builder
+   * lower-cases and keeps the last value) yields that fold.
+   */
   wireHeaders(
     x: AttestedExchangeRef,
     plane: WirePlane,
@@ -307,12 +313,12 @@ export interface EvidenceView extends EvidenceViewSeal {
     plane: WirePlane,
     needle: T,
   ): WalkPresence<T>
-  /** Credits `expect` only on a found path or this view's exhaustive-walk proof (a foreign proof throws). */
+  /** Credits `expect` only from a walk result this view minted (a hand-built, edited or foreign walk throws). */
   foldWalkForCredit<T extends WireScalar>(
     walk: WalkPresence<T>,
     expect: 'present' | 'absent',
   ): WalkCredit
-  /** A veto on `vetoOn` stands unless the walk proves the opposite reading (`unwalked` keeps it: fail closed). */
+  /** A veto on `vetoOn` stands unless a view-minted walk proves the opposite reading (`unwalked` keeps it). */
   foldWalkForVeto<T extends WireScalar>(
     walk: WalkPresence<T>,
     vetoOn: 'present' | 'absent',
