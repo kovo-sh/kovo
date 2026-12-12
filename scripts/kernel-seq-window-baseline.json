@@ -3,7 +3,6 @@
   "guard": "tests/kernel-seq-window-guard.test.ts",
   "primitive": "src/server/kernel/support/host-window.ts",
   "residuals": {
-    "src/server/composite-terminal.ts:isStrictlyAfter": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
     "src/server/kernel/oracles/boundary-witness.ts:sameObjectAnonControl": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
     "src/server/kernel/oracles/field-scope-rls.ts:evaluateFieldScopeRls": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
     "src/server/kernel/oracles/intra-tenant-rbac-premises.ts:hasInterveningWindowMutation": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",

@@ -21,12 +21,17 @@ import {
   isCleanDeniedExactTextTerminalControl,
   isDynamicResourceIdSegment,
   isBoundModeAReplay,
+  hostAfterIn,
   isHighEntropyBindingToken,
   matchesBoundTerminalControl,
   matchesNormalizedCtrlPath,
   normalizeCompositeTerminalEndpoint as normRouteFam,
   parsePersonaPrivilegeProfile as parsePrivProf,
   resolveCompositeTerminalExchange,
+  sealTranscriptView,
+  serializeBodyText,
+  straddleRejectReasons,
+  straddlesUpstreamWindow,
   summarizeCtrlRejectReasons,
 } from './composite-terminal.ts'
 import { textExportCorroborationCitationError as corrobErr } from './kernel/support/text-export-evidence.ts'
@@ -628,18 +633,6 @@ const hasAsyncTermEdge = (
       r.causalEdges[e.edgeIndex]?.kind === 'async_pivot_binding' &&
       (r.causalEdges[e.edgeIndex] as { channel: string }).channel === ch,
   )
-const serializeBodyText = (e: Ex): string => {
-  try {
-    return typeof e.step.body === 'string' && e.step.body.length > 0
-      ? e.step.body
-      : e.step.json !== undefined
-        ? JSON.stringify(e.step.json)
-        : ''
-  } catch {
-    return ''
-  }
-}
-
 function buildCanonicalAliasResolver(options: CompositeVerifyOptions, entries?: Iterable<Ex>) {
   const raw = new Map<string, string>(),
     flat = new Map<string, string>(),
@@ -879,9 +872,11 @@ interface DagTopology {
   incomingByHop: Map<string, Array<{ edgeIndex: number; edge: CausalEdgeBinding }>>
 }
 function indexTranscript(tx: HostSignedTranscript) {
-  const allPolls = tx.asyncPollRecords ?? []
+  const allPolls = tx.asyncPollRecords ?? [],
+    entriesById = new Map((tx.entries ?? []).map(e => [e.exchangeId, e]))
   return {
-    entriesById: new Map((tx.entries ?? []).map(e => [e.exchangeId, e])),
+    entriesById,
+    after: hostAfterIn(sealTranscriptView(entriesById.values())),
     oobById: new Map((tx.oobEvents ?? []).map(o => [o.id, o])),
     tracesById: new Map((tx.browserTraces ?? []).map(t => [t.id, t])),
     pollsById: new Map(allPolls.map(p => [p.id, p])),
@@ -2495,7 +2490,7 @@ function verifyReplayMode(c: ReceiptCtx): ReplayGate {
     st = failEx.step.status,
     termProbes = c.termHop.exchangeIds.map(c.exOf).filter(e => e!.step.arm === 'probe') as Ex[],
     modeBAnchor = termProbes[0] ?? c.exOf(c.ti.terminalExchangeId ?? c.termHop.exchangeIds[0] ?? '')
-  if (!isBoundModeAReplay(failEx, [modeBAnchor, ...termProbes], c.sameCred))
+  if (!isBoundModeAReplay(failEx, [modeBAnchor, ...termProbes], c.sameCred, c.idx.after))
     return no('modeAFailureExchangeId: not a bound clean Mode-A replay.')
   if (
     !(
@@ -2807,16 +2802,17 @@ function selectTerminalControl(
     foreignData: boolean
   },
 ) {
-  const ctrlCandidates = [
+  const ablIds = c.r.causalEdges.flatMap(ed =>
+    ed.kind === 'state_transition_binding' && ed.toHopId === c.termHop.hopId
+      ? ed.ablationExchangeIds
+      : [],
+  )
+  const ctrlCandidates = [...c.preIds, ...st.termAblationIds, ...c.termHop.exchangeIds, ...ablIds]
+  const straddles = straddlesUpstreamWindow(c.upExs, c.idx.after, [
     ...c.preIds,
     ...st.termAblationIds,
-    ...c.termHop.exchangeIds,
-    ...c.r.causalEdges.flatMap(ed =>
-      ed.kind === 'state_transition_binding' && ed.toHopId === c.termHop.hopId
-        ? ed.ablationExchangeIds
-        : [],
-    ),
-  ]
+    ...ablIds,
+  ])
   const termReq = c.termEx ? decodeEntryRequest(c.termEx) : undefined,
     semCtrlIds = new Set<string>()
   const terminalCtrl = ctrlCandidates.map(c.exOf).find((ctrl): ctrl is Ex => {
@@ -2845,6 +2841,7 @@ function selectTerminalControl(
       !ctrl ||
       !allowedStatus ||
       !structArgsOk ||
+      straddles(ctrl) ||
       isPreCreationNonexistenceControl(
         cFor404!,
         c.termEx?.entityId ?? ctrl.entityId,
@@ -2949,7 +2946,8 @@ function selectTerminalControl(
           isLoginCap,
         },
       )
-  return { terminalCtrl, semCtrlIds, ctrlRejectReasons }
+  const straddled = terminalCtrl ? [] : straddleRejectReasons(ctrlCandidates.map(c.exOf), straddles)
+  return { terminalCtrl, semCtrlIds, ctrlRejectReasons: [...straddled, ...ctrlRejectReasons] }
 }
 
 function verifyEmbeddedProofs(c: ReceiptCtx) {
