@@ -62,8 +62,9 @@ export async function leaseLocalGate({
     ttlSec: lib.leaseTtlMs(JOB) / 1000,
     profile: { cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers },
   })
+  const why = !got.ok && got.detail ? ` ledger_error=${JSON.stringify(got.detail)}` : ''
   log(
-    `${tag}: PLACE node=local job=${JOB} reason=${reason} lease=${got.ok ? got.leaseId : 'unrecorded'} (${label})`,
+    `${tag}: PLACE node=local job=${JOB} reason=${reason} lease=${got.ok ? got.leaseId : 'unrecorded'}${why} (${label})`,
   )
   if (!got.ok) return () => {}
   const { leaseId, ledger } = got

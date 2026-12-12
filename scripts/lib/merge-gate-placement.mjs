@@ -3,7 +3,7 @@
  * `pick --lease-pid "$$"` call and reads the parsed decision through `pick-fields`:
  *
  *   - Bounded placement wait: a transient capacity wait from `pool-scheduler.mjs pick --job merge-gate`
- *     (`pool_saturated`, `insufficient_cores`, `insufficient_ram`) re-polls every
+ *     (pool-headroom.mjs CAPACITY_WAIT_REASONS, the one list every pool caller shares) re-polls every
  *     KOVO_MERGE_GATE_PLACE_POLL_SEC (default 15) until KOVO_MERGE_GATE_PLACE_WAIT_SEC (default 120);
  *     a non-transient wait (`no_eligible_node`, unparsable pick output) gives up at once. The caller
  *     then falls back to its local gate. One stderr line per wait decision.
@@ -13,18 +13,14 @@
  *     A lease that is gone (expired / pruned / released) is logged once and the heartbeat stops; the
  *     gate itself is never failed by the heartbeat.
  *
- * These are tunables, not pipeline feature flags. Zero dependencies beyond ./pool-leases.mjs.
+ * These are tunables, not pipeline feature flags. Dependencies: ./pool-leases.mjs, ./pool-headroom.mjs.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { CAPACITY_WAIT_REASONS } from './pool-headroom.mjs'
 import { renewPlacementLease } from './pool-leases.mjs'
 
-export const TRANSIENT_WAIT_REASONS = Object.freeze([
-  'pool_saturated',
-  'insufficient_cores',
-  'insufficient_ram',
-])
 const LEASE_ID_RE = /^[\w.-]{1,80}$/
 const HOST_RE = /^[^\s\x1f]{1,255}$/
 const REASON_RE = /^[\w.:-]{1,64}$/
@@ -73,8 +69,7 @@ export function parsePickDecision(stdout) {
 }
 
 /** Pure: is this pick decision a transient capacity wait worth re-polling? */
-export const isTransientWait = d =>
-  d?.action === 'wait' && TRANSIENT_WAIT_REASONS.includes(d.reason)
+export const isTransientWait = d => d?.action === 'wait' && CAPACITY_WAIT_REASONS.includes(d.reason)
 
 /** Pure: placement tunables in seconds (missing / invalid values -> defaults; poll and renew >= 1). */
 export function placementTunables(env = process.env) {
