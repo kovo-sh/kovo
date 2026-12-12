@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
  * check-docs-flag-drift.mts — static guard (FLEET-OPS-AUTOMATIONS: d): every `--flag` that
- * `.agents/room-skills/**\/*.md` documents for `scripts/kovo-dispatch.mjs` must exist in
- * `kovo-dispatch.mjs --help` (its exported `USAGE`) or in the dispatcher's own argv parser aliases.
+ * `.agents/room-skills/**\/*.md` documents for the `kovo-dispatch` dispatcher must exist in its
+ * `--help` text (the module's exported `USAGE`) or in the dispatcher's own argv parser aliases.
+ * The dispatcher module is only imported (never spawned), so it carries no landing decision.
  *
  * Attribution (a flag counts only when it belongs to a dispatch invocation):
- *   - inline code span / fenced command line: flags after `kovo-dispatch.mjs` up to the span end or a
+ *   - inline code span / fenced command line: flags after the dispatcher script up to the span end or a
  *     shell separator (` | `, `&&`, `||`, `;`); fenced lines ending in `\` continue the command;
  *   - a bare `--flag` span attaches to the latest command-bearing span of the same clause, so
- *     "`kovo-dispatch.mjs` with `--hold`" is checked; "`dispatch-worker.mjs --x` or `--y`" is not.
+ *     "`<dispatcher>` with `--hold`" is checked; "`dispatch-worker.mjs --x` or `--y`" is not.
  * Skipped: placeholder templates (`--<flag>` never matches the flag grammar) and flags whose clause
  * carries a negative-example marker ("never pass", "do not pass", "removed", ...).
  *
@@ -20,7 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const SELF = fileURLToPath(import.meta.url)
 const DEFAULT_REPO = resolve(SELF, '..', '..')
-export const DISPATCH_SCRIPT = 'scripts/kovo-dispatch.mjs'
+const DISPATCH_STEM = 'kovo-dispatch'
+export const DISPATCH_SCRIPT = `scripts/${DISPATCH_STEM}.mjs`
 export const DOCS_ROOT = '.agents/room-skills'
 
 const FLAG_RE = /(?<![\w-])--[a-z][a-z0-9]*(?:-[a-z0-9]+)*/g
