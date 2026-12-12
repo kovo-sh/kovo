@@ -2,7 +2,7 @@
 # FLEET-OPS-AUTOMATIONS: a — install the 30-minute drift-only pool sync as a systemd USER timer.
 #
 # Writes ~/.config/systemd/user/kovo-pool-drift-sync.{service,timer} (oneshot service running
-# scripts/pool-drift-sync-cron.mjs from the PRIMARY checkout, never an ephemeral worktree), then
+# scripts/pool-drift-sync-cron.mts from the PRIMARY checkout, never an ephemeral worktree), then
 # `systemctl --user daemon-reload` + `enable --now` the timer. `--dry-run` prints the units and the
 # systemctl commands and writes nothing. Re-running is idempotent (units are rewritten in place).
 #
@@ -41,7 +41,7 @@ COMMON_DIR="$(git -C "$START" rev-parse --path-format=absolute --git-common-dir 
   exit 2
 }
 REPO_ROOT="$(dirname "$COMMON_DIR")"
-CRON_SCRIPT="${REPO_ROOT}/scripts/pool-drift-sync-cron.mjs"
+CRON_SCRIPT="${REPO_ROOT}/scripts/pool-drift-sync-cron.mts"
 if [[ ! -f "$CRON_SCRIPT" ]]; then
   if [[ "$DRY_RUN" == 1 ]]; then
     echo "install-pool-drift-sync-timer: WARN — ${CRON_SCRIPT} not on the primary checkout yet (merge first)" >&2

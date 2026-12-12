@@ -1,11 +1,11 @@
 /**
- * pool-drift-sync-cron.mjs + install-pool-drift-sync-timer.sh (FLEET-OPS-AUTOMATIONS: a). $0, < 5s, zero SSH.
+ * pool-drift-sync-cron.mts + install-pool-drift-sync-timer.sh (FLEET-OPS-AUTOMATIONS: a). $0, < 5s, zero SSH.
  * Unit cases inject `runCmd`; real-process cases run a COPY of the cron script beside a fake sibling
  * `kovo-pool-sync.mjs` (the script's only wire boundary) and exercise the real flock lock and SIGTERM path.
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -19,9 +19,10 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SCRIPT = join(REPO_ROOT, 'scripts', 'pool-drift-sync-cron.mjs')
+const SCRIPT = join(REPO_ROOT, 'scripts', 'pool-drift-sync-cron.mts')
 const INSTALLER = join(REPO_ROOT, 'scripts', 'install-pool-drift-sync-timer.sh')
 const cron = await import(pathToFileURL(SCRIPT).href)
 
@@ -170,7 +171,7 @@ if (args.includes('--check')) {
 function fixture(checkNodes: Node[], extra: Record<string, string> = {}) {
   const dir = fresh('fx')
   mkdirSync(join(dir, 'scripts'))
-  copyFileSync(SCRIPT, join(dir, 'scripts', 'pool-drift-sync-cron.mjs'))
+  copyFileSync(SCRIPT, join(dir, 'scripts', 'pool-drift-sync-cron.mts'))
   writeFileSync(join(dir, 'scripts', 'kovo-pool-sync.mjs'), FAKE_POOL_SYNC)
   const home = join(dir, 'home')
   mkdirSync(join(home, 'foundry'), { recursive: true })
@@ -190,7 +191,7 @@ function fixture(checkNodes: Node[], extra: Record<string, string> = {}) {
           .map(l => JSON.parse(l) as { args: string[]; foundry: string | null })
       : []
   return {
-    script: join(dir, 'scripts', 'pool-drift-sync-cron.mjs'),
+    script: join(dir, 'scripts', 'pool-drift-sync-cron.mts'),
     env,
     home,
     calls,
@@ -204,7 +205,7 @@ const runScript = (fx: ReturnType<typeof fixture>, args: string[] = []) =>
     timeout: 10_000,
   })
 
-describe('pool-drift-sync-cron.mjs (real process)', () => {
+describe('pool-drift-sync-cron.mts (real process)', () => {
   it('converged pool: exit 0, one check call, foundry auto-detected', () => {
     const fx = fixture([W('converged', 1), W('converged', 2)])
     const r = runScript(fx)
@@ -228,36 +229,44 @@ describe('pool-drift-sync-cron.mjs (real process)', () => {
     assert.deepEqual(sync.args.slice(0, 2), ['--nodes', 'kovo-worker-3'])
   })
 
-  it('a held lock skips the run (exit 0) without touching pool-sync', async () => {
+  it('a held lock skips the run (exit 0) without touching pool-sync', async t => {
     const fx = fixture([W('drifted', 1)])
     mkdirSync(dirname(fx.lock), { recursive: true })
-    const holder = spawn('flock', ['-n', fx.lock, 'sh', '-c', 'echo held; exec cat >/dev/null'], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-    })
-    await new Promise<void>(ok => holder.stdout.once('data', () => ok()))
+    const { child: holder } = spawnDisposable(
+      t,
+      'flock',
+      ['-n', fx.lock, 'sh', '-c', 'echo held; exec cat >/dev/null'],
+      {
+        stdio: ['pipe', 'pipe', 'ignore'],
+      },
+    )
+    const { stdin, stdout } = holder
+    assert.ok(stdin && stdout)
+    await new Promise<void>(ok => stdout.once('data', () => ok()))
     try {
       const r = runScript(fx)
       assert.equal(r.status, 0, r.stderr)
       assert.equal(r.stdout.trim(), 'POOL_DRIFT_SYNC skipped reason=lock_held')
       assert.equal(fx.calls().length, 0)
     } finally {
-      holder.stdin.end()
+      stdin.end()
       await new Promise(ok => holder.once('close', ok))
     }
     const after = runScript(fx, ['--dry-run'])
     assert.match(after.stdout, /dry-run would_sync=kovo-worker-1/)
   })
 
-  it('SIGTERM mid-check terminates the pool-sync child, reports, and releases the lock', async () => {
+  it('SIGTERM mid-check terminates the pool-sync child, reports, and releases the lock', async t => {
     const dir = fresh('hang')
     const pidFile = join(dir, 'child.pid')
     const fx = fixture([W('converged', 1)], { FAKE_HANG: pidFile })
-    const child = spawn(process.execPath, [fx.script], {
+    const { child } = spawnDisposable(t, process.execPath, [fx.script], {
       env: fx.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let out = ''
-    child.stdout.on('data', d => (out += d))
+    assert.ok(child.stdout)
+    child.stdout.on('data', (d: Buffer) => (out += d))
     const deadline = Date.now() + 4000
     while (!existsSync(pidFile) || !readFileSync(pidFile, 'utf8')) {
       assert.ok(Date.now() < deadline, 'fake pool-sync never started')
@@ -280,7 +289,7 @@ describe('install-pool-drift-sync-timer.sh (real process)', () => {
     const repo = fresh('repo')
     execFileSync('git', ['init', '-q', repo])
     mkdirSync(join(repo, 'scripts'))
-    copyFileSync(SCRIPT, join(repo, 'scripts', 'pool-drift-sync-cron.mjs'))
+    copyFileSync(SCRIPT, join(repo, 'scripts', 'pool-drift-sync-cron.mts'))
     const bin = fresh('bin')
     const log = join(bin, 'systemctl.log')
     writeFileSync(join(bin, 'systemctl'), `#!/bin/sh\necho "$*" >> "${log}"\n`)
@@ -304,7 +313,7 @@ describe('install-pool-drift-sync-timer.sh (real process)', () => {
     assert.match(r.stdout, /Persistent=true/)
     assert.match(
       r.stdout,
-      new RegExp(`ExecStart=\\S+ ${join(fx.repo, 'scripts', 'pool-drift-sync-cron.mjs')}`),
+      new RegExp(`ExecStart=\\S+ ${join(fx.repo, 'scripts', 'pool-drift-sync-cron.mts')}`),
     )
     assert.ok(!existsSync(fx.unitDir))
     assert.ok(!existsSync(fx.log))
