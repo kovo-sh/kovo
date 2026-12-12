@@ -121,6 +121,8 @@ exemption. In `identity_binding` it runs after the hand-off guards, so their pin
 
 ## Post-review `c55-k2-gate-repair-nested-tenant-envelope` (merge-gate repair #2): pinned, NOT closed
 
+**Status:** `4a2c67b888f9` (nested branch) was retired by `12dbb275c` and the result reviewed in `e98d85f35` (R3-05 #6).
+
 Merge-gate repair #2 lets a non-rotated F confirm through a nested self-read envelope (`{workspace: {...}}`). Besides
 holding c and displacing an unseen non-victim identifier, the nested object must also swap the attacker's host-attested
 tenant (control `tenant`) for the minted canary's tenant at one key, and the attacker tenant must be gone from R. Pin:
