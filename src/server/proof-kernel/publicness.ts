@@ -25,7 +25,7 @@ import {
   type ProtocolResponseInput,
 } from '../protocol/operation-ir.ts'
 import type { ActorIdentity, ImpactStep, RegisteredCanaryMarker } from '../oracle-invariants.ts'
-import { isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
+import { isHttpAuthDenied, isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
 import {
   deRedactIdentityValue,
   isContentValue,
@@ -540,12 +540,16 @@ export function assessPublicness(args: {
       sameOperationSteps(step, probe, stepReq, probeReq)
     )
   })
+  // The claim's own anonymous probe stays a public witness (capability reads on non-bypass specs); other anonymous
+  // reads re-carrying a probe-differential value are not credential-free (`VALUE-BASED-CREDENTIAL-FREE`).
+  const differential = probeDifferentialValues(probe, deniedControlSteps(steps, probe))
   const anonymousRead = [
     probe,
     ...steps.filter(step => {
       if (step === probe || step.json === undefined || step.json === null) return false
       const stepReq = decodeStepRequest(step)
       return (
+        !recarriesProbeDifferentialValue(step, differential) &&
         isStepReadOp(step, stepReq) &&
         isAnonPublicCandidateSuccess(step, stepReq) &&
         anonOverlapsProbeOperation(step, probe, stepReq, probeReq)
@@ -801,6 +805,71 @@ export class PublicnessReplayBudgetLedger {
   }
 }
 
+/** Request elements compared by the value-based credential-free check (`ImpactStep`, `ControlLegitimacyExchange`). */
+export interface ProbeValueCarrier {
+  readonly requestHeaders?: Readonly<Record<string, string>> | null
+  readonly pathAndQuery?: string | null
+  readonly requestJson?: unknown
+  readonly requestBody?: string | null
+}
+
+/** Sent request values: non-transport header `name=value`, query pair, top-level JSON body field (or whole body). */
+function sentValues(c: ProbeValueCarrier): Set<string> {
+  const out = new Set<string>()
+  for (const [k, v] of Object.entries(c.requestHeaders ?? {})) {
+    const name = k.trim().toLowerCase()
+    if (isNonTransportRequestHeader(name)) out.add(`h\u0000${name}\u0000${v.trim()}`)
+  }
+  const pq = c.pathAndQuery ?? ''
+  const qi = pq.indexOf('?')
+  if (qi >= 0) {
+    const query = pq.slice(qi + 1).split('#')[0]!
+    for (const [k, v] of new URLSearchParams(query)) out.add(`q\u0000${k}\u0000${v}`)
+  }
+  const j = c.requestJson
+  if (j !== null && typeof j === 'object' && !Array.isArray(j)) {
+    for (const [k, v] of Object.entries(j)) out.add(`f\u0000${k}\u0000${JSON.stringify(v)}`)
+  } else if (j !== undefined && j !== null && j !== '') out.add(`b\u0000${JSON.stringify(j)}`)
+  else if (c.requestBody?.trim()) out.add(`r\u0000${c.requestBody}`)
+  return out
+}
+
+/**
+ * Probe-differential values (`VALUE-BASED-CREDENTIAL-FREE`): request values the probe sent that NO denied control sent
+ * byte-identical (non-transport header, query pair, top-level body field). Empty without a denied control.
+ */
+export function probeDifferentialValues(
+  probe: ProbeValueCarrier,
+  deniedControls: readonly ProbeValueCarrier[],
+): ReadonlySet<string> {
+  if (deniedControls.length === 0) return new Set()
+  const out = sentValues(probe)
+  for (const c of deniedControls) for (const v of sentValues(c)) out.delete(v)
+  return out
+}
+
+/**
+ * The one value-based credential-free rule: an exchange that re-carries any probe-differential value (a value that
+ * separated the 2xx probe from its denied controls) is never a credential-free / public witness; its 2xx may be the
+ * probe's own bypass value working. A request carrying none of them is judged on its credentials as before.
+ */
+export function recarriesProbeDifferentialValue(
+  entry: ProbeValueCarrier,
+  differential: ReadonlySet<string>,
+): boolean {
+  if (differential.size === 0) return false
+  for (const v of sentValues(entry)) if (differential.has(v)) return true
+  return false
+}
+
+/**
+ * Auth-denied (`401/403`) control steps: the baseline for the probe's differential values. Unscoped by operation on
+ * purpose: an extra denied control only shrinks the differential set (more public witnesses, never fewer).
+ */
+function deniedControlSteps(steps: readonly ImpactStep[], probe: ImpactStep): ImpactStep[] {
+  return steps.filter(s => s !== probe && s.arm === 'control' && isHttpAuthDenied(s.status))
+}
+
 const NO_ATTESTED_HEADERS: ReadonlySet<string> = new Set()
 const SIGNED_OR_BYPASS_QUERY_RE =
   /[?&](?:sig|signature|hmac|mac|token|jwt|auth|access_token|id_token|api_key|apikey|x-amz-signature|x-goog-signature|bypass|impersonate|as_user)=/i
@@ -815,8 +884,13 @@ const lowerHeaderMap = (step: ImpactStep): Map<string, string> =>
  * credential (canonical custody vocabulary), or replays a non-empty non-transport header byte-identical to the probe's
  * (its 2xx may be the probe's own credential / bypass artifact working, not public access).
  */
-function stepCarriesAuthOrSignatureArtifact(step: ImpactStep, probe: ImpactStep): boolean {
+function stepCarriesAuthOrSignatureArtifact(
+  step: ImpactStep,
+  probe: ImpactStep,
+  differential: ReadonlySet<string>,
+): boolean {
   if (!isAnonymousActor(step.actor)) return true
+  if (recarriesProbeDifferentialValue(step, differential)) return true
   if (['cookie', 'bearer', 'header'].includes(step.actor.auth)) return true
   const probeHeaders = lowerHeaderMap(probe)
   for (const [k, v] of lowerHeaderMap(step)) {
@@ -856,12 +930,13 @@ function hasAnonymousSameRoutePublicAccess(
         })
       : null
 
+  const differential = probeDifferentialValues(probe, deniedControlSteps(steps, probe))
   for (const step of steps) {
     if (step === probe || step.id === probe.id) continue
     const stepReq = decodeStepRequest(step)
     if (!isAnonPublicCandidateSuccess(step, stepReq)) continue
     if (!anonOverlapsProbeOperation(step, probe, stepReq, probeReq)) continue
-    if (stepCarriesAuthOrSignatureArtifact(step, probe)) continue
+    if (stepCarriesAuthOrSignatureArtifact(step, probe, differential)) continue
     if (!hasPayload(step)) continue
     const sameVerb = step.method.toUpperCase() === probe.method.toUpperCase()
     const stepIsRead = isStepReadOp(step, stepReq)

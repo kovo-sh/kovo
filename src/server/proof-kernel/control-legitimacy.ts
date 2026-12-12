@@ -24,6 +24,7 @@ import {
   normalizeRequestCarrier,
   swapsQueryObjectId,
 } from './reflection.ts'
+import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
 
 export interface ControlLegitimacyExchange {
   readonly id: string
@@ -403,15 +404,18 @@ const isStrictAnonymousAblation = (
 
 /**
  * Permit-all witness: a credential-free request that drops >= 1 probe element (loose on purpose, extra headers / params
- * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all.
+ * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all. A request
+ * re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`).
  */
 const isAnonymousAblationWitness = (
   e: ControlLegitimacyExchange,
   method: string,
   route: string,
   probe: ControlLegitimacyExchange,
+  differential: ReadonlySet<string>,
 ): boolean =>
   isCredentialFreeOn(e, method, route) &&
+  !recarriesProbeDifferentialValue(e, differential) &&
   (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route))
 
 const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
@@ -1198,11 +1202,21 @@ function checkAnonymousAblation(
   const method = (probe.method ?? '').toUpperCase(),
     route = normalizeRoutePath(probe.route ?? probe.pathAndQuery)
   if (!method || !route) return null
+  // Differential baseline: the claim's auth-denied control plus every denied strict ablation arm.
+  const deniedAblations = allEntries.filter(
+    e =>
+      isStrictAnonymousAblation(e, method, route, probe) &&
+      (isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe)),
+  )
+  const differential = probeDifferentialValues(probe, [
+    ...(isHttpAuthDenied(control.status) ? [control] : []),
+    ...deniedAblations,
+  ])
   if (
     allEntries.some(
       e =>
         evaluateOriginParity(e, probe).ok &&
-        isAnonymousAblationWitness(e, method, route, probe) &&
+        isAnonymousAblationWitness(e, method, route, probe, differential) &&
         is2xxStatus(e.status),
     )
   ) {
