@@ -20,6 +20,7 @@ import {
 import {
   balanceSnapshotSums,
   isClippedSnapshot,
+  ledgerRowsRetained,
   ownStringField,
   transferAccountsRead,
 } from '../src/server/kernel/support/v8-family-evidence.ts'
@@ -459,4 +460,37 @@ test('@kernel balance_minting transfer legs: every named account is in both read
   const row = { id: 'w1', balance: 100, funding_source: { wallet_id: 'w2' } }
   assert.equal(ownStringField(row, ['account_id', 'wallet_id', 'id']), 'w1')
   assert.equal(ownStringField({ meta: { id: 'w2' } }, ['id']), undefined)
+})
+
+test('@kernel balance_minting row retention: a ledger read keeps each row, a balance read keeps each row id', () => {
+  const KEYS = ['entries']
+  const wallet = (balance: number) => [{ id: 'w1', balance }]
+  assert.equal(
+    ledgerRowsRetained(wallet(100), wallet(150), KEYS, false),
+    true,
+    'clean twin: a single-wallet bare-array balance read keeps its one wallet row',
+  )
+  assert.equal(
+    ledgerRowsRetained(wallet(100), wallet(150), KEYS, true),
+    false,
+    'a ledger row is immutable',
+  )
+  const entry = (id: string, balance: number) => [{ id, account_id: 'w1', balance }]
+  assert.equal(
+    ledgerRowsRetained(entry('e2', 30), entry('e4', 55), KEYS, false),
+    false,
+    'a one-row page that shifts to another entry drops the earlier row',
+  )
+  assert.equal(
+    ledgerRowsRetained({ entries: entry('e2', 30) }, { entries: entry('e4', 55) }, KEYS, false),
+    false,
+    'same page under an entries key',
+  )
+  const idless = (balance: number) => [{ account_id: 'w1', balance }]
+  assert.equal(
+    ledgerRowsRetained(idless(30), idless(55), KEYS, false),
+    false,
+    'a row with no own id is kept only exactly',
+  )
+  assert.equal(ledgerRowsRetained({ balance: 5 }, { balance: 9 }, KEYS, false), true, 'no row list')
 })

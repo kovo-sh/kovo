@@ -990,15 +990,13 @@ const ITEM_BAL_KEYS = keyVars('balance balance_cents available_balance credits f
 const SINGLE_BAL_KEYS = keyVars(
   'balance balance_cents available_balance wallet_balance ledger_balance credits funds',
 )
-function extractBalanceMap(rec: HRec | undefined): Record<string, number> | undefined {
+function extractBalanceMap(rec: HRec | undefined, ledgers: unknown[] = []) {
   const json = parseRecJson(rec)
-  if (json == null || typeof json !== 'object' || mixedUnitRows([json], LEDGER_CURRENCY_KEYS))
-    return undefined // BH87
+  if (!json || typeof json !== 'object' || mixedUnitRows([json], LEDGER_CURRENCY_KEYS)) return // BH87
   const obj = json as StrRec
   for (const mapKey of ['balances', 'accounts', 'wallets']) {
     const sub = hasOwn(obj, mapKey) ? obj[mapKey] : undefined
-    // BH87: a present collection is the read; an unread, skipped or repeated account makes it no read
-    if (isPlainRec(sub)) return completeBalanceMap(sub)
+    if (isPlainRec(sub)) return completeBalanceMap(sub) // BH87: a skipped account makes it no read
     if (Array.isArray(sub)) {
       if (sub.length === 0 || isClippedSnapshot(sub)) return undefined // never sum a row prefix
       const pairs = new Map<string, number>()
@@ -1013,7 +1011,7 @@ function extractBalanceMap(rec: HRec | undefined): Record<string, number> | unde
     }
   }
   const single = uniqueBalance(json, SINGLE_BAL_KEYS)
-  if (single === undefined) return extractLedgerBalanceMap(json)
+  if (single === undefined) return (ledgers.push(json), extractLedgerBalanceMap(json)) // BH87: a ledger read
   const rawAcct = findStringField(json, SINGLE_ACCT_ID_KEYS)
   return { [rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default']: single }
 }
@@ -2576,13 +2574,14 @@ export function deriveBalanceConservationOperands(params: {
   const done = (reason: string, ok = bound) => ({ ok, authorizedDeposits: authDep, reason })
   if (Number.isNaN(authDep)) return done('unexplained_credit_amount', false) // BH35: unreadable credit (NaN)
   if (probeOk.length === 0) return done('no_mutating_probe_actions', false)
-  const snaps = [extractBalanceMap(baseRec) ?? {}, extractBalanceMap(finRec) ?? {}] as const
+  const lr: unknown[] = [],
+    snaps = [extractBalanceMap(baseRec, lr) ?? {}, extractBalanceMap(finRec, lr) ?? {}] as const
   const legs = [...win.values(), ...[...all.values()].filter(e => inWin(e) && isRealMut(e))]
   if (
     !legs.every(e => transferAccountsRead(e, reqFields(e.step), ...snaps)) ||
-    !ledgerRowsRetained(parseRecJson(baseRec), parseRecJson(finRec), LEDGER_ARRAY_KEYS)
+    !ledgerRowsRetained(parseRecJson(baseRec), parseRecJson(finRec), LEDGER_ARRAY_KEYS, !!lr.length)
   )
-    return done('balance_account_set_unbound', false) // BH87: every transfer leg read (any status); ledger rows kept
+    return done('balance_account_set_unbound', false) // BH87: every transfer leg read (any status); every read keeps its rows
   // BH56: multiplicity is two or more ACCEPTED requests of one batch on one concrete request (one 2xx is serialized).
   const rg = new Map<string, number>()
   for (const e of probeOk) {

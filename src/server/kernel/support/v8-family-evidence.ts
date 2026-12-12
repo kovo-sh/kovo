@@ -810,17 +810,22 @@ export const ledgerRows = (json: unknown, keys: readonly string[]): readonly unk
     : isObj(json)
       ? keys.map(k => (Object.hasOwn(json, k) ? json[k] : null)).find(Array.isArray)
       : null) ?? []
-/** A later ledger read keeps every earlier row (append-only); a server page that drops a row reads no one history. */
+/**
+ * A later read keeps every earlier row; a server page that drops a row reads no one history. A ledger read keeps each
+ * row exactly (append-only); a balance read keeps each row's own `id` (one mutable entity), else the exact row.
+ */
 export function ledgerRowsRetained(
   before: unknown,
   after: unknown,
   keys: readonly string[],
+  ledger: boolean,
 ): boolean {
+  const key = (r: unknown, id = !ledger && isObj(r) ? ownStringField(r, ['id']) : undefined) =>
+    id === undefined ? `row:${canonicalJson(r)}` : `id:${id}` // one key space per kind
   const left = new Map<string, number>()
-  for (const r of ledgerRows(after, keys))
-    left.set(canonicalJson(r), (left.get(canonicalJson(r)) ?? 0) + 1)
+  for (const r of ledgerRows(after, keys)) left.set(key(r), (left.get(key(r)) ?? 0) + 1)
   return ledgerRows(before, keys).every(r => {
-    const k = canonicalJson(r),
+    const k = key(r),
       n = left.get(k) ?? 0
     left.set(k, n - 1)
     return n > 0

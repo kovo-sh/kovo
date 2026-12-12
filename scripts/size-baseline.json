@@ -10,7 +10,7 @@
     "src/server/proof-receipt.ts": 5242,
     "src/server/public-suffix-list.ts": 9049,
     "src/server/v8-oracle-families.ts": 3348,
-    "src/server/v8-oracle-hydrate.ts": 3770
+    "src/server/v8-oracle-hydrate.ts": 3769
   },
   "functions": {
     "src/server/composite-receipt.ts::verifyAttackerProvenance": 619,

@@ -296,6 +296,35 @@ that decodes as GraphQL / JSON-RPC under first-wins bound on route. The coverage
     pairs, one naming an unread account. With the leg check removed it confirms; HEAD rejects it with
     `balance_account_set_unbound`. An object-valued leg (`{"from":{"id":…}}`) also rejects, because a leg must be a
     string or a finite number.
+- **Seam review P1 (round 5 resume): append-only check over-tightened.**
+  - **Defect (fail-closed TP loss).** `ledgerRowsRetained` ran on every baseline/final balance read. `ledgerRows`
+    returns a bare-array body as-is, so a single-wallet bare-array read (one `{id, balance}` row, read by
+    `uniqueBalance`) whose balance changed failed with `balance_account_set_unbound`.
+  - **Fixed.** `extractBalanceMap` collects the body only when the read falls through to `extractLedgerBalanceMap`; the
+    append-only check runs when either read was parsed as a ledger, and never on a read summed as a balance.
+  - **Clean twin.** `bh87-balance-minting-single-wallet-bare-array-twin-tp` (a self-transfer raises the one wallet row)
+    rejects on the pre-fix HEAD and confirms after the fix; `r305-bh87-review6-bare-array-ledger-page-drops-rows` still
+    rejects.
+- **Round 13** (`claude-opus-5-5`, fresh session): **BLOCK (P0), fixed.**
+  - **P0.** Gating the check on ledger-parsed reads alone reopened a page shift: a one-row ledger page whose entry row
+    carries a running `balance` is read by `uniqueBalance` (one hit), keys on the row's `account_id`, and skipped the
+    retention check, so a conserving self-transfer that shifts the page to a newer entry confirmed. HEAD rejected it.
+  - **Fixed.** `ledgerRowsRetained` takes the read kind. A ledger read keeps each row exactly; a balance read keeps each
+    row's own `id` (one mutable entity), and a row without an own `id` only exactly. The wallet row keeps `w1`; the
+    shifted page drops `e2`.
+  - **Pin.** `r305-bh87-review13-bare-array-running-balance-entry-page-shifts` (the `Reviewed-by` case) confirms with
+    ledger-only gating and rejects after the fix; the `{entries:[...]}` variant rejects too. Unit pins in
+    `tests/v8-family-operation-binding.test.ts`.
+  - **Residual (pre-existing, same on main).** A mixed pair can compare two quantities: a baseline summed from ledger
+    rows against a final server-reported `balance` beside the same retained rows. Out of this round's scope.
+- **Round 14** (`claude-opus-5-5`, fresh session): **APPROVE.**
+  - **Pin.** `r305-bh87-review14-bare-array-entry-row-nested-wallet-id-page-shifts`: a one-row entry page whose row
+    names its wallet only as a nested `{id}` shifts to a newer entry; it rejects only through the retention check.
+  - **P2 fixed.** Row keys carry their kind (`id:` / `row:`), so an id string never collides with a row's canonical JSON.
+  - **P2 residuals (no honest-server shape).** A balance field moved to another retained row of a multi-row page; a row
+    carrying both `Id` and `id`. Follow-up: bind the balance-carrying node's own id across reads.
+  - **Follow-up (pre-existing).** Fail closed unless both reads parse the same way (both ledger or both balance); this
+    also covers a single object body that is one entry rather than a wallet.
 
 ## Notes
 
