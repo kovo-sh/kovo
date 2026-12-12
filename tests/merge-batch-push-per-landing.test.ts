@@ -455,6 +455,7 @@ describe('landing publisher sequencing', () => {
     const settled: string[] = []
     const publisher = pub.createLandingPublisher({
       repo: '/nonexistent',
+      stateDir: '/nonexistent',
       base: 'main',
       push: true,
       now: () => 0,

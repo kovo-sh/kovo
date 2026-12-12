@@ -261,8 +261,9 @@ test('BH4-03: seed-mode canonical unfiltered collection probe binding the canary
 test('BH4-03 twins: scoped list, filtered search, unbound canary, anon list leak, and public listing still reject', () => {
   const scoped = ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, { teams: [LIST[1]] })
   assert.equal(verdict(seedRead({ probe: scoped })), 'canary_absent_from_probe_data')
+  // C-SEARCH-READ: a canary-free free-text search is a listing read; it still needs the B10a third-tenant denial.
   const filtered = ex('probe', 10, ATTACKER, 'GET', '/api/teams?query=own', 200, { teams: LIST })
-  assert.equal(verdict(seedRead({ probe: filtered })), 'probe_target_object_mismatch')
+  assert.equal(verdict(seedRead({ probe: filtered })), 'collection_audience_unscoped')
   const unbound = ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, {
     teams: [LIST[1]],
     recent: [CANARY],

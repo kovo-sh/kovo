@@ -489,7 +489,7 @@ function foldTrajectory(
         milestones.push({ ...base, kind: 'finish_scan', code: code(call.args.disposition), exit })
       } else if (call.name === 'bash' && typeof call.args.command === 'string') {
         const routed = dispatch.classifyBashCall(call.args.command, call.args.stdin, call.result)
-        const { parsed, kovoRun: v } = routed
+        const { parsed, kovoRun: v, relayed } = routed
         calls.observe(routed.outcome)
         const turnId = `${base.actor}#${fmt(row.turn)}`
         friction.observe({
@@ -502,6 +502,8 @@ function foldTrajectory(
         if (parsed.kind === 'error') {
           c.builtinRefused += 1
           milestones.push({ ...base, kind: 'builtin_refused', code: null, exit })
+        } else if (relayed !== null) {
+          dispatch.tallyRelayedKovoRuns(c, relayed) // a relayed prove is a prove, never a verdict
         } else if (v !== null && parsed.kind === 'builtin') {
           c.kovoRunCalls += 1
           if (v.kind !== 'prove') {

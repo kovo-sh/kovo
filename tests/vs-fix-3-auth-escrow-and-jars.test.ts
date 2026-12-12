@@ -76,6 +76,7 @@ function exchange(
     status,
     startedAt: Date.now(),
     wireCookies: { sent: new Map(), jarAdopts: false },
+    callerAuthHeaders: [],
   }
 }
 

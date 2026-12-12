@@ -12,6 +12,7 @@ import type {
   PersonaReauth,
 } from './persona-auth-custody.ts'
 import { type CustodyHost, sessionExpiryTrigger } from './persona-custody-host.ts'
+import { callerCarrierRejected } from './persona-caller-carrier.ts'
 
 /** A shared persona whose broker-wide re-auth reported no replayable refresh: its death is unrecoverable. */
 const NO_REFRESH_HANDLER: PersonaReauth = {
@@ -77,6 +78,8 @@ export async function runPersonaSessionSentinel(
   const trigger = x.autoReauth ? sessionExpiryTrigger(signal.reason, x.pathname) : null
   // An expected 401 (auth mutation, `disableAutoReauth`, post-reauth retry) is no session evidence: no re-fence.
   if (trigger === null) return null
+  // A caller-set credential override's rejection is that credential's evidence, never the persona session's.
+  if (callerCarrierRejected(exchange, host)) return null
   custody.rearmDegradedFence(exchange, host)
   // One custody generation for every shared-session recovery path (broker-wide re-auth included).
   const stale = x.isolated ? null : custody.retryStaleGeneration(exchange, x.personaHeaders, host)

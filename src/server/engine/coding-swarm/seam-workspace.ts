@@ -91,8 +91,10 @@ export interface SeamSandbox {
 
 /**
  * A worker session's host builtins behind the workspace relay: the SAME builtin table a direct `bash` builtin call
- * dispatches through (role refusals, `last-run.out` staging, counters). The relay's close signal is not threaded: each
- * builtin is bounded by the session's own run signal / budget, exactly like a direct call.
+ * dispatches through (role refusals, `last-run.out` staging, counters). The relay's close signal is not threaded: the
+ * kernel's `runProofScript` port takes no per-call signal, so each builtin is bounded by the run signal / budget
+ * exactly like a direct call. A frame still in flight when its shell call settles (exit, timeout, kill) is counted
+ * (`workspace.relay.dispatch_outlived_shell`): the host builtin it serves outlives the shell that asked for it.
  */
 function relayBuiltinDispatch(h: CodingSwarmToolHandlers): RelayDispatch {
   return async call => {
@@ -213,6 +215,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     let relay: Promise<BuiltinSandboxRelay | null> | null = null
     // The bound session's host builtins; fail-closed refusal while no session is bound.
     let dispatch: RelayDispatch = refuseInContainerBuiltin
+    let relayInFlight = 0 // relay frames being served host-side right now
     // Never (re)opened once released: `closeRelay` owns the one relay this workspace ever opened.
     const relayOf = (): Promise<BuiltinSandboxRelay | null> =>
       released
@@ -220,7 +223,14 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         : (relay ??= openBuiltinSandboxRelay({
             scratchDir: scratch.scratchDir,
             mountedAt: WORKER_SCRATCH_MOUNT_TARGET,
-            dispatch: (call, signal) => dispatch(call, signal),
+            dispatch: async (call, signal) => {
+              relayInFlight += 1
+              try {
+                return await dispatch(call, signal)
+              } finally {
+                relayInFlight -= 1
+              }
+            },
             bump,
           }).catch((err: unknown) => {
             const code = (err as { code?: unknown } | null)?.code
@@ -293,6 +303,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
           const env =
             shellPath && req.env?.PATH === undefined ? { ...req.env, PATH: shellPath } : req.env
           const out = await execOnLease(held, { ...req, env }, laneSignal, bump)
+          if (relayInFlight > 0) bump('workspace.relay.dispatch_outlived_shell')
           // A broken sticky container is replaced on the next command; the scratch (and its files) survive.
           if (out.broken || out.err) await dropLease(true)
           if (out.res) return out.res

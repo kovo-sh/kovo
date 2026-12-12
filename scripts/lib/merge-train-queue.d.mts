@@ -1,4 +1,5 @@
 /** Type surface for `merge-train-queue.mjs` consumed by typed callers (merge-train-land.mts, merge-queue-consumer.mts). */
+import type { TicketLanding } from './merge-batch-ticket-landing.mts'
 export interface MergeTrainOutcome {
   readonly exit: number
   readonly status: string
@@ -13,6 +14,8 @@ export interface MergeTrain {
       readonly stream: string
       readonly preflightVerified: boolean
       readonly priority?: 'critical' | 'normal'
+      /** Stored on the ticket; the consumer lands with it (never the waiter's env). */
+      readonly landing: TicketLanding
     },
   ): Promise<MergeTrainOutcome>
   /** Re-enqueue at the branch's CURRENT tip (a stale pinned SHA is dropped) and wait for that ticket. */

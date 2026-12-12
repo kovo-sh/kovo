@@ -5,7 +5,7 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
 import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
@@ -301,10 +301,20 @@ async function settleTenancy(
         e.exchangeId !== victimSetup?.exchangeId),
   )
 
-  const hostMintLedger = hostMintLedgerOf(
-    grantSeed ? [...state.canaries, grantSeed] : state.canaries,
-    baseline,
-  )
+  // Every grant-attested persona seed rides along as `grant_seed` (live-seam parity): never a server-issued handle.
+  const hostMintLedger: HostCanaryMintRecord[] = [
+    ...hostMintLedgerOf(grantSeed ? [...state.canaries, grantSeed] : state.canaries, baseline),
+    ...[...core.personaMap.values()].flatMap(p =>
+      p.authenticated && p.tenant
+        ? (p.seedMarkers ?? []).map(canary => ({
+            canary,
+            ownerPersona: p.id,
+            ownerTenant: p.tenant!,
+            purpose: 'grant_seed' as const,
+          }))
+        : [],
+    ),
+  ]
   // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
   // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
   const peerAnchor = mode === 'read' ? victimSetup : beforeRead
@@ -362,7 +372,15 @@ async function settleTenancy(
               verdict.rejectedBy!,
             )
           : ''
-  return stray || note ? { ...result, hint: `${result.hint ?? ''}${stray}${note}` } : result
+  // Peer claim without an attacker collection read: name the probe's REST parent read the kernel accepts (host facts only).
+  const parent = probe.path.split(/[?#]/, 1)[0]!.replace(/\/[^/]+\/?$/, '') || '/'
+  const peerHint =
+    peerIsolation && verdict.rejectedBy === 'missing_attacker_baseline_control'
+      ? `\nFix: between ${mode === 'read' ? 'victimSetup' : 'beforeRead'} and probe add kovo.get('${probe.actorPersona}', '${parent}', ` +
+        `{ role: 'attackerBaseline' }) (no query, no body).`
+      : ''
+  const extra = `${stray}${note}${peerHint}`
+  return extra ? { ...result, hint: `${result.hint ?? ''}${extra}` } : result
 }
 
 /** `tenancy_handle_squat`: the round's host ports bound onto the sibling settlement (kernel verdict relayed as-is). */

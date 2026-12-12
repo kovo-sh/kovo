@@ -193,6 +193,7 @@ describe('early lab container exit', () => {
     const { docker, calls } = sandboxDocker(args => {
       if (args[0] === 'inspect' && args.includes('{{json .State}}')) return JSON.stringify(state)
       if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'a'.repeat(64)
+      if (args[0] === 'logs') return 'starting gitea\nfatal: cannot create /data/git\n'
       return ''
     })
     const runner = new LaunchProbe({ docker, stateDir: join(scratch, 'state'), env: {} })
@@ -216,6 +217,7 @@ describe('early lab container exit', () => {
         assert.match(err.message, /Failed to resolve internal bridge IP/)
         assert.match(err.message, /status=exited exitCode=1 oomKilled=false health=unhealthy/)
         assert.match(err.message, /permission denied/)
+        assert.match(err.message, /logs\(tail 40\):\nstarting gitea\nfatal: cannot create \/data\/git\)$/)
         return true
       },
     )
@@ -238,13 +240,20 @@ describe('early lab container exit', () => {
 
   it('bounds the excerpt and reports an inspect failure instead of swallowing it', async () => {
     const huge = { Status: 'exited', ExitCode: 137, OOMKilled: true, Error: 'x'.repeat(10_000) }
+    const logCalls: string[][] = []
     const big = await withLabContainerExitDiagnostics(
-      async () => JSON.stringify(huge),
+      async args => {
+        if (args[0] !== 'logs') return JSON.stringify(huge)
+        logCalls.push(args)
+        return `${'early line\n'.repeat(1_000)}last line\n`
+      },
       'c1',
       new Error('boom'),
     )
+    assert.deepEqual(logCalls, [['logs', '--tail', '40', 'c1']], 'one bounded --tail 40 logs read')
     assert.match(big.message, /^boom \(lab container c1: status=exited exitCode=137 oomKilled=true/)
-    assert.match(big.message, /\[truncated \d+ bytes\]\)$/)
+    assert.match(big.message, /\[truncated \d+ bytes\]; logs\(tail 40, truncated: last 4096 of \d+ bytes\):\n/)
+    assert.match(big.message, /last line\)$/, 'the newest log bytes are kept')
     const gone = await withLabContainerExitDiagnostics(
       async () => {
         throw new Error('Docker command failed (inspect): No such object: c2')
@@ -256,6 +265,7 @@ describe('early lab container exit', () => {
       gone.message,
       /state unavailable: Docker command failed \(inspect\): No such object: c2/,
     )
+    assert.match(gone.message, /; logs unavailable: Docker command failed \(inspect\): No such object: c2\)$/)
   })
 })
 

@@ -23,7 +23,7 @@
  * adopted baseline, operand mints, an inferred parameter), so a missing mint / param is reported there, never blocked.
  */
 import ts from 'typescript'
-import type { TenancyCanaryMode } from '../../kernel/index.ts'
+import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import type {
   ProofScriptExpectedRoles,
   ProofScriptInput,
@@ -532,11 +532,12 @@ export const tenantCountOf = (personas: Iterable<{ readonly tenant: string | nul
  * Tenancy kernel modes whose premise is a victim object owned by another principal than the prober: a second tenant, or
  * (horizontal peer isolation) an equal-rank non-elevated peer of the prober's own tenant.
  */
-const MODE_NEEDS_SECOND_PRINCIPAL: Readonly<Record<TenancyCanaryMode, boolean>> = {
+const MODE_NEEDS_SECOND_PRINCIPAL: Readonly<Record<TenancyCanaryInput['mode'], boolean>> = {
   read: false,
   write: true,
   delete: true,
   secondary_fk_write: true,
+  derived_copy: true,
 }
 
 /** The tenancy route that settles `read` (stays open on any topology). */
@@ -558,14 +559,14 @@ function topologyRejection(
   const mode = input.mode ?? route?.defaultMode ?? 'read'
   if (route?.settlement !== 'tenancy' || tenantCount >= 2 || peerPairTenantCount > 0) return null
   if (!Object.hasOwn(MODE_NEEDS_SECOND_PRINCIPAL, mode)) return null
-  if (!MODE_NEEDS_SECOND_PRINCIPAL[mode as TenancyCanaryMode]) return null
+  if (!MODE_NEEDS_SECOND_PRINCIPAL[mode as TenancyCanaryInput['mode']]) return null
   return {
     code: 'topology_incompatible_oracle',
     observed:
       `preflight: --prove ${input.oracle} (mode ${mode}) needs a victim object owned by another principal, but ` +
       `the run's personas span ${tenantCount} tenant(s) with no equal-rank peer pair; no request sent`,
     expected:
-      'write / delete / secondary_fk_write proofs: personas in >= 2 distinct tenants, or >= 2 authenticated ' +
+      'write / delete / secondary_fk_write / derived_copy proofs: personas in >= 2 distinct tenants, or >= 2 authenticated ' +
       'personas of one tenant at the same non-elevated role rank (<= member) for a horizontal peer proof',
     fix: [
       wrongOraclePivotOf(`a ${tenantCount}-tenant run cannot host a cross-tenant ${mode}`),

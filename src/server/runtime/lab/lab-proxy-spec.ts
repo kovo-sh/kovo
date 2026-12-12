@@ -47,6 +47,8 @@ export interface LabServiceSpec {
   pidsLimit?: number
   dependsOn?: string[]
   networkAliases?: string[]
+  /** Compose `user:` as declared (root is rejected at parse); resolved to a non-root numeric uid:gid at launch. */
+  user?: string
   /** Compose-declared stack-private named volumes (each lowered to a fresh per-run labelled Docker volume). */
   namedVolumes?: LabNamedVolumeMount[]
 }
@@ -274,13 +276,16 @@ export function validateEnvMap(env: Record<string, string> | undefined, context:
 const SAFE_NAMED_VOLUME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 /** Absolute container path: plain segments only, so it can never inject `--mount` CSV fields (`,` / `=`). */
 const SAFE_VOLUME_TARGET = /^(?:\/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}){1,16}$/
-/** Container system mount points a stack volume may never shadow (the lab owns `/tmp` and `/app`). */
+/**
+ * Container system mount points a stack volume may never shadow (the lab owns `/tmp` and `/app`). `/etc` itself is
+ * reserved but an application config directory below it (`/etc/<app>`) is admitted, except the engine-managed and
+ * account-database files a volume would shadow.
+ */
 const RESERVED_VOLUME_TARGET_ROOTS: ReadonlySet<string> = new Set([
   'app',
   'bin',
   'boot',
   'dev',
-  'etc',
   'lib',
   'lib32',
   'lib64',
@@ -291,6 +296,17 @@ const RESERVED_VOLUME_TARGET_ROOTS: ReadonlySet<string> = new Set([
   'sys',
   'tmp',
   'usr',
+])
+const RESERVED_ETC_ENTRIES: ReadonlySet<string> = new Set([
+  'hostname',
+  'hosts',
+  'resolv.conf',
+  'passwd',
+  'shadow',
+  'gshadow',
+  'group',
+  'sudoers',
+  'sudoers.d',
 ])
 
 /** Fail-closed admission of one stack-private named volume mount (never a host path, never `/` or a system root). */
@@ -309,6 +325,8 @@ export function assertSafeLabNamedVolumeMount(
     !SAFE_VOLUME_TARGET.test(mount.target) ||
     segments.some(segment => segment === '.' || segment === '..') ||
     RESERVED_VOLUME_TARGET_ROOTS.has(segments[0] ?? '') ||
+    (segments[0] === 'etc' &&
+      (segments.length < 2 || RESERVED_ETC_ENTRIES.has(segments[1] ?? ''))) ||
     (segments[0] === 'var' && segments[1] === 'run')
   ) {
     throw new Error(

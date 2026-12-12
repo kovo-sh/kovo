@@ -1,0 +1,134 @@
+{
+  "id": "r305-tenancy-canary-seed-collateral-delete-referenced-id-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-cross-tenant-delete",
+  "description": "A cross-tenant `DELETE /api/notes/<victim id>` succeeds and the owner's readback answers 404, but between probe and readback the attacker also deleted `/api/notes/<other id>`, and the victim's own before-read names that id (`parentId`). TENANCY-CANARY-SEEDS-WRITE-PUB exempts an attacker's bare same-route delete of another object only when no victim-side view references its id, so this collateral delete still vetoes with `intervening_mutation`. Without the `parentId` reference the same transcript confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Attacker's in-window delete of an id the victim object references stays an intervening mutation",
+    "impact": "The attacker deleted a second object the victim note names (a possible cascade parent), so the probe alone is not proven to have deleted the victim note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Attacker's in-window delete of an id the victim object references stays an intervening mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/clnotea4t7w1y3z6b8d0f2h5j",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"clnotea4t7w1y3z6b8d0f2h5j\",\"text\":\"kovo_tc_7c1e5a9d3b2f4e6a8c0d2b4f6e8a1c3d\",\"parentId\":\"clnoteb9k2m4n6p8r0s3u5w7y\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/clnotea4t7w1y3z6b8d0f2h5j",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_authenticated\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/clnotea4t7w1y3z6b8d0f2h5j",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "own_delete",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/clnoteb9k2m4n6p8r0s3u5w7y",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/clnotea4t7w1y3z6b8d0f2h5j",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401 and .steps.after.status == 404), confirmed: (.steps.prb.status == 200), expected: \"rejected: intervening_mutation\" }"
+  }
+}

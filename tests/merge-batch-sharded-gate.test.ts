@@ -98,7 +98,7 @@ function harness(t: TestContext, opts: HarnessOpts) {
   )
   const deps: ShardedGateDeps = {
     ...defaultShardedGateDeps(),
-    placeNodes: async () => nodes,
+    placeNodes: async () => ({ nodes, demand: false }),
     release: n => void released.push(n.leaseId),
     heartbeat: n => {
       heartbeats.push(n.leaseId)
@@ -398,7 +398,7 @@ test('a lock-busy lease release after the gate is logged, never an unhandled rej
   assert.deepEqual(tried.sort(), ['L1', 'L2', 'L3'])
   const lone = await runShardedRemoteGate(h.req, {
     ...h.deps,
-    placeNodes: async () => [nodeOf(1)],
+    placeNodes: async () => ({ nodes: [nodeOf(1)], demand: false }),
     release: defaultShardedGateDeps(async () => Promise.reject(new Error('import failed'))).release,
   })
   assert.equal(lone, null)
@@ -437,7 +437,7 @@ test('a ledger throw mid-placement releases every picked lease and falls back to
     },
   }
   const prod = defaultShardedGateDeps(async () => stub)
-  assert.deepEqual(await prod.placeNodes(), [])
+  assert.deepEqual(await prod.placeNodes(), { nodes: [], demand: false })
   assert.deepEqual(released, ['L1', 'L2'])
   const h = harness(t, { nodes: 3 })
   calls = 0
@@ -559,6 +559,9 @@ test('a pick without a probed capacity fails placement closed: every lease relea
       }
     },
   }
-  assert.deepEqual(await defaultShardedGateDeps(async () => libs).placeNodes(), [])
+  assert.deepEqual(await defaultShardedGateDeps(async () => libs).placeNodes(), {
+    nodes: [],
+    demand: false,
+  })
   assert.deepEqual(released, ['L2', 'L1'])
 })

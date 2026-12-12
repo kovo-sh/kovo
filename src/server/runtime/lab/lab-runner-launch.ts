@@ -6,7 +6,8 @@
  *   (`COPY . /app`) through the same air-gapped `buildLabImageBuildArgs` path as a target Dockerfile: `--network none`,
  *   anonymous engine config, sanitized-context check, `dev.kovo.run` label (teardown and recovery reap it). A patch
  *   swap re-runs this on the patched copy, so the swapped container starts from a fresh overlay. A service that runs
- *   its image's own process (no command, no entrypoint) starts from the declared image with no repo at all.
+ *   its image's own process (no command, no entrypoint), or a pre-built application image (its own `image`, not the
+ *   labConfig runtime image, no lab `startCommand`), starts from the declared image with no repo at all.
  * - Boot launches name each container in the run's write-ahead record BEFORE `docker run` (`supervisorLaunchLedger`
  *   over the supervisor's boot claim); a failed boot un-names a container only once its removal is confirmed, so a
  *   clean failure leaves an empty record (dropped by `clearBooting`) while a retained container stays named for
@@ -106,6 +107,19 @@ function targetDockerfile(input: LabServiceImageInput): string | undefined {
   return existsSync(join(input.sanitizedRepoDir, 'Dockerfile')) ? 'Dockerfile' : undefined
 }
 
+/**
+ * A service declaring its own pre-built application `image` (not the labConfig repo runtime image, and no lab
+ * `startCommand`) runs that image as shipped: its CMD (or the compose `command:` verbatim), WORKDIR and filesystem. No
+ * repo overlay is baked over it, so nothing shadows the image's own `/app` or working directory.
+ */
+function isPrebuiltApplicationImage(input: LabServiceImageInput): boolean {
+  const { service, labConfig, isPrimary } = input
+  const repoCommand =
+    service.startCommand !== undefined ||
+    (isPrimary && labConfig.startCommand !== undefined && service.command === undefined)
+  return Boolean(service.image) && service.image !== labConfig.image && !repoCommand
+}
+
 /** Resolve (and build, when needed) the image one lab service runs; every build is air-gapped and run-labelled. */
 export async function resolveLabServiceImage(
   input: LabServiceImageInput,
@@ -150,8 +164,8 @@ export async function resolveLabServiceImage(
     service.image || labConfig.image || LAB_FALLBACK_BASE_IMAGE,
     `lab service "${service.name}"`,
   )
-  if (cmd.length === 0 && entrypoint === undefined) {
-    return { imageName: base, declaredImage: base, builtImage: false, cmd: [], entrypoint }
+  if (isPrebuiltApplicationImage(input) || (cmd.length === 0 && entrypoint === undefined)) {
+    return { imageName: base, declaredImage: base, builtImage: false, cmd: withEntrypointTail(cmd), entrypoint }
   }
   await buildLabRepoOverlay(input, base)
   return {

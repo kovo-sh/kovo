@@ -64,7 +64,10 @@ export const TARGET_LOAD_POLICY_DEFAULTS = {
   /** Default broker circuit breaker thresholds & backoff bounds. */
   circuit5xxThreshold: 5,
   circuit429Threshold: 8,
-  /** Distinct route templates that must each 429 inside one circuit window before throttling escalates origin-wide. */
+  /**
+   * Distinct route templates that must each 429 inside one circuit window — with no admitted (non-429) answer from
+   * another route since — before throttling escalates origin-wide.
+   */
   routeThrottleEscalationTemplates: 2,
   circuitWindowMs: 30_000,
   circuitBackoffBaseMs: 1_000,
@@ -132,7 +135,9 @@ export function classifyTargetLoadStatus(status: number): TargetLoadStatusClass 
  *     `Retry-After` on that route only; never halve the shared origin `adaptiveRps` nor feed the origin breaker.
  *   - `route`: a single route template is throttled — cool down ONLY that route.
  *   - `origin`: the route is unknown, or >= `routeThrottleEscalationTemplates` distinct templates 429'd in the window
- *     — origin-wide Retry-After, adaptive RPS halving, and the 429 origin breaker apply.
+ *     with no admitted answer from another route since — origin-wide Retry-After, adaptive RPS halving, and the 429
+ *     origin breaker apply. Per-endpoint limiters (e.g. one guarding a group of sibling endpoints) keep admitting
+ *     unrelated traffic, so their 429s stay route-scoped instead of pausing the whole origin.
  */
 export type ThrottleScope = 'self_induced' | 'route' | 'origin'
 
@@ -141,7 +146,10 @@ export interface ThrottleScopeInput {
   readonly exclusiveHolder: boolean
   /** The response's route template is known (WebSocket upgrades carry none). */
   readonly routeKnown: boolean
-  /** Distinct route templates with an ambient (non-self-induced) 429 inside the circuit window, this one included. */
+  /**
+   * Distinct route templates with an ambient (non-self-induced) 429 inside the circuit window, this one included, whose
+   * 429 is not followed by an admitted (2xx–4xx, non-429) answer from another route of the origin.
+   */
   readonly distinctThrottledTemplates: number
 }
 

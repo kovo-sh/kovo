@@ -564,6 +564,8 @@ export function lowerComposeServiceSource(
     throw new Error(`Unsafe dockerfile path "${dockerfile}" rejected on lab service "${name}".`)
   }
 
+  const user = normalized.user?.trim() || undefined
+
   let image: string | undefined
   if (normalized.image !== undefined) {
     image = assertSafeLabImageReference(normalized.image, `compose service "${name}"`)
@@ -599,6 +601,7 @@ export function lowerComposeServiceSource(
     ...(env !== undefined ? { env } : {}),
     ...(normalized.dependsOn.length > 0 ? { dependsOn: normalized.dependsOn } : {}),
     ...(normalized.networkAliases.length > 0 ? { networkAliases: normalized.networkAliases } : {}),
+    ...(user !== undefined ? { user } : {}),
     ...(namedVolumes.length > 0 ? { namedVolumes } : {}),
   }
   const mounts = lowerMounts(source, ctx)

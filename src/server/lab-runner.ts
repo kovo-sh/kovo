@@ -42,7 +42,6 @@ import {
   labDataVolumeName,
   labProxySocketMode,
   resolveLabContainerUser,
-  resolveLabServiceContainerUser,
   resolveLabStackServices,
   rewriteSqliteDatabaseUrl,
   safeRemoveLabTempDir,
@@ -60,6 +59,7 @@ import {
 } from './runtime/lab/lab-runner-base.ts'
 import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
 import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
+import { resolveLabServiceUser } from './runtime/lab/lab-service-launch.ts'
 import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
@@ -287,7 +287,7 @@ export class LabRunner extends LabRunnerBase {
       try {
         await this.docker([
           'run', '--rm', '--pull=never', '--network', 'none',
-          '--user', resolveLabServiceContainerUser(this.env), '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+          '--user', data.user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
           '--read-only', ...labels, '--entrypoint', 'cp',
           '--mount', `type=volume,source=${fromVolume},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
           '--mount', `type=volume,source=${volumeName},target=${data.dataDir}`,
@@ -346,7 +346,6 @@ export class LabRunner extends LabRunnerBase {
   protected async launchServiceContainer(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
     const { runId, networkName, sanitizedRepoDir, service, labConfig, isPrimary, storage, signal } = params
     const profile = this.launchProfiles.get(runId)
-    const containerUser = resolveLabServiceContainerUser(this.env)
     const shortId = createHash('sha256').update(`${runId}:${service.name}:${randomUUID()}`).digest('hex').slice(0, 10)
     const safeSvc = service.name.replace(/[^a-z0-9_-]/g, '').slice(0, 20) || 'svc'
     const containerName = `kovo-lab-${safeSvc}-${shortId}`
@@ -369,6 +368,7 @@ export class LabRunner extends LabRunnerBase {
     // Everything after the image build sits under one cleanup: a refusal after it never strands the built image.
     let named = false
     try {
+      const containerUser = await resolveLabServiceUser({ docker: this.docker, env: this.env, service, imageName, signal, storage, runId })
       const dbKind = detectLabDatabaseKind({ image: resolved.declaredImage, env: mergedEnv })
       if (dbKind === 'sqlite' && mergedEnv.DATABASE_URL) {
         mergedEnv.DATABASE_URL = rewriteSqliteDatabaseUrl(mergedEnv.DATABASE_URL)
@@ -398,6 +398,7 @@ export class LabRunner extends LabRunnerBase {
               volumeNonce,
               dataDir: overlay.dataDir,
               baselineVolume: carried?.baselineVolume ?? null,
+              user: containerUser,
             }
             : { kind: 'tmpfs', dataDir: overlay.dataDir }
         }

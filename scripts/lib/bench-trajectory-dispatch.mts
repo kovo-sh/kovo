@@ -5,7 +5,9 @@
  *   - `calls`: each transcript `bash` call routed by the host's own `parseCodingSwarmCommand` (transcript mode):
  *     `host_builtin` (one plain builtin call served host-side), `sandbox_shell` (a shell command, including a compound
  *     `relay` command whose builtins the sandbox shell reached through the relay) or `usage_refused` (the parser's
- *     `exit=2` usage error); the call alone never shows a relay hop, so `relay_builtin` stays `0` there;
+ *     `exit=2` usage error); the call alone never shows a relay hop, so `relay_builtin` stays `0` there. A `relay`
+ *     call's visible `kovo-run` steps are still counted (`relayed`): its proves are proves, but its exit is the shell's
+ *     (no pipefail) and its body may be filtered, so it never reads as a verdict;
  *   - `relay`: the builtin frames the sandbox relay served from inside the container shell, recorded AT EXECUTION TIME
  *     as `workspace.relay.dispatch.<outcome>` run counters (the latest cumulative `engineCounters` snapshot);
  *     `null` when the run left no counter snapshot (unknown, never `0`).
@@ -13,6 +15,7 @@
  * Also owns the host tool-result framing (`exit=<code>` first line) the call classification reads.
  */
 import {
+  hasProveStep,
   parseCodingSwarmCommand,
   type ParsedCodingSwarmCommand,
 } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
@@ -60,7 +63,33 @@ export interface BashCallDispatch {
   readonly parsed: ParsedCodingSwarmCommand
   /** The `kovo-run` call class (`null` unless the call is one plain, directly dispatched `kovo-run`). */
   readonly kovoRun: KovoRunCallClass | null
+  /** The visible `kovo-run` steps of a `relay` call (`null` for every other parse). */
+  readonly relayed: RelayedKovoRuns | null
   readonly outcome: DispatchOutcome
+}
+
+/** A `relay` call's visible `kovo-run` steps by class (a loop body counts once: the steps the command text shows). */
+export interface RelayedKovoRuns {
+  readonly kovoRun: number
+  readonly prove: number
+  /** `--dry-run` + CLI usage refusals among `prove` (never a host settlement). */
+  readonly proveNonSettling: number
+}
+
+/** `hasProveStep` gates the prove count; each step is classified by its argv alone (the relay's exit is the shell's). */
+function relayedKovoRunsOf(parsed: ParsedCodingSwarmCommand): RelayedKovoRuns | null {
+  if (parsed.kind !== 'relay') return null
+  const classes = parsed.steps
+    .filter(s => s.builtin === 'kovo-run')
+    .map(s => classifyKovoRunCall(s.argv, null, null))
+  const settles = hasProveStep(parsed)
+    ? classes.flatMap(k => (k.kind === 'prove' ? [k.settles] : []))
+    : []
+  return {
+    kovoRun: classes.length,
+    prove: settles.length,
+    proveNonSettling: settles.filter(s => !s).length,
+  }
 }
 
 const outcomeOf = (parsed: ParsedCodingSwarmCommand): DispatchOutcome => {
@@ -91,7 +120,17 @@ export function classifyBashCall(
     parsed.kind === 'builtin' && parsed.builtin === 'kovo-run'
       ? classifyKovoRunCall(parsed.argv, null, result)
       : null
-  return { parsed, kovoRun, outcome: outcomeOf(parsed) }
+  return { parsed, kovoRun, relayed: relayedKovoRunsOf(parsed), outcome: outcomeOf(parsed) }
+}
+
+/** Add a `relay` call's visible `kovo-run` steps to the digest's trajectory counts. */
+export function tallyRelayedKovoRuns(
+  c: { kovoRunCalls: number; proveCalls: number; proveNonSettling: number },
+  relayed: RelayedKovoRuns,
+): void {
+  c.kovoRunCalls += relayed.kovoRun
+  c.proveCalls += relayed.prove
+  c.proveNonSettling += relayed.proveNonSettling
 }
 
 export type DispatchTally = Readonly<Record<DispatchOutcome, number>>
