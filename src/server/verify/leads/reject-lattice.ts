@@ -111,6 +111,7 @@ const PREFIXED_ORACLE_IDS: readonly ProtocolStateOracleId[] = Object.keys({
   jwt_oauth_bypass: true,
   csrf_bypass: true,
   serial_twin_race: true,
+  mixed_op_race: true,
   authority_twin_mass_assign: true,
   step_up_bypass: true,
   protocol_state: true,
