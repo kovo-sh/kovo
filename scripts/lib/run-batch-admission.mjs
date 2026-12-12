@@ -22,7 +22,14 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { CAPACITY_WAIT_REASONS } from '../pool-scheduler.mjs'
 import { leasesDisabled } from './pool-leases.mjs'
@@ -37,7 +44,10 @@ import {
 /** A job yielding every eligible node to a more urgent waiter of another batch (never a terminal refusal). */
 export const PRIORITY_YIELD_REASON = 'priority_yield'
 /** Decision reasons that park a job (re-probed) instead of failing it. */
-export const ADMISSION_WAIT_REASONS = Object.freeze([...CAPACITY_WAIT_REASONS, PRIORITY_YIELD_REASON])
+export const ADMISSION_WAIT_REASONS = Object.freeze([
+  ...CAPACITY_WAIT_REASONS,
+  PRIORITY_YIELD_REASON,
+])
 const WAITERS_DIR = 'pool-admission-waiters'
 
 /** run-batch job `priority` field: absent -> `{}`; a lane or p0..p3 alias -> `{ priority: <lane> }`; else throws. */
@@ -114,7 +124,9 @@ function fileWaiters(dir, stderr) {
           entry = JSON.parse(readFileSync(join(dir, name), 'utf8'))
         } catch (err) {
           if (err?.code === 'ENOENT') continue // its owner admitted / finished meanwhile
-          stderr.write(`[run-batch] POOL_PRIORITY ignoring unreadable waiter ${name} (${err?.message ?? err})\n`)
+          stderr.write(
+            `[run-batch] POOL_PRIORITY ignoring unreadable waiter ${name} (${err?.message ?? err})\n`,
+          )
           continue
         }
         if (Number.isInteger(entry?.pid) && !pidAlive(entry.pid)) unlinkQuiet(join(dir, name))
@@ -128,7 +140,9 @@ function fileWaiters(dir, stderr) {
 /** Waiting-board location: beside the pool-leases ledger; `null` (process-local) when the ledger is too. */
 export function admissionBoardDir(env = process.env) {
   if (leasesDisabled(env, process.execArgv)) return null
-  const root = env.KOVO_POOL_LEASES_PATH ? dirname(env.KOVO_POOL_LEASES_PATH) : resolveKovoStateDir(env)
+  const root = env.KOVO_POOL_LEASES_PATH
+    ? dirname(env.KOVO_POOL_LEASES_PATH)
+    : resolveKovoStateDir(env)
   return join(root, WAITERS_DIR)
 }
 
@@ -209,7 +223,11 @@ export function admitPending(ledger, job, view, board) {
   if (yieldTo && open.length === 0) {
     board.wait(job, view)
     const behind = `${yieldTo.by.job}:${yieldTo.by.priority}`
-    return { decision: { action: 'wait', reason: PRIORITY_YIELD_REASON, behind }, lease: null, activeLeases: ledger.size }
+    return {
+      decision: { action: 'wait', reason: PRIORITY_YIELD_REASON, behind },
+      lease: null,
+      activeLeases: ledger.size,
+    }
   }
   const res = placeOn(ledger, job, open)
   if (res.decision.action === 'place') board.drop(job)

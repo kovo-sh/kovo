@@ -302,7 +302,9 @@ export function dequeueReadyBatch({
       if (picked !== 'critical') log(size.formatBatchSizeLine(bound, ready.length, queued.length))
       log(
         `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}` +
-          (ready.some(e => lane.entryPriority(e) !== picked) ? ` lane=${picked} (age-boosted)` : ''),
+          (ready.some(e => lane.entryPriority(e) !== picked)
+            ? ` lane=${picked} (age-boosted)`
+            : ''),
       )
     }
     for (const e of ready) {

@@ -503,7 +503,8 @@ export function runBatch(opts, deps = {}) {
   mkdirSync(logDir, { recursive: true, mode: 0o700 })
   const startedAt = Date.now()
   const stamp = new Date(startedAt).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
-  const jobs = opts.jobs.map((j) => ({ ...j, state: 'pending', pendingSince: startedAt, exit: null, last: '', logPath: join(logDir, `batch-${stamp}-${process.pid}-${j.name}.log`) }))
+  const logPath = (j) => join(logDir, `batch-${stamp}-${process.pid}-${j.name}.log`)
+  const jobs = opts.jobs.map((j) => ({ ...j, state: 'pending', pendingSince: startedAt, exit: null, last: '', logPath: logPath(j) }))
   const poolMode = opts.pool && opts.pool !== 'off' ? opts.pool : undefined
   const pool = poolMode ? createPoolPlanner(opts, poolMode, { ...deps, env }) : undefined
   const ledger = pool ? deps.inflightLedger ?? createInflightLedger({ env, stderr }) : undefined

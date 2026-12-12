@@ -8,7 +8,15 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -24,7 +32,9 @@ const QUEUE = join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')
 const RUN_BATCH = join(REPO_ROOT, 'scripts', 'run-batch.mjs')
 const DISPATCH = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
 const q = await import(pathToFileURL(QUEUE).href)
-const adm = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'run-batch-admission.mjs')).href)
+const adm = await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'run-batch-admission.mjs')).href
+)
 
 const MIN = 60_000
 const sha = (i: number) => i.toString(16).padStart(40, 'a')
@@ -48,9 +58,16 @@ test('p0..p3 aliases normalize case-insensitively; lane names stay canonical; un
     assert.equal(normalizeTicketPriority(raw), lane, raw)
     assert.equal(parseTicketPriority(raw), lane, raw)
   }
-  assert.equal(normalizeTicketPriority('p4'), 'p4', 'unknown values pass through for the caller to report')
+  assert.equal(
+    normalizeTicketPriority('p4'),
+    'p4',
+    'unknown values pass through for the caller to report',
+  )
   assert.equal(parseTicketPriority(undefined), null)
-  assert.throws(() => parseTicketPriority('p4'), /one of critical\|high\|normal\|low \(got 'p4'\); aliases p0\|p1\|p2\|p3/)
+  assert.throws(
+    () => parseTicketPriority('p4'),
+    /one of critical\|high\|normal\|low \(got 'p4'\); aliases p0\|p1\|p2\|p3/,
+  )
 })
 
 test('merge-train CLI --priority P0 stores the critical lane', t => {
@@ -58,12 +75,28 @@ test('merge-train CLI --priority P0 stores the critical lane', t => {
   const env = { ...process.env, KOVO_STATE_DIR: dir }
   const enq = spawnSync(
     process.execPath,
-    [QUEUE, 'enqueue', '--branch', 'agents/hot', '--sha', sha(1), '--priority', 'P0', '--skip-check'],
+    [
+      QUEUE,
+      'enqueue',
+      '--branch',
+      'agents/hot',
+      '--sha',
+      sha(1),
+      '--priority',
+      'P0',
+      '--skip-check',
+    ],
     { cwd: dir, env, encoding: 'utf8' },
   )
   assert.equal(enq.status, 0, enq.stderr)
   assert.equal(JSON.parse(enq.stdout).priority, 'critical')
-  assert.equal(q.enqueueBranch({ branch: 'agents/bg', sha: sha(2), priority: 'p3' }, { file: join(dir, 'x.json') }).priority, 'low')
+  assert.equal(
+    q.enqueueBranch(
+      { branch: 'agents/bg', sha: sha(2), priority: 'p3' },
+      { file: join(dir, 'x.json') },
+    ).priority,
+    'low',
+  )
 })
 
 test('kovo-dispatch: --priority / --merge-priority aliases and DAG per-job priority (real process)', t => {
@@ -71,7 +104,9 @@ test('kovo-dispatch: --priority / --merge-priority aliases and DAG per-job prior
   const repo = join(root, 'repo')
   mkdirSync(join(repo, 'scripts'), { recursive: true })
   const git = (...args: string[]) =>
-    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' })
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      encoding: 'utf8',
+    })
   git('init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'scripts', 'kovo-dispatch.mjs'), '// stub\n')
   git('add', '-A')
@@ -79,7 +114,8 @@ test('kovo-dispatch: --priority / --merge-priority aliases and DAG per-job prior
   const brief = join(root, 'brief.md')
   writeFileSync(brief, 'Wire the option through the parser and cover it with a test.\n')
   const env = { ...process.env, KOVO_POOL_OFF: '1', CI: '' }
-  const cli = (args: string[]) => spawnSync(process.execPath, [DISPATCH, ...args], { cwd: repo, env, encoding: 'utf8' })
+  const cli = (args: string[]) =>
+    spawnSync(process.execPath, [DISPATCH, ...args], { cwd: repo, env, encoding: 'utf8' })
   type PlanJob = { stream: string; mergePriority?: string; runBatchJob: { priority?: string } }
   const plan = (args: string[]) => {
     const r = cli([...args, '--dry-run', '--json'])
@@ -107,9 +143,16 @@ test('kovo-dispatch: --priority / --merge-priority aliases and DAG per-job prior
     ]),
   )
   const lanes = Object.fromEntries(
-    plan(['--dag', dag, '--priority', 'p1']).map(j => [j.stream, [j.runBatchJob.priority, j.mergePriority]]),
+    plan(['--dag', dag, '--priority', 'p1']).map(j => [
+      j.stream,
+      [j.runBatchJob.priority, j.mergePriority],
+    ]),
   )
-  assert.deepEqual(lanes, { fix: ['critical', 'critical'], bg: ['low', 'normal'], dflt: ['high', 'high'] })
+  assert.deepEqual(lanes, {
+    fix: ['critical', 'critical'],
+    bg: ['low', 'normal'],
+    dflt: ['high', 'high'],
+  })
   writeFileSync(dag, JSON.stringify([{ stream: 'x', promptFile: brief, priority: 'urgent' }]))
   const badDag = cli(['--dag', dag, '--dry-run'])
   assert.equal(badDag.status, 2)
@@ -127,18 +170,44 @@ test('run-batch (real process): saturated --max-parallel 1 starts P0 > P1 > P2 >
   const jobs = join(dir, 'jobs.json')
   writeFileSync(
     jobs,
-    JSON.stringify([job('bg', 'P3'), job('feat'), job('fix', 'p0'), job('cut', 'high'), job('feat2', 'p2')]),
+    JSON.stringify([
+      job('bg', 'P3'),
+      job('feat'),
+      job('fix', 'p0'),
+      job('cut', 'high'),
+      job('feat2', 'p2'),
+    ]),
   )
   const env = { ...process.env, KOVO_POOL_OFF: '1', CI: '' }
   const run = (file: string) =>
-    spawnSync(process.execPath, [RUN_BATCH, '--pool', 'off', '--max-parallel', '1', '--log-dir', join(dir, 'logs'), '--jobs-file', file], {
-      cwd: dir,
-      env,
-      encoding: 'utf8',
-    })
+    spawnSync(
+      process.execPath,
+      [
+        RUN_BATCH,
+        '--pool',
+        'off',
+        '--max-parallel',
+        '1',
+        '--log-dir',
+        join(dir, 'logs'),
+        '--jobs-file',
+        file,
+      ],
+      {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+      },
+    )
   const r = run(jobs)
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  assert.deepEqual(readFileSync(order, 'utf8').trim().split('\n'), ['fix', 'cut', 'feat', 'feat2', 'bg'])
+  assert.deepEqual(readFileSync(order, 'utf8').trim().split('\n'), [
+    'fix',
+    'cut',
+    'feat',
+    'feat2',
+    'bg',
+  ])
 
   writeFileSync(jobs, JSON.stringify([job('x', 'p7')]))
   const bad = run(jobs)
@@ -156,10 +225,19 @@ function fakeLedger(pool: { free: number }) {
       if (nodes.length && pool.free > 0) {
         pool.free--
         placed.push(job.name)
-        return { decision: { action: 'place', node: nodes[0].name }, lease: { id: job.name }, activeLeases: 1 }
+        return {
+          decision: { action: 'place', node: nodes[0].name },
+          lease: { id: job.name },
+          activeLeases: 1,
+        }
       }
       return {
-        decision: { action: 'wait', reason: 'pool_saturated', bestNode: nodes[0]?.name, bestHeadroom: 0 },
+        decision: {
+          action: 'wait',
+          reason: 'pool_saturated',
+          bestNode: nodes[0]?.name,
+          bestHeadroom: 0,
+        },
         lease: null,
         activeLeases: 1,
       }
@@ -170,7 +248,8 @@ function fakeLedger(pool: { free: number }) {
 const VIEW = [{ name: 'n1' }]
 
 function boards(t: TestContext, dir: string | null, now: () => number, boostMs = 20 * MIN) {
-  const make = () => adm.createAdmissionBoard({ env: {}, dir, now, boostMs, stderr: process.stderr })
+  const make = () =>
+    adm.createAdmissionBoard({ env: {}, dir, now, boostMs, stderr: process.stderr })
   const all = [make(), make(), make(), make()]
   t.after(() => all.forEach(b => b.close()))
   return all
@@ -178,7 +257,8 @@ function boards(t: TestContext, dir: string | null, now: () => number, boostMs =
 
 for (const store of ['process-local', 'file-backed'] as const) {
   test(`saturated pool admits P0/P1 before P2/P3 across concurrent batches (${store} board)`, t => {
-    const dir = store === 'file-backed' ? join(tempDir(t, 'kovo-fleet-lane-board-'), 'waiters') : null
+    const dir =
+      store === 'file-backed' ? join(tempDir(t, 'kovo-fleet-lane-board-'), 'waiters') : null
     let clock = 0
     const [b3, b2, b1, b0] = boards(t, dir, () => clock)
     const pool = { free: 0 }
@@ -190,21 +270,34 @@ for (const store of ['process-local', 'file-backed'] as const) {
       p0: { name: 'fix', priority: 'critical', pendingSince: 0 },
     }
     // Saturated: every batch's job posts itself on the shared board (lower lanes probe first).
-    for (const [b, j] of [[b3, jobs.p3], [b2, jobs.p2], [b1, jobs.p1], [b0, jobs.p0]] as const)
+    for (const [b, j] of [
+      [b3, jobs.p3],
+      [b2, jobs.p2],
+      [b1, jobs.p1],
+      [b0, jobs.p0],
+    ] as const)
       assert.equal(adm.admitPending(ledger, j, VIEW, b).decision.action, 'wait')
     if (dir) assert.equal(readdirSync(dir).length, 4, 'one waiter file per job')
 
     // One slot frees; the P3 / P2 / P1 batches re-probe FIRST yet yield to the waiting P0.
     pool.free = 1
     clock = 5 * MIN
-    for (const [b, j] of [[b3, jobs.p3], [b2, jobs.p2], [b1, jobs.p1]] as const) {
+    for (const [b, j] of [
+      [b3, jobs.p3],
+      [b2, jobs.p2],
+      [b1, jobs.p1],
+    ] as const) {
       const { decision } = adm.admitPending(ledger, j, VIEW, b)
       assert.equal(decision.reason, adm.PRIORITY_YIELD_REASON, j.name)
       assert.equal(decision.behind, 'fix:critical')
     }
     assert.equal(adm.admitPending(ledger, jobs.p0, VIEW, b0).decision.action, 'place')
     // Next slot: P1 next, then P2, then P3.
-    for (const [winner, b] of [[jobs.p1, b1], [jobs.p2, b2], [jobs.p3, b3]] as const) {
+    for (const [winner, b] of [
+      [jobs.p1, b1],
+      [jobs.p2, b2],
+      [jobs.p3, b3],
+    ] as const) {
       pool.free = 1
       if (winner !== jobs.p3) {
         const { decision } = adm.admitPending(ledger, jobs.p3, VIEW, b3)
@@ -224,15 +317,37 @@ test('a lightweight job never yields; nodes a P0 does not wait on stay open; dea
   const ledger = fakeLedger(pool)
   adm.admitPending(ledger, { name: 'fix', priority: 'critical', pendingSince: 0 }, VIEW, high)
   pool.free = 2
-  const light = adm.admitPending(ledger, { name: 'ops', priority: 'low', lightweight: true, pendingSince: 0 }, VIEW, low)
+  const light = adm.admitPending(
+    ledger,
+    { name: 'ops', priority: 'low', lightweight: true, pendingSince: 0 },
+    VIEW,
+    low,
+  )
   assert.equal(light.decision.action, 'place')
-  const other = adm.admitPending(ledger, { name: 'bg', priority: 'low', pendingSince: 0 }, [{ name: 'n2' }], low)
+  const other = adm.admitPending(
+    ledger,
+    { name: 'bg', priority: 'low', pendingSince: 0 },
+    [{ name: 'n2' }],
+    low,
+  )
   assert.equal(other.decision.action, 'place', 'only contested nodes are yielded')
 
-  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
-  const ghost = { owner: 'ghost', pid: Number(dead.stdout), job: 'gone', priority: 'critical', since: 0, nodes: ['n9'] }
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+    encoding: 'utf8',
+  })
+  const ghost = {
+    owner: 'ghost',
+    pid: Number(dead.stdout),
+    job: 'gone',
+    priority: 'critical',
+    since: 0,
+    nodes: ['n9'],
+  }
   writeFileSync(join(dir, 'ghost.gone.json'), JSON.stringify(ghost))
-  assert.equal(low.contested({ name: 'bg', priority: 'low', pendingSince: 0 }, [{ name: 'n9' }]), null)
+  assert.equal(
+    low.contested({ name: 'bg', priority: 'low', pendingSince: 0 }, [{ name: 'n9' }]),
+    null,
+  )
   assert.ok(!readdirSync(dir).includes('ghost.gone.json'), 'reader pruned the dead waiter')
 })
 
@@ -245,7 +360,10 @@ test('age boost: one lane per interval, never above P0; a long-waiting P3 stops 
   assert.equal(agedPriority('normal', 10 * 60 * MIN, 0), 'normal', '0 disables the boost')
   assert.equal(priorityAgeBoostMs({}), B, 'default 20m')
   assert.equal(priorityAgeBoostMs({ KOVO_PRIORITY_AGE_BOOST_SEC: '60' }), MIN)
-  assert.throws(() => priorityAgeBoostMs({ KOVO_PRIORITY_AGE_BOOST_SEC: 'soon' }), /non-negative integer/)
+  assert.throws(
+    () => priorityAgeBoostMs({ KOVO_PRIORITY_AGE_BOOST_SEC: 'soon' }),
+    /non-negative integer/,
+  )
 
   // Ordering inside one batch: a P3 pending for 41m (-> P1) outranks a fresh P2 but not a fresh P0.
   const now = 41 * MIN
@@ -257,7 +375,10 @@ test('age boost: one lane per interval, never above P0; a long-waiting P3 stops 
     ],
     { nowMs: now, boostMs: B },
   )
-  assert.deepEqual(ordered.map((j: { name: string }) => j.name), ['fresh-p0', 'old-p3', 'fresh-p2'])
+  assert.deepEqual(
+    ordered.map((j: { name: string }) => j.name),
+    ['fresh-p0', 'old-p3', 'fresh-p2'],
+  )
 
   // Across batches: a P0 flood keeps re-posting fresh waiters; the P3 yields until it has aged to P0 (60m).
   let clock = 0
@@ -269,17 +390,29 @@ test('age boost: one lane per interval, never above P0; a long-waiting P3 stops 
   pool.free = 1
   for (clock = 0; clock < 60 * MIN; clock += 10 * MIN) {
     highB.wait({ name: 'fix', priority: 'critical', pendingSince: clock }, VIEW)
-    assert.equal(adm.admitPending(ledger, bg, VIEW, lowB).decision.reason, adm.PRIORITY_YIELD_REASON, `t=${clock / MIN}m`)
+    assert.equal(
+      adm.admitPending(ledger, bg, VIEW, lowB).decision.reason,
+      adm.PRIORITY_YIELD_REASON,
+      `t=${clock / MIN}m`,
+    )
   }
   clock = 60 * MIN
   highB.wait({ name: 'fix', priority: 'critical', pendingSince: clock }, VIEW)
-  assert.equal(adm.admitPending(ledger, bg, VIEW, lowB).decision.action, 'place', 'aged P3 ties P0: no more yielding')
+  assert.equal(
+    adm.admitPending(ledger, bg, VIEW, lowB).decision.action,
+    'place',
+    'aged P3 ties P0: no more yielding',
+  )
 })
 
 test('merge-train age boost: a P3 ticket waiting 40m outranks a fresh P2; aged tickets cap at P0', t => {
   const dir = tempDir(t, 'kovo-fleet-lane-mt-')
   const env = { ...process.env, KOVO_STATE_DIR: dir }
-  const run = (name: string, tickets: Array<[string, number, string | undefined]>, boostSec?: string) => {
+  const run = (
+    name: string,
+    tickets: Array<[string, number, string | undefined]>,
+    boostSec?: string,
+  ) => {
     const file = join(dir, `${name}.json`)
     for (const [branch, minute, priority] of tickets) {
       const now = () => new Date(Date.UTC(2026, 11, 11, 0, minute, 0)).toISOString()
@@ -287,17 +420,41 @@ test('merge-train age boost: a P3 ticket waiting 40m outranks a fresh P2; aged t
     }
     const e = boostSec === undefined ? env : { ...env, KOVO_PRIORITY_AGE_BOOST_SEC: boostSec }
     const dequeue = (): string[] =>
-      (q.dequeueReadyBatch({ file, soloSlots: 4, env: e }) as Array<{ branch: string }>).map(c => c.branch).sort()
+      (q.dequeueReadyBatch({ file, soloSlots: 4, env: e }) as Array<{ branch: string }>)
+        .map(c => c.branch)
+        .sort()
     return dequeue
   }
-  const aged = run('aged', [['agents/bg', 0, 'p3'], ['agents/feat', 40, 'P2']])
+  const aged = run('aged', [
+    ['agents/bg', 0, 'p3'],
+    ['agents/feat', 40, 'P2'],
+  ])
   assert.deepEqual(aged(), ['agents/bg'], 'P3 aged 40m -> P1 lane beats a fresh P2')
   assert.deepEqual(aged(), ['agents/feat'])
 
-  const off = run('off', [['agents/bg', 0, 'p3'], ['agents/feat', 40, 'P2']], '0')
+  const off = run(
+    'off',
+    [
+      ['agents/bg', 0, 'p3'],
+      ['agents/feat', 40, 'P2'],
+    ],
+    '0',
+  )
   assert.deepEqual(off(), ['agents/feat'], 'KOVO_PRIORITY_AGE_BOOST_SEC=0 disables the boost')
 
-  const capped = run('capped', [['agents/bg', 0, 'p3'], ['agents/fix', 59, 'p0'], ['agents/cut', 59, 'p1']], '600')
-  assert.deepEqual(capped(), ['agents/bg', 'agents/fix'], 'aged P3 joins the P0 lane, never above it')
+  const capped = run(
+    'capped',
+    [
+      ['agents/bg', 0, 'p3'],
+      ['agents/fix', 59, 'p0'],
+      ['agents/cut', 59, 'p1'],
+    ],
+    '600',
+  )
+  assert.deepEqual(
+    capped(),
+    ['agents/bg', 'agents/fix'],
+    'aged P3 joins the P0 lane, never above it',
+  )
   assert.deepEqual(capped(), ['agents/cut'])
 })

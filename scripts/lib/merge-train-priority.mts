@@ -55,7 +55,9 @@ export function parseTicketPriority(raw: unknown): TicketPriority | null {
 export const DEFAULT_PRIORITY_AGE_BOOST_MS = 20 * 60_000
 
 /** `KOVO_PRIORITY_AGE_BOOST_SEC` (non-negative integer seconds; 0 disables the boost) in ms. Invalid -> throws. */
-export function priorityAgeBoostMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
+export function priorityAgeBoostMs(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
   const raw = env.KOVO_PRIORITY_AGE_BOOST_SEC
   if (raw === undefined || raw.trim() === '') return DEFAULT_PRIORITY_AGE_BOOST_MS
   if (!/^\d{1,7}$/.test(raw.trim()))
@@ -74,7 +76,11 @@ export function effectiveRank(priority: TicketPriority, waitedMs: number, boostM
 }
 
 /** Lane of `effectiveRank`. */
-export function agedPriority(priority: TicketPriority, waitedMs: number, boostMs: number): TicketPriority {
+export function agedPriority(
+  priority: TicketPriority,
+  waitedMs: number,
+  boostMs: number,
+): TicketPriority {
   return TICKET_PRIORITIES[effectiveRank(priority, waitedMs, boostMs)]
 }
 
