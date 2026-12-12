@@ -45,6 +45,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   attacker_already_entitled: true,
   attacker_minted_canary: true,
   attacker_prior_reflection: true,
+  // BH94 identity_binding: an attacker write besides F lands between the control and R (non-binding visibility cause).
+  attacker_write_in_control_window: true,
   // C-BIND-2D auth_state_machine: N / R decode to another operation than T / B.
   auth_state_machine_control_operation_unbound: true,
   auth_state_machine_readback_operation_unbound: true,

@@ -101,7 +101,7 @@ export function settleTemporalSameSurface(
     )
   }
   const arm = (role: TemporalRole): RecordedRoundExchange => arms.get(role)!
-  const sealed = (role: TemporalRole) => sealRoundExchange(core, arm(role))
+  const sealed = (role: TemporalRole) => sealRoundExchange(core, state, arm(role))
   const baseline = arm('baselineAuthRead')
   const verdict = core.kernel.evaluateUniversalImpact({
     oracle: FAMILY,
