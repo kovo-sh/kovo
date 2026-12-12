@@ -109,6 +109,21 @@ export async function replayFreshSecondPair(
 }
 
 /**
+ * `rec`'s `sqlBreakout` re-aimed at an untried `style`. A quoted style cannot carry a comment-free `closeParens` frame
+ * (the kernel mint refuses it: the query's trailing quote can never rebalance a closed paren), so a numeric round's
+ * explicit empty tail is dropped there and the quoted style's default `--` tail applies; every other frame is kept.
+ */
+function untriedStyleFrame(
+  style: BooleanPairStyle,
+  sqlBreakout: SqlBooleanBreakout | undefined,
+): PairFrame {
+  if (style === 'numeric' || sqlBreakout?.commentTail !== '' || !sqlBreakout.closeParens)
+    return { style, sqlBreakout }
+  const { commentTail: _emptyTail, ...commented } = sqlBreakout
+  return { style, sqlBreakout: commented }
+}
+
+/**
  * The comment-free quote-balanced twin of a comment-tailed quoted frame (`sqlBreakout.commentTail: ''`, castType
  * kept): the query's own trailing quote closes the last operand, so a comment never swallows trailing SQL (e.g. a
  * bound `LIMIT ?` placeholder after the quoted filter). `null` for numeric styles, frames that are already
@@ -124,7 +139,7 @@ function quoteBalancedFrame({ style, sqlBreakout }: PairFrame): PairFrame | null
 /**
  * `identical_error_envelopes` on a 2xx baseline: the minted boolean frame broke the statement for both arms (a
  * quote style on a numeric slot, or a `--` tail swallowing trailing SQL). For each `ALLOWED_BOOLEAN_STYLES` style the
- * round never sent and the pair's `baseValue` admits (same sqlBreakout), then the recorded comment-tailed quoted
+ * round never sent and the pair's `baseValue` admits (`untriedStyleFrame`), then the recorded comment-tailed quoted
  * style's quote-balanced frame (`quoteBalancedFrame`), mint TWO fresh host pairs (same baseValue / param, one per
  * replayed pair) and replay both recorded arms nested (`tA fA fB tB`) with only the arm handles swapped; the caller
  * settles each frame through the same untouched kernel. `booleanOperands` arms (no style) yield nothing.
@@ -142,7 +157,7 @@ export async function* untriedBooleanStyleReplays(
   for (const style of ALLOWED_BOOLEAN_STYLES as ReadonlySet<BooleanPairStyle>) {
     if (tried.has(style) || booleanPairBaseValueRejection(rec.pair.baseValue, style) !== null)
       continue
-    frames.push({ label: style, frame: { style, sqlBreakout: rec.pair.sqlBreakout } })
+    frames.push({ label: style, frame: untriedStyleFrame(style, rec.pair.sqlBreakout) })
   }
   const balanced = quoteBalancedFrame(recordedFrame(rec))
   if (

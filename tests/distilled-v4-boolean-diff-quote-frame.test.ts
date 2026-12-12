@@ -367,6 +367,17 @@ describe('untriedBooleanStyleReplays yields the quote-balanced frame after a com
     const parens = recordedPairReplay('single_quote', { closeParens: ')', commentTail: '--' }).ctx
     assert.deepEqual(await replayLabels(parens), ['numeric', 'double_quote'])
   })
+
+  it('a numeric comment-free closeParens round replays quoted styles with the default `--` tail, never throwing', async () => {
+    const { ctx, state } = recordedPairReplay('numeric', { closeParens: ')', commentTail: '' })
+    assert.deepEqual(await replayLabels(ctx), ['single_quote', 'double_quote'])
+    for (const bp of state.booleanPairs.slice(1)) {
+      assert.deepEqual(bp.pair.sqlBreakout, { closeParens: ')' })
+      assert.ok(bp.pair.trueSuffix.endsWith('--'), bp.pair.trueSuffix)
+      assert.deepEqual(verifyHostBooleanPairShape(bp.pair), { ok: true })
+    }
+    assert.equal(state.booleanPairs.length, 1 + 2 * 2)
+  })
 })
 
 /**
