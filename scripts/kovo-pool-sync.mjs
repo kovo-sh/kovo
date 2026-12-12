@@ -37,7 +37,8 @@
  * Root deps (scripts/lib/pool-sync-deps.mts): when the synced commit has a root `package-lock.json`, a converged
  * guardian checkout runs that module's CLI remotely: lockfile SHA-256 == the coordinator's (at the synced sha), the
  * shared `node_modules/.kovo-pool-join-lock.sha256` stamp, and every declared root package installed. `--check` ->
- * `drift` + `root_deps_<reason>`; a sync run repairs under flock (`npm ci --ignore-scripts`) -> `root_deps_installed`.
+ * `drift` + `root_deps_<reason>`; a sync run repairs -> `root_deps_installed`, waiting on the sync's detached install
+ * (one lock, one `npm ci` command per tree) and skipping `npm ci` when that install already converged the tree.
  *
  * `--check` never writes to a node (it reads, plus the product load check). Remote stderr and raw output are
  * never echoed; only structured state codes are reported.

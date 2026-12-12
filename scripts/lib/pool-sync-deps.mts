@@ -8,9 +8,11 @@
  * (`node_modules/<name>/package.json`; callers pass the root package.json's declared dependencies) is installed.
  *
  * Repair (`--repair`) runs only on stamp / sentinel / node_modules drift, never on a lockfile mismatch (that is repo
- * drift: the git sync owns it): `npm ci --ignore-scripts --no-audit --no-fund` (under `sandbox-dev` when on PATH)
- * holding `flock <git-dir>/kovo-root-deps.lock`, then the lockfile hash is re-verified unchanged, the stamp is
- * written atomically, and parity is re-checked. One `ROOT_DEPS_RESULT=<json>` line reports the outcome (npm output
+ * drift: the git sync owns it). It is the same installer as sync-remote-main.mjs's detached install: ONE command
+ * (`REMOTE_NPM_CI_SH`, = pool-join.sh step 3) under ONE lock (the `NPM_INSTALL_LOCK` mkdir lock in the git dir), so a
+ * coordinator repair right after a sync never runs a second `npm ci` in the same tree. Under the lock parity is
+ * re-checked first (a sync install that held it may already have converged the tree); otherwise `npm ci` runs, the
+ * lockfile hash is re-verified unchanged, the stamp is written atomically, and parity is re-checked. One `ROOT_DEPS_RESULT=<json>` line reports the outcome (npm output
  * goes to `<git-dir>/kovo-pool-sync-root-deps.log`, never to stdout).
  *
  * CLI: node scripts/lib/pool-sync-deps.mts [--repair] [--expected-hash <sha256>] [--sentinel <pkg>]...
@@ -19,16 +21,17 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  accessSync,
   closeSync,
-  constants,
   existsSync,
+  mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  rmdirSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 import { REMOTE_PATH_PREFIX, remoteDirExpr } from './kovo-paths.mts'
 import { shellQuote } from './pool-remote-run.mts'
 
@@ -36,7 +39,19 @@ const ROOT_LOCK_FILE = 'package-lock.json'
 /** pool-join.sh's root lockfile stamp (sha256 of package-lock.json); every root installer refreshes it. */
 export const ROOT_DEPS_STAMP = join('node_modules', '.kovo-pool-join-lock.sha256')
 export const ROOT_DEPS_RESULT_MARKER = 'ROOT_DEPS_RESULT='
-const ROOT_NPM_CI_ARGS = ['ci', '--ignore-scripts', '--no-audit', '--no-fund'] as const
+/**
+ * The ONE remote `npm ci` (pool-join.sh step 3 runs the same): `sandbox-dev` isolates lifecycle scripts when present,
+ * otherwise they are disabled. sync-remote-main.mjs runs it per lockfile dir; repair runs it for the root.
+ */
+export const REMOTE_NPM_CI_SH =
+  'if command -v sandbox-dev >/dev/null 2>&1; then sandbox-dev npm ci --no-audit --no-fund; ' +
+  'else npm ci --ignore-scripts --no-audit --no-fund; fi'
+/** The ONE install lock: an mkdir lock directory in the checkout's git dir, held around every `npm ci` in the tree. */
+export const NPM_INSTALL_LOCK = 'kovo-sync-npm.lock'
+/** kovo-cap: physical: a lock directory older than this belongs to a dead holder and is stolen (both installers). */
+export const NPM_INSTALL_LOCK_STALE_MIN = 30
+/** kovo-cap: physical: poll period while a peer installer holds the lock. */
+const NPM_INSTALL_LOCK_POLL_MS = 250
 const SHA256_RE = /^[0-9a-f]{64}$/
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/
 export const ROOT_DEPS_CLI = 'scripts/lib/pool-sync-deps.mts'
@@ -166,49 +181,86 @@ export function checkRootDepsParity(input: RootDepsInput): RootDepsParity {
   return { status: 'pass', hash, sentinels: sentinels.length }
 }
 
-function onPath(bin: string): boolean {
-  return (process.env.PATH ?? '').split(delimiter).some(dir => {
-    try {
-      accessSync(join(dir, bin), constants.X_OK)
-      return true
-    } catch {
-      return false // not in this PATH entry: keep looking
-    }
-  })
+const sleepMs = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+const errCode = (e: unknown): unknown => (e instanceof Error ? Reflect.get(e, 'code') : undefined)
+
+/** Lock-directory age in ms; 0 when it vanished between mkdir and stat (the holder released: retry at once). */
+function lockAgeMs(lockDir: string): number {
+  try {
+    return Date.now() - statSync(lockDir).mtimeMs
+  } catch (e) {
+    if (errCode(e) === 'ENOENT') return 0
+    throw e
+  }
 }
 
-/** Lockfile-exact install under flock, then stamp + re-check. Never runs on lockfile (repo) drift. */
+/**
+ * Wait for, then take, the shared install lock (same mkdir protocol as sync-remote-main's detached install, which
+ * skips when it is held). Bounded by staleness: a holder older than `NPM_INSTALL_LOCK_STALE_MIN` is stolen.
+ */
+function acquireInstallLock(lockDir: string): () => void {
+  for (;;) {
+    try {
+      mkdirSync(lockDir)
+      return () => rmdirSync(lockDir)
+    } catch (e) {
+      if (errCode(e) !== 'EEXIST') throw e
+    }
+    const age = lockAgeMs(lockDir)
+    if (age > NPM_INSTALL_LOCK_STALE_MIN * 60_000) rmdirSync(lockDir)
+    else if (age > 0) sleepMs(NPM_INSTALL_LOCK_POLL_MS)
+  }
+}
+
+/** Lockfile-exact install under the shared install lock, then stamp + re-check. Never runs on lockfile drift. */
 function repairRootDeps(input: RootDepsInput): RootDepsResult {
   const before = checkRootDepsParity(input)
-  const done = (action: RootDepsAction, error: string | null = null): RootDepsResult => ({
-    action,
-    before,
-    after: action === 'none' || action === 'refused' ? before : checkRootDepsParity(input),
-    error,
-  })
+  const done = (
+    action: RootDepsAction,
+    error: string | null = null,
+    after: RootDepsParity = action === 'none' || action === 'refused'
+      ? before
+      : checkRootDepsParity(input),
+  ): RootDepsResult => ({ action, before, after, error })
+  const refusal = (p: RootDepsParity): string | null =>
+    p.status === 'drift' && (!isRepairableDrift(p.reason) || p.hash === null)
+      ? `root_deps_${p.reason}`
+      : null
   if (before.status === 'pass') return done('none')
-  if (!isRepairableDrift(before.reason) || before.hash === null)
-    return done('refused', `root_deps_${before.reason}`)
-  if (!onPath('flock')) return done('failed', 'flock_missing')
+  const refusedBefore = refusal(before)
+  if (refusedBefore !== null) return done('refused', refusedBefore)
   const gd = spawnSync('git', ['-C', input.repoDir, 'rev-parse', '--absolute-git-dir'], {
     encoding: 'utf8',
   })
   if (gd.status !== 0) return done('failed', 'git_dir_unresolved')
   const gitDir = gd.stdout.trim()
-  const npm = onPath('sandbox-dev') ? ['sandbox-dev', 'npm'] : ['npm']
-  const log = openSync(join(gitDir, 'kovo-pool-sync-root-deps.log'), 'w', 0o600)
-  let r: ReturnType<typeof spawnSync>
+  const release = acquireInstallLock(join(gitDir, NPM_INSTALL_LOCK))
   try {
-    const argv = [join(gitDir, 'kovo-root-deps.lock'), ...npm, ...ROOT_NPM_CI_ARGS]
-    r = spawnSync('flock', argv, { cwd: input.repoDir, stdio: ['ignore', log, log] })
+    // A peer install (a sync's detached `npm ci`) may have held the lock and converged the tree meanwhile.
+    const held = checkRootDepsParity(input)
+    if (held.status === 'pass') return done('none', null, held)
+    const refusedHeld = refusal(held)
+    if (refusedHeld !== null) return done('refused', refusedHeld, held)
+    const log = openSync(join(gitDir, 'kovo-pool-sync-root-deps.log'), 'w', 0o600)
+    let r: ReturnType<typeof spawnSync>
+    try {
+      r = spawnSync('sh', ['-c', REMOTE_NPM_CI_SH], {
+        cwd: input.repoDir,
+        stdio: ['ignore', log, log],
+      })
+    } finally {
+      closeSync(log)
+    }
+    if (r.error || r.status !== 0) return done('failed', `npm_ci_exit_${r.status ?? 'spawn'}`)
+    if (computeRootLockHash(input.repoDir) !== held.hash) return done('failed', 'lock_mutated')
+    const stamp = join(input.repoDir, ROOT_DEPS_STAMP)
+    writeFileSync(`${stamp}.tmp`, `${held.hash}\n`)
+    renameSync(`${stamp}.tmp`, stamp)
   } finally {
-    closeSync(log)
+    release()
   }
-  if (r.error || r.status !== 0) return done('failed', `npm_ci_exit_${r.status ?? 'spawn'}`)
-  if (computeRootLockHash(input.repoDir) !== before.hash) return done('failed', 'lock_mutated')
-  const stamp = join(input.repoDir, ROOT_DEPS_STAMP)
-  writeFileSync(`${stamp}.tmp`, `${before.hash}\n`)
-  renameSync(`${stamp}.tmp`, stamp)
   const result = done('installed')
   return result.after.status === 'pass' ? result : { ...result, error: 'unverified_after_install' }
 }
