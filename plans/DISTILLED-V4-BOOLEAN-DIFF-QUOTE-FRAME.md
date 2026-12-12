@@ -23,3 +23,18 @@ quote-parity-checked clean twin `0` FP, forged unbalanced / re-closed / operator
 `verifyHostBooleanPairShape`). Corpus: `r305-distilled-v4-quote-frame-asymmetry-fp` (quote-balanced true arm vs
 re-closed comment-tailed false arm on the clean twin; `query_differential` rejects `operand_token_asymmetry`, the
 receipt path `proof_receipt/none:receipt_unbuildable`).
+
+## Host wiring (follow-up on the same ID)
+
+`prove-query-diff-replays.ts` (`untriedBooleanStyleReplays`): when a comment-tailed quoted round (default `…'--` or an
+explicit non-empty `commentTail`) settles `identical_error_envelopes` on a 2xx baseline — e.g. a quoted filter followed
+by `ORDER BY … LIMIT ?`, where the comment swallows the bound placeholder — the host replays, after the untried styles
+(`numeric`, the other quote), the recorded style's comment-free quote-balanced frame (`sqlBreakout.commentTail: ''`,
+`castType` kept; skipped for `closeParens` frames, which cannot rebalance). Every frame mints two fresh pairs and
+settles through the same untouched kernel; the settlement hint labels it `<style> quote_balanced`.
+`prove-host-mints.ts`: the `booleanPair` usage text now asks for a real existing `baseValue` whose baseline returns
+non-empty rows (instead of a literal example) and lists `commentTail: ""`.
+
+Tests: `tests/distilled-v4-boolean-diff-quote-frame.test.ts` (replay frame order / shape / freshness, castType kept,
+no quote-balanced replay for numeric / comment-free / `closeParens` frames; loopback vulnerable quoted-`LIMIT ?` slot
+confirms only through the quote-balanced replay, clean twin `0` FP).

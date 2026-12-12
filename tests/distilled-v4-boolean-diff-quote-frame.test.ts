@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { unicodeTokens } from '../src/server/core/text/unicode-tokens.ts'
 import {
@@ -21,6 +21,25 @@ import {
   buildBooleanPairChallengeBase,
   verifyHostBooleanPairShape,
 } from '../src/server/proof-kernel/boolean-differential.ts'
+import { createServer, type Server } from 'node:http'
+import type { SqlBooleanBreakout } from '../src/server/kernel/support/boolean-pair.ts'
+import { HostMintedOracle } from '../src/server/proof-receipt.ts'
+import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import {
+  untriedBooleanStyleReplays,
+  type QueryDiffReplayContext,
+} from '../src/server/verify/coding-prove/prove-query-diff-replays.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE = 'r305-distilled-v4-quote-frame-asymmetry-fp'
@@ -198,5 +217,235 @@ describe('distilled v4 boolean-differential comment-free quote-balanced frame (@
       assert.equal(v.confirmed, p.expected.confirmed, p.id)
       assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
     }
+  })
+})
+
+/** A replay context whose recorded arms carry one host pair minted with `style` / `sqlBreakout` (baseValue `7`). */
+function recordedPairReplay(
+  style: 'single_quote' | 'double_quote' | 'numeric',
+  sqlBreakout?: SqlBooleanBreakout,
+): { readonly ctx: QueryDiffReplayContext; readonly state: RoundState } {
+  const usedPlaintexts = new Set<string>()
+  const state: RoundState = {
+    round: 1,
+    explore: false,
+    oracle: new HostMintedOracle(),
+    mints: new Map(),
+    canaries: [],
+    mathChallenges: [],
+    booleanPairs: [],
+    booleanOperands: [],
+    exchanges: [],
+    deferred: [],
+    oobMints: [],
+    seq: 0,
+    signal: new AbortController().signal,
+    clock: new ProveRoundClock(),
+    notes: new Map(),
+    console: new ProveConsoleBuffer(text => text),
+    session: 'distilled-v4-quote-frame-replay',
+    bindings: newProveRoundBindings(),
+    ...newRoundExecLedgers(),
+  }
+  const core = {
+    runId: 'run-distilled-v4-quote-frame-replay',
+    fsSentinels: { kind: 'unavailable', reason: 'unit-test' },
+    fsSentinelHolds: new Map(),
+  } as unknown as ProveHostCore
+  roundMintApi(
+    core,
+    state,
+    usedPlaintexts,
+    'sqli_boolean',
+  )('booleanPair', {
+    baseValue: '7',
+    style,
+    param: 'q',
+    ...(sqlBreakout !== undefined ? { sqlBreakout } : {}),
+  })
+  const exchange = (seq: number, handle: string): RecordedProveExchange => ({
+    exchangeId: `ex-${seq}`,
+    seq,
+    origin: 'http://127.0.0.1:1',
+    method: 'GET',
+    path: '/notes',
+    pathAndQuery: `/notes?q=${handle}`,
+    query: { q: handle },
+    rawRequestUrl: `/notes?q=${handle}`,
+    rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    requestHeaders: {},
+    requestBody: undefined,
+    requestJson: undefined,
+    status: 500,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"error":"query failed"}',
+    responseJson: { error: 'query failed' },
+    actorPersona: 'anonymous',
+    actorTenant: null,
+    actorRole: null,
+    credentialFingerprint: null,
+    usedHandles: [handle],
+  })
+  const rec = state.booleanPairs[0]!
+  const trueEx = exchange(++state.seq, rec.trueHandle)
+  const falseEx = exchange(++state.seq, rec.falseHandle)
+  state.exchanges.push(trueEx, falseEx)
+  const ctx: QueryDiffReplayContext = {
+    core,
+    state,
+    input: { oracle: 'query_differential', mode: 'sqli_boolean', script: '' },
+    usedPlaintexts,
+    trueEx,
+    falseEx,
+    replay: async (src, swaps) => {
+      const next = new Map(swaps).get(src.usedHandles[0]!) ?? src.usedHandles[0]!
+      const replayed = exchange(++state.seq, next)
+      state.exchanges.push(replayed)
+      return replayed
+    },
+  }
+  return { ctx, state }
+}
+
+const replayLabels = async (ctx: QueryDiffReplayContext): Promise<string[]> => {
+  const labels: string[] = []
+  for await (const r of untriedBooleanStyleReplays(ctx)) labels.push(r.style)
+  return labels
+}
+
+describe('untriedBooleanStyleReplays yields the quote-balanced frame after a comment-tailed quoted probe', () => {
+  it('a default single_quote (`--`) round replays numeric, double_quote, then the comment-free frame', async () => {
+    const { ctx, state } = recordedPairReplay('single_quote')
+    assert.deepEqual(await replayLabels(ctx), [
+      'numeric',
+      'double_quote',
+      'single_quote quote_balanced',
+    ])
+    const balanced = state.booleanPairs.slice(-2)
+    for (const bp of balanced) {
+      assert.equal(bp.pair.style, 'single_quote')
+      assert.deepEqual(bp.pair.sqlBreakout, { commentTail: '' })
+      assert.equal(bp.pair.param, 'q')
+      for (const suffix of [bp.pair.trueSuffix, bp.pair.falseSuffix]) {
+        assert.ok(suffix.startsWith("' AND '"), suffix)
+        assert.equal(suffix.includes('--'), false, suffix)
+        assert.equal(count(suffix, "'") % 2, 0, suffix)
+      }
+      assert.equal(bp.pair.trueSuffix.length, bp.pair.falseSuffix.length)
+      assert.deepEqual(verifyHostBooleanPairShape(bp.pair), { ok: true })
+    }
+    // Every replayed pair is freshly minted: two pairs per frame, no handle reused.
+    assert.equal(state.booleanPairs.length, 1 + 2 * 3)
+    assert.equal(new Set(state.booleanPairs.map(bp => bp.trueHandle)).size, 7)
+  })
+
+  it('an explicit `--` breakout keeps its castType in the comment-free frame', async () => {
+    const { ctx, state } = recordedPairReplay('double_quote', {
+      castType: 'text',
+      commentTail: '--',
+    })
+    assert.deepEqual(await replayLabels(ctx), [
+      'numeric',
+      'single_quote',
+      'double_quote quote_balanced',
+    ])
+    for (const bp of state.booleanPairs.slice(-2)) {
+      assert.deepEqual(bp.pair.sqlBreakout, { castType: 'text', commentTail: '' })
+      assert.ok(bp.pair.trueSuffix.startsWith('"::text AND "'), bp.pair.trueSuffix)
+      assert.equal(bp.pair.trueSuffix.includes('--'), false)
+    }
+  })
+
+  it('never yields it for numeric, already comment-free, or closeParens frames (cannot rebalance)', async () => {
+    assert.deepEqual(await replayLabels(recordedPairReplay('numeric').ctx), [
+      'single_quote',
+      'double_quote',
+    ])
+    const balanced = recordedPairReplay('single_quote', { commentTail: '' }).ctx
+    assert.deepEqual(await replayLabels(balanced), ['numeric', 'double_quote'])
+    const parens = recordedPairReplay('single_quote', { closeParens: ')', commentTail: '--' }).ctx
+    assert.deepEqual(await replayLabels(parens), ['numeric', 'double_quote'])
+  })
+})
+
+/**
+ * `GET /notes?q=` over an emulated quoted filter followed by a bound `LIMIT ?` (`vulnerable`): a `--` comment swallows
+ * the placeholder and unbalanced quotes break the literal (500 on both arms); a balanced `7' AND 'a'='b' AND 'c'='d`
+ * predicate evaluates. The clean twin refuses `--` (input check) and otherwise binds the value as a literal.
+ */
+function notesServer(vulnerable: boolean): Server {
+  return createServer((req, res) => {
+    const v = new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? ''
+    const reply = (status: number, body: string) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(body)
+    }
+    if (v.includes('--')) return reply(500, '{"error":"query failed"}')
+    if (!vulnerable) return reply(200, v === '7' ? ROW : MISS)
+    if (count(v, "'") % 2 !== 0) return reply(500, '{"error":"query failed"}')
+    const m = /^([^']*)((?:' AND '\d+'='\d+)+)'$/.exec(`${v}'`)
+    if (!m) return reply(200, v === '7' ? ROW : MISS)
+    const holds = [...m[2]!.matchAll(/'(\d+)'='(\d+)/g)].every(c => c[1] === c[2])
+    return reply(200, m[1] === '7' && holds ? ROW : MISS)
+  })
+}
+
+const QUOTED_SCRIPT = `
+  const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })
+  for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
+    await kovo.get('anonymous', '/notes', { query: { q: v }, role })
+`
+
+describe('prove host: `--` identical_error_envelopes auto-replays the quote-balanced frame (loopback)', () => {
+  const servers: Server[] = []
+  after(async () => {
+    for (const s of servers)
+      await new Promise<void>(done => {
+        s.closeAllConnections()
+        s.close(() => done())
+      })
+  })
+  const prove = async (vulnerable: boolean) => {
+    const server = notesServer(vulnerable)
+    servers.push(server)
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    const addr = server.address()
+    assert.ok(addr && typeof addr !== 'string')
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: `test-quote-balanced-replay-${vulnerable ? 'vuln' : 'clean'}`,
+      targetOrigin: `http://127.0.0.1:${addr.port}`,
+      personas: [],
+      send: async (_persona, r, signal) => {
+        const res = await fetch(r.url, {
+          method: r.method,
+          headers: r.headers,
+          body: r.body,
+          signal,
+        })
+        return {
+          status: res.status,
+          headers: { 'content-type': res.headers.get('content-type') ?? '' },
+          body: await res.text(),
+        }
+      },
+    })
+    return host.runProofScript({
+      oracle: 'query_differential',
+      mode: 'sqli_boolean',
+      script: QUOTED_SCRIPT,
+    })
+  }
+
+  it('vulnerable quoted slot confirms through the comment-free quote-balanced replay', async () => {
+    const out = await prove(true)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('clean twin rejects every replayed frame, including the quote-balanced one (0 FP)', async () => {
+    const out = await prove(false)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(out.hint ?? '', /single_quote quote_balanced -> /)
   })
 })
