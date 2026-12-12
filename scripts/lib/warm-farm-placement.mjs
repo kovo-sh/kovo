@@ -124,7 +124,7 @@ export function reserveSlot({
   assertNoRemoteDockerHost(env)
   const caps = standingContainerCaps(topology ?? loadWarmFarmTopology({ env }))
   const now = leaseOpts.now ?? Date.now()
-  const select = ({ inflightByNode, lastPlacedAt, leases }) => {
+  const select = ({ inflightByNode, lastPlacedAt, leases, gateDemand }) => {
     const used = countSlotLeases(leases, jobKind)
     const open = nodes.filter(n => Math.max(used[n] ?? 0, localActive[n] ?? 0) < perNodeCap)
     if (open.length === 0) return { action: 'wait', reason: 'node_slots_full' }
@@ -135,7 +135,7 @@ export function reserveSlot({
     if (overCap.length > 0 && admitted.length === 0)
       return { action: 'wait', reason: 'standing_containers_over_cap', rejected: overCap }
     const pool = { nodes: withContainerReservations(admitted, leases, now) }
-    const d = selectNode(pool, jobKind, inflightByNode, { lastPlacedAt })
+    const d = selectNode(pool, jobKind, inflightByNode, { lastPlacedAt, gateDemand })
     return overCap.length > 0 ? { ...d, rejected: [...overCap, ...(d.rejected ?? [])] } : d
   }
   const lease = () => leaseSpec(jobKind, ttlMs)
