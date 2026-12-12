@@ -50,7 +50,7 @@ function fakeHost(probeVerdicts: Array<'alive' | 'dead' | 'inconclusive'> = []) 
     },
     registerSecret: () => {},
     event: kind => void events.push(kind),
-    probeAnonymous: async () => 401,
+    probeAnonymous: async () => ({ status: 401, redirect: null }),
     reauthSignal: () => new AbortController().signal,
     now: () => clock,
   }

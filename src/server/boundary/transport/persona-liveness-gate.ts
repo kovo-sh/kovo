@@ -4,10 +4,19 @@
  * request (no persona, no redirect following) answered non-`2xx` (401 / 403 / login redirect / ...). A route that
  * answers `2xx` anonymously (a public landing page or status endpoint) can never tell a dead session from a live one,
  * so it is recorded public for the run and never trusted. A failed anonymous probe proves nothing (not memoized).
+ * Every persona liveness probe runs through {@link PersonaLivenessGate.probe}: the same first-hop GET as its control,
+ * judged against it (a persona login redirect identical to the control's = a dead session).
  */
-import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
+import type {
+  CustodyHost,
+  LivenessFirstHop,
+  LivenessProbeOutcome,
+  LivenessTemplate,
+} from './persona-custody-host.ts'
 
-type GateVerdict = 'gated' | 'public'
+type GateVerdict =
+  | { readonly kind: 'public' }
+  | { readonly kind: 'gated'; readonly control: LivenessFirstHop }
 type GatePersona = { readonly personaKey: string; readonly handle: string }
 
 /** The custody's liveness stores the gate reads and re-points (`personaKey\0template` keys for the GET stores). */
@@ -19,31 +28,56 @@ export interface LivenessStores {
   readonly okGets: ReadonlyMap<string, LivenessTemplate>
 }
 
-/** Run-scoped memo `personaKey\0template -> gated | public` of anonymous liveness-witness controls. */
+/** Run-scoped memo `personaKey\0template -> gated (with its anonymous first hop) | public` of liveness controls. */
 export class PersonaLivenessGate {
   private readonly verdicts = new Map<string, GateVerdict>()
 
   /** The template was proven to answer `2xx` anonymously (never a witness for this persona in this run). */
   isPublic(personaKey: string, template: string): boolean {
-    return this.verdicts.get(`${personaKey}\0${template}`) === 'public'
+    return this.verdicts.get(`${personaKey}\0${template}`)?.kind === 'public'
   }
 
   /** `true` once an anonymous GET of `t` answered non-`2xx`; issues that probe at most once per verdict. */
   async gated(x: GatePersona, t: LivenessTemplate, host: CustodyHost): Promise<boolean> {
+    return (await this.control(x, t, host)) !== undefined
+  }
+
+  /**
+   * Persona liveness probe of an anonymously-gated template (`headers` = candidate persona headers, `null` = current
+   * ones), judged against the template's anonymous first hop; a public or unproven template is `inconclusive`.
+   */
+  async probe(
+    x: GatePersona,
+    t: LivenessTemplate,
+    headers: Record<string, string> | null,
+    host: CustodyHost,
+  ): Promise<LivenessProbeOutcome> {
+    const control = await this.control(x, t, host)
+    return control ? host.probe(t, headers, control) : 'inconclusive'
+  }
+
+  /** The anonymous first hop of a gated `t` (`undefined` = public or unproven); one probe per memoized verdict. */
+  private async control(
+    x: GatePersona,
+    t: LivenessTemplate,
+    host: CustodyHost,
+  ): Promise<LivenessFirstHop | undefined> {
     const key = `${x.personaKey}\0${t.template}`
     const known = this.verdicts.get(key)
-    if (known) return known === 'gated'
-    const status = await host.probeAnonymous(t)
-    if (status === null) return false
-    const verdict: GateVerdict = status >= 200 && status < 300 ? 'public' : 'gated'
+    if (known) return known.kind === 'gated' ? known.control : undefined
+    const control = await host.probeAnonymous(t)
+    if (control === null) return undefined
+    const { status } = control
+    const verdict: GateVerdict =
+      status >= 200 && status < 300 ? { kind: 'public' } : { kind: 'gated', control }
     this.verdicts.set(key, verdict)
-    if (verdict === 'public')
+    if (verdict.kind === 'public')
       host.event(
         'broker.persona_liveness_public_rejected',
         `Persona "${x.handle}" witness ${t.template} answers ${status} anonymously; never a liveness witness.`,
         { persona: x.handle, template: t.template, anonymousStatus: status },
       )
-    return verdict === 'gated'
+    return verdict.kind === 'gated' ? control : undefined
   }
 
   /** The first anonymously-gated template of `candidates` (caller order), or `undefined`. */

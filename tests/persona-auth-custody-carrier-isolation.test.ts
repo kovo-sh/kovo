@@ -44,7 +44,7 @@ function fakeHost(verdicts: Verdict[] = []) {
       probed.push(liveness.template)
       return verdicts.shift() ?? 'inconclusive'
     },
-    probeAnonymous: async () => 401,
+    probeAnonymous: async () => ({ status: 401, redirect: null }),
     registerSecret: () => {},
     event: (kind, _message, detail) => void events.push({ kind, detail }),
     reauthSignal: () => new AbortController().signal,
