@@ -32,6 +32,26 @@ export const REMOTE_SIGNAL_PID_WAIT_MS = PID_WAIT_TRIES * 500 + 5000
 export const timeoutCheckpointSubject = stream => `wip(${stream}): timeout-checkpoint`
 const resumeCheckpointSubject = stream => `wip(${stream}): resume-checkpoint before placement`
 
+/** check-agent-docs-author trailer value a Neon host checkpoint commit attests (branch-name independent). */
+export const AGENT_DOCS_AUTHOR_TRAILER = 'Agent-docs-author: gemini-4-neon'
+
+/**
+ * The ONE host checkpoint commit message builder: a job whose model authors agent docs (Gemini Neon) carries the
+ * attestation trailer on every host checkpoint (agy implement commit, resume checkpoint); other models never do.
+ */
+export function checkpointCommitMessage(subject, authorsAgentDocs) {
+  return authorsAgentDocs ? `${subject}\n\n${AGENT_DOCS_AUTHOR_TRAILER}` : subject
+}
+
+/** First trimmed stderr line of a failed git step (`exit=<code>` when the git runner reports no stderr). */
+const gitFailureDetail = r => {
+  const line = String(r.stderr ?? '')
+    .trim()
+    .split('\n')[0]
+    .trim()
+  return line || `exit=${r.code}`
+}
+
 // ---------------------------------------------------------------------------------------------
 // Remote SIGTERM rescue (pool-scheduler remote-exec)
 // ---------------------------------------------------------------------------------------------
@@ -182,19 +202,22 @@ export const WORKTREE_CHECKPOINT_EXCLUDES = Object.freeze([
 
 /**
  * Stage everything except `excludes` and commit it as `subject` (`--no-verify`, fallback identity).
- * `git(cwd, args) -> { code, stdout }`. -> `{ committed, error }` (error null when nothing to commit).
+ * `git(cwd, args) -> { code, stdout, stderr? }`. -> `{ committed, error, detail }` (error null when nothing to
+ * commit; detail = git's first stderr line of the failed step, null on success).
  */
 export function checkpointWorktree(wt, { subject, git, excludes = [] }) {
   const add = git(wt, ['add', '-A', '--', '.', ...excludes.map(p => `:(exclude)${p}`)])
-  if (add.code !== 0) return { committed: false, error: 'git-add-failed' }
-  if (git(wt, ['diff', '--cached', '--quiet']).code === 0) return { committed: false, error: null }
+  if (add.code !== 0)
+    return { committed: false, error: 'git-add-failed', detail: gitFailureDetail(add) }
+  if (git(wt, ['diff', '--cached', '--quiet']).code === 0)
+    return { committed: false, error: null, detail: null }
   const ident = git(wt, ['config', 'user.email']).stdout
     ? []
     : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']
   const c = git(wt, [...ident, 'commit', '--no-verify', '-q', '-m', subject])
   return c.code === 0
-    ? { committed: true, error: null }
-    : { committed: false, error: 'git-commit-failed' }
+    ? { committed: true, error: null, detail: null }
+    : { committed: false, error: 'git-commit-failed', detail: gitFailureDetail(c) }
 }
 
 /**
@@ -202,11 +225,12 @@ export function checkpointWorktree(wt, { subject, git, excludes = [] }) {
  * retry on a dirty worktree is not pinned local by `localPinReason`. Never for `--pool local` / dry runs.
  * `claim(stream)` -> `{ claim }` | `{ owner }` (probeRepairClaim): a stream whose repair claim another live
  * process holds is skipped (`RESUME_CHECKPOINT_SKIPPED_OWNED`), never committed into.
+ * `isDocsAuthor(model)` (dispatch-agy isGeminiAgentDocsAuthor) picks the agent-docs author trailer per job.
  */
 export function checkpointDirtyResumes(
   opts,
   ctx,
-  { branchPrefix, git, excludes, claim, say = () => {} },
+  { branchPrefix, git, excludes, claim, isDocsAuthor, say = () => {} },
 ) {
   if (opts.dryRun || opts.pool === 'local') return []
   const done = []
@@ -223,12 +247,16 @@ export function checkpointDirtyResumes(
     }
     let r
     try {
-      r = checkpointWorktree(wt, { subject: resumeCheckpointSubject(job.stream), git, excludes })
+      const subject = checkpointCommitMessage(
+        resumeCheckpointSubject(job.stream),
+        isDocsAuthor(job.model ?? ''),
+      )
+      r = checkpointWorktree(wt, { subject, git, excludes })
     } finally {
       probe.claim.release()
     }
     say(
-      `[kovo-dispatch] RESUME_AUTO_CHECKPOINT job=${job.stream} worktree=${wt} committed=${r.committed ? 1 : 0}${r.error ? ` reason=${r.error}` : ''}`,
+      `[kovo-dispatch] RESUME_AUTO_CHECKPOINT job=${job.stream} worktree=${wt} committed=${r.committed ? 1 : 0}${r.error ? ` reason=${r.error} detail=${JSON.stringify(r.detail)}` : ''}`,
     )
     done.push({ stream: job.stream, worktree: wt, ...r })
   }
