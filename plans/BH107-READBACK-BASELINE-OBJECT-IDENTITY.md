@@ -47,6 +47,11 @@
   again. Unit pin: `tests/dual-tenant-cross-org-transfer-baseline.test.ts`. The composite path never reaches a
   cross_org_transfer confirm (attacker provenance), so the corpus pins the same-class near-miss on the reachable path:
   `bh107-review5-header-variant-zero-delta-baseline-fp`.
+- **Sixth review round.** No veto weakened: every caller reads `hasBracketingBaselineDelta` either as an accept
+  conjunct or negated into a veto (`isRefusedMutationReadbackUnattributed`, `isUnverifiedTargetProbeStub`), and the
+  hydrate owner set reads `baselines` as on main. In-class pin added: a baseline whose opaque case-sensitive query value
+  differs from the readback's only in letter case (`bh107-review6-query-value-case-object-baseline-fp`, confirms on base, rejects now; the
+  identical-token twin still confirms).
 - **Follow-up (separate predicate, pre-existing on main): readback-to-target object binding.** BH107 binds the baseline
   to the readback. The readback is still bound to the write target by `isReadbackBoundToTarget`, whose
   `routeFamilyBinds` compares `:id` slots lowercased, ignores the query and headers, and whose entity-id fallback
