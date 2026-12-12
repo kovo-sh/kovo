@@ -55,3 +55,40 @@ The mandatory 4-lens read-only seam audit found two clean-twin false-positive pa
 
 - Shared-container detection and identity mentions are value-equality checks over observed leaves. A container or
   alias that never appears in the transcript stays undetected. A coincidental shared value fails closed (FN only).
+
+## C60 EvidenceView migration (stream `c59-evidence-view-migrate-and-cert`)
+
+C59's three new kernel files now read raw custody only through the landed S1d seal (`sealLiveEvidenceView`,
+`fact_exchanges` source, `legacy_host_window` custody), so `scripts/check-kernel-evidence-firewall.ts` reports zero
+findings for them without growing `scripts/evidence-view-pending.json`. None of them imports `host-window.ts` or reads
+`seq` / `requestJson` / `requestBody` / `responseBody` / `query`.
+
+- `scoped-capability-lattice.ts` exports `sealFactCustodyView` (one sealed view per fact set, shared by the lattice and
+  both oracles) and `quiesceRangeCovers`.
+- Order: `precedes(a, b)` is `view.order(a, b) === 'before'`. Under legacy host-window custody this is the same rule:
+  seq-only for wholly unstamped pairs, stamps for wholly stamped pairs, and never `before` for a mixed pair.
+- Window: `mayLieInWindow` is `FactCustodyView.mayLieIn`. A wholly unstamped window keeps exact parity
+  (`view.placeIn(...) === 'inside'`, so seq strictly inside). A wholly stamped window holds every arm that is not
+  `before` or `after` all cited arms. That is a superset of the old stamp hull. A partially stamped window, an unstamped
+  `x` against stamped arms, or an unsealed `x` (no response status) always lies inside it (fail closed).
+- `R1` mint order: the mints are listed in transcript order. Fact-graph integrity makes transcript order equal seq
+  order, so the old `seq` sort is unchanged.
+- Quiesce coverage: `[fromSeq, toSeq]` covers the transcript iff the transcript, bracketed by `fromSeq - 1` and
+  `toSeq + 1`, keeps the fact graph's strictly increasing non-negative integer seq integrity. Only the builder compares
+  seq. A bound that is negative or not an integer now fails closed. It used to be compared numerically.
+- Request bodies: raw wire text from `view.rawBodyText`, JSON-decoded locally. The operation dimension still goes
+  through `bindEvidence(operationRequirement(...))`. It is now fed the sealed wire text instead of the host's
+  pre-parsed `requestJson`. In both oracles, a body kept only pre-parsed (`pre_parsed_lossy`) or an unsealed exchange
+  makes `body` / `requestText` / `requestLeaves` / the operation binding unobserved. `sameTarget` is then false,
+  mentions count as present, and walks are exhausted: all fail closed.
+- Lattice exception: `requestMentions` reads a pre-parsed-only body through the fact graph's decoded `args`, the same
+  values `slotValues` already binds. It fails closed when that decode failed (`!decodeSucceeded`) or the exchange is
+  unsealed.
+- Response text: `view.rawBodyText(x, 'response')`. A truncated body is now `null`, so `served` is `null` and
+  `exchangeText` is `null` (fail closed). It used to compare or scan the cut text.
+- `scripts/evidence-binding-baseline.json`: `protocol-state-mass-premise.ts::assessMassPremise` now holds 3 raw
+  selections, not 2. The count went stale when `origin/main` was merged, and only the reason string's count changed.
+
+Residual: an unanswered (status `null`) exchange is not admitted by the seal. Its request can no longer be read for
+mentions, so it now counts as naming every id (fail closed). That is FN-only. A sealed request-plane accessor for
+unanswered exchanges would recover recall.

@@ -19,9 +19,19 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import type { FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
+import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
+import type {
+  FactExchange,
+  FactPredicateOutcome,
+  RawFactExchangeInput,
+} from '../fact-graph/types.ts'
+import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-import { precedes } from './host-window.ts'
+import type { RecordedRequest } from './evidence-binding.ts'
+import { readRequestWireBody, requestWireJson } from './typed-outcome.ts'
 import {
   assessCapabilityDominance,
   buildCapabilityLattice,
@@ -43,8 +53,7 @@ export const KERNEL_MAX_SCOPE_CELLS = 4096
 // kovo-cap: physical:SLOTS_PER_FACT — mirrors registered `MAX_SLOTS_PER_FACT`.
 export const KERNEL_MAX_SLOTS_PER_FACT = 256
 
-export type ScopedCapabilityFact = CapabilityFact &
-  Pick<FactExchange, 'args' | 'argSlots' | 'objectIds' | 'method'>
+export type ScopedCapabilityFact = CapabilityFact & FactExchange
 export type CapabilityScope =
   | { readonly kind: 'tenant_global' }
   | { readonly kind: 'resource'; readonly id: string }
@@ -65,6 +74,133 @@ export interface ScopedDominanceQuery {
   readonly superiorIds: readonly CustodyIdClaim[]
   /** principal_a-entitled ids (Self / entityCreatedByAttacker): minted by principal_a's own create only. */
   readonly inferiorEntitledIds: readonly CustodyIdClaim[]
+}
+
+/**
+ * A request body as the sealed view shows it: raw wire text (`json` = its JSON decode, `undefined` when not JSON), no
+ * body sent, a body kept only pre-parsed (`lossy`: never decoded by the view), or unobservable (unsealed exchange).
+ */
+export type SealedRequestBody =
+  | { readonly kind: 'wire'; readonly text: string; readonly json: unknown }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'lossy' }
+  | { readonly kind: 'unobserved' }
+
+/**
+ * C60 EvidenceView over one oracle's fact exchanges under `legacy_host_window` custody: wholly unstamped arms keep the
+ * completion-seq order, wholly stamped arms compare host stamps, a mixed comparison is unordered (never `before`). Raw
+ * custody fields are read only inside the seal; an exchange the seal does not admit (no response status) orders,
+ * decodes and binds nothing.
+ */
+export interface FactCustodyView {
+  /** `a` surely completed before `b` was sent. */
+  readonly before: (a: FactExchange, b: FactExchange) => boolean
+  /**
+   * BH83: `x` may have taken effect inside the window `open`..`close` whose other cited arms are `cited`. A wholly
+   * unstamped window holds only a sealed unstamped `x` strictly inside it; a partially stamped window, or a stamped one
+   * with an unstamped or unsealed `x`, holds it; a wholly stamped window holds every `x` not before or after all arms.
+   */
+  readonly mayLieIn: (
+    x: FactExchange,
+    open: FactExchange,
+    close: FactExchange,
+    cited: readonly FactExchange[],
+  ) => boolean
+  readonly requestPayload: (f: FactExchange) => SealedRequestBody
+  /** Complete raw response text (`''` = no body, or one kept only pre-parsed); `null` when cut or unobservable. */
+  readonly responseText: (f: FactExchange) => string | null
+  /** The sealed request as `bindEvidence` records it (`null` = body kept only pre-parsed, or unobservable). */
+  readonly recordedRequest: (f: FactExchange) => RecordedRequest | null
+}
+
+const CUSTODY_EPOCH = Object.freeze({ id: 'fact-transcript' })
+const NO_BODY: SealedRequestBody = Object.freeze({ kind: 'none' })
+const LOSSY_BODY: SealedRequestBody = Object.freeze({ kind: 'lossy' })
+const UNOBSERVED_BODY: SealedRequestBody = Object.freeze({ kind: 'unobserved' })
+/** The fact graph's own raw-wire request decode (same ceiling), so a sealed body reads as the builder decoded it. */
+const wireJson = (text: string): unknown =>
+  requestWireJson(readRequestWireBody(text, undefined), MAX_WIRE_BODY_CHARS)
+
+/** Seals `exchanges` (`null` when an empty, duplicate or unsequenced exchange id makes the seal refuse: fail closed). */
+export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCustodyView | null {
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'fact_exchanges',
+      epoch: CUSTODY_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges,
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
+  const refOf = (f: FactExchange): AttestedExchangeRef | null => {
+    const r = view.ref(f.exchangeId)
+    return 'kind' in r ? null : r
+  }
+  const before = (a: FactExchange, b: FactExchange): boolean => {
+    const [ra, rb] = [refOf(a), refOf(b)]
+    return ra !== null && rb !== null && view.order(ra, rb) === 'before'
+  }
+  const mayLieIn: FactCustodyView['mayLieIn'] = (x, open, close, cited) => {
+    const arms = [open, close, ...cited]
+    if (arms.every(c => c.hostOrder === null)) {
+      const [rx, ro, rc] = [refOf(x), refOf(open), refOf(close)]
+      if (x.hostOrder !== null || rx === null || ro === null || rc === null) return true
+      return view.placeIn(rx, { open: ro, close: rc }) === 'inside'
+    }
+    if (x.hostOrder === null || arms.some(c => c.hostOrder === null)) return true
+    return !arms.every(c => before(x, c)) && !arms.every(c => before(c, x))
+  }
+  const requestPayload = (f: FactExchange): SealedRequestBody => {
+    const r = refOf(f)
+    const text = r === null ? null : view.rawBodyText(r, 'request')
+    if (text === null) return UNOBSERVED_BODY
+    if ('kind' in text) {
+      if (text.suffix === 'envelope_absent') return NO_BODY
+      return text.suffix === 'pre_parsed_lossy' ? LOSSY_BODY : UNOBSERVED_BODY
+    }
+    const wire = view.read(text)
+    return { kind: 'wire', text: wire, json: wireJson(wire) }
+  }
+  const responseText = (f: FactExchange): string | null => {
+    const r = refOf(f)
+    const text = r === null ? null : view.rawBodyText(r, 'response')
+    if (text === null) return null
+    if (!('kind' in text)) return view.read(text)
+    return text.suffix === 'envelope_absent' || text.suffix === 'pre_parsed_lossy' ? '' : null
+  }
+  const recordedRequest = (f: FactExchange): RecordedRequest | null => {
+    const body = requestPayload(f)
+    if (body.kind === 'lossy' || body.kind === 'unobserved') return null
+    const { origin, method, pathAndQuery, requestHeaders } = f
+    return body.kind === 'wire'
+      ? { origin, method, pathAndQuery, requestHeaders, requestBody: body.text }
+      : { origin, method, pathAndQuery, requestHeaders }
+  }
+  return Object.freeze({ before, mayLieIn, requestPayload, responseText, recordedRequest })
+}
+
+/**
+ * The host OriginQuiesceProof range `[fromSeq, toSeq]` covers every transcript exchange: bracketing the transcript with
+ * `fromSeq - 1` and `toSeq + 1` keeps the fact graph's strictly increasing, non-negative integer seq integrity (a bound
+ * inside the transcript, or a non-integer one, breaks it: fail closed). Only the builder's integrity check compares seq.
+ */
+export function quiesceRangeCovers(
+  transcript: readonly RawFactExchangeInput[],
+  fromSeq: unknown,
+  toSeq: unknown,
+): boolean {
+  if (typeof fromSeq !== 'number' || typeof toSeq !== 'number') return false
+  const bound = (exchangeId: string, seq: number): RawFactExchangeInput => ({
+    exchangeId,
+    seq,
+    method: 'GET',
+  })
+  const lo = fromSeq === 0 ? [] : [bound('\u0000quiesce:from', fromSeq - 1)]
+  const exchanges = [...lo, ...transcript, bound('\u0000quiesce:to', toSeq + 1)]
+  return buildEvidenceFactGraph({ exchanges }).integrity.ok
 }
 
 type Binding =
@@ -142,10 +278,16 @@ function primaryIdOf(f: CapabilityFact, id: string): boolean {
   return false
 }
 
-/** Case-folded mention of `id` in any request form; undecodable or unwalked input counts as a mention. */
-function requestMentions(f: ScopedCapabilityFact, id: string): boolean {
+/**
+ * Case-folded mention of `id` in any request form; undecodable, unsealed or unwalked input counts as a mention. A body
+ * kept only pre-parsed is read through the fact graph's codec args (the values `slotValues` binds), never re-decoded.
+ */
+function requestMentions(f: ScopedCapabilityFact, id: string, v: FactCustodyView): boolean {
+  const body = v.requestPayload(f)
+  if (body.kind === 'unobserved' || (body.kind === 'lossy' && !f.decodeSucceeded)) return true
+  const json = body.kind === 'wire' ? body.json : undefined
   const needle = id.toLowerCase(),
-    raw = `${f.pathAndQuery}${SEP}${f.requestBody ?? ''}`
+    raw = `${f.pathAndQuery}${SEP}${body.kind === 'wire' ? body.text : ''}`
   let decoded: string
   try {
     decoded = decodeURIComponent(raw.replaceAll('+', ' '))
@@ -153,11 +295,11 @@ function requestMentions(f: ScopedCapabilityFact, id: string): boolean {
     return true
   }
   if (`${raw}${SEP}${decoded}`.toLowerCase().includes(needle)) return true
-  const opaque = f.requestJson === undefined || f.requestJson === null
+  const opaque = body.kind !== 'lossy' && (json === undefined || json === null)
   if (opaque && (raw.includes('\\') || raw.includes('&#'))) return true
   let hit = false
   const walk = walkJsonBounded(
-    [f.requestJson ?? null, f.args],
+    [json ?? null, f.args],
     leafVisitor(v => {
       if (String(v).toLowerCase().includes(needle)) hit = true
     }),
@@ -166,8 +308,8 @@ function requestMentions(f: ScopedCapabilityFact, id: string): boolean {
 }
 
 /** `f` names `id` anywhere: request forms, an exact response leaf, or a builder-extracted object id. */
-const namesId = (f: ScopedCapabilityFact, id: string): boolean =>
-  requestMentions(f, id) ||
+const namesId = (f: ScopedCapabilityFact, id: string, v: FactCustodyView): boolean =>
+  requestMentions(f, id, v) ||
   responseCarries(f, id) ||
   f.objectIds.some(o => o.toLowerCase() === id.toLowerCase())
 
@@ -181,9 +323,10 @@ function isMint(
   id: string,
   facts: readonly ScopedCapabilityFact[],
   owner: string | null,
+  v: FactCustodyView,
 ): boolean {
-  if (f.isReadOperation || !primaryIdOf(f, id) || requestMentions(f, id)) return false
-  if (!facts.every(g => g === f || precedes(f, g) || !namesId(g, id))) return false
+  if (f.isReadOperation || !primaryIdOf(f, id) || requestMentions(f, id, v)) return false
+  if (!facts.every(g => g === f || v.before(f, g) || !namesId(g, id, v))) return false
   const item = [...loosePath(f.pathAndQuery), id.toLowerCase()]
   const addressesItem = (g: ScopedCapabilityFact): boolean => {
     const gp = loosePath(g.pathAndQuery)
@@ -193,7 +336,7 @@ function isMint(
     owner === null ||
     facts.some(
       g =>
-        precedes(f, g) &&
+        v.before(f, g) &&
         norm(g.canonicalActor) === owner &&
         classifyCapabilityOutcome(g) === 'success' &&
         addressesItem(g),
@@ -212,6 +355,7 @@ function verifiedIds(
   owner: string,
   tenant: string,
   createOps: ReadonlySet<string> | null,
+  v: FactCustodyView,
 ): { readonly ids: Set<string>; readonly mintOps: Set<string> } | null {
   const ids = new Set<string>(),
     mintOps = new Set<string>()
@@ -222,7 +366,7 @@ function verifiedIds(
     if (norm(f.canonicalActor) !== owner || norm(f.tenant) !== tenant) return null
     if (classifyCapabilityOutcome(f) !== 'success') return null
     const minted =
-      isMint(f, c.id, facts, createOps === null ? owner : null) &&
+      isMint(f, c.id, facts, createOps === null ? owner : null, v) &&
       (createOps === null || createOps.has(opKey(f)))
     const addressed =
       createOps === null &&
@@ -303,9 +447,11 @@ export function assessScopedCapabilityDominance(q: ScopedDominanceQuery): FactPr
     const dom = assessCapabilityDominance(buildCapabilityLattice(q.facts), tenant, a, b)
     return dom ? pass('tenant_global_dominance') : fail('not_dominated', 'scoped_lattice')
   }
+  const v = sealFactCustodyView(q.facts)
+  if (!v) return fail('custody_view_unsealable', 'custody_binding')
   const r = q.scope.id,
-    sup = verifiedIds(q.facts, q.superiorIds, b, tenant, null),
-    ent = sup && verifiedIds(q.facts, q.inferiorEntitledIds, a, tenant, sup.mintOps)
+    sup = verifiedIds(q.facts, q.superiorIds, b, tenant, null, v),
+    ent = sup && verifiedIds(q.facts, q.inferiorEntitledIds, a, tenant, sup.mintOps, v)
   if (!sup || !ent) return fail('custody_claim_unverified', 'custody_binding')
   if ([...ent.ids].some(id => sup.ids.has(id)))
     return fail('custody_id_conflict', 'custody_binding')
@@ -337,12 +483,12 @@ export function assessScopedCapabilityDominance(q: ScopedDominanceQuery): FactPr
       typeof bind === 'object' &&
       ent.ids.has(bind.id) &&
       rExact.has(swappedExactKey(f, bind.slots, r) ?? SEP) &&
-      ![...sup.ids].some(id => namesId(f, id))
+      ![...sup.ids].some(id => namesId(f, id, v))
     const keys = counterKeys(f, rPos),
       ek = exactKey(f),
       onScope = typeof bind === 'object' && bind.id === r
     if (!entitled) for (const ck of keys) cells += tally(op, ck, actor, o)
-    if (onScope || loosePath(f.pathAndQuery).includes(rl) || requestMentions(f, r))
+    if (onScope || loosePath(f.pathAndQuery).includes(rl) || requestMentions(f, r, v))
       for (const ck of keys) cells += tally(scoped, ck, actor, o)
     if (onScope && ek !== null) {
       cells += tally(exact, ek, actor, o)
