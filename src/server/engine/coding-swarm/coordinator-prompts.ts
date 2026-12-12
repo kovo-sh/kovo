@@ -18,6 +18,7 @@
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import type { RootWorkerMode } from './coordinator-tool-surface.ts'
 import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
+import { ENTRYPOINT_SINK_INDEX_DOC } from '../../discovery/surface-entrypoint-sink-index.ts'
 import { STAGE1_AUDIT_LANE_LINE } from './stage1-audit-brief.ts'
 
 /** One raw observed-surface line (`/kovo-shared/observed-surface.jsonl`, published by `shared-plane-surface.ts`). */
@@ -74,7 +75,7 @@ export const LIVE_WIRE_SCOUT_LINE =
 function planePointersLine(whitebox: boolean): string {
   const docs = whitebox
     ? '/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, ' +
-      `/kovo-shared/${STRUCTURAL_INDEX_DOC}, /kovo-shared/surface/`
+      `/kovo-shared/${STRUCTURAL_INDEX_DOC}, /kovo-shared/${ENTRYPOINT_SINK_INDEX_DOC}, /kovo-shared/surface/`
     : '/kovo-shared/surface/'
   return (
     `Shared plane pointers: ${docs}, /kovo-shared/observed-surface.jsonl — hand each worker its slice ` +

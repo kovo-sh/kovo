@@ -18,6 +18,7 @@ import {
   type StructuralIndexRow,
 } from '../src/server/discovery/stage1-structural-index.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
+import { ENTRYPOINT_SINK_INDEX_DOC } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
 import {
   renderRootBrief,
   renderRootWorkerBrief,
@@ -177,11 +178,13 @@ describe('brief-only white-box audit lane', () => {
     const white = renderRootBrief(facts({ path: '/kovo-shared/repo-tree.md' }))
     assert.ok(white.includes(STAGE1_AUDIT_LANE_LINE))
     assert.ok(white.includes(`/kovo-shared/${STRUCTURAL_INDEX_DOC}`))
+    assert.ok(white.includes(`/kovo-shared/${ENTRYPOINT_SINK_INDEX_DOC}`))
     assert.ok(STAGE1_AUDIT_LANE_LINE.includes('kovo-board lead <targetArea>'))
     assert.ok(STAGE1_AUDIT_LANE_LINE.includes('/kovo-shared/shared-facts.jsonl'))
     const black = renderRootBrief(facts(null))
     assert.equal(black.includes(STAGE1_AUDIT_LANE_LINE), false)
     assert.equal(black.includes(STRUCTURAL_INDEX_DOC), false)
+    assert.equal(black.includes(ENTRYPOINT_SINK_INDEX_DOC), false)
   })
 
   it('a sub-worker brief stays the Root-written assignment verbatim (no host-appended lane text)', () => {

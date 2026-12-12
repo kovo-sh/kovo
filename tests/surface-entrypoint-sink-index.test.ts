@@ -6,10 +6,11 @@
  * - an entrypoint missing a chain entry its same-file siblings carry is flagged `unguardedAmongGuarded`;
  * - policy-model guards / unguarded-sibling leads project into `guard` / `unguarded_sibling` rows (+ `role_write`);
  * - output is deterministic and clipped at the registered byte ceiling with a `truncated` trailer row;
- * - the staged doc publishes onto the run-shared plane (and reports `false` when nothing was staged).
+ * - the staged doc publishes onto the run-shared plane (and reports `false` when nothing was staged), and every
+ *   published plane file is named in the host-written `/kovo-shared/README.md` workers read.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -23,6 +24,7 @@ import {
   type EntrypointSinkIndexInput,
 } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
 import { createPolyglotSyntaxIndex } from '../src/server/discovery/syntax/index.ts'
+import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import {
   closePolyglotParseClient,
   createPolyglotLowerFn,
@@ -309,5 +311,8 @@ describe('surface entrypoint sink index', () => {
     writeEntrypointSinkIndex(index, runDir)
     assert.equal(publishStagedEntrypointSinkIndex(runDir, planeDir), true)
     assert.equal(readFileSync(join(planeDir, ENTRYPOINT_SINK_INDEX_DOC), 'utf8'), index.text)
+    const readme = renderSharedPlaneReadme()
+    for (const file of readdirSync(planeDir))
+      assert.ok(readme.includes(`## ${file}`), `${file} not in README`)
   })
 })
