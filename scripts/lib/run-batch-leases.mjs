@@ -85,12 +85,14 @@ export function createInflightLedger(deps = {}) {
       ...ledger,
       now: t,
       jobKind: job.kind,
-      select: ({ inflightByNode, lastPlacedAt, leases }) => {
+      select: ({ inflightByNode, lastPlacedAt, leases, gateDemand }) => {
         if (force) return forcedDecision(force)
         const view = withContainerReservations(nodes, leases, t)
         const d = selectNode(view, job.kind, inflightByNode, {
           lastPlacedAt,
           requiredCap: job.requiredCap,
+          gateDemand,
+          lightweight: !!job.lightweight,
         })
         if (d.action === 'place' || !CAPACITY_WAIT_REASONS.includes(d.reason)) return d
         const eligible = new Set(nodes.map(n => n.name))
