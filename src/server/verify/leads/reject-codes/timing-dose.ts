@@ -5,7 +5,8 @@ export const TIMING_DOSE_REJECT_CODES: OracleRejectCodes = {
   registry: 'timing-dose',
   kernel: {
     timing_dose_mechanism_unknown: 'taxonomy_unclassified',
-    // The script sent no benign request carrying the dose arg's data value: a control it re-supplies on retry.
+    // The script sent no zero-dose baseline (the dosed request without the handle, its delay arg at the benign value
+    // every dose extends): a never-lead non-refutation, but a script fix, never an unchanged re-run (prove-next-move).
     missing_timing_dose_baseline: 'flash_suppliable',
     timing_dose_malformed_input: 'integrity',
     timing_dose_sample_cap_exceeded: 'integrity',
