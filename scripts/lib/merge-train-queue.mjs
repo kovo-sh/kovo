@@ -52,6 +52,7 @@ import { promisify } from 'node:util'
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './kovo-state-dir.mts'
 import { waitForTicket } from './merge-train-dag-wait.mts'
+import { describeStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'
 import {
   KERNEL_MANIFEST_REL,
   isTrainSpecialPath as isKernelPath,
@@ -820,11 +821,18 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
     }
   }
   // Same path merge-queue-daemon.mjs checks (its child inherits `env`); never kick a sweep while present.
-  const redLockFile = join(resolveKovoStatePath('gate', env), 'main-red.lock')
+  const gateDir = resolveKovoStatePath('gate', env)
+  const redLockFile = join(gateDir, 'main-red.lock')
+  // A live `--daemon` consumer wakes on our enqueue and drains: waiters then only re-read their ticket.
+  const standingFile = standingConsumerPath(gateDir)
+  // No-driver kick backoff is capped by the lone-ticket coalesce window (a sweep may hold it that long anyway).
+  const backoffCapMs = coalesceWindowMs(env)
   const wait = (branch, sha) =>
     waitForTicket(branch, sha, {
       readTicket: b => readQueue(file).entries.find(e => e.branch === b),
       redLock: () => (existsSync(redLockFile) ? describeRedLock(redLockFile) : null),
+      sweepDriver: () => describeStandingConsumer(standingFile),
+      backoffCapMs,
       kick,
       outcome,
       say,
