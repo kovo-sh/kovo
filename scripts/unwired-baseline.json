@@ -75,11 +75,12 @@
     "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
+    "src/server/runtime/lab/lab-seed-orchestrator.ts::readSeedManifest",
+    "src/server/runtime/lab/lab-seed-orchestrator.ts::rebuildLabWithPatch",
+    "src/server/runtime/lab/lab-seed-orchestrator.ts::runLabSeedGeneration",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
     "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
     "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
-    "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
-    "src/server/runtime/lab/seed-param-minter.ts::mintRecipeParams",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -372,18 +373,6 @@
       "expires": "2026-12-25"
     },
     {
-      "key": "src/server/runtime/lab/seed-clean-twin-guard.ts::validateRecipeCanaryPartition",
-      "owner": "c57-w0-recipe-contract",
-      "ticket": "C57-W1-SEED-RECIPE-APPLY-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-param-minter.ts::mintRecipeParams",
-      "owner": "c57-w0-recipe-contract",
-      "ticket": "C57-W1-SEED-RECIPE-APPLY-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
       "key": "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
       "owner": "c57-w0-ext-host",
       "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
@@ -405,6 +394,24 @@
       "key": "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::readSeedManifest",
+      "owner": "c57-w1-applier-verifier",
+      "ticket": "C57-W1-SEED-APPLY-CLI-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::rebuildLabWithPatch",
+      "owner": "c57-w1-applier-verifier",
+      "ticket": "C57-W1-SEED-APPLY-CLI-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::runLabSeedGeneration",
+      "owner": "c57-w1-applier-verifier",
+      "ticket": "C57-W1-SEED-APPLY-CLI-WIRING",
       "expires": "2026-12-25"
     }
   ]
