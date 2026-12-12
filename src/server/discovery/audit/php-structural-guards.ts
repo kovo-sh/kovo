@@ -1,33 +1,22 @@
 /**
- * Structural PHP guard grammar (`layer: discovery`) shared by the policy-model extractor and the guard-anchor verifier.
- * A string / comment-masking statement walker over one PHP source finds DOMINATING principal guards: an `if` whose sole
+ * Snippet-level structural PHP principal guard reader (`layer: discovery`) for the policy-model extractor's text guard
+ * rules. A string / comment-masking statement walker over one PHP snippet finds principal guards: an `if` whose sole
  * condition negates one predicate read on a principal receiver (`!$cur->isAdministrator()`, `!$cur->editUsers()`,
  * `!$_SESSION['k']`, `!accessible('k')`) and whose consequent exits (`exit` / `die` / `throw` / `return` /
- * `http_response_code(401|403)`, or a call the caller resolves to an in-repo body that always exits). Grammar only: no
- * framework or method-name vocabulary.
+ * `http_response_code(401|403)`, or unconditional calls). Grammar only: no framework or method-name vocabulary.
  *
  *   - Entity binding: a predicate whose arguments are not all literals (`->canEdit($user)`) checks one object, never a
- *     role (`entity_binding_guard`).
- *   - Dominance: a guard nested in a non-dispatch conditional / loop, or preceded in its block by a statement that can
- *     leave it (`exit` / `return` / `break` / `continue`), guards only some requests and never binds an operation.
- *   - `try` bodies: a guard in a `try` body dominates only when EVERY `catch` of every enclosing `try` exits
- *     (`exit` / `die` / `throw` / non-`true` `return`, or an unconditional call the caller resolves to an always-exiting
- *     body); a swallowing catch resumes after the `try` with the guard skipped. The catches' exits join the guard's deny
- *     (a thrown deny is only as final as the handler catching it). Catch / finally bodies stay plain branches.
- *   - Dispatch binding: a guard inside a request-parameter dispatch branch (`switch ($getMode) { case 'delete': }`,
- *     `if ($_GET['mode'] === 'delete')`) binds only operation keys whose query carries that parameter value, so a
- *     `mode=delete` guard never satisfies an unguarded `mode=save` sibling. An unresolvable dispatch subject binds none.
- *   - Principal tracing: a receiver is session-traced when it is `$_SESSION`, or some assignment in the file or its
- *     literal `require` / `include` closure derives it (transitively) from `$_SESSION`, and no assignment in the
- *     anchored file derives it from request input.
+ *     role (`literalArgs: false`).
+ *   - `try` bodies: a guard's deny joins how every `catch` of each enclosing `try` exits (`exit` / `die` / `throw` /
+ *     non-`true` `return`, or unconditional calls): a thrown deny is only as final as the handler catching it.
+ *
+ * Dominance, request-parameter dispatch binding, principal tracing and callee resolution live in the IR-backed
+ * guard-anchor verifier (`cam-guard-php-structural.ts`).
+ *
+ * Residual Heuristic (Debt): the extractor's `PHP_NEGATED_IF_RE` rule hands this reader one line-anchored text snippet,
+ * so it still masks and walks PHP text instead of reading the run-scoped polyglot syntax IR. Retire this module once
+ * the extractor reads PHP principal guards from the IR (ticket C61-W3-EXTRACTOR-PHP-GUARD-IR).
  */
-import { posix } from 'node:path'
-
-/** One request-parameter dispatch branch enclosing a statement (`param` null: subject not traced to a parameter). */
-export interface PhpDispatch {
-  readonly param: string | null
-  readonly values: readonly string[]
-}
 
 /** How a guard's consequent exits: a native exit, or calls whose in-repo bodies must always exit. */
 export type PhpGuardDeny =
@@ -35,37 +24,23 @@ export type PhpGuardDeny =
   | { readonly kind: 'calls'; readonly callees: readonly string[] }
   | { readonly kind: 'none' }
 
-/** One structural principal guard of a PHP file. */
+/** One structural principal guard of a PHP snippet. */
 export interface PhpPrincipalGuard {
   /** 1-based first and last line of the `if (...)` header. */
   readonly line: number
   readonly headEnd: number
-  /** Receiver variable (`$cur`, `$_SESSION`), or null for a free predicate function. */
-  readonly receiver: string | null
   readonly member: string
   /** False when the predicate reads a non-literal argument: an entity / object check, never a role. */
   readonly literalArgs: boolean
   readonly deny: PhpGuardDeny
-  readonly dispatch: readonly PhpDispatch[]
-  /** False when the guard sits in a non-dispatch branch or a preceding sibling statement can leave its block. */
-  readonly dominates: boolean
-  readonly text: string
 }
 
 type Span = readonly [number, number]
-type Frame =
-  | { readonly kind: 'dispatch'; readonly d: PhpDispatch }
-  | { readonly kind: 'branch' }
-  /** A `try` body; `exit` joins how its catches exit (`none`: some catch can fall through past the `try`). */
-  | { readonly kind: 'try'; readonly exit: PhpGuardDeny }
+/** A `try` body's catch exits (`none`: some catch can fall through past the `try`). */
+type TryExit = PhpGuardDeny
 type Stmt =
   | { readonly kind: 'if'; readonly span: Span; readonly arms: readonly Arm[] }
-  | {
-      readonly kind: 'switch'
-      readonly span: Span
-      readonly subject: Span
-      readonly cases: readonly Case[]
-    }
+  | { readonly kind: 'switch'; readonly span: Span; readonly cases: readonly (readonly Stmt[])[] }
   | { readonly kind: 'scope'; readonly span: Span; readonly body: readonly Stmt[] }
   | {
       readonly kind: 'compound'
@@ -82,11 +57,6 @@ type Stmt =
   | { readonly kind: 'simple'; readonly span: Span }
 interface Arm {
   readonly cond: Span | null
-  readonly body: readonly Stmt[]
-}
-interface Case {
-  /** Literal label values; `null` marks `default` or a non-literal label (never a resolvable dispatch). */
-  readonly labels: readonly (string | null)[]
   readonly body: readonly Stmt[]
 }
 interface Masked {
@@ -115,7 +85,7 @@ const skipBlank = (s: string, i: number): number => {
 }
 
 /** `src` with comments, inline HTML and string / heredoc bodies blanked (offsets and newlines preserved). */
-export function maskPhp(src: string): Masked {
+function maskPhp(src: string): Masked {
   const lits = new Map<number, string>()
   let out = ''
   let i = 0
@@ -220,9 +190,8 @@ const TRY_Y = /try\b/y
 const CATCH_Y = /catch\s*\(/y
 const FINALLY_Y = /finally\b/y
 const ALT_SYNTAX_END_RE = /\bend(?:if|switch|foreach|for|while)\s*;/g
-const LABEL_LITERAL_RE = /^(['"])\s*\1$/
 
-/** Statement parser over one masked source (literal values read from its `lits`). */
+/** Statement parser over one masked source. */
 function parserOf(m: Masked): (from: number, to: number) => Stmt[] {
   const { code } = m
   /** `(span)` header + body at `i` (`if (c) body`, `while (c) body`): [cond span, body, next offset]. */
@@ -281,8 +250,7 @@ function parserOf(m: Masked): (from: number, to: number) => Stmt[] {
     const bo = close < 0 ? -1 : skipWs(code, close + 1)
     const bc = bo >= 0 && code[bo] === '{' ? closeOf(code, bo) : -1
     if (bc < 0 || bc >= to) return null
-    const cases: Case[] = []
-    let labels: (string | null)[] = []
+    const cases: (readonly Stmt[])[] = []
     let segStart = -1
     for (let k = bo + 1; k < bc;) {
       const at = skipWs(code, k)
@@ -293,25 +261,18 @@ function parserOf(m: Masked): (from: number, to: number) => Stmt[] {
         k = s ? s.span[1] : bc
         continue
       }
-      if (segStart >= 0 && code.slice(segStart, at).trim()) {
-        cases.push({ labels, body: statements(segStart, at) })
-        labels = []
-      }
-      const from = at + lab[0].length
-      let colon = from
+      if (segStart >= 0 && code.slice(segStart, at).trim()) cases.push(statements(segStart, at))
+      let colon = at + lab[0].length
       while (
         colon < bc &&
         !(/[:;]/.test(code[colon]!) && code[colon + 1] !== ':' && code[colon - 1] !== ':')
       )
         colon += 1
-      const lead = skipWs(code, from)
-      const literal = lab[0] === 'case' && LABEL_LITERAL_RE.test(code.slice(lead, colon).trim())
-      labels.push(literal ? (m.lits.get(lead) ?? null) : null)
       segStart = colon + 1
       k = colon + 1
     }
-    if (segStart >= 0) cases.push({ labels, body: statements(segStart, bc) })
-    return { kind: 'switch', span: [i, bc + 1], subject: [open + 1, close], cases }
+    if (segStart >= 0) cases.push(statements(segStart, bc))
+    return { kind: 'switch', span: [i, bc + 1], cases }
   }
   const tryAt = (i: number, to: number): Stmt => {
     const [body, bodyEnd] = bodyAt(i + 3, to)
@@ -378,10 +339,8 @@ function parserOf(m: Masked): (from: number, to: number) => Stmt[] {
   return statements
 }
 
-// ---- guard / dispatch grammar ----------------------------------------------------------------------------------
+// ---- guard grammar ----------------------------------------------------------------------------------------------
 
-const REQUEST_RE = /\$_(?:GET|POST|REQUEST)\b/
-const LEAVES_RE = /\b(?:exit|die|return|break|continue)\b/
 const NATIVE_DENY_RE =
   /^(?:(?:exit|die)\b|throw\b|return\b(?!\s*(?:true|TRUE)\s*;)|http_response_code\s*\(\s*40[13]\s*\))/
 const CALL_STMT_RE = /^(?:\$\w+\s*->\s*|\\?[A-Za-z_][\w\\]*\s*::\s*)?([A-Za-z_]\w*)\s*\(/
@@ -392,10 +351,7 @@ const PRED_HEAD_Y =
   /(\$\w+)\s*(?:->\s*(\w+)|\[\s*(['"])\s*\3\s*\])|(?!(?:isset|empty|is_\w+)\s*\()([A-Za-z_]\w*)\s*(?=\()/y
 
 /** The negated principal predicate of a guard condition, else null (connectives, comparisons, nested negation). */
-function predicateOf(
-  m: Masked,
-  cond: Span,
-): { receiver: string | null; member: string; literalArgs: boolean } | null {
+function predicateOf(m: Masked, cond: Span): { member: string; literalArgs: boolean } | null {
   let a = skipWs(m.code, cond[0])
   let b = cond[1]
   while (b > a && /\s/.test(m.code[b - 1]!)) b -= 1
@@ -419,7 +375,7 @@ function predicateOf(
     literalArgs = LITERAL_ARGS_RE.test(m.code.slice(k + 1, e))
     k = skipWs(m.code, e + 1)
   } else if (receiver === null) return null
-  return k === b ? { receiver, member, literalArgs } : null
+  return k === b ? { member, literalArgs } : null
 }
 
 /** Statements that always leave a `catch` (never `http_response_code(...)`, which falls through past the `try`). */
@@ -454,302 +410,55 @@ function joinDeny(a: PhpGuardDeny, b: PhpGuardDeny): PhpGuardDeny {
   return callees.length > 0 ? { kind: 'calls', callees } : NONE
 }
 
-const ASSIGN_RE = /(\$\w+)\s*=(?![=>])/g
-const DIRECT_PARAM_RE = /^(\s*)\$_(?:GET|POST|REQUEST)\s*\[\s*['"]/
-const VAR_SUBJECT_RE = /^\s*(\$\w+)\s*$/
-const LEFT_DISPATCH_RE = /^\s*(\$\w+(?:\s*\[\s*(['"])\s*\2\s*\])?)\s*={2,3}\s*(['"])\s*\3\s*$/
-const RIGHT_DISPATCH_RE = /^(\s*)(['"])\s*\2\s*={2,3}\s*(\$\w+(?:\s*\[\s*(['"])\s*\4\s*\])?)\s*$/
-
-/** Assignments of masked code: assigned variable and its right-hand side span. */
-const assignmentsOf = (code: string): { name: string; from: number; to: number }[] =>
-  [...code.matchAll(ASSIGN_RE)].map(a => {
-    const from = a.index + a[0].length
-    return { name: a[1]!, from, to: simpleEnd(code, from, code.length) }
-  })
-
-/**
- * Request parameter a dispatch subject span reads: `$_GET['mode']`, or a `$v` every assignment of which reads one
- * request superglobal parameter (`$_GET['mode']`, `f($_GET, 'mode', ...)`); else null (never resolvable).
- */
-function paramOf(m: Masked, subject: Span): string | null {
-  const t = m.code.slice(subject[0], subject[1])
-  const direct = DIRECT_PARAM_RE.exec(t)
-  if (direct) return m.lits.get(subject[0] + direct[0].length - 1) ?? null
-  const v = VAR_SUBJECT_RE.exec(t)?.[1]
-  if (!v) return null
-  const params = new Set<string>()
-  for (const a of assignmentsOf(m.code)) {
-    if (a.name !== v) continue
-    const rhs = m.code.slice(a.from, a.to)
-    const g = REQUEST_RE.exec(rhs)
-    const q = g ? /['"]/.exec(rhs.slice(g.index)) : null
-    const lit = g && q ? m.lits.get(a.from + g.index + q.index) : undefined
-    if (lit === undefined) return null
-    params.add(lit)
-  }
-  return params.size === 1 ? [...params][0]! : null
-}
-
-/** Dispatch frame of an `if` arm condition (`$x === 'v'` / `'v' == $x`), else a plain branch. */
-function armFrame(m: Masked, cond: Span): Frame {
-  const t = m.code.slice(cond[0], cond[1])
-  const l = LEFT_DISPATCH_RE.exec(t)
-  const r = l ? null : RIGHT_DISPATCH_RE.exec(t)
-  let subject: Span, litAt: number
-  if (l) {
-    const s0 = cond[0] + t.indexOf(l[1]!)
-    subject = [s0, s0 + l[1]!.length]
-    litAt = cond[0] + t.lastIndexOf(l[3]!, t.lastIndexOf(l[3]!) - 1)
-  } else if (r) {
-    litAt = cond[0] + r[1]!.length
-    const s0 = cond[0] + t.lastIndexOf(r[3]!)
-    subject = [s0, s0 + r[3]!.length]
-  } else return { kind: 'branch' }
-  const value = m.lits.get(litAt)
-  if (value === undefined) return { kind: 'branch' }
-  return { kind: 'dispatch', d: { param: paramOf(m, subject), values: [value] } }
-}
-
-interface Visit {
-  readonly frames: readonly Frame[]
-  readonly exitedBefore: boolean
-}
-/** Statement spans with their enclosing frames (for dispatch binding of any guard line). */
-interface Placed {
-  readonly span: Span
-  readonly frames: readonly Frame[]
-  /**
-   * Index in `placed` of the first statement of the block (one arm / case / body) holding this one: siblings share it,
-   * while the arms of one `if` / `switch` (same frames depth) never do.
-   */
-  readonly block: number
-}
-
+/** Collects the principal guards of `body` (and every nested block); `tries` are the enclosing `try` bodies' exits. */
 function walk(
   m: Masked,
   body: readonly Stmt[],
-  v: Visit,
+  tries: readonly TryExit[],
   guards: PhpPrincipalGuard[],
-  placed: Placed[],
 ): void {
-  let exitedBefore = v.exitedBefore
   const lineOf = (off: number): number => m.code.slice(0, off).split('\n').length
-  const block = placed.length
   for (const s of body) {
-    placed.push({ span: s.span, frames: v.frames, block })
-    let isGuard = false
-    if (s.kind === 'scope') walk(m, s.body, { frames: [], exitedBefore: false }, guards, placed)
-    else if (s.kind === 'compound')
-      for (const b of s.bodies)
-        walk(m, b, { frames: [...v.frames, { kind: 'branch' }], exitedBefore }, guards, placed)
+    if (s.kind === 'scope') walk(m, s.body, [], guards)
+    else if (s.kind === 'compound') for (const b of s.bodies) walk(m, b, tries, guards)
+    else if (s.kind === 'switch') for (const c of s.cases) walk(m, c, tries, guards)
     else if (s.kind === 'try') {
       const exit = s.catches
         .map(c => denyOf(m.code, c, CATCH_EXIT_RE))
         .reduce(joinDeny, { kind: 'native' })
-      walk(
-        m,
-        s.body,
-        { frames: [...v.frames, { kind: 'try', exit }], exitedBefore },
-        guards,
-        placed,
-      )
-      for (const b of s.finally ? [...s.catches, s.finally] : s.catches)
-        walk(m, b, { frames: [...v.frames, { kind: 'branch' }], exitedBefore }, guards, placed)
-    } else if (s.kind === 'switch') {
-      const param = paramOf(m, s.subject)
-      for (const c of s.cases) {
-        const literal = c.labels.every((x): x is string => x !== null)
-        const frame: Frame = literal
-          ? { kind: 'dispatch', d: { param, values: c.labels } }
-          : { kind: 'branch' }
-        walk(m, c.body, { frames: [...v.frames, frame], exitedBefore }, guards, placed)
-      }
+      walk(m, s.body, [...tries, exit], guards)
+      for (const b of s.finally ? [...s.catches, s.finally] : s.catches) walk(m, b, tries, guards)
     } else if (s.kind === 'if') {
       const [first] = s.arms
       const pred = first?.cond ? predicateOf(m, first.cond) : null
-      if (first?.cond && pred) {
-        const own = denyOf(m.code, first.body)
-        isGuard = own.kind !== 'none'
-        const deny = v.frames.reduce(
-          (d, f) => (f.kind === 'try' && f.exit.kind !== 'none' ? joinDeny(d, f.exit) : d),
-          own,
-        )
+      if (first?.cond && pred)
         guards.push({
           line: lineOf(s.span[0]),
           headEnd: lineOf(first.cond[1]),
-          ...pred,
-          deny,
-          dispatch: v.frames.flatMap(f => (f.kind === 'dispatch' ? [f.d] : [])),
-          dominates:
-            !exitedBefore &&
-            v.frames.every(
-              f => f.kind === 'dispatch' || (f.kind === 'try' && f.exit.kind !== 'none'),
-            ),
-          text: m.code
-            .slice(s.span[0], first.cond[1] + 1)
-            .replace(/\s+/g, ' ')
-            .trim(),
+          member: pred.member,
+          literalArgs: pred.literalArgs,
+          deny: tries.reduce(
+            (d, exit) => (exit.kind !== 'none' ? joinDeny(d, exit) : d),
+            denyOf(m.code, first.body),
+          ),
         })
-      }
-      for (const arm of s.arms) {
-        const frame =
-          arm.cond && arm === first ? armFrame(m, arm.cond) : { kind: 'branch' as const }
-        walk(m, arm.body, { frames: [...v.frames, frame], exitedBefore }, guards, placed)
-      }
+      for (const arm of s.arms) walk(m, arm.body, tries, guards)
     }
-    if (!isGuard && s.kind !== 'scope' && LEAVES_RE.test(m.code.slice(s.span[0], s.span[1])))
-      exitedBefore = true
   }
 }
 
-/** Parsed structural view of one PHP source: principal guards and every statement's enclosing frames. */
+/** Parsed structural view of one PHP snippet: its principal guards in source order (outer before nested). */
 export interface PhpStructure {
-  readonly masked: Masked
   readonly guards: readonly PhpPrincipalGuard[]
-  readonly placed: readonly Placed[]
 }
 
 export function phpStructureOf(source: string): PhpStructure {
   const masked = maskPhp(source)
-  const guards: PhpPrincipalGuard[] = [],
-    placed: Placed[] = []
-  const top = parserOf(masked)(0, masked.code.length)
-  walk(masked, top, { frames: [], exitedBefore: false }, guards, placed)
-  return { masked, guards, placed }
+  const guards: PhpPrincipalGuard[] = []
+  walk(masked, parserOf(masked)(0, masked.code.length), [], guards)
+  return { guards }
 }
 
 /** The principal guard whose `if` header spans `line` (an `if` opening snippet parses as a whole file). */
 export const phpGuardAtLine = (s: PhpStructure, line: number): PhpPrincipalGuard | undefined =>
   s.guards.find(g => g.line <= line && line <= g.headEnd)
-
-/** Dispatch branches enclosing the innermost statement that starts on `line` or spans it. */
-export function phpDispatchAt(s: PhpStructure, line: number): readonly PhpDispatch[] {
-  const starts =
-    s.masked.code
-      .split('\n')
-      .slice(0, line - 1)
-      .join('\n').length + (line > 1 ? 1 : 0)
-  const ends = starts + (s.masked.code.split('\n')[line - 1]?.length ?? 0)
-  const holding = s.placed
-    .filter(p => p.span[0] <= ends && p.span[1] > starts)
-    .sort((a, b) => a.span[1] - a.span[0] - (b.span[1] - b.span[0]))[0]
-  if (!holding) return []
-  return holding.frames.flatMap(f => (f.kind === 'dispatch' ? [f.d] : []))
-}
-
-/** True when the operation key's query (`... ?mode=delete`) selects every dispatch branch (a null param never does). */
-export function phpDispatchServes(dispatch: readonly PhpDispatch[], operationKey: string): boolean {
-  if (dispatch.length === 0) return true
-  const q = operationKey.indexOf('?')
-  if (q < 0) return false
-  const query = new URLSearchParams(operationKey.slice(q + 1).split(/[\s#]/)[0])
-  return dispatch.every(d => {
-    const v = d.param === null ? undefined : query.getAll(d.param).at(-1)
-    return v !== undefined && d.values.includes(v)
-  })
-}
-
-// ---- principal tracing ------------------------------------------------------------------------------------------
-
-/** Variables an assignment derives (transitively, in file order fixpoint) from a seed expression. */
-function taintedVars(code: string, seed: RegExp): Set<string> {
-  const assigns = assignmentsOf(code).map(a => ({ name: a.name, rhs: code.slice(a.from, a.to) }))
-  const out = new Set<string>()
-  for (let grew = true; grew;) {
-    grew = false
-    for (const a of assigns) {
-      if (out.has(a.name)) continue
-      if (seed.test(a.rhs) || (a.rhs.match(/\$\w+/g) ?? []).some(x => out.has(x))) {
-        out.add(a.name)
-        grew = true
-      }
-    }
-  }
-  return out
-}
-
-const INCLUDE_RE = /\b(?:require|include)(?:_once)?\b\s*\(?([^;]*)/g
-
-/** Repo-relative PHP files a file's literal `require` / `include` statements name (resolved from its directory). */
-function includesOf(rel: string, m: Masked): string[] {
-  const out: string[] = []
-  for (const inc of m.code.matchAll(INCLUDE_RE)) {
-    const from = inc.index + inc[0].length - inc[1]!.length
-    const lit = [...m.lits.entries()].find(([at]) => at >= from && at < from + inc[1]!.length)?.[1]
-    if (!lit || !/\.php$/i.test(lit)) continue
-    const p = posix.normalize(posix.join(posix.dirname(rel), lit.replace(/^\/+/, '')))
-    if (!p.startsWith('..')) out.push(p)
-  }
-  return out
-}
-
-/**
- * True when `receiver` is a session-derived principal for `rel` (see module doc): `$_SESSION`, or derived from it by
- * an assignment in `rel` or its literal include closure, and never assigned from request input in `rel` itself.
- */
-export function phpSessionTraced(
-  receiver: string,
-  rel: string,
-  anchored: PhpStructure,
-  readFile: (rel: string) => string | null,
-): boolean {
-  if (receiver === '$_SESSION') return true
-  if (taintedVars(anchored.masked.code, REQUEST_RE).has(receiver)) return false
-  return phpSessionVars(rel, anchored, readFile).has(receiver)
-}
-
-/** Session-derived variables of `rel` and its literal include closure (cycle-safe; unreadable files bind nothing). */
-export function phpSessionVars(
-  rel: string,
-  anchored: PhpStructure,
-  readFile: (rel: string) => string | null,
-): Set<string> {
-  const seen = new Set<string>([rel]),
-    queue: [string, Masked][] = [[rel, anchored.masked]],
-    out = new Set<string>()
-  for (let item = queue.shift(); item; item = queue.shift()) {
-    for (const v of taintedVars(item[1].code, /\$_SESSION\b/)) out.add(v)
-    for (const next of includesOf(item[0], item[1])) {
-      if (seen.has(next)) continue
-      seen.add(next)
-      const text = readFile(next)
-      if (text !== null) queue.push([next, maskPhp(text)])
-    }
-  }
-  return out
-}
-
-/** True when the PHP function / method body declared at `line` of `source` always exits at its top level. */
-export function phpBodyAlwaysExits(source: string, line: number): boolean {
-  const m = maskPhp(source)
-  const at = m.code
-    .split('\n')
-    .slice(0, line - 1)
-    .join('\n').length
-  const open = m.code.indexOf('{', at)
-  const close = open < 0 ? -1 : closeOf(m.code, open)
-  if (close < 0) return false
-  return parserOf(m)(open + 1, close).some(
-    s =>
-      s.kind === 'simple' &&
-      /^(?:(?:exit|die)\b|throw\b)/.test(m.code.slice(s.span[0], s.span[1]).trim()),
-  )
-}
-
-/** True when the body declared at `line` of `source` reads `$_SESSION` or one of `vars` (a `global` principal). */
-export function phpBodyReadsSession(
-  source: string,
-  line: number,
-  vars: ReadonlySet<string>,
-): boolean {
-  const m = maskPhp(source)
-  const at = m.code
-    .split('\n')
-    .slice(0, line - 1)
-    .join('\n').length
-  const open = m.code.indexOf('{', at)
-  const close = open < 0 ? -1 : closeOf(m.code, open)
-  if (close < 0) return false
-  const body = m.code.slice(open, close)
-  return /\$_SESSION\b/.test(body) || (body.match(/\$\w+/g) ?? []).some(v => vars.has(v))
-}
