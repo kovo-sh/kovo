@@ -113,3 +113,14 @@
     `payloadOf` should compare that body whenever it is present.
   - **Fail-closed false negatives.** A `{ token: [...] }` array, a two-level auth wrapper, and a harness-only
     `requestBody: "{}"` with no `requestJson` now reject.
+- Round 5 (`claude-opus-5-5`, fresh session, independent R3-05 lane) APPROVE.
+  - **Audit.** Every kernel-lane edit narrows an evidence predicate or adds a conjunct. `sameTenantDenial`,
+    `authenticatedPeerDenial`, `hasDeniedSameRouteControl` and `authPeerDenied` are all evidence (none is a veto), so
+    `sameRoute` → `sameImpactTarget` plus the ordering conjunct only removes accept paths. A missing
+    `roleDifferential` falls through to the host readback derivation or a rejection. `verifyAuthBypassReceipt` gains a
+    `bindEvidence` operation conjunct (origin compared; a repeated-key carrier or opaque opId is unobserved, so it fails
+    closed). `authBypassRequestDifferential` gains one `return null`. `entryOperationRequirement` is a pure adapter
+    over the existing `operationRequirement`.
+  - **Reviewer bypass case:** `bh85-bfla-role-differential-other-query-denial-fp`. A member's 403 on the same method,
+    route template and body, but with an extra query argument, confirms on base `070e486dd` (route excludes the
+    query) and rejects on HEAD (exact normalized target).
