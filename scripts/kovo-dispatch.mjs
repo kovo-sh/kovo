@@ -103,7 +103,9 @@ import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, o
 import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, isCodexModel } from './lib/dispatch-codex.mjs'
 import { AGY_BACKEND, AGY_MODEL_ALIASES, GEMINI_OPT_IN_KEYS, agyJobPlanFields, formatAgyDone } from './lib/dispatch-agy.mts'
 import { applyGeminiOptIns, geminiDispatchRefusal, isGeminiAgentDocsAuthor, pickGeminiOptIns } from './lib/dispatch-agy.mts'
-import { isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPin } from './lib/dispatch-agy.mts'
+import { isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPlacement, localCliPlacementLine } from './lib/dispatch-agy.mts'
+import { AGY_MOVE_SESSION_FLAG, openAgyNodeStore, startAgyBatch } from './lib/agy-node-registry.mts'
+import { computeHeadroom, probePool } from './pool-scheduler.mjs'
 import { resolveAgyModel, runAgyWorker, splitLocalCliPlan } from './lib/dispatch-agy.mts'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './lib/dispatch-codex.mjs'
 import { deadlineEnvShellLine, formatWideLeaseWarning, wideLeaseWarning } from './lib/dispatch-safeguards.mts'
@@ -186,10 +188,13 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; LOCAL machine only, even --pool auto|remote):
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
-  --model neon[-xhigh|-medium|-low]|carbon  AgY/Gemini (scripts/lib/dispatch-agy.mts; LOCAL only): gemini-4-neon high|xhigh|medium|low,
+  --model neon[-xhigh|-medium|-low]|carbon  AgY/Gemini (scripts/lib/dispatch-agy.mts): gemini-4-neon high|xhigh|medium|low,
                          gemini-4-carbon high (or a gemini-* id); research/ops need --allow-gemini-research|ops (DAG allowGemini*);
                          implement needs failed sol-fast + sol-6 codexAttempts in an exit-42 .kovo-handoff.json, or a Neon
                          agent-docs-only DAG lease + --allow-gemini-implement (scripts/lib/dispatch-agy.mts); never --mode review.
+                         Placement (scripts/lib/agy-node-registry.mts): the stream's session pin, else the signed-in remote
+                         node whose masked account has the most Gemini quota, else local. ${AGY_MOVE_SESSION_FLAG} re-places a
+                         pinned session whose node is unavailable (otherwise AGY_PINNED_NODE_UNAVAILABLE).
   --service-tier <t>     Codex only: override the default tier (fast|ultrafast|priority; always passed as -c service_tier).
   --effort <level>       Claude only: ${CLAUDE_EFFORT_LEVELS.join('|')} reasoning effort forwarded as dispatch-worker --effort
                          (omitted: dispatch-worker's per-mode default). With --dag it is the default for Claude jobs;
@@ -398,6 +403,7 @@ Object.assign(BOOL_FLAGS, GEMINI_OPT_IN_KEYS)
 BOOL_FLAGS[NO_AUTO_ESCALATE_FLAG] = 'noAutoEscalate'
 BOOL_FLAGS[ALLOW_PROACTIVE_CYBER_FLAG] = 'allowProactiveCyber'
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
+BOOL_FLAGS[AGY_MOVE_SESSION_FLAG] = 'agyMoveSession'
 
 function intFlag(flag, v, min, max) {
   if (!/^\d{1,7}$/.test(v) || Number(v) < min || Number(v) > max) {
@@ -555,6 +561,7 @@ export function resolveRepoContext(cwd = process.cwd(), { git = defaultGit, env 
     worktreeDirty: (wt) => worktreeIsDirty(wt, git),
     selfInHead,
     mergeLockDir: join(commonDir, MERGE_LOCK_NAME),
+    agyNodes: openAgyNodeStore({ env }), // agy placement: node registry + session pins (read at plan time)
   }
 }
 
@@ -692,16 +699,20 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const { alias, expectedModel } = resolveModel(job.model, job.serviceTier)
   const implement = job.mode === 'implement'
   const branch = implement ? `${BRANCH_PREFIX}${job.stream}` : null
-  // CODEX/AGY-LOCAL-ONLY: local-CLI jobs always run on the local machine, whatever --pool says (Claude jobs keep it).
-  const codexPin = localCliPin(job.model)
-  const jobPool = codexPin ? 'local' : pool
-  const pin = codexPin ?? (pool === 'local' ? null : localPinReason(job, ctx, { pool }))
-  if (jobPool === 'remote' && pin) throw new KovoDispatchUsageError(`${job.stream}: --pool remote impossible: ${pin}`)
   const readOnlyDir = job.targetMirror ?? ctx.repoRoot
   const localWorktree = implement ? ctx.worktreeByBranch.get(branch) ?? join(ctx.worktreesDir, job.stream) : readOnlyDir
+  // The Gemini guardrail runs BEFORE placement: identical refusals whichever node (local / kovo-worker-N) would run it.
   const geminiRefusal = geminiDispatchRefusal(job, localWorktree, opts.lease ?? null)
   if (geminiRefusal) throw new KovoDispatchUsageError(geminiRefusal)
-  const kind = job.jobKind ?? (job.targetMirror ? 'code-audit' : codexPin ? 'codex-worker' : JOB_KIND)
+  // CODEX-LOCAL-ONLY; agy places through agy-node-registry (session pin > Gemini quota > local). Claude keeps --pool.
+  const statePin = () => localPinReason(job, ctx, { pool })
+  const cli = localCliPlacement(job, {
+    pool, moveSession: opts.agyMoveSession === true, localPin: statePin, store: ctx.agyNodes ?? null, ErrorClass: KovoDispatchUsageError,
+  })
+  const jobPool = cli ? cli.pool : pool
+  const pin = cli ? cli.pin : pool === 'local' ? null : statePin()
+  if (jobPool === 'remote' && pin) throw new KovoDispatchUsageError(`${job.stream}: --pool remote impossible: ${pin}`)
+  const kind = job.jobKind ?? (job.targetMirror ? 'code-audit' : cli ? 'codex-worker' : JOB_KIND)
   const remoteEligible = jobPool !== 'local' && !pin
   const resume = resumeFor(branch, ctx, remoteEligible)
   const remoteBaseRef = resume?.branchTipSha ?? ctx.headSha
@@ -735,6 +746,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       pool: jobPool,
       candidates: jobPool === 'remote' ? ['remote'] : remoteEligible ? ['local', 'remote'] : ['local'],
       pinnedLocal: pin,
+      ...(cli?.agy ? { agy: cli.agy } : {}),
       ...(resume ? { remoteEligible: true, branchTipSha: resume.branchTipSha } : {}),
     },
     resume,
@@ -847,6 +859,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
     const jobOpts = { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam }
     jobOpts.mergePriority = opts.mergePriority
+    jobOpts.agyMoveSession = opts.agyMoveSession === true
     jobOpts.lease = leaseByStream.get(job.stream) ?? null // the Gemini agent-docs-only implement opt-in reads it
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort, timeoutSec: opts.timeoutSec ?? null })
     const lease = leaseByStream.get(job.stream) // S-P1-01: gated again before landing (landWithLeaseGate)
@@ -1231,6 +1244,13 @@ async function executePlan(plan, opts, deps) {
   const env = ensureKovoTmpEnv(deps.env ?? process.env) // run-batch, hooks, remote-exec stay off /tmp tmpfs
   const stderr = deps.stderr ?? process.stderr
   const say = (l) => stderr.write(`${l}\n`)
+  const parts = splitLocalCliPlan(plan) // one pool mode + node set per run-batch (remote agy jobs run alone)
+  if (parts.length > 1 || parts[0] !== plan) return executePlanParts(plan, parts, opts, deps)
+  const probe = deps.probePool ?? ((nodes) => probePool({ nodes })) // agy quota ties: live headroom at job start
+  const registry = () => poolRegistry(deps, env) // (the settle loop below keeps its own lazily loaded copy)
+  const agyBatch = await startAgyBatch(plan.jobs, { env, say, poolNodes: deps.poolNodes, registry, probePool: probe, computeHeadroom })
+  if (!agyBatch.ok) return { exitCode: 1, rows: plan.jobs.map((j) => ({ ...unplacedRow(j), detail: 'agy-session-start' })) }
+  const { poolNodes } = agyBatch // a remote agy batch runs on its pinned node only
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-run-'))
   const resultsDir = join(tmp, 'results')
   mkdirSync(resultsDir)
@@ -1259,7 +1279,7 @@ async function executePlan(plan, opts, deps) {
   logDispatchStart(plan, say)
   try {
     const sink = { write: () => true } // run-batch's own table is replaced by the summary below
-    const { inflightLedger, poolNodes, signalTarget } = deps // --dag: the DAG's per-run signal fan-out
+    const { inflightLedger, signalTarget } = deps // --dag: the DAG's per-run signal fan-out
     const batchDeps = { env, stdout: sink, stderr, hookDrainMs: HOOK_DRAIN_MS, inflightLedger, poolNodes, signalTarget }
     let jobs
     try {
@@ -1449,21 +1469,27 @@ export function applyQuotaGate(plan, opts, { env, say, planFor, readQuota = read
   const pct = (v) => (v == null ? '-' : `${v}%`)
   const rows = refused.map((j) => {
     say(`[kovo-dispatch] QUOTA_GATED job=${j.stream} kind=${j.kind} lane=${j.lane} tier=${quota.tier} weekly=${pct(quota.weeklyPct)}`)
-    return { stream: j.stream, mode: j.mode, model: j.model, branch: j.branch, node: null, exit: WAIT_EXIT_CODE,
-      detail: `quota-gated:${quota.tier}`, merge: null, out: null, worktree: null, log: null, tail: '' }
+    return { ...unplacedRow(j), exit: WAIT_EXIT_CODE, detail: `quota-gated:${quota.tier}` }
   })
   const keep = { ...opts, jobs: opts.jobs.filter((j) => !refused.some((r) => r.stream === j.stream)) }
   return { plan: keep.jobs.length ? planFor(keep) : null, opts: keep, rows }
 }
 
-/** CODEX/AGY-LOCAL-ONLY: log each re-placed local-CLI job, then run the (possibly split) plan; rows keep plan order. */
+/** Summary row of a plan job that never reached run-batch. */
+const unplacedRow = (j) => ({ stream: j.stream, mode: j.mode, model: j.model, branch: j.branch, node: null, exit: 1,
+  detail: null, merge: null, out: null, worktree: null, log: null, tail: '' })
+
+/** CODEX-LOCAL-ONLY / agy placement: log each local-CLI job's node, then run the plan (executePlan splits it). */
 async function executeLocalOnlySplit(plan, opts, deps, say) {
-  const cli = plan.jobs.filter((j) => LOCAL_CLI_BACKENDS.includes(j.backend))
-  if (plan.pool !== 'local') {
-    for (const j of cli) say(`[kovo-dispatch] ${j.backend.toUpperCase()}_LOCAL_ONLY job=${j.stream} model=${j.model} requested_pool=${plan.pool} node=local`)
+  for (const j of plan.jobs) {
+    const line = localCliPlacementLine(j, plan.pool)
+    if (line) say(line)
   }
-  const parts = splitLocalCliPlan(plan)
-  if (parts.length === 1) return executePlan(plan, opts, deps)
+  return executePlan(plan, opts, deps)
+}
+
+/** Run splitLocalCliPlan parts concurrently; rows keep plan order. */
+async function executePlanParts(plan, parts, opts, deps) {
   const order = new Map(plan.jobs.map((j, i) => [j.stream, i]))
   const rows = (await Promise.all(parts.map((p) => executePlan(p, opts, deps)))).flatMap((r) => r.rows)
   rows.sort((a, b) => (order.get(a.stream) ?? 0) - (order.get(b.stream) ?? 0))
