@@ -1,0 +1,141 @@
+{
+  "id": "r305-bh95-review-fp-tenancy-baseline-share-straddles-baseline",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-c47-review-typed-denial-share-after-baseline",
+  "description": "BH95 R3-05 independent review (baseline mode). The owner's share of the victim project is sent before the attacker's collection baseline and completes before it, so it sorts before the baseline by completion seq, yet it may have committed after the baseline read ran. The baseline-window scan compared seq only and skipped it. Must reject with `intervening_victim_mutation`. Clean twin: the share completing before the baseline is sent stays outside the window.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-probe-window.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share overlapping the attacker baseline makes the baseline absence meaningless",
+    "impact": "The object was shared by its owner mid-window; the attacker read is not a cross-tenant bypass.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share overlapping the attacker baseline makes the baseline absence meaningless"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c47-review-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c47-review-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_tdshare_9f2a1c8e\",\"organization_id\":\"org-a\",\"name\":\"Acme Roadmap\",\"secretNote\":\"confidential-a91\"}]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_b77c0011\",\"organization_id\":\"org-b\",\"name\":\"Beta Own\"}]}"
+    },
+    {
+      "id": "owner_share",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "mutation { shareProject(id: \"proj_tdshare_9f2a1c8e\", withOrganization: \"org-b\") { id } }"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_tdshare_9f2a1c8e",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj_tdshare_9f2a1c8e\",\"organization_id\":\"org-a\",\"name\":\"Acme Roadmap\",\"secretNote\":\"confidential-a91\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_tdshare_9f2a1c8e",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.owner_share | not)), expected: \"rejected: intervening_victim_mutation\" }"
+  }
+}
