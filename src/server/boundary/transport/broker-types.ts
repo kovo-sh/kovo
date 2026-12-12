@@ -27,6 +27,7 @@ import {
   sha256Prefix,
 } from '../../redact.ts'
 import {
+  BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
@@ -401,7 +402,7 @@ export interface BrokerLoadEvent {
 
 export const maxRedirects = 8
 export const defaultMaxBodyBytes = 1024 * 1024
-export const hardMaxBodyBytes = 2 * 1024 * 1024
+export const hardMaxBodyBytes = BROKER_RESPONSE_BODY_HARD_MAX_BYTES
 
 export const DEFAULT_MAX_REDACTED_SECRETS_PER_RUN =
   RUN_SAFETY_BUDGET_DEFAULTS.maxRedactedSecretsPerRun

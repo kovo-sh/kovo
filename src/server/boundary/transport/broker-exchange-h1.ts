@@ -22,6 +22,7 @@ import {
   maxRedirects,
 } from './broker-types.ts'
 import { csrfCookieNameRegex } from '../../core/http/csrf-extract.ts'
+import { brokerCsrfSecretLabel } from './broker-csrf-attestation.ts'
 import {
   type ExchangeHopState,
   type HopCookieBinding,
@@ -428,7 +429,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       if (csrfToken) {
         this.registerSecret(
           jar.runId,
-          `csrf:${jar.session}:${csrfToken.detectedName ?? 'token'}`,
+          brokerCsrfSecretLabel(jar.session, csrfToken.detectedName ?? 'token', csrfToken.value),
           csrfToken.value,
           this.options.storage ?? grant.storage,
         )
@@ -467,7 +468,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
             if (fieldToken !== csrfToken)
               this.registerSecret(
                 jar.runId,
-                `csrf:${jar.session}:${fieldName}`,
+                brokerCsrfSecretLabel(jar.session, fieldName, fieldToken.value),
                 fieldToken.value,
                 this.options.storage ?? grant.storage,
               )
