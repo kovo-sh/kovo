@@ -56,6 +56,7 @@
     "src/server/kernel/oracles/intra-tenant-rbac.ts",
     "src/server/kernel/oracles/oob-custody.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
+    "src/server/kernel/oracles/protocol-state-jwt.ts",
     "src/server/kernel/oracles/protocol-state-mass-premise.ts",
     "src/server/kernel/oracles/protocol-state-readback.ts",
     "src/server/kernel/oracles/protocol-state.ts",
@@ -1150,6 +1151,16 @@
       "reachableFrom": [
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/protocol-state-jwt.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
     },
     {
