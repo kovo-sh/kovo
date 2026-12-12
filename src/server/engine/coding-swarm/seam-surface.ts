@@ -18,13 +18,20 @@
  *     provenance claim (`sources: []`): the seam vault mixes captured and session-discovered rows;
  *   - seed manifest: a run that carries a lab seed manifest publishes its canary-free projection to
  *     `seed-manifest.json` on the plane (`publishSeedManifest`, black- and white-box; a canary leak throws before any
- *     write). Disk only: `read()` and every session opening are byte-identical with or without it.
+ *     write). Disk only: `read()` and every session opening are byte-identical with or without it;
+ *   - personas: EVERY run (persona-file and lab-seeded, black- and white-box) publishes `personas.json` on the plane
+ *     (`publishPlanePersonas`): the same `sandboxPersonaViews` projection `kovo.personas` returns, so an operator's
+ *     sanitized `roleLabel` (`personaLabelOf`) reaches the agent as `label`. Disk + sandbox only, never a prompt.
  *
  * The plane's lifetime (allocation, run-scratch residency, cleanup) is owned by the seam sandbox, not this binding.
  */
 import { join } from 'node:path'
 import type { KovoScanRuntime, RuntimeSurfaceSnapshot } from '../../core/ports/kovo-scan-runtime.ts'
-import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
+import {
+  mkdirShared,
+  SHARED_FILE_MODE,
+  writeFileAtomic,
+} from '../../core/scratch/shared-plane-files.ts'
 import {
   buildRepoTopologyDigest,
   bumpRepoTopology,
@@ -44,7 +51,12 @@ import {
 import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord, RouteIRResult } from '../../discovery/route-ir/types.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
-import { publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
+import { redact } from '../../redact.ts'
+import {
+  sandboxPersonaViews,
+  type CodingProvePersonaInfo,
+} from '../../verify/coding-prove/prove-host-core.ts'
+import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
 
 /** Advisory declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
 export const OPENAPI_ROUTES_DOC = 'openapi-routes.jsonl'
@@ -188,4 +200,65 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       deps.bump('surface.mounted')
     },
   }
+}
+
+/** Plane file holding the run's persona views (`/kovo-shared/personas.json`, the `kovo.personas` projection). */
+export const PLANE_PERSONAS_FILE = 'personas.json'
+
+const HOST_MARKER_PREFIX = 'kovo_'
+const MARKER_RUN_CHAR = /[A-Za-z0-9_-]/
+
+/** Replace every `[A-Za-z0-9_-]` run holding a host canary marker (`countHostMarkers`) with `[redacted]`. */
+function redactHostMarkers(text: string): string {
+  let out = ''
+  let cursor = 0
+  for (let at = text.indexOf(HOST_MARKER_PREFIX); at !== -1;) {
+    let end = at
+    while (end < text.length && MARKER_RUN_CHAR.test(text.charAt(end))) end += 1
+    if (countHostMarkers(text.slice(at, end)) > 0) {
+      out += `${text.slice(cursor, at)}[redacted]`
+      cursor = end
+    }
+    at = text.indexOf(HOST_MARKER_PREFIX, Math.max(at + 1, cursor))
+  }
+  return `${out}${text.slice(cursor)}`
+}
+
+/**
+ * The agent-visible form of an operator `roleLabel`: host canary markers, the persona's own current / historical
+ * credential values (exact match) and credential shapes (bearer, JWT, cookie / token key-values; `redact`) are
+ * redacted. Fail closed: a label still holding a marker after the scrub is withheld (`null`), as is an empty one.
+ */
+export function personaLabelOf(
+  roleLabel: string | null | undefined,
+  personaSecrets: readonly (string | null | undefined)[],
+): string | null {
+  const raw = roleLabel?.trim() ?? ''
+  if (raw.length === 0) return null
+  const secrets = personaSecrets
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .map(value => ({ value, placeholder: '[redacted]' }))
+  const label = redact(redactHostMarkers(raw), secrets).trim()
+  return label.length === 0 || countHostMarkers(label) > 0 ? null : label
+}
+
+/**
+ * Atomically publish `<sharedDir>/personas.json` (`{ personas: SandboxPersonaView[] }`, byte-identical to what
+ * `kovo.personas` returns). Fails closed BEFORE any write when the serialized body still holds a host canary marker.
+ */
+export function publishPlanePersonas(
+  sharedDir: string,
+  personas: readonly CodingProvePersonaInfo[],
+): { readonly hostPath: string; readonly personas: number } {
+  const views = sandboxPersonaViews(personas)
+  const body = `${JSON.stringify({ personas: views }, null, 2)}\n`
+  const markers = countHostMarkers(body)
+  if (markers > 0)
+    throw new Error(
+      `${PLANE_PERSONAS_FILE}: ${markers} host canary marker(s) in the persona views; nothing published`,
+    )
+  mkdirShared(sharedDir)
+  const hostPath = join(sharedDir, PLANE_PERSONAS_FILE)
+  writeFileAtomic(hostPath, body, SHARED_FILE_MODE)
+  return { hostPath, personas: views.length }
 }

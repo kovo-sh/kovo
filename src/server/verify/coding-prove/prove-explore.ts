@@ -797,6 +797,7 @@ export function sandboxScopeMetadataOf(
     readonly role: string | null
     readonly authenticated: boolean
     readonly rank: number | null
+    readonly label: string | null
   }>,
 ) {
   return {
@@ -810,6 +811,7 @@ export function sandboxScopeMetadataOf(
           role: p.role,
           authenticated: p.authenticated,
           rank: p.rank,
+          label: p.label,
         }),
       ),
     ),
