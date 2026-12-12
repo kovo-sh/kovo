@@ -97,7 +97,8 @@ async function startTokenWsLoopback(): Promise<{
     upgradeUrls,
     binaryReceived,
     async close() {
-      for (const s of sockets) s.destroy()
+      for (const s of sockets) s.destroy() // upgraded sockets leave the server's connection tracking
+      server.closeAllConnections()
       server.close()
       await once(server, 'close')
     },
