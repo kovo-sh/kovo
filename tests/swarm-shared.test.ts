@@ -41,7 +41,8 @@ function fakeRt(opts: {
         return {
           status: opts.status(persona, req.url),
           headers: { [EXCHANGE_ID_HEADER]: `x${seq}` },
-          body: '{}',
+          // Persona-scoped bodies: an anonymous-identical credentialed 2xx never reaches the kernel.
+          body: JSON.stringify({ persona }),
         }
       },
       factLogCount: () => seq,
