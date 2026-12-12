@@ -96,29 +96,34 @@ type Pin = {
   readonly input: IntraTenantRbacInput
 }
 
-describe('R3-05 corpus kernel pins (@kernel)', () => {
-  const corpus = JSON.parse(
-    readFileSync(
-      join(import.meta.dirname, 'parity', 'corpus', 'r305-rbac-guard-anchor-route-binding-fp.json'),
-      'utf8',
-    ),
-  ) as { side: string; expected: { confirmed: boolean }; kernelPins: Pin[] }
+type CorpusCase = { side: string; expected: { confirmed: boolean }; kernelPins: Pin[] }
+const loadCase = (id: string): CorpusCase =>
+  JSON.parse(
+    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
+  ) as CorpusCase
 
-  it('the lower-role served FP rejects with public_operation_veto; the denied clean twin confirms', () => {
-    assert.equal(corpus.side, 'fp')
-    assert.equal(corpus.expected.confirmed, false)
-    assert.ok(
-      corpus.kernelPins.some(p => p.side === 'fp') && corpus.kernelPins.some(p => p.side === 'tp'),
-    )
-    for (const p of corpus.kernelPins) {
-      const v = evaluateIntraTenantRbac(p.input)
-      if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      else {
-        assert.equal(v.confirmed, false, p.id)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+describe('R3-05 corpus kernel pins (@kernel)', () => {
+  const corpus = loadCase('r305-rbac-guard-anchor-route-binding-fp')
+
+  // R3-05 review near-miss: paged (different concrete request, same operationKey), post-probe, non-canonical role label.
+  for (const id of [
+    'r305-rbac-guard-anchor-route-binding-fp',
+    'r305-rbac-guard-anchor-lower-role-paged-control-fp',
+  ])
+    it(`${id}: the lower-role served FP rejects with public_operation_veto; the denied twin confirms`, () => {
+      const c = loadCase(id)
+      assert.equal(c.side, 'fp')
+      assert.equal(c.expected.confirmed, false)
+      assert.ok(c.kernelPins.some(p => p.side === 'fp') && c.kernelPins.some(p => p.side === 'tp'))
+      for (const p of c.kernelPins) {
+        const v = evaluateIntraTenantRbac(p.input)
+        if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+        else {
+          assert.equal(v.confirmed, false, p.id)
+          assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+        }
       }
-    }
-  })
+    })
 
   it('the veto is read-only and whitebox-scoped: the probe actor itself never counts as a control', () => {
     const tp = corpus.kernelPins.find(p => p.side === 'tp')!.input
