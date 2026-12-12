@@ -4,8 +4,10 @@
  *     `--lab-seed` execution) stays deleted from `src/server/**` + `scripts/**`, and `seed-apply.ts` stays `$0`
  *     (no transitive import of the engine or an LLM provider);
  *   - surface isolation: the worker-visible `seed-manifest.json` carries 0 host canary markers and 0 `foreignReadAtSeed`;
- *   - patch rebuild: a volume-backed primary carries its DB volume across the container swap (recorded object ids
- *     survive), a tmpfs-backed primary reports the reset, and a failed swap resumes the previous container.
+ *   - patch rebuild (one `rebuildLabWithPatch` path): a volume-backed primary boots each patched container on a fresh
+ *     clone of the frozen pre-patch baseline volume (recorded object ids survive, Gate-6 trial writes never leak into
+ *     a rollback), a tmpfs-backed primary reports the reset, and a failed / aborted swap resumes the previous container;
+ *   - project hygiene: `seedRecipe` rejects `..` / `\` paths and client projections never echo a legacy `seedCommand`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -30,11 +32,14 @@ import {
   type SeedManifest,
 } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SEED_MANIFEST_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
+import { labConfigSchema } from '../src/domain/project-inputs.ts'
+import type { LabConfig as ProjectLabConfig } from '../src/domain.ts'
 import { type DockerRunner, type LabConfig, LabRunner } from '../src/server/lab-runner.ts'
 import * as labProxy from '../src/server/lab-proxy.ts'
 import * as vault from '../src/server/boundary/custody/vault.ts'
 import { parseCliArgs } from '../scripts/lib/cli-args.ts'
 import { readSeedManifest } from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
+import { toClientProject } from '../src/server/storage/store-projects-core.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -64,18 +69,69 @@ test('tombstone: the shell seed path stays deleted (runner, proxy, vault, LabCon
     () => parseCliArgs(['scan', '--lab-seed', 'node seed.js']),
     /LAB_SEED_COMMAND_RETIRED/,
   )
-  const scripts = readdirSync(join(ROOT, 'scripts'), { recursive: true, withFileTypes: true })
-    .filter(
-      e => e.isFile() && ['.ts', '.mts', '.mjs', '.js', '.sh'].some(ext => e.name.endsWith(ext)),
-    )
-    .map(e => join(e.parentPath, e.name))
+  // Retired symbols stay out of every production + script source; the only `--lab-seed` text is the typed refusal.
+  const retired = [
+    'runSeedCommand',
+    'parseSeededPersonasFromStdout',
+    'createLabForwarderPersona',
+    'host_lab_forwarder',
+    '--lab-seed',
+  ]
+  const allowed = new Map([['--lab-seed', new Set(['scripts/lib/cli-args.ts'])]])
+  const sources = (dir: string) =>
+    readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
+      .filter(
+        e => e.isFile() && ['.ts', '.mts', '.mjs', '.js', '.sh'].some(ext => e.name.endsWith(ext)),
+      )
+      .map(e => relative(ROOT, join(e.parentPath, e.name)))
+  const server = sources('src/server')
+  const scripts = sources('scripts')
+  assert.ok(server.length > 200, 'src/server walk found the tree')
   assert.ok(scripts.length > 50, 'scripts walk found the tree')
-  for (const file of scripts) {
-    const text = readFileSync(file, 'utf8')
-    for (const name of ['runSeedCommand', 'parseSeededPersonasFromStdout', 'seedCommand']) {
-      assert.equal(text.includes(name), false, `${name} reappeared in ${relative(ROOT, file)}`)
+  for (const file of [...server, ...scripts]) {
+    const text = readFileSync(join(ROOT, file), 'utf8')
+    for (const name of retired) {
+      if (allowed.get(name)?.has(file)) continue
+      assert.equal(text.includes(name), false, `${name} reappeared in ${file}`)
     }
   }
+  // The legacy `seedCommand` key is only read back from persisted rows in src/server; scripts never name it.
+  for (const file of scripts)
+    assert.equal(
+      readFileSync(join(ROOT, file), 'utf8').includes('seedCommand'),
+      false,
+      `seedCommand reappeared in ${file}`,
+    )
+})
+
+test('seedRecipe paths reject `..` traversal and `\\` separators', () => {
+  for (const seedRecipe of [
+    '../seed-recipe.json',
+    'seeds/../../seed-recipe.json',
+    'seeds/..',
+    'seeds\\seed-recipe.json',
+    '..\\seed-recipe.json',
+  ])
+    assert.equal(labConfigSchema.safeParse({ seedRecipe }).success, false, seedRecipe)
+  for (const seedRecipe of ['seed-recipe.json', 'seeds/v2.json', 'seeds/..v2/recipe.json'])
+    assert.equal(labConfigSchema.safeParse({ seedRecipe }).success, true, seedRecipe)
+})
+
+test('client projections never echo a legacy seedCommand row', () => {
+  const legacy = {
+    id: 'p1',
+    labConfig: {
+      enabled: true,
+      healthPath: '/',
+      seedRecipe: 'seed-recipe.json',
+      seedCommand: 'node seed.mjs',
+    } as ProjectLabConfig,
+  }
+  const client = toClientProject(legacy)
+  assert.equal(Object.hasOwn(client.labConfig ?? {}, 'seedCommand'), false)
+  assert.equal(JSON.stringify(client).includes('node seed.mjs'), false)
+  assert.equal(client.labConfig?.seedRecipe, 'seed-recipe.json')
+  assert.equal(legacy.labConfig.seedCommand, 'node seed.mjs', 'the stored row is not mutated')
 })
 
 test('seed-apply.ts stays $0: no transitive import of the engine or an LLM provider', () => {
@@ -186,8 +242,19 @@ test('the generation manifest schema rejects host-only foreignReadAtSeed telemet
   await assert.rejects(readSeedManifest(dir, 'boot-1'), /foreignReadAtSeed|Unrecognized key/)
 })
 
-/** Fake Docker with a volume model: a container sees the files of the named volume it mounts. */
-function fakeLabDocker(t: TestContext, failSecondPrimaryRun = false) {
+interface FakeDockerFaults {
+  /** 1-based primary `run` that fails to start (the patched image). */
+  readonly failPrimaryRun?: number
+  /** `docker stop` rejects (e.g. the caller's signal aborted mid-quiesce). */
+  readonly failStop?: boolean
+}
+
+/**
+ * Fake Docker with a volume model: a container sees the files of the named volume it mounts, a `--entrypoint cp`
+ * helper copies its readonly source volume into its target volume, and a volume mounted by a live or stopped
+ * container cannot be removed.
+ */
+function fakeLabDocker(t: TestContext, faults: FakeDockerFaults = {}) {
   const calls: string[][] = []
   const volumes = new Map<string, Map<string, string>>()
   const containerVolume = new Map<string, string>()
@@ -201,6 +268,12 @@ function fakeLabDocker(t: TestContext, failSecondPrimaryRun = false) {
       }),
     ),
   )
+  const mountedVolume = (args: string[], readonly: boolean) => {
+    const mount = args.find(
+      arg => arg.startsWith('type=volume,source=') && arg.endsWith(',readonly') === readonly,
+    )
+    return mount?.slice('type=volume,source='.length, mount.indexOf(',target='))
+  }
   let seq = 0
   let primaryRuns = 0
   const docker: DockerRunner = async args => {
@@ -212,7 +285,25 @@ function fakeLabDocker(t: TestContext, failSecondPrimaryRun = false) {
       return name
     }
     if (args[0] === 'volume' && args[1] === 'rm') {
-      for (const name of args.slice(2)) volumes.delete(name)
+      for (const name of args.slice(2).filter(a => !a.startsWith('-'))) {
+        if ([...containerVolume.values()].includes(name))
+          throw new Error(`Error response from daemon: remove ${name}: volume is in use`)
+        volumes.delete(name)
+      }
+      return ''
+    }
+    if (args[0] === 'stop') {
+      if (faults.failStop) throw new Error('docker stop aborted')
+      return ''
+    }
+    if (args[0] === 'run' && args.includes('--rm')) {
+      const from = mountedVolume(args, true)
+      const to = mountedVolume(args, false)
+      assert.ok(
+        from && to && volumes.has(from) && volumes.has(to),
+        'clone helper mounts both volumes',
+      )
+      volumes.set(to, new Map(volumes.get(from)))
       return ''
     }
     if (args[0] === 'run') {
@@ -225,14 +316,9 @@ function fakeLabDocker(t: TestContext, failSecondPrimaryRun = false) {
         servers.push(server)
       } else {
         primaryRuns += 1
-        if (failSecondPrimaryRun && primaryRuns === 2)
-          throw new Error('patched image failed to start')
-        const volumeMount = args.find(arg => arg.startsWith('type=volume,source='))
-        if (volumeMount) {
-          const volume = volumeMount.slice(
-            'type=volume,source='.length,
-            volumeMount.indexOf(',target='),
-          )
+        if (faults.failPrimaryRun === primaryRuns) throw new Error('patched image failed to start')
+        const volume = mountedVolume(args, false)
+        if (volume) {
           assert.ok(volumes.has(volume), `container mounts missing volume ${volume}`)
           containerVolume.set(name, volume)
         }
@@ -250,13 +336,17 @@ function fakeLabDocker(t: TestContext, failSecondPrimaryRun = false) {
       return 'running exit=0'
     }
     if (args[0] === 'container' && args[1] === 'rm') {
-      for (const target of args.slice(3)) live.delete(target)
+      for (const target of args.slice(3)) {
+        live.delete(target)
+        containerVolume.delete(target)
+      }
     }
     return ''
   }
   /** The files a container sees in its data volume (the app's seeded rows). */
   const dataOf = (container: string) => volumes.get(containerVolume.get(container) ?? '')
-  return { docker, calls, dataOf }
+  const volumeOf = (container: string) => containerVolume.get(container)
+  return { docker, calls, dataOf, volumeOf, volumes }
 }
 
 async function bootSqliteLab(t: TestContext, docker: DockerRunner, env: NodeJS.ProcessEnv) {
@@ -323,39 +413,82 @@ const PATCH = [
   '',
 ].join('\n')
 
-test('rebuildWithPatch carries the primary DB volume: recorded object ids survive the container swap', async t => {
+test('rebuildWithPatch boots the patched primary on a baseline clone: recorded object ids survive the swap', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
   const fake = fakeLabDocker(t)
   const lab = await bootSqliteLab(t, fake.docker, { KOVO_LAB_DB_VOLUMES: '1' })
-  const seededRows = fake.dataOf(lab.handle.containerName)
-  assert.ok(seededRows, 'primary mounts a per-run data volume')
-  seededRows.set('objects/doc_a', 'obj-7f3a') // the seed recipe recorded this object id
+  const baseline = fake.volumeOf(lab.handle.containerName)
+  assert.ok(baseline, 'primary mounts a per-run data volume')
+  fake.dataOf(lab.handle.containerName)?.set('objects/doc_a', 'obj-7f3a') // the seed recipe recorded this id
 
   const rebuilt = await lab.runner.rebuildWithPatch(lab.runId, PATCH, AbortSignal.timeout(4_000))
   assert.notEqual(rebuilt.containerName, lab.handle.containerName)
-  assert.equal(
-    fake.dataOf(rebuilt.containerName),
-    seededRows,
-    'patched container mounts the same volume',
-  )
+  const trialVolume = fake.volumeOf(rebuilt.containerName)
+  assert.ok(trialVolume && trialVolume !== baseline, 'patched container mounts a fresh clone')
   assert.equal(fake.dataOf(rebuilt.containerName)?.get('objects/doc_a'), 'obj-7f3a')
+  assert.ok(fake.volumes.has(baseline), 'the pre-patch baseline volume is kept frozen')
   const stopAt = fake.calls.findIndex(c => c[0] === 'stop' && c[1] === lab.handle.containerName)
+  const cloneAt = fake.calls.findIndex(c => c[0] === 'run' && c.includes('--rm'))
   const runAt = fake.calls.findIndex(c => c[0] === 'run' && c.includes(rebuilt.containerName))
-  assert.ok(
-    stopAt >= 0 && stopAt < runAt,
-    'old writer is quiesced before the patched container starts',
+  assert.ok(stopAt >= 0 && stopAt < cloneAt && cloneAt < runAt, 'quiesce -> clone -> patched start')
+  const clone = fake.calls[cloneAt] ?? []
+  for (const flag of ['--pull=never', '--read-only', 'no-new-privileges', '--cap-drop'])
+    assert.ok(clone.includes(flag), `clone helper keeps ${flag}`)
+  assert.equal(clone[clone.indexOf('--network') + 1], 'none', 'clone helper has no network')
+  assert.notEqual(
+    clone[clone.indexOf('--user') + 1]?.split(':')[0],
+    '0',
+    'clone helper is non-root',
+  )
+  const event = lab.events().find(e => e.kind === 'lab.patch_rebuild.volume_cloned')
+  assert.ok(event, 'clone swap is surfaced on the run event stream')
+})
+
+test("a Gate-6 rollback boots on the baseline clone, never on the trial's dirty writes", async t => {
+  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
+  const fake = fakeLabDocker(t)
+  const lab = await bootSqliteLab(t, fake.docker, { KOVO_LAB_DB_VOLUMES: '1' })
+  const baseline = fake.volumeOf(lab.handle.containerName) ?? ''
+  fake.dataOf(lab.handle.containerName)?.set('objects/doc_a', 'obj-7f3a')
+
+  const trial = await lab.runner.rebuildWithPatch(lab.runId, PATCH, AbortSignal.timeout(4_000))
+  const trialVolume = fake.volumeOf(trial.containerName) ?? ''
+  fake.dataOf(trial.containerName)?.set('objects/doc_a', 'deleted-by-trial') // retest mutated the DB
+  fake.dataOf(trial.containerName)?.set('objects/trial_row', 'obj-dirty')
+
+  const inverse = PATCH.replace(
+    '-module.exports = "v1"\n+module.exports = "v2"',
+    '-module.exports = "v2"\n+module.exports = "v1"',
+  )
+  const rolledBack = await lab.runner.rebuildWithPatch(
+    lab.runId,
+    inverse,
+    AbortSignal.timeout(4_000),
+  )
+  const rollbackRows = fake.dataOf(rolledBack.containerName)
+  assert.equal(
+    rollbackRows?.get('objects/doc_a'),
+    'obj-7f3a',
+    'seeded row restored from the baseline',
   )
   assert.equal(
-    fake.calls.filter(c => c[0] === 'volume' && c[1] === 'create').length,
-    1,
-    'no fresh volume on swap',
+    rollbackRows?.has('objects/trial_row'),
+    false,
+    'trial writes never leak into the rollback',
+  )
+  assert.equal(fake.volumes.has(trialVolume), false, 'the dirty trial volume is discarded')
+  assert.equal(
+    fake.volumes.get(baseline)?.get('objects/doc_a'),
+    'obj-7f3a',
+    'baseline stays frozen',
   )
 })
 
-test('a failed patch swap resumes the previous container on the untouched volume', async t => {
+test('a failed patch swap discards the clone and resumes the previous container on its own volume', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
-  const fake = fakeLabDocker(t, true)
+  const fake = fakeLabDocker(t, { failPrimaryRun: 2 })
   const lab = await bootSqliteLab(t, fake.docker, { KOVO_LAB_DB_VOLUMES: '1' })
+  const baseline = fake.volumeOf(lab.handle.containerName) ?? ''
   fake.dataOf(lab.handle.containerName)?.set('objects/doc_a', 'obj-7f3a')
   await assert.rejects(
     lab.runner.rebuildWithPatch(lab.runId, PATCH, AbortSignal.timeout(4_000)),
@@ -365,11 +498,29 @@ test('a failed patch swap resumes the previous container on the untouched volume
     fake.calls.some(c => c[0] === 'start' && c[1] === lab.handle.containerName),
     'previous container resumed',
   )
+  assert.equal(fake.volumeOf(lab.handle.containerName), baseline)
   assert.equal(fake.dataOf(lab.handle.containerName)?.get('objects/doc_a'), 'obj-7f3a')
+  assert.deepEqual(
+    [...fake.volumes.keys()],
+    [baseline],
+    'the clone is discarded, the live volume kept',
+  )
+})
+
+test('a rejected quiesce (docker stop) still resumes the previous container', async t => {
+  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', DOCKER_HOST: undefined })
+  const fake = fakeLabDocker(t, { failStop: true })
+  const lab = await bootSqliteLab(t, fake.docker, { KOVO_LAB_DB_VOLUMES: '1' })
+  await assert.rejects(
+    lab.runner.rebuildWithPatch(lab.runId, PATCH, AbortSignal.timeout(4_000)),
+    /docker stop aborted/,
+  )
+  const start = fake.calls.find(c => c[0] === 'start' && c[1] === lab.handle.containerName)
+  assert.ok(start, 'previous container resumed after a failed stop')
   assert.equal(
-    fake.calls.some(c => c[0] === 'volume' && c[1] === 'rm'),
+    fake.calls.some(c => c[0] === 'run' && c.includes('--rm')),
     false,
-    'carried volume never removed',
+    'no clone after a failed quiesce',
   )
 })
 

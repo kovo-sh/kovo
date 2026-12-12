@@ -39,6 +39,7 @@ import {
   defaultLabDatabasePort,
   deriveHealthPathFromHealthcheck,
   detectLabDatabaseKind,
+  labDataVolumeName,
   labProxySocketMode,
   resolveLabContainerUser,
   resolveLabServiceContainerUser,
@@ -56,7 +57,7 @@ import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
 import { labRunEvent, parseLabCompose, proveLabRuntime, resolveLabBootEnv } from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import { LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
-import type { LabPrimaryData } from './runtime/lab/lab-runner-base.ts'
+import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
@@ -160,6 +161,10 @@ const DEFAULT_LAB_BUILD_TIMEOUT_MS = 120_000
 const DEFAULT_LAB_HEALTH_TIMEOUT_MS = 30_000
 /** Whole-boot slack beyond builds + health: image pulls, proxy socket wait, container starts. */
 const LAB_BOOT_OVERHEAD_MS = 120_000
+/** Wall-clock bound on the `cp -a` helper that clones a primary's baseline data volume for a patch swap. */
+const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
+/** Read-only mount point of the baseline volume inside the clone helper. */
+const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
 
 /**
  * Whole-boot deadline for `startLabTarget`, derived from the operator's lab budgets so the outer boot signal never
@@ -242,6 +247,40 @@ export class LabRunner extends LabRunnerBase {
 
   protected primaryDataOf(runId: string): LabPrimaryData {
     return this.launchProfiles.get(runId)?.primaryData ?? { kind: 'none' }
+  }
+
+  protected readonly primaryVolumes: LabPrimaryVolumePort = {
+    repoint: (runId, data) => {
+      const profile = this.launchProfiles.get(runId)
+      if (!profile) throw new Error(`Lab run ${runId} has no launch profile to re-point its primary data.`)
+      profile.primaryData = data
+    },
+    clone: async (runId, data, fromVolume, imageName, signal) => {
+      const service = this.supervisor.getActiveRun(runId)?.primaryService.name
+      if (!service) throw new Error(`No active local-lab target found for run ${runId}.`)
+      const volumeNonce = randomBytes(4).toString('hex')
+      const volumeName = labDataVolumeName(runId, service, volumeNonce)
+      const labels = [`${LAB_LABELS.lab}=1`, `${LAB_LABELS.run}=${runId}`, `${LAB_LABELS.service}=${service}`]
+        .flatMap(label => ['--label', label])
+      await this.docker(['volume', 'create', ...labels, volumeName], signal)
+      // Mounting the fresh volume at the primary's data dir seeds the image's ownership; `cp -a` as the lab user.
+      const cloneSignal = AbortSignal.any([AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS), ...(signal ? [signal] : [])])
+      try {
+        await this.docker([
+          'run', '--rm', '--pull=never', '--network', 'none',
+          '--user', resolveLabServiceContainerUser(this.env), '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+          '--read-only', ...labels, '--entrypoint', 'cp',
+          '--mount', `type=volume,source=${fromVolume},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
+          '--mount', `type=volume,source=${volumeName},target=${data.dataDir}`,
+          '--', assertSafeLabImageReference(imageName, `lab volume clone "${service}"`),
+          '-a', `${LAB_VOLUME_CLONE_SOURCE}/.`, `${data.dataDir}/`,
+        ], cloneSignal)
+      } catch (err) {
+        await this.supervisor.cleanupDockerArtifacts({ runId, volumes: [volumeName] })
+        throw err
+      }
+      return { ...data, volumeName, volumeNonce }
+    },
   }
 
   override async stopLabTarget(runId: string): Promise<void> {
@@ -352,7 +391,7 @@ export class LabRunner extends LabRunnerBase {
     const extraInternalEnv: Record<string, string> = {}
     const volumes: string[] = []
     let overlay: LabWritableOverlay | null = null
-    // A patch swap of the primary re-mounts the run's existing data volume (rebuildWithPatch quiesced its writer).
+    // A patch swap of the primary mounts the volume rebuildWithPatch re-pointed it at (a fresh baseline clone).
     const carried = isPrimary && profile?.primaryData.kind === 'volume' ? profile.primaryData : undefined
     if (dbKind) {
       const volumeNonce = carried?.volumeNonce ?? randomBytes(4).toString('hex')
@@ -368,7 +407,13 @@ export class LabRunner extends LabRunnerBase {
       Object.assign(extraInternalEnv, overlay.env)
       if (isPrimary && profile) {
         profile.primaryData = overlay.volumeName
-          ? { kind: 'volume', volumeName: overlay.volumeName, volumeNonce, dataDir: overlay.dataDir }
+          ? {
+            kind: 'volume',
+            volumeName: overlay.volumeName,
+            volumeNonce,
+            dataDir: overlay.dataDir,
+            baselineVolume: carried?.baselineVolume ?? null,
+          }
           : { kind: 'tmpfs', dataDir: overlay.dataDir }
       }
       // A carried volume stays owned by the run state: never re-created, never cleaned up by this launch.

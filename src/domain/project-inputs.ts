@@ -94,9 +94,16 @@ export const labConfigSchema = z.object({
     .trim()
     .min(1)
     .max(300)
-    .refine(path => path.endsWith('.json') && !path.startsWith('/'), {
-      error: 'Enter a repo-relative path to a seed-recipe.json file.',
-    })
+    .refine(
+      path =>
+        path.endsWith('.json') &&
+        !path.startsWith('/') &&
+        !path.includes('\\') &&
+        !path.split('/').includes('..'),
+      {
+        error: 'Enter a repo-relative path to a seed-recipe.json file (no `..` segments or `\\`).',
+      },
+    )
     .optional(),
   /**
    * Retired shell seed command: any present value fails closed with typed `LAB_SEED_COMMAND_RETIRED` guidance.
