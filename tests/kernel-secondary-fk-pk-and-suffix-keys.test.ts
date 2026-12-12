@@ -195,6 +195,16 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
     )
   })
 
+  it('rejects a lone-row or keyless-sibling `<x>_id` (no row-uniqueness evidence; R3-05 review)', () => {
+    const attackerRows = [{ category_id: 'cat_b_9f2c61', title: 'Heat' }]
+    for (const victimRows of [
+      [{ category_id: 'cat_shared_4e7a19', title: 'Dune' }],
+      [{ category_id: 'cat_shared_4e7a19', title: 'Dune' }, { title: 'Arrival' }],
+    ]) {
+      rejects({ victimRows, attackerRows, vid: 'cat_shared_4e7a19' }, 'victim_anchor_unverified')
+    }
+  })
+
   it('rejects tenant-marker `<x>_id` keys as row ids', () => {
     for (const key of ['workspace_id', 'tenant_id', 'org_id', 'organizationId', 'account_id']) {
       rejects(

@@ -120,7 +120,7 @@ const isSuffixIdKey = (k: string): boolean => {
 /**
  * C-ID-KEY: own id of a collection row with no `ID_KEY_RE` key — its `pk`, else its positional `<x>_id` key (host `ref`
  * under `refIsPk`): no self key, no nested keyed record, exactly one candidate after dropping tenant markers, keys of
- * the FK being written (those stay on the stricter FK-ref anchor path), and values repeated on a sibling row.
+ * the FK being written (those stay on the stricter FK-ref anchor path), and keys not unique across every sibling row.
  */
 function altRowId(r: Rec, rows: readonly Rec[], fkKeys: ReadonlySet<string>): string | null {
   if (Object.keys(r).some(isIdKey)) return null
@@ -134,13 +134,19 @@ function altRowId(r: Rec, rows: readonly Rec[], fkKeys: ReadonlySet<string>): st
     )
   )
     return null
+  // R3-05: a lone row / keyless sibling proves nothing; need a total, pairwise-distinct column over >= 2 rows.
+  const uniqueColumn = (k: string): boolean => {
+    const col = rows.map(o => o[k])
+    if (rows.length < 2 || !col.every(x => isSc(x) && String(x).trim().length > 0)) return false
+    return new Set(col.map(x => String(x).trim())).size === rows.length
+  }
   const c = Object.entries(r).filter(
     ([k, v]) =>
       isSuffixIdKey(k) &&
       !TENANT_MARKER_RE.test(k.toLowerCase()) &&
       !fkKeys.has(snakeKey(k)) &&
       isSc(v) &&
-      !rows.some(o => o !== r && isSc(o[k]) && String(o[k]).trim() === String(v).trim()),
+      uniqueColumn(k),
   )
   return c.length === 1 ? String(c[0]![1]).trim() : null
 }

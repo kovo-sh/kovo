@@ -295,6 +295,12 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     anchor: 'victim_media', attackerBaseline: 'attacker_media', before: 'before_entries', after: 'after_entries',
     anon: ['anon'], seq: { victim_media: 1, attacker_media: 2, before_entries: 3, prb: 4, after_entries: 5, anon: 6 },
   },
+  // R3-05 review: a lone row gives no sibling to expose a shared `<x>_id`; it is never a positional row id.
+  'r305-secondary-fk-single-row-suffix-id-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'item', victimCanary: 'cat_shared_4e7a19',
+    anchor: 'victim_media', attackerBaseline: 'attacker_media', before: 'before_entries', after: 'after_entries',
+    anon: ['anon'], seq: { victim_media: 1, attacker_media: 2, before_entries: 3, prb: 4, after_entries: 5, anon: 6 },
+  },
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
