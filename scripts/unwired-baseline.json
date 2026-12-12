@@ -34,6 +34,7 @@
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
+    "src/server/core/auth/scoped-persona-rank.ts::createScopedPersonaRankPort",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
     "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
@@ -91,7 +92,9 @@
     "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveFieldRestrictionPremise",
     "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
     "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
-    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow"
+    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
+    "src/server/verify/inline/live-resource-scoped-witnesses.ts::extractResourceScopedWitnesses",
+    "src/server/verify/inline/live-resource-scoped-witnesses.ts::scopedPersonaRankFromFactLog"
   ],
   "ticketedAdditions": [
     {
@@ -399,6 +402,24 @@
       "owner": "c59-w1-h2-field-and-guard-verifiers",
       "ticket": "C59-M4-FIELD-PREMISE-SHAPE-MASS-ASSIGN-WIRING",
       "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/auth/scoped-persona-rank.ts::createScopedPersonaRankPort",
+      "owner": "c59-w0-h1-scoped-rank-witnesses",
+      "ticket": "c59-cutover",
+      "expires": "2027-01-12"
+    },
+    {
+      "key": "src/server/verify/inline/live-resource-scoped-witnesses.ts::extractResourceScopedWitnesses",
+      "owner": "c59-w0-h1-scoped-rank-witnesses",
+      "ticket": "c59-cutover",
+      "expires": "2027-01-12"
+    },
+    {
+      "key": "src/server/verify/inline/live-resource-scoped-witnesses.ts::scopedPersonaRankFromFactLog",
+      "owner": "c59-w0-h1-scoped-rank-witnesses",
+      "ticket": "c59-cutover",
+      "expires": "2027-01-12"
     }
   ]
 }
