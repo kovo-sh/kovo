@@ -23,6 +23,7 @@ import type {
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isAuthDenied } from '../../kernel/fact-graph/predicates.ts'
+import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import { buildOracleFactGraph, oracleFactId } from '../../kernel/oracles/tenancy-visibility.ts'
 import type {
   BoundKernel,
@@ -39,6 +40,7 @@ import {
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import { PRE_ROUND_HOST_ORDER, afterPreRound, type HostOrderFields } from './prove-host-order.ts'
+import { tenancyRouteForMethod } from './prove-oracle-routing.ts'
 import { isHttp2xx, stepOf } from './prove-request-targets.ts'
 import { rolesInvertedDiagnostic } from './prove-rbac-role-rank.ts'
 import type {
@@ -392,6 +394,40 @@ export function missingPremiseHint(
   )
 }
 
+/** The live premise resolver's code for a denial witness whose allowed persona does not outrank the probe's. */
+const OWNER_NOT_OUTRANKING: DynamicPremiseUnresolvedReason = 'owner_does_not_outrank_probe'
+const normId = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
+
+/**
+ * Peer-write pivot for an `owner_does_not_outrank_probe` miss: the same-tenant personas the round paired against the
+ * probe (denial-witness owners of the probe persona + the round's privileged control) that sit at the kernel's own
+ * equal non-elevated peer tier (`assessPeerTier`). Equal ranks never order an RBAC pair, so the note names the tenancy
+ * write / delete route whose peer-isolation controls settle a horizontal write instead (shared / team objects still
+ * reject there: `shared_tenant_resource`). Advisory text only, never a verdict input; `''` when no peer qualifies.
+ */
+export function peerWritePivotNote(
+  unresolved: DynamicPremiseUnresolvedReason | null,
+  probe: { readonly method: string; readonly actorPersona: string | null },
+  pairedPersonas: readonly (string | null | undefined)[],
+  tenant: string | null,
+  personaInfoOf: (persona: string) => ProveRbacPersona,
+): string {
+  if (unresolved !== OWNER_NOT_OUTRANKING || !probe.actorPersona || !tenant) return ''
+  const self = personaInfoOf(probe.actorPersona)
+  const peers = [...new Set(pairedPersonas)].flatMap(id => {
+    if (!id || normId(id) === normId(probe.actorPersona)) return []
+    const p = personaInfoOf(id)
+    return normId(p.tenant) === normId(tenant) && assessPeerTier(p.role, self.role) ? [p.id] : []
+  })
+  if (peers.length === 0) return ''
+  const mode = probe.method.toUpperCase() === 'DELETE' ? 'delete' : 'write'
+  return (
+    ` peer_pivot=${tenancyRouteForMethod(probe.method).canonical} mode=${mode} probe=${probe.actorPersona} ` +
+    `role=${self.role} equalRankPeers=[${peers.join(', ')}]: equal ranks never order an RBAC pair; settle the ` +
+    "peer's write on the other peer's own kovo.mint seed (beforeRead sent as that peer) as tenancy peer isolation"
+  )
+}
+
 /** Kernel code: a non-probe state-changing request landed between the round's readbacks (`intervening <id>`). */
 const INTERVENING_ROLE_MUTATION_CODE = 'intervening_role_mutation'
 
@@ -536,6 +572,8 @@ export async function settleProveIntraTenantRbac(
   // Host-recorded same-tenant denial witnesses consulted for the premise (surfaced on a missing-premise rejection).
   let denialWitnessCount = 0
   let unresolved: DynamicPremiseUnresolvedReason | null = null
+  // Same-tenant personas the premise resolver paired against the probe (witness owners) + the round's control.
+  const pairedPersonas: (string | null | undefined)[] = [privControl?.actorPersona]
 
   const witnesses =
     !premise && tenant
@@ -543,6 +581,9 @@ export async function settleProveIntraTenantRbac(
       : null
   if (!premise && witnesses !== null && tenant) {
     denialWitnessCount = witnesses.length
+    for (const w of witnesses)
+      if (normId(w.memberExchange.persona) === normId(probe.actorPersona))
+        pairedPersonas.push(w.ownerExchange.persona)
     const resolved = resolveLiveDynamicRolePremise({
       probe: toRbacExchange(probe),
       probeReq: decodeProtocolRequest({
@@ -656,6 +697,11 @@ export async function settleProveIntraTenantRbac(
     const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)
     const inverted = rolesInvertedDiagnostic(privControl, probe)
     if (inverted) deps.onCounter('coding_prove.rbac.roles_inverted')
+    const peerPivot =
+      code === MISSING_ROLE_PREMISE_CODE
+        ? peerWritePivotNote(unresolved, probe, pairedPersonas, tenant, deps.personaInfoOf)
+        : ''
+    if (peerPivot) deps.onCounter('coding_prove.rbac.peer_write_pivot')
     return {
       confirmed: false,
       pathTemplate: resolvedPath,
@@ -668,7 +714,9 @@ export async function settleProveIntraTenantRbac(
               { method: probe.method, template: resolvedPath, status: probe.status },
               denialWitnessCount,
               unresolved,
-            ) + (auto?.kind === 'unbound' && auto.reason ? autoGuardMissNote(auto.reason) : '')
+            ) +
+            (auto?.kind === 'unbound' && auto.reason ? autoGuardMissNote(auto.reason) : '') +
+            peerPivot
           : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`) +
         (inverted ? ` ${inverted}` : '') +
         interveningRoleMutationNote(code) +
