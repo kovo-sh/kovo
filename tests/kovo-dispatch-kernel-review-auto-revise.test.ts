@@ -202,16 +202,22 @@ describe('kernel review auto-revise (max 1 author revision + brand-new review)',
 
   test('(c) timeout / quota handoff / unmarked gate failure never trigger auto-revise', t => {
     const s = setup(t)
-    const infra: [string, Step][] = [
-      ['timeout (SIGTERM)', () => ({ status: null, signal: 'SIGTERM', stdout: REJECT })],
-      ['quota handoff exit 42', () => ({ status: 42, stdout: REJECT })],
-      ['crash exit 1', () => ({ status: 1, stdout: REJECT })],
-      ['clean exit, no marker, gates fail', () => ({ status: 0, stdout: 'done\n' })],
+    const handoff: Step = () => ({ status: 42, stdout: REJECT })
+    // An exit-42 handoff takes its one opus-cyber hop (kovo-dispatch-kernel-review-cyber-hop.test.ts), then fails.
+    const infra: [string, Step[]][] = [
+      ['timeout (SIGTERM)', [() => ({ status: null, signal: 'SIGTERM', stdout: REJECT })]],
+      ['quota handoff exit 42 (+ cyber hop)', [handoff, handoff]],
+      ['crash exit 1', [() => ({ status: 1, stdout: REJECT })]],
+      ['clean exit, no marker, gates fail', [() => ({ status: 0, stdout: 'done\n' })]],
     ]
-    for (const [label, step] of infra) {
-      const res = run(s, { reviewer: [step] })
+    for (const [label, steps] of infra) {
+      const res = run(s, { reviewer: steps })
       assert.equal(res.r.ok, false, label)
-      assert.deepEqual(res.kinds, ['reviewer'], label)
+      assert.deepEqual(
+        res.kinds,
+        steps.map(() => 'reviewer'),
+        label,
+      )
       assert.doesNotMatch(res.log, /KERNEL_REVIEW_AUTO_REVISE/, label)
     }
     assert.equal(s.job.kernelReviewRevisionsUsed, undefined)
