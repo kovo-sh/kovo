@@ -1,4 +1,23 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
+
+/**
+ * Host custody gaps of `prove-browser-exec-settlement.ts` raised BEFORE the kernel judges the claim: the round named
+ * no single probe / attributable executing page / attributable writer, or its counted callbacks lack frame provenance
+ * (`inconclusive`: never judged, never refuted); a probe armed with a nonce the host never minted is `integrity`.
+ */
+const HOST = {
+  browser_exec_ambiguous_role: 'inconclusive',
+  browser_exec_missing_probe_navigation: 'inconclusive',
+  browser_exec_nonce_not_minted: 'inconclusive',
+  browser_exec_nonce_not_host_minted: 'integrity',
+  browser_exec_clean_twin_nonce_mismatch: 'inconclusive',
+  browser_exec_callback_provenance_missing: 'inconclusive',
+  browser_exec_executing_page_unattributed: 'inconclusive',
+  browser_exec_write_actor_ambiguous: 'inconclusive',
+} as const satisfies Record<string, NonRefutedRejectClass>
+
+/** Codes the browser-exec settlement may reject with before the kernel runs (a compile error for anything else). */
+export type BrowserExecSettlementRejectCode = keyof typeof HOST
 
 /** `browser_exec` (XSS) oracle reject codes (`kernel/oracles/browser-exec.ts`). */
 export const BROWSER_REJECT_CODES: OracleRejectCodes = {
@@ -15,7 +34,7 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     xss_clean_twin_document_unattested: 'flash_suppliable',
     xss_stored_writer_undeclared: 'flash_suppliable',
   },
-  host: {},
+  host: HOST,
   refuted: {
     xss_binding_not_invoked: true,
     xss_clean_twin_binding_absent: true,

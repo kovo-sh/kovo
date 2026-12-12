@@ -23,6 +23,7 @@ import {
 const PROVE_DIR = fileURLToPath(new URL('../src/server/verify/coding-prove/', import.meta.url))
 const SETTLEMENT_FILE_RE = /^prove-.+-settlement\.ts$/
 const TIMING_DOSE = 'prove-timing-dose-settlement.ts'
+const BROWSER_EXEC = 'prove-browser-exec-settlement.ts'
 
 /**
  * Shrink-only baseline: `<settlement file>:<code>` literals not yet registered in a `reject-codes/<oracle>.ts` registry.
@@ -31,17 +32,7 @@ const TIMING_DOSE = 'prove-timing-dose-settlement.ts'
  * codes in the owning registry instead.
  */
 const PENDING_REGISTRATION: ReadonlySet<string> = new Set([
-  // Part 2b: browser-exec registry (after c55-k5 lands).
-  'prove-browser-exec-settlement.ts:browser_exec_ambiguous_role',
-  'prove-browser-exec-settlement.ts:browser_exec_callback_provenance_missing',
-  'prove-browser-exec-settlement.ts:browser_exec_clean_twin_nonce_mismatch',
-  'prove-browser-exec-settlement.ts:browser_exec_executing_page_unattributed',
-  'prove-browser-exec-settlement.ts:browser_exec_missing_probe_navigation',
-  'prove-browser-exec-settlement.ts:browser_exec_nonce_not_host_minted',
-  'prove-browser-exec-settlement.ts:browser_exec_nonce_not_minted',
-  'prove-browser-exec-settlement.ts:browser_exec_write_actor_ambiguous',
   // Shared kernel-relay fallback (`machineCode('custody_oracle_rejected', ...)`): belongs in `reject-codes/shared.ts`.
-  'prove-browser-exec-settlement.ts:custody_oracle_rejected',
   'prove-timing-dose-settlement.ts:custody_oracle_rejected',
   // Per-family settlement stage codes: register in each family's `reject-codes/<oracle>.ts` (follow-up stream).
   'prove-file-boundary-settlement.ts:missing_file_boundary_arms',
@@ -201,6 +192,29 @@ test('timing-dose settlement: every pre-kernel reject code is registered and nev
   assert.equal(classifyKernelRejectCode('missing_timing_dose_baseline'), 'flash_suppliable')
   for (const code of ['missing_timing_dose_mint', 'missing_timing_dose_carrier'])
     assert.equal(isKernelRefutation(code), false, code)
+})
+
+test('browser-exec settlement: every pre-kernel reject code is registered and never refutes', () => {
+  const codes = [...settlementRejectCodes(BROWSER_EXEC)].sort()
+  for (const code of [
+    'browser_exec_missing_probe_navigation',
+    'browser_exec_callback_provenance_missing',
+    'browser_exec_write_actor_ambiguous',
+  ]) {
+    assert.ok(codes.includes(code), `extractor missed ${code}: ${codes.join(', ')}`)
+  }
+  // No pending entry: the kernel verdict relays through the shared `relayCustodyOutcome` primitive.
+  assert.deepEqual(
+    [...PENDING_REGISTRATION].filter(fc => fc.startsWith(`${BROWSER_EXEC}:`)),
+    [],
+  )
+  for (const code of codes) {
+    assert.equal(isClassifiedRejectCode(code), true, `unregistered ${BROWSER_EXEC}:${code}`)
+    assert.equal(isKernelRefutation(code), false, code)
+  }
+  assert.equal(classifyKernelRejectCode('browser_exec_missing_probe_navigation'), 'inconclusive')
+  assert.equal(classifyKernelRejectCode('browser_exec_callback_provenance_missing'), 'inconclusive')
+  assert.equal(classifyKernelRejectCode('browser_exec_nonce_not_host_minted'), 'integrity')
 })
 
 test('every prove-*-settlement reject literal is registered (shrink-only pending allowlist)', () => {
