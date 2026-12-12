@@ -224,6 +224,26 @@
       "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
     },
     {
+      "identifier": "phpStructureOf",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "phpGuardAtLine",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "PHP_NEGATED_IF_RE",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "phpPrincipalGuardPart",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "maskPhp",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
       "identifier": "maskCsharp",
       "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
     },

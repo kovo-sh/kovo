@@ -5,8 +5,8 @@
  * dominate / serve the probed operation, must never confer a role). Kotlin has no structural grammar: fail closed.
  *
  * Only the public seams are driven (`extractPolicyModel`, `verifyCamGuardAnchor`) so a parser rewrite cannot dodge a
- * case by renaming internals. Every case is required since the C61 Tree-sitter cutover, except the one `todo` whose
- * miss sits in the policy-model extractor's line-text guard rules (ticket C61-W3-PY-INLINE-ARM-DENY).
+ * case by renaming internals. Every case is required (no `todo`): the extractor reads PHP principal guards and Python
+ * inline-arm denies from the polyglot syntax IR.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -23,8 +23,6 @@ import {
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 
 type Files = Readonly<Record<string, readonly string[]>>
-/** The extractor's inline `if ...: <stmt>` role-comparison rule does not yet test whether the arm denies. */
-const PY_INLINE_ARM_DENY = { todo: 'C61-W3-PY-INLINE-ARM-DENY' } as const
 const PRIVILEGED = new Set(['owner', 'admin', 'superadmin'])
 
 const roots: string[] = []
@@ -225,14 +223,10 @@ describe('C61 corner cases: Python inline if arms and docstrings', () => {
     ],
   })
 
-  it(
-    'FP twin: a non-exiting inline `if` arm (logging only) is not a guard',
-    PY_INLINE_ARM_DENY,
-    () => {
-      assert.deepEqual(fx.roles(PY_ROUTES, 'ban_member'), [])
-      assertRejected(fx.verify('py-log-only', 'POST /members/<int:mid>/ban'), 'log-only')
-    },
-  )
+  it('FP twin: a non-exiting inline `if` arm (logging only) is not a guard', () => {
+    assert.deepEqual(fx.roles(PY_ROUTES, 'ban_member'), [])
+    assertRejected(fx.verify('py-log-only', 'POST /members/<int:mid>/ban'), 'log-only')
+  })
 
   it('recall twin: an inline `if ...: abort(403)` arm is a role guard', () => {
     assert.deepEqual(fx.roles(PY_ROUTES, 'purge_member'), ['admin'])
@@ -494,7 +488,55 @@ describe('C61 corner cases: PHP heredoc, match, alternative syntax, else-arm sib
       'endif;',
       'deleteAll();',
     ],
+    'modules/fn-guards.php': [
+      ...PHP_HEAD,
+      'function braced() {',
+      `    if (${PHP_GUARD}) { // @php-fn-braced`,
+      '        exit;',
+      '    }',
+      '    deleteAll();',
+      '}',
+      'function alternative() {',
+      `    if (${PHP_GUARD}): // @php-fn-alt`,
+      '        die();',
+      '    endif;',
+      '    deleteAll();',
+      '}',
+      'function heredocText() {',
+      '    $help = <<<HELP',
+      `    if (${PHP_GUARD}) { exit; }`,
+      '    HELP;',
+      '    deleteAll();',
+      '}',
+      'function entityArg() {',
+      "    $user = new User($_GET['usr_id']);",
+      '    if (!$gCurrentUser->isAdministratorOf($user)) {',
+      '        exit;',
+      '    }',
+      '    deleteAll();',
+      '}',
+      'function assignOnly() {',
+      `    if (${PHP_GUARD}) {`,
+      '        $readOnly = true;',
+      '    }',
+      '    deleteAll();',
+      '}',
+      'function elseifArm() {',
+      "    if ($_GET['mode'] === 'view') {",
+      '        renderView();',
+      `    } elseif (${PHP_GUARD}) {`,
+      '        exit;',
+      '    }',
+      '    deleteAll();',
+      '}',
+    ],
   })
+  /** `role@line` of the extractor's policy rules enclosed by one function of `modules/fn-guards.php`. */
+  const phpRules = (symbol: string): string[] =>
+    fx
+      .model()
+      .rules.filter(r => r.file === 'modules/fn-guards.php' && r.enclosingSymbol === symbol)
+      .map(r => `${r.role}@${r.line}`)
   const verify = (marker: string, file: string) =>
     fx.verify(marker, `POST /modules/${file}`, 'target')
 
@@ -520,6 +562,18 @@ describe('C61 corner cases: PHP heredoc, match, alternative syntax, else-arm sib
 
   it('FP twin: work trailing the alternative-syntax if/else (outside the else arm) is unguarded', () => {
     assertRejected(verify('php-alt-else-tail', 'alt-else-tail.php'), 'else-arm trailing sibling')
+  })
+
+  it('extractor recall: the IR reads exiting PHP principal guards (braced and alternative syntax)', () => {
+    assert.deepEqual(phpRules('braced'), ['admin@4'])
+    assert.deepEqual(phpRules('alternative'), ['admin@10'])
+  })
+
+  it('extractor FP twins: heredoc text, entity-argument predicates, assignment-only and elseif arms confer no role', () => {
+    assert.deepEqual(phpRules('heredocText'), [])
+    assert.deepEqual(phpRules('entityArg'), [])
+    assert.deepEqual(phpRules('assignOnly'), [])
+    assert.deepEqual(phpRules('elseifArm'), [])
   })
 })
 
