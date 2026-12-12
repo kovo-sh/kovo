@@ -438,7 +438,7 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
     gateCmd: 'bash scripts/worker-gate.sh',
     timingsPath,
   }
-  const plan = await defaultShardedGateDeps().planShards(req, 2)
+  const plan = await defaultShardedGateDeps().planShards(req, [1, 1])
   assert.equal(plan.kind, 'planned', JSON.stringify(plan))
   if (plan.kind !== 'planned') return
   assert.deepEqual([plan.files, plan.total], [3, 7])
@@ -460,7 +460,7 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
   git('commit', '-qm', 'config')
   const full = await defaultShardedGateDeps().planShards(
     { ...req, baseSha: git('rev-parse', 'HEAD~1'), tipSha: git('rev-parse', 'HEAD') },
-    2,
+    [1, 1],
   )
   assert.equal(full.kind, 'planned', JSON.stringify(full))
   if (full.kind !== 'planned') return
@@ -473,7 +473,7 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
   git('commit', '-qm', 'docs only')
   const docs = await defaultShardedGateDeps().planShards(
     { ...req, baseSha: git('rev-parse', 'HEAD~1'), tipSha: git('rev-parse', 'HEAD') },
-    2,
+    [1, 1],
   )
   assert.equal(docs.kind, 'fallback', JSON.stringify(docs))
 })

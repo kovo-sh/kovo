@@ -2,9 +2,11 @@
  * Merge-gate shard balancing over per-file gate timings (MERGE-SPEEDUP-5).
  *
  * The coordinator (remote-sharded-gate.mts) owns the partition: it packs the selected fast-test files onto K
- * shards with the shared longest-processing-time-first packer (`fast-test-batches.mjs` `packShards`) using the
- * historical per-file durations harvested from earlier gate logs, then hands every shard its explicit file list
- * (`worker-gate.sh --shard k/K --shard-files <csv>`), so shards finish together instead of by seed guesswork.
+ * shards, one per leased node, with a capacity-weighted longest-processing-time-first packer (each file, slowest
+ * first, goes to the shard predicted to finish it earliest: (load + ms) / capacity) using the historical
+ * per-file durations harvested from earlier gate logs and each node's probed free capacity, then hands every
+ * shard its explicit file list (`worker-gate.sh --shard k/K --shard-files <csv>`), so shards on unequally busy
+ * nodes finish together instead of the busiest node setting the gate time.
  *
  * Timings store: `<resolveKovoStatePath('gate')>/gate-test-timings.json` (`{ version: 1, files }`).
  * A missing or corrupt store is tolerated (every file then weighs the median: count balancing); files the
@@ -31,14 +33,6 @@ const SAFE_TEST_PATH_RE = /^tests\/[\w./-]+\.test\.ts$/
 export interface BalancedShard {
   readonly files: string[]
   readonly expectedMs: number
-}
-interface PackShards {
-  packShards(o: {
-    files: string[]
-    shardTotal: number
-    expectedMs: (file: string) => number
-    stratumOf: (file: string) => number
-  }): BalancedShard[]
 }
 
 export function gateTimingsPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -71,22 +65,56 @@ export function medianExpectedMs(timings: ReadonlyMap<string, number>): (file: s
   return file => timings.get(file) ?? median
 }
 
-/** LPT-pack `files` onto `total` shards (index k-1 = shard k/total) weighted by `timings`. */
+/** LPT-pack `files` onto `total` equal-capacity shards (index k-1 = shard k/total) weighted by `timings`. */
 export async function balanceShards(
   files: readonly string[],
   total: number,
   timings: ReadonlyMap<string, number>,
 ): Promise<BalancedShard[]> {
+  if (!Number.isInteger(total) || total < 1) throw new Error(`invalid shard total ${total}`)
+  return balanceShardsByCapacity(
+    files,
+    Array.from({ length: total }, () => 1),
+    timings,
+  )
+}
+
+/**
+ * Capacity-weighted LPT: shard i runs on a node with relative free capacity `capacities[i]` (any positive scale),
+ * so its predicted wall time is expectedMs / capacity. Files are placed slowest first (UI-class stratum first, so
+ * Chromium suites spread before the rest fill in) onto the shard with the earliest predicted finish; ties go to
+ * the larger capacity, then the lower index. Deterministic in (file set, timings, capacities). Index i = shard
+ * (i+1)/K, in node order; files sorted within each shard.
+ */
+export function balanceShardsByCapacity(
+  files: readonly string[],
+  capacities: readonly number[],
+  timings: ReadonlyMap<string, number>,
+): BalancedShard[] {
   const bad = files.find(f => !SAFE_TEST_PATH_RE.test(f))
   if (bad !== undefined)
     throw new Error(`unsafe fast-test path in shard plan: ${JSON.stringify(bad)}`)
-  const lib = (await import(new URL('./fast-test-batches.mjs', import.meta.url).href)) as PackShards
-  return lib.packShards({
-    files: [...files],
-    shardTotal: total,
-    expectedMs: medianExpectedMs(timings),
-    stratumOf: f => (PLAYWRIGHT_UI_RE.test(f) ? 0 : 1),
-  })
+  if (capacities.length === 0 || !capacities.every(c => Number.isFinite(c) && c > 0))
+    throw new Error(`invalid shard capacities ${JSON.stringify(capacities)}`)
+  const msOf = medianExpectedMs(timings)
+  const stratum = (f: string) => (PLAYWRIGHT_UI_RE.test(f) ? 0 : 1)
+  const order = [...new Set(files)].sort(
+    (a, b) => stratum(a) - stratum(b) || msOf(b) - msOf(a) || a.localeCompare(b),
+  )
+  const shards = capacities.map(() => ({ files: [] as string[], expectedMs: 0 }))
+  for (const f of order) {
+    const ms = msOf(f)
+    let best = 0
+    for (let k = 1; k < shards.length; k++) {
+      const finish = (shards[k].expectedMs + ms) / capacities[k]
+      const bestFinish = (shards[best].expectedMs + ms) / capacities[best]
+      if (finish < bestFinish || (finish === bestFinish && capacities[k] > capacities[best]))
+        best = k
+    }
+    shards[best].files.push(f)
+    shards[best].expectedMs += ms
+  }
+  return shards.map(s => ({ files: s.files.sort(), expectedMs: s.expectedMs }))
 }
 
 /** Every `GATE_FILE_MS {...}` line in a gate log, merged (later lines win). Malformed lines are skipped. */
