@@ -30,6 +30,7 @@
     }
   ],
   "baselinedExports": [
+    "src/server/app/cli/agent-envelope.ts::emitAgentEnvelope",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
@@ -574,6 +575,12 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/app/cli/agent-envelope.ts::emitAgentEnvelope",
+      "owner": "c58-w0-agent-envelope-skill",
+      "ticket": "C58-W1-AGENT-JSON-COMMANDS",
+      "expires": "2026-12-26"
     }
   ]
 }
