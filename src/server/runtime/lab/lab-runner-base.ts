@@ -107,6 +107,8 @@ export type LabPrimaryData =
       readonly volumeNonce: string
       readonly dataDir: string
       readonly baselineVolume: string | null
+      /** Non-root uid:gid the primary runs as: it owns the volume's data, so a clone copies it as the same user. */
+      readonly user: string
     }
   | { readonly kind: 'tmpfs'; readonly dataDir: string }
 
