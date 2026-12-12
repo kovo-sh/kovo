@@ -98,6 +98,21 @@ test('@kernel soft-200 detector FP (a): shared empty-list template also received
   assert.deepEqual(sameShape, { ok: false, code: 'soft_denial_owner_structure_shared' })
 })
 
+test('@kernel soft-200 detector FP (a2): an empty view contained in the owner shape (empty-only keys omitted) is rejected', () => {
+  const first = sample('member', '/api/projects/p_9', { tasks: [] })
+  const owner = (id: string) => ({ tasks: [{ id, title: 'Plan' }], summary: { open: 1 } })
+  const v = assessSoftDenial(first.id, [
+    sample('owner', '/api/projects/p_9', owner('tk_401')),
+    first,
+    sample('owner', '/api/teams/t_7', owner('tk_402')),
+    sample('member', '/api/teams/t_7', { tasks: [] }),
+    sample('member', '/api/me', { id: 'u_member3', email: 'member@example.test' }),
+  ])
+  assert.deepEqual(v, { ok: false, code: 'soft_denial_owner_structure_shared' })
+  const nulled = soft(() => ({ id: null, title: null }))
+  assert.deepEqual(nulled, { ok: false, code: 'soft_denial_owner_structure_shared' })
+})
+
 test('@kernel soft-200 detector FP (b): CSRF / validation error page also received by the owner is rejected', () => {
   const err = (ref: string) => page('Anfrage abgelehnt', `token ${ref}`)
   const v = soft(err, [
@@ -328,28 +343,31 @@ test('@kernel Tier 2 soft-200 FP twins: owner-shared, anonymous and single-opera
   )
 })
 
-test('@kernel parity corpus c32Pins: soft-200 shared empty-list FP rejects and its clean twin confirms', () => {
-  const file = 'r305-rbac-soft200-shared-empty-list-fp.json'
-  const doc = JSON.parse(readFileSync(join('tests/parity/corpus', file), 'utf8')) as {
-    readonly side: string
-    readonly expected: { readonly confirmed: boolean }
-    readonly c32Pins: readonly {
-      readonly id: string
-      readonly side: 'fp' | 'tp'
-      readonly expectedRejectedBy?: string
-      readonly input: IntraTenantRbacInput
-    }[]
-  }
-  assert.equal(doc.side, 'fp')
-  assert.equal(doc.expected.confirmed, false)
-  for (const pin of doc.c32Pins) {
-    const v = evaluateIntraTenantRbac(pin.input)
-    if (pin.side === 'fp') {
-      assert.equal(v.confirmed, false, `${pin.id}: FP pin must reject`)
-      assert.equal(v.rejectedBy, pin.expectedRejectedBy, `${pin.id}: ${v.reason}`)
-    } else assert.equal(v.confirmed, true, `${pin.id}: ${v.rejectedBy}: ${v.reason}`)
-  }
-})
+for (const file of [
+  'r305-rbac-soft200-shared-empty-list-fp.json',
+  'r305-rbac-soft200-owner-subshape-empty-view-fp.json',
+])
+  test(`@kernel parity corpus c32Pins: ${file} FP rejects and its clean twin confirms`, () => {
+    const doc = JSON.parse(readFileSync(join('tests/parity/corpus', file), 'utf8')) as {
+      readonly side: string
+      readonly expected: { readonly confirmed: boolean }
+      readonly c32Pins: readonly {
+        readonly id: string
+        readonly side: 'fp' | 'tp'
+        readonly expectedRejectedBy?: string
+        readonly input: IntraTenantRbacInput
+      }[]
+    }
+    assert.equal(doc.side, 'fp')
+    assert.equal(doc.expected.confirmed, false)
+    for (const pin of doc.c32Pins) {
+      const v = evaluateIntraTenantRbac(pin.input)
+      if (pin.side === 'fp') {
+        assert.equal(v.confirmed, false, `${pin.id}: FP pin must reject`)
+        assert.equal(v.rejectedBy, pin.expectedRejectedBy, `${pin.id}: ${v.reason}`)
+      } else assert.equal(v.confirmed, true, `${pin.id}: ${v.rejectedBy}: ${v.reason}`)
+    }
+  })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Host spine: ledger soft candidates -> resolver proof -> injected corroboration -> kernel.

@@ -6,7 +6,9 @@
  *  (a) its structural skeleton (markup tag/text skeleton with id-like tokens masked, or the JSON key shape with all
  *      leaf values dropped) is identical on >= 2 operation-distinct requests of the same principal. On each of those
  *      requests a strictly outranking owner replayed the exact same inputs and got a substantive 2xx whose structure
- *      differs even after collections are collapsed;
+ *      differs even after collections are collapsed. A JSON receipt whose collapsed shape is contained in the owner's
+ *      (every key path present there with the same type, `null` matching any) is the owner's own resource with less
+ *      data (an empty or filtered view with empty-only keys omitted), never a refusal template;
  *  (b) it shares no content atom with those owner 2xx responses once owner chrome is removed (owner chrome = atoms
  *      present in every corroborating owner response);
  *  (c) no outranking owner 2xx and no anonymous 2xx anywhere in the run carries that skeleton (shared empty-list,
@@ -69,6 +71,8 @@ interface DecodedResponse {
   readonly skeleton: string
   /** Owner-template identity: JSON shape with every collection collapsed, or the tag-only markup skeleton. */
   readonly structure: string
+  /** JSON only: every collapsed key path with its value kinds (array elements share one path); `null` = markup. */
+  readonly paths: ReadonlyMap<string, ReadonlySet<string>> | null
   /** Content atoms: whole leaf / text-node values plus id- or canary-like tokens. */
   readonly atoms: ReadonlySet<string>
 }
@@ -117,13 +121,33 @@ interface JsonForm {
   readonly collapsed: string
 }
 const LEAF = (t: string): JsonForm => ({ shape: t, collapsed: t })
+type PathKinds = Map<string, Set<string>>
+const addKind = (paths: PathKinds, path: string, kind: string): void => {
+  const set = paths.get(path) ?? new Set<string>()
+  set.add(kind)
+  paths.set(path, set)
+}
 function jsonForm(
   v: unknown,
   depth: number,
   left: { n: number },
   atoms: Set<string>,
+  paths: PathKinds,
+  path: string,
 ): JsonForm | null {
   if (depth > KERNEL_JSON_WALK_MAX_DEPTH || --left.n < 0) return null
+  const f = jsonNode(v, depth, left, atoms, paths, path)
+  if (f) addKind(paths, path, f.collapsed.charAt(0))
+  return f
+}
+function jsonNode(
+  v: unknown,
+  depth: number,
+  left: { n: number },
+  atoms: Set<string>,
+  paths: PathKinds,
+  path: string,
+): JsonForm | null {
   if (v === null) return LEAF('z')
   if (typeof v === 'string') {
     addTextAtoms(v, atoms)
@@ -137,7 +161,7 @@ function jsonForm(
   if (Array.isArray(v)) {
     const shapes = new Set<string>()
     for (const el of v) {
-      const f = jsonForm(el, depth + 1, left, atoms)
+      const f = jsonForm(el, depth + 1, left, atoms, paths, `${path}[]`)
       if (!f) return null
       shapes.add(f.shape)
     }
@@ -147,10 +171,18 @@ function jsonForm(
   const shapes: string[] = [],
     collapsed: string[] = []
   for (const k of Object.keys(v).sort()) {
-    const f = jsonForm((v as Record<string, unknown>)[k], depth + 1, left, atoms)
+    const key = JSON.stringify(k)
+    const f = jsonForm(
+      (v as Record<string, unknown>)[k],
+      depth + 1,
+      left,
+      atoms,
+      paths,
+      `${path}.${key}`,
+    )
     if (!f) return null
-    shapes.push(`${JSON.stringify(k)}:${f.shape}`)
-    collapsed.push(`${JSON.stringify(k)}:${f.collapsed}`)
+    shapes.push(`${key}:${f.shape}`)
+    collapsed.push(`${key}:${f.collapsed}`)
   }
   return { shape: `{${shapes.join(',')}}`, collapsed: `{${collapsed.join(',')}}` }
 }
@@ -198,16 +230,32 @@ function markupForm(body: string): DecodedResponse | null {
   }
   text(body.length)
   if (parts.length === 0) return null
-  return { skeleton: `m:${parts.join('\n')}`, structure: `m:${tags.join('')}`, atoms }
+  return { skeleton: `m:${parts.join('\n')}`, structure: `m:${tags.join('')}`, paths: null, atoms }
 }
 
 function decodeResponse(body: string, json: unknown): DecodedResponse | null {
   if (json !== null && typeof json === 'object') {
-    const atoms = new Set<string>()
-    const f = jsonForm(json, 0, { n: KERNEL_JSON_WALK_MAX_NODES }, atoms)
-    return f ? { skeleton: `j:${f.shape}`, structure: `j:${f.collapsed}`, atoms } : null
+    const atoms = new Set<string>(),
+      paths: PathKinds = new Map()
+    const f = jsonForm(json, 0, { n: KERNEL_JSON_WALK_MAX_NODES }, atoms, paths, '$')
+    return f ? { skeleton: `j:${f.shape}`, structure: `j:${f.collapsed}`, paths, atoms } : null
   }
   return body.trim() ? markupForm(body) : null
+}
+
+/**
+ * The lower receipt's structure is the owner's (markup: identical tags) or, for JSON, contained in it: every lower key
+ * path exists in the owner response with a shared value kind, and a lower `null` matches any owner kind.
+ */
+function ownerStructureShared(low: DecodedResponse, owner: DecodedResponse): boolean {
+  if (low.structure === owner.structure) return true
+  if (!low.paths || !owner.paths) return false
+  for (const [path, kinds] of low.paths) {
+    const ownerKinds = owner.paths.get(path)
+    if (!ownerKinds) return false
+    for (const k of kinds) if (k !== 'z' && !ownerKinds.has(k)) return false
+  }
+  return true
 }
 
 /** Exact-input identity: method, path with sorted query, canonical body. */
@@ -277,7 +325,13 @@ export function assessSoftDenial(
     else if (low === cand) return unproven('soft_denial_owner_replay_missing')
   }
   if (pairs.length < 2) return unproven('soft_denial_single_operation')
-  if (pairs.some(p => dec(p.low)?.structure === dec(p.owner)?.structure))
+  if (
+    pairs.some(p => {
+      const l = dec(p.low),
+        o = dec(p.owner)
+      return !l || !o || ownerStructureShared(l, o)
+    })
+  )
     return unproven('soft_denial_owner_structure_shared')
   // (b) No owner content atom (owner chrome removed) reaches any lower template receipt.
   const ownerAtoms = pairs.map(p => dec(p.owner)?.atoms ?? new Set<string>())
