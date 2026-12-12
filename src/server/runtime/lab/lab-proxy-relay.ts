@@ -31,6 +31,11 @@ export interface LabProxyRunArgsInput {
   memoryLimit?: string
   cpus?: string
   pidsLimit?: number
+  /**
+   * Owner-identity labels (`ContainerSupervisor.ownerExtraLabels()`): a sibling `recoverAll()` spares the
+   * proxy while its owner process is live. Required — an unstamped proxy reads as ownerless and is reapable.
+   */
+  ownerLabels: Readonly<Record<string, string>>
 }
 
 /**
