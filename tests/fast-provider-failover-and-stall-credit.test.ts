@@ -7,7 +7,7 @@
  *   - the 1st persisted `stall` was only `half_open`, so `selectProfilePool` routed sibling cells back to it;
  *   - the discarded provider wait was charged to the run's own deadline.
  */
-import { testCreditCeilingHardStop, testRunHorizon } from './helpers/synth-turn-driver.ts'
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -288,7 +288,6 @@ describe('provider-stall deadline credit ledger', () => {
     const ledger = createProviderStallCreditLedger({
       baseDeadlineMs: 100_000,
       maxDurationMs: 120_000,
-      hardStop: testCreditCeilingHardStop(100_000),
     })
     assert.equal(ledger.effectiveDeadlineMs(), 100_000, 'no stall: zero change to the run budget')
     assert.equal(
@@ -336,11 +335,7 @@ describe('provider-stall deadline credit ledger', () => {
   })
 
   test('the registered ceiling (clamped to maxDurationMs) fails closed on a dead pool', () => {
-    const short = createProviderStallCreditLedger({
-      baseDeadlineMs: 0,
-      maxDurationMs: 4_000,
-      hardStop: testCreditCeilingHardStop(0),
-    })
+    const short = createProviderStallCreditLedger({ baseDeadlineMs: 0, maxDurationMs: 4_000 })
     const g = short.credit({
       failureKind: 'stall',
       status: null,
@@ -354,11 +349,7 @@ describe('provider-stall deadline credit ledger', () => {
       0,
     )
     assert.equal(short.effectiveDeadlineMs(), 4_000)
-    const long = createProviderStallCreditLedger({
-      baseDeadlineMs: 0,
-      maxDurationMs: 3_600_000,
-      hardStop: testCreditCeilingHardStop(0),
-    })
+    const long = createProviderStallCreditLedger({ baseDeadlineMs: 0, maxDurationMs: 3_600_000 })
     long.credit({
       failureKind: 'stall',
       status: null,

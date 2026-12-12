@@ -4,6 +4,7 @@
  */
 import type { Server as TcpServer } from 'node:net'
 import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts'
+import type { SeededPersonaSummary } from '../lab/lab-runner-types.ts'
 
 export const LAB_OWNER_PID_LABEL = 'dev.kovo.owner-pid'
 export const LAB_OWNER_PID_NS_LABEL = 'dev.kovo.owner-pid-ns'
@@ -108,13 +109,7 @@ export interface SupervisedTargetHandle {
   internalPort: number
   healthPath: string
   sanitizedRepoDir: string
-  seededPersonas: Array<{
-    handle: string
-    roleLabel: string
-    authKind: 'cookie' | 'bearer' | 'header'
-    headerName?: string
-    personaId?: string
-  }>
+  seededPersonas: SeededPersonaSummary[]
   startedAt: number
   stop: () => Promise<void>
 }

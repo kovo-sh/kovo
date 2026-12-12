@@ -34,6 +34,7 @@ import {
   mintScopedScratchPath,
   type ScopedRepoReadPolicy,
 } from '../core/fs/scoped-path.ts'
+import { composeSafeCpFilter } from '../core/safe-cp-filter.ts'
 import { parseUnifiedDiff } from '../unified-diff.ts'
 import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../safety-primitives.ts'
 import {
@@ -142,7 +143,7 @@ export function copyRepoTreeWithoutSymlinks(
     recursive: true,
     dereference: false,
     verbatimSymlinks: false,
-    filter: src => {
+    filter: composeSafeCpFilter(repoRoot, src => {
       if (isSymlink(src) || skipRoot.has(src)) return false
       if (!excludeSensitive || src === repoRoot) return true
       const relPosix = relative(repoRoot, src).replace(/\\/g, '/')
@@ -153,7 +154,7 @@ export function copyRepoTreeWithoutSymlinks(
       } catch {
         return false
       }
-    },
+    }),
   })
   const stack: string[] = [destRoot]
   while (stack.length > 0) {

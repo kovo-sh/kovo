@@ -14,12 +14,15 @@ import type { LabFsSentinelMount, SeededPersonaSummary } from './lab-runner-type
 
 export interface LabProvisioningMetadata {
   readonly personas: number
+  /** Distinct attested `tenantRef`s (unattributed personas never count as a tenant). */
   readonly tenants: number
   readonly roles: number
-  /** Same-role persona pairs in distinct tenants (horizontal / cross-tenant comparison pairs). */
+  /** Persona pairs with distinct attested tenants (horizontal / cross-tenant comparison pairs). */
   readonly crossTenantPairs: number
-  /** Distinct-role persona pairs inside one tenant (vertical / role comparison pairs). */
+  /** Persona pairs in one attested tenant with distinct privilege, or distinct role at equal privilege (vertical pairs). */
   readonly intraTenantRolePairs: number
+  /** Personas whose seed recipe attested no `tenantRef`: excluded from every pair, never given a synthetic tenant. */
+  readonly unattributedPersonas: number
   /** FS custody sentinels mounted for the run (read file + writable dir). */
   readonly fsCustodySentinels: number
   /** sha256 prefixes of the custody sentinel secrets (provenance only). */
@@ -49,6 +52,38 @@ function fingerprint(secret: string): string {
   return createHash('sha256').update(secret).digest('hex').slice(0, 16)
 }
 
+/** Two same-tenant personas hold distinct roles: unequal attested privilege, else unequal role label. */
+function distinctRoleInTenant(a: SeededPersonaSummary, b: SeededPersonaSummary): boolean {
+  return a.privilege !== b.privilege || a.roleLabel !== b.roleLabel
+}
+
+/** Comparison-pair topology computed strictly from attested `(tenantRef, privilege, roleLabel)`. */
+function attestedPersonaTopology(
+  seeded: readonly SeededPersonaSummary[],
+): Pick<
+  LabProvisioningMetadata,
+  'tenants' | 'roles' | 'crossTenantPairs' | 'intraTenantRolePairs' | 'unattributedPersonas'
+> {
+  const attributed = seeded.filter(p => p.tenantRef !== null)
+  let crossTenantPairs = 0
+  let intraTenantRolePairs = 0
+  for (let i = 0; i < attributed.length; i += 1) {
+    for (let j = i + 1; j < attributed.length; j += 1) {
+      const a = attributed[i]
+      const b = attributed[j]
+      if (a.tenantRef !== b.tenantRef) crossTenantPairs += 1
+      else if (distinctRoleInTenant(a, b)) intraTenantRolePairs += 1
+    }
+  }
+  return {
+    tenants: new Set(attributed.map(p => p.tenantRef)).size,
+    roles: new Set(seeded.map(p => p.roleLabel)).size,
+    crossTenantPairs,
+    intraTenantRolePairs,
+    unattributedPersonas: seeded.length - attributed.length,
+  }
+}
+
 /** Join seeded personas with the FS custody sentinels, record run metadata, and emit the provenance event. */
 export function provisionLabPersonasAndCustody(input: {
   runId: string
@@ -56,29 +91,11 @@ export function provisionLabPersonasAndCustody(input: {
   fsSentinel?: LabFsSentinelMount
   emit?: (kind: string, message: string, detail: Record<string, unknown>) => void
 }): LabProvisioningMetadata {
-  const roleSlots = new Map<string, number>()
-  const rows = input.seeded.map(p => {
-    const slot = (roleSlots.get(p.roleLabel) ?? 0) + 1
-    roleSlots.set(p.roleLabel, slot)
-    return { roleLabel: p.roleLabel, tenant: `slot${slot}` }
-  })
-  let crossTenantPairs = 0
-  let intraTenantRolePairs = 0
-  for (let i = 0; i < rows.length; i += 1) {
-    for (let j = i + 1; j < rows.length; j += 1) {
-      if (rows[i].roleLabel === rows[j].roleLabel && rows[i].tenant !== rows[j].tenant)
-        crossTenantPairs += 1
-      if (rows[i].roleLabel !== rows[j].roleLabel && rows[i].tenant === rows[j].tenant)
-        intraTenantRolePairs += 1
-    }
-  }
+  const topology = attestedPersonaTopology(input.seeded)
   const custodyFingerprints = input.fsSentinel ? [fingerprint(input.fsSentinel.readSecret)] : []
   const metadata: LabProvisioningMetadata = {
-    personas: rows.length,
-    tenants: new Set(rows.map(r => r.tenant)).size,
-    roles: roleSlots.size,
-    crossTenantPairs,
-    intraTenantRolePairs,
+    personas: input.seeded.length,
+    ...topology,
     fsCustodySentinels: input.fsSentinel ? 2 : 0,
     custodyFingerprints,
   }

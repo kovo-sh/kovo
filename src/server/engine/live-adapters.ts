@@ -161,9 +161,10 @@ const LIVE_LLM_BINDING: LiveSeamLlmBinding = { kind: 'live' }
 type SeamEventSink = (kind: string, message: string, detail: Record<string, unknown>) => void
 
 /**
- * A run's operator wall-clock stop (`startedAtMs + maxDurationMs`) and the `computeV9DeadlineMs` wrap reserve kept
- * inside it: the ONE hard stop the live horizon clamps its stall-credited deadline under and the arena cell stop
- * aligns to. An unusable duration has no known wall clock beyond the deadline itself (zero reserve, zero credit).
+ * An outer abort timer's wall-clock stop (`startedAtMs + maxDurationMs`) and the `computeV9DeadlineMs` wrap reserve
+ * kept inside it. Only the timer's owner (the arena cell, `armedCellConfig`) clamps the engine deadline under it; the
+ * live seam owns no such timer, so its stall-credited horizon never clamps here (its base deadline IS this ceiling).
+ * An unusable duration has no known wall clock beyond the deadline itself (zero reserve).
  */
 export function computeV9RunHardStop(startedAtMs: number, maxDurationMs: number): RunHardStop {
   const deadlineMs = computeV9DeadlineMs(startedAtMs, maxDurationMs)
@@ -188,13 +189,8 @@ export function buildV9LiveSeam(
     try { host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail }) } catch { /* ignore */ }
   }
   // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
-  // Clamp-inner: no credit outlives the run's operator wall clock (the outer stop timers fire at / after `hardStopMs`).
-  const horizon = createStallCreditedRunTimeHorizon({
-    baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal,
-    hardStop: computeV9RunHardStop(metrics.startedAt, maxDurationMs),
-    onCreditClamped: grant => onEvent('v9.option7.provider_stall_credit_clamped',
-      `Withheld ${grant.clampedMs}ms of provider-stall credit at the run's wall-clock hard stop.`, { ...grant }),
-  })
+  // No clamp here: the seam owns no outer abort timer (an arena cell clamps its engine config in `armedCellConfig`).
+  const horizon = createStallCreditedRunTimeHorizon({ baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal })
   const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
   const recordedExchanges: RecordedRequestExchange[] = []
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()

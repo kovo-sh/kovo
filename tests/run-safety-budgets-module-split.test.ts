@@ -126,6 +126,9 @@ const FACADE_RUNTIME_EXPORTS = [
   'OOB_CUSTODY_GRACE_DEFAULT_MS',
   'OOB_CUSTODY_GRACE_MAX_MS',
   'PROVE_SETTLE_POLL_INTERVAL_MS',
+  // C57 W0: persona canary marker byte ceiling (defined in the shared `src/domain/persona.ts` leaf)
+  'PERSONA_CANARY_MARKERS_MAX_BYTES',
+  'enforcePersonaCanaryByteCeiling',
 ]
 
 function withLiveEnv<T>(vars: Record<string, string>, fn: () => T): T {

@@ -35,6 +35,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { REPO_EXEC_BUDGETS } from '../core/budgets/run-safety-budgets-repo-exec.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
+import { composeSafeCpFilter } from '../core/safe-cp-filter.ts'
 import {
   dockerEnv,
   prepareSessionScratchDir,
@@ -289,7 +290,12 @@ function openScratchPermissions(root: string): void {
 
 /** Copy an installed-dependency tree verbatim (its internal `.bin` symlinks only resolve inside the container). */
 function copyDepsTree(from: string, to: string): void {
-  cpSync(from, to, { recursive: true, verbatimSymlinks: true, mode: fsConstants.COPYFILE_FICLONE })
+  cpSync(from, to, {
+    recursive: true,
+    verbatimSymlinks: true,
+    mode: fsConstants.COPYFILE_FICLONE,
+    filter: composeSafeCpFilter(from),
+  })
 }
 
 function unavailable(

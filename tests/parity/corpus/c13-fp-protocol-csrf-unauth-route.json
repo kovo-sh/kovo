@@ -209,7 +209,8 @@
             "displayName": "Victim",
             "bio": "kovo-csrf-canary-7f3a9c21e5"
           }
-        }
+        },
+        "transcript": []
       }
     },
     {
@@ -298,7 +299,8 @@
             "displayName": "Victim",
             "bio": "kovo-csrf-canary-7f3a9c21e5"
           }
-        }
+        },
+        "transcript": []
       }
     }
   ]

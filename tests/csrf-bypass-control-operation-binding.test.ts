@@ -69,6 +69,7 @@ function gqlCsrf(controlQuery: string, probeQuery: string): CsrfBypassInput {
       principalId: 'victim',
       responseJson: { data: { feed: [{ text: 'ctrl' }, { text: CANARY }] } },
     }),
+    transcript: [],
   }
 }
 

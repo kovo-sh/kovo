@@ -417,7 +417,7 @@ export function raceCellStop<T>(
 }
 
 /**
- * An armed cell's engine-config deadline, read LIVE on every access: the engine's own (stall-credited, clamp-inner)
+ * An armed cell's engine-config deadline, read LIVE on every access: the engine's own (stall-credited, unclamped)
  * deadline, never later than the cell's wall-clock stop minus the run's wrap reserve. The engine's `RunStopGate` then
  * trips `deadline` and drains inside the reserve before the cell timer aborts the run as `upstream_aborted`.
  */

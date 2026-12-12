@@ -1,0 +1,534 @@
+/**
+ * c57 M2 controllable OIDC / OAuth2 identity provider for the local lab (host-side, in-process control only).
+ *
+ * Signs RS256 JWTs with an ephemeral RSA key whose private JWK is part of the persisted state, so a split-process
+ * `seed apply` -> `scan` sequence keeps byte-identical signing keys, subjects, clients, pending codes and refresh
+ * grants. Every discovery document and token carries the configured canonical `issuer` verbatim, independent of the
+ * Host header a container back-channel, browser, or host client used to reach the listener.
+ *
+ * Target-facing routes are `/.well-known/openid-configuration`, `/jwks.json`, `/authorize`, `/token`, `/userinfo`
+ * (relative to the issuer path). Subject / client registration is a host in-process API with no HTTP route.
+ * Pending codes and refresh grants are minted by untrusted target traffic, so their serialized bytes are bounded by
+ * the capture budget (oldest grant evicted first and counted in `grantsEvicted`).
+ */
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign,
+  timingSafeEqual,
+  verify,
+} from 'node:crypto'
+import type { KeyObject } from 'node:crypto'
+import { z } from 'zod'
+import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
+
+/** OAuth2 client; `clientSecret: null` is a public client that must use PKCE. */
+export interface OidcClient {
+  clientId: string
+  clientSecret: string | null
+  redirectUris: string[]
+}
+
+const claimsSchema = z.record(z.string(), z.json())
+export type OidcClaims = z.infer<typeof claimsSchema>
+
+/** RS256 public signing key exactly as served on `/jwks.json`. */
+export interface OidcPublicJwk {
+  kty: 'RSA'
+  n: string
+  e: string
+  kid: string
+  alg: 'RS256'
+  use: 'sig'
+}
+const clientSchema = z.strictObject({
+  clientId: z.string().min(1),
+  clientSecret: z.string().min(1).nullable(),
+  redirectUris: z.array(z.url()).min(1),
+})
+const grantSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('code'),
+    token: z.string(),
+    clientId: z.string(),
+    sub: z.string(),
+    redirectUri: z.string(),
+    scope: z.string(),
+    nonce: z.string().nullable(),
+    codeChallenge: z
+      .strictObject({ method: z.enum(['S256', 'plain']), value: z.string() })
+      .nullable(),
+    authTimeSec: z.number().int(),
+    expiresAtMs: z.number(),
+  }),
+  z.strictObject({
+    kind: z.literal('refresh'),
+    token: z.string(),
+    clientId: z.string(),
+    sub: z.string(),
+    scope: z.string(),
+  }),
+])
+type OidcGrant = z.infer<typeof grantSchema>
+
+const oidcStateSchema = z.strictObject({
+  issuer: z.url(),
+  tokenLifetimeSec: z.number().int().positive(),
+  grantBudgetBytes: z.number().int().positive(),
+  signingJwk: z.looseObject({ kty: z.literal('RSA'), n: z.string(), e: z.string(), d: z.string() }),
+  subjects: z.array(z.tuple([z.string().min(1), claimsSchema])),
+  clients: z.array(clientSchema),
+  autoConsentSubject: z.string().nullable(),
+  grants: z.array(grantSchema),
+  grantsEvicted: z.number().int().nonnegative(),
+})
+export type OidcProviderState = z.infer<typeof oidcStateSchema>
+
+const NO_STORE: Array<[string, string]> = [
+  ['content-type', 'application/json'],
+  ['cache-control', 'no-store'],
+]
+
+function json(status: number, value: unknown, extra: Array<[string, string]> = []): ExtHttpReply {
+  return { status, headers: [...NO_STORE, ...extra], body: JSON.stringify(value) }
+}
+
+function oauthError(status: number, error: string, description: string): ExtHttpReply {
+  return json(status, { error, error_description: description })
+}
+
+function b64url(value: string | Buffer): string {
+  return Buffer.from(value).toString('base64url')
+}
+
+function digestEquals(a: string, b: string): boolean {
+  return timingSafeEqual(
+    createHash('sha256').update(a).digest(),
+    createHash('sha256').update(b).digest(),
+  )
+}
+
+function headerOf(req: ExtHttpRequest, name: string): string | null {
+  const hit = req.headers.find(([key]) => key.toLowerCase() === name)
+  return hit === undefined ? null : hit[1]
+}
+
+/** Form-urlencoded decode of one value (`+` -> space, `%XX`); malformed escapes stay literal instead of throwing. */
+function formDecode(value: string): string {
+  return new URLSearchParams(`v=${value.replace(/&/g, '%26')}`).get('v') ?? ''
+}
+
+/** RFC 7638 JWK thumbprint (SHA-256) of an RSA public key, used as the stable `kid`. */
+function rsaThumbprint(n: string, e: string): string {
+  return b64url(
+    createHash('sha256')
+      .update(JSON.stringify({ e, kty: 'RSA', n }))
+      .digest(),
+  )
+}
+
+export class MockOidcProvider {
+  readonly #state: OidcProviderState
+  readonly #privateKey: KeyObject
+  readonly #publicKey: KeyObject
+  readonly #publicJwk: OidcPublicJwk
+  readonly #basePath: string
+  readonly #nowMs: () => number
+
+  constructor(state: OidcProviderState, nowMs: () => number) {
+    this.#state = oidcStateSchema.parse(state)
+    this.#privateKey = createPrivateKey({ key: this.#state.signingJwk, format: 'jwk' })
+    this.#publicKey = createPublicKey(this.#privateKey)
+    const pub = this.#publicKey.export({ format: 'jwk' })
+    if (typeof pub.n !== 'string' || typeof pub.e !== 'string')
+      throw new Error('oidc: signing key is not an RSA key')
+    this.#publicJwk = {
+      kty: 'RSA',
+      n: pub.n,
+      e: pub.e,
+      kid: rsaThumbprint(pub.n, pub.e),
+      alg: 'RS256',
+      use: 'sig',
+    }
+    this.#basePath = new URL(this.#state.issuer).pathname.replace(/\/+$/, '')
+    this.#nowMs = nowMs
+  }
+
+  /** Fresh provider with a newly generated RSA-2048 signing key (no subjects, no clients). */
+  static create(
+    input: { issuer: string; tokenLifetimeSec: number; grantBudgetBytes: number },
+    nowMs: () => number,
+  ): MockOidcProvider {
+    const issuer = new URL(input.issuer)
+    if (
+      (issuer.protocol !== 'http:' && issuer.protocol !== 'https:') ||
+      issuer.search !== '' ||
+      issuer.hash !== ''
+    ) {
+      throw new Error(
+        `oidc: issuer ${input.issuer} must be an http(s) URL without query or fragment`,
+      )
+    }
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const signingJwk = privateKey.export({ format: 'jwk' })
+    const state = {
+      ...input,
+      subjects: [],
+      clients: [],
+      autoConsentSubject: null,
+      grants: [],
+      grantsEvicted: 0,
+    }
+    return new MockOidcProvider(
+      { ...state, signingJwk: oidcStateSchema.shape.signingJwk.parse(signingJwk) },
+      nowMs,
+    )
+  }
+
+  static restore(raw: unknown, nowMs: () => number): MockOidcProvider {
+    return new MockOidcProvider(oidcStateSchema.parse(raw), nowMs)
+  }
+
+  get issuer(): string {
+    return this.#state.issuer
+  }
+
+  /** Public signing key as served on `/jwks.json`. */
+  get publicJwk(): OidcPublicJwk {
+    return { ...this.#publicJwk }
+  }
+
+  get grantsEvicted(): number {
+    return this.#state.grantsEvicted
+  }
+
+  /** Host-only: register or replace a subject's claims (e.g. flip `email_verified`). `sub` is always the key. */
+  upsertSubject(sub: string, claims: OidcClaims): void {
+    const parsed = claimsSchema.parse(claims)
+    const rest = this.#state.subjects.filter(([existing]) => existing !== sub)
+    this.#state.subjects = [...rest, [z.string().min(1).parse(sub), parsed]]
+  }
+
+  /** Host-only: drop a subject; its outstanding codes and refresh grants stop working immediately. */
+  removeSubject(sub: string): void {
+    this.#state.subjects = this.#state.subjects.filter(([existing]) => existing !== sub)
+    if (this.#state.autoConsentSubject === sub) this.#state.autoConsentSubject = null
+  }
+
+  upsertClient(client: OidcClient): void {
+    const parsed = clientSchema.parse(client)
+    this.#state.clients = [
+      ...this.#state.clients.filter(c => c.clientId !== parsed.clientId),
+      parsed,
+    ]
+  }
+
+  /** Host-only: subject `/authorize` consents as immediately (overridden by a registered `login_hint`). */
+  setAutoConsentSubject(sub: string | null): void {
+    if (sub !== null && this.#claimsOf(sub) === null)
+      throw new Error(`oidc: auto-consent subject ${sub} is not registered`)
+    this.#state.autoConsentSubject = sub
+  }
+
+  snapshot(): OidcProviderState {
+    return structuredClone(this.#state)
+  }
+
+  /** Target-facing request handler (data plane only). */
+  handle(req: ExtHttpRequest): ExtHttpReply {
+    if (!req.path.startsWith('/')) return json(404, { error: 'not_found' })
+    const url = new URL(`http://lab.invalid${req.path}`)
+    if (!url.pathname.startsWith(`${this.#basePath}/`)) return json(404, { error: 'not_found' })
+    const route = url.pathname.substring(this.#basePath.length)
+    const form =
+      req.method === 'POST' ? new URLSearchParams(req.body.toString('utf8')) : url.searchParams
+    switch (route) {
+      case '/.well-known/openid-configuration':
+        return json(200, this.#discovery())
+      case '/jwks.json':
+        return json(200, { keys: [this.#publicJwk] })
+      case '/authorize':
+        return this.#authorize(form)
+      case '/token':
+        return req.method === 'POST'
+          ? this.#token(req, form)
+          : oauthError(405, 'invalid_request', 'token endpoint requires POST')
+      case '/userinfo':
+        return this.#userinfo(req)
+      default:
+        return json(404, { error: 'not_found' })
+    }
+  }
+
+  #endpoint(path: string): string {
+    return `${this.#state.issuer.replace(/\/+$/, '')}${path}`
+  }
+
+  #discovery(): Record<string, unknown> {
+    return {
+      issuer: this.#state.issuer,
+      authorization_endpoint: this.#endpoint('/authorize'),
+      token_endpoint: this.#endpoint('/token'),
+      userinfo_endpoint: this.#endpoint('/userinfo'),
+      jwks_uri: this.#endpoint('/jwks.json'),
+      response_types_supported: ['code'],
+      response_modes_supported: ['query'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
+      subject_types_supported: ['public'],
+      id_token_signing_alg_values_supported: ['RS256'],
+      token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
+      code_challenge_methods_supported: ['S256', 'plain'],
+      scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
+      claims_supported: [
+        'sub',
+        'iss',
+        'aud',
+        'exp',
+        'iat',
+        'auth_time',
+        'nonce',
+        ...new Set(this.#state.subjects.flatMap(([, c]) => Object.keys(c))),
+      ],
+    }
+  }
+
+  #claimsOf(sub: string): OidcClaims | null {
+    const hit = this.#state.subjects.find(([existing]) => existing === sub)
+    return hit === undefined ? null : hit[1]
+  }
+
+  #authorize(params: URLSearchParams): ExtHttpReply {
+    const client = this.#state.clients.find(c => c.clientId === params.get('client_id'))
+    const redirectUri = params.get('redirect_uri')
+    if (client === undefined) return oauthError(400, 'invalid_client', 'unknown client_id')
+    if (redirectUri === null || !client.redirectUris.includes(redirectUri))
+      return oauthError(400, 'invalid_request', 'redirect_uri is not registered')
+    const state = params.get('state')
+    const back = (values: Record<string, string>): ExtHttpReply => {
+      const location = new URL(redirectUri)
+      for (const [key, value] of Object.entries(values)) location.searchParams.set(key, value)
+      if (state !== null) location.searchParams.set('state', state)
+      return {
+        status: 302,
+        headers: [
+          ['location', location.toString()],
+          ['cache-control', 'no-store'],
+        ],
+        body: '',
+      }
+    }
+    if (params.get('response_type') !== 'code') return back({ error: 'unsupported_response_type' })
+    const hint = params.get('login_hint')
+    const sub =
+      hint !== null && this.#claimsOf(hint) !== null ? hint : this.#state.autoConsentSubject
+    if (sub === null)
+      return back({
+        error: 'login_required',
+        error_description: 'no auto-consent subject configured',
+      })
+    const challenge = params.get('code_challenge')
+    const method = params.get('code_challenge_method') ?? 'plain'
+    if (challenge !== null && method !== 'S256' && method !== 'plain')
+      return back({ error: 'invalid_request', error_description: 'bad code_challenge_method' })
+    if (challenge === null && client.clientSecret === null)
+      return back({ error: 'invalid_request', error_description: 'public clients require PKCE' })
+    const nowMs = this.#nowMs()
+    const code = b64url(randomBytes(32))
+    this.#admitGrant({
+      kind: 'code',
+      token: code,
+      clientId: client.clientId,
+      sub,
+      redirectUri,
+      scope: params.get('scope') ?? 'openid',
+      nonce: params.get('nonce'),
+      codeChallenge:
+        challenge === null
+          ? null
+          : { method: method === 'S256' ? 'S256' : 'plain', value: challenge },
+      authTimeSec: Math.floor(nowMs / 1000),
+      expiresAtMs: nowMs + this.#state.tokenLifetimeSec * 1000,
+    })
+    return back({ code })
+  }
+
+  /** Byte-bounded grant store: untrusted `/authorize` traffic can never grow it past the budget (FIFO, counted). */
+  #admitGrant(grant: OidcGrant): void {
+    const nowMs = this.#nowMs()
+    const live = this.#state.grants.filter(g => g.kind === 'refresh' || g.expiresAtMs > nowMs)
+    const bytesOf = (g: OidcGrant): number => Buffer.byteLength(JSON.stringify(g))
+    let total = live.reduce((sum, g) => sum + bytesOf(g), bytesOf(grant))
+    while (total > this.#state.grantBudgetBytes && live.length > 0) {
+      const evicted = live.shift()
+      if (evicted !== undefined) total -= bytesOf(evicted)
+      this.#state.grantsEvicted += 1
+    }
+    this.#state.grants = [...live, grant]
+  }
+
+  #authenticateClient(req: ExtHttpRequest, form: URLSearchParams): OidcClient | ExtHttpReply {
+    const basic = headerOf(req, 'authorization')
+    let clientId = form.get('client_id')
+    let secret = form.get('client_secret')
+    if (basic !== null && basic.toLowerCase().startsWith('basic ')) {
+      const decoded = Buffer.from(basic.substring(6).trim(), 'base64').toString('utf8')
+      const colon = decoded.indexOf(':')
+      if (colon === -1) return oauthError(401, 'invalid_client', 'malformed basic credentials')
+      // RFC 6749 §2.3.1: both halves are form-urlencoded; URLSearchParams decodes without throwing on bad escapes.
+      clientId = formDecode(decoded.substring(0, colon))
+      secret = formDecode(decoded.substring(colon + 1))
+    }
+    const client = this.#state.clients.find(c => c.clientId === clientId)
+    if (client === undefined) return oauthError(401, 'invalid_client', 'unknown client')
+    if (
+      client.clientSecret !== null &&
+      (secret === null || !digestEquals(secret, client.clientSecret))
+    ) {
+      return oauthError(401, 'invalid_client', 'client authentication failed')
+    }
+    return client
+  }
+
+  #token(req: ExtHttpRequest, form: URLSearchParams): ExtHttpReply {
+    const client = this.#authenticateClient(req, form)
+    if ('status' in client) return client
+    const grantType = form.get('grant_type')
+    if (grantType === 'authorization_code') {
+      const at = this.#state.grants.findIndex(
+        g => g.kind === 'code' && g.token === form.get('code'),
+      )
+      const code = this.#state.grants[at]
+      if (code === undefined || code.kind !== 'code')
+        return oauthError(400, 'invalid_grant', 'unknown or used code')
+      this.#state.grants.splice(at, 1)
+      if (code.clientId !== client.clientId)
+        return oauthError(400, 'invalid_grant', 'code was issued to another client')
+      if (code.redirectUri !== form.get('redirect_uri'))
+        return oauthError(400, 'invalid_grant', 'redirect_uri mismatch')
+      if (code.expiresAtMs <= this.#nowMs()) return oauthError(400, 'invalid_grant', 'code expired')
+      if (code.codeChallenge !== null) {
+        const verifier = form.get('code_verifier') ?? ''
+        const derived =
+          code.codeChallenge.method === 'S256'
+            ? b64url(createHash('sha256').update(verifier).digest())
+            : verifier
+        if (!digestEquals(derived, code.codeChallenge.value))
+          return oauthError(400, 'invalid_grant', 'PKCE verification failed')
+      }
+      return this.#issue(client.clientId, code, { kind: 'mint' })
+    }
+    if (grantType === 'refresh_token') {
+      const grant = this.#state.grants.find(
+        g => g.kind === 'refresh' && g.token === form.get('refresh_token'),
+      )
+      if (grant === undefined || grant.clientId !== client.clientId)
+        return oauthError(400, 'invalid_grant', 'unknown refresh_token')
+      const authTimeSec = Math.floor(this.#nowMs() / 1000)
+      return this.#issue(
+        client.clientId,
+        { sub: grant.sub, scope: grant.scope, nonce: null, authTimeSec },
+        { kind: 'reuse', token: grant.token },
+      )
+    }
+    return oauthError(
+      400,
+      'unsupported_grant_type',
+      `grant_type ${grantType ?? '(missing)'} is not supported`,
+    )
+  }
+
+  #issue(
+    clientId: string,
+    grant: { sub: string; scope: string; nonce: string | null; authTimeSec: number },
+    refresh: { kind: 'mint' } | { kind: 'reuse'; token: string },
+  ): ExtHttpReply {
+    const { sub, scope, nonce, authTimeSec } = grant
+    const claims = this.#claimsOf(sub)
+    if (claims === null) return oauthError(400, 'invalid_grant', 'subject is no longer registered')
+    const iat = Math.floor(this.#nowMs() / 1000)
+    const exp = iat + this.#state.tokenLifetimeSec
+    const base = { iss: this.#state.issuer, sub, aud: clientId, iat, exp }
+    const accessToken = this.#signJwt({
+      ...base,
+      scope,
+      client_id: clientId,
+      jti: b64url(randomBytes(16)),
+    })
+    const refreshToken = refresh.kind === 'reuse' ? refresh.token : b64url(randomBytes(32))
+    if (refresh.kind === 'mint')
+      this.#admitGrant({ kind: 'refresh', token: refreshToken, clientId, sub, scope })
+    const body: Record<string, unknown> = {
+      access_token: accessToken,
+      token_type: 'Bearer',
+      expires_in: this.#state.tokenLifetimeSec,
+      refresh_token: refreshToken,
+      scope,
+    }
+    if (scope.split(' ').includes('openid')) {
+      body['id_token'] = this.#signJwt({
+        ...claims,
+        ...base,
+        auth_time: authTimeSec,
+        ...(nonce === null ? {} : { nonce }),
+      })
+    }
+    return json(200, body, [['pragma', 'no-cache']])
+  }
+
+  #userinfo(req: ExtHttpRequest): ExtHttpReply {
+    const challenge: Array<[string, string]> = [
+      ['www-authenticate', 'Bearer error="invalid_token"'],
+    ]
+    const auth = headerOf(req, 'authorization')
+    const token =
+      auth !== null && auth.toLowerCase().startsWith('bearer ') ? auth.substring(7).trim() : null
+    const payload = token === null ? null : this.#verifyJwt(token)
+    if (payload === null) return json(401, { error: 'invalid_token' }, challenge)
+    const claims = this.#claimsOf(payload.sub)
+    if (claims === null)
+      return json(
+        401,
+        { error: 'invalid_token', error_description: 'subject is no longer registered' },
+        challenge,
+      )
+    return json(200, { ...claims, sub: payload.sub })
+  }
+
+  #signJwt(payload: Record<string, unknown>): string {
+    const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: this.#publicJwk.kid }))
+    const input = `${head}.${b64url(JSON.stringify(payload))}`
+    return `${input}.${b64url(sign('sha256', Buffer.from(input), this.#privateKey))}`
+  }
+
+  /** Verifies one of this provider's own access tokens (signature, kid, issuer, expiry); null when invalid. */
+  #verifyJwt(token: string): { sub: string } | null {
+    const parts = token.split('.')
+    if (parts.length !== 3) return null
+    const [head, body, signature] = parts as [string, string, string]
+    if (
+      !verify(
+        'sha256',
+        Buffer.from(`${head}.${body}`),
+        this.#publicKey,
+        Buffer.from(signature, 'base64url'),
+      )
+    )
+      return null
+    const header = z
+      .object({ alg: z.literal('RS256'), kid: z.literal(this.#publicJwk.kid) })
+      .safeParse(decodeSegment(head))
+    const claims = z
+      .object({ iss: z.literal(this.#state.issuer), sub: z.string(), exp: z.number() })
+      .safeParse(decodeSegment(body))
+    if (!header.success || !claims.success || claims.data.exp * 1000 <= this.#nowMs()) return null
+    return { sub: claims.data.sub }
+  }
+}
+
+/** Decodes a signature-verified JWT segment (the provider produced it, so it is well-formed JSON). */
+function decodeSegment(segment: string): unknown {
+  return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8')) as unknown
+}

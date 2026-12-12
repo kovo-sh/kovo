@@ -77,3 +77,11 @@ each reader picks its polarity explicitly. Canary binding walkers (`subtreeConta
     `v10-tenancy-canary-r305-sfk-error-only-canary-wide-data-sibling-fp` moved to `canary_owned_by_attacker_tenant`.
   - The boundary-witness and canary-binding walkers are still depth-8, so deep cross-tenant TPs (depth >= 9) are not
     confirmed yet.
+
+## Post-merge fix-forward `pmr-9f548e4275c0`
+
+| ID                 | Finding                                                                                                                                                                                                           | Fix                                                                                                                                                                                                                                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pmr-9f548e4275c0` | `gqlPartialSurvivingData` used probe-polarity `hasSubstantiveJson`. A surviving GraphQL root whose walk truncated read as "no data" on the anonymous public veto, the commit window and the denied-control skips. | The function now takes a required `SubstancePolarity`. `admitsSubstance` in `bounded-json-walk.ts` is the single rule. Control callers (`builder.ts` veto and commit window, `tenancy-canary.ts` and `boundary-witness.ts` control skips) count `'truncated'`. The read-probe gate in `tenancy-canary.ts` stays `'substantive'`-only. |
+
+Pin: `tests/kernel-bounded-json-walk.test.ts` uses a metadata-only list that uses up the node budget before its sibling content. Under control polarity it keeps the anonymous public veto and the intervening mutation. Under probe polarity it returns no surviving data.

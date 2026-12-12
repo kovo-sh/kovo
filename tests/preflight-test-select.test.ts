@@ -151,7 +151,9 @@ test('an unresolvable code import reports mode=error instead of a silent empty s
 })
 
 test('real repo: a kernel diff that widens the merge gate to FULL stays budget-bounded in preflight', () => {
-  const changed = ['src/server/kernel/fact-graph/predicates.ts']
+  // A module the fact-graph suite imports directly (hop 1): hop-1 suites outrank every hop-2 suite, so the
+  // assertion below cannot be displaced by unrelated suites added at hop 2 (ties there break by path).
+  const changed = ['src/server/kernel/fact-graph/text-codecs.ts']
   assert.equal(
     computeImpactedTests(REPO_ROOT, changed).mode,
     'full',
@@ -164,7 +166,7 @@ test('real repo: a kernel diff that widens the merge gate to FULL stays budget-b
   })
   assert.equal(sel.mode, 'scoped', sel.reason)
   assert.ok(
-    (sel.hopsByTest['tests/kernel-fact-graph.test.ts'] ?? 99) <= 2,
+    (sel.hopsByTest['tests/kernel-fact-graph.test.ts'] ?? 99) <= 1,
     JSON.stringify(sel.hopsByTest['tests/kernel-fact-graph.test.ts']),
   )
   // Nearest first: the fact-graph suite is selected, or deferred only behind equally near suites (budget edge), never

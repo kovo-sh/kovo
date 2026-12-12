@@ -11,6 +11,7 @@ import {
   statSync,
 } from 'node:fs'
 import { basename, join } from 'node:path'
+import { composeSafeCpFilter } from '../../src/server/core/safe-cp-filter.ts'
 
 export function computeGitDiffScope(
   repoPath: string,
@@ -102,12 +103,12 @@ export function mountLocalReposReadOnlyCopy(
       recursive: true,
       dereference: false,
       verbatimSymlinks: false,
-      filter: src => {
+      filter: composeSafeCpFilter(repoReal, src => {
         const base = basename(src)
         if (base === '.git' || base === 'node_modules' || /^\.env(?:\..+)?$/i.test(base))
           return false
         return isNonSymlinkCopyEntry(src)
-      },
+      }),
     })
     try {
       assertNoSymlinksUnder(target)

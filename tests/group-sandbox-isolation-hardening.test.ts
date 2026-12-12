@@ -772,6 +772,7 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
       targetHost: 'kovo-lab-app-1234',
       targetPort: 8080,
       socketMode: '600' as const,
+      ownerLabels: { 'dev.kovo.owner-pid': '4242' },
     }
     const proxyArgs = buildLabProxyRunArgs(baseProxyInput)
     const proxySepIdx = proxyArgs.indexOf('--')

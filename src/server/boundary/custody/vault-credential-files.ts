@@ -1,5 +1,5 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs'
-import { staticPersonaFrame } from './persona-extra-headers.ts'
+import { loginPersonaFrame, staticPersonaFrame } from './persona-extra-headers.ts'
 import type { LoginCredentialFilePayload, ResolvedPersona } from './vault-types.ts'
 import {
   frameForSessionOrigin,
@@ -192,11 +192,11 @@ export function buildPersonaHeader(
   if (!persona.originAllowlist.includes(origin)) return null
   let frame: PersonaCredentialFrame | null = null
   if (persona.authKind === 'login') {
-    frame = frameForSessionOrigin(
-      refreshPersonaSession(persona),
-      persona.originAllowlist,
-      origin,
-      persona.headerName,
+    const session = refreshPersonaSession(persona)
+    frame = loginPersonaFrame(
+      persona,
+      session,
+      frameForSessionOrigin(session, persona.originAllowlist, origin, persona.headerName),
     )
   } else {
     frame = staticPersonaFrame(persona, refreshPersonaSecret(persona))

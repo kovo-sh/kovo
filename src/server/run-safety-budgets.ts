@@ -263,6 +263,18 @@ export const PROBE_COVERAGE_PLANE_MAX_BYTES = 4 * 1024 * 1024
  */
 export const MAX_ZIP_EOCD_SCAN_BYTES = 22 + 65_535 // kovo-cap: physical: ZIP APPNOTE EOCD record + u16 comment ceiling
 
+// ---- C57 W0: persona canary marker byte ceiling (`src/domain/persona.ts`, isomorphic shared leaf) ----
+/**
+ * Total UTF-8 bytes of one persona's canary markers (replaces the retired 16-marker count cap). Defined in the shared
+ * domain leaf so the persona schemas can enforce it; `enforcePersonaCanaryByteCeiling` reports `truncatedCount` +
+ * `totalBytes` for every over-ceiling list instead of silently slicing it.
+ */
+export {
+  enforcePersonaCanaryByteCeiling,
+  PERSONA_CANARY_MARKERS_MAX_BYTES, // kovo-cap: physical: worst-case UTF-8 bytes of the retired 16 x shortText envelope
+} from '../domain/persona.ts'
+export type { PersonaCanaryByteCeilingResult } from '../domain/persona.ts'
+
 // ---- C47-MWPI W0-S1: multi-worker origin isolation physical ceilings (`boundary/transport/origin-quiesce-barrier.ts`) ----
 /** Physical deadlock guard: the longest one hop may wait at the origin quiesce barrier before failing closed. */
 export const ORIGIN_QUIESCE_WAIT_MAX_MS = 180_000
