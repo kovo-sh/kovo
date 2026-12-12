@@ -237,7 +237,7 @@ export function selectPreEnqueueTests(
 }
 
 /** Detached merge commit of `tip` onto `main` (the tip itself when it already contains main). */
-function mergedCommit(
+export function mergedCommit(
   git: Git,
   repoRoot: string,
   main: string,
