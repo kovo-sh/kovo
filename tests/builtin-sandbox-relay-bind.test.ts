@@ -124,7 +124,6 @@ function fakeHandlers(calls: string[]): CodingSwarmToolHandlers {
       return { exitCode: 0, text: 'noted' }
     },
     shell: async () => assert.fail('the relay never reaches the shell handler'),
-    pipeBuiltin: async () => assert.fail('the relay never pipes host-side'),
     counter: name => calls.push(`counter:${name}`),
   }
 }
@@ -213,13 +212,10 @@ function workerRuntime(ws: SwarmWorkspace): MinimalSwarmRuntime {
   }
 }
 
-test('a worker session binds its host builtins for its lifetime: an in-container script reaches the board', async t => {
-  const { ws, counts, shell } = await openSeamWorkspace(t)
-  const script = join(dirname(ws.scratchDir), 'in-container.sh')
-  // A script file: the host parser never sees the builtin call, only the container shell does.
-  writeFileSync(script, 'for t in alpha beta; do kovo-board note "relay $t" || exit 9; done\n')
+/** One worker session whose single turn runs `command` as a `bash` tool call; returns its tool result + board. */
+async function runWorkerTurn(ws: SwarmWorkspace, command: string) {
   const seen: SwarmLlmRequest['messages'][] = []
-  const turns = [reply('run it', `bash ${script}`), reply('done')]
+  const turns = [reply('run it', command), reply('done')]
   const llm: SwarmLlmPort = {
     model: 'mock',
     calls: () => seen.length,
@@ -249,16 +245,42 @@ test('a worker session binds its host builtins for its lifetime: an in-container
     nowMs: () => 0,
   })
   assert.equal(r.stopReason, 'finished')
-  const tool = seen[1]!.find(m => m.role === 'tool')
-  assert.match(tool?.content ?? '', /^exit=0\n/)
-  const notes = board.readDeltaSince(0).events.filter(e => e.workerId === 'w1')
-  assert.deepEqual(
-    notes.map(e => (e.kind === 'note' ? e.text : e.kind)),
-    ['relay alpha', 'relay beta'],
-  )
+  const tool = seen[1]!.find(m => m.role === 'tool')?.content ?? ''
+  const notes = board
+    .readDeltaSince(0)
+    .events.filter(e => e.workerId === 'w1')
+    .map(e => (e.kind === 'note' ? e.text : e.kind))
+  return { tool, notes }
+}
+
+test('a worker session binds its host builtins for its lifetime: an in-container script reaches the board', async t => {
+  const { ws, counts, shell } = await openSeamWorkspace(t)
+  const script = join(dirname(ws.scratchDir), 'in-container.sh')
+  // A script file: the host parser never sees the builtin call, only the container shell does.
+  writeFileSync(script, 'for t in alpha beta; do kovo-board note "relay $t" || exit 9; done\n')
+  const { tool, notes } = await runWorkerTurn(ws, `bash ${script}`)
+  assert.match(tool, /^exit=0\n/)
+  assert.deepEqual(notes, ['relay alpha', 'relay beta'])
   assert.equal(counts['workspace.relay.dispatcher_bound'], 1)
   assert.equal(counts['workspace.relay.dispatcher_unbound'], 1, 'unbound when the session ended')
   const after = await shell.run('kovo-board note stale')
   assert.equal(after.code, 2, 'the ended session no longer serves the relay')
+  await ws.release()
+})
+
+test('a compound bash tool call runs in the sandbox bash; its builtins reach the host through the relay', async t => {
+  const { ws, counts } = await openSeamWorkspace(t)
+  const { tool, notes } = await runWorkerTurn(
+    ws,
+    'kovo-board note "first (a) -> b" && kovo-board note second; kovo-run --help | head -n 1',
+  )
+  const [exit, note1, note2, help, ...rest] = tool.trimEnd().split('\n')
+  assert.deepEqual([exit, rest], ['exit=0', []], tool)
+  assert.match(`${note1}\n${note2}`, /^posted note #1 .*\nposted note #2 /)
+  assert.match(help!, /^usage: kovo-run /, 'bash ran the pipe: one help line')
+  assert.deepEqual(notes, ['first (a) -> b', 'second'])
+  assert.equal(counts['workspace.relay.dispatch.relay_builtin'], 3)
+  const lastRun = readFileSync(join(ws.scratchDir, 'last-run.out'), 'utf8')
+  assert.ok(lastRun.split('\n').length > 2, 'last-run.out keeps the full kovo-run output')
   await ws.release()
 })

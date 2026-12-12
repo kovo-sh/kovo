@@ -218,7 +218,7 @@ function verificationConfirmed(resultText: string): boolean {
 }
 
 /**
- * A prove body carries a confirmed verdict. `runBuiltinChain` prints every step's output in order, so the verdict is any
+ * A prove body carries a confirmed verdict. A compound call prints every builtin's output in order, so the verdict is any
  * top-level JSON document at a line boundary: one compact `{...}` line, or a column-0 `{` ... `}` pretty block.
  */
 function proveBodyConfirmed(body: string): boolean {

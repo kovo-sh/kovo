@@ -14,15 +14,12 @@
  *     and the read-only fallback also serves the same `/kovo-shared/<file>` paths (incl. the generated `README.md`).
  *   - Generated SDK (`kovo.d.ts` + oracle `recipes.md`, `KOVO_SDK_DOCS`): read-only at `/kovo-sdk` in every workspace;
  *     without one the read-only fallback serves the same `/kovo-sdk/<file>` paths from the same table (mode parity).
- *   - Builtin pipes (`kovo-run ... | jq ...`): EVERY builtin output lands in `last-run.out` and a filter reads it in the
- *     sandbox (`cat /kovo-scratch/last-run.out | <filter>`); without a mount it travels inline, bounded by the
- *     registered `MAX_SHELL_COMMAND_BYTES`.
+ *   - `last-run.out`: EVERY `kovo-run` output (any exit) is staged there, so the full output of a compacted or
+ *     shell-filtered call (`kovo-run ... | jq ...` runs in the workspace bash through the relay) stays readable.
  */
 import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { quotePosixShellArg } from '../../../shared/curl-parser.ts'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
-import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
 import type {
   ExploreScriptInput,
   KovoScanRuntime,
@@ -33,7 +30,6 @@ import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explo
 import { KOVO_RUN_EXIT, KOVO_SDK_DIR, KOVO_SDK_DOCS } from './kovo-run-render.ts'
 import { KOVO_SHARED_DIR, listSharedPlaneDir, readSharedPlaneFile } from './shared-plane-readme.ts'
 import {
-  renderSandboxResult,
   usageError,
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
@@ -85,7 +81,7 @@ export function sharedWireIndexFile(plane: RunSharedPlane): string {
   return join(plane.hostDir, WIRE_INDEX_FILE)
 }
 
-/** The builtin-pipe handoff file (overwritten per pipe). */
+/** Every `kovo-run`'s full output (overwritten per call). */
 const LAST_RUN_FILE = 'last-run.out'
 
 type ReadOnlyRepo = NonNullable<KovoScanRuntime['repo']> & {
@@ -298,8 +294,8 @@ export class WorkerScratch {
 
   /**
    * Stage a builtin's full output (any exit: confirmations, rejections, usage and host errors alike) as `last-run.out`,
-   * overwritten per call. Concurrent explore calls of one turn race last-writer-wins; a piped call runs alone
-   * (`codingSwarmCallScheduling`), so its filter always reads its own output.
+   * overwritten per call. Concurrent explore calls of one turn race last-writer-wins; a compound relay call runs alone
+   * (`codingSwarmCallScheduling`), so a filter reading the file in that shell reads its own builtin's output.
    */
   async stageLastRun(output: string): Promise<void> {
     const file = join(this.root, LAST_RUN_FILE)
@@ -318,39 +314,6 @@ export class WorkerScratch {
     } catch (err) {
       counter('kovo_run.last_run_stage_error')
       return kovoRunHostError(`${out.text}\nkovo-run: host error: `, err)
-    }
-  }
-
-  /**
-   * Pipe a builtin's exact output (any exit; the caller applies pipefail) through one stdin-only filter in the
-   * sandbox. The output is staged as `last-run.out` first (readable afterwards); a mounted workspace reads it in place,
-   * otherwise it rides inline. `null` = no sandbox can run the filter.
-   */
-  async pipeBuiltin(
-    output: string,
-    filterArgv: readonly string[],
-    sandbox: RuntimeSandboxPort | undefined,
-    mounted: boolean,
-  ): Promise<CodingSwarmToolOutput | null> {
-    if (!sandbox) return null
-    const file = join(this.root, LAST_RUN_FILE)
-    await this.stageLastRun(output)
-    const filter = filterArgv.map(quotePosixShellArg).join(' ')
-    let source = `cat ${quotePosixShellArg(this.shown(file))}`
-    if (!mounted) {
-      // The sandbox cannot see host scratch: transport the output literally, including NUL bytes.
-      const input = output.replace(/\\/g, '\\\\').replace(/\0/g, '\\0000')
-      source = `printf %b ${quotePosixShellArg(input)}`
-    }
-    const command = `${source} | ${filter}`
-    if (Buffer.byteLength(command) > MAX_SHELL_COMMAND_BYTES) {
-      return { exitCode: 1, text: 'bash: builtin output exceeds the sandbox pipe limit' }
-    }
-    try {
-      const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.shownRoot } })
-      return { exitCode: r.exitCode, text: renderSandboxResult(r) }
-    } catch (err) {
-      return { exitCode: 1, text: `bash: sandbox error: ${errorSummary(err)}` }
     }
   }
 }

@@ -153,6 +153,47 @@ test('real bash parses heredoc / 2>&1 / | / || before the shim hands argv + stdi
   assert.equal(buildShellEnv('/kovo-scratch', { PATH: relay.shellPath }, {}).PATH, relay.shellPath)
 })
 
+test('zero credential exposure: the container sees only shims, a lease token, argv / stdin and dispatch text', async t => {
+  // A host credential the host builtin dispatch holds (broker / vault custody); it must never cross the relay.
+  const CANARY = 'kovo-host-credential-canary-7f3a9c41'
+  const previous = process.env.KOVO_RELAY_TEST_HOST_CREDENTIAL
+  process.env.KOVO_RELAY_TEST_HOST_CREDENTIAL = `Bearer ${CANARY}`
+  t.after(() => {
+    if (previous === undefined) delete process.env.KOVO_RELAY_TEST_HOST_CREDENTIAL
+    else process.env.KOVO_RELAY_TEST_HOST_CREDENTIAL = previous
+  })
+  const scratch = join(base, 's')
+  const calls: RelayBuiltinCall[] = []
+  const { relay } = await openRelay(t, scratch, async call => {
+    calls.push(call)
+    const authorized = process.env.KOVO_RELAY_TEST_HOST_CREDENTIAL?.includes(CANARY) === true
+    return { outcome: 'relay_builtin', exitCode: 0, text: `authorized=${authorized}` }
+  })
+  relay.rotateToken()
+  // Everything the container can observe: builtin output, its own env, and every file the host wrote into scratch.
+  const run = await bash(
+    t,
+    scratch,
+    `kovo-run --prove bola | cat; env; find ${scratch} -type f -exec cat {} +`,
+  )
+  assert.equal(run.code, 0, run.err)
+  assert.match(run.out, /^authorized=true\n/, 'the host dispatch used its credential host-side')
+  assert.ok(!`${run.out}\n${run.err}`.includes(CANARY), 'no host credential reaches the container')
+  // The frame the host dispatch receives is exactly builtin + argv + stdin (no env, no token).
+  assert.deepEqual(calls, [{ builtin: 'kovo-run', argv: ['--prove', 'bola'], stdin: undefined }])
+  // The only host-minted secret in the scratch is the lease token itself (64 hex chars, nothing else).
+  assert.match(readFileSync(join(scratch, RELAY_DIRNAME, 'token'), 'utf8'), /^[0-9a-f]{64}\n$/)
+  const reply = await rawFrame(
+    scratch,
+    JSON.stringify({ v: 1, token: tokenOf(scratch), builtin: 'kovo-board', argv: ['list'] }),
+  )
+  assert.deepEqual(
+    Object.keys(reply).sort(),
+    ['exitCode', 'text'],
+    'a reply carries exit + text only',
+  )
+})
+
 test('capability token: refused before the first lease and after rotation; frames are bounded', async t => {
   const scratch = join(base, 's')
   const { relay, counts } = await openRelay(t, scratch, async () => ({
@@ -315,7 +356,13 @@ test('digest CLI reports typed dispatch outcomes: parser routes + execution-time
   db.close()
   const s = new DatabaseSync(join(dataDir, 'agent-sessions', 's.sqlite'))
   s.exec('CREATE TABLE entries (id INTEGER PRIMARY KEY, commit_seq INTEGER, record TEXT)')
-  const commands = ['kovo-run --help', 'rg -n foo src', 'kovo-run --help; for x in 1; do :; done']
+  // A direct builtin, a plain shell command, a compound relay call (sandbox bash) and a parser usage error.
+  const commands = [
+    'kovo-run --help',
+    'rg -n foo src',
+    'kovo-run --help; for x in 1; do :; done',
+    'kovo-run --hypothesis "open',
+  ]
   const model = [
     {
       role: 'assistant',
@@ -347,7 +394,7 @@ test('digest CLI reports typed dispatch outcomes: parser routes + execution-time
   assert.equal(res.status, 0, res.stderr)
   const [run] = JSON.parse(res.stdout).runs
   assert.deepEqual(run.dispatch, {
-    calls: { host_builtin: 1, sandbox_shell: 1, relay_builtin: 0, usage_refused: 1 },
+    calls: { host_builtin: 1, sandbox_shell: 2, relay_builtin: 0, usage_refused: 1 },
     relay: { host_builtin: 0, sandbox_shell: 0, relay_builtin: 2, usage_refused: 1 },
   })
 })

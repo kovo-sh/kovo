@@ -167,7 +167,6 @@
   "tests/bug-hunt-gate.test.ts": 900,
   "tests/builtin-command-parser-idioms.test.ts": 100,
   "tests/builtin-command-parser.test.ts": 100,
-  "tests/builtin-command-refusal-try-line.test.ts": 100,
   "tests/builtin-heredoc-single-command.test.ts": 100,
   "tests/builtin-pipe-and-schema.test.ts": 300,
   "tests/builtin-sandbox-relay.test.ts": 1300,

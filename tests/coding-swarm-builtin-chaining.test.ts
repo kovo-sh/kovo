@@ -1,9 +1,8 @@
 /**
  * Swarm builtin lexer pins:
  *   - prose parentheses and `->` inside a quoted `kovo-board note|fact|lead` argument are literal words;
- *   - a sequential `&&` list of host builtins only (`kovo-board note "..." && kovo-run --prove ...`) parses as one
- *     `builtin_chain` the host runs step by step, stopping at the first non-zero exit;
- *   - a chain with any non-builtin command, a substitution, or the ambiguous `stdin` argument is refused (exit 2);
+ *   - a compound line invoking host builtins (`kovo-board note "..." && kovo-run --prove ...`) is one `relay` call the
+ *     shell handler runs verbatim in the sandbox bash (its shims reach the host builtins); it and every prove run alone;
  *   - `KOVO_BOARD_USAGE` is the one copy of the `kovo-board` forms: schema line and usage error both render it.
  */
 import assert from 'node:assert/strict'
@@ -65,68 +64,38 @@ describe('prose inside quoted kovo-board arguments is literal', () => {
   })
 })
 
-describe('sequential && chains of pure host builtins', () => {
-  it('splits a board note followed by a prove into ordered steps', () => {
-    assert.deepEqual(
-      parse('kovo-board note "about to prove (orders) -> b" && kovo-run --prove cross_tenant_read'),
-      {
-        kind: 'builtin_chain',
-        steps: [
-          {
-            builtin: 'kovo-board',
-            argv: ['note', 'about to prove (orders) -> b'],
-            stdin: undefined,
-          },
-          { builtin: 'kovo-run', argv: ['--prove', 'cross_tenant_read'], stdin: undefined },
-        ],
-      },
-    )
-  })
-
-  it('peels leading `cd`, keeps per-step heredocs, and accepts three steps', () => {
-    const p = parse(
-      "cd /repo && kovo-run <<'EOF' && kovo-board fact done && kovo-board note x\nconsole.log(1)\nEOF",
-    )
-    assert.equal(p.kind, 'builtin_chain', JSON.stringify(p))
-    if (p.kind !== 'builtin_chain') return
-    assert.deepEqual(
-      p.steps.map(s => [s.builtin, s.argv, s.stdin]),
-      [
-        ['kovo-run', [], 'console.log(1)\n'],
-        ['kovo-board', ['fact', 'done'], undefined],
-        ['kovo-board', ['note', 'x'], undefined],
+describe('compound builtin command lines are relay calls', () => {
+  it('a board note followed by a prove keeps both visible steps; the line runs verbatim', () => {
+    const command =
+      'kovo-board note "about to prove (orders) -> b" && kovo-run --prove cross_tenant_read'
+    assert.deepEqual(parse(command), {
+      kind: 'relay',
+      command,
+      steps: [
+        { builtin: 'kovo-board', argv: ['note', 'about to prove (orders) -> b'] },
+        { builtin: 'kovo-run', argv: ['--prove', 'cross_tenant_read'] },
       ],
-    )
-  })
-
-  const refused = [
-    'kovo-board note "x" && rm -rf /',
-    'kovo-board note "x" && ls && kovo-run --prove a',
-    'id && kovo-run --prove a',
-    'kovo-board note x && kovo-run $(id)',
-    'kovo-board note x && kovo-run > /tmp/out',
-    'kovo-board note x && (kovo-run --prove a)',
-    'kovo-board note x && kovo-run "`id`"',
-    'kovo-board note x || kovo-run --prove a',
-    'kovo-board note x; ls',
-    'kovo-board note x && kovo-run --prove a | rg ok | wc -l',
-    'kovo-board note x &&',
-  ]
-  for (const command of refused) {
-    it(`refuses ${JSON.stringify(command)}`, () => {
-      const p = parse(command)
-      assert.equal(p.kind, 'error', JSON.stringify(p))
-      if (p.kind === 'error') assert.equal(p.exit, 2)
     })
-  }
-
-  it('refuses the ambiguous `stdin` argument on a chain', () => {
-    const p = parse('kovo-board note x && kovo-run', 'console.log(1)')
-    assert.equal(p.kind, 'error')
-    if (p.kind === 'error') assert.match(p.message, /stdin/)
   })
 
-  it('a chain without any host builtin is ordinary shell', () => {
+  it('heredocs, non-builtin steps, substitutions and `||` are bash syntax, never an exit=2 cage', () => {
+    for (const command of [
+      "cd /repo && kovo-run <<'EOF' && kovo-board fact done && kovo-board note x\nconsole.log(1)\nEOF",
+      'kovo-board note "x" && ls && kovo-run --prove a',
+      'id && kovo-run --prove a',
+      'kovo-board note x && kovo-run $(id)',
+      'kovo-board note x && kovo-run > /tmp/out',
+      'kovo-board note x && (kovo-run --prove a)',
+      'kovo-board note x || kovo-run --prove a',
+      'kovo-board note x; ls',
+      'kovo-board note x && kovo-run --prove a | rg ok | wc -l',
+    ]) {
+      const p = parse(command)
+      assert.equal(p.kind, 'relay', `${command} => ${JSON.stringify(p)}`)
+    }
+  })
+
+  it('a compound line without any host builtin is ordinary shell', () => {
     assert.deepEqual(parse('rg -n x src && sed -n "1,5p" f'), {
       kind: 'shell',
       command: 'rg -n x src && sed -n "1,5p" f',
@@ -134,76 +103,63 @@ describe('sequential && chains of pure host builtins', () => {
   })
 })
 
-describe('chain execution and scheduling', () => {
-  function handlers(exits: Record<string, number>): {
-    h: CodingSwarmToolHandlers
-    calls: string[]
-  } {
-    const calls: string[] = []
-    const out = (name: string, argv: readonly string[]): CodingSwarmToolOutput => {
-      calls.push(`${name} ${argv.join(' ')}`)
-      return { exitCode: exits[name] ?? 0, text: `${name} ok\n` }
-    }
+describe('relay dispatch and scheduling', () => {
+  function handlers(): { h: CodingSwarmToolHandlers; shells: unknown[][] } {
+    const shells: unknown[][] = []
     const h: CodingSwarmToolHandlers = {
-      kovoRun: async argv => out('kovo-run', argv),
-      kovoBoard: argv => out('kovo-board', argv),
-      shell: async () => assert.fail('a builtin chain never reaches the shell'),
-      pipeBuiltin: async () => assert.fail('a builtin chain is never piped'),
+      kovoRun: async argv => ({ exitCode: 0, text: `kovo-run ${argv.join(' ')}` }),
+      kovoBoard: argv => ({ exitCode: 0, text: `kovo-board ${argv.join(' ')}` }),
+      shell: async (command, argv, stdin, hostBuiltins) => {
+        shells.push([command, argv, stdin, hostBuiltins])
+        return { exitCode: 0, text: 'shell ran' } satisfies CodingSwarmToolOutput
+      },
       counter: () => undefined,
     }
-    return { h, calls }
+    return { h, shells }
   }
 
-  it('runs every step in order when each exits 0', async () => {
-    const { h, calls } = handlers({})
-    const r = await dispatchCodingSwarmToolCall(
-      bashCall('kovo-board note x && kovo-run --prove a'),
-      h,
-    )
-    assert.deepEqual(r, { exitCode: 0, text: 'kovo-board ok\nkovo-run ok' })
-    assert.deepEqual(calls, ['kovo-board note x', 'kovo-run --prove a'])
+  it('a relay call reaches the shell handler verbatim, flagged `relayed`; plain shell is `none`', async () => {
+    const { h, shells } = handlers()
+    const relay = 'kovo-board note x && kovo-run --prove a | jq .confirmed'
+    assert.deepEqual(await dispatchCodingSwarmToolCall(bashCall(relay), h), {
+      exitCode: 0,
+      text: 'shell ran',
+    })
+    await dispatchCodingSwarmToolCall(bashCall('ls -la'), h)
+    assert.deepEqual(shells, [
+      [
+        relay,
+        ['kovo-board', 'note', 'x', '&&', 'kovo-run', '--prove', 'a', '|', 'jq', '.confirmed'],
+        undefined,
+        'relayed',
+      ],
+      ['ls -la', ['ls', '-la'], undefined, 'none'],
+    ])
   })
 
-  it('stops at the first non-zero exit (&& semantics)', async () => {
-    const { h, calls } = handlers({ 'kovo-run': 3 })
-    const r = await dispatchCodingSwarmToolCall(
-      bashCall('kovo-run --prove a && kovo-board note done'),
-      h,
-    )
-    assert.deepEqual(r, { exitCode: 3, text: 'kovo-run ok' })
-    assert.deepEqual(calls, ['kovo-run --prove a'])
+  it('one plain builtin call is served directly, never through the shell', async () => {
+    const { h, shells } = handlers()
+    assert.deepEqual(await dispatchCodingSwarmToolCall(bashCall('kovo-board note x'), h), {
+      exitCode: 0,
+      text: 'kovo-board note x',
+    })
+    assert.deepEqual(shells, [])
   })
 
-  it('a chain holding a prove runs alone; a board-only chain may overlap', () => {
-    assert.equal(
-      codingSwarmCallScheduling(bashCall('kovo-board note x && kovo-run --prove a')),
-      'ordered',
-    )
-    assert.equal(
-      codingSwarmCallScheduling(bashCall('kovo-board note x && kovo-board fact y')),
-      'concurrent',
-    )
-  })
-
-  it('each chain step runs through its own filter; a piped chain is ordered; pipefail stops the chain', async () => {
-    const piped: string[] = []
-    const { h, calls } = handlers({ 'kovo-run': 4 })
-    h.pipeBuiltin = async (output, argv) => {
-      piped.push(`${argv.join(' ')} <- ${output.trim()}`)
-      return { exitCode: 0, text: `[${argv[0]}] ${output}` }
-    }
-    const command =
-      'kovo-board list | tail -n 1; kovo-run /kovo-scratch/a.js | head -n 2; kovo-board list'
-    assert.equal(codingSwarmCallScheduling(bashCall(command)), 'ordered')
-    const r = await dispatchCodingSwarmToolCall(bashCall(command), h)
-    assert.deepEqual(calls, ['kovo-board list', 'kovo-run /kovo-scratch/a.js'])
-    assert.deepEqual(piped, ['tail -n 1 <- kovo-board ok', 'head -n 2 <- kovo-run ok'])
-    assert.equal(r.exitCode, 4)
-    assert.equal(
-      r.text,
-      '[tail] kovo-board ok\n[head] kovo-run ok\n' +
-        '[pipefail] kovo-run exited 4; its full output is in last-run.out',
-    )
+  it('a relay call and a prove run alone; a direct explore and plain shell may overlap', () => {
+    for (const command of [
+      'kovo-board note x && kovo-run --prove a',
+      'kovo-board note x && kovo-board fact y',
+      'kovo-run /kovo-scratch/a.js | head -n 2',
+      "kovo-run --prove a <<'EOF'\nreturn 1\nEOF",
+    ])
+      assert.equal(codingSwarmCallScheduling(bashCall(command)), 'ordered', command)
+    for (const command of [
+      "kovo-run <<'EOF'\nreturn 1\nEOF",
+      'kovo-board list',
+      'rg -n x src | head',
+    ])
+      assert.equal(codingSwarmCallScheduling(bashCall(command)), 'concurrent', command)
   })
 })
 

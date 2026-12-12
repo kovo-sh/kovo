@@ -3,9 +3,9 @@
  * host's own `DispatchOutcome` (`src/server/engine/coding-swarm/builtin-sandbox-relay.ts`):
  *
  *   - `calls`: each transcript `bash` call routed by the host's own `parseCodingSwarmCommand` (transcript mode):
- *     `host_builtin` (a builtin / builtin chain served host-side), `sandbox_shell` (a plain shell command) or
- *     `usage_refused` (the parser's `exit=2` refusal); the call alone never shows a relay hop, so `relay_builtin`
- *     stays `0` there;
+ *     `host_builtin` (one plain builtin call served host-side), `sandbox_shell` (a shell command, including a compound
+ *     `relay` command whose builtins the sandbox shell reached through the relay) or `usage_refused` (the parser's
+ *     `exit=2` usage error); the call alone never shows a relay hop, so `relay_builtin` stays `0` there;
  *   - `relay`: the builtin frames the sandbox relay served from inside the container shell, recorded AT EXECUTION TIME
  *     as `workspace.relay.dispatch.<outcome>` run counters (the latest cumulative `engineCounters` snapshot);
  *     `null` when the run left no counter snapshot (unknown, never `0`).
@@ -58,7 +58,7 @@ export function toolResultOf(msg: Readonly<Record<string, unknown>>): ToolResult
 
 export interface BashCallDispatch {
   readonly parsed: ParsedCodingSwarmCommand
-  /** The `kovo-run` call class (`null` unless the call is one single `kovo-run`). */
+  /** The `kovo-run` call class (`null` unless the call is one plain, directly dispatched `kovo-run`). */
   readonly kovoRun: KovoRunCallClass | null
   readonly outcome: DispatchOutcome
 }
@@ -66,12 +66,16 @@ export interface BashCallDispatch {
 const outcomeOf = (parsed: ParsedCodingSwarmCommand): DispatchOutcome => {
   switch (parsed.kind) {
     case 'builtin':
-    case 'builtin_chain':
       return 'host_builtin'
+    case 'relay':
     case 'shell':
       return 'sandbox_shell'
     case 'error':
       return 'usage_refused'
+    default: {
+      const unhandled: never = parsed
+      throw new Error(`unhandled coding swarm parse variant: ${JSON.stringify(unhandled)}`)
+    }
   }
 }
 
@@ -85,11 +89,7 @@ export function classifyBashCall(
   const parsed = parseCodingSwarmCommand(command, stdin, 'transcript')
   const kovoRun =
     parsed.kind === 'builtin' && parsed.builtin === 'kovo-run'
-      ? classifyKovoRunCall(
-          parsed.argv,
-          parsed.pipeTail === undefined ? null : parsed.pipeArgv,
-          result,
-        )
+      ? classifyKovoRunCall(parsed.argv, null, result)
       : null
   return { parsed, kovoRun, outcome: outcomeOf(parsed) }
 }
