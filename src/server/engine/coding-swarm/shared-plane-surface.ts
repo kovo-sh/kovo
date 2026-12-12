@@ -14,7 +14,9 @@
  *     worker's `kovo-run` explore round (`appendProbeCoverage`), bounded by `PROBE_COVERAGE_PLANE_MAX_BYTES`;
  *   - `shared-facts.jsonl`: the durable mirror of every `kovo-board fact` (`SharedFactMirror`): one `{seq, workerId,
  *     text}` line per board fact (already exact-deduplicated and entry-bounded by the board), full `redact()` applied
- *     to the text before the write so no secret shape reaches durable disk.
+ *     to the text before the write so no secret shape reaches durable disk;
+ *   - `seed-manifest.json`: the canary-free projection of a lab run's seed recipe (`publishSeedManifest`), disk-only:
+ *     its presence never changes a session opening (`renderSharedPlaneFacts` leaves it out of the entry listing).
  *
  * Inline renders are bounded by physical byte shares only (head-first, omissions counted and pointed at the full doc).
  */
@@ -30,10 +32,16 @@ import {
   SHARED_FILE_MODE,
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
+import type { PersonaAuthKind, PersonaPrivilege } from '../../../domain.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
+import { HOST_MARKER_RE } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import type { ObservedSurfaceLine } from './coordinator-prompts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import { SHARED_FACTS_FILE, SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
+import {
+  SEED_MANIFEST_FILE,
+  SHARED_FACTS_FILE,
+  SHARED_PLANE_README_FILE,
+} from './shared-plane-readme.ts'
 import type { SwarmSharedFact } from './swarm-board.ts'
 import { PROBE_COVERAGE_PLANE_MAX_BYTES } from '../../run-safety-budgets.ts'
 
@@ -213,7 +221,9 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
   let entries: string[] = []
   if (existsSync(plane.hostDir)) {
     entries = readdirSync(plane.hostDir, { withFileTypes: true })
-      .filter(e => !e.name.endsWith('.tmp'))
+      // The seed manifest is documented by the static README only: listing it here would make the session opening
+      // (the turn-0 prefix) differ between seeded and unseeded runs.
+      .filter(e => !e.name.endsWith('.tmp') && e.name !== SEED_MANIFEST_FILE)
       .map(e => (e.isDirectory() ? `${e.name}/` : e.name))
       .sort()
   }
@@ -225,4 +235,135 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
     `every kovo-board fact is mirrored (redacted) to ${SHARED_FACTS_FILE}; ` +
     `${SHARED_PLANE_README_FILE} documents every file's schema with a jq one-liner.`
   )
+}
+
+/** One seeded persona slot: identity and auth shape only (credentials, sessions and canary markers never publish). */
+export interface SeedManifestPersona {
+  readonly handle: string
+  readonly tenantRef: string | null
+  readonly roleLabel: string
+  readonly privilege: PersonaPrivilege | null
+  readonly authKind: PersonaAuthKind
+}
+
+export type SeedObjectVisibility = 'private' | 'shared'
+
+/** One seeded object: owner slot, tenant, visibility and where to read it (never its canary body). */
+export interface SeedManifestObject {
+  readonly slot: string
+  readonly ownerHandle: string
+  readonly tenantRef: string | null
+  readonly visibility: SeedObjectVisibility
+  readonly objectId: string
+  readonly readPath: string
+  readonly uses: readonly string[]
+}
+
+/**
+ * The worker-visible seed manifest. A host-side manifest may carry host-only fields beside these (persona secrets,
+ * canary markers, `foreignReadAtSeed` cross-tenant answers, telemetry): `publishSeedManifest` projects field by field,
+ * so nothing outside this shape ever reaches the plane.
+ */
+export interface SeedManifest {
+  readonly personas: readonly SeedManifestPersona[]
+  readonly objects: readonly SeedManifestObject[]
+  /** Startup feature flags active for the seeded target. */
+  readonly featureFlags: readonly string[]
+  /** Mock-service hostnames reachable from the target network. */
+  readonly mockServices: readonly string[]
+  readonly recipePinDigest: string
+}
+
+export type SeedManifestRefusalCode =
+  | 'SEED_MANIFEST_CANARY_LEAK'
+  | 'SEED_MANIFEST_HOST_FIELD_LEAK'
+  | 'SEED_MANIFEST_INVALID'
+
+/** A refused publish: nothing was written. The message never echoes the offending value. */
+export class SeedManifestRefusal extends Error {
+  readonly code: SeedManifestRefusalCode
+
+  constructor(code: SeedManifestRefusalCode, message: string) {
+    super(`${code}: ${message}`)
+    this.name = 'SeedManifestRefusal'
+    this.code = code
+  }
+}
+
+const MARKER_CHAR = /[A-Za-z0-9_-]/
+
+/** Host canary markers (`HOST_MARKER_RE`) anywhere in `text`, including ones embedded inside a longer value. */
+export function countHostMarkers(text: string): number {
+  let hits = 0
+  for (let at = text.indexOf('kovo_'); at !== -1; at = text.indexOf('kovo_', at + 1)) {
+    let end = at
+    while (end < text.length && MARKER_CHAR.test(text.charAt(end))) end += 1
+    for (let cut = at + 1; cut <= end; cut += 1) {
+      if (HOST_MARKER_RE.test(text.slice(at, cut))) {
+        hits += 1
+        break
+      }
+    }
+  }
+  return hits
+}
+
+/** Field-by-field projection onto the worker-visible shape (host-only fields are dropped here). */
+export function projectSeedManifest(raw: SeedManifest): SeedManifest {
+  return {
+    personas: raw.personas.map(p => ({
+      handle: p.handle,
+      tenantRef: p.tenantRef,
+      roleLabel: p.roleLabel,
+      privilege: p.privilege,
+      authKind: p.authKind,
+    })),
+    objects: raw.objects.map(o => {
+      if (o.visibility !== 'private' && o.visibility !== 'shared')
+        throw new SeedManifestRefusal(
+          'SEED_MANIFEST_INVALID',
+          `object slot ${JSON.stringify(o.slot)} has no private / shared visibility`,
+        )
+      return {
+        slot: o.slot,
+        ownerHandle: o.ownerHandle,
+        tenantRef: o.tenantRef,
+        visibility: o.visibility,
+        objectId: o.objectId,
+        readPath: o.readPath,
+        uses: [...o.uses],
+      }
+    }),
+    featureFlags: [...raw.featureFlags],
+    mockServices: [...raw.mockServices],
+    recipePinDigest: raw.recipePinDigest,
+  }
+}
+
+/**
+ * Atomically publish the projected seed manifest to `<sharedDir>/seed-manifest.json` (temp + rename). Fails closed
+ * BEFORE any write when the serialized projection still holds a host canary marker (a canary-shaped object id, path,
+ * tenant or flag would let a worker reflect it on a clean twin) or a `foreignReadAtSeed` key.
+ */
+export function publishSeedManifest(
+  sharedDir: string,
+  raw: SeedManifest,
+): { readonly hostPath: string; readonly personas: number; readonly objects: number } {
+  const manifest = projectSeedManifest(raw)
+  const body = `${JSON.stringify(manifest, null, 2)}\n`
+  const markers = countHostMarkers(body)
+  if (markers > 0)
+    throw new SeedManifestRefusal(
+      'SEED_MANIFEST_CANARY_LEAK',
+      `${markers} host canary marker(s) in the projected seed manifest; nothing published`,
+    )
+  if (body.includes('"foreignReadAtSeed"'))
+    throw new SeedManifestRefusal(
+      'SEED_MANIFEST_HOST_FIELD_LEAK',
+      'foreignReadAtSeed in the projected seed manifest; nothing published',
+    )
+  mkdirShared(sharedDir)
+  const hostPath = join(sharedDir, SEED_MANIFEST_FILE)
+  writeFileAtomic(hostPath, body, SHARED_FILE_MODE)
+  return { hostPath, personas: manifest.personas.length, objects: manifest.objects.length }
 }
