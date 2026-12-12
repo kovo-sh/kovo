@@ -63,3 +63,17 @@ each reader picks its polarity explicitly. Canary binding walkers (`subtreeConta
   substantive.
 
 - `tests/parity/corpus/c56-k1-bounded-walk-deep-control-fp.json` plus its `pin-signatures/` entry.
+
+## R3-05 review (claude-opus-5-5)
+
+- No FP bypass found. Every `'truncated'` verdict lands on the fail-closed side: probe credit needs `'substantive'`, and
+  the anonymous public veto, the object-id link and the C-7 carrier veto all treat a walk ceiling as present.
+- Pin `tests/parity/corpus/v10-tenancy-canary-c56-k1-deep-attacker-marked-carrier-fp.json`: the victim canary is carried
+  by a depth-9 record marked with the attacker tenant. With the deeper substantiveness walk, the C-7 carrier veto must see
+  past its old depth-8 cutoff; it rejects with `canary_owned_by_attacker_tenant`. With the base carrier walk, it falls
+  through to a later gate (`missing_same_object_anon_control`).
+- Recall notes, not blocking:
+  - The C-7 carrier veto now fires on any read-mode probe or anchor data view past 4096 nodes or depth 16. That is why
+    `v10-tenancy-canary-r305-sfk-error-only-canary-wide-data-sibling-fp` moved to `canary_owned_by_attacker_tenant`.
+  - The boundary-witness and canary-binding walkers are still depth-8, so deep cross-tenant TPs (depth >= 9) are not
+    confirmed yet.
