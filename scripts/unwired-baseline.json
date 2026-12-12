@@ -86,6 +86,8 @@
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
+    "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveFieldRestrictionPremise",
+    "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
     "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow"
   ],
@@ -359,6 +361,18 @@
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveFieldRestrictionPremise",
+      "owner": "c59-w1-h2-field-and-guard-verifiers",
+      "ticket": "C59-M4-FIELD-PREMISE-SHAPE-MASS-ASSIGN-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
+      "owner": "c59-w1-h2-field-and-guard-verifiers",
+      "ticket": "C59-M4-FIELD-PREMISE-SHAPE-MASS-ASSIGN-WIRING",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",

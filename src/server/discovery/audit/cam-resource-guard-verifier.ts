@@ -15,16 +15,16 @@
  */
 import ts from 'typescript'
 import { linkedBinding, moduleShape, type ModuleShape } from '../route-ir/import-graph.ts'
-import { hasAnyDenyExit, isFalsy } from './cam-guard-role-operands.ts'
+import { hasAnyDenyExit, isFalsy, selectionRoot, unparen } from './cam-guard-role-operands.ts'
 
-/** A guard tuple was extracted from a TS / JS AST. */
-export const CAM_RESOURCE_GUARD_AST_EXTRACTED = 'rbac.cam_resource_guard.ast_extracted'
+/** A per-resource guard tuple with a live deny exit was extracted (counted by the consumer per returned tuple). */
+export const CAM_RESOURCE_GUARD_TUPLE_EXTRACTED = 'rbac.cam_resource_guard.tuple_extracted'
 /** A non-TS file was scanned by the lexer fallback (sunset ratchet: retire once a tree-sitter guard IR lands). */
 export const CAM_RESOURCE_GUARD_LEXER_FALLBACK = 'rbac.cam_resource_guard.lexer_fallback'
 /** A compared role operand's owner did not resolve to an in-repo declaration; the tuple is dropped. */
 export const CAM_RESOURCE_GUARD_ROLE_UNRESOLVED = 'rbac.cam_resource_guard.role_const_unresolved'
 export type CamResourceGuardCounter =
-  | typeof CAM_RESOURCE_GUARD_AST_EXTRACTED
+  | typeof CAM_RESOURCE_GUARD_TUPLE_EXTRACTED
   | typeof CAM_RESOURCE_GUARD_LEXER_FALLBACK
   | typeof CAM_RESOURCE_GUARD_ROLE_UNRESOLVED
 
@@ -118,9 +118,7 @@ export function extractResourceGuards(input: {
     }
     return parsed.get(f)
   }
-  const out = astGuards(file, sourceOf, modules.resolveModule, routeParams, count)
-  for (let i = 0; i < out.length; i++) count(CAM_RESOURCE_GUARD_AST_EXTRACTED)
-  return out
+  return astGuards(file, sourceOf, modules.resolveModule, routeParams, count)
 }
 
 /** The resource selection: the sole route-bound candidate, else the sole candidate; ambiguity binds nothing. */
@@ -136,14 +134,6 @@ function pickResource(
 
 // ---------------------------------------------------------------------------------------------------------------
 // TS / JS AST path
-
-const unparen = (e: ts.Expression): ts.Expression =>
-  ts.isParenthesizedExpression(e) ||
-  ts.isAwaitExpression(e) ||
-  ts.isAsExpression(e) ||
-  ts.isNonNullExpression(e)
-    ? unparen(e.expression)
-    : e
 
 const isEq = (k: ts.SyntaxKind): boolean =>
   k === ts.SyntaxKind.EqualsEqualsEqualsToken || k === ts.SyntaxKind.EqualsEqualsToken
@@ -289,18 +279,11 @@ function astGuards(
     return null
   }
 
-  /** Root identifier of a selection chain (`m.role` -> `m`, `rows[0].role` -> `rows`). */
-  const rootOf = (e: ts.Expression): ts.Identifier | null => {
-    let cur = unparen(e)
-    while (ts.isPropertyAccessExpression(cur) || ts.isElementAccessExpression(cur))
-      cur = unparen(cur.expression)
-    return ts.isIdentifier(cur) ? cur : null
-  }
   /** Request selections (`req.params.projectId`, `{ projectId }` param destructure) inside a lookup's arguments. */
   const requestSelections = (n: ts.Node, out: string[], seen: Set<string>): void => {
     if (ts.isFunctionLike(n)) return
     if (ts.isPropertyAccessExpression(n)) {
-      const root = rootOf(n)
+      const root = selectionRoot(n)
       if (root && paramOwner(root, root.text)) out.push(n.name.text)
       else requestSelections(n.expression, out, seen)
       return
@@ -318,7 +301,7 @@ function astGuards(
   }
   /** The request selection keying the lookup the principal operand was fetched by (`null`: not resource-keyed). */
   const resourceParamOf = (subject: ts.Expression): string | null => {
-    const root = rootOf(subject)
+    const root = selectionRoot(subject)
     if (!root) return null
     const seen = new Set<string>()
     let name: ts.Identifier | null = root
@@ -332,7 +315,7 @@ function astGuards(
         for (const arg of value.arguments) requestSelections(arg, found, new Set())
         return pickResource(found, routeParams)
       }
-      name = rootOf(value)
+      name = selectionRoot(value)
     }
     return null
   }
@@ -352,7 +335,9 @@ function astGuards(
             count(CAM_RESOURCE_GUARD_ROLE_UNRESOLVED)
             continue
           }
-          out.push({ resourceParam, roleConst, hasDenyExit, file, line })
+          // `[R.A, R.A].includes(x)` names one constant once.
+          if (!out.some(t => t.line === line && sameRoleConst(t.roleConst, roleConst)))
+            out.push({ resourceParam, roleConst, hasDenyExit, file, line })
         }
       }
     }

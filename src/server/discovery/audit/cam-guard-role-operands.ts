@@ -74,7 +74,7 @@ function alwaysDenies(s: ts.Statement): boolean {
   return false
 }
 
-const unparen = (e: ts.Expression): ts.Expression =>
+export const unparen = (e: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(e) ||
   ts.isAwaitExpression(e) ||
   ts.isAsExpression(e) ||
@@ -109,7 +109,7 @@ function isParamName(id: ts.Identifier): boolean {
 }
 
 /** Root identifier of a selection chain (`req.params.id` -> `req`, `rows[i].x` -> `rows`), else null. */
-function selectionRoot(e: ts.Expression): ts.Identifier | null {
+export function selectionRoot(e: ts.Expression): ts.Identifier | null {
   let cur = unparen(e)
   while (ts.isPropertyAccessExpression(cur) || ts.isElementAccessExpression(cur))
     cur = unparen(cur.expression)

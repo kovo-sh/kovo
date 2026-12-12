@@ -10,7 +10,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import {
+  verifyCamGuardAnchor,
+  type CamGuardAnchorCounter,
+} from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
+import {
   CAM_RESOURCE_GUARD_LEXER_FALLBACK,
+  CAM_RESOURCE_GUARD_TUPLE_EXTRACTED,
   CAM_RESOURCE_GUARD_ROLE_UNRESOLVED,
   extractResourceGuards,
   sameRoleConst,
@@ -385,5 +390,24 @@ describe('per-resource role-guard tuple verifier', () => {
     assert.equal(tuples.length, 2)
     assert.ok(tuples.every(t => t.resourceParam === 'project_id' && t.hasDenyExit))
     assert.equal(sameRoleConst(tuples[0]!.roleConst, tuples[1]!.roleConst), false)
+  })
+
+  it('anchor verifier counts resource tuples on an entity_binding_guard rejection (telemetry only)', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'resource-guard-'))
+    try {
+      mkdirSync(join(repo, 'src'))
+      writeFileSync(join(repo, 'src', 'roles.ts'), ROLES)
+      writeFileSync(join(repo, 'src', 'handler.ts'), HANDLER)
+      const counts: CamGuardAnchorCounter[] = []
+      const v = verifyCamGuardAnchor(
+        repo,
+        { anchor: 'src/handler.ts:5', operationKey: 'POST /projects/:projectId' },
+        { count: c => void counts.push(c) },
+      )
+      assert.deepEqual(v, { verified: false, reason: 'entity_binding_guard' })
+      assert.ok(counts.includes(CAM_RESOURCE_GUARD_TUPLE_EXTRACTED))
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
   })
 })
