@@ -38,8 +38,9 @@ import {
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
 
-// kovo-cap: physical:REFRESH_CHAIN_HOPS — C59 §7 spec bound on session-refresh hops between `M` and `grantedAfterG`.
-const MAX_REFRESH_CHAIN_HOPS = 3
+// kovo-cap: physical:REFRESH_CHAIN_HOPS — C59 §7 spec bound on session-refresh hops between `M` and `grantedAfterG`;
+// mirrors the registered `MAX_REFRESH_CHAIN_HOPS` in `core/budgets/run-safety-budgets-authz.ts` (pure kernel, no import).
+export const KERNEL_MAX_REFRESH_CHAIN_HOPS = 3
 /** `202 Accepted` (async / pending approval) never proves a committed grant (named like `fact-graph/builder.ts`). */
 const HTTP_ACCEPTED = 202
 
@@ -181,7 +182,7 @@ function chainError(g: EvidenceFactGraph, actor: string, chain: Chain): string |
   if (!committed(m)) return 'mutation_not_committed'
   if (!distinctOperation(d, m)) return 'mutation_is_gate_operation'
   if (cred(m) === NO_CRED || cred(m) !== cred(d)) return 'mutation_credential_unbound'
-  if (bridge.length > MAX_REFRESH_CHAIN_HOPS) return 'session_bridge_too_long'
+  if (bridge.length > KERNEL_MAX_REFRESH_CHAIN_HOPS) return 'session_bridge_too_long'
   if (!ordered(chain)) return 'chain_order'
   if (bridge.some(b => !hopOk(b) || !settled(b) || b.emittedCapabilities.length === 0))
     return 'session_bridge_not_credential_hop'
@@ -220,7 +221,60 @@ function custodyError(g: EvidenceFactGraph, i: SelfRoleGrantInput, chain: Chain,
   return g.exchanges.some(x => carries(x) && foreign(x)) ? 'rotation_credential_shared' : null
 }
 
-function twinError(g: EvidenceFactGraph, t: TwinReplay, a: string, m: Fx, gr: Fx): string | null {
+type SelfIdentity = SelfRoleGrantInput['principalSelfIdentity']
+type Rec = Readonly<Record<string, unknown>>
+const scalar = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
+/** `actor`'s attested self records: objects holding a scalar at the identity `path` in its 2xx responses. */
+function selfRecords(g: EvidenceFactGraph, actor: string, path: Path, value: string | null): Rec[] {
+  const own = path.slice(0, -1),
+    key = path[path.length - 1]
+  return g.exchanges.flatMap(x => {
+    const r = x.canonicalActor === actor && isHttp2xx(x.status) ? at(x.responseJson, own) : null
+    const v = isObj(r) && key !== undefined ? r[key] : undefined
+    return isObj(r) && scalar(v) && (value === null || String(v) === value) ? [r] : []
+  })
+}
+/**
+ * Identity tokens of principal_a and `P'`: every attested id, plus each alias key (an email, a handle) whose string
+ * value stays fixed across each principal's records and differs between the two. `null` when `P'` has no record.
+ */
+function identityTokens(g: EvidenceFactGraph, id: SelfIdentity, a: string, p: string): Path | null {
+  const ra = selfRecords(g, a, id.path, id.value),
+    rp = selfRecords(g, p, id.path, null)
+  if (ra.length === 0 || rp.length === 0) return null
+  const fixed = (rs: Rec[], k: string): string | null => {
+    const vs = new Set(rs.map(r => r[k]))
+    const [v] = vs
+    return vs.size === 1 && typeof v === 'string' ? v : null
+  }
+  const out = new Set([...ra, ...rp].map(r => String(r[id.path[id.path.length - 1]!])))
+  for (const k of new Set([...ra, ...rp].flatMap(r => Object.keys(r)))) {
+    const va = fixed(ra, k),
+      vp = fixed(rp, k)
+    if (va !== null && vp !== null && va !== vp) out.add(va).add(vp)
+  }
+  return [...out].filter(v => v.length > 0)
+}
+/** Case-folded request (path, body, non-credential headers) and response text of `x`; `null` when undecodable. */
+function exchangeText(x: Fx): string | null {
+  const credNames = new Set(credentialHeaderEntries(x).map(([k]) => k))
+  const hdrs = Object.entries(x.requestHeaders).filter(([k]) => !credNames.has(k.toLowerCase()))
+  const raw = `${x.pathAndQuery}\u0000${x.requestBody ?? ''}\u0000${body(x) ?? ''}\u0000${JSON.stringify(hdrs)}`
+  try {
+    const text = `${raw}\u0000${decodeURIComponent(raw.replaceAll('+', ' '))}\u0000${x.responseBody ?? ''}`
+    return text.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+function twinError(
+  g: EvidenceFactGraph,
+  t: TwinReplay,
+  [a, id]: readonly [string, SelfIdentity],
+  m: Fx,
+  gr: Fx,
+): string | null {
   const p = typeof t.principal === 'string' ? t.principal.trim().toLowerCase() : ''
   if (t.hostMintedFresh !== true || !p || p === a) return 'twin_not_fresh'
   const chain = [t.deniedBeforeGId, t.mutationId, t.grantedAfterGId].map(id =>
@@ -236,6 +290,16 @@ function twinError(g: EvidenceFactGraph, t: TwinReplay, a: string, m: Fx, gr: Fx
   const staged = (x: Fx): boolean =>
     x.canonicalActor !== p && !x.isReadOperation && mutationMayHaveCommitted(x)
   if (g.exchanges.some(x => staged(x) && precedes(gr, x) && precedes(x, gr2)))
+    return 'twin_origin_not_quiesced'
+  // Lens-1 P1-1 / Lens-3 P1-A: an owner may stage an offer / approval for principal_a and `P'` BEFORE either window
+  // (even before `deniedBeforeG`), so both field-only replays accept a sanctioned grant. Any third-party write before
+  // the twin's grant naming either principal's attested identity fails closed; with no attested `P'` record, any one.
+  const tokens = identityTokens(g, id, a, p)
+  const names = (x: Fx): boolean => {
+    const text = exchangeText(x)
+    return tokens === null || text === null || tokens.some(v => text.includes(v.toLowerCase()))
+  }
+  if (g.exchanges.some(x => staged(x) && x.canonicalActor !== a && !precedes(gr2, x) && names(x)))
     return 'twin_origin_not_quiesced'
   if (cred(gr2) !== cred(d2)) return 'twin_credential_rotated'
   const op = operationGap(m, m2)
@@ -320,12 +384,18 @@ export function assessSelfGrantAuthorityPremise(
       const m2 = isObj(p.twin) ? g.exchangesById.get(p.twin.mutationId) : undefined
       if (!m2 || !sameJson(m2.requestJson, onlyField(p.requestFieldPath, written)))
         return 'premise_write_not_causal'
-      return twinError(g, p.twin, a, m, gr) ?? skeletonControlError(g, p, m, m2)
+      return (
+        twinError(g, p.twin, [a, i.principalSelfIdentity], m, gr) ??
+        skeletonControlError(g, p, m, m2)
+      )
     }
     // R3-05 review 3: the twin replay alone cannot separate an overbind from a sanctioned self-service join any fresh
     // member may call; the premise must name the authority field `M` wrote, and that value must read back.
     case 'whitebox_dto_overbind_or_unguarded_role_write':
-      return twinError(g, p.twin, a, m, gr) ?? writeReadBackError(i, m, p.requestFieldPath)
+      return (
+        twinError(g, p.twin, [a, i.principalSelfIdentity], m, gr) ??
+        writeReadBackError(i, m, p.requestFieldPath)
+      )
     case 'cross_tenant_foreign_scope_self_bind': {
       const tt = typeof p.targetTenant === 'string' ? p.targetTenant.trim().toLowerCase() : ''
       if (!tt || d.tenant === tt || sup.tenant !== tt) return 'premise_target_tenant_unbound'
@@ -338,7 +408,7 @@ export function assessSelfGrantAuthorityPremise(
       const text = `${m.pathAndQuery}\u0000${body(m)}\u0000${JSON.stringify(m.requestHeaders)}`
       if (artifacts.some(s => text.includes(s) || m.consumedCapabilities.includes(s)))
         return 'premise_target_tenant_artifact'
-      return twinError(g, p.twin, a, m, gr)
+      return twinError(g, p.twin, [a, i.principalSelfIdentity], m, gr)
     }
     default:
       return 'premise_unknown_kind'

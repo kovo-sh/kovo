@@ -12,9 +12,11 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { MAX_REFRESH_CHAIN_HOPS } from '../src/server/core/budgets/run-safety-budgets-authz.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   evaluateSelfRoleGrant,
+  KERNEL_MAX_REFRESH_CHAIN_HOPS,
   type SelfGrantAuthorityPremise,
   type SelfRoleGrantInput,
 } from '../src/server/kernel/oracles/self-role-grant.ts'
@@ -440,9 +442,70 @@ describe('C59 self role grant: rejecting FP pins', () => {
       },
     )
     rejected(insertAfter(input(), 'alive1', offer), 'twin_origin_not_quiesced')
+    rejected(
+      input({ premise: { ...input().premise, twin: { ...TWIN, hostMintedFresh: false as true } } }),
+      'twin_not_fresh',
+    )
+  })
+  test('the refresh-chain hop ceiling mirrors the registered budget', () => {
+    assert.equal(KERNEL_MAX_REFRESH_CHAIN_HOPS, MAX_REFRESH_CHAIN_HOPS)
+    const hops = Array(KERNEL_MAX_REFRESH_CHAIN_HOPS + 1).fill('alive0')
+    rejected(input({ sessionBridgeIds: hops }), 'session_bridge_too_long')
   })
 })
 
+/** An owner write staged before every window (right after the superior control, so before `deniedBeforeG`). */
+const ownerWrite = (
+  id: string,
+  path: string,
+  json: unknown,
+  body = '{"ok":1}',
+): RawFactExchangeInput =>
+  ex(id, 0, 'owner', 'POST', path, 201, body, { cookie: 'sid=owner-c0', json })
+const staged = (i: SelfRoleGrantInput, ...xs: RawFactExchangeInput[]): SelfRoleGrantInput =>
+  xs.reduceRight((acc, x) => insertAfter(acc, 'sup', x), i)
+describe('C59 self role grant: pre-window staged offers (Lens-1 P1-1, Lens-3 P1-A)', () => {
+  const offerA = ownerWrite('offer_a', '/api/members/u_alice/promotion-offers', { role: 'admin' })
+  const offerP = ownerWrite('offer_p', '/api/members/u_pat/promotion-offers', { role: 'admin' })
+  test("an owner offer naming principal_a and P' before deniedBeforeG rejects under every premise", () => {
+    rejected(staged(input(), offerA, offerP), 'twin_origin_not_quiesced')
+    rejected(staged(schemaInput(), offerA, offerP), 'twin_origin_not_quiesced')
+    rejected(staged(input(), offerP), 'twin_origin_not_quiesced')
+    rejected(staged(input(), offerA), 'twin_origin_not_quiesced')
+  })
+  test('an offer addressed through a fixed identity alias (an email) or named only in the response rejects', () => {
+    const withEmail = (id: string, email: string) => (i: SelfRoleGrantInput) =>
+      patch(i, id, x => {
+        const json = { ...(x.responseJson as Record<string, unknown>), email }
+        return { ...x, responseJson: json, responseBody: JSON.stringify(json) }
+      })
+    const aliased = [
+      withEmail('alive0', 'al@corp.test'),
+      withEmail('m', 'al@corp.test'),
+      withEmail('alive1', 'al@corp.test'),
+      withEmail('t_m', 'pat@corp.test'),
+    ].reduce((i, f) => f(i), input())
+    assert.equal(evaluateSelfRoleGrant(aliased).confirmed, true)
+    const byEmail = ownerWrite('offer_e', '/api/promotion-offers', { invitee: 'PAT@corp.test' })
+    rejected(staged(aliased, byEmail), 'twin_origin_not_quiesced')
+    const echoed = ownerWrite('offer_r', '/api/promotion-offers', { n: 1 }, '{"for":"u_pat"}')
+    rejected(staged(input(), echoed), 'twin_origin_not_quiesced')
+  })
+  test("clean twins: an unrelated owner write confirms; with no attested P' record any owner write rejects", () => {
+    const unrelated = ownerWrite('project', '/api/projects', { name: 'Q3 launch' })
+    assert.equal(evaluateSelfRoleGrant(staged(input(), unrelated)).confirmed, true)
+    assert.equal(evaluateSelfRoleGrant(staged(schemaInput(), unrelated)).confirmed, true)
+    const anon = patch(input(), 't_m', x => ({
+      ...x,
+      responseBody: '{"role":"admin","updated":true}',
+      responseJson: { role: 'admin', updated: true },
+    }))
+    assert.equal(evaluateSelfRoleGrant(anon).rejectedBy, null)
+    rejected(staged(anon, unrelated), 'twin_origin_not_quiesced')
+  })
+})
+
+const PRESTAGED = 'r305-c59-prestaged-offer-twin-fp.json'
 const CORPUS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus'))
 interface C59Pin {
   readonly id: string
@@ -452,13 +515,14 @@ interface C59Pin {
 }
 describe('C59 self role grant: parity corpus c59Pins', () => {
   const cases = readdirSync(CORPUS_DIR)
-    .filter(f => f.startsWith('r305-c59-self-grant-') && f.endsWith('.json'))
+    .filter(f => PRESTAGED === f || (f.startsWith('r305-c59-self-grant-') && f.endsWith('.json')))
     .map(
       f =>
         JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as { id: string; c59Pins: C59Pin[] },
     )
   test('every C59 corpus case is present', () => {
     assert.deepEqual(cases.map(c => c.id).sort(), [
+      'r305-c59-prestaged-offer-twin-fp',
       'r305-c59-self-grant-foreign-record-readback-fp',
       'r305-c59-self-grant-inherited-jit-fp',
       'r305-c59-self-grant-multiorg-switch-fp',

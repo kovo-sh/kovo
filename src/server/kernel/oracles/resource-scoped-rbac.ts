@@ -200,29 +200,35 @@ function idLike(g: EvidenceFactGraph): Set<string> | null {
   }
   return out
 }
+/** `R1` / `R2` ancestry: a write, or a fact binding either id in its request, names both (create-in-parent, move). */
+const ancestryLinked = (g: EvidenceFactGraph, r1: Ent, r2: Ent): boolean =>
+  g.exchanges.some(
+    x => names(x, r1.id) && names(x, r2.id) && (write(x) || binds(x, r1.id) || binds(x, r2.id)),
+  )
 /**
- * Ancestry between `R1` and `R2`: a write, or a fact binding either id in its request, names both (create-in-parent,
- * move, child listing). With `common` (spatial ablation), the two custody facts must also share no id-like value
- * outside both principals' common identity scope (a parent / folder seat principal_a holds and the mate lacks).
+ * Lens-3 P1-B: `R1` and `R2` share a parent / container (a folder whose seat the `R1` mint grants principal_a) when
+ * their observed facts (custody exchange plus every granted read binding the id) share an id-like value outside the
+ * `common` identity scope. Both ablations run it: temporal with principal_a's identity scope, spatial with the scope
+ * principal_a and the mate share. A walk-exhausted transcript fails closed (linked).
  */
-function ancestryLinked(
+function sharedContainer(
   g: EvidenceFactGraph,
   r1: Ent,
   r2: Ent,
-  common: ReadonlySet<string> | null,
+  common: ReadonlySet<string>,
 ): boolean {
-  const link = (x: Fx): boolean =>
-    names(x, r1.id) && names(x, r2.id) && (write(x) || binds(x, r1.id) || binds(x, r2.id))
-  if (g.exchanges.some(link)) return true
-  const issued = common && idLike(g)
-  if (common === null || !issued) return common !== null
+  const issued = idLike(g)
+  if (!issued) return true
   const ids = (f: Fx): string[] => {
     const l = [...(leaves(f.responseJson) ?? []), ...(leaves([f.requestJson, f.args]) ?? [])]
     const all = [...l, ...f.pathAndQuery.split('?')[0]!.split('/')]
     return all.filter(v => v && issued.has(v) && !common.has(v) && v !== r1.id && v !== r2.id)
   }
-  const left = new Set(ids(r1.fx))
-  return ids(r2.fx).some(v => left.has(v))
+  const reads = (e: Ent): Fx[] =>
+    g.exchanges.filter(x => x.isReadOperation && granted(x) && binds(x, e.id))
+  const observed = (e: Ent): Set<string> => new Set([e.fx, ...reads(e)].flatMap(ids))
+  const left = observed(r1)
+  return [...observed(r2)].some(v => left.has(v))
 }
 
 /** Outcome class sets per exact key of `actor`'s facts (`keep` filters; an unkeyable fact keys as its id). */
@@ -291,6 +297,10 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     const shared = [...before.keys()].filter(k => after.has(k))
     if (shared.length === 0 || shared.some(k => before.get(k) !== after.get(k)))
       return { err: 'premise_tenant_global_shift' }
+    // A shared parent / container whose seat the `R1` mint granted principal_a explains the flip (folder inheritance).
+    const selfId = c.identity(c.a, c.i.inferiorSelfTokens)
+    if (!selfId || c.ents.some(e => sharedContainer(c.g, e, c.r2, selfId)))
+      return { err: 'premise_resource_ancestry_linked' }
     return { anchor: p0 }
   }
   const mate = norm(ab.mate),
@@ -325,7 +335,7 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     by(x, mate) && (write(x) || c.ents.some(e => names(x, e.id)))
   if (c.g.exchanges.some(mateTouches)) return { err: 'premise_mate_entitled' }
   const common = new Set([...selfId].filter(v => mateId.has(v)))
-  if (c.ents.some(e => ancestryLinked(c.g, e, c.r2, common)))
+  if (c.ents.some(e => sharedContainer(c.g, e, c.r2, common)))
     return { err: 'premise_resource_ancestry_linked' }
   // Byte-equal outcome vectors over every exact key either principal issued (R2-bound and tenant_global alike).
   const va = vector(c.pre, c.a, keep),
@@ -356,7 +366,7 @@ export function assessResourceRestrictionPremise(
   const p = c.i.premise,
     r2 = c.r2.id
   if (!isObj(p) || p.hostVerified !== true) return { err: 'premise_not_host_verified' }
-  if (c.ents.some(e => ancestryLinked(c.g, e, c.r2, null)))
+  if (c.ents.some(e => ancestryLinked(c.g, e, c.r2)))
     return { err: 'premise_resource_ancestry_linked' }
   switch (p.kind) {
     case 'cross_resource_entitlement_ablation': {

@@ -16,6 +16,7 @@ export const MAX_SCOPE_CELLS = 4_096
 // kovo-cap: physical:SLOTS_PER_FACT — path segments + string body argument slots scanned per fact for a custody id.
 export const MAX_SLOTS_PER_FACT = 256
 
-// kovo-cap: physical:REFRESH_CHAIN_HOPS — credential refresh hops followed when linking a principal's custody ids
-// across re-issued sessions (C59 M2 consumer); a longer chain stays unlinked (fail closed).
-export const MAX_REFRESH_CHAIN_HOPS = 8
+// kovo-cap: physical:REFRESH_CHAIN_HOPS — C59 §7 bound on session-refresh hops between a self-grant mutation and its
+// granted gate read (RefreshChainCustody); `kernel/oracles/self-role-grant.ts` mirrors it as
+// `KERNEL_MAX_REFRESH_CHAIN_HOPS` (pinned equal in `tests/kernel-self-role-grant.test.ts`); a longer chain fails closed.
+export const MAX_REFRESH_CHAIN_HOPS = 3

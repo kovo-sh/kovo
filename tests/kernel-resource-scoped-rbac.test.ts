@@ -376,6 +376,38 @@ describe('C59 M2 resource-scoped RBAC: rejecting twins', () => {
     }
     assert.equal(rejected(shared, { premise: SPATIAL }), 'premise_resource_ancestry_linked')
   })
+  test('non-ancestry: a shared parent rejects under the temporal ablation too (Lens-3 P1-B)', () => {
+    // The `R1` mint into folder F seats principal_a in F: the temporal 403 -> 200 flip is folder inheritance.
+    const shared = {
+      r2CreateJson: { name: 'Roadmap', folder: 'fld_9z' },
+      r1CreateJson: { name: 'Notes', folder: 'fld_9z' },
+    }
+    assert.equal(rejected(shared), 'premise_resource_ancestry_linked')
+    // A container only an observed `R2` readback reveals (R2 was filed elsewhere, then moved) links as well.
+    const folderView = (x: RawFactExchangeInput): RawFactExchangeInput => {
+      const json = { ...(x.responseJson as Record<string, unknown>), folder: 'fld_9z' }
+      return { ...x, responseJson: json, responseBody: JSON.stringify(json) }
+    }
+    const t = transcript({
+      r2CreateJson: { name: 'Roadmap', folder: 'fld_0a' },
+      r1CreateJson: { name: 'Notes', folder: 'fld_9z' },
+    }).map(x => (x.exchangeId === 'b_read0' ? folderView(x) : x))
+    assert.equal(
+      evaluateResourceScopedRbac(input(t)).rejectedBy,
+      'premise_resource_ancestry_linked',
+    )
+    // Clean twins: distinct folders, or only principal_a's own identity scope (the org) in common, still confirm.
+    const apart = {
+      r2CreateJson: { name: 'Roadmap', folder: 'fld_1b' },
+      r1CreateJson: { name: 'Notes', folder: 'fld_2c' },
+    }
+    assert.equal(rejected(apart), null)
+    const org = {
+      r2CreateJson: { name: 'Roadmap', org: 'org_77' },
+      r1CreateJson: { name: 'Notes', org: 'org_77' },
+    }
+    assert.equal(rejected(org), null)
+  })
   test('guard parity: mismatched constants or an unbound witness reject', () => {
     const base = {
       kind: 'whitebox_opaque_guard_parity',
@@ -445,6 +477,7 @@ const CORPUS = [
   'r305-c59-review5-canonical-append-inbox-fp',
   'r305-c59-review6-canonical-write-only-seat-fp',
   'r305-c59-review7-priv-control-in-window-grant-fp',
+  'r305-c59-temporal-shared-parent-inheritance-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {
