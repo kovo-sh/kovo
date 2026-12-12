@@ -30,19 +30,15 @@
     }
   ],
   "baselinedExports": [
-    "src/server/app/cli/agent-envelope.ts::emitAgentEnvelope",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
-    "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
-    "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
     "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
     "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
-    "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/core/text/unicode-tokens.ts::hunkTokens",
     "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
@@ -95,7 +91,6 @@
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
-    "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -135,12 +130,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
-      "owner": "c58-w0-env-model-bootstrap",
-      "ticket": "c58-M5-2-wire-env-model-bootstrap",
-      "expires": "2026-12-25"
-    },
-    {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
@@ -163,12 +152,6 @@
       "owner": "bl-w5-2-dead-verify-worker-bridge",
       "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
       "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
-      "owner": "c23-w0-dead-corroborator-purge",
-      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
     },
     {
       "key": "src/server/core/text/response-similarity.ts::responseSimilarity",
@@ -387,12 +370,6 @@
       "expires": "2026-12-25"
     },
     {
-      "key": "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
-      "owner": "c58-w0-env-model-bootstrap",
-      "ticket": "c58-M5-2-wire-env-model-bootstrap",
-      "expires": "2026-12-25"
-    },
-    {
       "key": "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
@@ -409,12 +386,6 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
-      "owner": "c58-w0-broker-origin-remap",
-      "ticket": "C58-M6-RETEST-ORIGIN-REMAP-CONSUMER",
-      "expires": "2027-01-11"
     },
     {
       "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
@@ -505,12 +476,6 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/app/cli/agent-envelope.ts::emitAgentEnvelope",
-      "owner": "c58-w0-agent-envelope-skill",
-      "ticket": "C58-W1-AGENT-JSON-COMMANDS",
-      "expires": "2026-12-26"
     }
   ]
 }
