@@ -589,7 +589,7 @@ export class Execution extends ExecutionWake {
     const task: CoordinatorTask = { controller, goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
     this.threatModeling.set(run.id, task)
     const spawned = this.spawnRunTask(run.id, useV9 ? 'v9-option7' : 'v10-matrix-nollm', async signal => {
-      const hardStop = this.runHardStops.get(run.id) // armed by the driver before wake; consumed by this run's one session
+      let hardStop: RunHardStop | undefined // armed by the driver at wake; consumed by this run's one session
       const worldState = openV9RunWorldState(run.id) // run's WireTemplateCatalog registered BEFORE Phase-0 (prepareRunForV9) and adopted by the v9 seam; released on every exit path below
       try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles); await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
@@ -599,7 +599,7 @@ export class Execution extends ExecutionWake {
           explicitOverride: this.workerConcurrencyOverride,
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
-        const deps = this.runComposeDeps(run, profiles, signal, hardStop)
+        const deps = this.runComposeDeps(run, profiles, signal, (hardStop = this.runHardStops.get(run.id)))
         const graph = this.runtime.composeRun(deps, prepared)
         if (useV9) await runRunSession(graph, prepared, createLlmTurnSource(concurrency))
         else await runRunSession(graph, prepared, createNullTurnSource())
@@ -613,8 +613,9 @@ export class Execution extends ExecutionWake {
           this.storage.writeReport(this.storage.run(run.id), true)
         })
       } finally {
-        releaseOwnedTaskSlot(this.threatModeling, run.id, task) // owner-checked: never evict a resumed successor
-        if (hardStop !== undefined) releaseOwnedTaskSlot(this.runHardStops, run.id, hardStop) // run-scoped, owner-checked
+        // owner-checked: never evict a resumed successor's task slot or its armed hard stop (run-scoped disposal)
+        if (releaseOwnedTaskSlot(this.threatModeling, run.id, task)) this.runHardStops.delete(run.id)
+        else if (hardStop !== undefined) releaseOwnedTaskSlot(this.runHardStops, run.id, hardStop)
         releaseV9RunWorldState(run.id, worldState)
         closeUnsettledRun(this.storage, run.id, controller.signal.aborted || signal.aborted)
         this.scheduleWake()
