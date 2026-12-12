@@ -70,6 +70,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 ## Write for Pino
 
 - **Plain English first:** Will reads dozens of rooms. Every reply opens with what happened and what, if anything, Will must do, in words a new teammate understands. Detail comes after.
+- **Short replies (≤ 150 words):** keep replies to 150 words or fewer by default; put longer detail in linked files or cards.
 - **Density limit:** at most 1 code span per sentence (Pino monitors long replies over 8 code spans per 100 words via `priorities/scripts/reply-density.mjs`).
 - **IDs at the edge:** task IDs, branches, and commits go at the end of the line or in a table column, never in backticks and never as a sentence's subject (Pino links them itself).
 - **No room shorthand:** spell out codes like R3-05, BL, TA, SLA, WB/BB, exit codes, and ALL_CAPS status constants, or drop them. Explain milestones (M0–M5) once.
