@@ -190,7 +190,8 @@ describe('guard-anchor verifier: line-nearest role, composite guards, polyglot l
     verifyCamGuardAnchor(root, {
       anchor: anchorOf(marker),
       operationKey: 'DELETE /api/x',
-      scope: 'target',
+      // Role extraction only: `sibling` skips the target operation binding (kernel-rbac-guard-anchor-route-binding-fp).
+      scope: 'sibling',
       ...(requiredRole ? { requiredRole } : {}),
     })
   const verifiedRole = (marker: string, requiredRole?: string) => {

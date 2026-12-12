@@ -43,7 +43,11 @@ import {
   type RoleScope,
 } from './cam-guard-role-operands.ts'
 import { canonicalRoleOperationKey } from './policy-schema-premises.ts'
-import { resolveVerifiedRolePremise, type VerifiedRolePremise } from './sibling-role-attestation.ts'
+import {
+  resolveVerifiedRolePremise,
+  sameOperation,
+  type VerifiedRolePremise,
+} from './sibling-role-attestation.ts'
 
 export const CAM_GUARD_ANCHOR_HOST_VERIFIED = 'rbac.cam_guard_anchor.host_verified'
 /** A verified anchor whose role is attested by a linked policy definition in another file (C49 Move 3). */
@@ -87,6 +91,7 @@ export type CamGuardAnchorRejectReason =
   | 'entity_binding_guard'
   | 'role_not_guarded'
   | 'cross_file_policy_unverified'
+  | 'operation_unbound'
 
 export type CamGuardAnchorVerification =
   | {
@@ -165,8 +170,22 @@ interface Handler {
   readonly terminal: ts.Identifier | null
   /** Route-template parameter names of a router registration (`/x/:id` -> `id`): request entity-ID selectors. */
   readonly routeParams: ReadonlySet<string>
+  /** A router registration's own literal `METHOD path` (`all` = every method); null for any other handler shape. */
+  readonly route: { readonly method: string; readonly path: string } | null
+  readonly start: number
+  readonly end: number
   readonly span: number
 }
+const ROUTER_VERBS: ReadonlySet<string> = new Set([
+  'get',
+  'post',
+  'put',
+  'patch',
+  'delete',
+  'head',
+  'options',
+  'all',
+])
 
 /** Root identifier of a builder chain (`adminProcedure.input(x).mutation(fn)` -> `adminProcedure`). */
 function chainRoot(e: ts.Expression): ts.Identifier | null {
@@ -198,6 +217,7 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
     gates: readonly ts.Expression[] = [],
     routeParams: ReadonlySet<string> = new Set(),
     terminal: ts.Identifier | null = null,
+    route: Handler['route'] = null,
   ) => {
     const start = Math.min(
       lineOf(sf, node.getStart(sf)),
@@ -205,7 +225,18 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
     )
     const end = lineOf(sf, node.getEnd())
     if (targetLine >= start && targetLine <= end)
-      out.push({ symbol, node, decs, gates, routeParams, terminal, span: end - start })
+      out.push({
+        symbol,
+        node,
+        decs,
+        gates,
+        routeParams,
+        terminal,
+        route,
+        start,
+        end,
+        span: end - start,
+      })
   }
   const addRouterProcedures = (owner: string, init: ts.CallExpression) => {
     for (const arg of init.arguments)
@@ -254,6 +285,7 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
       const routeArg = args[0]
       const route = routeArg && ts.isStringLiteralLike(routeArg) ? ` ${routeArg.text}` : ''
       const routeParams = new Set([...route.matchAll(/:(\w+)/g)].map(x => x[1]!))
+      const verb = call.expression.name.text.toLowerCase()
       add(
         `${call.expression.getText(sf)}${route}`,
         call,
@@ -261,10 +293,61 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
         args.slice(route ? 1 : 0, -1),
         routeParams,
         ts.isIdentifier(last) ? last : null,
+        route && ROUTER_VERBS.has(verb) ? { method: verb.toUpperCase(), path: route.trim() } : null,
       )
     }
   }
   return out.sort((a, b) => a.span - b.span)[0] ?? null
+}
+
+/**
+ * RBAC-GUARD-ANCHOR-ROUTE-BINDING-FP: the anchored handler must BE the probed operation's own registration, so a bare
+ * middleware / helper definition (or another route's handler) never lends its guard to an open route. A router
+ * registration binds through its own literal `METHOD path` (a mount-prefixed or dynamic path binds nothing: fail
+ * closed); any other handler shape binds only when the policy model routes a guard rule of that same handler (same
+ * file, symbol and span) to the operation. Both compare through the shared `sameOperation` key shape.
+ */
+function handlerServesOperation(
+  h: Handler,
+  relPath: string,
+  opKey: string,
+  policy: () => RepoPolicyContext,
+): boolean {
+  if (h.route) {
+    const method = h.route.method === 'ALL' ? (/^(\S+)\s/.exec(opKey)?.[1] ?? '') : h.route.method
+    return declaredRouteServes(`${method} ${h.route.path}`, opKey)
+  }
+  const name = h.symbol.split('.').at(-1)
+  return policy().model.rules.some(
+    r =>
+      r.file === relPath &&
+      r.enclosingSymbol === name &&
+      r.line >= h.start &&
+      r.line <= h.end &&
+      r.routeHint !== undefined &&
+      declaredRouteServes(r.routeHint, opKey),
+  )
+}
+
+const PARAM_SEG_RE = /^(?::\w+|\{[^}/]+\}|<[^>/]+>|\[[^\]/]+\])$/
+/**
+ * A declared route hint serves the probed operation key: the shared `sameOperation` shape, or the same method with a
+ * segment-for-segment match where a declared parameter segment matches exactly one concrete wire segment and every
+ * literal segment is equal (a templated wire segment matches only a declared parameter).
+ */
+function declaredRouteServes(hint: string, opKey: string): boolean {
+  if (sameOperation(hint, opKey)) return true
+  const d = /^([A-Za-z]+)\s+(\/[^\s#?]*)$/.exec(hint.trim()),
+    k = /^([A-Za-z]+)\s+(\/[^\s#?]*)$/.exec(opKey.trim())
+  if (!d || !k || d[1]!.toUpperCase() !== k[1]!.toUpperCase()) return false
+  const ds = d[2]!.split('/').filter(Boolean),
+    ks = k[2]!.split('/').filter(Boolean)
+  return (
+    ds.length === ks.length &&
+    ds.every((seg, i) =>
+      PARAM_SEG_RE.test(seg) ? true : !PARAM_SEG_RE.test(ks[i]!) && seg === ks[i],
+    )
+  )
 }
 
 /** Repo-relative path of `p` inside `root`, else null (outside, or the root itself). */
@@ -501,6 +584,12 @@ export function verifyCamGuardAnchor(
     const policy = opts.policyContext ?? memo(() => repoPolicyContextOf(realRoot))
     const found = findRoleGuardHits(sf, handler, tsGuardImporter(policy))
     if (found.hits.length === 0) return fail(missReason(found.misses, line))
+    // A `target` guard binds the probed operation's own chain; a `sibling` guard is the kernel's router-bound C20 shape.
+    if (
+      (input.scope ?? 'target') === 'target' &&
+      !handlerServesOperation(handler, relPath, opKey, policy)
+    )
+      return fail('operation_unbound')
     hits = found.hits
     symbol = handler.symbol
   } else {
@@ -617,12 +706,23 @@ function resolveAttestedSiblingGuard(
       continue
     if (canonicalRoleOperationKey(g.operationHint) === hit.operationKey) continue
     const anchor = `${g.file}:${g.line}`
+    // The sibling guard binds to the SIBLING's own operation (its registration chain); the attestation keys it here.
     const verdict = verifyCamGuardAnchor(
       root,
-      { anchor, operationKey, scope: 'target', requiredRole: hit.requiredRole },
+      {
+        anchor,
+        operationKey: canonicalRoleOperationKey(g.operationHint),
+        scope: 'target',
+        requiredRole: hit.requiredRole,
+      },
       { count, policyContext },
     )
-    if (verdict.verified) return { kind: 'resolved', anchor, verdict }
+    if (verdict.verified)
+      return {
+        kind: 'resolved',
+        anchor,
+        verdict: { ...verdict, premise: { ...verdict.premise, operationKey } },
+      }
   }
   return { kind: 'unresolved', reason: 'sibling_guard_unverified' }
 }

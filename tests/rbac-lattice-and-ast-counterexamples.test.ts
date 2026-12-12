@@ -157,8 +157,9 @@ const GUARDS = [
 
 describe('guard-anchor verifier: opaque roles under a dominating live deny exit', () => {
   const root = repoWith({ 'src/releases.ts': GUARDS })
+  // Role extraction only (`sibling` skips the target operation binding pinned in kernel-rbac-guard-anchor-route-binding-fp).
   const verify = (anchor: string) =>
-    verifyCamGuardAnchor(root, { anchor, operationKey: 'POST /api/x', scope: 'target' })
+    verifyCamGuardAnchor(root, { anchor, operationKey: 'POST /api/x', scope: 'sibling' })
 
   it('a custom @Roles("maintainer") resolving to a live deny exit verifies (never role_not_privileged)', () => {
     const res = verify('src/releases.ts:13')
@@ -186,6 +187,7 @@ describe('guard-anchor verifier: opaque roles under a dominating live deny exit'
       verifyCamGuardAnchor(root, {
         anchor: 'src/releases.ts:13',
         operationKey: 'POST /api/x',
+        scope: 'sibling',
         requiredRole,
       })
     assert.ok(named('Maintainer').verified)

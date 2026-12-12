@@ -239,6 +239,33 @@ function hasCrossTenantDenial(
   return false
 }
 
+/**
+ * RBAC-GUARD-ANCHOR-ROUTE-BINDING-FP: a white-box read restriction claim is contradicted when an explicit control by a
+ * same-tenant, authenticated, below-required-role actor (never the probe itself) was served 2xx on the probed operation.
+ */
+function lowerRoleControlServed(
+  graph: EvidenceFactGraph,
+  input: IntraTenantRbacInput,
+  pf: FactExchange,
+  tenant: string,
+  atReq: (role: string | null) => boolean,
+): boolean {
+  if (input.premise?.kind !== 'whitebox_guard' || !pf.isReadOperation) return false
+  return (input.controlExchanges ?? []).some(c => {
+    const f = graph.exchangesById.get(oracleFactId(c))
+    return (
+      !!f &&
+      f.exchangeId !== pf.exchangeId &&
+      !isAnonExchange(c) &&
+      normStr(c.actorTenant) === tenant &&
+      !NO_ROLE_RE.test(normStr(c.actorRole)) &&
+      !atReq(c.actorRole) &&
+      f.operationKey === pf.operationKey &&
+      isOk2xx(f)
+    )
+  })
+}
+
 const no = (code: string, reason: string) => ({ ok: false as const, code, reason })
 function validatePremise(
   premise: IntraTenantRolePremise | null | undefined,
@@ -577,6 +604,8 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
   const dynDel = isDynamicDeleteProbe(input.premise!, probeFact)
   const delProbe = deleteEffectProbe || dTwin !== undefined || dynDel
   if (!isOk(probeFact)) return fail('probe_not_ok', `probe "${probeFact.semanticOutcome}"`, evBase)
+  if (lowerRoleControlServed(graph, input, probeFact, tenant, atLeastFor(prem.requiredRole)))
+    return fail('public_operation_veto', 'lower-role control served the probed route', evBase)
 
   const allAnon = [
     ...(input.anonExchanges ?? []),

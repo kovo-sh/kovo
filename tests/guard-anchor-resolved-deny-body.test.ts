@@ -96,8 +96,9 @@ describe('guard-anchor verifier requires a resolved deny-exit body', () => {
     'src/resolved.ts': RESOLVED,
     'src/defanged.ts': DEFANGED,
   })
+  // Role extraction only (`sibling` skips the target operation binding pinned in kernel-rbac-guard-anchor-route-binding-fp).
   const verify = (anchor: string) =>
-    verifyCamGuardAnchor(root, { anchor, operationKey: 'POST /api/x', scope: 'target' })
+    verifyCamGuardAnchor(root, { anchor, operationKey: 'POST /api/x', scope: 'sibling' })
 
   it('rejects name-only requireAdmin / requireRole / adminProcedure / isAdmin guards with no resolved body', () => {
     for (const line of [2, 3, 7, 9, 11, 15, 19]) {

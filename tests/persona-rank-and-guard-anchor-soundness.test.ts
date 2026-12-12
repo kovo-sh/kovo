@@ -210,8 +210,9 @@ const POLYGLOT = {
 
 describe('guard-anchor verifier (structural, polyglot, 0 FP)', () => {
   const root = repoWith({ 'src/routes.ts': TS_GUARDS, ...POLYGLOT, '../outside.ts': TS_GUARDS })
+  // Role extraction only (`sibling` skips the target operation binding pinned in kernel-rbac-guard-anchor-route-binding-fp).
   const verify = (anchor: string) =>
-    verifyCamGuardAnchor(root, { anchor, operationKey: 'PATCH /api/x', scope: 'target' })
+    verifyCamGuardAnchor(root, { anchor, operationKey: 'PATCH /api/x', scope: 'sibling' })
 
   it('accepts router middleware, includes() role checks, tRPC builders and polyglot guards', () => {
     const cases: Array<[string, string]> = [
