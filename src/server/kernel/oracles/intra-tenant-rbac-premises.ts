@@ -265,16 +265,22 @@ function hasInterveningWindowMutation(
   excluded: ReadonlySet<string>,
   actor: { readonly actorSubject?: string; readonly actorCustody?: readonly string[] },
   aliveSelf: ReadonlySet<string> | null,
+  targetIds: readonly (string | null | undefined)[],
 ): boolean {
   const ids = new Set(canonicalCustodyAnchors([actor.actorSubject, ...(actor.actorCustody ?? [])]))
   for (const id of aliveSelf ?? []) ids.add(id)
+  const target = new Set(
+    [...pathSegs(ctx.pf.pathAndQuery), ...targetIds]
+      .map(t => normStr(t))
+      .filter(t => t.length >= 2 && !ids.has(t)),
+  )
   for (const mut of ctx.graph.interveningMutations) {
     if (mut.seq <= minSeq || mut.seq >= ctx.pf.seq || excluded.has(mut.exchangeId)) continue
     const cf =
       mut.exchangeId === ctx.privControlKey
         ? ctx.graph.exchangesById.get(mut.exchangeId)
         : undefined
-    if (!cf || ids.size === 0 || namesSelf(cf, ids) || !swapOnly(cf, ctx)) return true
+    if (!cf || ids.size === 0 || namesSelf(cf, ids) || !swapOnly(cf, ctx, target)) return true
   }
   return false
 }
@@ -440,12 +446,37 @@ function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows |
   const walk = walkJsonBounded(root, leafVisitor(onLeaf, { skipObject, onObjectEnd }))
   return walk.kind === 'complete' ? { direct, subtree } : null
 }
-/** Control body == probe body except probe host-marker leaves swapped for a benign scalar (no marker: identical). */
-const swapOnly = (cf: FactExchange, ctx: DynamicPremiseContext): boolean => {
+/**
+ * Control body == probe body except probe host-marker leaves swapped for a benign scalar (no marker: identical).
+ * R3-05 (C59 review 11): a leaf the control repeats verbatim from the probe is not decided by the swap and may itself be
+ * the in-window authorization change (e.g. a group / ACL reference the actor holds), so every unswapped probe leaf must
+ * name the probe's own target: a probe path segment, the page gate's `targetSubject`, or the collection gate's listed
+ * pre-existing item. Query values and the codec `args` bind the same way; an undecoded raw body never swaps.
+ */
+const swapOnly = (
+  cf: FactExchange,
+  ctx: DynamicPremiseContext,
+  target: ReadonlySet<string>,
+): boolean => {
   const [p, c] = [ctx.pf, cf].map(f => f.requestJson ?? f.requestBody ?? null)
-  return ctx.readbackMarker
-    ? markerSwapLeaves(p, c, ctx.readbackMarker, 0) >= 0
-    : canonicalBodyText(p) === canonicalBodyText(c)
+  const mk = ctx.readbackMarker
+  const swapped = mk ? markerSwapLeaves(p, c, mk, 0) : -1
+  if (mk ? swapped < 0 : canonicalBodyText(p) !== canonicalBodyText(c)) return false
+  const bound = (v: unknown, d: number): boolean =>
+    v === null || v === undefined
+      ? true
+      : typeof v !== 'object'
+        ? (!!mk && typeof v === 'string' && v.includes(mk)) || target.has(normStr(String(v)))
+        : d < 32 && Object.values(v).every(x => bound(x, d + 1))
+  // Codec `args` carry form fields and every GraphQL variable / inline literal (the document itself is the operation).
+  const args = ctx.pf.args,
+    q = ctx.pf.pathAndQuery.split('#', 1)[0]!.split('?')[1] ?? ''
+  return (
+    !(typeof p === 'string' && p.trim() && Object.keys(args).length === 0) &&
+    bound(args, 0) &&
+    (ctx.pf.transport === 'graphql' || typeof p === 'string' || bound(p, 0)) &&
+    [...new URLSearchParams(q).values()].every(v => bound(v, 0))
+  )
 }
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)
@@ -857,7 +888,11 @@ function validateServerPageGate(
     )
   }
   const excl = new Set([own.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
-  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p, self)) {
+  if (
+    hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p, self, [
+      p.targetSubject,
+    ])
+  ) {
     return no(
       'intervening_role_mutation',
       'intervening mutation (or actor-bound control) between denial witness and probe',
@@ -938,7 +973,23 @@ function validateDynamicSiblingDenial(
   }
   const excl = new Set([own.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
   const self = aliveSelfIds(alive, p, ctx)
-  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p, self)) {
+  const listed =
+    self && p.scope === 'collection_read_gate'
+      ? findExistingCollectionTarget(
+          own.fact,
+          ctx,
+          self,
+          p.actorCustody,
+          p.probeEffectRank,
+          p.sharedScopeIds,
+          p.entityId,
+        )
+      : null
+  // same_owner_entity E must later sit on the probe path (scopeACoversProbe), so naming it here widens nothing.
+  const tIds = [listed, p.scope === 'same_owner_entity' ? p.entityId : null]
+  if (
+    hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p, self, tIds)
+  ) {
     return no(
       'intervening_role_mutation',
       'intervening mutation (or actor-bound control) between sibling witness and probe',
