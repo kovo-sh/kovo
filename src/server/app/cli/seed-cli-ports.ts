@@ -19,6 +19,11 @@
  * (`SEED_COMPOSE_NETWORK_FRESH_BOOT`): its target containers live on the run's own lab network, where mocks on an
  * operator network would be unreachable. The deterministic seed browser hook is not offered (browser recipe steps fail
  * closed through the typed `unavailable` port).
+ *
+ * `synthesize` drives the engine's shared live turn driver (`createV9TurnDriver`: provider failover, stall circuit,
+ * frozen KV prefix) over the operator store's tactical profile pool, offering the synthesizer's own tool schemas, and
+ * explores through `createSeedExploreSession` (the deterministic applier's step executor). Its spend lands on a
+ * synthesis run row in that store, so the store's budget check and the synthesizer's operator budget agree.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -28,6 +33,13 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { CrownJewelAsset } from '../../engine/engine-types.ts'
+import { createStallCreditedRunTimeHorizon } from '../../engine/coding-swarm/seam-contracts.ts'
+import { assertRunLimit, checkRunLimit } from '../../engine/live-egress.ts'
+import { isTextOnlySettle, readAssistantOutput } from '../../engine/live-transcript-writer.ts'
+import type { V9LiveMetrics } from '../../engine/live-bootstrap.ts'
+import { createV9TurnDriver } from '../../engine/live-turn-driver.ts'
+import type { InvestigatorAction } from '../../engine/tools/index.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
 import type { LabExternalEndpoints } from '../../runtime/lab/lab-external-host.ts'
 import { startLabExternalSidecar } from '../../runtime/lab/lab-external-sidecar.ts'
@@ -35,15 +47,34 @@ import { LAB_LABELS } from '../../runtime/lab/lab-proxy-spec.ts'
 import { parseLabCompose } from '../../runtime/lab/lab-runner-boot.ts'
 import type { LabTargetHandle, StartLabTargetParams } from '../../runtime/lab/lab-runner-types.ts'
 import {
+  createSeedExploreSession,
   seedDrift,
   type SeedBrowserPort,
   type SeedRecipePin,
 } from '../../runtime/lab/seed-apply.ts'
+import {
+  SEED_SYNTH_TOOL_SCHEMAS,
+  type SeedSynthToolCall,
+  type SeedSynthTurnDriver,
+  type SeedSynthTurnRequest,
+} from '../../runtime/lab/seed-synthesizer.ts'
+import {
+  privateModelProfiles,
+  resolveProfilePoolForRole,
+  type ResolvedModelProfile,
+} from '../../runtime/llm/model-settings.ts'
+import { type Store, store as operatorStore } from '../../store.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import type { ContainerSupervisor } from '../../runtime/sandbox/container-supervisor.ts'
 import { dockerEnv } from '../../runtime/sandbox/worker-backend.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
-import type { SeedCliDeps, SeedLabExec, SeedLabPort, SeedLabStack } from './seed-cli.ts'
+import type {
+  SeedCliDeps,
+  SeedLabExec,
+  SeedLabPort,
+  SeedLabStack,
+  SeedSynthPort,
+} from './seed-cli.ts'
 import { type SeedComposeTarget, SeedCliUsageError } from './seed-cli-args.ts'
 
 /** The Docker CLI the seed lab port drives (production: the lab supervisor's runner + an exit-status spawn). */
@@ -484,6 +515,160 @@ export function createSeedLabPort(input: {
   }
 }
 
+// ------------------------------------------------------------------------------------------------ synthesize
+
+/** What the production synthesize port drives: the store holding the model profiles and the synthesis spend run. */
+export interface SeedSynthModelHost {
+  /** Opened on the first model turn only (`apply` / `verify` never touch the model store). */
+  readonly openStore: () => Store
+  /** Every model profile the store holds (production: the operator's private profiles). */
+  readonly profiles: (storage: Store) => readonly ResolvedModelProfile[]
+  /** Operator abort (SIGINT / SIGTERM): stops every provider attempt. */
+  readonly signal: AbortSignal
+  /** The pin the host observed for the explored lab (production: the lab port's last `observePin`). */
+  readonly observedPin: () => SeedRecipePin
+}
+
+interface SeedSynthSession {
+  readonly driver: ReturnType<typeof createV9TurnDriver>
+  readonly metrics: V9LiveMetrics
+  readonly asset: CrownJewelAsset
+}
+
+/**
+ * One synthesis run in the store (project seeded with the explored lab origin, run budget = operator budget) and the
+ * shared live turn driver bound to it with the synthesizer's tool schemas. No tactical profile fails closed first.
+ */
+function openSeedSynthSession(
+  host: SeedSynthModelHost,
+  origin: string,
+  req: SeedSynthTurnRequest,
+): SeedSynthSession {
+  const storage = host.openStore()
+  const pool = resolveProfilePoolForRole('tactical', host.profiles(storage))
+  // Fail closed before any store write: no orphan synthesis run row without a model to drive it.
+  if (pool.length === 0)
+    throw new Error(
+      'SEED_SYNTH_MODEL_REQUIRED: kovo seed synthesize needs an enabled model profile (tactical role); ' +
+        'save one with `kovo model save`.',
+    )
+  const name = 'kovo seed synthesize'
+  const project = storage.createProject({
+    requestId: randomUUID(),
+    name,
+    seeds: [origin],
+    environment: 'local-lab',
+  })
+  const { id: runId } = storage.createRun({
+    requestId: randomUUID(),
+    projectId: project.id,
+    goal: `${name}: clean-room seed recipe synthesis for ${origin}`,
+    sourceMode: 'public',
+    capabilityTier: 1,
+    budgetUsd: req.budgetUsd,
+    budgetRequests: 0,
+    maxRpsPerOrigin: 10,
+    workerConcurrency: 1,
+    workerMaxTurns: 1,
+  })
+  const run = storage.run(runId)
+  const { signal } = host
+  const maxDurationMs = Math.max(0, req.deadlineMs - Date.now())
+  const horizon = createStallCreditedRunTimeHorizon({
+    baseDeadlineMs: req.deadlineMs,
+    maxDurationMs,
+    signal,
+  })
+  const metrics: V9LiveMetrics = {
+    probesSent: 0,
+    costUsd: 0,
+    tokens: 0,
+    confirmedPersisted: 0,
+    startedAt: Date.now(),
+    terminationReason: 'completed',
+  }
+  const limits = { signal, storage }
+  const deadline = (): number => horizon.deadlineMs
+  const driver = createV9TurnDriver({
+    storage,
+    signal,
+    run,
+    pool,
+    secrets: [],
+    metrics,
+    horizon,
+    maxDurationMs,
+    budgetUsd: req.budgetUsd,
+    checkRunLimit: () => checkRunLimit(limits, runId, metrics, deadline),
+    assertRunLimit: () => assertRunLimit(limits, runId, metrics, deadline),
+    tools: SEED_SYNTH_TOOL_SCHEMAS,
+  })
+  const asset: CrownJewelAsset = {
+    assetId: `seed-synth-${runId}`,
+    category: 'seed_synthesis',
+    title: name,
+    origins: [origin],
+    routes: [],
+    principals: [],
+    invariants: [],
+    crossServiceSecretFlows: [],
+    asymmetryCount: 0,
+    score: 0,
+  }
+  return { driver, metrics, asset }
+}
+
+/** One served tool call -> the synthesizer's call (a provider-flagged malformed argument stays malformed). */
+function seedToolCall(action: InvestigatorAction, turn: number, index: number): SeedSynthToolCall {
+  const { tool, callId, argumentsError, ...args } = action
+  const id = callId ?? `seed-synth-${turn}-${index}`
+  return argumentsError === undefined
+    ? { kind: 'call', callId: id, tool, arguments: args }
+    : { kind: 'malformed', callId: id, tool, error: argumentsError }
+}
+
+/**
+ * The production `synthesize` port: `explore` opens the dirty-stack session over the shared step executor; each model
+ * turn goes through the run's shared live turn driver (opened on the first turn, once exploration is bound). A turn the
+ * driver refuses (operator limit, abort) throws, so the synthesizer reports the limit or surfaces the failure.
+ */
+export function createSeedSynthPort(host: SeedSynthModelHost): SeedSynthPort {
+  let origin: string | null = null
+  let session: SeedSynthSession | null = null
+  const driver: SeedSynthTurnDriver = async req => {
+    if (origin === null)
+      throw new Error('SEED_SYNTH_EXPLORE_UNBOUND: a synthesis turn ran before its explore session')
+    session ??= openSeedSynthSession(host, origin, req)
+    const { metrics } = session
+    const spentBefore = metrics.costUsd
+    const actions = await session.driver({
+      asset: session.asset,
+      branchId: req.branchId,
+      turn: req.turn,
+      messages: req.messages,
+      toolNames: req.toolNames,
+      signal: req.signal,
+    })
+    const spendUsd = metrics.costUsd - spentBefore
+    if (actions.length === 0)
+      throw new Error(
+        `SEED_SYNTH_TURN_UNSERVED: the live turn driver stopped (${metrics.terminationReason}, $${spendUsd})`,
+      )
+    const calls = actions
+      .filter(action => !isTextOnlySettle(action))
+      .map((action, i) => seedToolCall(action, req.turn, i))
+    return { text: readAssistantOutput(actions)?.text ?? '', calls, spendUsd }
+  }
+  return {
+    kind: 'available',
+    driver,
+    explore: lab => {
+      origin = lab.baseOrigin
+      return createSeedExploreSession({ ...lab, observedPin: host.observedPin() })
+    },
+  }
+}
+
 /** Production `kovo seed` deps: shared lab runner + Docker, the lab mock IdP seed, operator abort and stdio. */
 export function createSeedCliDeps(input: {
   readonly lab: SeedLabPort
@@ -491,13 +676,25 @@ export function createSeedCliDeps(input: {
   readonly stdout: (line: string) => void
   readonly stderr: (line: string) => void
 }): SeedCliDeps {
+  // `synthesize` observes the pin before it explores: the explore session runs under that host-observed pin.
+  let observed: SeedRecipePin | null = null
+  const lab: SeedLabPort = {
+    ...input.lab,
+    observePin: async req => (observed = await input.lab.observePin(req)),
+  }
+  const observedPin = (): SeedRecipePin => {
+    if (observed === null)
+      throw new Error('SEED_SYNTH_PIN_UNOBSERVED: explore ran before the lab pin was observed')
+    return observed
+  }
   return {
-    lab: input.lab,
-    synth: {
-      kind: 'unavailable',
-      reason:
-        'SEED_SYNTH_DRIVER_UNAVAILABLE: no run-scoped model turn driver is wired into kovo seed synthesize',
-    },
+    lab,
+    synth: createSeedSynthPort({
+      openStore: operatorStore,
+      profiles: privateModelProfiles,
+      signal: input.signal,
+      observedPin,
+    }),
     ext: {
       seed: {
         issuer: 'http://mock-idp:8080/',

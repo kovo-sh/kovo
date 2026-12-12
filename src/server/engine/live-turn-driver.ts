@@ -92,6 +92,8 @@ export interface V9TurnDriverDeps {
   readonly turnTimeouts?: V9TurnTimeoutOverrides
   readonly checkRunLimit: () => V9TurnDriverMetrics['terminationReason'] | null
   readonly assertRunLimit: () => void
+  /** Caller-owned provider tool surface (`kovo seed synthesize`); absent: `OPTION7_PI_TOOLS` (every scan caller). */
+  readonly tools?: readonly Tool[]
 }
 
 /** True for empty-tool turns whose prompts must never poison normal exploration turns. */
@@ -115,10 +117,10 @@ export const COORDINATOR_TURN_COUNTER = 'swarm.turn.coordinator_surface'
 
 /** Turn request served by the live driver; `toolNames` are offered verbatim (`expand` admits only `false`). */
 export interface Option7SurfaceTurnRequest extends Option7TurnRequest { readonly expand?: false }
-/** Provider tool schemas offered on one turn (declared `OPTION7_PI_TOOLS` filtered by the turn surface; empty turn => none). */
-export function option7ActiveTools(toolNames: readonly string[]): Tool[] {
+/** Provider tool schemas offered on one turn (`declared` schemas filtered by the turn surface; empty turn => none). */
+export function option7ActiveTools(toolNames: readonly string[], declared: readonly Tool[] = OPTION7_PI_TOOLS): Tool[] {
   const allowed = new Set(toolNames)
-  return OPTION7_PI_TOOLS.filter(t => allowed.has(t.name))
+  return declared.filter(t => allowed.has(t.name))
 }
 
 function clampTimeoutMs(raw: number, remainingMs: number): number {
@@ -197,7 +199,7 @@ function bumpTraceCounter(deps: V9TurnDriverDeps, key: string, detail: Readonly<
 /** Count a turn's tool surface once per logical turn: Coordinator sessions and requested-but-undeclared tool names. */
 function noteToolSurface(deps: V9TurnDriverDeps, toolNames: readonly string[]): void {
   if (requestsCoordinatorTools(toolNames)) bumpTraceCounter(deps, COORDINATOR_TURN_COUNTER)
-  const declared = new Set(OPTION7_PI_TOOLS.map(t => t.name))
+  const declared = new Set((deps.tools ?? OPTION7_PI_TOOLS).map(t => t.name))
   const dropped = toolNames.filter(n => !declared.has(n))
   if (dropped.length > 0) bumpTraceCounter(deps, UNDECLARED_TOOL_DROPPED_COUNTER, { dropped })
 }
@@ -349,7 +351,7 @@ async function runCandidateAttempt(
     const { systemPrompt, piMessages, assistantTextPreserved, failoverSanitized } = replay
     if (assistantTextPreserved > 0) bumpTraceCounter(deps, ASSISTANT_TEXT_PRESERVED_COUNTER)
     tally.bump(TOOL_CALL_ID_FAILOVER_SANITIZED_COUNTER, failoverSanitized) // cross-wire replay only (0 = verbatim)
-    const activeTools = option7ActiveTools(req.toolNames)
+    const activeTools = option7ActiveTools(req.toolNames, deps.tools)
     const stream = models.stream(model, { systemPrompt, messages: piMessages, ...(activeTools.length > 0 ? { tools: activeTools } : {}) }, { sessionId: sessionKey, signal: attemptSignal })
     for await (const ev of stream) {
       const type = (ev as { type?: unknown }).type
@@ -622,7 +624,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         if (!oneShotPlanner) servedPromptTokens.set(servedPrefixKey(sessionKey, candidate.id), promptTokens)
         if (recorder) {
           // A write / redaction refusal never disrupts the live turn, but is counted (never silently erased).
-          const toolLess = option7ActiveTools(sendReq.toolNames).length === 0
+          const toolLess = option7ActiveTools(sendReq.toolNames, deps.tools).length === 0
           try { recorder.recordTurn(req, outcome.actions, 'stop', { toolLess }) } catch (err) {
             bumpTraceCounter(deps, CASSETTE_RECORD_DROPPED_COUNTER, {
               assetId: req.asset.assetId, turn: req.turn, reason: err instanceof Error ? err.name : 'unknown',
