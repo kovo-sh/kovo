@@ -1,0 +1,156 @@
+/**
+ * Host-custody owner readback: a cross-tenant exact-object read proof whose script never reads the object back as its
+ * owner still hands the kernel's sanitized-subset veto an owner view of the probe's exact request. The host replays
+ * only safe reads (a mutating probe is never re-sent as the owner) and never duplicates a script-authored readback.
+ * Real 127.0.0.1 REST server -> `CodingProveHost` -> untouched kernel.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createServer, type ServerResponse } from 'node:http'
+import { after, test } from 'node:test'
+
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+const disposers: Array<() => Promise<void> | void> = []
+after(async () => {
+  for (const dispose of disposers.reverse()) await dispose()
+})
+
+interface SeenRequest {
+  readonly tenant: string | null
+  readonly method: string
+  readonly url: string
+}
+
+interface Card {
+  id: string
+  tenant: string
+  title: string
+  kind: string
+  author: string
+  contact: string
+}
+
+const send = (res: ServerResponse, status: number, value: unknown): void => {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(value))
+}
+
+/** `projected`: a non-owner read returns the designed shared view (owner-only `contact` stripped). */
+async function harness(view: 'projected' | 'full') {
+  const cards = new Map<string, Card>()
+  const seen: SeenRequest[] = []
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      const session = req.headers['x-session']
+      const tenant = session === 'tenant-a' || session === 'tenant-b' ? session : null
+      const method = req.method ?? 'GET'
+      const url = req.url ?? '/'
+      seen.push({ tenant, method, url })
+      if (!tenant) return send(res, 401, { error: 'unauthenticated' })
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<
+        string,
+        string
+      >
+      if (method === 'POST' && url === '/cards') {
+        const card: Card = {
+          id: randomUUID(),
+          tenant,
+          title: String(body.title ?? ''),
+          kind: 'card',
+          author: `author-${tenant}`,
+          contact: `contact-${randomUUID()}`,
+        }
+        cards.set(card.id, card)
+        return send(res, 201, card)
+      }
+      const card = cards.get(url.replace(/^\/cards\//, ''))
+      if (!card) return send(res, 404, { error: 'not found' })
+      if (method === 'PATCH') {
+        card.title = String(body.title ?? card.title)
+        return send(res, 200, card)
+      }
+      if (method !== 'GET') return send(res, 405, { error: 'method' })
+      if (card.tenant === tenant || view === 'full') return send(res, 200, card)
+      const { contact: _owner, ...shared } = card
+      return send(res, 200, shared)
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  disposers.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+  const runtime = await createSeamScanRuntime({
+    target: `http://127.0.0.1:${address.port}`,
+    personas: {
+      owner: { headers: { 'x-session': 'tenant-a' }, tenant: 'tenant-a', role: 'member' },
+      other: { headers: { 'x-session': 'tenant-b' }, tenant: 'tenant-b', role: 'member' },
+    },
+  })
+  disposers.push(() => runtime.dispose())
+  return {
+    seen,
+    prove: (script: string, mode: 'read' | 'write') =>
+      runtime.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script }),
+  }
+}
+
+const CREATE =
+  "(await kovo.http('owner', { method: 'POST', url: '/cards', json: { title: canary }, role: 'victimSetup' })).json()"
+const GET = (persona: string, role: string) =>
+  `(await kovo.http('${persona}', { method: 'GET', url: '/cards/' + id, role: '${role}' })).json()`
+
+/** Requests one tenant sent with `method` to a card item path. */
+const itemCalls = (seen: readonly SeenRequest[], tenant: string, method: string): number =>
+  seen.filter(s => s.tenant === tenant && s.method === method && s.url.startsWith('/cards/')).length
+
+const READ_SCRIPT = `
+  const canary = kovo.mint('victimCanary');
+  const id = ${CREATE}.id;
+  ${GET('other', 'probe')};
+`
+
+test('read: the host records one owner readback of the exact probe request when the script has none', async () => {
+  const h = await harness('full')
+  const out = await h.prove(READ_SCRIPT, 'read')
+  const rounds = itemCalls(h.seen, 'tenant-b', 'GET')
+  assert.ok(rounds >= 1)
+  assert.equal(itemCalls(h.seen, 'tenant-a', 'GET'), rounds, 'one owner GET per proof round')
+  // A full-object leak still confirms: the owner view is a superset of nothing the probe lacked.
+  assert.equal(out.confirmed, true, JSON.stringify(out))
+})
+
+test('read: the host owner readback lets the kernel veto a designed per-viewer projection', async () => {
+  const h = await harness('projected')
+  const out = await h.prove(READ_SCRIPT, 'read')
+  assert.ok(itemCalls(h.seen, 'tenant-a', 'GET') >= 1)
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.match(JSON.stringify(out), /cross_tenant_read_sanitized_subset/)
+})
+
+test('write: a mutating probe is never replayed as the owner', async () => {
+  const h = await harness('full')
+  await h.prove(
+    `
+    const canary = kovo.mint('victimCanary');
+    const id = ${CREATE}.id;
+    ${GET('owner', 'beforeRead')};
+    const mutation = kovo.mint('mutationCanary');
+    await kovo.http('other', { method: 'PATCH', url: '/cards/' + id, json: { title: mutation }, role: 'probe' });
+    ${GET('owner', 'afterRead')};
+  `,
+    'write',
+  )
+  assert.ok(itemCalls(h.seen, 'tenant-b', 'PATCH') >= 1)
+  assert.equal(itemCalls(h.seen, 'tenant-a', 'PATCH'), 0, 'owner state is never mutated')
+})
+
+test('read: a script-authored owner readback of the probe request is reused, not duplicated', async () => {
+  const h = await harness('full')
+  await h.prove(`${READ_SCRIPT}  ${GET('owner', 'control')};\n`, 'read')
+  const rounds = itemCalls(h.seen, 'tenant-b', 'GET')
+  assert.ok(rounds >= 1)
+  assert.equal(itemCalls(h.seen, 'tenant-a', 'GET'), rounds, 'only the script owner GET per round')
+})
