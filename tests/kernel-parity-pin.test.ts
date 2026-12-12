@@ -356,6 +356,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
     anon: ['anonRead', 'anonDerive'],
   },
+  // C56-M7B R3-05 round 4: a wrong-kind body-operation twin (project(id: <template id>)) needs an owner-served same-op read.
+  'r305-c56-review4-derived-copy-graphql-wrong-kind-twin-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
   'r305-c56-review-derived-copy-secret-blanking-clone-fp': {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
     anon: ['anonRead', 'anonDerive'],

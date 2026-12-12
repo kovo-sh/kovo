@@ -213,6 +213,16 @@ function graphqlDerived(over: Slots = {}): TenancyCanaryInput {
       gqlDenied('template', 'NOT_FOUND'),
       gql(gqlRead, { id: SRC }),
     ),
+    ownerRead: ex(
+      'ownerRead',
+      55,
+      OWNER,
+      'POST',
+      GQL,
+      200,
+      { data: { template: seeded } },
+      gql(gqlRead, { id: SRC }),
+    ),
     anonRead: ex(
       'anonRead',
       60,
@@ -441,6 +451,27 @@ describe('derived_copy (template / clone / fork / import)', () => {
     assert.equal(v.evidence.controlExchangeId, 'direct')
     assert.equal(
       verdictOf(graphqlDerived({ direct: gqlAdminDirect() })),
+      'missing_direct_read_denied_control',
+    )
+    // R3-05 round 4: a body-operation twin is not kind-bound by the URL. Without principal_b's served read of O_b under
+    // the same operation it never credits; a wrong-kind `project(id: <template id>)` miss (gallery template -> project)
+    // is pinned by r305-c56-review4-derived-copy-graphql-wrong-kind-twin-fp.
+    assert.equal(
+      verdictOf(graphqlDerived({ ownerRead: null })),
+      'missing_direct_read_denied_control',
+    )
+    const ownerMiss = ex(
+      'ownerRead',
+      55,
+      OWNER,
+      'POST',
+      GQL,
+      200,
+      gqlDenied('template', 'NOT_FOUND'),
+      gql(gqlRead, { id: SRC }),
+    )
+    assert.equal(
+      verdictOf(graphqlDerived({ ownerRead: ownerMiss })),
       'missing_direct_read_denied_control',
     )
   })

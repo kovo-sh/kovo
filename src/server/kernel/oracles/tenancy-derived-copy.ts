@@ -255,6 +255,27 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // operation over the shared endpoint (a role-gated admin query) is never the afterRead's refusal. Only the URL is
   // swapped: a body-carried id is an argument value, never part of the decoded operation key.
   const atCopy = (f: FactExchange): string => f.pathAndQuery.split(victimId).join(copyId)
+  // R3-05 review round 4: a twin whose URL never carries O_b (a GraphQL / RPC body operation) is not kind-bound by the
+  // anchor's route segments: `project(id: O_b)` refuses a template id as a wrong-kind miss, never an authorization
+  // refusal. Such a twin credits only when the same operation serves principal_b its O_b with the seed bound to it.
+  const ownerServed = (t: FactExchange): boolean =>
+    pending.some(x => {
+      const f = fact(x)
+      return (
+        !isAnonExchange(x) &&
+        normStr(x.actorTenant) === victimT &&
+        normStr(x.actorPersona) === normStr(mint.ownerPersona) &&
+        f.isReadOperation &&
+        f.method === t.method &&
+        f.pathAndQuery === t.pathAndQuery &&
+        sameOrigin(t, f) &&
+        bound(t, f) &&
+        surelyAfter(x, f, anchor, af) &&
+        targetsExactObject(x, victimId, f, true) &&
+        isSubstantiveSuccess(f) &&
+        objectBoundCanary(stripErrorSubtrees(responseLeaf(f)), victimId, canary)
+      )
+    })
   const twinOfAfter = (x: TenancyCanaryExchange) => {
     const f = fact(x)
     return (
@@ -262,7 +283,8 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       keepsAnchorContext(f) &&
       f.method === rf.method &&
       atCopy(f) === rf.pathAndQuery &&
-      bound(rf, { ...f, pathAndQuery: atCopy(f) })
+      bound(rf, { ...f, pathAndQuery: atCopy(f) }) &&
+      (f.pathAndQuery.includes(victimId) || ownerServed(f))
     )
   }
   for (const [prober, missing, served] of [

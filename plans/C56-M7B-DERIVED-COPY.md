@@ -69,6 +69,13 @@ The run-wide `priorRunGrantVeto` still wraps the verdict. A confirmation require
     shared endpoint and method (for example a role-gated `adminTemplate(id)` refusal) is never the afterRead's refusal:
     it rejects as `missing_direct_read_denied_control`. Only the URL is swapped, because a body-carried id is an
     argument value and never part of the decoded operation key.
+    R3-05 round 4: a twin whose URL never carries O_b (a GraphQL / RPC body operation) is not kind-bound by the anchor's
+    route segments. For example, `project(id: <template id>)` misses because the id names the wrong kind, which is
+    not an authorization refusal, and a login-gated template gallery feeding `createProjectFromTemplate` would
+    confirm through that miss. Such a twin credits only when the same operation (same URL, method and decoded
+    operation) serves principal_b its O_b with the seed bound to O_b. REST twins carry O_b in the URL and stay bound by
+    the anchor segments. Pin: `r305-c56-review4-derived-copy-graphql-wrong-kind-twin-fp`
+    (`missing_direct_read_denied_control`).
   - **Anonymous O_b read:** refused canary-free.
   - **Anonymous derivation replay:** the same decoded operation and O_b address, refused canary-free. The host supplies
     this replay after the probe.
