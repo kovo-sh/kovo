@@ -18,6 +18,7 @@ import {
   parseSeedRecipe,
   type SeedRecipe,
   type SeedRecipeDriftStage,
+  SeedRecipeDriftError,
   type SeedRecipeStep,
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -27,7 +28,7 @@ import type { LabExternalServicesHost } from './lab-external-host.ts'
 import { validateRecipeCanaryPartition } from './seed-clean-twin-guard.ts'
 import { mintRecipeParams } from './seed-param-minter.ts'
 import type { SeedExplorePort } from './seed-synthesizer.ts'
-import { driftSiteOf, type SeedExploreObservation } from './seed-symbolic-recorder.ts'
+import type { SeedExploreObservation } from './seed-symbolic-recorder.ts'
 
 export type SeedApplyDriftReason =
   | 'RECIPE_JSON_INVALID'
@@ -605,8 +606,8 @@ async function runBrowser(
 }
 
 /** Raw wire fact of one executed step, tapped BEFORE its expectations run (exploration shows it on drift too). */
-type SeedStepFact = Pick<Completed, 'status' | 'exitCode' | 'headers' | 'body'>
-type Completed = Extract<SeedExploreObservation, { kind: 'completed' }>
+type SeedStepFact = Omit<Extract<SeedExploreObservation, { kind: 'completed' }>, 'kind' | Secrets>
+type Secrets = 'minted' | 'captured' | 'cookies'
 type SeedStepTap = (fact: SeedStepFact) => void
 
 /** The one step executor: `applySeedRecipe` runs every recipe step through it, `createSeedExploreSession` one probe. */
@@ -786,8 +787,8 @@ export function createSeedExploreSession(lab: SeedExploreLabInput): SeedExploreP
       try {
         await runStep({ ...session, recipe, signal }, lab, step, 0, tapped => (fact = tapped))
       } catch (err) {
-        const site = driftSiteOf(err)
-        if (site === null) throw err
+        if (!(err instanceof SeedApplyDriftError || err instanceof SeedRecipeDriftError)) throw err
+        const site = { stage: err.stage, reason: err.reason, path: err.path, detail: err.message }
         return { kind: 'drift', site, body: fact.body, ...secrets() }
       }
       return { kind: 'completed', ...fact, ...secrets() }
