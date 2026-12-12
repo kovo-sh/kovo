@@ -15,7 +15,7 @@ import { stepReadsState } from '../../oracle-invariants.ts'
 import { extractTenantMarkers } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectServerMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
-import { extractWireLeafSet } from '../wire-leaves.ts'
+import { extractWireLeafSet, MAX_WIRE_BODY_CHARS, MAX_WIRE_LEAVES } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
@@ -294,7 +294,7 @@ export function isReadOnlyDirectoryOrMetadataImpact(
 /**
  * Request-supplied tokens by source: URL path segments; query + decoded request body leaves (`requestJson`, else the raw
  * `requestBody` in any wire format); and request header / cookie values. A truncated or malformed request extraction
- * is reported so callers fail closed (unseen request leaves may be reflected).
+ * (body, headers, or URL parameters past the wire ceilings) is reported so callers fail closed (unseen leaves may be reflected).
  */
 function collectRequestTokensBySource(entry: HostTranscriptEntry): {
   pathTokens: Set<string>
@@ -310,9 +310,22 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
     if (t.length >= 2 && t.length <= 256) target.add(t)
   }
   const pq = entry.step.pathAndQuery ?? entry.step.route ?? ''
-  if (pq) {
-    const [pathPart = '', queryPart = ''] = pq.split('?', 2)
-    for (const seg of pathPart.split('/')) {
+  // Request parameters as any common server parser reads them (union = the fail-closed direction): the WHATWG query
+  // (every byte after the FIRST `?`, cut at `#`), the same bytes split on `;` / `#` too, and path matrix parameters
+  // (`;k=v` segment suffixes). Keys (plus nested-key segments) and values, repeated keys included, under the
+  // registered wire ceilings.
+  const params = new Set<string>()
+  const readParams = (s: string): void => {
+    for (const [k, v] of new URLSearchParams(s)) {
+      params.add(k).add(v)
+      for (const part of k.split(/[[\]]+/)) params.add(part) // qs / Rack / PHP nested keys (`a[b]`)
+    }
+  }
+  let queryTruncated = pq.length > MAX_WIRE_BODY_CHARS
+  if (pq && !queryTruncated) {
+    const q = pq.indexOf('?')
+    const queryPart = q < 0 ? '' : pq.slice(q + 1)
+    for (const seg of (q < 0 ? pq : pq.slice(0, q)).split('/')) {
       if (!seg) continue
       add(pathTokens, seg)
       try {
@@ -320,11 +333,12 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
       } catch {
         /* ignore */
       }
+      if (seg.includes(';')) readParams(seg.slice(seg.indexOf(';') + 1).replaceAll(';', '&'))
     }
-    if (queryPart) {
-      for (const v of new URLSearchParams(queryPart.split('#', 1)[0]!).values())
-        add(queryAndBodyTokens, v)
-    }
+    readParams(queryPart.split('#', 1)[0]!)
+    readParams(queryPart.replace(/[;#]/g, '&'))
+    queryTruncated = params.size > MAX_WIRE_LEAVES
+    for (const t of [...params].slice(0, MAX_WIRE_LEAVES)) add(queryAndBodyTokens, t)
   }
   const req = extractWireLeafSet({
     json: entry.step.requestJson,
@@ -342,7 +356,12 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
       add(headerTokens, eq < 0 ? part.replace(/^\s*\S+\s+/, '') : part.slice(eq + 1))
     }
   }
-  return { pathTokens, queryAndBodyTokens, headerTokens, truncated: req.truncated }
+  return {
+    pathTokens,
+    queryAndBodyTokens,
+    headerTokens,
+    truncated: req.truncated || queryTruncated,
+  }
 }
 
 /** A non-empty string, finite number, or non-empty object/array; boolean flags (`{ private: true }`) carry no content. */
