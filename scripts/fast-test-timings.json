@@ -1248,7 +1248,6 @@
   "tests/v11-kis-counterfactual-kovo-why.test.ts": 800,
   "tests/v11-metamorphic-invariance.test.ts": 1400,
   "tests/v11-premise-laundering-guards.test.ts": 200,
-  "tests/v11-seed-surface-ablation.test.ts": 600,
   "tests/v3-protocol-browser.test.ts": 4700,
   "tests/v4-m2-broker-browser-probes.test.ts": 13400,
   "tests/v4-m7-orch.test.ts": 1000,
