@@ -2674,7 +2674,10 @@ function parseStepJson(step: ImpactStep): unknown {
   return undefined
 }
 
-/** Collect finite numeric leaf fields up to depth 2. */
+/** BH82: injective path segment, so a literal dotted key never spells the same path as nested members. */
+const numericPathSegment = (key: string): string => key.replace(/[\\.]/g, '\\$&')
+
+/** Collect finite numeric leaf fields up to depth 2, keyed only by full path (BH82: never a bare-key alias). */
 function extractNumericFields(
   value: unknown,
   prefix = '',
@@ -2683,10 +2686,9 @@ function extractNumericFields(
 ): Map<string, number> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 2) return out
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    const path = prefix ? `${prefix}.${key}` : key
+    const path = prefix ? `${prefix}.${numericPathSegment(key)}` : numericPathSegment(key)
     if (typeof entry === 'number' && Number.isFinite(entry)) {
       if (!out.has(path)) out.set(path, entry)
-      if (prefix && !out.has(key)) out.set(key, entry)
     } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
       extractNumericFields(entry, path, depth + 1, out)
     }
@@ -2695,14 +2697,7 @@ function extractNumericFields(
 }
 
 function numericFieldFrom(step: ImpactStep, fieldName: string): number | null {
-  const fields = extractNumericFields(parseStepJson(step))
-  const direct = fields.get(fieldName)
-  if (direct !== undefined) return direct
-  const lowered = fieldName.toLowerCase()
-  for (const [key, val] of fields.entries()) {
-    if (key.toLowerCase() === lowered) return val
-  }
-  return null
+  return extractNumericFields(parseStepJson(step)).get(fieldName) ?? null
 }
 
 function sharedConservedField(
