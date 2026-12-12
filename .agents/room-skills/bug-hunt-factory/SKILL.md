@@ -83,6 +83,12 @@ For each P1 candidate, dispatch one `opus` `--mode implement` job with `--hold` 
 write a failing test or a base-vs-head harness. Its result decides confirmation, the test is reused by the fix stream, and
 the throwaway branch never merges ([`reference.md` §3c](reference.md#3c-proof-carrying-lens)).
 
+## Step 3d — Recurring-class escalation
+
+- **Trigger:** a finding class hits ≥ 3 P1s within 24 h, recurs after its fix landed (a guard leaked), or appears in consecutive cycles.
+- **Action:** open no new point-fix streams for that class. Write a brief of at most 1.5 KB at `scratch/structural/<class>.md` (ledger rows, existing primitives, which guards leaked, proposed structural move) and hand it to `@coordinator` (via `council-plan` when cross-cutting). Record the findings as open with the brief path; the coordinator folds them into its slices.
+- **Exception:** a live clean-twin false positive (P0) still gets an immediate point fix.
+
 ## Step 4 — Triangulate, dedup & auto-fix guardrails
 
 1. **Dedup & verify:** fingerprint (`file:symbol:class`), drop `knownOpenFingerprints` / `knownFixedFingerprints`,
