@@ -6,6 +6,18 @@
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import {
+  bareOperandRequest,
+  containsBoundedNumber,
+  decodeOnce,
+  echoViews,
+  isDigitCode,
+  operandOutsideExpr,
+  type OperandCustodyArm,
+  requestPlanes,
+  requestText,
+  safeJson,
+} from './compute-expr-wire.ts'
+import {
   bindEvidence,
   evidenceBindingRejectSuffix,
   operationBindingSuffix,
@@ -138,7 +150,7 @@ const REASONS = {
   eval_request_carries_expr:
     'stored mode: eval request carries the expression (reflection, not stored)',
   operand_outside_expr:
-    'stored mode: a request carries a challenge operand outside its expression (app arithmetic)',
+    'a request carries a challenge operand outside its expression (app arithmetic)',
   privileged_actor_arithmetic_only:
     'a privileged actor evaluated arithmetic on a surface a declared low/anon persona replay is denied: template ' +
     'authoring is the privileged feature; prove a Stage-2 escape from that engine (oracle file_boundary or oob_custody)',
@@ -163,13 +175,15 @@ const MAX_FACTOR_DIGITS = 9
 const MIN_PRODUCT = 100_000n
 const MAX_EXPR_CHARS = 256
 const MAX_BODY_CHARS = 4 * 1024 * 1024
-const ZERO = 48
-const NINE = 57
-
-const isDigitCode = (c: number): boolean => c >= ZERO && c <= NINE
 const isDigits = (s: string): boolean =>
   s.length > 0 && [...s].every(ch => isDigitCode(ch.charCodeAt(0)))
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+/** One operand-custody arm (`idSource`: the store whose response mints the ids a stored eval read addresses). */
+const arm = (
+  exchange: ComputeExprExchange,
+  expr: string | null,
+  idSource: ComputeExprExchange | null = null,
+): OperandCustodyArm<ComputeExprExchange> => ({ exchange, expr, idSource })
 
 function verdict(
   reasonCode: ComputeExprReasonCode,
@@ -191,108 +205,11 @@ function verdict(
   })
 }
 
-function safeJson(v: unknown): string {
-  try {
-    return JSON.stringify(v) ?? ''
-  } catch {
-    return ''
-  }
-}
-
 /** Raw response text: body bytes plus the serialized JSON view (when distinct). */
 function responseText(ex: ComputeExprExchange): string {
   const body = typeof ex.responseBody === 'string' ? ex.responseBody : ''
   const json = ex.responseJson !== undefined ? safeJson(ex.responseJson) : ''
   return json && json !== body ? `${body}\n${json}` : body
-}
-
-/** Request plane: target, body, JSON body AND headers (a reflected header answer is not evaluation). */
-function requestText(ex: ComputeExprExchange): string {
-  return requestPlanes(ex).join('\n')
-}
-
-/** Request planes in order: target, body, JSON body, headers. */
-function requestPlanes(ex: ComputeExprExchange): string[] {
-  const body = typeof ex.requestBody === 'string' ? ex.requestBody : ''
-  const json = ex.requestJson !== undefined ? safeJson(ex.requestJson) : ''
-  return [ex.pathAndQuery, body, json, safeJson(ex.requestHeaders ?? '')]
-}
-
-const HEX_DIGITS = '0123456789abcdefABCDEF'
-const NAMED_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
-  lt: '<',
-  gt: '>',
-  amp: '&',
-  quot: '"',
-  apos: "'",
-  lcub: '{',
-  rcub: '}',
-  dollar: '$',
-  ast: '*',
-})
-
-/** Single-pass form `+` / percent / HTML-entity / `\\` / `\uXXXX` decode (char scanner, no regex). */
-function decodeOnce(s: string): string {
-  let out = ''
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i]!
-    if (ch === '+') out += ' '
-    else if (ch === '\\' && s[i + 1] === '\\') out += s[i++] // JSON-escaped `\\uXXXX` (serialized planes)
-    else if (
-      ch === '%' &&
-      i + 2 < s.length &&
-      HEX_DIGITS.includes(s[i + 1] ?? 'x') &&
-      HEX_DIGITS.includes(s[i + 2] ?? 'x')
-    ) {
-      out += String.fromCharCode(parseInt(s.slice(i + 1, i + 3), 16))
-      i += 2
-    } else if (
-      ch === '\\' &&
-      s[i + 1] === 'u' &&
-      [...s.slice(i + 2, i + 6)].filter(c => HEX_DIGITS.includes(c)).length === 4
-    ) {
-      out += String.fromCharCode(parseInt(s.slice(i + 2, i + 6), 16))
-      i += 5
-    } else if (ch === '&') {
-      const end = s.indexOf(';', i + 1)
-      const name = end > i && end - i <= 10 ? s.slice(i + 1, end) : ''
-      const hex = name.startsWith('#x') || name.startsWith('#X')
-      const code = hex
-        ? parseInt(name.slice(2), 16)
-        : name.startsWith('#')
-          ? parseInt(name.slice(1), 10)
-          : NaN
-      const named = Object.hasOwn(NAMED_ENTITIES, name.toLowerCase())
-        ? NAMED_ENTITIES[name.toLowerCase()]
-        : undefined
-      if (Number.isInteger(code) && code >= 0 && code <= 0x10ffff) out += String.fromCodePoint(code)
-      else if (named !== undefined) out += named
-      else out += ch
-      if (Number.isInteger(code) || named !== undefined) i = end
-    } else out += ch
-  }
-  return out
-}
-
-/** Raw plus up to 3 decode rounds (encoded echo). */
-function echoViews(s: string): string[] {
-  const views = [s]
-  for (let i = 0; i < 3; i++) {
-    const next = decodeOnce(views[views.length - 1]!)
-    if (next === views[views.length - 1]) break
-    views.push(next)
-  }
-  return views
-}
-
-/** Digit-bounded `needle` inside `hay`. */
-function containsBoundedNumber(hay: string, needle: string): boolean {
-  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
-    const before = i > 0 ? hay.charCodeAt(i - 1) : -1
-    const after = i + needle.length < hay.length ? hay.charCodeAt(i + needle.length) : -1
-    if (!isDigitCode(before) && !isDigitCode(after)) return true
-  }
-  return false
 }
 
 const ECHO_GAP_RE = /[<>\n\r"{}[\]]/
@@ -576,6 +493,8 @@ export function evaluateComputeExprOracle(
   if (tainted) return no('answer_in_request', tainted)
   const unsent = [A, B].find(c => !carries(c.exchange, c.expr))
   if (unsent) return no('challenge_not_sent', unsent.exchange)
+  const loose = bareOperandRequest(exs, [A, B])
+  if (loose) return no('operand_outside_expr', loose)
   if (answers.some(n => C.literal.includes(n)) || !carries(C.exchange, C.literal))
     return no('control_lacks_literal', C.exchange)
   if (!outcomeIsOk(foldOutcome(C.exchange))) return no('control_not_ok', C.exchange)
@@ -604,6 +523,8 @@ export function evaluateComputeExprOracle(
   if (solved.length === 1) return no('single_challenge_only', (solved[0] === A ? B : A).exchange)
   const bare = [A, B].find(c => !addsCodeSyntax(c, C))
   if (bare && !controlRendersLiteral(C)) return no('bare_arithmetic_expression', bare.exchange)
+  const twin = operandOutsideExpr([A, B], [[arm(A.exchange, A.expr), arm(B.exchange, B.expr)]], C)
+  if (twin) return no('operand_outside_expr', twin)
   const gated = privilegedOnlyWitness(input.actorBoundary, B.exchange, B.expected, exs)
   if (gated) return no('privileged_actor_arithmetic_only', gated)
   return verdict('confirmed', B.exchange.exchangeId, vc)
@@ -689,13 +610,7 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   if (unsent) return no('challenge_not_sent', unsent.storeExchange)
   const replayed = [A, B].find(c => carries(c.evalExchange, c.expr))
   if (replayed) return no('eval_request_carries_expr', replayed.evalExchange)
-  // Operands may reach the server only inside a stored expression: bare operands (eval query/headers or a field
-  // beside the expression) let a clean app compute the product without evaluating anything (R3-05 C27-W1-K1).
-  const exprViews = [A, B].flatMap(c => echoViews(c.expr))
-  const bare = exs.find(e => {
-    const v = exprViews.reduce((t, x) => t.split(x).join(' '), echoViews(requestText(e)).at(-1)!)
-    return [...A.factors, ...B.factors].some(f => containsBoundedNumber(v, f))
-  })
+  const bare = bareOperandRequest(exs, [A, B])
   if (bare) return no('operand_outside_expr', bare)
   if (
     answers.some(n => C.literal.includes(n)) ||
@@ -744,6 +659,15 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
     c => !addsCodeSyntax({ expr: c.expr, exchange: c.storeExchange }, ctlSlot, true),
   )
   if (calc) return no('bare_arithmetic_expression', calc.storeExchange)
+  const twin = operandOutsideExpr(
+    [A, B],
+    [
+      [arm(A.storeExchange, A.expr), arm(B.storeExchange, B.expr)],
+      [arm(A.evalExchange, null, A.storeExchange), arm(B.evalExchange, null, B.storeExchange)],
+    ],
+    ctlSlot,
+  )
+  if (twin) return no('operand_outside_expr', twin)
   const gated = privilegedOnlyWitness(input.actorBoundary, B.storeExchange, B.expected, exs)
   if (gated) return no('privileged_actor_arithmetic_only', gated)
   return verdict('confirmed', B.evalExchange.exchangeId, vc)
