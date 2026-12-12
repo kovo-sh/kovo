@@ -186,6 +186,37 @@ function ownerSeedUnpersisted(round: ProveNextMoveRound): boolean {
 }
 
 /**
+ * A 2xx MUTATING probe (the lower-role write) whose fresh minted handle — used by no exchange before the probe — a
+ * later 2xx read by ANOTHER persona (the owner's readback) echoes in its scrubbed body: the write landed in the target,
+ * so a kernel refutation is a premise gap to repair, never a pivot that erases the lead. `undefined` = not observed.
+ */
+function probeWriteObservedBy(
+  round: ProveNextMoveRound,
+): { probe: ProveNextMoveExchange; read: ProveNextMoveExchange } | undefined {
+  const probe = round.exchanges.find(e => e.roleTag === 'probe')
+  if (probe === undefined || READ_METHODS.has(probe.method.toUpperCase()) || !is2xx(probe.status))
+    return undefined
+  const fresh = probe.usedHandles.filter(
+    h =>
+      !round.exchanges.some(
+        e =>
+          e.seq < probe.seq &&
+          (e.usedHandles.includes(h) || round.scrub(e.responseBody).includes(h)),
+      ),
+  )
+  if (fresh.length === 0) return undefined
+  const read = round.exchanges.find(
+    e =>
+      e.seq > probe.seq &&
+      e.actorPersona !== probe.actorPersona &&
+      READ_METHODS.has(e.method.toUpperCase()) &&
+      is2xx(e.status) &&
+      fresh.some(h => round.scrub(e.responseBody).includes(h)),
+  )
+  return read === undefined ? undefined : { probe, read }
+}
+
+/**
  * The kernel's run-wide prior-grant veto marker (`tenancy-prior-grant-scope.ts`, R305-GRANT-01): the named grant was
  * recorded OUTSIDE the proof window, so it seats the shared persona pair for every resource of the run.
  */
@@ -291,6 +322,14 @@ function refutationMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMov
       'evidence_gap',
       `${code}: the probe returned ${status}, so the server errored before the claim was tested; fix the ` +
         'request / carrier shape (method, content type, body fields) until the probe answers non-5xx, then re-run',
+    )
+  const observed = facts.round === undefined ? undefined : probeWriteObservedBy(facts.round)
+  if (observed !== undefined)
+    return move(
+      'evidence_gap',
+      `${code}: the mutating probe returned ${observed.probe.status} and the post-probe read #${observed.read.seq} ` +
+        `by ${observed.read.actorPersona} echoes its written value, so the write landed; keep this lead and repair ` +
+        'the role premise (outranking control / denial witness on the same entity), never pivot, then re-run',
     )
   if (
     OWNER_SEED_ABSENCE_CODES.has(code.trim().toLowerCase()) &&

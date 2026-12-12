@@ -17,6 +17,7 @@ import {
   foldOutcome,
   foldStatus,
   outcomeIsAuthDenial,
+  outcomeIsClientRejection,
   outcomeIsOk,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
@@ -643,13 +644,41 @@ function collectResponsePrimaryIds(node: unknown, out = new Set<string>(), d = 0
   }
   return out
 }
+/**
+ * The first event establishing E decides: a non-read 2xx naming E attributes creation to its actor; an earlier
+ * outranking same-tenant substantive 2xx read carrying E as a record primary id proves E pre-existed, but only before
+ * ANY non-4xx write of the probe principal (an opaque earlier create could have minted E).
+ */
 function entityCreatedByAttacker(ctx: DynamicPremiseContext, entityId: string): boolean {
   const pk = credId(ctx.probe, ctx.pf)
+  const byProbe = (f: FactExchange): boolean =>
+    f.canonicalActor === ctx.pf.canonicalActor || Boolean(pk && credKey(f) === pk)
+  let probeWrote = false
   for (const f of ctx.graph.exchanges) {
-    if (f.isReadOperation || !isOk2xx(f)) continue
-    if (!f.objectIds.includes(entityId) && !collectSubjectIds(f.responseJson).has(entityId))
+    if (f.isReadOperation) {
+      const ck = credKey(f)
+      if (
+        !probeWrote &&
+        f.seq < ctx.pf.seq &&
+        isOk2xx(f) &&
+        isSubstantiveSuccess(f) &&
+        !f.isAnonymous &&
+        f.tenant === ctx.tenant &&
+        ctx.atLeast(f.role) &&
+        f.canonicalActor !== null &&
+        !byProbe(f) &&
+        Boolean(ck && ck !== pk) &&
+        collectResponsePrimaryIds(f.responseJson).has(entityId)
+      )
+        return false
       continue
-    return f.canonicalActor === ctx.pf.canonicalActor || Boolean(pk && credKey(f) === pk)
+    }
+    if (
+      isOk2xx(f) &&
+      (f.objectIds.includes(entityId) || collectSubjectIds(f.responseJson).has(entityId))
+    )
+      return byProbe(f)
+    if (byProbe(f) && !outcomeIsClientRejection(foldStatus(f.status))) probeWrote = true
   }
   return false
 }
