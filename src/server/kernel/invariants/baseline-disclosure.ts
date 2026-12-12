@@ -311,9 +311,9 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
   }
   const pq = entry.step.pathAndQuery ?? entry.step.route ?? ''
   // Request parameters as any common server parser reads them (union = the fail-closed direction): the WHATWG query
-  // (every byte after the FIRST `?`, cut at `#`), the same bytes split on `;` / `#` too, and path matrix parameters
-  // (`;k=v` segment suffixes). Keys (plus nested-key segments) and values, repeated keys included, under the
-  // registered wire ceilings.
+  // (every byte after the FIRST `?`, cut at `#`; also split on a later `?`), the same bytes split on `;` / `#` too,
+  // and path matrix parameters (`;k=v` segment suffixes). Keys (plus nested-key segments) and values, repeated keys
+  // included, under the registered wire ceilings.
   const params = new Set<string>()
   const readParams = (s: string): void => {
     for (const [k, v] of new URLSearchParams(s)) {
@@ -335,7 +335,9 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
       }
       if (seg.includes(';')) readParams(seg.slice(seg.indexOf(';') + 1).replaceAll(';', '&'))
     }
-    readParams(queryPart.split('#', 1)[0]!)
+    const fragmentCut = queryPart.split('#', 1)[0]!
+    readParams(fragmentCut)
+    readParams(fragmentCut.replaceAll('?', '&')) // a later `?` as a separator: keeps every pre-BH108 token
     readParams(queryPart.replace(/[;#]/g, '&'))
     queryTruncated = params.size > MAX_WIRE_LEAVES
     for (const t of [...params].slice(0, MAX_WIRE_LEAVES)) add(queryAndBodyTokens, t)

@@ -24,6 +24,11 @@
   plain or percent-encoded) still left the nested segment unstripped, so each key's bracket segments are now read too.
 - **Review round 3.** Approved. The round-3 bypass pin is a deeply nested bracket key inside an upstream path matrix
   parameter.
+- **Review round 4.** Regression versus base: base's `split('?', 2)` read `tenant_id=<tenant>?x=y` as the value `<tenant>`,
+  but every round-3 view read only `<tenant>?x=y`, so an echoed `<tenant>` became unstripped and confirmed. The query
+  cut at `#` is now also split on a later `?`, so the stripped tokens are a strict superset of base's. Pin:
+  `bh108-review4-trailing-question-mark-value-reflected-tenant-fp` (confirms without the fix, rejects at
+  `terminal_impact_unproven` with it).
 - **Residual (out of lease).** The form body decoder in `kernel/wire-leaves.ts` splits on `&` only, while Rack 2 and
   older Python also split form bodies on `;`. Read-method terminals make this hard to reach. Ticket it separately.
 

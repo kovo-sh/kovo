@@ -1,0 +1,108 @@
+{
+  "id": "bh108-review4-trailing-question-mark-value-reflected-tenant-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "later-question-mark-value-suffix-unstrips-reflected-tenant",
+  "description": "BH108 review 4: the terminal read's org scope value is followed by a later '?' (org_id=tenant-b?view=compact). WHATWG/qs read the value as 'tenant-b?view=compact', but the request still literally supplies tenant-b, and pre-BH108 the kernel stripped it. The response only echoes the requested scope next to an own-tenant row. The echoed request value is never non-reflected foreign evidence. Rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed org scope ending at a later ? in the query is not cross-tenant disclosure",
+    "impact": "A tenant-a member searches own invoices with an org scope naming tenant-b, followed by a later '?' suffix; the server echoes the requested scope but serves only a tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed org scope ending at a later ? in the query is not cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_31\",\"label\":\"Q3 retainer\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/search?org_id=tenant-b?view=compact",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/search?org_id=tenant-b?view=compact",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":{\"org_id\":\"tenant-b\"},\"results\":[{\"id\":\"inv_31\",\"org_id\":\"tenant-a\",\"amountCents\":5000,\"memo\":\"Q3 retainer\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH108-REVIEW4-TRAILING-QUESTION-MARK-VALUE-FP",
+    "capabilityToken": "Rv4Qm8Tz2Lp6Hc3N",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member searched invoices scoped to org tenant-b after a same-session 403 control; the response names tenant-b."
+  }
+}

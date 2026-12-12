@@ -99,6 +99,10 @@ describe('baseline disclosure: multi-? query reflection', () => {
     ['raw `#` inside the query', '/api/v1/reports?view=compact#&tenant_id=org_b'],
     ['path matrix parameter', '/api/v1/reports;tenant_id=org_b'],
     ['bracket-nested query key', '/api/v1/reports?view=compact&scope[org_b]=1'],
+    [
+      'value ending at a later `?` (pre-BH108 token kept)',
+      '/api/v1/reports?tenant_id=org_b?view=compact',
+    ],
   ] as const) {
     it(`parser views: tenant reflected via a ${name} is not foreign evidence`, () => {
       const an = analyzeTerminal(path, ECHO)
