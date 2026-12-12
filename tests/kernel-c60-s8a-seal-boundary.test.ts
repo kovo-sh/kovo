@@ -267,3 +267,66 @@ test('C60-S8a: timestampMs is the host clock stamp or absent, never the seq', ()
   assert.equal(byId.get('ts-start')?.timestampMs, 5000)
   assert.equal(byId.get('ts-own')?.timestampMs, 6000)
 })
+
+/** Re-signs the chain after `strip` rewrites entries, so only the host clock stamp differs from the signed control. */
+const signedWith = (strip: (e: Unsigned) => Unsigned): HostTranscriptEntry[] =>
+  REVOCATION_CHAIN.map(strip).map(e => ({ ...e, hostSignature: signHostRecord(e, KEY) }))
+const dropTs = ({ timestampMs: _ts, ...rest }: Unsigned): Unsigned => rest
+
+test('C60-S8a review FP: a missing host clock stamp never hydrates to 1 and fails closed (no tie on strict < order)', () => {
+  // Control: the stamped chain carries no unplaced exchange.
+  assert.equal(
+    sealHostFactEvidence(HostFactLog.fromTranscript({ entries: signed(KEY) }), KEY).unplaced.size,
+    0,
+  )
+  const variants: readonly [string, (e: Unsigned) => Unsigned][] = [
+    ['every stamp missing', dropTs],
+    ['only the revocation event unstamped', e => (e.exchangeId === 'rev-ev' ? dropTs(e) : e)],
+    ['the denied check unstamped', e => (e.exchangeId === 'rev-pri' ? dropTs(e) : e)],
+    ['a zero stamp', e => (e.exchangeId === 'rev-ev' ? { ...e, timestampMs: 0 } : e)],
+  ]
+  for (const [label, strip] of variants) {
+    const log = HostFactLog.fromTranscript({ entries: signedWith(strip) })
+    const res = evaluate(log, KEY)
+    assert.equal(res.confirmed, false, label)
+    assert.match(res.reason, /v8_host_clock_unplaced/, label)
+    const sealed = sealHostFactEvidence(log, KEY)
+    // The signatures still attest; only the timeline placement is missing.
+    assert.equal(sealed.claimed.size, 0, label)
+    const expected = REVOCATION_CHAIN.filter(e => !((strip(e).timestampMs ?? 0) > 0)).map(
+      e => e.exchangeId,
+    )
+    assert.deepEqual([...sealed.unplaced].sort(), expected.sort(), label)
+    // The projection never fabricates a stand-in stamp (neither `1` nor the seq).
+    for (const e of log.toHostSignedTranscript().entries ?? []) {
+      if (!expected.includes(e.exchangeId)) continue
+      assert.notEqual(e.timestampMs, 1, label)
+      assert.notEqual(e.timestampMs, e.seq, label)
+    }
+  }
+})
+
+test('C60-S8a review: an in-process exchange recorded without a host clock is unplaced; stamped ones are placed', () => {
+  const log = new HostFactLog()
+  log.recordExchange({
+    seq: 1,
+    exchangeId: 'u-none',
+    method: 'GET',
+    origin: ORIGIN,
+    pathAndQuery: '/a',
+    status: 200,
+  })
+  log.recordExchange({
+    seq: 2,
+    exchangeId: 'u-start',
+    method: 'GET',
+    origin: ORIGIN,
+    pathAndQuery: '/b',
+    status: 200,
+    startedAt: 4000,
+  })
+  assert.deepEqual([...sealHostFactEvidence(log, null).unplaced], ['u-none'])
+  const entry = (log.toHostSignedTranscript().entries ?? []).find(e => e.exchangeId === 'u-none')
+  assert.ok(entry)
+  assert.equal(Object.hasOwn(entry, 'timestampMs'), false)
+})

@@ -33,10 +33,15 @@ type HostFactAttestation =
   | { readonly kind: 'attested' }
   | { readonly kind: 'claimed'; readonly reason: HostFactClaimReason }
 
-/** A sealed host fact log: the view holds the attested exchanges; every other exchange is a claim. */
+/**
+ * A sealed host fact log: the view holds the attested exchanges; every other exchange is a claim. `unplaced` lists every
+ * exchange (attested or claimed) with no positive host clock stamp: it has no place on the timeline, so no consumer may
+ * hydrate it to a stand-in stamp that could tie or invert a strict `<` order check.
+ */
 export interface SealedHostFactEvidence {
   readonly view: EvidenceView
   readonly claimed: ReadonlyMap<string, Claimed<HostFactClaimReason>>
+  readonly unplaced: ReadonlySet<string>
 }
 
 const ATTESTED: HostFactAttestation = Object.freeze({ kind: 'attested' })
@@ -69,6 +74,10 @@ function assertNeverCustody(c: never): never {
   throw new TypeError(`unknown host fact log custody ${JSON.stringify(c)}`)
 }
 
+/** The `timestampMs` projection of `toHostSignedTranscript`, admitted only as a positive finite host clock stamp. */
+const isHostClockStamp = (stamp: number | undefined): boolean =>
+  typeof stamp === 'number' && Number.isFinite(stamp) && stamp > 0
+
 const responseWireBody = (raw: string | null): WireBody =>
   raw === null
     ? { kind: 'absent' }
@@ -92,7 +101,9 @@ export function sealHostFactEvidence(
   const epoch: TimelineEpoch = Object.freeze({ id: log.runId ?? 'host-fact-log' })
   const sealed: SealInputRequestedExchange[] = []
   const claimed = new Map<string, Claimed<HostFactClaimReason>>()
+  const unplaced = new Set<string>()
   log.orderedExchanges().forEach((fact, rank) => {
+    if (!isHostClockStamp(fact.timestampMs ?? fact.startedAt)) unplaced.add(fact.exchangeId)
     const attestation = attestationOf(log, fact.exchangeId, signingKey)
     if (attestation.kind === 'claimed') {
       claimed.set(fact.exchangeId, wrapClaim(attestation.reason))
@@ -119,7 +130,7 @@ export function sealHostFactEvidence(
       },
     })
   })
-  return Object.freeze({ view: sealLiveEvidenceView(sealed), claimed })
+  return Object.freeze({ view: sealLiveEvidenceView(sealed), claimed, unplaced })
 }
 
 /** An exchange a verdict may credit: sealed into the view, never a claim. */

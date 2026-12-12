@@ -650,6 +650,12 @@ function defaultV8FamilyHandler(
   // C60-S8a (D1): only host-attested exchanges credit. A rebuilt record without a verified source signature stays a
   // claim even under the keyless `host-verified-sig` fallback; it remains indexed so it can still veto.
   const sealed = sealHostFactEvidence(factLog, policy.signingKey || null)
+  // A record without a host clock stamp would hydrate to a stand-in stamp that ties strict `<` order checks: fail closed.
+  if (sealed.unplaced.size > 0)
+    return rejectV8(family, 'v8_host_clock_unplaced', {
+      rejectedBy: 'host_clock_unplaced',
+      unplacedExchangeIds: [...sealed.unplaced],
+    })
   const fallbackSig = opts?.fallbackSig ?? (policy.signingKey ? '' : 'host-verified-sig')
   const verifySignature: SignatureVerifier =
     opts?.verifySignature ??

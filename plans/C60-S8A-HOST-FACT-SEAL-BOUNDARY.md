@@ -47,7 +47,7 @@ custody. The existing test-only `sealOfflineSnapshotForTests` (`scripts/brand-re
 
 ## Verification
 
-- `tests/kernel-c60-s8a-seal-boundary.test.ts` (5 cases, <1 s). It covers the signed control, the keyless
+- `tests/kernel-c60-s8a-seal-boundary.test.ts` (7 cases, <1 s; 2 added by the review fix below). It covers the signed control, the keyless
   `host-verified-sig` bypass (`r305-c60-s8a-unsigned-host-verified-sig-fp`), the no-key / foreign-key / self-re-signed
   twins, in-process sealing with host-clock order, and `timestampMs` never falling back to `seq`.
 - Parity corpus: clean TP twin `r305-c60-s8a-signed-rebuilt-v8-terminal-twin-tp`. It has the same exchanges as
@@ -64,4 +64,18 @@ custody. The existing test-only `sealOfflineSnapshotForTests` (`scripts/brand-re
   per-record verifier. S8b seals them.
 - `pointerRef.verifySignature` (a caller-supplied verifier) still replaces the default verifier, credit gate included.
   No production caller sets it.
-- `v8-oracle-hydrate.ts` `posOrOne(timestampMs)` still turns a missing stamp into `1` on hydrated records (S9).
+- `v8-oracle-hydrate.ts` `posOrOne(timestampMs)` still exists (out of lease, S9). Since the review fix below, the
+  production v8 path rejects before hydration whenever a stamp is missing, so `posOrOne` never fills one in there.
+
+## R3-05 review fix: an unstamped exchange is unplaced, never stamped `1`
+
+Review finding on `d40b17a15`: once the `seq` fallback was removed, an exchange with no host clock stamp was hydrated to
+`1` by `posOrOne`. Two such records tie, so strict `<` order checks can loosen. Repro: a signed temporal-revocation chain
+with every stamp removed confirmed.
+
+Fix: `sealHostFactEvidence` now returns `unplaced`. It lists every exchange, attested or claimed, whose projected
+`timestampMs ?? startedAt` is not a positive finite host clock stamp. `defaultV8FamilyHandler` rejects with
+`v8_host_clock_unplaced` before hydrating while `unplaced` is non-empty. No stand-in stamp (`1` or `seq`) is ever
+created. Production recorders (`live-egress`, `prove-ws-fact`, `fromTranscriptStore`) always stamp `startedAt`, so live
+runs are unaffected. Pinned in `tests/kernel-c60-s8a-seal-boundary.test.ts` (inline: the parity harness stamps every
+exchange). The pinned cases are all stamps missing, one stamp missing, a zero stamp, and in-process unstamped records.
