@@ -11,10 +11,30 @@ export interface LabServiceHealthcheck {
   disabled?: boolean
 }
 
+/**
+ * A lowered Compose mount. Binds are repo-confined, read-only, symlink-free realpaths (minted by the shared
+ * `core/fs/scoped-path.ts` jail); named volumes are declared, driver-free, and lab-owned (run-labelled, reaped).
+ */
+export type LabServiceMount =
+  | { kind: 'bind'; source: string; target: string; readOnly: true }
+  | { kind: 'volume'; volume: string; target: string; readOnly: boolean }
+  | { kind: 'tmpfs'; target: string; sizeBytes: number | null; mode: string | null }
+
+/** Lowered Compose `build`: repo-relative POSIX context + context-relative Dockerfile, both jail-verified. */
+export interface LabServiceBuild {
+  context: string
+  dockerfile: string
+  args: Record<string, string>
+  target: string | null
+}
+
 export interface LabServiceSpec {
   name: string
   image?: string
   dockerfile?: string
+  build?: LabServiceBuild
+  mounts?: LabServiceMount[]
+  workingDir?: string
   startCommand?: string
   command?: string | string[]
   entrypoint?: string | string[]
@@ -49,6 +69,70 @@ export interface LabConfig {
   iastRuntime?: 'node' | 'python' | 'jvm' | 'generic'
   /** Repo-relative seed recipe bound to the lab; a seed-bound primary keeps its DB on a volume across patch rebuilds. */
   seedRecipe?: string
+}
+
+/** Typed lab boot failures; `code` is the stable machine contract, `message` the operator remediation. */
+export type LabBootErrorCode =
+  | 'LAB_BOOT_SPEC_TOO_LARGE'
+  | 'LAB_BOOT_SPEC_INVALID'
+  | 'LAB_START_COMMAND_REQUIRED'
+  | 'LAB_COMPOSE_NO_SERVICES'
+  | 'LAB_COMPOSE_DEPENDENCY_CYCLE'
+  | 'LAB_COMPOSE_PROFILE_DEPENDENCY'
+  | 'LAB_RESOURCE_INVALID'
+  | 'LAB_LOCKED_IMAGE_UNPINNED'
+
+export class LabBootError extends Error {
+  readonly code: LabBootErrorCode
+
+  constructor(code: LabBootErrorCode, message: string) {
+    super(`${code}: ${message}`)
+    this.name = 'LabBootError'
+    this.code = code
+  }
+}
+
+export type LabPrimaryServiceBasis =
+  | 'single_service'
+  | 'internal_port'
+  | 'dependency_sink'
+  | 'repo_build'
+  | 'listening_port'
+  | 'declaration_order'
+
+/** Lowering / clamping telemetry: every dropped directive and clamped resource is reported, never silent. */
+export type LabLoweringEvent =
+  | { kind: 'port_publish_dropped'; service: string; mapping: string }
+  | { kind: 'directive_dropped'; service: string | null; directive: string }
+  | { kind: 'service_profile_inactive'; service: string; profiles: string[] }
+  | { kind: 'primary_service_chosen'; service: string; basis: LabPrimaryServiceBasis }
+  | {
+      kind: 'resource_clamped'
+      service: string
+      field: 'memory_bytes' | 'nano_cpus' | 'pids'
+      requested: number
+      applied: number
+    }
+
+const BYTE_UNITS: Readonly<Record<string, number>> = {
+  '': 1,
+  b: 1,
+  k: 1024,
+  kb: 1024,
+  m: 1024 ** 2,
+  mb: 1024 ** 2,
+  g: 1024 ** 3,
+  gb: 1024 ** 3,
+}
+
+/** Docker byte size (`512m`, `1.5g`, `1048576`; a bare number is bytes) → bytes, or `null` when malformed. */
+export function parseLabByteSize(text: string): number | null {
+  const [, amount, unitText] = /^(\d+(?:\.\d+)?)\s*([a-z]*)$/i.exec(text.trim()) ?? []
+  const unitKey = (unitText ?? '').toLowerCase()
+  const unit = Object.hasOwn(BYTE_UNITS, unitKey) ? BYTE_UNITS[unitKey] : undefined
+  if (amount === undefined || unit === undefined) return null
+  const bytes = Math.round(Number(amount) * unit)
+  return Number.isSafeInteger(bytes) ? bytes : null
 }
 
 export type DockerRunner = (
@@ -172,30 +256,6 @@ export function validateEnvMap(env: Record<string, string> | undefined, context:
     if (FORBIDDEN_ENV_KEYS.has(key)) {
       throw new Error(`Forbidden unsafe environment variable key "${key}" rejected in ${context}.`)
     }
-  }
-}
-
-export function validateVolumeSpec(raw: unknown, serviceName: string): void {
-  const value =
-    typeof raw === 'string'
-      ? raw.trim()
-      : raw && typeof raw === 'object' && 'source' in raw
-        ? String((raw as Record<string, unknown>).source ?? '')
-        : String(raw ?? '')
-  if (!value) return
-  const hostSide = value.includes(':') ? value.split(':')[0] : value
-  const normalized = hostSide.trim()
-  // Allow only clean paths strictly inside sanitized /repos; reject all other host bind mounts or traversals.
-  if (
-    normalized.includes('..') ||
-    (normalized.startsWith('/') && !normalized.startsWith('/repos/') && normalized !== '/repos') ||
-    normalized.startsWith('.') ||
-    normalized.startsWith('~') ||
-    normalized.includes('docker.sock')
-  ) {
-    throw new Error(
-      `Forbidden unsafe volume bind mount "${value}" rejected on lab service "${serviceName}".`,
-    )
   }
 }
 

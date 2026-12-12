@@ -19,7 +19,6 @@ import {
   assertValidNonRootNumericUser,
   composeHealthcheckToSpec,
   validateEnvMap,
-  validateVolumeSpec,
 } from './runtime/lab/lab-proxy-spec.ts'
 import type { LabConfig, LabServiceSpec } from './runtime/lab/lab-proxy-spec.ts'
 
@@ -130,9 +129,9 @@ export function validateRawServiceObject(raw: Record<string, unknown>, fallbackN
         throw new Error(`Forbidden unsafe compose directive "${key}" rejected on lab service "${name}".`)
       }
     }
-    if (lower === 'volumes') {
-      const vols = Array.isArray(raw[key]) ? raw[key] as unknown[] : (raw[key] ? [raw[key]] : [])
-      for (const vol of vols) validateVolumeSpec(vol, name)
+    // Explicit service objects have no mount lowering; volumes lower only through the compose LabBootPlan.
+    if (lower === 'volumes' && raw[key] !== undefined && raw[key] !== null && !(Array.isArray(raw[key]) && raw[key].length === 0)) {
+      throw new Error(`Forbidden unsafe volume directive rejected on lab service "${name}": declare mounts in compose.`)
     }
   }
 
