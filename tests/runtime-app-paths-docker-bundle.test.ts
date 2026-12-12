@@ -26,6 +26,7 @@ const CRITICAL_RUNTIME_ASSETS: ReadonlyArray<{ rel: string; kind: 'file' | 'dir'
   { rel: 'src/server/parser-worker-entry.ts', kind: 'file' },
   { rel: 'src/server/runtime/sandbox/untrusted-compute-pool.ts', kind: 'file' },
   { rel: 'src/server/discovery/providers/phase0/untrusted-task-worker-entry.ts', kind: 'file' },
+  { rel: 'src/server/discovery/syntax/polyglot-parse-worker-entry.ts', kind: 'file' },
   { rel: 'worker/protocol.ts', kind: 'file' },
 ]
 
