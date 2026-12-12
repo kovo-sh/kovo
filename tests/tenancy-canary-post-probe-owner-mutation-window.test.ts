@@ -58,6 +58,8 @@ const WINDOW_PIN = 'bh90-fp-tenancy-post-probe-owner-delete-before-anon-control'
 const WIRE_PIN = 'bh90-fp-tenancy-wire-self-denial-off-object-body'
 const UNAUTH_PIN =
   'r305-bh90-review-tenancy-unauth-post-probe-owner-privatize-before-third-tenant-control-fp'
+const LEFT_EDGE_PIN =
+  'r305-bh90-review3-tenancy-owner-lockdown-overlaps-probe-before-anon-control-fp'
 const THIRD: Persona = {
   handle: 'member_c',
   role: 'member',
@@ -259,4 +261,24 @@ test('BH90 R3-05 review: the unauth private witness is bound to the probe state 
   const twin = run(order(load(UNAUTH_PIN), ids), { controls: ['third_same_object'] })
   assert.equal(sig(twin), 'confirmed')
   assert.equal(twin.evidence.controlExchangeId, 'third_same_object')
+})
+
+test('BH90 R3-05 review 3: an owner lockdown that completes before the probe but overlaps it voids the control', () => {
+  const c = load(LEFT_EDGE_PIN)
+  assert.equal(c.side, 'fp')
+  // Completion order: setup, lockdown (seq 2), prb (seq 3), anon; the probe was sent before the lockdown.
+  const overlap = {
+    setup: { seq: 1, sent: 1, done: 2 },
+    owner_lockdown: { seq: 2, sent: 4, done: 5 },
+    prb: { seq: 3, sent: 3, done: 6 },
+    anon_same_object: { seq: 4, sent: 7, done: 8 },
+  }
+  assert.equal(sig(run(c, { at: overlap })), 'tenancy_canary/missing_same_object_anon_control')
+  // Clean twin: the lockdown completed before the probe was sent.
+  const disjoint = {
+    ...overlap,
+    owner_lockdown: { seq: 2, sent: 3, done: 4 },
+    prb: { seq: 3, sent: 5, done: 6 },
+  }
+  assert.equal(sig(run(load(LEFT_EDGE_PIN), { at: disjoint })), 'confirmed')
 })

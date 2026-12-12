@@ -63,6 +63,22 @@
   write between the probe and E1, even a harmless session refresh, voids E1. Narrowing this to exact-target writes
   only would reopen the workspace-wide privatize FP that the round-1 pin covers.
 
+## R3-05 review (round 3)
+
+- Reviewer `claude-opus-5-5` (fresh session): APPROVE, no kernel change. Both kernel files only narrow: `probeStateBound`
+  removes control candidates and adds a final gate, and the wire change adds a `sameConcreteObject` conjunct plus a
+  `victimId`-required early `null` (no attestation, so the lexical veto decides). `victimId` is a required
+  `string | null` member of `AnchorWireControlQuery` (no optional seam field).
+- Bypass pin: `r305-bh90-review3-tenancy-owner-lockdown-overlaps-probe-before-anon-control-fp`
+  (`missing_same_object_anon_control`). It covers the left window edge: an owner workspace-wide lockdown whose response
+  lands before the probe's (so `seq` places it before the probe) but which was sent while the probe was in flight. On
+  main this confirmed. A seq-only window would still confirm it, so the pin needs host order (`TenancyPin.hostOrder`
+  in `tests/kernel-parity-pin.test.ts`). Clean twin (the lockdown finishes before the probe is sent) confirms.
+- Residual (P3, recall-neutral): the probe-to-control mutation set covers exact-target writes and victim-tenant
+  writes. A write by a non-victim actor that changes the object's state without naming its id (a cross-tenant
+  platform admin, or an alias or slug handle) is not in the set. This needs a principal model for such actors, so it
+  is not a minimal fix.
+
 ## Notes
 
 - The proof branch named in the brief (`agents/bh-proof-b523c3a40-6`) is not present in this worktree, so the
