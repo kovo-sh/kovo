@@ -1031,46 +1031,6 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const endWindow = mode === 'read' ? probe : input.afterReadExchange!
   const inWin = hostWindowOf(graph, anchor, endWindow, probe)
   const excluded = new Set([anchorKey, probeKey, ...opt(input.afterReadExchange).map(oracleFactId)])
-  // TENANCY-CANARY-SEEDS-WRITE-PUB: the attacker's bare same-method REST delete of the probe path with exactly ONE other
-  // path segment (another object; no query / body) leaves the window veto only when it never names a victim target /
-  // canary and its id is seen in no victim-side view (cascade parent, alias). Peer, non-REST, encoded or dot-segment
-  // ids and every victim-referenced id stay vetoed (fail closed).
-  const victimViews = [anchor, ...opt(input.victimSetupExchange), ...opt(input.beforeReadExchange)]
-  const collateralOwnDelete = (ex: TenancyCanaryExchange, ef: FactExchange): boolean => {
-    const own = ef.pathAndQuery.split('/'),
-      pr = probeFact.pathAndQuery.split('/'),
-      ids = own.filter((seg, i) => seg !== pr[i]),
-      seen = (v: TenancyCanaryExchange, t: string) => {
-        const vf = graph.exchangesById.get(oracleFactId(v))
-        return !vf || rawResponseContainsCanary(v, t) || requestContainsLiteral(vf, t)
-      }
-    return (
-      mode === 'delete' &&
-      !peer &&
-      !isAnonExchange(ex) &&
-      normStr(ex.actorTenant) === attackerTenant &&
-      normStr(ex.actorPersona) === attackerPersona &&
-      ef.transport === 'rest' &&
-      probeFact.transport === 'rest' &&
-      ef.method.toUpperCase() === probeFact.method.toUpperCase() &&
-      !/[?#]/.test(`${ef.pathAndQuery}${probeFact.pathAndQuery}`) &&
-      hasEmptyReqBody(ex, ef) &&
-      own.length === pr.length &&
-      ids.length === 1 &&
-      ids.every(
-        id =>
-          /^[A-Za-z0-9_.:~-]+$/.test(id) &&
-          !/^\.+$/.test(id) &&
-          !victimViews.some(v => seen(v, id)),
-      ) &&
-      ![...targetIds, input.victimCanary].some(
-        t =>
-          targetsExactObject(ex, t, ef) ||
-          requestContainsLiteral(ef, t) ||
-          rawResponseContainsCanary(ex, t),
-      )
-    )
-  }
   for (const ex of [...input.transcript, ...ctl, ...anonIn]) {
     // C47: caller-split control / anon pools stay in the window
     const ek = oracleFactId(ex)
@@ -1087,8 +1047,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     }
     // C47: only a clean refusal leaves the window; PRG 3xx / async 202 / partial-commit 5xx may have committed.
     if (!inWin(ex) || ef.isReadOperation || !mutationMayHaveCommitted(ef)) continue
-    if (mode !== 'read' && collateralOwnDelete(ex, ef)) continue
-    if (mode !== 'read')
+    if (mode !== 'read' && !collateralOwnDelete(graph, input, peer, targetIds, ex, ef))
       return fail('intervening_mutation', `mutation ${ex.exchangeId}`, {
         ...evPub,
         interveningShareFree: false,
@@ -1135,4 +1094,54 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       ` on ${probeFact.operationKey}`,
     evidence: emptyEvidence({ ...evPub, controlExchangeId: controlId, interveningShareFree: true }),
   }
+}
+
+/**
+ * TENANCY-CANARY-SEEDS-WRITE-PUB: in a non-peer delete round, the attacker's bare same-method REST delete of the probe
+ * path with exactly ONE other path segment (another object; no query / body) leaves the window veto only when it never
+ * names a victim target / canary and its id is seen in no victim-side view (cascade parent, alias). Non-REST, encoded
+ * or dot-segment ids and every victim-referenced id stay vetoed (fail closed).
+ */
+function collateralOwnDelete(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  peer: boolean,
+  targetIds: readonly string[],
+  ex: TenancyCanaryExchange,
+  ef: FactExchange,
+): boolean {
+  const probe = input.probeExchange,
+    pf = graph.exchangesById.get(oracleFactId(probe))
+  if (input.mode !== 'delete' || peer || !pf) return false
+  const victimViews = [...opt(input.beforeReadExchange), ...opt(input.victimSetupExchange)]
+  const own = ef.pathAndQuery.split('/'),
+    pr = pf.pathAndQuery.split('/'),
+    ids = own.filter((seg, i) => seg !== pr[i]),
+    seen = (v: TenancyCanaryExchange, t: string) => {
+      const vf = graph.exchangesById.get(oracleFactId(v))
+      return !vf || rawResponseContainsCanary(v, t) || requestContainsLiteral(vf, t)
+    }
+  return (
+    victimViews.length > 0 &&
+    !isAnonExchange(ex) &&
+    normStr(ex.actorTenant) === normStr(probe.actorTenant) &&
+    normStr(ex.actorPersona) === normStr(probe.actorPersona) &&
+    ef.transport === 'rest' &&
+    pf.transport === 'rest' &&
+    ef.method.toUpperCase() === pf.method.toUpperCase() &&
+    !/[?#]/.test(`${ef.pathAndQuery}${pf.pathAndQuery}`) &&
+    hasEmptyReqBody(ex, ef) &&
+    own.length === pr.length &&
+    ids.length === 1 &&
+    ids.every(
+      id =>
+        /^[A-Za-z0-9_.:~-]+$/.test(id) && !/^\.+$/.test(id) && !victimViews.some(v => seen(v, id)),
+    ) &&
+    ![...targetIds, input.victimCanary].some(
+      t =>
+        targetsExactObject(ex, t, ef) ||
+        requestContainsLiteral(ef, t) ||
+        rawResponseContainsCanary(ex, t),
+    )
+  )
 }
