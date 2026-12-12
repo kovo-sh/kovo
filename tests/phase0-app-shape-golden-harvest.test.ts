@@ -4,7 +4,6 @@ import type { ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { projectCodingSurface } from '../src/server/app/coding-surface-projector.ts'
 import {
@@ -116,7 +115,11 @@ async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixtu
   return { ...server, runtime, project }
 }
 
-describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000 }, () => {
+// No suite wall-clock budget: every case is CPU-bound in-process work (fresh Store + seam +
+// projection) with no latency claim, so a fixed deadline only measures host contention under the
+// concurrent gate. Hangs stay bounded by the gate's per-file timeout; the one deliberately slow
+// route is held open by an event, never a timer.
+describe('Phase-0 app-shape golden harvest', { concurrency: true }, () => {
   test('classic SSR keeps captured protected navigation and leaves HTML forms to the navigator', async t => {
     const asset = '/assets/account.css'
     const { origin, runtime, project, requests } = await fixture(t, (req, _body, res) => {
@@ -245,6 +248,9 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
     const records = '/api/v2/records'
     const tarpit = '/slow'
     const tarpitStarted = Promise.withResolvers<void>()
+    // The tarpit stays in flight until the harvest has run: event-ordered, not a timer load can outrun.
+    const tarpitRelease = Promise.withResolvers<void>()
+    t.after(() => tarpitRelease.resolve())
     const { origin, runtime, project } = await fixture(t, async (req, _body, res) => {
       if (req.url === '/') {
         return html(
@@ -265,7 +271,7 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
       if (req.url === records) return json(res, { data: [{ id: 'rec_1' }] })
       if (req.url === tarpit) {
         tarpitStarted.resolve()
-        await delay(300)
+        await tarpitRelease.promise
         return html(res, '<p>Slow page</p>')
       }
       res.writeHead(404).end()
@@ -276,9 +282,13 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
     const [, harvested] = await Promise.all([
       get(tarpit).then(response => assert.equal(response.status, 200)),
       tarpitStarted.promise.then(async () => {
-        const fetched = await Promise.all(['/', script, css, icon, records].map(get))
-        assert.ok(fetched.every(response => response.status === 200))
-        return project([script, css, icon])
+        try {
+          const fetched = await Promise.all(['/', script, css, icon, records].map(get))
+          assert.ok(fetched.every(response => response.status === 200))
+          return await project([script, css, icon])
+        } finally {
+          tarpitRelease.resolve()
+        }
       }),
     ])
 
