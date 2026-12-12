@@ -30,6 +30,7 @@ lane applies.
   R3-05 review #2 showed that an untraced value alone cannot tell an out-of-band grant from a client mutation id, a
   client tag, or a followed principal's known address. A follow, subscribe or join only adds the victim's content to
   R. The attacker's own self is never replaced.
+
 - **`identity_binding` zero-consent custody** (replaces the consent wordlist loop). Every non-attacker exchange must
   be one of:
   - a host-ledger canary mint (`graph.mintedCanaries`: its own actor's recorded mint exchange carrying the value);
