@@ -104,6 +104,8 @@ interface ParityExchange {
   actorRoleLabel?: string
   emittedCapabilities?: string[]
   consumedCapabilities?: string[]
+  /** Host Layer-1 derivation attestations (`derived_crypto_binding` witness input). */
+  cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
   /** Derived (capability-sealed) credential handle (`cap:hop_<id>:<slot>`) this exchange authenticated with. */
   actorCapability?: string
   /** Persona that MINTED `actorCapability` (its role label is inherited by the capability actor, as in production). */
@@ -641,6 +643,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
       cleanSession: true,
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
+      ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
     }
     const base: HostTranscriptEntry = { exchangeId: ex.id, step, ...extra }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
@@ -1035,8 +1038,8 @@ test('path parity [verifyCompositeReceipt]: multi-hop TP confirms and stub/R3 FP
     const derivedOrigin = deriveSignedTerminalOrigin(receipt, entries)
     if (c.composite?.omitTerminalExchangeId) {
       assert.equal(receipt.terminalImpact.terminalExchangeId, undefined, `${c.id} must omit explicit terminalExchangeId`)
-      assert.equal(compRes.confirmed, true)
-      assert.equal(derivedOrigin, origin)
+      assert.equal(compRes.confirmed, c.expected.confirmed)
+      if (c.expected.confirmed) assert.equal(derivedOrigin, origin)
     }
 
     // R3-C-5: Also cross-check direct terminalOracleRegistry evaluation when fixture specifies v8OracleInput

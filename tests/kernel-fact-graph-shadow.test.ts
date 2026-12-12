@@ -67,7 +67,7 @@ interface Exchange {
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
-  consumedCapabilities?: string[]; actorCapability?: string
+  consumedCapabilities?: string[]; actorCapability?: string; cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
   wireCredentialProvenance?: WireCredentialProvenance
 }
@@ -253,6 +253,7 @@ function legacyCompositeConfirmed(c: CorpusCase): boolean {
       actorRoleLabel: ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (p?.roleLabel ?? null), cleanSession: true,
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
+      ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
   })

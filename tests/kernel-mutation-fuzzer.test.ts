@@ -36,7 +36,7 @@ interface Exchange {
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
-  consumedCapabilities?: string[]; oobToken?: string; oobHit?: boolean
+  consumedCapabilities?: string[]; oobToken?: string; oobHit?: boolean; cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
   executedSentinels?: string[]
   wireCredentialProvenance?: WireCredentialProvenance
 }
@@ -90,6 +90,7 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
       ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
+      ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
     }
     return { ...entry, hostSignature: signHostRecord(entry, SIGNING_KEY) }
   })

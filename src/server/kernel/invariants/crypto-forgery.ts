@@ -18,6 +18,8 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type {
   CausalEdgeBinding,
+  CompositeProofReceipt,
+  HopReceipt,
   HostSignableRecord,
   HostTranscriptEntry,
 } from '../../composite-receipt.ts'
@@ -33,7 +35,7 @@ import {
   readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
-import { protocolOperationsAgree } from './victim-setup-idor.ts'
+import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-setup-idor.ts'
 
 const SHA256_RE = /^[0-9a-f]{64}$/
 const isFiniteTs = (ts: unknown): ts is number =>
@@ -72,6 +74,56 @@ export interface DerivedCryptoSource {
 export type DerivedCryptoBindingWitness =
   | { readonly ok: true; readonly reason: string; readonly evidence: Record<string, unknown> }
   | { readonly ok: false; readonly reason: string }
+
+/**
+ * The one destination binder for causal edges (`value_binding`, `derived_crypto_binding`): the toHop's cited execution
+ * arms (probe or setup; probe only on the terminal hop), never a control arm or ablation replay, optionally pinned to
+ * the edge's declared `targetExchangeId`. A row the terminal probe did not send can never stand in as the edge target.
+ */
+export const edgeTargetEntries = (
+  toHop: Pick<HopReceipt, 'exchangeIds'>,
+  byId: ReadonlyMap<string, HostTranscriptEntry>,
+  isTermTo: boolean,
+  targetId?: string,
+): HostTranscriptEntry[] =>
+  toHop.exchangeIds
+    .filter(id => !targetId || id === targetId)
+    .map(id => byId.get(id)!)
+    .filter(
+      e =>
+        (e.step.arm === 'probe' || (!isTermTo && e.step.arm === 'setup')) &&
+        e.replayAttempt !== 'ablation_control',
+    )
+
+/**
+ * The composite confirmation context's terminal exchange, the one authoritative resolver: the declared
+ * `terminalExchangeId`, else the terminal hop's last protocol-succeeding probe (2xx semantic denials never qualify).
+ */
+export const receiptTerminalExchange = (
+  ti: Pick<CompositeProofReceipt['terminalImpact'], 'terminalExchangeId'>,
+  termHop: Pick<HopReceipt, 'exchangeIds'>,
+  byId: ReadonlyMap<string, HostTranscriptEntry>,
+): HostTranscriptEntry | undefined =>
+  ti.terminalExchangeId
+    ? byId.get(ti.terminalExchangeId)
+    : [...termHop.exchangeIds]
+        .reverse()
+        .map(id => byId.get(id)!)
+        .find(e => e.step.arm === 'probe' && isProtocolSucceedingEntry(e))
+/**
+ * `derived_crypto_binding` destination. Into the terminal hop the edge waives the clean-denied-control requirement, so
+ * it binds only the context's terminal exchange; when none resolves there is no target (fail closed).
+ */
+export function derivedCryptoEdgeTargets(
+  receipt: Pick<CompositeProofReceipt, 'terminalImpact'>,
+  toHop: Pick<HopReceipt, 'exchangeIds'>,
+  byId: ReadonlyMap<string, HostTranscriptEntry>,
+  isTermTo: boolean,
+): HostTranscriptEntry[] {
+  if (!isTermTo) return edgeTargetEntries(toHop, byId, false)
+  const termId = receiptTerminalExchange(receipt.terminalImpact, toHop, byId)?.exchangeId
+  return termId ? edgeTargetEntries(toHop, byId, true, termId) : []
+}
 
 /**
  * Layer-1 `derived_crypto_binding` witness: some `toEntries` exchange carries a host attestation deriving its artifact
