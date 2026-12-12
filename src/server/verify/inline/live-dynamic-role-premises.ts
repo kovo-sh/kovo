@@ -160,6 +160,10 @@ function pathSegs(raw: string): string[] {
   return out
 }
 
+/** `sib` is an ancestor-or-self path prefix of `probe` (the REST sibling tiers' shared structural precondition). */
+const isAncestorPrefix = (sib: readonly string[], probe: readonly string[]): boolean =>
+  sib.length > 0 && sib.length <= probe.length && sib.every((s, i) => s === probe[i])
+
 function samePathAndQueryStr(a: string, b: string): boolean {
   const canon = (s: string) => {
     const clean = s.split('#')[0] ?? '',
@@ -485,6 +489,14 @@ export function resolveLiveDynamicRolePremise(
     if (depth > furthest.depth) Object.assign(furthest, { depth, reason })
     return []
   }
+  // Deepest liveness miss of an ancestor-prefix witness: one post-denial active-session read from eligibility.
+  const prefixMiss = { depth: -1, reason: null as DynamicPremiseUnresolvedReason | null }
+  const livenessMiss = (w: LiveDynamicDenialWitness, depth: 3 | 4): [] => {
+    const reason = depth === 3 ? 'missing_member_active_exchange' : 'missing_actor_subject'
+    if (depth > prefixMiss.depth && isAncestorPrefix(pathSegs(w.pathAndQuery), probeSegs))
+      Object.assign(prefixMiss, { depth, reason })
+    return failAt(depth, reason)
+  }
   const roundAlive = roundAliveCandidates(input, probeOrigin, probeActor, tenant)
   const eligible = witnesses.flatMap((w): EligibleWitness[] => {
     if (normOrigin(w.origin) !== probeOrigin || norm(w.tenant) !== tenant)
@@ -532,8 +544,7 @@ export function resolveLiveDynamicRolePremise(
         },
       ]
     }
-    if (!ledgerAlive && roundAlive.length === 0) return failAt(3, 'missing_member_active_exchange')
-    return failAt(4, 'missing_actor_subject')
+    return livenessMiss(w, ledgerAlive || roundAlive.length > 0 ? 4 : 3)
   })
   if (eligible.length === 0) return unresolvedOutcome(furthest.reason)
   // First sibling-shape check that failed across eligible witnesses (diagnostic only).
@@ -771,5 +782,10 @@ export function resolveLiveDynamicRolePremise(
       aliveSource: e.aliveSource,
     }
   }
-  return unresolvedOutcome(shape.first ?? 'sibling_collection_missing_probe_id')
+  // An off-prefix eligible witness never masks the deeper liveness miss of the best ancestor-prefix witness.
+  const shapeMiss = shape.first ?? 'sibling_collection_missing_probe_id'
+  const masked =
+    shapeMiss === 'sibling_path_not_prefix' &&
+    !eligible.some(e => isAncestorPrefix(pathSegs(e.w.pathAndQuery), probeSegs))
+  return unresolvedOutcome((masked ? prefixMiss.reason : null) ?? shapeMiss)
 }
