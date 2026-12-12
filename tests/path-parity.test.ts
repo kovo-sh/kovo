@@ -106,6 +106,8 @@ interface ParityExchange {
   consumedCapabilities?: string[]
   /** Host Layer-1 derivation attestations (`derived_crypto_binding` witness input). */
   cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
+  /** Host replay attempt tag (`ablation_control` replays are never causal-edge targets). */
+  replayAttempt?: HostTranscriptEntry['replayAttempt']
   /** Derived (capability-sealed) credential handle (`cap:hop_<id>:<slot>`) this exchange authenticated with. */
   actorCapability?: string
   /** Persona that MINTED `actorCapability` (its role label is inherited by the capability actor, as in production). */
@@ -649,6 +651,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
       ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
+      ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
     }
     const base: HostTranscriptEntry = { exchangeId: ex.id, step, ...extra }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })

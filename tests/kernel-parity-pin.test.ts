@@ -50,6 +50,7 @@ interface Exchange {
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
   consumedCapabilities?: string[]; actorCapability?: string; cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
+  replayAttempt?: HostTranscriptEntry['replayAttempt']
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
   /** Broker-observed wire credential provenance (H-14) the host would sign onto this exchange. */
   wireCredentialProvenance?: WireCredentialProvenance
@@ -142,6 +143,7 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
       ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
+      ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
   })
