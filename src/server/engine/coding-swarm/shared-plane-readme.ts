@@ -9,6 +9,7 @@ import { basename, join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import { REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
+import { ENTRYPOINT_SINK_INDEX_DOC } from '../../discovery/surface-entrypoint-sink-index.ts'
 import { WORKER_SHARED_MOUNT_TARGET } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import {
   SHARED_BUNDLES_INDEX_FILE,
@@ -86,6 +87,15 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'white-box runs only: the repository topology digest',
     schema: 'markdown tree / one repo-relative path per line',
     oneLiner: "rg -n 'route|controller' repo-files.txt",
+  },
+  {
+    path: ENTRYPOINT_SINK_INDEX_DOC,
+    writer:
+      'white-box runs only: the session static pass, an advisory entrypoint -> guard -> id-reference -> sink index ' +
+      '(syntax projection, never evidence; a trailing truncated row counts rows past the byte budget)',
+    schema:
+      "{kind: 'entrypoint'|'guard'|'unguarded_sibling'|'id_refs'|'sink'|'truncated', at, symbol, ...kind fields}",
+    oneLiner: `jq -c 'select(.kind == "entrypoint" and .unguardedAmongGuarded) | [.at, .hint]' ${ENTRYPOINT_SINK_INDEX_DOC}`,
   },
   {
     path: 'external-report[.<ext>]',
