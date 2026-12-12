@@ -29,6 +29,9 @@
 #                                        # (scripts/lib/preflight-test-select.ts; KOVO_PREFLIGHT_TEST_BUDGET_MS,
 #                                        # KOVO_PREFLIGHT_SKIP_TESTS=1 opts out); NO vite build. Never
 #                                        # authoritative: merge-stream.sh always runs the full gate.
+#   scripts/worker-gate.sh --preflight --defer-unwired  # (or KOVO_GATE_DEFER_UNWIRED=1) cutover preflight: an
+#                                        # unwired-export FAIL is a WARN; ignored on a main base / merge gate
+#   scripts/worker-gate.sh [--preflight] [--defer-unwired] --print-unwired-policy  # print UNWIRED_POLICY; exit 0
 #   KOVO_GATE_FULL=1 scripts/worker-gate.sh  # forces full fast gate (disables narrow scoping)
 #   KOVO_GATE_TSC_CACHE=<file>   # shared incremental typecheck cache
 #                                # (default: ${KOVO_TSC_CACHE_DIR:-$HOME/.cache/kovo}/gate-tsc.tsbuildinfo)
@@ -76,6 +79,8 @@ PRINT_STATIC_CHECKS=0
 PRINT_PARALLELISM=0
 PREFLIGHT=0
 PRINT_PRIORITY=0
+DEFER_UNWIRED=0; [[ "${KOVO_GATE_DEFER_UNWIRED:-0}" == "1" ]] && DEFER_UNWIRED=1
+PRINT_UNWIRED_POLICY=0
 SLICE_ARGS=()
 GATE_SHARD=""
 SHARD_FILES_CSV=""
@@ -92,6 +97,8 @@ while [[ $# -gt 0 ]]; do
     --print-static-checks) PRINT_STATIC_CHECKS=1; shift;;
     --print-parallelism) PRINT_PARALLELISM=1; shift;;
     --print-priority) PRINT_PRIORITY=1; shift;;
+    --defer-unwired) DEFER_UNWIRED=1; shift;;
+    --print-unwired-policy) PRINT_UNWIRED_POLICY=1; shift;;
     --shard) GATE_SHARD="${2:?--shard requires <k>/<n>}"; shift 2;;
     --shard-files) SHARD_FILES_CSV="${2:?--shard-files requires <csv>}"; shift 2;;
     -h|--help) sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0;;
@@ -103,6 +110,18 @@ if (( PREFLIGHT == 1 )) && (( FULL == 1 || ${#SLICE_ARGS[@]} > 0 )); then
   echo "worker-gate: --preflight cannot be combined with --full or a targeted slice" >&2
   exit 2
 fi
+# CUTOVER-UNWIRED-DEFER (scripts/lib/dispatch-preflight.mts deferUnwiredForTarget): kovo-dispatch defers check-unwired
+# for non-main --target-branch preflights. Honored ONLY under --preflight, outside a merge gate, on a non-main base, so
+# every main merge and --promote-main (merge-stream.sh, never --preflight) keeps the strict 0-new-unwired ratchet.
+UNWIRED_POLICY="strict"
+if (( DEFER_UNWIRED == 1 )); then
+  if (( PREFLIGHT == 0 )); then UNWIRED_POLICY="strict (defer ignored: not --preflight)"
+  elif [[ -n "${KOVO_MERGE_STREAM_BASE:-}" ]]; then UNWIRED_POLICY="strict (defer ignored: merge gate)"
+  elif [[ "${KOVO_GATE_BASE_REF:-main}" =~ ^(refs/heads/|refs/remotes/origin/|origin/)?main$ ]]; then
+    UNWIRED_POLICY="strict (defer ignored: main base)"
+  else UNWIRED_POLICY="deferred"; fi
+fi
+if (( PRINT_UNWIRED_POLICY == 1 )); then echo "UNWIRED_POLICY $UNWIRED_POLICY"; exit 0; fi
 # GATE-CPU-PRIORITY: an advisory --preflight re-execs ONCE under `nice -n 10` + `ionice -c 3` (idle I/O) so merge gates
 # on the train's critical path get the CPU first; merge-batch and other non-preflight gates keep normal priority.
 # KOVO_GATE_PRIORITY_SET=1 (exported by every gate run) means the gate tree's priority is already decided: the niced
@@ -130,6 +149,7 @@ if (( PREFLIGHT == 1 )) && [[ "${KOVO_GATE_PRIORITY_SET:-0}" != "1" ]]; then
   (( ${#PRIORITY_ARGV[@]} > 0 )) && exec "${PRIORITY_ARGV[@]}" "${PRIORITY_REEXEC[@]}"
 fi
 export KOVO_GATE_PRIORITY_SET=1
+unset KOVO_GATE_DEFER_UNWIRED # resolved above; nested fixture gates never inherit the deferral
 SHARD_K=1
 if [[ -n "$GATE_SHARD" ]]; then
   [[ "$GATE_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] <= BASH_REMATCH[2] )) \
@@ -762,6 +782,7 @@ echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=
 [[ -z "$GATE_SHARD" ]] || echo "worker-gate shard: ${GATE_SHARD} (static/tsc/unwired run only on shard 1)"
 if (( PREFLIGHT == 1 )); then
   echo "preflight=1 (static + trailer + tsc + unwired + affected fast suites; vite build skipped; NOT a merge gate)"
+  [[ "$UNWIRED_POLICY" == strict ]] || echo "worker-gate: UNWIRED_POLICY ${UNWIRED_POLICY}"
   echo "worker-gate: PREFLIGHT_TESTS=${PREFLIGHT_TEST_MODE} run=${#SCOPED_TEST_FILES[@]}" \
     "deferred=$(( PREFLIGHT_DEFERRED_COUNT + PREFLIGHT_BUILD_DEFERRED )) (budget ${PREFLIGHT_DEFERRED_COUNT}," \
     "build-consumer ${PREFLIGHT_BUILD_DEFERRED}) — ${PREFLIGHT_TEST_REASON}"
@@ -1297,6 +1318,10 @@ else
     echo "ABORTED (fail-fast): unwired-export ratchet did not finish within ${FAILFAST_GRACE_S}s of the first failure (${FAILFAST_REASON})" >&2
     fail=1
     phase_record ABORTED "unwired-export ratchet" "$GATE_LOG_DIR/unwired.log" "$GATE_LOG_DIR/unwired.rc.t"
+  elif (( unwired_rc != 0 )) && [[ "$UNWIRED_POLICY" == deferred ]]; then
+    echo "DEFERRED: unwired-export ratchet failed; cutover preflight defers it to --promote-main's strict gate" >&2
+    phase_record WARN "unwired-export ratchet (deferred to --promote-main)" "$GATE_LOG_DIR/unwired.log" \
+      "$GATE_LOG_DIR/unwired.rc.t"
   elif (( unwired_rc != 0 )); then
     echo "FAILED: unwired-export ratchet (node scripts/check-unwired.ts)" >&2
     fail=1
