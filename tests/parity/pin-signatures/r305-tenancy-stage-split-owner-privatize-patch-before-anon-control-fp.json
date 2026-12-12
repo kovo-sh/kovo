@@ -1,0 +1,4 @@
+{
+  "id": "r305-tenancy-stage-split-owner-privatize-patch-before-anon-control-fp",
+  "signature": "tenancy_canary/missing_same_object_anon_control"
+}
