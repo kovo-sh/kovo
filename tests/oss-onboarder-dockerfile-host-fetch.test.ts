@@ -123,7 +123,12 @@ test('buildLabImageBuildArgs fails closed on a rejected Dockerfile and runs clea
     writeFileSync(dockerfile, 'FROM node:24-slim\nADD https://example.com/x.tgz /x\n')
     assert.throws(
       () =>
-        buildLabImageBuildArgs({ dockerfile, imageName: 'kovo-lab-img-x:local', contextDir: dir }),
+        buildLabImageBuildArgs({
+          dockerfile,
+          imageName: 'kovo-lab-img-x:local',
+          contextDir: dir,
+          runId: 'run-build-1',
+        }),
       /line 2: remote_add_source/,
     )
     writeFileSync(
@@ -134,17 +139,36 @@ test('buildLabImageBuildArgs fails closed on a rejected Dockerfile and runs clea
       dockerfile,
       imageName: 'kovo-lab-img-x:local',
       contextDir: dir,
+      runId: 'run-build-1',
     })
     assert.equal(args[0], '--config')
     const configDir = args[1] ?? ''
     assert.equal(args[2], 'build')
     assert.deepEqual(args.slice(3, 6), ['--pull=false', '--network', 'none'])
     assert.equal(readFileSync(join(configDir, 'config.json'), 'utf8'), '{"auths":{}}\n')
+    // Crash recovery discovers a built image only by its run label; the cache label is pinned off.
+    const labels = args.flatMap((a, i) => (args[i - 1] === '--label' ? [a] : []))
+    assert.deepEqual(labels, ['dev.kovo.lab=1', 'dev.kovo.run=run-build-1', 'dev.kovo.cache=0'])
+    assert.ok(
+      args.indexOf('--label') < args.indexOf('--'),
+      'labels are build flags, not context args',
+    )
+    assert.throws(
+      () =>
+        buildLabImageBuildArgs({
+          dockerfile,
+          imageName: 'kovo-lab-img-x:local',
+          contextDir: dir,
+          runId: 'run=x --label y',
+        }),
+      /Invalid lab run id/,
+    )
     // Re-used while pristine; re-minted once tampered with (e.g. a `docker login` against it).
     const again = buildLabImageBuildArgs({
       dockerfile,
       imageName: 'kovo-lab-img-x:local',
       contextDir: dir,
+      runId: 'run-build-1',
     })
     assert.equal(again[1], configDir)
     writeFileSync(
@@ -155,6 +179,7 @@ test('buildLabImageBuildArgs fails closed on a rejected Dockerfile and runs clea
       dockerfile,
       imageName: 'kovo-lab-img-x:local',
       contextDir: dir,
+      runId: 'run-build-1',
     })
     assert.notEqual(reminted[1], configDir)
     assert.equal(existsSync(configDir), false)

@@ -383,7 +383,7 @@ export class LabRunner extends LabRunnerBase {
       ])
       // Builds are air-gapped (`--network none`); the scan runtime is always the per-run `--internal` bridge.
       await this.docker(
-        buildLabImageBuildArgs({ dockerfile: dockerfileFull, imageName, contextDir: sanitizedRepoDir }),
+        buildLabImageBuildArgs({ dockerfile: dockerfileFull, imageName, contextDir: sanitizedRepoDir, runId }),
         buildSignal,
       )
       builtImage = true
