@@ -1,0 +1,36 @@
+import type { OracleRejectCodes } from './types.ts'
+
+/** `economic_conservation` oracle reject codes (`kernel/oracles/conservation.ts`). */
+export const CONSERVATION_REJECT_CODES: OracleRejectCodes = {
+  registry: 'conservation',
+  kernel: {
+    // C23 W0 conservation / temporal-revocation oracles: a missing twin / control, or a scheduling artifact (non-concurrent
+    // burst, interleaved windows, unexcluded intervening writes), is retryable host-suppliable evidence, never a refutation.
+    intervening_mutations_not_excluded: 'flash_suppliable',
+    missing_serial_twin: 'flash_suppliable',
+    missing_concurrent_burst: 'flash_suppliable',
+    burst_not_concurrent: 'flash_suppliable',
+    twin_windows_interleave: 'flash_suppliable',
+    invalid_leaf_path: 'integrity',
+    twin_size_out_of_bounds: 'integrity',
+    read_surface_mismatch: 'integrity',
+    twin_workload_mismatch: 'integrity',
+    mutation_is_read_surface: 'integrity',
+    // BH6-C23: cross-persona conservation reads / a revocation event not bound to the replayed principal are mis-bound evidence.
+    read_binding_mismatch: 'integrity',
+  },
+  host: {},
+  refuted: {
+    async_mutation_unsettled: true,
+    burst_conserved: true,
+    burst_delta_not_unit_multiple: true,
+    burst_delta_outside_admitted_range: true,
+    burst_insufficient_successes: true,
+    conservation_leaf_missing_or_non_numeric: true,
+    serial_twin_no_success: true,
+    serial_twin_no_unit_effect: true,
+    serial_twin_unreconciled: true,
+    twins_start_state_mismatch: true,
+    unattributed_heterogeneous_commits: true,
+  },
+}
