@@ -6,11 +6,13 @@
  * B < N < T with no non-denied exchange between N and T) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
  * never appears on another principal's exchange. No non-attacker exchange inside the B..R window and no victim / third-party
  * consent anywhere targeting the attacker or T's operation.
+ * C-DENIED-COMMIT: a write T answered 401 / 403 confirms only as a committed side effect (`deniedCommitReject`).
  */
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import {
   hasReflectionInRequest,
   isHttp2xx,
+  isHttpAuthDenied,
   isHttpDeniedOrNotFound,
   isNotFoundOutcome,
 } from '../fact-graph/predicates.ts'
@@ -277,6 +279,55 @@ function verdict(
 const reject = (stage: string, reason: string, ctx?: Ctx): AuthStateMachineVerdict =>
   verdict(false, stage, reason, ctx)
 
+/**
+ * C-DENIED-COMMIT (partial-handler bug: the write commits, then a later check answers 401 / 403). A denied write T
+ * confirms only when ALL hold, else the reject stage: (a) R reuses B's credential (a denial never attests a rotation);
+ * (b) a pre-state readback M (B's exact request under B's credential, bound to B's operation, distinct from B / R) lies
+ * strictly after N and before T on host spans and is still denied (N did not commit; the state held up to T); (c) R
+ * (strictly after T) is a clean 2xx (checked by the caller); (d) zero intervening exchange of any actor in the M..R
+ * window but T — denied or not (a denied write may commit too) — except attacker inert reads, and no pending async job
+ * stub of any actor issued before R. A 401 / 403 that blocked
+ * the write leaves R denied (`readback_not_ok`).
+ */
+function deniedCommitReject(
+  graph: EvidenceFactGraph,
+  b: FactExchange,
+  n: FactExchange,
+  t: FactExchange,
+  r: FactExchange,
+): string | null {
+  if (credKey(b) !== credKey(r)) return 'denied_commit_credential_rotated'
+  // R3-05: an async job stub of any actor issued before R (even before B) may land its effect inside M..R.
+  if (graph.exchanges.some(x => x !== t && x.isJobStub && !precedes(r, x)))
+    return 'denied_commit_intervening_mutation'
+  const sig = requestSig(b, '\u0000', CRED_SET)
+  const pre = graph.exchanges.filter(
+    m =>
+      m !== b &&
+      m !== r &&
+      m.canonicalActor === b.canonicalActor &&
+      credKey(m) === credKey(b) &&
+      sameShape(b, m) &&
+      requestSig(m, '\u0000', CRED_SET) === sig &&
+      bindEvidence([operationRequirement(b, m)]).bound &&
+      precedes(n, m) &&
+      precedes(m, t) &&
+      !isCleanOk(m) &&
+      isAuthzDenied(m),
+  )
+  if (pre.length === 0) return 'denied_commit_prestate_unwitnessed'
+  const isolated = (m: FactExchange): boolean =>
+    !graph.exchanges.some(
+      x =>
+        x !== m &&
+        x !== t &&
+        x !== r &&
+        mayLieInWindow(x, m, r, [t]) &&
+        !(x.canonicalActor === b.canonicalActor && isInertRead(graph, x)),
+    )
+  return pre.some(isolated) ? null : 'denied_commit_intervening_mutation'
+}
+
 export function evaluateAuthStateMachineOracle(
   input: AuthStateMachineInput,
 ): AuthStateMachineVerdict {
@@ -342,14 +393,20 @@ export function evaluateAuthStateMachineOracle(
   if (!r.isReadOperation) return reject('readback_not_read', 'readback is not a read', ctx)
   if (!isCleanOk(r)) return reject('readback_not_ok', 'readback not a clean 2xx', ctx)
 
-  // Transition succeeded with the flawed parameter; paired control (same op, without it) failed.
+  // Transition succeeded with the flawed parameter (or C-DENIED-COMMIT: a denied write whose effect R shows committed);
+  // paired control (same op, without it) failed.
+  const deniedWrite = !t.isReadOperation && isHttpAuthDenied(t.status)
   if (
+    !deniedWrite &&
     !isHttp2xx(t.status) &&
     !(typeof t.status === 'number' && t.status >= 300 && t.status < 400)
   ) {
     return reject('transition_not_successful', 'transition not 2xx/3xx', ctx)
   }
-  if (t.hasTypedDenialError || (isHttp2xx(t.status) && t.semanticOutcome !== 'ok')) {
+  if (
+    !deniedWrite &&
+    (t.hasTypedDenialError || (isHttp2xx(t.status) && t.semanticOutcome !== 'ok'))
+  ) {
     return reject('transition_not_successful', 'transition carries a denial or soft-200 error', ctx)
   }
   // Attacker-held (raw or percent-encoded), memoized over per-exchange facts computed once: (a) contains a strong attacker
@@ -561,10 +618,15 @@ export function evaluateAuthStateMachineOracle(
       }
     }
   }
+  const committed = deniedWrite ? deniedCommitReject(graph, b, n, t, r) : null
+  if (committed)
+    return reject(committed, 'denied transition lacks an isolated committed-state witness', ctx)
   return verdict(
     true,
     null,
-    'denied baseline became authorized only via the flawed transition parameter',
+    deniedWrite
+      ? 'denied write committed: pre-state readback denied, readback authorized, no intervening exchange'
+      : 'denied baseline became authorized only via the flawed transition parameter',
     ctx,
   )
 }
