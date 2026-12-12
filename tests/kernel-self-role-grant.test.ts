@@ -305,7 +305,7 @@ interface C59Pin {
 }
 describe('C59 self role grant: parity corpus c59Pins', () => {
   const cases = readdirSync(CORPUS_DIR)
-    .filter(f => f.startsWith('r305-c59-') && f.endsWith('.json'))
+    .filter(f => f.startsWith('r305-c59-self-grant-') && f.endsWith('.json'))
     .map(
       f =>
         JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as { id: string; c59Pins: C59Pin[] },

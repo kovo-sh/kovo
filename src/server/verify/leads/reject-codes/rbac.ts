@@ -1,6 +1,9 @@
 import type { OracleRejectCodes } from './types.ts'
 
-/** `intra_tenant_rbac` oracle reject codes (`kernel/oracles/intra-tenant-rbac*.ts`). */
+/**
+ * `intra_tenant_rbac` oracle reject codes (`kernel/oracles/intra-tenant-rbac*.ts`) plus the C59-M2
+ * `resource_scoped_rbac` oracle (`kernel/oracles/resource-scoped-rbac.ts`).
+ */
 export const RBAC_REJECT_CODES: OracleRejectCodes = {
   registry: 'rbac',
   kernel: {
@@ -35,6 +38,12 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     denial_witness_session_unproven: 'flash_suppliable',
     sibling_witness_not_found: 'flash_suppliable',
     readback_marker_provenance_tainted: 'integrity',
+    // C59-M2 resource_scoped_rbac: a missing / mis-ordered superior privileged control, anonymous denial, post-denial
+    // alive read or an unquiesced window is host-resuppliable evidence (mirrors self_role_grant).
+    priv_control_unbound: 'flash_suppliable',
+    anon_denial_unbound: 'flash_suppliable',
+    member_alive_unbound: 'flash_suppliable',
+    origin_not_quiesced: 'flash_suppliable',
   },
   host: {},
   refuted: {
@@ -62,6 +71,12 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     page_gate_self_mutation: true,
     peer_privileged_control_requires_delete_effect: true,
     probe_empty_data: true,
+    // C59-M2 resource_scoped_rbac: the probe names principal_a's own self token / entitlement id (legitimately entitled
+    // access), is not granted, or never binds the superior's resource R2: no resource-scoped boundary was crossed.
+    probe_names_entitlement: true,
+    probe_names_self: true,
+    probe_not_granted: true,
+    probe_resource_unbound: true,
     public_operation_veto: true,
     read_only_response_mismatch: true,
     readback_field_not_premise_effect: true,
