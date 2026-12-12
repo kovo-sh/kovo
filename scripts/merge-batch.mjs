@@ -519,7 +519,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const idEnv = identityEnv(repo)
   const warn = (m) => say(`merge-batch: warning: ${m}`)
   const publisher = createLandingPublisher({ repo, base: opts.base, push: opts.push && !opts.dryRun, now, say, warn,
-    timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
+    stateDir: opts.stateDir, timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
     run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
     startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)),
     onLanded: (l) => timing.time(publishing, 'queue_write', () => deps.onLanded?.(l)) })
