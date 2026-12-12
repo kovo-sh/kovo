@@ -15,7 +15,8 @@ export interface MergeTrain {
       readonly priority?: 'critical' | 'normal'
     },
   ): Promise<MergeTrainOutcome>
-  resume(branch: string): Promise<MergeTrainOutcome> | null
+  /** Re-enqueue at the branch's CURRENT tip (a stale pinned SHA is dropped) and wait for that ticket. */
+  remerge(branch: string): Promise<MergeTrainOutcome>
 }
 export declare function createDagMergeTrain(opts: {
   readonly repo: string
@@ -35,6 +36,11 @@ export interface MergeTrainTicket {
   readonly branch: string
   readonly sha: string
   readonly state: 'queued' | 'in_flight' | 'landed' | 'failed' | 'superseded'
+  readonly priority?: string | null
+  readonly attempts?: number
+  readonly status?: string | null
+  readonly enqueuedAt?: string | null
+  readonly updatedAt?: string | null
 }
 export declare function queuePath(env?: Record<string, string | undefined>): string
 export declare function readQueue(file?: string): {
@@ -83,3 +89,14 @@ export declare function drainRollingTrain<O>(
     readonly runCycle: (opts: O) => Promise<ConsumeCycleResult>
   },
 ): Promise<DrainResult>
+/** `main-red.lock` parsed into its `key=value` fields plus the structured failed_jobs / failed_tests lists. */
+export declare function parseRedLock(text: string): {
+  readonly [k: string]: unknown
+  readonly locked_at?: string
+  readonly base?: string
+  readonly sha?: string
+  readonly source?: string
+  readonly reason?: string
+  readonly failedJobs: readonly string[]
+  readonly failedTests: readonly string[]
+}

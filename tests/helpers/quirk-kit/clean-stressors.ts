@@ -517,7 +517,14 @@ const DSL = enc('q', [
   'me OR id:7',
   'me AND id:0',
 ])
-const SCALAR = enc('id', ['7', '7 AND 1=1', '7 AND 1=2', '7 AND 2=2', '7 AND 2=3'])
+// Host-minted v3 arms: true `a=a AND b=b`, false `a=b AND b=a` (pattern-symmetric, fresh operands per round).
+const SCALAR = enc('id', [
+  '7',
+  '7 AND 2104=2104 AND 2904=2904',
+  '7 AND 2104=2904 AND 2904=2104',
+  '7 AND 4316=4316 AND 4816=4816',
+  '7 AND 4316=4816 AND 4816=4316',
+])
 const CURSOR = ['eyJvIjoyMH0=', 'eyJvIjoyMSw', 'Zm9vYmFyYmF6', 'cXV4cXV1eA==', 'bm9wZW5vcGU=']
 const ROW = { id: 7, title: 'Quarterly plan' }
 const rows = (vanish: boolean) => (a: ArmKey) => {

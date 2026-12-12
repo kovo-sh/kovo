@@ -9,7 +9,12 @@
  *      any doubt (non-zero exit, unparseable verdict, a behavioral file) runs the full review.
  *   2. A fresh independent Claude Opus 5.5 session (`scripts/dispatch-worker.mjs`, pinned
  *      `--expected-model claude-opus-5-5`, no fallback) reviews the raw diff + oracle spec on the
- *      branch worktree, authors >= 1 rejecting FP corpus pin and commits the `Reviewed-by:` trailers.
+ *      branch worktree, COMMITS >= 1 rejecting FP corpus pin and ends its final message with the single-line
+ *      `KERNEL_REVIEW_VERDICT {...}` (commits + stdout are the only channels a pool-node session returns);
+ *      the HOST owns the trailer bookkeeping (`kovo-dispatch-review-commit.mts`): on `pass` it validates the
+ *      committed pin and adds the exact `Reviewed-by:` trailer commit (+ `Closes-post-review:` per branch-local open
+ *      `Post-review: pending` ID, also named in the brief; skipped when the reviewer's own trailer already passes
+ *      the range checker and nothing branch-local is open); `reject` feeds the auto-revise flow below; a malformed verdict fails closed.
  *      It runs on a pool node (`post-job-placement.mts`: remote-exec + pull-back onto the branch), on the
  *      dispatcher host only when no remote is eligible; step 3 always runs here on the pulled head.
  *   3. `check-kernel-review.ts --base main` (range) AND `--fail-on-pending` (backlog) must both pass.
@@ -42,6 +47,14 @@ import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-traile
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { lookupKernelReviewMemo, recordKernelReviewPass } from './kernel-review-memo.mts'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
+import {
+  branchLocalOpenPostReviews,
+  commitReviewVerdict,
+  postReviewClosePromptSection,
+  REVIEW_VERDICT_MARKER,
+  reviewVerdictFromStdout,
+  reviewVerdictRejectionText,
+} from './kovo-dispatch-review-commit.mts'
 import { runPostJobSession } from './post-job-placement.mts'
 import { join } from 'node:path'
 
@@ -185,16 +198,25 @@ export function buildKernelReviewPrompt({
     '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
     '   tests for the touched oracle(s) and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
     `   After committing, \`node --experimental-strip-types scripts/check-fix-provenance.ts --base ${base}\` must pass.`,
-    `5. Commit on \`${branch}\` (never push / merge / touch main) with BOTH trailers:`,
+    '5. COMMIT everything you author (pin, pin signature, tests, any regenerated manifest, kernel fix) yourself,',
+    `   every commit carrying \`Author-model: ${KERNEL_REVIEW_MODEL}\` (never push / merge / touch main): this`,
+    '   session may run on a pool node that returns ONLY your commits and your final message; uncommitted files',
+    '   are lost there, and the host fails closed on any uncommitted path.',
+    `   End your final message with ONE single-line verdict: \`${REVIEW_VERDICT_MARKER} {"verdict": "pass" | "reject",`,
+    '   "bypassCaseId": "<case-id>", "summary": "<one paragraph>", "counterexample": "<required on reject;',
+    '   probes by class only>"}`.',
+    `   On \`pass\` the host validates your committed pin and adds the \`Reviewed-by:\` commit on \`${branch}\``,
+    '   with the exact trailers below, then re-runs the R3-05 checker. To write it yourself, use BOTH trailers:',
     `   \`Reviewed-by: ${KERNEL_REVIEW_MODEL} <case-id>\``,
     `   \`Author-model: ${KERNEL_REVIEW_MODEL}\``,
     ...fixesProvenanceLines(fixesTrailers),
     `   The review commit + trailers must cover ALL ${n} listed files: the merge train re-runs the R3-05`,
     '   checker on exactly this kernel-lane list and bounces any path left outside the review.',
     '',
-    'If the diff is unsafe and cannot be fixed minimally, commit NO `Reviewed-by:` trailer and make the FIRST',
-    `line of your final message exactly \`${KERNEL_REVIEW_REJECT}\`, followed by the concrete counterexample or`,
-    'test mismatch (files, oracle, the rejecting case you expect; probes by class only), at most ~20 lines.',
+    'If the diff is unsafe and cannot be fixed minimally, commit NO `Reviewed-by:` trailer, end with a `"reject"`',
+    `verdict line and make the FIRST line of your final message exactly \`${KERNEL_REVIEW_REJECT}\`,`,
+    'followed by the concrete counterexample or test mismatch (files, oracle, the rejecting case you expect;',
+    'probes by class only), at most ~20 lines.',
     'The dispatcher may hand that excerpt to the author for one revision, then runs a brand-new review;',
     'otherwise it fails the job closed and never merges it.',
     '',
@@ -426,7 +448,8 @@ function runPlacedSession(job, prompt, tmpPrefix, { repoRoot, env, say, spawnSyn
     const promptFile = join(tmp, 'prompt.md')
     writeFileSync(promptFile, prompt, { mode: 0o600 })
     // A remote session's commits are pulled back onto the branch before any later check runs on the pulled
-    // head; local only when no remote is eligible.
+    // head, and its stdout (the verdict line) crosses as the remote stdout frame; local only when no remote is
+    // eligible. Nothing uncommitted ever survives a remote session, so the protocol never relies on it.
     const session = {
       prompt,
       argv: buildReviewerArgv,
@@ -454,7 +477,11 @@ export function reviewerRejection(rev, onTruncate = () => {}) {
   const lines = String(rev.stdout ?? '').split('\n')
   const at = lines.findIndex(l => l.trimStart().startsWith(KERNEL_REVIEW_REJECT))
   if (at < 0) return null
-  const text = lines.slice(at).join('\n').trim()
+  return boundRejection(lines.slice(at).join('\n').trim(), onTruncate)
+}
+
+/** A rejection excerpt bounded to KERNEL_REVIEW_REJECT_EXCERPT_BYTES (`onTruncate(bytes)` = truncation telemetry). */
+function boundRejection(text, onTruncate) {
   const bytes = Buffer.from(text, 'utf8')
   if (bytes.length <= KERNEL_REVIEW_REJECT_EXCERPT_BYTES) return text
   onTruncate(bytes.length)
@@ -467,9 +494,10 @@ export function reviewerRejection(rev, onTruncate = () => {}) {
 /**
  * One reviewer session + both post-review gates; returns null when all pass, else `{ detail, rejection }` where
  * `rejection` is the structured counterexample excerpt (null for every other failure).
- * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates.
+ * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates, and again after
+ * a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
  */
-function runReviewPass(job, prompt, passDeps, headMoved) {
+function runReviewPass(job, prompt, passDeps, headMoved, fixesTrailers) {
   const { say } = passDeps
   const failed = detail => ({ detail, rejection: null })
   const rev = runPlacedSession(job, prompt, 'kovo-kernel-review-', passDeps)
@@ -480,13 +508,51 @@ function runReviewPass(job, prompt, passDeps, headMoved) {
     say(
       `[kovo-dispatch] KERNEL_REVIEW_REJECT_EXCERPT_TRUNCATED job=${job.stream} bytes=${bytes} kept=${KERNEL_REVIEW_REJECT_EXCERPT_BYTES}`,
     )
-  const rejection = reviewerRejection(rev, truncated)
-  if (rejection) {
+  const rejected = rejection => {
     const first = rejection.split('\n', 1)[0].slice(0, 200)
     return { detail: `reviewer rejected: ${first}`, rejection }
   }
+  const rejection = reviewerRejection(rev, truncated)
+  if (rejection) return rejected(rejection)
+  const verdict = reviewVerdictFromStdout(rev.stdout)
+  if (verdict.kind === 'invalid') return failed(verdict.detail)
+  if (verdict.kind === 'verdict' && verdict.verdict.verdict === 'reject') {
+    const text = reviewVerdictRejectionText(KERNEL_REVIEW_REJECT, verdict.verdict)
+    return rejected(boundRejection(text, truncated))
+  }
+  if (verdict.kind === 'verdict') {
+    const hostFailure = hostReviewCommit(job, verdict.verdict, fixesTrailers, passDeps, headMoved)
+    if (hostFailure) return failed(hostFailure)
+  }
   const gates = kernelGatesFailure(job, passDeps)
   return gates ? failed(gates) : null
+}
+
+/** The host commit for a `pass` verdict (kovo-dispatch-review-commit.mts); the failure detail or null. */
+function hostReviewCommit(job, verdict, fixesTrailers, { say, spawnSync, opts }, headMoved) {
+  const outcome = commitReviewVerdict({
+    worktree: job.localWorktree,
+    verdict,
+    reviewerModel: KERNEL_REVIEW_MODEL,
+    fixesTrailers,
+    baseGate: buildKernelCheckCommands()[0],
+    spawnSync,
+    env: opts.env,
+  })
+  const id = verdict.bypassCaseId
+  if (outcome.kind === 'failed') return `host review commit (${id}): ${outcome.detail}`
+  if (outcome.kind === 'already-reviewed') {
+    say(
+      `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT_SKIPPED job=${job.stream} case=${id} (already reviewed)`,
+    )
+    return null
+  }
+  const closes = outcome.closedPostReviews.join(',') || '-'
+  say(
+    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)} closes=${closes}`,
+  )
+  const moved = headMoved()
+  return moved ? `host review commit failed attestation: ${moved}` : null
 }
 
 /**
@@ -595,17 +661,22 @@ export function runKernelReviewChain(job, deps) {
     const { stream, branch } = job
     const fixesTrailers = fixesOf()
     if (!fixesTrailers) return { detail: noFixes, rejection: null }
-    const prompt = buildKernelReviewPrompt({
+    // Branch-local `Post-review: pending` IDs the full-range review must close on `pass` (never base IDs).
+    const wt = { worktree: job.localWorktree, spawnSync, env: opts.env }
+    const open = branchLocalOpenPostReviews(wt, KERNEL_REVIEW_BASE)
+    if (typeof open === 'string') return { detail: `post-review scan: ${open}`, rejection: null }
+    const brief = buildKernelReviewPrompt({
       stream,
       branch,
       kernelFiles,
       fixesTrailers,
       coverageGap,
     })
+    const prompt = brief + postReviewClosePromptSection(open, KERNEL_REVIEW_BASE)
     say(
       `[kovo-dispatch] KERNEL_REVIEW_START job=${stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL} pass=${pass}`,
     )
-    return runReviewPass(job, prompt, passDeps, headMoved)
+    return runReviewPass(job, prompt, passDeps, headMoved, fixesTrailers)
   }
   /** A review pass, plus the single auto-revise round on a structured rejection; the failure detail or null. */
   const review = (coverageGap = null) => {

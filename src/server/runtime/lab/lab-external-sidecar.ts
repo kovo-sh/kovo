@@ -139,6 +139,8 @@ function buildLabExternalSidecarRunArgs(input: {
       '--security-opt',
       'no-new-privileges:true',
       '--read-only',
+      '--log-driver',
+      'none',
     ],
     ...['--tmpfs', '/tmp:rw,nosuid,nodev,size=16m'],
     ...['--memory', '128m', '--memory-swap', '128m', '--cpus', '0.5', '--pids-limit', '64'],
@@ -180,7 +182,7 @@ export async function startLabExternalSidecar(
       image,
       ownerLabels: input.ownerLabels,
     })
-    await docker(args, input.signal)
+    await docker(args, input.signal, 'relay')
   } catch (err) {
     socketDir.remove()
     await docker(['container', 'rm', '--force', containerName], AbortSignal.timeout(10_000)).catch(

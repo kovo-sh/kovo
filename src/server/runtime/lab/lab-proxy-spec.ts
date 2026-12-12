@@ -1,5 +1,6 @@
 import { validateOciImageReference } from '../../compose-parse.ts'
 import type { ComposeHealthcheckSpec } from '../../compose-parse.ts'
+import type { SandboxRuleRole } from './sandbox-rule.ts'
 
 export interface LabServiceHealthcheck {
   test?: string | string[]
@@ -50,7 +51,11 @@ export interface LabConfig {
   seedRecipe?: string
 }
 
-export type DockerRunner = (args: string[], signal?: AbortSignal) => Promise<string>
+export type DockerRunner = (
+  args: string[],
+  signal?: AbortSignal,
+  role?: SandboxRuleRole,
+) => Promise<string>
 
 export const SAFE_ENV_KEY = /^[A-Z_][A-Z0-9_]{0,63}$/
 export const SAFE_SERVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/

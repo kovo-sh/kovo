@@ -60,8 +60,10 @@ import {
   dispatchCodingSwarmToolCall,
   renderSandboxResult,
   runToolCallBatch,
+  NO_RELAY_USAGE,
   usageError,
   type CodingSwarmToolHandlers,
+  type ShellHostBuiltins,
   type CodingSwarmToolOutput,
   type ToolCallBatch,
 } from './tool-surface.ts'
@@ -224,8 +226,7 @@ class MinimalCodingWorker {
     kovoRun: async (argv, stdin) =>
       this.scratch.stageKovoRun(await this.kovoRun(argv, stdin), n => this.counter(n)),
     kovoBoard: (argv, stdin) => this.kovoBoard(argv, stdin),
-    shell: (command, argv, stdin) => this.shell(command, argv, stdin),
-    pipeBuiltin: (output, filterArgv) => this.pipeBuiltin(output, filterArgv),
+    shell: (command, argv, stdin, hostBuiltins) => this.shell(command, argv, stdin, hostBuiltins),
     counter: name => this.counter(name),
   }
 
@@ -514,13 +515,19 @@ class MinimalCodingWorker {
     return `${header} (${spill.lead})\n${spill.preview}`
   }
 
-  /** Non-builtin command (`dispatchCodingSwarmToolCall` already routed the `kovo-*` builtins host-side). */
+  /** Every command but one plain builtin call; `relayed` builtins need the workspace's relay shims. */
   private async shell(
     command: string,
     argv: string[],
     stdin: string | undefined,
+    hostBuiltins: ShellHostBuiltins,
   ): Promise<ToolOutput> {
     const { rt, workspace } = this.o
+    if (hostBuiltins === 'relayed' && !workspace) {
+      this.counter('tool.relay_without_workspace')
+      return usageError(NO_RELAY_USAGE)
+    }
+    if (hostBuiltins === 'relayed') this.counter('tool.relay_compound')
     const sandbox = workspace?.sandbox ?? rt.sandbox
     // Unmounted host scratch / `/kovo-sdk` are invisible to the run sandbox: only those reads are served host-side.
     if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.servesHostSide(p)))) {
@@ -556,27 +563,6 @@ class MinimalCodingWorker {
   private sandboxError(err: unknown): ToolOutput {
     this.counter('tool.sandbox_error')
     return { exitCode: 1, text: `bash: sandbox error: ${errorSummary(err)}` }
-  }
-
-  /** `kovo-run ... | <filter>`: the builtin's output (`last-run.out`) through the filter in the sandbox. */
-  private async pipeBuiltin(output: string, filterArgv: readonly string[]): Promise<ToolOutput> {
-    const { rt, workspace } = this.o
-    const sandbox = workspace?.sandbox ?? rt.sandbox
-    let r: ToolOutput | null
-    try {
-      r = await this.scratch.pipeBuiltin(output, filterArgv, sandbox, workspace !== undefined)
-    } catch (err) {
-      return this.sandboxError(err)
-    }
-    if (r === null) {
-      this.counter('tool.read_only')
-      return {
-        exitCode: 127,
-        text: `bash: '${filterArgv[0]}' unavailable without a workspace sandbox`,
-      }
-    }
-    this.counter('tool.builtin_piped_to_sandbox')
-    return r
   }
 
   /** `kovo-run`: help (any role), explore (one zero-custody round) or `--prove` (two kernel-settled rounds). */

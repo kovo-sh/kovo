@@ -220,9 +220,11 @@ export function selectPreEnqueueTests(
   worktreeDir: string,
   changedFiles: readonly string[],
   env: Env = {},
+  impactOpts: { readonly maxClosureRatio?: number } = {},
 ): { tests: string[]; deferred: string[]; selection: string } {
   // Kernel diffs run kernel/parity + import-closure suites here; the merge train stays FULL.
   const impact = computeImpactedTests(worktreeDir, changedFiles, {
+    ...impactOpts,
     env,
     kernelScope: 'pre-enqueue-closure',
   })
@@ -235,7 +237,7 @@ export function selectPreEnqueueTests(
 }
 
 /** Detached merge commit of `tip` onto `main` (the tip itself when it already contains main). */
-function mergedCommit(
+export function mergedCommit(
   git: Git,
   repoRoot: string,
   main: string,

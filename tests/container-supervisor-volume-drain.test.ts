@@ -244,6 +244,8 @@ describe('lab recovery volume drain', () => {
     assert.equal(first.volumesRemoved, LAB_DOCKER_ARGV_BATCH_SIZE)
     assert.equal(daemon.volumes.size, 150 - LAB_DOCKER_ARGV_BATCH_SIZE)
     assert.deepEqual(first.residual, {
+      status: 'cleanup_pending',
+      images: 0,
       containers: 0,
       networks: 0,
       volumes: 150 - LAB_DOCKER_ARGV_BATCH_SIZE,
@@ -303,7 +305,13 @@ describe('lab recovery volume drain', () => {
     daemon.failWhen = args => args[0] === 'volume' && args[1] === 'ls'
 
     const result = await supervisorFor(daemon, stateDir).recover(runId)
-    assert.deepEqual(result.residual, { containers: 0, networks: 0, volumes: 0 })
+    assert.deepEqual(result.residual, {
+      status: 'cleanup_pending',
+      images: 0,
+      containers: 0,
+      networks: 0,
+      volumes: 0,
+    })
     assert.ok(readLabRunRecord(stateDir, runId))
   })
 

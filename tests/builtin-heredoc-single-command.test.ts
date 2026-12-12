@@ -1,13 +1,13 @@
 /**
- * Reflex #19 (< 5s, $0): a multi-line `kovo-run` call — a quoted or unquoted heredoc, an indented closing delimiter, or
- * the script riding a `"$(cat <<'EOF' ... EOF)"` argument — parses as ONE host builtin with the script on stdin,
- * while any extra shell command chained outside the heredoc stays refused (`exit=2`) and non-builtin commands are
- * never rewritten.
+ * Reflex #19 (< 5s, $0): a multi-line `kovo-run` call (a quoted or unquoted heredoc, or an indented closing
+ * delimiter) parses as ONE directly dispatched host builtin with the script on stdin. Any extra shell syntax outside
+ * the heredoc (`;`, newline, `&&`, `$(cat <<'EOF' ...)`, a redirection) makes the call a `relay`: the sandbox bash
+ * runs the command line verbatim and its `kovo-run` shim reaches the host builtin. Non-builtin commands are never
+ * rewritten.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import { liftCatHeredocArgument } from '../src/server/engine/coding-swarm/builtin-heredoc-lift.ts'
 
 const SCRIPT =
   "const r = await kovo.http('alice', { url: '/api/a' }) // it's a probe; x | y && z\nkovo.log(r.status)"
@@ -17,23 +17,25 @@ const ARGV = ['--prove', 'tenancy_canary', '--op', 'GET /api/a']
 
 const parse = (command: string) => parseCodingSwarmCommand(command, undefined, 'execute')
 
-function assertBuiltin(command: string, stdin = BODY, pipeTail?: string): void {
-  const p = parse(command)
-  assert.equal(p.kind, 'builtin', `${JSON.stringify(command)} => ${JSON.stringify(p)}`)
-  if (p.kind !== 'builtin') return
-  assert.equal(p.builtin, 'kovo-run')
-  assert.deepEqual(p.argv, ARGV)
-  assert.equal(p.stdin, stdin)
-  assert.equal(p.pipeTail, pipeTail)
+function assertBuiltin(command: string): void {
+  assert.deepEqual(
+    parse(command),
+    { kind: 'builtin', builtin: 'kovo-run', argv: ARGV, stdin: BODY },
+    JSON.stringify(command),
+  )
 }
 
-function assertRefused(command: string, cause: RegExp): void {
+/** The call is a relay whose first visible builtin step is the prove (its argv prefix is `ARGV`). */
+function assertRelayed(command: string): void {
   const p = parse(command)
-  assert.equal(p.kind, 'error', `${JSON.stringify(command)} => ${JSON.stringify(p)}`)
-  if (p.kind === 'error') assert.match(p.message, cause)
+  assert.equal(p.kind, 'relay', `${JSON.stringify(command)} => ${JSON.stringify(p)}`)
+  if (p.kind !== 'relay') return
+  assert.equal(p.command, command)
+  assert.equal(p.steps[0].builtin, 'kovo-run')
+  assert.deepEqual(p.steps[0].argv.slice(0, ARGV.length), ARGV)
 }
 
-describe('a multi-line kovo-run heredoc is one safe builtin command', () => {
+describe('a multi-line kovo-run heredoc is one directly dispatched builtin', () => {
   it('quoted, double-quoted, unquoted and tab-stripped heredocs', () => {
     assertBuiltin(`${PROVE} <<'EOF'\n${SCRIPT}\nEOF`)
     assertBuiltin(`${PROVE} <<"EOF"\n${SCRIPT}\nEOF\n`)
@@ -46,42 +48,29 @@ describe('a multi-line kovo-run heredoc is one safe builtin command', () => {
     assertBuiltin(`${PROVE} <<'EOF'\n${SCRIPT}\n  EOF`)
   })
 
-  it('a "$(cat <<\'EOF\' ... EOF)" script argument is the builtin heredoc', () => {
-    assertBuiltin(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)"`)
-    assertBuiltin(`${PROVE} "$(cat <<EOF\n${SCRIPT}\nEOF)"`)
-    assertBuiltin(`${PROVE} $(cat <<'EOF'\n${SCRIPT}\n  EOF\n)`)
-    assertBuiltin(
-      `${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)" | jq .confirmed`,
-      BODY,
-      'jq .confirmed',
-    )
+  it('a second heredoc or a heredoc next to the stdin argument is a usage error', () => {
+    const twice = parse(`${PROVE} <<'A' <<'B'\na\nA\nb\nB`)
     assert.equal(
-      liftCatHeredocArgument(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)" | jq .`),
-      `${PROVE} <<'EOF' | jq .\n${SCRIPT}\nEOF`,
+      twice.kind === 'error' && twice.message,
+      'bash: kovo-run accepts at most one heredoc',
     )
+    const both = parseCodingSwarmCommand(`${PROVE} <<'EOF'\n${SCRIPT}\nEOF`, 'x', 'execute')
+    assert.equal(both.kind, 'error')
   })
 })
 
-describe('extra commands outside the heredoc stay strictly refused', () => {
-  const notBuiltin = /refused: `echo extra` is not a host builtin/
+describe('shell syntax outside the heredoc goes to the sandbox bash through the relay', () => {
   it('a `;` / newline / `&&` shell command after the heredoc', () => {
-    assertRefused(`${PROVE} <<'EOF'; echo extra\n${SCRIPT}\nEOF`, notBuiltin)
-    assertRefused(`${PROVE} <<'EOF'\n${SCRIPT}\nEOF\necho extra`, /refused: /)
-    assertRefused(`${PROVE} <<'EOF' && echo extra\n${SCRIPT}\nEOF`, notBuiltin)
+    assertRelayed(`${PROVE} <<'EOF'; echo extra\n${SCRIPT}\nEOF`)
+    assertRelayed(`${PROVE} <<'EOF'\n${SCRIPT}\nEOF\necho extra`)
+    assertRelayed(`${PROVE} <<'EOF' && echo extra\n${SCRIPT}\nEOF`)
+    assertRelayed(`${PROVE} <<'EOF' | jq .confirmed\n${SCRIPT}\nEOF`)
   })
 
-  it('a lifted "$(cat ...)" script keeps every chaining / substitution guard', () => {
-    assertRefused(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)"; echo extra`, notBuiltin)
-    assertRefused(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)" $(id)`, /substitution/)
-    assertRefused(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)" > /tmp/out`, /redirection/)
-    assertRefused(
-      `${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)" <<'X'\nmore\nX`,
-      /at most one heredoc/,
-    )
-    // Not the exact lifted shape: `cat` with more operands, or an unterminated body, is never rewritten.
-    assert.equal(liftCatHeredocArgument(`${PROVE} "$(cat /etc/hosts <<'EOF'\nx\nEOF\n)"`), null)
-    assert.equal(liftCatHeredocArgument(`${PROVE} "$(cat <<'EOF'\nx\n)"`), null)
-    assertRefused(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\n)"`, /refused: /)
+  it('a "$(cat <<\'EOF\' ... EOF)" script argument is real bash (never lifted host-side)', () => {
+    assertRelayed(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)"`)
+    assertRelayed(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)" | jq .confirmed`)
+    assertRelayed(`${PROVE} "$(cat <<'EOF'\n${SCRIPT}\nEOF\n)" > /kovo-scratch/out`)
   })
 
   it('non-builtin commands are never rewritten (the real shell parses them)', () => {

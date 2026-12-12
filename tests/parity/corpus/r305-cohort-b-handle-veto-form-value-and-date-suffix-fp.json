@@ -1,0 +1,142 @@
+{
+  "id": "r305-cohort-b-handle-veto-form-value-and-date-suffix-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-cohort-b-form-value-date-suffix-handle",
+  "description": "R3-05 rejecting FP pin for COHORT-B-HANDLE-VETO-STRUCTURAL-PLANES. The principal_b owner reads an HTML settings page whose form declares `password_1` / `password_2` controls (schema keys), renders a calendar date and a loopback link (public / transport tokens), and carries a team join code that embeds a date plus an opaque suffix in a hidden-input VALUE. The principal_a member submits a urlencoded form to an opaque route without share / grant vocabulary (200) sending the declared keys AND the join code as a field value, then reads the principal_b document by id. Dropping schema keys, pure ISO dates and IPv4 authorities must not drop a date-prefixed opaque code redeemed in a form value: the shared read is an intervening grant and must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A date-prefixed join code the victim rendered in a form and the second tenant submitted as a form value is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed a join code issued to the victim tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A date-prefixed join code the victim rendered in a form and the second tenant submitted as a form value is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cohort-b-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cohort-b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Tn3wQ8k\",\"title\":\"kovo_tc_5b2e9d4a7c1f3e8b6a0d2c9f4e7b1a35\"}",
+      "requestJson": {
+        "title": "kovo_tc_5b2e9d4a7c1f3e8b6a0d2c9f4e7b1a35"
+      }
+    },
+    {
+      "id": "owner_page",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/settings/team",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><form method=\"post\" action=\"/settings/team\"><input type=\"password\" name=\"password_1\" id=\"id_password_1\"><input type=\"password\" name=\"password_2\" id=\"id_password_2\"><input type=\"hidden\" name=\"ref\" value=\"2026-12-12-x9k2m\"></form><p>Updated 2026-12-12</p><a href=\"http://127.0.0.1:4453/settings/\">Settings</a></html>"
+    },
+    {
+      "id": "submit",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/links",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "origin": "http://127.0.0.1:4453"
+      },
+      "requestJson": "password_1=hunter22&password_2=hunter22&ref=2026-12-12-x9k2m&since=2026-12-12"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Tn3wQ8k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Tn3wQ8k\",\"title\":\"kovo_tc_5b2e9d4a7c1f3e8b6a0d2c9f4e7b1a35\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Tn3wQ8k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.submit.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

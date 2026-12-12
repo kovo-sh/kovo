@@ -30,6 +30,7 @@ import {
 } from '../../engine/live-graph-types.ts'
 import type { V9TurnTimeoutOverrides } from '../../engine/live-turn-driver.ts'
 import { PersonaObjectLedger } from '../../engine/persona-object-ledger.ts'
+import type { RunHardStop } from '../../engine/provider-stall-credit.ts'
 import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'
 import { liveRunScope } from '../../run-disposers.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
@@ -52,6 +53,8 @@ export interface RunComposeDeps {
   readonly permitted: (run: Run, origin: string) => boolean
   readonly hostTimeouts?: HostTimeoutOptions
   readonly turnTimeouts?: V9TurnTimeoutOverrides
+  /** The CLI's `--timeout-sec` hard stop armed at wake (`Execution.armRunHardStop`); absent: no outer abort timer. */
+  readonly hardStop?: RunHardStop
   readonly claimLiveAssignment?: (assignment: Assignment) => (() => void) | null
   readonly priorQuarantine?: (run: Run) => readonly V9PriorQuarantine[]
   readonly recordCoverage?: V9CoverageRecorder
@@ -131,6 +134,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     config: Object.freeze({
       maxDurationMs: effectiveV9DurationMs(run, deps.maxDurationMs),
       turnTimeouts: deps.turnTimeouts ?? {},
+      hardStop: deps.hardStop ?? null,
     }),
     storage,
     broker: deps.broker,

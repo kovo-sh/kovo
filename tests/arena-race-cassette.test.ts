@@ -115,7 +115,13 @@ before(async () => {
     personasJson,
     cassetteDir: tempDir('kovo-arena-cassettes-'),
   }
+  // The missing-cassette playback cell shares no state with the record -> playback pair: its real process runs in the
+  // background from here, overlapping the record spawn, and its test awaits the result.
+  const missingOut = join(tempDir('kovo-arena-cassette-out-'), 'cell.json')
+  const missingRun = arena(['--playback-cassettes', tempDir('kovo-arena-no-cassette-')], missingOut)
+  missingCassette = missingRun.then(run => ({ out: missingOut, run }))
 })
+let missingCassette: Promise<{ readonly out: string; readonly run: Run }> | null = null
 
 interface Run {
   readonly code: number | null
@@ -272,8 +278,8 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
   })
 
   it('fails the cell fast when the playback cassette is missing', async () => {
-    const out = join(tempDir('kovo-arena-cassette-out-'), 'cell.json')
-    const run = await arena(['--playback-cassettes', tempDir('kovo-arena-no-cassette-')], out)
+    assert.ok(missingCassette, 'the background missing-cassette cell was started')
+    const { out, run } = await missingCassette
     const doc = readDoc(out, run)
     assert.match(doc.errors.map(e => e.error).join('\n'), /cassette not found for playback/)
   })

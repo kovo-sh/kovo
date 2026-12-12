@@ -80,7 +80,7 @@ async function runBatch(
       gate: async () => ({ ok: true }),
       kernelReview: review,
       landingChecks: async () => ({ ok: true, reason: '' }),
-      rerunOnBase: async () => ({ ok: true, failed: [], error: '' }),
+      rerunOnBase: async () => ({ ok: true, failedCases: {}, error: '' }),
       postMergeReview: () => ({ started: false, skipped: 'test' }),
       skipSync: true,
     },

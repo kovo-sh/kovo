@@ -1,16 +1,10 @@
 import assert from 'node:assert/strict'
+import { channel } from 'node:diagnostics_channel'
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
-import { buildLabProxyRunArgs } from '../src/server/lab-proxy.ts'
-import {
-  runEngineArgv,
-  spawnEngineArgv,
-  type SandboxRuleCounter,
-  type SandboxRuleTelemetry,
-} from '../src/server/runtime/lab/container-engine-runner.ts'
+import { after, before, describe, test } from 'node:test'
+import { buildLabProxyRunArgs, runDocker, spawnDockerSync } from '../src/server/lab-proxy.ts'
 import {
   buildLabContainerRunArgs,
   buildLabNetworkCreateArgs,
@@ -65,7 +59,7 @@ function rejects(
   code?: RegExp,
 ): void {
   assert.throws(
-    () => assertSandboxRuleArgv(verb, argv, role),
+    () => assertSandboxRuleArgv(argv, role),
     (err: unknown) => {
       assert.ok(
         err instanceof Error && err.name === 'SandboxRuleViolation',
@@ -83,10 +77,7 @@ function admits(
   argv: readonly string[],
   role: SandboxRuleRole = 'lab',
 ): void {
-  assert.doesNotThrow(
-    () => assertSandboxRuleArgv(verb, argv, role),
-    `expected admission: ${argv.join(' ')}`,
-  )
+  assert.equal(assertSandboxRuleArgv(argv, role), verb, `expected admission: ${argv.join(' ')}`)
 }
 
 describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
@@ -106,6 +97,7 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
         socketMode: '600',
         ownerLabels: { 'dev.kovo.owner-pid': '4242' },
       }),
+      'relay',
     )
   })
 
@@ -189,6 +181,8 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
     admits('volume', ['volume', 'inspect', '-f', '{{.Name}}', 'kovo-lab-vol-a'])
     admits('network', ['network', 'rm', 'kovo-lab-run-abc'])
     admits('network', ['network', 'ls', '-q', '--filter', 'label=dev.kovo.lab=1'])
+    admits('network', ['network', 'disconnect', '--force', 'operator-net', 'kovo-lab-ext-abc'])
+    admits('ps', ['ps', '-aq', '--filter', 'label=dev.kovo.lab=1'])
     admits('start', ['start', 'kovo-lab-app-abc'])
     admits('stop', ['stop', '-t', '5', 'kovo-lab-app-abc'])
     admits('rm', ['rm', '-f', '-v', 'kovo-lab-app-abc'])
@@ -375,7 +369,6 @@ describe('SANDBOX-RULE argv monitor: rejected verbs and per-verb grammars', () =
       /unknown_verb/,
     )
     rejects(unknown('system'), ['system', 'prune', '-af'], 'lab', /unknown_verb/)
-    rejects('run', ['cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /verb_mismatch/)
     rejects('container', ['container', 'cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)
     rejects('container', ['container', 'commit', '--change', 'USER 0', 'c'], 'lab', /unknown_verb/)
     rejects('image', ['image', 'import', 'https://example.test/rootfs.tar'], 'lab', /unknown_verb/)
@@ -502,112 +495,81 @@ describe('ContainerEngineRunner spawn choke point', () => {
     ].join('\n'),
   )
   chmodSync(join(shimDir, 'docker'), 0o755)
-  after(() => rmSync(shimDir, { recursive: true, force: true }))
+  const allowlistChecked = channel('lab.sandbox_rule.allowlist_checked')
+  const counts: unknown[] = []
+  const count = (message: unknown) => counts.push(message)
+  const originalEnv = { PATH: process.env.PATH, DOCKER_HOST: process.env.DOCKER_HOST }
 
-  const env: NodeJS.ProcessEnv = { PATH: shimDir, DOCKER_HOST: 'unix:///run/kovo-test/docker.sock' }
+  before(() => {
+    process.env.PATH = shimDir
+    process.env.DOCKER_HOST = 'unix:///run/kovo-test/docker.sock'
+    allowlistChecked.subscribe(count)
+  })
+  after(() => {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    allowlistChecked.unsubscribe(count)
+    rmSync(shimDir, { recursive: true, force: true })
+  })
 
-  const NO_SPAWN_TEARDOWN: TeardownHost = {
-    defer: () => assert.fail('a refused argv must never reach spawnDisposable'),
-  }
-
-  function counter(): SandboxRuleTelemetry & { counts: Map<SandboxRuleCounter, number> } {
-    const counts = new Map<SandboxRuleCounter, number>()
-    return { counts, count: (name, by) => counts.set(name, (counts.get(name) ?? 0) + by) }
-  }
-
-  test('an admitted argv spawns the engine CLI and increments allowlist_checked', async () => {
-    rmSync(marker, { force: true })
-    const telemetry = counter()
+  test('the production runner forwards admitted argv and counts it', async () => {
     const argv = ['inspect', '-f', '{{.Id}}', 'kovo-lab-app-abc']
-    const stdout = await runEngineArgv({
-      verb: 'inspect',
-      argv,
-      role: 'lab',
-      signal: AbortSignal.timeout(4_000),
-      telemetry,
-      env,
-    })
-    assert.equal(stdout, `${argv.join('|')}|`)
-    assert.equal(telemetry.counts.get('lab.sandbox_rule.allowlist_checked'), 1)
+    assert.equal(await runDocker(argv, AbortSignal.timeout(4_000)), `${argv.join('|')}|`)
+    assert.deepEqual(counts.splice(0), [{ by: 1, verb: 'inspect' }])
     assert.equal(existsSync(marker), true)
   })
 
-  test('a rejected argv throws before any process is spawned or counted', () => {
+  test('the production runner refuses unsafe argv and relay argv that leaves logging enabled', async () => {
     rmSync(marker, { force: true })
-    const telemetry = counter()
-    const argv = withFlags(labRunArgs(), ['--privileged'])
-    assert.throws(
-      () =>
-        spawnEngineArgv({
-          verb: 'run',
-          argv,
-          role: 'lab',
-          signal: AbortSignal.timeout(4_000),
-          telemetry,
-          env,
-          teardown: NO_SPAWN_TEARDOWN,
-        }),
+    await assert.rejects(
+      runDocker(withFlags(labRunArgs(), ['--privileged'])),
       /SANDBOX-RULE violation \[flag_not_allowlisted\] run: --privileged/,
     )
-    assert.equal(telemetry.counts.size, 0)
+    await assert.rejects(
+      runDocker(labRunArgs(), undefined, 'relay'),
+      /missing_required.*log-driver none/,
+    )
+    assert.equal(counts.length, 0)
     assert.equal(existsSync(marker), false)
   })
 
+  test('exit-time cleanup validates and counts through the same runner', () => {
+    const argv = ['ps', '-aq', '--filter', 'label=dev.kovo.lab=1']
+    assert.equal(spawnDockerSync(argv), `${argv.join('|')}|`)
+    assert.deepEqual(counts.splice(0), [{ by: 1, verb: 'ps' }])
+    assert.equal(existsSync(marker), true)
+
+    rmSync(marker, { force: true })
+    assert.equal(spawnDockerSync(['ps', '--some-future-flag']), '')
+    assert.equal(existsSync(marker), false)
+    assert.equal(counts.length, 0)
+  })
+
   test('engine failures surface stderr; non-Unix endpoints and aborted signals fail closed', async () => {
-    const telemetry = counter()
     await assert.rejects(
-      runEngineArgv({
-        verb: 'inspect',
-        argv: ['inspect', 'fail-me'],
-        role: 'lab',
-        signal: AbortSignal.timeout(4_000),
-        telemetry,
-        env,
-      }),
-      /Container engine command failed \(inspect\): no such object/,
+      runDocker(['inspect', 'fail-me'], AbortSignal.timeout(4_000)),
+      /Docker command failed \(inspect\): no such object/,
     )
     rmSync(marker, { force: true })
-    assert.throws(() =>
-      spawnEngineArgv({
-        verb: 'inspect',
-        argv: ['inspect', 'c'],
-        role: 'lab',
-        signal: AbortSignal.timeout(4_000),
-        telemetry,
-        env: { PATH: shimDir, DOCKER_HOST: 'tcp://10.0.0.1:2375' },
-        teardown: NO_SPAWN_TEARDOWN,
-      }),
-    )
-    const aborted = new AbortController()
-    aborted.abort(new Error('caller aborted'))
-    assert.throws(
-      () =>
-        spawnEngineArgv({
-          verb: 'inspect',
-          argv: ['inspect', 'c'],
-          role: 'lab',
-          signal: aborted.signal,
-          telemetry,
-          env,
-          teardown: NO_SPAWN_TEARDOWN,
-        }),
-      /caller aborted/,
-    )
+    const localHost = process.env.DOCKER_HOST
+    process.env.DOCKER_HOST = 'tcp://10.0.0.1:2375'
+    try {
+      await assert.rejects(runDocker(['inspect', 'c']), /requires a local Docker Unix socket/)
+    } finally {
+      process.env.DOCKER_HOST = localHost
+    }
+    const aborted = AbortSignal.abort(new Error('caller aborted'))
+    await assert.rejects(runDocker(['inspect', 'c'], aborted), /caller aborted/)
     assert.equal(existsSync(marker), false)
-    assert.equal(telemetry.counts.get('lab.sandbox_rule.allowlist_checked'), 1)
+    assert.deepEqual(counts.splice(0), [{ by: 1, verb: 'inspect' }])
   })
 
   test('aborting a running engine command kills its process group and rejects with the abort reason', async () => {
     const controller = new AbortController()
     const started = Date.now()
-    const pending = runEngineArgv({
-      verb: 'inspect',
-      argv: ['inspect', 'hang-me'],
-      role: 'lab',
-      signal: controller.signal,
-      telemetry: counter(),
-      env,
-    })
+    const pending = runDocker(['inspect', 'hang-me'], controller.signal)
     setTimeout(() => controller.abort(new Error('lab teardown')), 100)
     await assert.rejects(pending, /lab teardown/)
     assert.ok(Date.now() - started < 4_000, 'the hung engine CLI is reaped promptly')

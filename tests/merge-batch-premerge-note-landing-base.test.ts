@@ -69,7 +69,7 @@ async function landedReview(t: TestContext, names: string[], gate: (r: GateReq) 
       gate: async (r: GateReq) => ({ ok: gate(r) }),
       kernelReview: () => ({ ok: true }),
       landingChecks: async () => ({ ok: true }),
-      rerunOnBase: async () => ({ ok: true, failed: [], error: '' }),
+      rerunOnBase: async () => ({ ok: true, failedCases: {}, error: '' }),
       pickSoloFanoutHosts: async () => ['w1', 'w2'],
       postMergeReview: (o: { branches: { name: string }[] }) => {
         reviews.push(o)

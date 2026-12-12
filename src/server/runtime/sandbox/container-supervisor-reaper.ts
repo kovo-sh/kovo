@@ -6,6 +6,7 @@
 import { existsSync } from 'node:fs'
 import type { Server as TcpServer, Socket } from 'node:net'
 import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
+import type { DockerRunner } from '../../lab-proxy.ts'
 import {
   labExternalSidecarDetachArgs,
   removeLabExternalSocketDir,
@@ -16,22 +17,76 @@ import type {
   StartLabExternalSidecarInput,
 } from '../lab/lab-external-sidecar.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
+import { LAB_CACHE_LABEL, LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
 import type {
   DockerRemovalOutcome,
+  LabArtifactCleanup,
   LabContainerStore,
   LabRecoveryResult,
   PersistedLabContainerRef,
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
-import { removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
+import {
+  isDockerProxyDeniedError,
+  removeDockerArtifact,
+} from './container-supervisor-proxy-denial.ts'
 import { removeLabRunRecord } from './container-supervisor-records.ts'
-import { ContainerSupervisorRegistry } from './container-supervisor-registry.ts'
+import { ContainerSupervisorRegistry, errorText } from './container-supervisor-registry.ts'
 import { ACTIVE_SUPERVISORS, installSupervisorSignalHooks } from './container-supervisor-signals.ts'
 
 export function isMissingContainerError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
   return /no such container|no such object|not found/i.test(msg)
+}
+
+/**
+ * The single `container rm` argv for every lab removal site: `--volumes` also drops the container's
+ * anonymous volumes (a `VOLUME`-declaring DB image otherwise leaks one per run).
+ */
+export function labContainerRmArgs(...targets: string[]): string[] {
+  return ['container', 'rm', '--force', '--volumes', ...targets]
+}
+
+/** Image references a run may own: tags (`name:tag`, registry paths), digests, or image ids. */
+const LAB_IMAGE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$/
+
+const IMAGE_CACHE_LABEL_FORMAT = `{{index .Config.Labels "${LAB_CACHE_LABEL}"}}`
+
+function isMissingImageError(err: unknown): boolean {
+  return /no such image|no such object|not found/i.test(errorText(err))
+}
+
+/** Label kinds a run's resources are discoverable by (`dev.kovo.run=<runId>`). */
+export type LabLabelKind = 'container' | 'network' | 'volume' | 'image'
+
+/** Full label listing; `failure` makes an unknown listing distinct from an empty one. */
+export interface LabLabelListing {
+  ids: string[]
+  failure: 'denied' | 'error' | null
+}
+
+/**
+ * Full label listing for one run: callers drain every owned object in argv-bounded batches (never
+ * truncated here). `failure` makes an unknown listing distinct from an empty one.
+ */
+async function listRunLabel(
+  docker: DockerRunner,
+  kind: LabLabelKind,
+  runId: string,
+): Promise<LabLabelListing> {
+  const filter = `label=${LAB_LABELS.run}=${runId}`
+  const args =
+    kind === 'container'
+      ? ['ps', '-aq', '--filter', filter]
+      : [kind, 'ls', '-q', '--filter', filter]
+  try {
+    const out = await docker(args, AbortSignal.timeout(10_000))
+    return { ids: out.trim().split(/\s+/).filter(Boolean), failure: null }
+  } catch (err) {
+    if (isDockerProxyDeniedError(err)) return { ids: [], failure: 'denied' }
+    console.warn(`[container-supervisor] ${kind} ls for lab run ${runId} failed: ${errorText(err)}`)
+    return { ids: [], failure: 'error' }
+  }
 }
 
 /** Split a full listing into argv-bounded batches; callers process EVERY batch (no truncation). */
@@ -97,7 +152,11 @@ export async function closeForwarderBounded(
 export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegistry {
   private startupRecoveryInFlight: Promise<LabRecoveryResult[]> | null = null
 
-  abstract listByLabel(kind: 'container' | 'network' | 'volume', runId: string): Promise<string[]>
+  abstract listByLabel(kind: LabLabelKind, runId: string): Promise<string[]>
+
+  labelListing(kind: LabLabelKind, runId: string): Promise<LabLabelListing> {
+    return listRunLabel(this.docker, kind, runId)
+  }
 
   abstract deleteContainerRow(
     storage: LabContainerStore | undefined,
@@ -118,6 +177,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     ACTIVE_SUPERVISORS.add(this)
     trackForwarderSockets(state.forwarder)
     this.inFlightBootIds.delete(runId)
+    this.absorbBootRecord(runId, state)
     this.active.set(runId, state)
     this.persistState(runId)
   }
@@ -213,7 +273,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     containerName: string,
   ): Promise<DockerRemovalOutcome> {
     const removed = await this.tryDocker(
-      ['container', 'rm', '--force', containerName],
+      labContainerRmArgs(containerName),
       AbortSignal.timeout(10_000),
     )
     if (removed) {
@@ -279,20 +339,77 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     return { removed, remaining }
   }
 
-  /** Best-effort artifact cleanup; returns what Docker still holds so callers can retain a record. */
+  /**
+   * Drain a run's ephemeral images (explicit names plus `dev.kovo.run` label listings). Each image's
+   * `dev.kovo.cache` label is read first: `=1` images are spared (GC'd under `LAB_CACHE_MAX_BYTES`),
+   * and an image whose label cannot be read is retained, never removed blind. Engine failures are
+   * surfaced and returned as `remaining` so callers report `cleanup_pending`.
+   */
+  async drainImages(
+    runId: string,
+    images: readonly string[],
+    denied: Set<string>,
+  ): Promise<{ spared: number; remaining: string[] }> {
+    const remaining: string[] = []
+    let spared = 0
+    for (const image of new Set(images)) {
+      if (!LAB_IMAGE_REF_RE.test(image)) {
+        console.warn(`[container-supervisor] lab run ${runId}: refusing malformed image ref`)
+        continue
+      }
+      if (denied.has('image inspect') || denied.has('image rm')) {
+        remaining.push(image)
+        continue
+      }
+      let cacheLabel: string
+      try {
+        cacheLabel = (
+          await this.docker(
+            ['image', 'inspect', '-f', IMAGE_CACHE_LABEL_FORMAT, image],
+            AbortSignal.timeout(5_000),
+          )
+        ).trim()
+      } catch (err) {
+        if (isMissingImageError(err)) continue
+        if (isDockerProxyDeniedError(err)) denied.add('image inspect')
+        console.warn(
+          `[container-supervisor] lab run ${runId}: image ${image} inspect failed: ${errorText(err)}`,
+        )
+        remaining.push(image)
+        continue
+      }
+      if (cacheLabel === '1') {
+        spared += 1
+        continue
+      }
+      try {
+        await this.docker(['image', 'rm', '--force', image], AbortSignal.timeout(10_000))
+      } catch (err) {
+        if (isMissingImageError(err)) continue
+        if (isDockerProxyDeniedError(err)) denied.add('image rm')
+        console.warn(
+          `[container-supervisor] lab run ${runId}: image ${image} not removed: ${errorText(err)}`,
+        )
+        remaining.push(image)
+      }
+    }
+    return { spared, remaining }
+  }
+
+  /**
+   * Artifact cleanup; `cleanup_pending` names exactly what Docker still holds, and that residual is
+   * already retained for the run (`retainArtifactResidual`) so no caller can leak it by dropping the result.
+   */
   async cleanupDockerArtifacts(params: {
-    runId?: string
+    runId: string
     volumes?: readonly string[]
     images?: readonly string[]
     networkName?: string
-  }): Promise<{ volumes: string[]; networkName: string }> {
+  }): Promise<LabArtifactCleanup> {
+    const { runId } = params
     const denied = new Set<string>()
-    const drained = await this.drainVolumes(params.runId ?? 'unknown', params.volumes ?? [], denied)
-    for (const img of params.images ?? []) {
-      await this.docker(['image', 'rm', '--force', img], AbortSignal.timeout(5_000)).catch(
-        () => undefined,
-      )
-    }
+    const drained = await this.drainVolumes(runId, params.volumes ?? [], denied)
+    const images = await this.drainImages(runId, params.images ?? [], denied)
     let networkName = ''
     if (params.networkName) {
       if (
@@ -305,21 +422,24 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         releaseLabNetworkSubnet(params.networkName)
       }
     }
-    return { volumes: drained.remaining, networkName }
+    if (drained.remaining.length === 0 && images.remaining.length === 0 && networkName === '') {
+      return { status: 'complete', volumes: [], images: [], networkName: '' }
+    }
+    const residual = { volumes: drained.remaining, images: images.remaining, networkName }
+    this.retainArtifactResidual(runId, residual)
+    return { status: 'cleanup_pending', ...residual }
   }
 
   async sweepOrphanContainersForRun(runId: string): Promise<void> {
     const ids = await this.listByLabel('container', runId)
     for (const batch of dockerArgvBatches(ids)) {
       const batchRemoved = await this.tryDocker(
-        ['container', 'rm', '--force', ...batch],
+        labContainerRmArgs(...batch),
         AbortSignal.timeout(10_000),
       )
       if (!batchRemoved && batch.length > 1) {
         await Promise.all(
-          batch.map(id =>
-            this.tryDocker(['container', 'rm', '--force', id], AbortSignal.timeout(5_000)),
-          ),
+          batch.map(id => this.tryDocker(labContainerRmArgs(id), AbortSignal.timeout(5_000))),
         )
       }
     }
@@ -356,16 +476,16 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     for (const [runId, state] of this.active.entries()) {
       for (const name of [state.proxyContainerName, ...state.containerNames]) {
         if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name))
-          spawnDockerSync(['container', 'rm', '--force', name])
+          spawnDockerSync(labContainerRmArgs(name))
       }
       for (const id of state.containerIds) {
-        if (/^[a-f0-9]{12,64}$/.test(id)) spawnDockerSync(['container', 'rm', '--force', id])
+        if (/^[a-f0-9]{12,64}$/.test(id)) spawnDockerSync(labContainerRmArgs(id))
       }
       const sidecar = this.externalSidecars.get(runId)
       if (sidecar) {
         const detach = labExternalSidecarDetachArgs(sidecar)
         if (detach) spawnDockerSync(detach)
-        spawnDockerSync(['container', 'rm', '--force', sidecar.containerName])
+        spawnDockerSync(labContainerRmArgs(sidecar.containerName))
         removeLabExternalSocketDir(sidecar)
       }
       for (const listed of spawnDockerSync([
@@ -377,18 +497,33 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         .trim()
         .split(/\s+/)
         .filter(Boolean)) {
-        spawnDockerSync(['container', 'rm', '--force', listed])
+        spawnDockerSync(labContainerRmArgs(listed))
       }
       const { networkName } = state.handle
       const networkGone = removedSync(['network', 'rm', networkName], networkName)
       if (networkGone) releaseLabNetworkSubnet(networkName)
       const volumesLeft = state.volumes.filter(v => !removedSync(['volume', 'rm', '--force', v], v))
+      // `spawnDockerSync` yields '' on failure: an unreadable cache label keeps the image (never removed blind).
+      const imagesLeft = state.builtImages.filter(image => {
+        if (!LAB_IMAGE_REF_RE.test(image)) return false
+        const cacheLabel = spawnDockerSync([
+          'image',
+          'inspect',
+          '-f',
+          IMAGE_CACHE_LABEL_FORMAT,
+          image,
+        ])
+        if (cacheLabel.trim() === '1') return false
+        return cacheLabel === '' || !removedSync(['image', 'rm', '--force', image], image)
+      })
       safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
-      if (networkGone && volumesLeft.length === 0) removeLabRunRecord(this.stateDir, runId)
-      else
+      if (networkGone && volumesLeft.length === 0 && imagesLeft.length === 0) {
+        if (!this.inFlightBootIds.has(runId)) removeLabRunRecord(this.stateDir, runId)
+      } else
         console.warn(
-          `[container-supervisor] lab run ${runId}: exit reap left network/volumes for recoverAll`,
+          `[container-supervisor] lab run ${runId}: exit reap left network/volumes for recoverAll ` +
+            `(${imagesLeft.length} image(s) pending)`,
         )
     }
     this.active.clear()
@@ -398,7 +533,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   async stopRun(runId: string): Promise<void> {
     const state = this.active.get(runId)
     if (!state) {
-      removeLabRunRecord(this.stateDir, runId)
+      // A booting run's write-ahead record is owned by the boot, never dropped by a stray stop.
+      if (!this.inFlightBootIds.has(runId)) removeLabRunRecord(this.stateDir, runId)
       return
     }
     this.active.delete(runId)
@@ -421,10 +557,11 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       containerTargets.map(cname => this.removeContainerOutcome(state.storage, runId, cname)),
     )
     await this.sweepOrphanContainersForRun(runId)
+    const labelledImages = await this.labelListing('image', runId)
     const leftover = await this.cleanupDockerArtifacts({
       runId,
       volumes: state.volumes,
-      images: state.builtImages,
+      images: [...state.builtImages, ...labelledImages.ids],
       networkName: state.handle.networkName,
     })
     safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
@@ -438,7 +575,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         ],
         networkName: leftover.networkName,
         volumes: leftover.volumes,
-        listingIncomplete: false,
+        images: leftover.images,
+        listingIncomplete: labelledImages.failure !== null,
       },
       {
         sanitizedRepoDir: state.handle.sanitizedRepoDir,

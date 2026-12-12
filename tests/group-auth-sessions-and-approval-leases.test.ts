@@ -1217,7 +1217,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     assert.equal(r2, true)
     assert.equal(maxConcurrentRefreshPosts, 1, 'Timer and 401 reauth MUST share one single-flight upstream POST')
     assert.equal(seenRefreshTokens.length, 1, 'Concurrent 401s must join the in-flight timer refresh without replaying rt_1')
-    mgr.stopRunRefreshers(runId)
+    mgr.stopRunRefreshers(runId, 'run')
   })
 
   test('H-23: cloneWorkerPersona tracks servedGeneration accurately across live rotation and multi-run ambiguity fails closed', () => {

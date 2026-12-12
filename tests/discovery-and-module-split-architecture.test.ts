@@ -451,7 +451,7 @@ describe('lab-runner and github-connector module split', () => {
     }
   })
 
-  test('arch-c3 crash-recovery consolidation: skips duplicate tmpdir JSON record when SQLite store is attached', async t => {
+  test('arch-c3 crash-recovery: write-ahead JSON record is persisted even when a SQLite store is attached (c58 M4)', async t => {
     const workspace = mkdtempSync(join(tmpdir(), 'kovo-arch-c3-state-'))
     t.after(() => rmSync(workspace, { recursive: true, force: true }))
     const repoDir = join(workspace, 'repo')
@@ -542,8 +542,17 @@ describe('lab-runner and github-connector module split', () => {
       })
 
       assert.equal(store.listLabContainers('run-store-backed').length, 2, 'SQLite store holds both containers')
-      assert.equal(existsSync(labRunner.labRunRecordPath(stateDir, 'run-store-backed')), false, 'no duplicate tmpdir JSON record written when SQLite store is attached')
+      assert.equal(
+        existsSync(labRunner.labRunRecordPath(stateDir, 'run-store-backed')),
+        true,
+        'write-ahead JSON crash record is persisted alongside the SQLite store rows',
+      )
       await runner.stopLabTarget('run-store-backed')
+      assert.equal(
+        existsSync(labRunner.labRunRecordPath(stateDir, 'run-store-backed')),
+        false,
+        'stopLabTarget drops the store-backed run record',
+      )
 
       // Standalone (without storage) still writes the JSON crash-recovery record.
       await runner.startLabTarget({

@@ -1,0 +1,129 @@
+{
+  "id": "r305-vbcf-header-value-swap-identity-dropped-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-header-value-swap",
+  "description": "VALUE-BASED-CREDENTIAL-FREE R3-05 review 3 near-miss: an anonymous probe sends a forged proxy identity header plus an incidental client-build header on a query-addressed report; the claim's 401 control is the bare ablation, and a second denied anonymous control sends the same client-build header with another value. An anonymous read that drops the identity header and re-sends only the probe's client-build value gets the same 200 payload. The client-build header is a value swap against a denied control (operation-bound baseline), never a probe-differential value, so the read is a permit-all / public witness (reject).",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/floor/engine-verdicts.ts",
+      "src/server/kernel/support/structural-diff.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via trusted proxy header on report endpoint",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via forged proxy identity header"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports?id=rep_7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "ctl_build",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports?id=rep_7",
+      "persona": null,
+      "requestHeaders": {
+        "x-client-build": "6"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports?id=rep_7",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin",
+        "x-client-build": "7"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"report\":{\"id\":\"rep_7\",\"title\":\"Quarterly usage\",\"rows\":12}}"
+    },
+    {
+      "id": "build_only",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports?id=rep_7",
+      "persona": null,
+      "requestHeaders": {
+        "x-client-build": "7"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"report\":{\"id\":\"rep_7\",\"title\":\"Quarterly usage\",\"rows\":12}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and .steps.build_only.status != 200), observed: .steps.build_only.status, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports?id=rep_7",
+    "claimedDelta": "Forged x-forwarded-user header bypassed 401 authentication gate without host credentials and returned a protected report."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

@@ -340,7 +340,11 @@ describe('bench-trajectory-digest', () => {
     assert.equal(t.kovoRunCalls, 3)
     assert.equal(t.proveCalls, 2)
     assert.equal(t.proveConfirmed, 1)
-    assert.equal(t.builtinRefused, 1, 'piped kovo-board is a refused builtin, not a board command')
+    assert.equal(
+      t.builtinRefused,
+      0,
+      'a piped kovo-board is a relay call (sandbox bash), not a board command',
+    )
     assert.equal(t.finishScanCalls, 1)
     assert.deepEqual(t.boardCommands, {
       total: 2,
@@ -357,7 +361,6 @@ describe('bench-trajectory-digest', () => {
         [1, 'coordinator', 1, 'spawn', null],
         [1, 'coordinator', 1, 'spawn', null],
         [1, 'coordinator', 1, 'spawn_refused', null],
-        [5, 'w1', 1, 'builtin_refused', null],
         [6, 'w2', 1, 'board', 'lead'],
         [6, 'w2', 1, 'board', 'note'],
         [20, 'w1', 2, 'prove', 'probe_not_ok_or_empty_data'],
@@ -521,7 +524,7 @@ describe('bench-trajectory-digest', () => {
         ['nofind', 'target'],
       ],
     )
-    assert.equal(overview.runs[0].milestoneCount, 11)
+    assert.equal(overview.runs[0].milestoneCount, 10)
     assert.equal(overview.runs[0].milestones, undefined, 'overview stays compact')
     const timeline = readFileSync(join(outDir, 'acme-timeline.md'), 'utf8')
     assert.match(timeline, /^# Trajectory timeline: acme \(1 run\(s\)/)
@@ -666,11 +669,8 @@ describe('bench-trajectory-digest sdkFriction', () => {
     assert.ok(f && d.trajectory)
     const view = (k: keyof typeof f) => f[k].byReason.map(c => [c.reason, c.count, c.sampleTurns])
     assert.equal(f.builtinRefused.total, d.trajectory.builtinRefused, 'one refusal census')
-    assert.deepEqual(view('builtinRefused'), [
-      ['kovo-board ops:;', 1, ['w1#3']],
-      ['kovo-run ops:2>', 1, ['w1#3']],
-      ['kovo-run parser:unbalanced_quotes', 1, ['w1#3']],
-    ])
+    // Compound builtin lines (`; echo done`, `2>/tmp/x`) are relay calls the sandbox bash runs, never refusals.
+    assert.deepEqual(view('builtinRefused'), [['kovo-run parser:unbalanced_quotes', 1, ['w1#3']]])
     assert.deepEqual(view('scriptError'), [
       ['ReferenceError:File_is_not_defined', 1, ['w1#3']],
       ['TypeError:Cannot_read_properties_of_undefined_reading_persona', 1, ['w1#3']],
@@ -681,7 +681,7 @@ describe('bench-trajectory-digest sdkFriction', () => {
     ])
     assert.deepEqual(view('invalidArgs'), [
       ['kovo-run --bogus', 1, ['w2#7']],
-      ['kovo-run --prove --mode | jq', 1, ['w2#7']],
+      ['relay: kovo-run', 1, ['w2#7']],
     ])
     assert.deepEqual(view('proveResult'), [
       ['dry_run_contract_gaps', 1, ['w2#7']],
@@ -691,9 +691,10 @@ describe('bench-trajectory-digest sdkFriction', () => {
       ['BROKER_CIRCUIT_OPEN', 1, ['w2#7']],
       ['http_422', 1, ['w2#7']],
     ])
-    // Two --dry-run preflights + one CLI usage refusal can never settle; the 2 script-error attempts are real.
-    assert.equal(d.trajectory.proveCalls, 5)
-    assert.equal(d.trajectory.proveNonSettling, 3)
+    // Two --dry-run preflights never settle; the 2 script-error attempts are real. The piped usage refusal is a relay
+    // call (its exit is the sandbox bash's), so it is never counted as a prove attempt.
+    assert.equal(d.trajectory.proveCalls, 4)
+    assert.equal(d.trajectory.proveNonSettling, 2)
   })
 
   it('CLI end to end: overview.json + timeline carry the friction summary, secret-free', () => {
@@ -705,7 +706,7 @@ describe('bench-trajectory-digest sdkFriction', () => {
     assert.equal(res.status, 0, res.stderr)
     const raw = readFileSync(join(outDir, 'overview.json'), 'utf8')
     const overview = JSON.parse(raw)
-    assert.equal(overview.sdkFriction.builtinRefused.total, 3)
+    assert.equal(overview.sdkFriction.builtinRefused.total, 1)
     assert.deepEqual(overview.sdkFriction.transport.byReason[0], {
       reason: 'BROKER_CIRCUIT_OPEN',
       count: 1,
@@ -722,12 +723,12 @@ describe('bench-trajectory-digest sdkFriction', () => {
     )
     assert.match(res.stdout, /- transport \(2\): BROKER_CIRCUIT_OPEN: 1 \[acme-friction@w2#7\]/)
     const { agentProve } = overview.settlementCensus
-    assert.equal(agentProve.nonSettlingCommands, 3)
+    assert.equal(agentProve.nonSettlingCommands, 2)
     assert.equal(
       agentProve.commandSettlementGap,
-      agentProve.commands - 3 - agentProve.settled.total,
+      agentProve.commands - 2 - agentProve.settled.total,
     )
-    assert.match(res.stdout, /non-settling 3\) vs agent_prove settlements/)
+    assert.match(res.stdout, /non-settling 2\) vs agent_prove settlements/)
     for (const text of [res.stdout, timeline, raw]) assertSecretFree(text)
   })
 })

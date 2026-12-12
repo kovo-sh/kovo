@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { spawnDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'opus-diff-review.mjs')
@@ -101,9 +102,12 @@ function setup(t: TestContext) {
   writeFileSync(stub, STUB_SRC)
   const queueFile = join(aux, 'state', 'review-queue.json')
   const calls = join(aux, 'calls.txt')
-  const run = (mode: string, extra: string[] = [], extraEnv: Record<string, string> = {}) => {
-    const r = spawnSync(process.execPath, [SCRIPT, '--base', base, '--cwd', repo, '--queue-file', queueFile, '--json', ...extra], {
-      encoding: 'utf8', env: { ...GIT_ENV, KOVO_OPUS_REVIEW_CMD: `node ${stub}`, STUB_MODE: mode, STUB_CALLS: calls, ...extraEnv },
+  /** Real CLI child, async so a concurrent describe overlaps independent repos. */
+  const run = async (mode: string, extra: string[] = [], extraEnv: Record<string, string> = {}) => {
+    const argv = [SCRIPT, '--base', base, '--cwd', repo, '--queue-file', queueFile, '--json', ...extra]
+    const r = await spawnAsync(t, process.execPath, argv, {
+      cwd: repo, timeout: 60_000,
+      env: { ...GIT_ENV, KOVO_OPUS_REVIEW_CMD: `node ${stub}`, STUB_MODE: mode, STUB_CALLS: calls, ...extraEnv },
     })
     return { code: r.status, out: JSON.parse(r.stdout.trim()), stderr: r.stderr }
   }
@@ -142,12 +146,13 @@ function assertPinnedClaude(args: string[]) {
   assert.ok(args.includes('--no-session-persistence'))
 }
 
-describe('opus-diff-review CLI', () => {
-  test('rush non-kernel review invokes pinned Claude Opus without trying Codex', (t) => {
+// Every case owns its mkdtemp repo, aux dir, queue file and stub-call log, and passes an explicit child env.
+describe('opus-diff-review CLI', { concurrency: true }, () => {
+  test('rush non-kernel review invokes pinned Claude Opus without trying Codex', async (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
     const reviewer = installReviewerShims(env)
-    const r = env.run('pass', [], reviewer.env)
+    const r = await env.run('pass', [], reviewer.env)
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.out.verdict, 'PASS')
     assert.equal(r.out.reviewerModel, 'opus')
@@ -157,11 +162,11 @@ describe('opus-diff-review CLI', () => {
     assert.equal(reviewer.usedCodex(), false)
   })
 
-  test('rush review passes on a runtime R7 finding and blocks on a discovery R7 finding', (t) => {
+  test('rush review passes on a runtime R7 finding and blocks on a discovery R7 finding', async (t) => {
     const env = setup(t)
     env.commit({ [R7_RUNTIME_FILE]: 'export const mounts = []\n', [R7_DISCOVERY_FILE]: 'export const routes = []\n' }, 'seam fixtures')
     const reviewerEnv = { KOVO_RUSH_MODE: '1', KOVO_OPUS_REVIEW_CACHE_DIR: '' }
-    const runtime = env.run('r7', [], { ...reviewerEnv, STUB_R7_FILE: R7_RUNTIME_FILE })
+    const runtime = await env.run('r7', [], { ...reviewerEnv, STUB_R7_FILE: R7_RUNTIME_FILE })
     assert.equal(runtime.code, 0, runtime.stderr)
     assert.equal(runtime.out.reviewerVerdict, 'BLOCK')
     assert.equal(runtime.out.verdict, 'PASS')
@@ -169,7 +174,7 @@ describe('opus-diff-review CLI', () => {
     assert.deepEqual(runtime.out.blocking, [])
     assert.deepEqual(env.queue(), [])
 
-    const discovery = env.run('r7', [], { ...reviewerEnv, STUB_R7_FILE: R7_DISCOVERY_FILE })
+    const discovery = await env.run('r7', [], { ...reviewerEnv, STUB_R7_FILE: R7_DISCOVERY_FILE })
     assert.equal(discovery.code, 1, discovery.stderr)
     assert.equal(discovery.out.verdict, 'BLOCK')
     assert.deepEqual(discovery.out.blocking, [
@@ -177,12 +182,12 @@ describe('opus-diff-review CLI', () => {
     ])
   })
 
-  test('kernel-manifest diffs use a fresh pinned Claude session with rush mode on or off', (t) => {
+  test('kernel-manifest diffs use a fresh pinned Claude session with rush mode on or off', async (t) => {
     const env = setup(t)
     env.commit({ 'src/server/composite-receipt.ts': 'export const receipt = 1\n' }, 'kernel')
     const reviewer = installReviewerShims(env)
     for (const rush of ['1', '0']) {
-      const r = env.run('pass', [], { ...reviewer.env, KOVO_RUSH_MODE: rush })
+      const r = await env.run('pass', [], { ...reviewer.env, KOVO_RUSH_MODE: rush })
       assert.equal(r.code, 0, r.stderr)
       assert.equal(r.out.verdict, 'PASS')
       assert.equal(r.out.cachedShards, 0)
@@ -193,11 +198,11 @@ describe('opus-diff-review CLI', () => {
     assert.equal(reviewer.usedCodex(), false)
   })
 
-  test('rush Claude failure degrades without invoking Codex', (t) => {
+  test('rush Claude failure degrades without invoking Codex', async (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
     const reviewer = installReviewerShims(env)
-    const r = env.run('crash', [], reviewer.env)
+    const r = await env.run('crash', [], reviewer.env)
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.out.verdict, 'DEGRADED_ASYNC')
     assert.equal(r.out.reason, 'reviewer exit 3')
@@ -209,25 +214,10 @@ describe('opus-diff-review CLI', () => {
   test('--model is not a flag: the reviewer model is pinned', () => {
     assert.throws(() => odr.parseArgs(['--base', 'sha', '--model', 'opus']), /unknown argument: --model/)
   })
-  test('pure test/docs diff fast-skips without invoking the reviewer', (t) => {
-    const env = setup(t)
-    env.commit({ 'tests/x.test.ts': 'test\n', 'docs/a.md': 'doc\n', 'scripts/README.md': 'doc\n', 'scripts/baseline.json': '{}\n' }, 'tests + docs')
-    const r = env.run('crash')
-    assert.equal(r.code, 0)
-    assert.equal(r.out.verdict, 'PASS')
-    assert.equal(r.out.skipped, true)
-    assert.equal(r.out.reason, 'no_prod_files')
-    assert.deepEqual(r.out.findings, [])
-    assert.deepEqual(r.out.overrides, [])
-    assert.ok(r.out.elapsedMs < 100, `skip took ${r.out.elapsedMs}ms`)
-    assert.deepEqual(env.stubCalls(), [])
-    assert.deepEqual(env.queue(), [])
-  })
-
-  test('un-overridden P0 finding blocks with exit 1', (t) => {
+  test('un-overridden P0 finding blocks with exit 1', async (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
-    const r = env.run('p0')
+    const r = await env.run('p0')
     assert.equal(r.code, 1)
     assert.equal(r.out.verdict, 'BLOCK')
     assert.deepEqual(r.out.files, ['src/feature.ts'])
@@ -236,10 +226,10 @@ describe('opus-diff-review CLI', () => {
     assert.equal(r.out.blocking[0].overridden, false)
   })
 
-  test('P1 findings pass and append to the queue; R8 is always advisory', (t) => {
+  test('P1 findings pass and append to the queue; R8 is always advisory', async (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
-    const r = env.run('p1')
+    const r = await env.run('p1')
     assert.equal(r.code, 0)
     assert.equal(r.out.verdict, 'PASS')
     assert.deepEqual(r.out.findings.map((f: { severity: string }) => f.severity), ['P1', 'P1'])
@@ -248,18 +238,18 @@ describe('opus-diff-review CLI', () => {
     for (const e of q) { assert.equal(e.type, 'P1_FINDING'); assert.equal(e.ruleId, 'R8'); assert.equal(e.base, env.base) }
   })
 
-  test('mock-only scripts/** harness tests block as an R6 P0 through the real CLI', (t) => {
+  test('mock-only scripts/** harness tests block as an R6 P0 through the real CLI', async (t) => {
     const env = setup(t)
     const files = { 'scripts/runner.mjs': 'export function main() { return 0 }\n', 'tests/runner-dry.test.ts': '// --dry-run only\n' }
     env.commit(files, 'runner')
-    const r = env.run('harness')
+    const r = await env.run('harness')
     assert.equal(r.code, 1)
     assert.equal(r.out.verdict, 'BLOCK')
     assert.deepEqual(r.out.files, ['scripts/runner.mjs'])
     assert.deepEqual(r.out.blocking.map((b: { ruleId: string; file: string }) => [b.ruleId, b.file]), [['R6', 'scripts/runner.mjs']])
   })
 
-  test('R7 blocks P0, queues P1, and re-reviews when commit evidence changes', (t) => {
+  test('R7 blocks P0, queues P1, and re-reviews when commit evidence changes', async (t) => {
     const env = setup(t)
     writeFileSync(join(env.aux, 'claude'), `#!/usr/bin/env node\n${STUB_SRC}`, { mode: 0o755 })
     const reviewerEnv = {
@@ -272,7 +262,7 @@ describe('opus-diff-review CLI', () => {
     const discovery = 'src/server/discovery/routes.ts'
     const app = 'src/server/app/bundles.ts'
     env.commit({ [discovery]: 'export const routes = []\n', [app]: 'export const bundles = []\n' }, 'discovery change')
-    const initial = env.run('framework', [], reviewerEnv)
+    const initial = await env.run('framework', [], reviewerEnv)
     assert.equal(initial.code, 1)
     assert.equal(initial.out.verdict, 'BLOCK')
     assert.deepEqual(initial.out.blocking, [
@@ -282,7 +272,7 @@ describe('opus-diff-review CLI', () => {
       [type, severity, ruleId, file]), [['P1_FINDING', 'P1', 'R7', app]])
 
     env.commit({ 'docs/fixture.md': 'Commit evidence fixture\n' }, 'Fixture shows a runtime wire ID unavailable through generic tools')
-    const withEvidence = env.run('framework', [], reviewerEnv)
+    const withEvidence = await env.run('framework', [], reviewerEnv)
     assert.equal(withEvidence.code, 0)
     assert.equal(withEvidence.out.verdict, 'PASS')
     assert.deepEqual(withEvidence.out.findings, [])
@@ -290,10 +280,10 @@ describe('opus-diff-review CLI', () => {
     assert.deepEqual(env.stubCalls(), ['framework 1/1', 'framework 1/1'])
   })
 
-  test('Review-override trailer downgrades the matching rule and records an audit entry', (t) => {
+  test('Review-override trailer downgrades the matching rule and records an audit entry', async (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature\n\nReview-override: r2 protocol framing parser')
-    const r = env.run('r2')
+    const r = await env.run('r2')
     assert.equal(r.code, 0)
     assert.equal(r.out.verdict, 'PASS')
     assert.equal(r.out.findings[0].overridden, true)
@@ -305,7 +295,7 @@ describe('opus-diff-review CLI', () => {
     assert.equal(q[0].ruleId, 'R2')
   })
 
-  test('a Review-override covers only files its own commit changed (one branch never overrides another)', (t) => {
+  test('a Review-override covers only files its own commit changed (one branch never overrides another)', async (t) => {
     const env = setup(t)
     const a = env.commit({ 'src/a.ts': 'export const a = 1\n' }, 'branch a\n\nReview-override: R2 protocol framing parser')
     env.commit({ 'src/b.ts': 'export const b = 1\n' }, 'branch b')
@@ -319,10 +309,10 @@ describe('opus-diff-review CLI', () => {
     assert.equal(applied.verdict, 'BLOCK')
   })
 
-  test('placeholder or too-short override reasons fail closed', (t) => {
+  test('placeholder or too-short override reasons fail closed', async (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature\n\nReview-override: R2 tbd\nReview-override: R2 <reason>\nReview-override: R1 protocol framing parser')
-    const r = env.run('r2')
+    const r = await env.run('r2')
     assert.equal(r.code, 1)
     assert.equal(r.out.verdict, 'BLOCK')
     assert.deepEqual(r.out.overrides, [])
@@ -330,11 +320,11 @@ describe('opus-diff-review CLI', () => {
   })
 
   for (const [mode, reason] of [['hang', /timeout/], ['crash', /exit 3/], ['garbage', /malformed reviewer output/]] as const) {
-    test(`${mode} reviewer degrades to DEGRADED_ASYNC (exit 0) and queues it`, (t) => {
+    test(`${mode} reviewer degrades to DEGRADED_ASYNC (exit 0) and queues it`, async (t) => {
       const env = setup(t)
       env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
       const t0 = Date.now()
-      const r = env.run(mode, ['--timeout-sec', '0.5'])
+      const r = await env.run(mode, ['--timeout-sec', '0.5'])
       assert.ok(Date.now() - t0 < 5000, 'never waits on a hung reviewer')
       assert.equal(r.code, 0)
       assert.equal(r.out.verdict, 'DEGRADED_ASYNC')
@@ -351,6 +341,25 @@ describe('opus-diff-review CLI', () => {
     const r = spawnSync(process.execPath, [SCRIPT, '--json'], { encoding: 'utf8' })
     assert.equal(r.status, 2)
     assert.match(r.stderr, /--base <sha> is required/)
+  })
+})
+
+// The child self-reports its skip latency (< 100ms), so this case runs alone, outside the concurrent CLI describe.
+describe('opus-diff-review CLI fast-skip latency', () => {
+  test('pure test/docs diff fast-skips without invoking the reviewer', async (t) => {
+    const env = setup(t)
+    const docs = { 'docs/a.md': 'doc\n', 'scripts/README.md': 'doc\n', 'scripts/baseline.json': '{}\n' }
+    env.commit({ 'tests/x.test.ts': 'test\n', ...docs }, 'tests + docs')
+    const r = await env.run('crash')
+    assert.equal(r.code, 0)
+    assert.equal(r.out.verdict, 'PASS')
+    assert.equal(r.out.skipped, true)
+    assert.equal(r.out.reason, 'no_prod_files')
+    assert.deepEqual(r.out.findings, [])
+    assert.deepEqual(r.out.overrides, [])
+    assert.ok(r.out.elapsedMs < 100, `skip took ${r.out.elapsedMs}ms`)
+    assert.deepEqual(env.stubCalls(), [])
+    assert.deepEqual(env.queue(), [])
   })
 })
 
@@ -546,7 +555,7 @@ describe('opus-diff-review shared review queue', () => {
 
 })
 
-describe('opus-diff-review prompt budget', () => {
+describe('opus-diff-review prompt budget', { concurrency: true }, () => {
   test('reviewer runs with no turn cap under a per-shard stall watchdog + runaway ceiling', () => {
     assert.equal(odr.DEFAULT_TIMEOUT_SEC, 1800)
     assert.equal(odr.DEFAULT_STALL_SEC, 300)
@@ -563,7 +572,7 @@ describe('opus-diff-review prompt budget', () => {
   /** `n` lines of exported constants: ~`n * 30` bytes of `-U2` diff. */
   const bigFile = (tag: string, n: number) => Array.from({ length: n }, (_, i) => `export const ${tag}${i} = ${i}`).join('\n') + '\n'
 
-  test('diffs <= the shard ceiling review as ONE holistic shard with no excerpt notice', (t) => {
+  test('diffs <= the shard ceiling review as ONE holistic shard with no excerpt notice', async (t) => {
     const env = setup(t)
     const head = env.commit({ 'src/a-small.ts': 'export const s = 1\n', 'src/b-mid.ts': bigFile('m', 1200), 'src/c-after.ts': 'export const c = 1\n', 'tests/t.test.ts': 'x\n' }, 'wide')
     const files: string[] = odr.changedProdFiles(env.repo, env.base, head)
@@ -611,7 +620,7 @@ describe('opus-diff-review prompt budget', () => {
     assert.deepEqual(odr.planDiffShards([]), [{ files: [], diff: '', truncatedFiles: [], diffBytes: 0, totalDiffBytes: 0, fileDiffs: [] }])
   })
 
-  test('only a single file whose own diff exceeds the shard ceiling becomes an excerpt in its own shard', (t) => {
+  test('only a single file whose own diff exceeds the shard ceiling becomes an excerpt in its own shard', async (t) => {
     const env = setup(t)
     const head = env.commit(
       { 'src/a-small.ts': 'export const s = 1\n', 'src/b-huge.ts': bigFile('v', 12000), 'src/c-after.ts': 'export const c = 1\n' },
@@ -634,7 +643,7 @@ describe('opus-diff-review prompt budget', () => {
     assert.match(prompt, /Changed production files \(3\)/)
   })
 
-  test('a multi-subsystem diff over the ceiling fans out one shard per subsystem and merges every finding', (t) => {
+  test('a multi-subsystem diff over the ceiling fans out one shard per subsystem and merges every finding', async (t) => {
     const env = setup(t)
     env.commit(
       {
@@ -645,7 +654,7 @@ describe('opus-diff-review prompt budget', () => {
       },
       'wide',
     )
-    const r = env.run('shard')
+    const r = await env.run('shard')
     assert.equal(r.code, 1, r.stderr)
     assert.equal(r.out.verdict, 'BLOCK')
     assert.equal(r.out.reviewerVerdict, 'BLOCK')
@@ -665,10 +674,10 @@ describe('opus-diff-review prompt budget', () => {
     )
   })
 
-  test('a failed shard degrades only its files; surviving shard findings are kept and P0 still blocks', (t) => {
+  test('a failed shard degrades only its files; surviving shard findings are kept and P0 still blocks', async (t) => {
     const env = setup(t)
     env.commit({ 'src/a/a-ok.ts': bigFile('a', 6000), 'src/b/b-ok.ts': bigFile('b', 6000), 'src/c/c-ok.ts': bigFile('c', 6000) }, 'wide')
-    const r = env.run('shardfail')
+    const r = await env.run('shardfail')
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.out.shards, 3, '~165 KB subsystems: no two fit one shard')
     assert.equal(r.out.verdict, 'DEGRADED_ASYNC')
@@ -678,7 +687,7 @@ describe('opus-diff-review prompt budget', () => {
     assert.deepEqual(degraded.map((e: { files: string[] }) => e.files), [['src/b/b-ok.ts']])
     const env2 = setup(t)
     env2.commit({ 'src/a/a-p0.ts': bigFile('a', 6000), 'src/b/b-ok.ts': bigFile('b', 6000), 'src/c/c-ok.ts': bigFile('c', 6000) }, 'wide')
-    const r2 = env2.run('shardfail')
+    const r2 = await env2.run('shardfail')
     assert.equal(r2.code, 1, 'a confirmed P0 in a healthy shard blocks despite the failed shard')
     assert.equal(r2.out.verdict, 'BLOCK')
     assert.deepEqual(r2.out.blocking.map((f: { file: string }) => f.file), ['src/a/a-p0.ts'])
@@ -707,7 +716,9 @@ describe('opus-diff-review prompt budget', () => {
   })
 })
 
-describe('merge-batch post-merge Opus review (detached, ledgered; never blocks the landing)', () => {
+// The real-process CLI case passes an explicit child env, so it overlaps the in-process cases, which mutate
+// process.env (withStub / withEnv) and therefore stay serial in their own nested describe.
+describe('merge-batch post-merge Opus review (detached, ledgered; never blocks the landing)', { concurrency: true }, () => {
   const withStub = (t: TestContext, stub: string, mode: string, calls: string) => {
     const env = withEnv({ KOVO_OPUS_REVIEW_CMD: `node ${stub}`, STUB_MODE: mode, STUB_CALLS: calls, KOVO_NO_OPUS_REVIEW: '0' })
     t.after(() => env[Symbol.dispose]())
@@ -739,14 +750,14 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     const tip = env.commit({ 'src/a.ts': 'export const a = 1\n' }, 'feature')
     env.git('branch', 'feature')
     const reviewer = installReviewerShims(env)
-    const result = spawnSync(process.execPath,
+    const result = await spawnAsync(t, process.execPath,
       [MERGE_SCRIPT, 'feature', '--base', 'review-base', '--remote-gate', 'off', '--json'], {
-        cwd: env.repo, encoding: 'utf8', timeout: 5000,
+        cwd: env.repo, timeout: 5000,
         env: { ...GIT_ENV, ...reviewer.env, STUB_MODE: 'pass', KOVO_TMPDIR: env.aux, KOVO_GATE_STATE_DIR: env.aux,
           KOVO_MERGE_BATCH_GATE_CMD: 'test -f src/a.ts', KOVO_NO_OPUS_REVIEW: '0', KOVO_REVIEW_QUEUE_FILE: env.queueFile,
           KOVO_GATE_CACHE_BYPASS: '1', KOVO_MERGE_AUTO_PUSH: '0', KOVO_MERGE_AUTO_SYNC_FARM: '0' },
       })
-    assert.equal(result.status, 0, result.stderr || result.error?.message || 'merge-batch exited without a diagnostic')
+    assert.equal(result.status, 0, result.stderr || result.signal || 'merge-batch exited without a diagnostic')
     const summary = JSON.parse(result.stdout)
     assert.deepEqual(summary.merged, ['feature'])
     assert.equal(env.git('rev-parse', 'review-base'), tip)
@@ -759,6 +770,7 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     assert.equal(reviewer.usedCodex(), false)
   })
 
+  describe('in-process runMergeBatch (process.env stubs)', { concurrency: 1 }, () => {
   test('a P0 never ejects: both branches land and the ledger blames ONLY the offending branch', async (t) => {
     const env = branchRepo(t, { good: { 'src/good.ts': 'export const g = 1\n' }, bad: { 'src/bad.ts': 'export const b = 1\n' } })
     withStub(t, env.stub, 'blame', join(env.aux, 'calls.txt'))
@@ -814,5 +826,6 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
       records.map((r) => (r.kind === 'review_skipped' ? [r.kind, r.reason, r.landed] : [r.kind])),
       [['review_skipped', 'no_prod_files', ['a']]],
     )
+  })
   })
 })

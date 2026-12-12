@@ -79,7 +79,7 @@ type Env = ReturnType<typeof setup>
 type Rerun = (req: {
   baseSha: string
   files: string[]
-}) => Promise<{ ok: boolean; failed: string[]; error: string }>
+}) => Promise<{ ok: boolean; failedCases: Record<string, readonly string[]>; error: string }>
 
 async function runQueued(env: Env, names: string[], gate: unknown, rerunOnBase: Rerun) {
   const file = join(env.stateDir, 'merge-train-queue.json')
@@ -116,8 +116,10 @@ test('gate-log and scoped-runner parsers name only failing test files', () => {
     failingTestFilesFromGateLog(log),
     [Y, 'tests/c.test.ts', 'tests/d.test.mjs', 'tests/e.test.ts', X].sort(),
   )
-  const scoped = `PASS ${Y}: ok\nTEST_FAIL ${X}: 1 of 2 test(s) failed\nTEST_TIMEOUT tests/t.test.ts: killed\n`
-  assert.deepEqual(reproducedFailures(scoped), [X])
+  const scoped =
+    `PASS ${Y}: ok\nTEST_FAIL ${X}: 2 of 3 test(s) failed: a; b\n` +
+    'TEST_FAIL tests/c.test.ts: exit=1 finished=false cancelled=0\nTEST_TIMEOUT tests/t.test.ts: killed\n'
+  assert.deepEqual(reproducedFailures(scoped), { [X]: ['a', 'b'], 'tests/c.test.ts': [] })
   assert.ok(NEUTRAL_STATUSES.includes(MERGE_STATUS.MAIN_RED))
 })
 
@@ -134,12 +136,12 @@ test('(i) batch fails on T and base fails T: MAIN_RED, no attempt spent, red loc
   }
   const r = await runQueued(env, ['b1', 'b2'], gate, async req => {
     reruns.push({ baseSha: req.baseSha, files: [...req.files] })
-    return { ok: true, failed: [X], error: '' }
+    return { ok: true, failedCases: { [X]: [] }, error: '' }
   })
   assert.equal(r.status('b1'), 'MAIN_RED')
   assert.equal(r.status('b2'), 'MAIN_RED')
   assert.equal(gates, 1, 'no bisect when every failing test is main-red')
-  assert.deepEqual(reruns, [{ baseSha: base, files: [X] }])
+  assert.deepEqual(reruns, Array(3).fill({ baseSha: base, files: [X] }), '3 base confirmation runs')
   assert.deepEqual(r.s.failed, [])
   for (const e of r.entries) assert.deepEqual([e.state, e.attempts], ['queued', 0], e.branch)
   assert.deepEqual(r.s.queue.settled.requeued.sort(), ['b1', 'b2'])
@@ -154,7 +156,11 @@ test('(ii) base passes T: normal GATE_FAILED blame, attempt spent, no lock', asy
   const env = setup(t)
   env.branch('b1')
   const gate = async () => ({ ok: false, host: 'stub', logPath: env.gateLog('tip', [X]) })
-  const r = await runQueued(env, ['b1'], gate, async () => ({ ok: true, failed: [], error: '' }))
+  const r = await runQueued(env, ['b1'], gate, async () => ({
+    ok: true,
+    failedCases: {},
+    error: '',
+  }))
   assert.equal(r.status('b1'), 'GATE_FAILED')
   assert.deepEqual(r.s.failed, ['b1'])
   assert.equal(r.entries[0].attempts, 1)
@@ -167,7 +173,7 @@ test('(iii) base re-run errors: blame unknown -> GATE_UNAVAILABLE (retried), nev
   const gate = async () => ({ ok: false, host: 'stub', logPath: env.gateLog('tip', [X]) })
   const r = await runQueued(env, ['b1'], gate, async () => ({
     ok: false,
-    failed: [X],
+    failedCases: { [X]: [] },
     error: 'killed by SIGKILL',
   }))
   assert.equal(r.status('b1'), 'GATE_UNAVAILABLE')
@@ -189,14 +195,18 @@ test('(iv) partial: base-red T is noise during bisect, the branch breaking U is 
   let rerunFiles: string[] = []
   const r = await runQueued(env, ['b1', 'b2'], gate, async req => {
     rerunFiles = [...rerunFiles, ...req.files]
-    return { ok: true, failed: req.files.filter(f => f === X), error: '' }
+    return {
+      ok: true,
+      failedCases: Object.fromEntries(req.files.filter(f => f === X).map(f => [f, []])),
+      error: '',
+    }
   })
   assert.equal(r.status('b1'), 'GATE_FAILED')
   assert.equal(r.status('b2'), 'MAIN_RED')
   assert.deepEqual(
     rerunFiles.sort(),
-    [Y, X].sort(),
-    'each file re-run on base once (memoized across bisect)',
+    [Y, Y, Y, X, X, X].sort(),
+    'each file confirmed on base 3x once (memoized across bisect)',
   )
   assert.match(readFileSync(env.lockFile, 'utf8'), new RegExp(`^failed_tests=${X}$`, 'm'))
 })

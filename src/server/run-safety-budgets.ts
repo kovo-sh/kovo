@@ -35,12 +35,13 @@ export type {
 } from './core/budgets/run-safety-budgets-run-scale.ts'
 export {
   DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS, DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS, DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
-  POLICY_MODEL_SCAN_DEFAULTS, POLICY_MODEL_SCAN_ENV_KEYS, POLICY_MODEL_SCAN_HARD_CEILINGS,
+  POLICY_MODEL_SCAN_DEFAULTS, POLICY_MODEL_SCAN_ENV_KEYS, POLICY_MODEL_SCAN_HARD_CEILINGS, POLYGLOT_PARSE_BUDGETS,
   resolveDataAccessObligationScanBudgets, resolvePolicyModelScanBudget,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export type {
   DataAccessObligationScanBudgets,
   PolicyModelScanBudget,
+  PolyglotParseBudgetId,
   PolicyModelScanOverrides,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export {
@@ -231,6 +232,17 @@ export const PATCH_RETEST_SLOT_WALK_BUDGETS = {
 } as const
 export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
 export { POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'
+// ---- C58 W0: compose-lab boot wire / memory / disk ceilings (`core/budgets/run-safety-budgets-lab.ts`) ----
+export {
+  LAB_BOOT_SPEC_MAX_BYTES,
+  LAB_CACHE_MAX_BYTES,
+  LAB_STDIO_MUX_MAX_FRAME_BYTES,
+  LAB_STDIO_MUX_TOTAL_BUFFER_BYTES,
+  LAB_STDIO_MUX_WINDOW_BYTES,
+  MAX_LAB_CONTAINER_MEMORY_BYTES,
+  MAX_LAB_CONTAINER_NANO_CPUS,
+  MAX_LAB_CONTAINER_PIDS,
+} from './core/budgets/run-safety-budgets-lab.ts'
 /**
  * C20 Phase-0 discovery parse ceilings: physical OOM/CPU bounds on one fetched body. A clipped harvest is reported
  * through Phase-0 `noteTruncation` or the static parser's structured warning / `truncated` flag, never silently dropped.

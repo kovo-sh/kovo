@@ -95,7 +95,7 @@ export function closeRunSession(
   const { guard, failed } = closeStepGuard(storage, run.id, assignment.id)
   releaseV9RunWorldState(run.id, session.wireCatalog)
   guard('dispose_clones', disposeClones)
-  guard('stop_refreshers', () => graph.personaAuth.stopRunRefreshers(run.id))
+  guard('stop_refreshers', () => graph.personaAuth.stopRunRefreshers(run.id, 'run'))
   guard('settle_worker', () => {
     const existing = storage.worker(assignment.id)
     const terminal =

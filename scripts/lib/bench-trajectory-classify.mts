@@ -153,8 +153,9 @@ export type KovoRunCallClass =
     }
 
 /**
- * The host's `pipefailOf` (`tool-surface.ts`) note: ONE trailing line naming the failing builtin's exit after the
- * filtered output (`[pipefail] <builtin> exited <code>; its full output is in last-run.out`).
+ * The retired host-side builtin pipe's note (historical transcripts; compound commands now run in the sandbox bash):
+ * ONE trailing line naming the failing builtin's exit after the filtered output
+ * (`[pipefail] <builtin> exited <code>; its full output is in last-run.out`).
  */
 const PIPEFAIL_NOTE_RE = /(?:^|\n)\[pipefail\] \S+ exited -?\d+;[^\n]*\n*$/
 

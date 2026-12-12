@@ -494,15 +494,26 @@ export function swapHandleMap(
   return pairs.reduce((out, [from, to]) => out.split(from).join(to), text)
 }
 
-function randomOperandValue(format: BooleanOperandFormat): string {
+/** `shape`: an earlier operand whose letter / digit layout this one copies (pattern-symmetric `x.y` / `y.x` arms). */
+function randomOperandValue(format: BooleanOperandFormat, shape?: string): string {
   if (format === 'numeric') return String(randomInt(100_000, 999_999))
   const bytes = randomBytes(8)
   let out = ALNUM_LEAD[bytes[0]! % ALNUM_LEAD.length]!
-  for (let i = 1; i < bytes.length; i += 1) out += ALNUM_BODY[bytes[i]! % ALNUM_BODY.length]!
+  for (let i = 1; i < bytes.length; i += 1) {
+    const alphabet =
+      shape === undefined ? ALNUM_BODY : /\d/.test(shape[i] ?? '') ? '0123456789' : ALNUM_LEAD
+    out += alphabet[bytes[i]! % alphabet.length]!
+  }
   return out
 }
 
-/** Mint fresh cryptographic `{ a, bEqual, bUnequal }` operand handles (distinct from `usedPlaintexts`). */
+/**
+ * Mint fresh cryptographic `{ a, bEqual, bUnequal }` operand handles (distinct from `usedPlaintexts`). `a` = `bEqual` =
+ * `x.y` and `bUnequal` = `y.x` over two fresh words `x != y` (a decimal literal unquoted, a plain string quoted): the
+ * true arm `a == bEqual` and the false arm `a == bUnequal` carry one word-token multiset; `y` copies `x`'s letter / digit
+ * layout, so both arms also share one character and operator-pattern multiset and `query_differential`'s
+ * `operand_token_asymmetry` precondition holds (no search or input filter can tell the arms apart).
+ */
 export function mintBooleanOperands(
   usedPlaintexts: Set<string>,
   format: BooleanOperandFormat,
@@ -510,7 +521,7 @@ export function mintBooleanOperands(
 ): BooleanOperandsMintRecord {
   const nextFresh = (exclude?: string): string => {
     for (let i = 0; i < 64; i += 1) {
-      const candidate = randomOperandValue(format)
+      const candidate = randomOperandValue(format, exclude)
       if (candidate !== exclude && !usedPlaintexts.has(candidate)) {
         usedPlaintexts.add(candidate)
         return candidate
@@ -523,8 +534,11 @@ export function mintBooleanOperands(
     usedPlaintexts.add(fallback)
     return fallback
   }
-  const aValue = nextFresh()
-  const bUnequalValue = nextFresh(aValue)
+  const x = nextFresh()
+  const y = nextFresh(x)
+  const aValue = `${x}.${y}`
+  const bUnequalValue = `${y}.${x}`
+  usedPlaintexts.add(aValue).add(bUnequalValue)
   return {
     challengeId: `bo_${randomBytes(4).toString('hex')}`,
     aHandle: mintHandle(),

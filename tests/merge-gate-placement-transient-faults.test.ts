@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseMergeBatchResultV1 } from '../scripts/lib/harness-contracts.mts'
-import { createMainRedClassifier } from '../scripts/lib/merge-batch-main-red.mts'
+import { type BaseRerun, createMainRedClassifier } from '../scripts/lib/merge-batch-main-red.mts'
 import { leaseLocalGate } from '../scripts/lib/merge-gate-local-lease.mts'
 import { forceLocalLease } from '../scripts/lib/pool-lease-rehome.mts'
 
@@ -49,14 +49,18 @@ function gateLog(dir: string, files: string[]): string {
 
 test('inconclusive base re-run: reported unknown, not memoized, re-run on the next classify', async t => {
   const dir = scratch(t, 'kovo-mg-transient-')
-  const replies = [
-    { ok: false, failed: [], error: 'killed by SIGKILL after 1ms' },
-    { ok: true, failed: [X], error: '' },
+  const replies: BaseRerun[] = [
+    { ok: false, failedCases: {}, error: 'killed by SIGKILL after 1ms' },
+    // 3 conclusive confirmation runs (>= 2/3 fail = red)
+    { ok: true, failedCases: { [X]: [] }, error: '' },
+    { ok: true, failedCases: { [X]: [] }, error: '' },
+    { ok: true, failedCases: { [X]: [] }, error: '' },
   ]
   const calls: string[][] = []
   const said: string[] = []
   const c = createMainRedClassifier({
     repo: dir,
+    isKernelTest: () => false,
     say: m => said.push(m),
     rerunOnBase: async req => {
       calls.push([...req.files])
@@ -72,18 +76,25 @@ test('inconclusive base re-run: reported unknown, not memoized, re-run on the ne
   assert.match(said.join('\n'), /inconclusive \(killed by SIGKILL/)
   const second = await c.classify({ baseSha: 'b'.repeat(40), logPath: gateLog(dir, [X]) })
   assert.deepEqual([second.mainRed, second.inconclusive, second.tests], [true, false, [X]])
-  assert.deepEqual(calls, [[X], [X]], 'the inconclusive file is re-run, not served from the memo')
+  assert.deepEqual(
+    calls,
+    [[X], [X], [X], [X]],
+    'the inconclusive file is re-run, not served from the memo',
+  )
   assert.deepEqual(c.redOn('b'.repeat(40)), [X])
 })
 
 test('a failing test conclusively green on base keeps branch blame even beside an inconclusive one', async t => {
   const dir = scratch(t, 'kovo-mg-transient-')
   const replies = [
-    { ok: true, failed: [], error: '' },
-    { ok: false, failed: [], error: 'worktree add rc=128: boom' },
+    { ok: true, failedCases: {}, error: '' },
+    { ok: true, failedCases: {}, error: '' },
+    { ok: true, failedCases: {}, error: '' },
+    { ok: false, failedCases: {}, error: 'worktree add rc=128: boom' },
   ]
   const c = createMainRedClassifier({
     repo: dir,
+    isKernelTest: () => false,
     say: () => {},
     rerunOnBase: async () => replies.shift() ?? assert.fail('extra re-run'),
   })

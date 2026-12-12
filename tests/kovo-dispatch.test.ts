@@ -3,13 +3,14 @@
  * (pool-scheduler placement for EVERY job), pool-scheduler remote-exec (git bundle transport), and
  * dispatch-worker (pinned-model watchdog). Hermetic: temp git repos, a fake `claude`, no SSH.
  */
-import { describe, it, after } from 'node:test'
+import { describe, it, after, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
@@ -35,6 +36,11 @@ const mod = (await import(pathToFileURL(SCRIPT).href)) as Record<string, any> & 
 const mergeResults = (await import(new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href)) as Record<string, Fn>
 const dw = (await import(pathToFileURL(DISPATCH_WORKER).href)) as Record<string, any>
 const rb = (await import(pathToFileURL(RUN_BATCH).href)) as { runBatch: Fn }
+const { createDagMergeTrain } = (await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)) as {
+  createDagMergeTrain: Fn
+}
+/** Test-scale re-probe / re-sweep pauses (product defaults: 5s pool re-probe, 2s merge-lock re-sweep). */
+const TEST_POLL_MS = 50
 
 const tmpRoots: string[] = []
 after(() => {
@@ -74,51 +80,59 @@ function makeRepo({ selfCommitted = true, linkScripts = false, workerGate = '' }
   return { root, repo, head: git(repo, 'rev-parse', 'HEAD'), brief: join(root, 'brief.md') }
 }
 
-function cli(args: string[], { cwd = REPO_ROOT, env = {} }: { cwd?: string; env?: Record<string, string> } = {}) {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8', env: { ...process.env, KOVO_POOL_OFF: '', CI: '', ...env } })
+/** Real CLI child (async, so the concurrent describes overlap their spawns). */
+async function cli(t: TestContext, args: string[], { cwd = REPO_ROOT, env = {} }: { cwd?: string; env?: Record<string, string> } = {}) {
+  const childEnv = { ...process.env, KOVO_POOL_OFF: '', CI: '', ...env }
+  const r = await spawnAsync(t, process.execPath, [SCRIPT, ...args], { cwd, timeout: 60_000, env: childEnv })
   return { code: r.status, stdout: r.stdout, stderr: r.stderr }
 }
 
-function dryRun(args: string[], cwd: string) {
-  const r = cli([...args, '--dry-run', '--json'], { cwd })
+async function dryRun(t: TestContext, args: string[], cwd: string) {
+  const r = await cli(t, [...args, '--dry-run', '--json'], { cwd })
   assert.equal(r.code, 0, r.stderr)
   return JSON.parse(r.stdout)
 }
 
-describe('kovo-dispatch CLI', () => {
-  it('--help prints usage and exits 0', () => {
-    const r = cli(['--help'])
+describe('kovo-dispatch CLI', { concurrency: true }, () => {
+  it('--help prints usage and exits 0', async t => {
+    const r = await cli(t, ['--help'])
     assert.equal(r.code, 0)
     assert.match(r.stdout, /node scripts\/kovo-dispatch\.mjs --dag <dag\.json>/)
     assert.match(r.stdout, /--batch <jobs\.json> +Deprecated alias for --dag/)
     assert.match(r.stdout, /--model opus\|fable/)
   })
 
-  it('--batch --dry-run preserves the canonical JSON plan and adds one notice', () => {
+  it('--batch --dry-run preserves the canonical JSON plan and adds one notice', async t => {
     const { root, repo } = makeRepo()
     const manifest = join(root, 'jobs.json')
     writeFileSync(manifest, JSON.stringify([{ stream: 'legacy', promptFile: 'brief.md' }]))
-    const dag = cli(['--dag', manifest, '--dry-run', '--json'], { cwd: repo })
-    const alias = cli(['--batch', manifest, '--dry-run'], { cwd: repo })
+    const dag = await cli(t, ['--dag', manifest, '--dry-run', '--json'], { cwd: repo })
+    const alias = await cli(t, ['--batch', manifest, '--dry-run'], { cwd: repo })
     assert.equal(dag.code, 0, dag.stderr)
     assert.equal(alias.code, dag.code)
     assert.equal(alias.stdout, dag.stdout)
     assert.equal(alias.stderr, `${BATCH_NOTICE}\n${dag.stderr}`)
   })
 
-  it('usage errors exit 2', () => {
+  it('usage errors exit 2', async t => {
     const { repo, brief } = makeRepo()
-    assert.equal(cli(['--stream', 's'], { cwd: repo }).code, 2)
-    assert.equal(cli(['--stream', 's', '--prompt-file', brief, '--model', 'haiku'], { cwd: repo }).code, 2)
-    assert.equal(cli(['--stream', 'bad name', '--prompt-file', brief], { cwd: repo }).code, 2)
-    assert.equal(cli(['--stream', 's', '--prompt-file', brief, '--out', 'x.md'], { cwd: repo }).code, 2, '--out is research/review only')
+    const [bare, haiku, badName, out] = await Promise.all([
+      cli(t, ['--stream', 's'], { cwd: repo }),
+      cli(t, ['--stream', 's', '--prompt-file', brief, '--model', 'haiku'], { cwd: repo }),
+      cli(t, ['--stream', 'bad name', '--prompt-file', brief], { cwd: repo }),
+      cli(t, ['--stream', 's', '--prompt-file', brief, '--out', 'x.md'], { cwd: repo }),
+    ])
+    assert.equal(bare.code, 2)
+    assert.equal(haiku.code, 2)
+    assert.equal(badName.code, 2)
+    assert.equal(out.code, 2, '--out is research/review only')
   })
 })
 
-describe('kovo-dispatch --dry-run plans', () => {
-  it('single implement job (opus): branch, worktree, remote bundle + forced pull-back, pool placement', () => {
+describe('kovo-dispatch --dry-run plans', { concurrency: true }, () => {
+  it('single implement job (opus): branch, worktree, remote bundle + forced pull-back, pool placement', async t => {
     const { root, repo, head, brief } = makeRepo()
-    const plan = dryRun(['--stream', 'feat-x', '--prompt-file', brief], repo)
+    const plan = await dryRun(t, ['--stream', 'feat-x', '--prompt-file', brief], repo)
     assert.equal(plan.baseSha, head)
     assert.equal(plan.pool, 'auto')
     assert.equal(plan.jobs.length, 1)
@@ -150,9 +164,10 @@ describe('kovo-dispatch --dry-run plans', () => {
     assert.deepEqual(j.autoMerge.cmd, ['bash', 'scripts/merge-stream.sh', 'agents/feat-x', '--remote-gate', 'auto'])
   })
 
-  it('single research job (fable): read-only, no branch, result relayed to --out', () => {
+  it('single research job (fable): read-only, no branch, result relayed to --out', async t => {
     const { repo, brief } = makeRepo()
-    const plan = dryRun(['--stream', 'council-fable', '--prompt-file', brief, '--model', 'fable', '--mode', 'research', '--out', 'out/fable.md'], repo)
+    const argv = ['--stream', 'council-fable', '--prompt-file', brief, '--model', 'fable', '--mode', 'research', '--out', 'out/fable.md']
+    const plan = await dryRun(t, argv, repo)
     const j = plan.jobs[0]
     assert.equal(j.expectedModel, 'claude-fable-5-2')
     assert.equal(j.claudeModel, 'fable')
@@ -167,7 +182,7 @@ describe('kovo-dispatch --dry-run plans', () => {
     assert.equal(j.runBatchJob.remoteBranch, undefined)
   })
 
-  it('--dag pure-data manifest: relative paths resolve against the manifest dir; mixed models/modes', () => {
+  it('--dag pure-data manifest: relative paths resolve against the manifest dir; mixed models/modes', async t => {
     const { root, repo } = makeRepo()
     const mdir = join(root, 'council')
     mkdirSync(mdir)
@@ -178,7 +193,7 @@ describe('kovo-dispatch --dry-run plans', () => {
       { stream: 'impl-y', promptFile: 'brief.md' },
     ]
     writeFileSync(join(mdir, 'jobs.json'), JSON.stringify(jobs))
-    const plan = dryRun(['--dag', join(mdir, 'jobs.json'), '--auto-merge', '--timeout-sec', '600', '--pool', 'local'], repo)
+    const plan = await dryRun(t, ['--dag', join(mdir, 'jobs.json'), '--auto-merge', '--timeout-sec', '600', '--pool', 'local'], repo)
     assert.equal(plan.jobs.length, 3)
     assert.equal(plan.timeoutSec, 600)
     assert.equal(plan.pool, 'local')
@@ -193,7 +208,7 @@ describe('kovo-dispatch --dry-run plans', () => {
     assert.equal(opts.jobs.length, 3)
   })
 
-  it('--dag rejects unknown keys, duplicates, --out on implement, and mixing with single-job flags', () => {
+  it('--dag rejects unknown keys, duplicates, --out on implement, and mixing with single-job flags', async t => {
     const { root, repo, brief } = makeRepo()
     const write = (name: string, v: unknown) => {
       const p = join(root, name)
@@ -206,23 +221,28 @@ describe('kovo-dispatch --dry-run plans', () => {
       write('c.json', [{ stream: 's', promptFile: brief, out: 'x.md' }]),
       write('d.json', []),
     ]
-    for (const p of bad) assert.equal(cli(['--dag', p, '--dry-run'], { cwd: repo }).code, 2, p)
     const ok = write('e.json', [{ stream: 's', promptFile: brief }])
-    assert.equal(cli(['--dag', ok, '--stream', 's', '--dry-run'], { cwd: repo }).code, 2)
-    assert.equal(cli(['--dag', ok, '--dry-run'], { cwd: repo }).code, 0)
+    const [badCodes, mixed, good] = await Promise.all([
+      Promise.all(bad.map(p => cli(t, ['--dag', p, '--dry-run'], { cwd: repo }))),
+      cli(t, ['--dag', ok, '--stream', 's', '--dry-run'], { cwd: repo }),
+      cli(t, ['--dag', ok, '--dry-run'], { cwd: repo }),
+    ])
+    badCodes.forEach((r, i) => assert.equal(r.code, 2, bad[i]))
+    assert.equal(mixed.code, 2)
+    assert.equal(good.code, 0)
   })
 
-  it('--auto-merge wires merge-stream.sh --remote-gate auto behind the repo-wide merge lock (implement only)', () => {
+  it('--auto-merge wires merge-stream.sh --remote-gate auto behind the repo-wide merge lock (implement only)', async t => {
     const { repo, brief } = makeRepo()
-    const plan = dryRun(['--stream', 'feat-m', '--prompt-file', brief, '--auto-merge'], repo)
+    const plan = await dryRun(t, ['--stream', 'feat-m', '--prompt-file', brief, '--auto-merge'], repo)
     assert.deepEqual(plan.jobs[0].autoMerge.cmd, ['bash', 'scripts/merge-stream.sh', 'agents/feat-m', '--remote-gate', 'auto'])
     assert.equal(plan.jobs[0].autoMerge.lock, join(repo, '.git', 'kovo-dispatch-merge.lock'))
-    const research = dryRun(['--stream', 'r', '--prompt-file', brief, '--mode', 'research', '--auto-merge'], repo)
+    const research = await dryRun(t, ['--stream', 'r', '--prompt-file', brief, '--mode', 'research', '--auto-merge'], repo)
     assert.equal(research.jobs[0].autoMerge, null)
     assert.equal('batchMerge' in plan, false, 'the dead batchMerge plan field stays pruned')
   })
 
-  it('--dag --auto-merge plans a merge-stream invocation for each implement job', () => {
+  it('--dag --auto-merge plans a merge-stream invocation for each implement job', async t => {
     const { root, repo, brief } = makeRepo()
     const write = (name: string, v: unknown) => {
       const p = join(root, name)
@@ -234,33 +254,33 @@ describe('kovo-dispatch --dry-run plans', () => {
       { stream: 'r1', promptFile: brief, mode: 'research' },
       { stream: 'i2', promptFile: brief },
     ])
-    const plan = dryRun(['--dag', two, '--auto-merge'], repo)
+    const plan = await dryRun(t, ['--dag', two, '--auto-merge'], repo)
     assert.deepEqual(plan.jobs.map((j: any) => j.autoMerge?.cmd ?? null), [
       ['bash', 'scripts/merge-stream.sh', 'agents/i1', '--remote-gate', 'auto'],
       null,
       ['bash', 'scripts/merge-stream.sh', 'agents/i2', '--remote-gate', 'auto'],
     ])
-    assert.deepEqual(dryRun(['--dag', two, '--hold'], repo).jobs.map((j: any) => j.autoMerge), [null, null, null])
+    assert.deepEqual((await dryRun(t, ['--dag', two, '--hold'], repo)).jobs.map((j: any) => j.autoMerge), [null, null, null])
   })
 
-  it('an existing clean agents/<stream> branch resumes remote-eligible from its tip; --pool local keeps it local', () => {
+  it('an existing clean agents/<stream> branch resumes remote-eligible from its tip; --pool local keeps it local', async t => {
     const { repo, brief } = makeRepo()
     git(repo, 'branch', 'agents/resume-me')
     const tip = git(repo, 'rev-parse', 'agents/resume-me').trim()
-    const plan = dryRun(['--stream', 'resume-me', '--prompt-file', brief], repo)
+    const plan = await dryRun(t, ['--stream', 'resume-me', '--prompt-file', brief], repo)
     assert.deepEqual(plan.jobs[0].placement.candidates, ['local', 'remote'])
     assert.equal(plan.jobs[0].placement.pinnedLocal, null)
     assert.equal(plan.jobs[0].placement.branchTipSha, tip)
     assert.equal(plan.jobs[0].runBatchJob.remoteBaseRef, tip)
     assert.equal(plan.jobs[0].runBatchJob.remoteBranch, 'agents/resume-me')
-    const local = dryRun(['--stream', 'resume-me', '--prompt-file', brief, '--pool', 'local'], repo)
+    const local = await dryRun(t, ['--stream', 'resume-me', '--prompt-file', brief, '--pool', 'local'], repo)
     assert.deepEqual(local.jobs[0].placement.candidates, ['local'])
     assert.equal(local.jobs[0].remote, null)
   })
 
-  it('pins local when HEAD lacks scripts/kovo-dispatch.mjs (remote worktree would not have it)', () => {
+  it('pins local when HEAD lacks scripts/kovo-dispatch.mjs (remote worktree would not have it)', async t => {
     const { repo, brief } = makeRepo({ selfCommitted: false })
-    const plan = dryRun(['--stream', 'r2', '--prompt-file', brief, '--mode', 'review'], repo)
+    const plan = await dryRun(t, ['--stream', 'r2', '--prompt-file', brief, '--mode', 'review'], repo)
     assert.match(plan.jobs[0].placement.pinnedLocal, /not committed in HEAD/)
   })
 })
@@ -452,7 +472,8 @@ describe('kovo-dispatch pure helpers', () => {
   })
 })
 
-describe('kovo-dispatch end-to-end (local pool, fake claude)', () => {
+// Every case owns its temp repo, state dir, queue, and merge lock (no process.env writes), so they overlap.
+describe('kovo-dispatch end-to-end (local pool, fake claude)', { concurrency: true }, () => {
   function fakeEnv(root: string, extra: Record<string, string> = {}) {
     const bin = join(root, 'bin')
     mkdirSync(bin, { recursive: true })
@@ -540,16 +561,23 @@ process.stdin.on('end', () => {
     const runBatch = (opts: unknown, deps: Record<string, unknown>) =>
       rb.runBatch(opts, {
         ...deps,
+        poolPollMs: TEST_POLL_MS,
         probePool: async (nodes: Array<Record<string, unknown>>) => {
           assert.deepEqual(nodes.map((n) => n.name), ['local'])
           probed = true
           return { probedAt: Date.now(), nodes: nodes.map((n) => ({ ...n, ...IDLE_NODE })) }
         },
       })
+    // The real coalescing train (real daemon child + merge-batch), re-sweeping a busy lock at test scale.
+    const say = (l: string) => (io.stderr += `${l}\n`)
+    const mergeTrain = createDagMergeTrain({
+      repo: cwd, env, say, lockTimeoutMs: mergeResults.MERGE_LOCK_TIMEOUT_MS, lockPollMs: TEST_POLL_MS,
+    })
     const code: number = await mod.runKovoDispatch(argv, {
       env,
       cwd,
       runBatch,
+      mergeTrain,
       stdout: { write: (c: string) => ((io.stdout += c), true) },
       stderr: { write: (c: string) => ((io.stderr += c), true) },
     })

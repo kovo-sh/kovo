@@ -47,6 +47,7 @@ import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import { openV9RunWorldState, releaseV9RunWorldState } from './engine/run-world-state.ts'
 import type { V9TurnTimeoutOverrides } from './engine/live-turn-driver.ts'
+import type { RunHardStop } from './engine/provider-stall-credit.ts'
 import type { ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
@@ -80,6 +81,7 @@ import {
   type RunOobDrainSummary,
 } from './orchestration/assignments/exec-dispatch.ts'
 export * from './orchestration/assignments/exec-dispatch.ts'
+import { releaseOwnedTaskSlot } from './orchestration/run-revision-ownership.ts'
 import { ExecBoardManager } from './orchestration/frontier/exec-board.ts'
 import { getExecutionRegistry } from './orchestration/execution-run-lifecycle.ts'
 import { ExecutionWake } from './orchestration/execution-wake.ts'
@@ -298,6 +300,8 @@ export class Execution extends ExecutionWake {
   protected readonly onCheckpoint?: (event: { runId: string; checkpoint: ExecutionCheckpoint }) => void
   private readonly workerConcurrencyOverride?: number
   private readonly turnTimeouts?: V9TurnTimeoutOverrides
+  /** Outer abort-timer hard stops armed by the run's driver (the CLI poll loop), consumed by the run's session. */
+  private readonly runHardStops = new Map<string, RunHardStop>()
   /** v5 M5: chain-scoped warm specialist lifecycle (pure in-memory; mirrored to board_members). */
   protected readonly warm = new WarmSpecialistController()
   protected readonly stagingTaggedMutations = this.runState.mapView('stagingTaggedMutations')
@@ -550,16 +554,26 @@ export class Execution extends ExecutionWake {
   }
 
 
+  /**
+   * Arm the run's outer abort-timer hard stop (the CLI's `--timeout-sec` poll stop, computed at wake) BEFORE waking it:
+   * the session deadline and every provider-stall credit are capped inside it, so the engine drains before the stop.
+   */
+  armRunHardStop(runId: string, hardStop: RunHardStop): void {
+    this.runHardStops.set(runId, hardStop)
+  }
+
   // --- Phase 1: Round-0 Threat Model & Initial Baseline Checks ---
 
   /** Composition-root inputs for `composeRun` (app-lifetime collaborators + this engine's scope/claim/quarantine hooks). */
   private runComposeDeps(
-    run: Run, profiles: readonly ResolvedModelProfile[], signal: AbortSignal): Parameters<AppRuntime['composeRun']>[0] {
+    run: Run, profiles: readonly ResolvedModelProfile[], signal: AbortSignal,
+    hardStop?: RunHardStop): Parameters<AppRuntime['composeRun']>[0] {
     return {
       storage: this.storage, broker: this.broker, browser: this.browser,
       personaAuth: this.personaAuth, canaryBroker: this.canaryBroker, backend: this.backend,
       maxDurationMs: this.runMaxDurationMs(run), profiles, signal, permitted: (r, o) => this.permitted(r, o),
       ...(this.turnTimeouts ? { turnTimeouts: this.turnTimeouts } : {}),
+      ...(hardStop === undefined ? {} : { hardStop }),
       claimLiveAssignment: a => {
         const registry = this.claimRegistry, reportError: typeof this.safeEvent = (id, k, m, d) => this.safeEvent(id, k, m, d)
         const h = claimAssignment(this.storage, { runId: a.runId, assignmentId: a.id, leaseKind: 'investigation', registry, reportError })
@@ -575,6 +589,7 @@ export class Execution extends ExecutionWake {
     const task: CoordinatorTask = { controller, goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
     this.threatModeling.set(run.id, task)
     const spawned = this.spawnRunTask(run.id, useV9 ? 'v9-option7' : 'v10-matrix-nollm', async signal => {
+      let hardStop: RunHardStop | undefined // armed by the driver at wake; consumed by this run's one session
       const worldState = openV9RunWorldState(run.id) // run's WireTemplateCatalog registered BEFORE Phase-0 (prepareRunForV9) and adopted by the v9 seam; released on every exit path below
       try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles); await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
@@ -584,7 +599,8 @@ export class Execution extends ExecutionWake {
           explicitOverride: this.workerConcurrencyOverride,
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
-        const graph = this.runtime.composeRun(this.runComposeDeps(run, profiles, signal), prepared)
+        const deps = this.runComposeDeps(run, profiles, signal, (hardStop = this.runHardStops.get(run.id)))
+        const graph = this.runtime.composeRun(deps, prepared)
         if (useV9) await runRunSession(graph, prepared, createLlmTurnSource(concurrency))
         else await runRunSession(graph, prepared, createNullTurnSource())
       } catch (error) {
@@ -597,13 +613,15 @@ export class Execution extends ExecutionWake {
           this.storage.writeReport(this.storage.run(run.id), true)
         })
       } finally {
-        this.threatModeling.delete(run.id)
+        // owner-checked: never evict a resumed successor's task slot or its armed hard stop (run-scoped disposal)
+        if (releaseOwnedTaskSlot(this.threatModeling, run.id, task)) this.runHardStops.delete(run.id)
+        else if (hardStop !== undefined) releaseOwnedTaskSlot(this.runHardStops, run.id, hardStop)
         releaseV9RunWorldState(run.id, worldState)
         closeUnsettledRun(this.storage, run.id, controller.signal.aborted || signal.aborted)
         this.scheduleWake()
       }
     }, { controller })
-    if (!spawned.started) this.threatModeling.delete(run.id)
+    if (!spawned.started) releaseOwnedTaskSlot(this.threatModeling, run.id, task)
   }
 
   // --- On-Demand / Opt-In Air-Gapped Verified Patch Workflow (§4.6) ---

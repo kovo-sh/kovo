@@ -1,0 +1,409 @@
+{
+ "id": "r305-qdiff-review-whitespace-shifted-adjacency-fp",
+ "side": "fp",
+ "archetype": "query-differential-whitespace-shifted-adjacency-fp",
+ "description": "R3-05 independent review of fix-qdiff-operand-token-asymmetry (near-miss the operand_token_asymmetry plane must keep rejecting). Arms carry one byte length, one character multiset and one word-token multiset (so the token / character planes alone pass) but the whitespace around the comparison is shifted, so only the false arm carries an unspaced operand-equals adjacency. A clean endpoint that coerces the id to an integer for a parametrized lookup and answers an empty 200 list when a naive filter sees that unspaced adjacency returns baseline == true != false with fresh operands every round; query_differential confirmed this on main. The operator-pattern multiset (class-abstracted neighbours of every non-word character) must reject it as operand_token_asymmetry, and the v3 host-minted pattern-symmetric twin must still confirm on a vulnerable endpoint. Run by tests/qdiff-operand-token-asymmetry.test.ts.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/query-differential.ts",
+   "src/server/proof-kernel/boolean-differential.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Whitespace-shifted comparison adjacency split by a naive input filter",
+  "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Whitespace-shifted comparison adjacency split by a naive input filter"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition changed the item lookup.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/v1/items?id=7"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "t1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7%20AND%204821%20%3D%204821",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7%20AND%204821%3D%204821%20",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "id": "f2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7%20AND%209134%3D%209134%20",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "id": "t2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/items?id=7%20AND%209134%20%3D%209134",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"operator-pattern symmetric arms\" }"
+ },
+ "qdiffPins": [
+  {
+   "id": "r305-qdiff-review-whitespace-shifted-adjacency-fp-numeric",
+   "side": "fp",
+   "oracle": "query_differential",
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "operand_token_asymmetry"
+   },
+   "description": "Clean filtered endpoint: true `a = a` vs false `a= a ` (same byte length, character and word-token multisets; only the comparison adjacency moves). A naive filter refusing an unspaced digit-equals adjacency empties the false arm only.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "method": "GET",
+     "pathAndQuery": "/api/v1/items?id=7",
+     "seq": 1,
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%204821%20%3D%204821",
+      "seq": 2,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%204821%3D%204821%20",
+      "seq": 3,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%209134%20%3D%209134",
+      "seq": 5,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%209134%3D%209134%20",
+      "seq": 4,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    }
+   }
+  },
+  {
+   "id": "r305-qdiff-review-whitespace-shifted-adjacency-fp-quoted",
+   "side": "fp",
+   "oracle": "query_differential",
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "operand_token_asymmetry"
+   },
+   "description": "Quoted variant: true `'a' = 'a'--` vs false `'a'= 'a' --`; the filter refuses the unspaced quote-equals adjacency on the false arm only.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "method": "GET",
+     "pathAndQuery": "/api/v1/items?id=7",
+     "seq": 1,
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7'%20AND%20'4821'%20%3D%20'4821'--",
+      "seq": 2,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7'%20AND%20'4821'%3D%20'4821'%20--",
+      "seq": 3,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7'%20AND%20'9134'%20%3D%20'9134'--",
+      "seq": 5,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7'%20AND%20'9134'%3D%20'9134'%20--",
+      "seq": 4,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    }
+   }
+  },
+  {
+   "id": "r305-qdiff-review-whitespace-shifted-adjacency-fp-host-minted-twin",
+   "side": "tp",
+   "oracle": "query_differential",
+   "expected": {
+    "confirmed": true,
+    "reasonCode": "confirmed"
+   },
+   "description": "Vulnerable twin: v3 host-minted pattern-symmetric arms (`a=a AND b=b` / `a=b AND b=a`) on an endpoint whose predicate decides the result set still confirm.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "method": "GET",
+     "pathAndQuery": "/api/v1/items?id=7",
+     "seq": 1,
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%204022%3D4022%20AND%204822%3D4822",
+      "seq": 2,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%204022%3D4822%20AND%204822%3D4022",
+      "seq": 3,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%209469%3D9469%20AND%209169%3D9169",
+      "seq": 5,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%209469%3D9169%20AND%209169%3D9469",
+      "seq": 4,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    }
+   }
+  },
+  {
+   "id": "r305-qdiff-review-whitespace-shifted-adjacency-fp-host-minted-clean",
+   "side": "fp",
+   "oracle": "query_differential",
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "true_not_baseline_equivalent"
+   },
+   "description": "The same clean filtered endpoint never splits the host-minted arms: both carry the unspaced adjacency, so both are refused alike and the true arm never matches the baseline.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "method": "GET",
+     "pathAndQuery": "/api/v1/items?id=7",
+     "seq": 1,
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%204022%3D4022%20AND%204822%3D4822",
+      "seq": 2,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%204022%3D4822%20AND%204822%3D4022",
+      "seq": 3,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%209469%3D9469%20AND%209169%3D9169",
+      "seq": 5,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%209469%3D9169%20AND%209169%3D9469",
+      "seq": 4,
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    }
+   }
+  }
+ ]
+}

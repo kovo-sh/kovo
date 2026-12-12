@@ -23,6 +23,8 @@ import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../run-status.ts'
 import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../../run-safety-budgets.ts'
 import { classifyKernelRejectCode, isKernelRefutation } from '../leads/reject-lattice.ts'
+import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
+import type { ProveSettlementKind } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { PUBLIC_ANCHOR_PIVOT, type VisibilityLeaf, wrongOraclePivotOf } from './prove-wire-diff.ts'
 
@@ -49,6 +51,8 @@ export interface ProveNextMoveFacts {
   readonly hint?: string | undefined
   /** The rejecting round's host-recorded exchanges + mint scrub (absent: the caller holds no round record). */
   readonly round?: ProveNextMoveRound | undefined
+  /** Registry settlement of the proved oracle (`null`: unregistered / v8 family; absent: the caller holds none). */
+  readonly settlement?: ProveSettlementKind | null | undefined
 }
 
 /**
@@ -140,6 +144,11 @@ const SCRIPT_SHAPE_MOVES: Readonly<Record<string, string>> = Object.freeze({
     'the readback request differs from the baseline request (method, path, query, body or non-credential ' +
     'headers); an unchanged re-run is refused identically. Send the readback as the exact baseline request ' +
     '(only the credential may differ) and extract the readback from that response, then re-run',
+  missing_timing_dose_baseline:
+    'the script sent no zero-dose baseline, so an unchanged re-run is refused identically. Add the dosed ' +
+    'request once more WITHOUT the timingDose handle (same method, path and every other arg), its delay arg ' +
+    'set to the ordinary non-empty data value the dosed value starts with before the handle (every dose ' +
+    'must extend it), then re-run',
 })
 
 /**
@@ -262,6 +271,9 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
   // The probe's status never decides these: the kernel refused the actor model before judging the response.
   if (Object.hasOwn(ACTOR_PRECONDITION_MOVES, c))
     return move('evidence_gap', `${code}: ${ACTOR_PRECONDITION_MOVES[c]}`)
+  if (c === MISSING_ROLE_PREMISE_CODE) return deniedOr(facts, rolePremiseMoveOf(code, facts.hint))
+  if (c === RBAC_STATE_READBACK_CODE && facts.settlement === 'intra_tenant_rbac')
+    return deniedOr(facts, rbacStateReadbackMoveOf(code, facts.round))
   if (STATE_READBACK_CODES.has(c)) return deniedOr(facts, stateReadbackMoveOf(code, facts.round))
   switch (cls) {
     case 'flash_suppliable':
@@ -298,12 +310,12 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     case 'refuted':
       return deniedOr(
         facts,
-        isKernelRefutation(code) ? refutationMoveOf(code, facts) : evidenceGap(code),
+        isKernelRefutation(code) ? refutationMoveOf(code, facts) : evidenceGap(code, cls),
       )
     case 'integrity':
     case 'premise_gap':
     case 'unseedable_custody':
-      return deniedOr(facts, evidenceGap(code))
+      return deniedOr(facts, evidenceGap(code, cls))
     default:
       return assertNever(cls, 'LeadRejectClass')
   }
@@ -328,8 +340,9 @@ function refutationMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMov
     return move(
       'evidence_gap',
       `${code}: the mutating probe returned ${observed.probe.status} and the post-probe read #${observed.read.seq} ` +
-        `by ${observed.read.actorPersona} echoes its written value, so the write landed; keep this lead and repair ` +
-        'the role premise (outranking control / denial witness on the same entity), never pivot, then re-run',
+        `by ${observed.read.actorPersona} echoes its written value, so the write landed; keep this lead and ` +
+        `${facts.settlement === 'tenancy' ? LANDED_WRITE_TENANCY_REPAIR : LANDED_WRITE_ROLE_REPAIR}, never pivot, ` +
+        'then re-run',
     )
   if (
     OWNER_SEED_ABSENCE_CODES.has(code.trim().toLowerCase()) &&
@@ -345,6 +358,127 @@ function refutationMoveOf(code: string, facts: ProveNextMoveFacts): ProveNextMov
   return move(
     'target_refuted',
     `the kernel refuted the claim (${code}); pivot to another operation`,
+  )
+}
+
+/** Landed-write repair of a role-ranked claim: the kernel's role premise on the written entity. */
+const LANDED_WRITE_ROLE_REPAIR =
+  'repair the role premise (outranking control / denial witness on the same entity)'
+
+/**
+ * Landed-write repair of a cross-tenant `tenancy` claim: no role ranking applies across tenants, so the gap is the
+ * victim binding of the written object (never an outranking control or a role-denial witness).
+ */
+const LANDED_WRITE_TENANCY_REPAIR =
+  "repair the victim binding (no role premise applies across tenants): seed the object as the victim's owner " +
+  'with the minted canary, read it back as that owner before the probe, and address that exact object id in ' +
+  'the attacker-tenant probe'
+
+/** The RBAC kernel's missing-premise veto; the host hint carries `denialWitnessCount=<n> unresolved=<reason>`. */
+const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
+const UNRESOLVED_RE = /\bunresolved=([a-z_]+)/
+const DENIAL_WITNESS_COUNT_RE = /\bdenialWitnessCount=(\d+)/
+
+/** The outranking control step that settles a role premise on the probe's own operation. */
+const ADD_PRIVILEGED_CONTROL =
+  "add a role:'privilegedControl' step: the probe's exact request sent by a strictly outranking same-tenant " +
+  `persona and answered 2xx, in the order ${PRIVILEGED_CONTROL_ORDER}`
+/** The live-denial witness the host ledger records (the dynamic premise source). */
+const ADD_DENIAL_WITNESS =
+  'record a live denial witness: send a request the target denies (401 / 403) to the probe persona while an ' +
+  'outranking same-tenant persona gets 2xx on it, then, as the probe persona, an id-free GET of its own ' +
+  'identity endpoint (the read returning its own user record) answered 2xx'
+/** The member-alive read the premise resolver requires after the denied request (`resolveAlive`). */
+const ADD_MEMBER_ALIVE_READ =
+  "add one line after the denied request: an id-free GET of the probe persona's own identity endpoint (the " +
+  "read returning its own user record), sent with the probe persona's credential on the same origin and " +
+  'answered 2xx, so the denial is shown to come from its role and not a dead session'
+const SIBLING_SHAPE =
+  'the sibling denial witness must be a GET read of a different operation whose path prefixes the probe path, ' +
+  'the probe persona answered 403 or 2xx'
+
+/**
+ * The concrete step each first-failed premise check (`unresolved=` in the hint) is missing. Exhaustive over the live
+ * resolver's reasons, so a new reason is a compile error here rather than a silent generic line.
+ */
+const ROLE_PREMISE_GAP_MOVES: Readonly<Record<DynamicPremiseUnresolvedReason, string>> =
+  Object.freeze({
+    probe_is_read_operation: `a read probe never resolves a dynamic premise; ${ADD_PRIVILEGED_CONTROL}`,
+    missing_probe_tenant:
+      'the probe carried no tenant; send it from a registered same-tenant persona credential, then ' +
+      ADD_PRIVILEGED_CONTROL,
+    missing_probe_actor:
+      'the probe carried no persona; send it with a registered persona credential, then ' +
+      ADD_PRIVILEGED_CONTROL,
+    no_denial_witnesses: `no denial witness was recorded; ${ADD_PRIVILEGED_CONTROL}, or ${ADD_DENIAL_WITNESS}`,
+    no_witness_for_probe_origin_tenant:
+      `no denial witness on the probe's origin + tenant; ${ADD_PRIVILEGED_CONTROL}, or ${ADD_DENIAL_WITNESS} ` +
+      "on the probe's origin",
+    no_witness_for_probe_persona:
+      `no denial witness names the probe persona; ${ADD_PRIVILEGED_CONTROL}, or ${ADD_DENIAL_WITNESS} with the ` +
+      'probe persona as the denied member',
+    owner_does_not_outrank_probe:
+      "the witness's allowed persona does not outrank the probe persona; send the 2xx side from a strictly " +
+      'higher-ranked same-tenant persona (equal ranks: follow the peer_pivot in the hint, if any)',
+    missing_member_active_exchange: ADD_MEMBER_ALIVE_READ,
+    missing_actor_subject:
+      "the probe persona's self read did not return its own identity; read the identity endpoint whose 2xx " +
+      'response carries its own login / user id, as that persona after the denied request',
+    page_route_not_probe_route: `the page denial is on another route; ${ADD_PRIVILEGED_CONTROL}`,
+    page_owner_response_not_page: `the owner's 2xx on the denied page is not the page; ${ADD_PRIVILEGED_CONTROL}`,
+    page_route_exclusivity_unverified: `the denied page route is not verified exclusive; ${ADD_PRIVILEGED_CONTROL}`,
+    sibling_not_get: `${SIBLING_SHAPE}; resend it as a GET, or ${ADD_PRIVILEGED_CONTROL}`,
+    member_sibling_not_403_or_2xx: `${SIBLING_SHAPE}; or ${ADD_PRIVILEGED_CONTROL}`,
+    sibling_not_read_operation: `${SIBLING_SHAPE}; or ${ADD_PRIVILEGED_CONTROL}`,
+    sibling_same_operation_as_probe: `${SIBLING_SHAPE}; or ${ADD_PRIVILEGED_CONTROL}`,
+    sibling_path_not_prefix: `${SIBLING_SHAPE}; or ${ADD_PRIVILEGED_CONTROL}`,
+    sibling_entity_id_ineligible: `${SIBLING_SHAPE} and address the probe's own entity id; or ${ADD_PRIVILEGED_CONTROL}`,
+    sibling_response_lists_items: `${SIBLING_SHAPE} and read a single entity, not a list; or ${ADD_PRIVILEGED_CONTROL}`,
+    sibling_collection_missing_probe_id: `${SIBLING_SHAPE} and its collection must hold the probe's entity id; or ${ADD_PRIVILEGED_CONTROL}`,
+  })
+
+/**
+ * `missing_role_restriction_premise`: the claim was never tested, and an unchanged re-run repeats the veto. Name the
+ * concrete step the first failed premise check (the host hint's `unresolved=`) is missing; with no such fact, the
+ * two steps either of which settles the premise.
+ */
+function rolePremiseMoveOf(code: string, hint: string | undefined): ProveNextMove {
+  const reason = hint?.match(UNRESOLVED_RE)?.[1]
+  const count = hint?.match(DENIAL_WITNESS_COUNT_RE)?.[1]
+  const facts = `${reason ? ` unresolved=${reason}` : ''}${count ? ` denialWitnessCount=${count}` : ''}`
+  const step =
+    reason !== undefined && Object.hasOwn(ROLE_PREMISE_GAP_MOVES, reason)
+      ? ROLE_PREMISE_GAP_MOVES[reason as DynamicPremiseUnresolvedReason]
+      : `${ADD_PRIVILEGED_CONTROL}, or ${ADD_DENIAL_WITNESS}`
+  return move(
+    'evidence_gap',
+    `${code}${facts}: the claim was never tested: the premise the kernel requires (a role restriction on this ` +
+      `operation) is unproven; ${step}; an unchanged re-run repeats this veto, so add that step, then re-run`,
+  )
+}
+
+/** The RBAC kernel's readback veto (no `beforeRead` / `afterRead` around the probe); unprefixed literal only. */
+const RBAC_STATE_READBACK_CODE = 'missing_state_readback'
+
+/**
+ * RBAC `missing_state_readback`: the kernel needs the target entity read before and after the probe (never a
+ * numeric `statePath`); name the readback role tags the round did not send.
+ */
+function rbacStateReadbackMoveOf(
+  code: string,
+  round: ProveNextMoveRound | undefined,
+): ProveNextMove {
+  const sent = new Set((round?.exchanges ?? []).map(e => e.roleTag))
+  const missing = [...STATE_READBACK_ROLES].filter(r => !sent.has(r))
+  const which =
+    missing.length > 0
+      ? missing.map(r => `role:'${r}'`).join(' and ')
+      : "role:'beforeRead' / 'afterRead'"
+  return move(
+    'evidence_gap',
+    `${code}: the round sent no ${which} readback of the probed entity; add a same-tenant GET of the exact ` +
+      "entity the probe writes, tagged role:'beforeRead' before the probe and the identical GET tagged " +
+      `role:'afterRead' after it (order ${PRIVILEGED_CONTROL_ORDER}), then re-run`,
   )
 }
 
@@ -446,11 +580,29 @@ const runWideGrantMove = (code: string, ids: readonly string[]): ProveNextMove =
       're-anchoring on a fresh resource repeats this veto; pivot to distinct principals or a non-tenancy class',
   )
 
-const evidenceGap = (code: string): ProveNextMove =>
-  move(
-    'evidence_gap',
-    `${code}: the kernel lacks evidence the host cannot derive; compare recorded vs expected/contract above`,
-  )
+/**
+ * Per lattice class guidance of an evidence gap the host holds no concrete correction for: each class names the
+ * distinct evidence the kernel missed, so integrity, premise and custody rejects never collapse into one line.
+ */
+const EVIDENCE_GAP_MOVES: Readonly<Record<EvidenceGapClass, string>> = Object.freeze({
+  integrity:
+    "the kernel refused the round's evidence integrity / provenance, so an unchanged re-run is refused " +
+    'identically; read the kernel hint above for the binding that failed, correct that step, then re-run',
+  premise_gap:
+    'the claim was never tested: a premise the kernel requires (role restriction / actor model) is unproven; ' +
+    'read the kernel hint above for the missing premise and establish it in the round, then re-run',
+  unseedable_custody:
+    'the claim was never tested: victim custody (a host-minted canary bound to the victim tenant / object) was ' +
+    "not established; mint the canary as the victim owner and seed it on the victim's object before the probe",
+  refuted:
+    'not a classified kernel refutation (a host / settlement stage code); read the kernel hint above for the ' +
+    'stage that rejected, then re-run',
+})
+
+type EvidenceGapClass = 'integrity' | 'premise_gap' | 'unseedable_custody' | 'refuted'
+
+const evidenceGap = (code: string, cls: EvidenceGapClass): ProveNextMove =>
+  move('evidence_gap', `${code}: ${EVIDENCE_GAP_MOVES[cls]}`)
 
 /** Lattice-driven verdict of one rejected round (`fix_script` only with concrete `fix:` lines). */
 export function proveNextMoveOf(facts: ProveNextMoveFacts): ProveNextMove {

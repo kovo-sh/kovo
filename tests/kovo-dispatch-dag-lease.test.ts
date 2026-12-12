@@ -212,7 +212,7 @@ async function dispatchLeased(argv: string[], touched: string[]) {
       enqueued.push(branch)
       return { exit: 0, status: 'LANDED', line: `merge-train: LANDED ${branch}` }
     },
-    resume: () => null,
+    remerge: async () => assert.fail('no re-merge expected'),
   }
   const runBatch = async (opts: { onJobDone: string; jobs: Array<{ name: string }> }) => {
     const ctxFile = /--ctx '([^']+)'/.exec(opts.onJobDone)![1]!

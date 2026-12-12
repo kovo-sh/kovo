@@ -30,10 +30,21 @@
     }
   ],
   "baselinedExports": [
+    "src/server/app/cli/agent-envelope.ts::emitAgentEnvelope",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+    "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_BOOT_SPEC_MAX_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_MAX_FRAME_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_TOTAL_BUFFER_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_WINDOW_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_MEMORY_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_NANO_CPUS",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_PIDS",
+    "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
     "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
@@ -45,6 +56,22 @@
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
+    "src/server/kernel/evidence-view/seal.ts::EXACT_WIRE_SCALAR",
+    "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
+    "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
+    "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
+    "src/server/kernel/evidence-view/seal.ts::foldPlacementForVeto",
+    "src/server/kernel/evidence-view/seal.ts::sealLiveEvidenceView",
+    "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
+    "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
+    "src/server/kernel/evidence-view/seal.ts::wrapClaim",
+    "src/server/kernel/evidence-view/types.ts::EvidenceViewForeignRefError",
+    "src/server/kernel/evidence-view/types.ts::assessDecodedValue",
+    "src/server/kernel/evidence-view/wire-completeness.ts::assessEnvelopeCompleteness",
+    "src/server/kernel/evidence-view/wire-completeness.ts::decodeRawWireJson",
+    "src/server/kernel/evidence-view/wire-completeness.ts::isUnnarrowedArgs",
+    "src/server/kernel/evidence-view/wire-completeness.ts::parseQueryMultiMap",
+    "src/server/kernel/evidence-view/wire-completeness.ts::walkPayload",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
     "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
@@ -77,8 +104,10 @@
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
+    "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
+    "src/server/runtime/sandbox/public-egress-proxy.ts::startPublicEgressProxy",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
@@ -115,6 +144,12 @@
       "owner": "bl-w10k-kernel-dead-exports",
       "ticket": "BL-W10K-REPLAY-MODES-UNEXPORT",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
+      "owner": "c58-w0-env-model-bootstrap",
+      "ticket": "c58-M5-2-wire-env-model-bootstrap",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -363,6 +398,12 @@
       "expires": "2026-12-25"
     },
     {
+      "key": "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
+      "owner": "c58-w0-env-model-bootstrap",
+      "ticket": "c58-M5-2-wire-env-model-bootstrap",
+      "expires": "2026-12-25"
+    },
+    {
       "key": "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
@@ -385,6 +426,168 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
+      "owner": "c58-w0-broker-origin-remap",
+      "ticket": "C58-M6-RETEST-ORIGIN-REMAP-CONSUMER",
+      "expires": "2027-01-11"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::EXACT_WIRE_SCALAR",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::foldPlacementForVeto",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::sealLiveEvidenceView",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::wrapClaim",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/types.ts::assessDecodedValue",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/types.ts::EvidenceViewForeignRefError",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/wire-completeness.ts::assessEnvelopeCompleteness",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/wire-completeness.ts::decodeRawWireJson",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/wire-completeness.ts::isUnnarrowedArgs",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/wire-completeness.ts::parseQueryMultiMap",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/kernel/evidence-view/wire-completeness.ts::walkPayload",
+      "owner": "c60-s1a-evidence-view-core",
+      "ticket": "C60-W1-S1B-WIRING",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_BOOT_SPEC_MAX_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_MAX_FRAME_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_TOTAL_BUFFER_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_WINDOW_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_MEMORY_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_NANO_CPUS",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_PIDS",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/app/cli/agent-envelope.ts::emitAgentEnvelope",
+      "owner": "c58-w0-agent-envelope-skill",
+      "ticket": "C58-W1-AGENT-JSON-COMMANDS",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/runtime/sandbox/public-egress-proxy.ts::startPublicEgressProxy",
+      "owner": "c58-w0-public-egress-proxy",
+      "ticket": "c58-w1-repo-exec-mux",
+      "expires": "2026-12-25"
     }
   ]
 }

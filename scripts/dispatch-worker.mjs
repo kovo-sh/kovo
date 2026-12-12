@@ -114,6 +114,7 @@ import {
   buildVelocityPreamble, CLAUDE_EFFORT_LEVELS, effortChoiceError, isKovoWorktree, TIGHT_HEADROOM_LINES, WORKER_FAST_TEST_JOBS,
 } from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
+import { formatPreExitChecklist, formatPreExitProvenance, runPreExitProvenanceCheck } from './lib/dispatch-preflight.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import { WORKER_GUARD_ENV } from './lib/claude-hooks.mts'
 import {
@@ -523,7 +524,8 @@ export function prepareWorkerPrompt(prompt, opts, { worktree, exists = existsSyn
     baseline,
     workerEnv: resolveWorkerEnv(baseEnv),
   })
-  return { prompt: `${text}${prompt}`, preamble: text, headroom }
+  const preamble = `${text}${formatPreExitChecklist()}\n---\n` // pre-exit Fixes:/unwired checklist
+  return { prompt: `${preamble}${prompt}`, preamble, headroom }
 }
 
 /** Build the `.kovo-handoff.json` record (v2 `stopKind` fields from `outcome` when given). */
@@ -1399,6 +1401,12 @@ async function runDispatchOnce(options, deps) {
   const deadline = startDeadlineCheckpoint({ ...deadlineArgs, say: (l) => writeLine(stderr, l) })
   try {
     res = await lifecycle()
+    // Post-commit Fixes: provenance re-check of this session's kernel commits (fails fast, before the R3-05 lane).
+    if (opts.mode === 'implement' && res.exitCode === 0 && startHead && isKovoWorktree(worktree)) {
+      const check = runPreExitProvenanceCheck({ worktree, base: startHead })
+      const say = check.status === 'skipped' ? note : (l) => writeLine(stderr, l)
+      for (const line of formatPreExitProvenance(check, startHead)) say(`[dispatch-worker] ${line}`)
+    }
   } finally {
     heartbeat.stop()
     deadline.stop()

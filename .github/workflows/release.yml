@@ -267,6 +267,17 @@ jobs:
             echo "candidate_smoke_url=${candidate_smoke_url}"
           } >> "$GITHUB_OUTPUT"
 
+      # FLAKY-TESTS release block: no release while tests/QUARANTINE.json (at the release SHA) has any entry,
+      # including merge-batch auto-quarantined flaky cases.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.23'
+
+      - name: Block release while tests/QUARANTINE.json has entries
+        env:
+          RELEASE_SHA: ${{ steps.validate.outputs.sha }}
+        run: node scripts/check-release-quarantine.mts --ref "$RELEASE_SHA"
+
       - name: Set up Docker Buildx (promote mode)
         if: steps.validate.outputs.promote_mode == 'true'
         uses: docker/setup-buildx-action@v3

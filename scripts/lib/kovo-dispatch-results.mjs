@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path'
 import { HANDOFF_EXIT_CODE, HANDOFF_FILENAME } from '../dispatch-worker.mjs'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
+import { rootCauseField } from './kovo-dispatch-compact-output.mts'
 import { POOL_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import { KERNEL_REVIEW_FAILED, runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
 import {
@@ -36,6 +37,8 @@ import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contract
 import { MERGE_STATUS } from './merge-status.mts'
 import { classifyGatePhases, KERNEL_REVIEW, preEnqueueVerdict } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
+import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
+import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import {
   UNKNOWN_BRANCH_FILES,
@@ -674,13 +677,16 @@ export async function runJobDone(argv, deps = {}) {
       spawnSync: deps.spawnSync,
       exists: deps.exists,
     }
-    const git = deps.git ?? defaultGit
+    // Scratch-worktree failures (pre-gate oxfmt / pre-enqueue) report git's own exit + stderr, never just "failed".
+    const git = gitReportingWorktreeFailures(deps.git ?? defaultGit, job.stream, say)
     const preGate = () => (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
     const runReview = () => (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
     const preDeps = { repoRoot: ctx.repoRoot, git, say, env }
     // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
+      // $0 isolated retry of untouched fast-test files: a transient flake enqueues instead of AUTO_REPAIR.
+      if (recheckPreEnqueueFlake(job, pre, preDeps).kind === 'recovered') return
       const text = formatPreEnqueueFailure(job.stream, pre)
       const head = text.split('\n', 1)[0] // the PRE_ENQUEUE_FAIL line: failed=<files> first_error=...
       const [body, safeHead] = [extractMergeErrorSummary(text), extractMergeErrorSummary(head)]
@@ -765,8 +771,12 @@ export function formatSummary(rows, exitCode) {
   ]
   lines.push('STREAM | MODE | MODEL | NODE | EXIT | STATUS | LOG')
   for (const r of rows) {
+    const tail = String(r.tail ?? '')
+      .split('\n')
+      .filter(l => l.trim() && !l.startsWith(RESULT_MARKER) && !l.startsWith(RESCUE_MARKER))
     const status = [
       r.detail ?? statusForExit(r.exit),
+      rootCauseField({ ...r, tail: tail.join('\n') }, l => extractMergeErrorSummary(l, 1)), // 1st: clip-safe
       ...outcomeFields(r), // compact facts: merge=landed|queued|failed checks=ok|fail branch=<b> sha=<sha8>
       r.repaired ? `repaired=${r.repaired}` : '',
       r.out ? `out=${r.out}` : '',
@@ -777,13 +787,7 @@ export function formatSummary(rows, exitCode) {
     lines.push(
       `${r.stream} | ${r.mode} | ${r.model} | ${r.node ?? '-'} | ${r.exit} | ${clip(status, 320)} | ${r.log ?? '-'}`,
     )
-    if (r.exit !== 0 && r.tail) {
-      const tail = r.tail
-        .split('\n')
-        .filter(l => l.trim() && !l.startsWith(RESULT_MARKER) && !l.startsWith(RESCUE_MARKER))
-        .slice(-8)
-      for (const t of tail) lines.push(`    ${clip(t, 300)}`)
-    }
+    if (r.exit !== 0) for (const t of tail.slice(-8)) lines.push(`    ${clip(t, 300)}`)
   }
   return `${lines.join('\n')}\n`
 }

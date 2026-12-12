@@ -593,6 +593,8 @@ interface ProveDiagnosticV2 extends ProveDiagnostic {
   readonly wireDiff: string
   /** Lattice-driven next-move verdict (`prove-next-move.ts`). */
   readonly nextMove: ProveNextMove
+  /** Per-reason `rejected:` line: the reason, its stage, and whether the contract checklist holds a correction. */
+  readonly rejectedAt: string
   readonly detail: readonly string[]
 }
 
@@ -658,9 +660,10 @@ function renderProveDiagnostic(
   ].join('\n')
 }
 
-/** `ProveDiagnosticV2` rendering: the 3 parts plus `contract:`, `wire:` / `detail:` (when any) and `verdict:` lines. */
+/** `ProveDiagnosticV2` rendering: the 3 parts plus `rejected:`, `contract:`, `wire:` / `detail:` (when any) and `verdict:` lines. */
 function renderProveDiagnosticV2(d: ProveDiagnosticV2, clip: Clip): string {
   return renderProveDiagnostic(d, clip, [
+    `rejected: ${d.rejectedAt}`,
     `contract: ${renderContractChecklist(d.contractChecklist)}`,
     ...(d.wireDiff ? [`wire: ${d.wireDiff}`] : []),
     ...d.detail.map(line => `detail: ${line}`),
@@ -679,6 +682,23 @@ export function renderPreflightDiagnostic(
 /** Role tags (canonical + registry synonyms) of `role` in the resolved mode; the bare role otherwise. */
 const tagsOf = (c: ContractChecklist, role: string): readonly string[] =>
   c.contract.kind === 'mode' ? roleAltsOf(c.contract.mode, role) : [role]
+
+/**
+ * The per-reason `rejected:` line: the stage that rejected this reason, and what the contract checklist says about
+ * it. A resolved mode with no correction (`fix` empty) has every role / mint / param slot satisfied, so the gap is in
+ * the evidence that stage reads, never in the script's contract shape (distinct reasons never collapse into one line).
+ */
+function rejectedStageClauseOf(
+  r: RejectedRoundResult,
+  contract: ResolvedContract,
+  fix: readonly string[],
+): string {
+  const stage = `${r.reasonCode} rejected at stage ${r.failedStage ?? 'settlement'}`
+  if (fix.length > 0) return `${stage} (contract corrections listed under fix:)`
+  return contract.kind === 'mode'
+    ? `${stage} (every contract slot satisfied: the gap is in the evidence that stage reads, see the hint above)`
+    : `${stage} (no resolved registry mode to check slots against: read the hint above)`
+}
 
 function proveDiagnosticV2Of(
   ctx: RejectedProofRunContext,
@@ -714,6 +734,7 @@ function proveDiagnosticV2Of(
     expected:
       `${roles.settlement} settlement; role tags [${roles.required.join(', ')}]; ` +
       `missing [${roles.missing.join(', ')}]`,
+    rejectedAt: rejectedStageClauseOf(r, checklist.contract, fix),
     fix,
     ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
     contractChecklist: checklist,
@@ -725,6 +746,10 @@ function proveDiagnosticV2Of(
       probe,
       hint: r.hint,
       round: rejecting,
+      settlement:
+        checklist.contract.kind === 'mode' || checklist.contract.kind === 'mode_unresolved'
+          ? checklist.contract.spec.settlement
+          : null,
     }),
     detail: ctx.detail,
   }

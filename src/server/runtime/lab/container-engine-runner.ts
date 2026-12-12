@@ -1,95 +1,78 @@
 /**
- * The ONE lab container-engine spawn choke point: every engine argv is admitted by the SANDBOX-RULE default-deny
- * grammar (`assertSandboxRuleArgv`) before the engine CLI is spawned, and each admitted argv increments
- * `lab.sandbox_rule.allowlist_checked`. A rejected argv throws before any process exists.
+ * Shared admission for lab Docker commands, including synchronous exit-time cleanup. A rejected
+ * command never launches the CLI or increments the admission counter.
  */
-import type { TeardownHost } from '../../core/fx/run-scope.ts'
-import { spawnDisposable, type DisposableChild } from '../disposable-handles.ts'
+import { spawnSync } from 'node:child_process'
+import { channel } from 'node:diagnostics_channel'
+import { addAbortListener } from 'node:events'
+import { spawnDisposable } from '../disposable-handles.ts'
 import { dockerEnv } from '../sandbox/worker-backend.ts'
-import {
-  assertSandboxRuleArgv,
-  type SandboxRuleRole,
-  type SandboxRuleVerb,
-} from './sandbox-rule.ts'
-
-export type SandboxRuleCounter = 'lab.sandbox_rule.allowlist_checked'
-
-/** Counter sink (shape-compatible with `RunGraph.trace.count`) the choke point reports admitted argvs to. */
-export interface SandboxRuleTelemetry {
-  count(counter: SandboxRuleCounter, by: number): void
-}
-
-export interface EngineArgvRequest {
-  readonly verb: SandboxRuleVerb
-  /** Full engine argv (optional `--config <dir>`, the verb, then its arguments); never shell-joined. */
-  readonly argv: readonly string[]
-  readonly role: SandboxRuleRole
-  readonly signal: AbortSignal
-  readonly telemetry: SandboxRuleTelemetry
-  /** Process env the engine CLI env (validated `DOCKER_HOST`, CLI config, `PATH`) is derived from. */
-  readonly env: NodeJS.ProcessEnv
-}
-
-export interface EngineSpawnRequest extends EngineArgvRequest {
-  /** Owns the engine CLI process group: its deferred step SIGTERMs (then SIGKILLs) the group. */
-  readonly teardown: TeardownHost
-}
+import { assertSandboxRuleArgv, type SandboxRuleRole } from './sandbox-rule.ts'
 
 const CONTAINER_ENGINE_BINARY = 'docker'
+const allowlistChecked = channel('lab.sandbox_rule.allowlist_checked')
 
-/** Engine CLI env, restricted to a local Unix-socket endpoint (never a TCP / SSH daemon). */
-function engineEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function admitEngineArgv(argv: readonly string[], role: SandboxRuleRole, env: NodeJS.ProcessEnv) {
+  const verb = assertSandboxRuleArgv(argv, role)
   const cliEnv = dockerEnv(env)
   if (!/^unix:\/\/\/[^/?#\r\n][^?#\r\n]*$/.test(cliEnv.DOCKER_HOST ?? '')) {
-    throw new Error('SANDBOX-RULE: the container engine endpoint must be a local Unix socket.')
+    throw new Error('Kovo LabRunner requires a local Docker Unix socket.')
   }
-  return cliEnv
+  allowlistChecked.publish({ by: 1, verb })
+  return { verb, cliEnv }
 }
 
-/**
- * Validate `request.argv` against the SANDBOX-RULE grammar, count it, then spawn the engine CLI (stdio piped) in its
- * own process group bound to `request.teardown`.
- */
-export function spawnEngineArgv(request: EngineSpawnRequest): DisposableChild {
-  request.signal.throwIfAborted()
-  assertSandboxRuleArgv(request.verb, request.argv, request.role)
-  const env = engineEnv(request.env)
-  request.telemetry.count('lab.sandbox_rule.allowlist_checked', 1)
-  return spawnDisposable(request.teardown, CONTAINER_ENGINE_BINARY, request.argv, {
-    signal: request.signal,
-    env,
-    stdio: ['pipe', 'pipe', 'pipe'],
+/** Run an admitted engine argv in a process group that is reaped on completion or cancellation. */
+export async function runEngineArgv(
+  argv: readonly string[],
+  signal: AbortSignal | undefined,
+  role: SandboxRuleRole,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
+  signal?.throwIfAborted()
+  const args = [...argv]
+  const { verb, cliEnv } = admitEngineArgv(args, role, env)
+  signal?.throwIfAborted()
+  await using teardown = new AsyncDisposableStack()
+  const { child } = spawnDisposable(teardown, CONTAINER_ENGINE_BINARY, args, {
+    env: cliEnv,
+    stdio: ['ignore', 'pipe', 'pipe'],
   })
-}
-
-/** Run an admitted engine argv to completion; resolves stdout, rejects with stderr (or the exit status). */
-export async function runEngineArgv(request: EngineArgvRequest): Promise<string> {
-  const teardown: Array<() => void | Promise<void>> = []
-  const { child, killGroup } = spawnEngineArgv({
-    ...request,
-    teardown: { defer: step => void teardown.push(step) },
-  })
-  // An abort-time kill failure resurfaces from the `finally` teardown below (it re-runs the same group kill).
-  const onAbort = (): void => void killGroup('SIGTERM').catch(() => undefined)
-  request.signal.addEventListener('abort', onAbort, { once: true })
   const stdoutChunks: Buffer[] = []
   const stderrChunks: Buffer[] = []
-  child.stdin?.end()
   child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
   child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
-  try {
-    return await new Promise<string>((resolvePromise, reject) => {
-      child.once('error', err => reject(request.signal.aborted ? request.signal.reason : err))
-      child.once('close', (code, signal) => {
-        if (request.signal.aborted) return reject(request.signal.reason)
-        if (code === 0) return resolvePromise(Buffer.concat(stdoutChunks).toString('utf8'))
-        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
-        const status = code === null ? `signal ${signal ?? 'unknown'}` : `exit ${code}`
-        reject(new Error(`Container engine command failed (${request.verb}): ${stderr || status}`))
-      })
+  return await new Promise<string>((resolvePromise, reject) => {
+    if (signal) teardown.use(addAbortListener(signal, () => reject(signal.reason)))
+    child.once('error', reject)
+    child.once('close', (code, exitSignal) => {
+      if (code === 0) return resolvePromise(Buffer.concat(stdoutChunks).toString('utf8'))
+      const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
+      const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
+      reject(new Error(`Docker command failed (${verb}): ${stderr || status}`))
     })
-  } finally {
-    request.signal.removeEventListener('abort', onAbort)
-    for (const step of teardown.splice(0)) await step()
+  })
+}
+
+/** Best-effort exit-time reaping. An empty response leaves reconciliation to the next startup. */
+export function runEngineArgvSync(
+  argv: readonly string[],
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv,
+): string {
+  try {
+    const args = [...argv]
+    const { cliEnv } = admitEngineArgv(args, 'lab', env)
+    const result = spawnSync(CONTAINER_ENGINE_BINARY, args, {
+      env: cliEnv,
+      timeout: timeoutMs,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    if (result.error) throw result.error
+    return result.status === 0 ? result.stdout : ''
+  } catch (error) {
+    console.warn('[lab] Synchronous Docker cleanup failed:', error)
+    return ''
   }
 }

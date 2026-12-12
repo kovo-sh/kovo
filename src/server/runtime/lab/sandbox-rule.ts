@@ -25,6 +25,7 @@ export type SandboxRuleVerb =
   | 'network'
   | 'rm'
   | 'inspect'
+  | 'ps'
   | 'pull'
   | 'image'
   | 'container'
@@ -34,7 +35,6 @@ export type SandboxRuleRole = 'lab' | 'relay'
 
 type ViolationCode =
   | 'unknown_verb'
-  | 'verb_mismatch'
   | 'flag_not_allowlisted'
   | 'forbidden_value'
   | 'missing_required'
@@ -225,7 +225,7 @@ const VOLUME = valueFlag(spec => {
   const parts = spec.split(':')
   if (parts.length === 1)
     return spec.startsWith('/') ? null : `volume "${spec}" must target an absolute path`
-  const [source, target, mode, ...rest] = parts
+  const [source = '', target, mode, ...rest] = parts
   if (rest.length > 0 || !target?.startsWith('/')) return `malformed volume spec "${spec}"`
   if (mode !== undefined && mode !== 'ro' && mode !== 'rw')
     return `volume mode "${mode}" is not allowlisted`
@@ -314,8 +314,7 @@ const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
   if (role === 'relay' && last(parsed, '--log-driver') !== 'none') {
     fail('missing_required', 'relay containers require --log-driver none')
   }
-  if (parsed.positionals.length === 0) fail('missing_required', 'expected an image')
-  const image = parsed.positionals[0]
+  const image = parsed.positionals[0] ?? fail('missing_required', 'expected an image')
   if (image === '' || image.startsWith('-'))
     fail('malformed', `image "${image}" is not an image reference`)
 }
@@ -348,9 +347,10 @@ const EXEC = grammar(
   ],
   false,
   (parsed, _role, fail) => {
-    if (parsed.positionals.length < 2)
-      fail('missing_required', 'expected a container and a command')
-    if (parsed.positionals[0].startsWith('-')) fail('malformed', 'container name looks like a flag')
+    const [container, command] = parsed.positionals
+    if (container === undefined || command === undefined)
+      return fail('missing_required', 'expected a container and a command')
+    if (container.startsWith('-')) fail('malformed', 'container name looks like a flag')
   },
 )
 
@@ -392,11 +392,9 @@ const BUILD = grammar(
     if (last(parsed, '--network') !== 'none')
       fail('missing_required', 'builds require --network none')
     requirePositionals(parsed, fail, 1, 1, 'one build context')
-    if (!parsed.positionals[0].startsWith('/')) {
-      fail(
-        'forbidden_value',
-        `build context "${parsed.positionals[0]}" must be a local absolute path`,
-      )
+    const context = parsed.positionals[0] ?? fail('missing_required', 'expected one build context')
+    if (!context.startsWith('/')) {
+      fail('forbidden_value', `build context "${context}" must be a local absolute path`)
     }
   },
 )
@@ -418,6 +416,16 @@ const LISTING = grammar(
     ['--quiet', BOOL, 'q'],
     ['--filter', ANY, 'f'],
     ['--format', ANY],
+  ],
+  true,
+  positionals(0, 0, 'no positionals'),
+)
+
+const CONTAINER_LIST = grammar(
+  [
+    ['--all', BOOL, 'a'],
+    ['--quiet', BOOL, 'q'],
+    ['--filter', ANY, 'f'],
   ],
   true,
   positionals(0, 0, 'no positionals'),
@@ -468,6 +476,7 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   build: { kind: 'leaf', grammar: BUILD },
   rm: { kind: 'leaf', grammar: RM },
   inspect: { kind: 'leaf', grammar: INSPECT },
+  ps: { kind: 'leaf', grammar: CONTAINER_LIST },
   pull: { kind: 'leaf', grammar: PULL },
   volume: {
     kind: 'group',
@@ -482,6 +491,10 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
     kind: 'group',
     sub: new Map([
       ['create', NETWORK_CREATE],
+      [
+        'disconnect',
+        grammar([['--force', BOOL, 'f']], true, positionals(2, 2, 'a network and a container')),
+      ],
       ['rm', FORCE_RM],
       ['inspect', FORMAT_ONLY_INSPECT],
       ['ls', LISTING],
@@ -546,14 +559,11 @@ function parseArgs(
   fail: Fail,
 ): ParsedArgv {
   const parsed: ParsedArgv = { values: new Map(), positionals: [] }
-  const takeValue = (i: number, flag: string): string => {
-    if (i >= args.length) fail('malformed', `${flag} requires a value`)
-    return args[i]
-  }
+  const takeValue = (i: number, flag: string): string =>
+    args[i] ?? fail('malformed', `${flag} requires a value`)
   let i = 0
   while (i < args.length) {
-    const token = args[i]
-    i += 1
+    const token = args[i++] ?? fail('malformed', 'expected an argument')
     if (token === '--') {
       parsed.positionals.push(...args.slice(i))
       break
@@ -571,8 +581,9 @@ function parseArgs(
     if (token.startsWith('-') && token.length > 1) {
       // pflag short cluster: booleans chain (`-it`); a value flag consumes the rest of the token or the next arg.
       for (let c = 1; c < token.length; c += 1) {
-        const long = g.short.get(token[c])
-        if (long === undefined) return fail('flag_not_allowlisted', `-${token[c]} (in "${token}")`)
+        const short = token.charAt(c)
+        const long = g.short.get(short)
+        if (long === undefined) return fail('flag_not_allowlisted', `-${short} (in "${token}")`)
         const spec = g.flags.get(long)
         if (spec?.kind === 'value') {
           const rest = token.slice(c + 1).replace(/^=/, '')
@@ -594,33 +605,32 @@ function parseArgs(
 
 /**
  * Throws a `SandboxRuleViolation` unless `argv` (the full engine argv: optional `--config <dir>`, then `verb`, then
- * its arguments) is admitted by `verb`'s default-deny grammar for a container of `role`.
+ * its arguments) is admitted by its default-deny grammar. Returns the admitted verb for diagnostics.
  */
 export function assertSandboxRuleArgv(
-  verb: SandboxRuleVerb,
   argv: readonly string[],
   role: SandboxRuleRole,
-): void {
-  const verbGrammar: VerbGrammar | undefined = Object.hasOwn(VERB_GRAMMARS, verb)
-    ? VERB_GRAMMARS[verb]
-    : undefined
-  if (verbGrammar === undefined)
-    throw new SandboxRuleViolation('unknown_verb', String(verb), 'no grammar')
-  let label: string = verb
+): SandboxRuleVerb {
+  let label = 'engine'
   const fail: Fail = (code, detail) => {
     throw new SandboxRuleViolation(code, label, detail)
   }
   let i = 0
-  while (i < argv.length && argv[i].startsWith('-')) {
-    const token = argv[i]
+  let token = argv[i]
+  while (token?.startsWith('-')) {
     const eq = token.indexOf('=')
     const option = eq < 0 ? token : token.slice(0, eq)
     if (!GLOBAL_VALUE_OPTIONS.has(option)) fail('flag_not_allowlisted', `global option ${option}`)
+    if (eq < 0 && argv[i + 1] === undefined) {
+      fail('malformed', `global option ${option} requires a value`)
+    }
     i += eq < 0 ? 2 : 1
-    if (i > argv.length) fail('malformed', `global option ${option} requires a value`)
+    token = argv[i]
   }
-  if (argv[i] !== verb)
-    fail('verb_mismatch', `argv verb "${argv[i] ?? ''}" does not match "${verb}"`)
+  const verb = token
+  if (!isSandboxRuleVerb(verb)) throw new SandboxRuleViolation('unknown_verb', label, 'no grammar')
+  label = verb
+  const verbGrammar: VerbGrammar = VERB_GRAMMARS[verb]
   i += 1
   let g: Grammar
   switch (verbGrammar.kind) {
@@ -641,6 +651,11 @@ export function assertSandboxRuleArgv(
       return assertNever(verbGrammar)
   }
   g.finish(parseArgs(g, argv.slice(i), role, fail), role, fail)
+  return verb
+}
+
+function isSandboxRuleVerb(verb: string | undefined): verb is SandboxRuleVerb {
+  return verb !== undefined && Object.hasOwn(VERB_GRAMMARS, verb)
 }
 
 function assertNever(value: never): never {

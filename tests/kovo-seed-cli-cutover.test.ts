@@ -1,8 +1,11 @@
 /**
  * c57 W3 cutover of `scripts/cli.ts` onto the `kovo seed` primitives:
  *   - `kovo seed ...` routes to `runSeedCli` over the REAL host ports (real process): the pin is observed from a real git
- *     work tree + compose file, the ext host opens and closes, and `--compose-network` fails closed typed
- *     (`SEED_LAB_EXT_BRIDGE_UNAVAILABLE`) instead of a stub port.
+ *     work tree + compose file, the ext host opens (in a `foreign_uid_peer` socket dir) and closes, and a fresh boot
+ *     refuses `--compose-network` with a typed usage error (no stub port, no `SEED_LAB_EXT_BRIDGE_UNAVAILABLE`).
+ *   - `attach --compose-network` bridges a REAL ext host onto the operator network: the hardened `kovo-ext` sidecar is
+ *     started under the supervisor's owner labels, the ext host's `0666` sockets are hard-linked into the sidecar's
+ *     `0711` dir (the linked path reaches the in-process listener), and dispose detaches it and removes its dir.
  *   - the retired `--lab-seed` scan flag fails closed with typed `LAB_SEED_COMMAND_RETIRED` guidance (real process);
  *     a non-`0600` `--persona-bundle` and a `--seed-manifest` on a lab the scan boots itself are refused (real process).
  *   - `--seed-manifest` / `--seed-recipe` / `--persona-bundle` parse, and a published generation admits 100% of its
@@ -18,14 +21,17 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { admitCliSeedPersonas, loadCliSeedGeneration, parseCliArgs } from '../scripts/cli.ts'
@@ -34,9 +40,21 @@ import {
   observeSeedOriginBootGeneration,
   type SeedDockerCli,
   type SeedLabRunner,
+  type SeedSidecarSupervisor,
 } from '../src/server/app/cli/seed-cli-ports.ts'
 import type { SeedComposeTarget } from '../src/server/app/cli/seed-cli-args.ts'
-import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
+import {
+  type LabExternalEndpoints,
+  LabExternalServicesHost,
+} from '../src/server/runtime/lab/lab-external-host.ts'
+import {
+  type LabExternalSidecarRecord,
+  removeLabExternalSocketDir,
+} from '../src/server/runtime/lab/lab-external-sidecar.ts'
+import {
+  createLabSocketDir,
+  type LabSocketDirAccess,
+} from '../src/server/runtime/lab/lab-socket-dir.ts'
 import type {
   LabTargetHandle,
   StartLabTargetParams,
@@ -254,7 +272,7 @@ const labSeedRun = runCliProcess(
 )
 
 describe('kovo seed CLI cutover', () => {
-  it('routes `kovo seed` to runSeedCli over the real host ports; --compose-network fails closed typed', async () => {
+  it('routes `kovo seed` to runSeedCli over the real host ports; a fresh boot refuses --compose-network', async () => {
     const help = await helpRun
     assert.equal(help.status, 0, help.stderr)
     assert.match(help.stdout, /kovo seed synthesize/)
@@ -273,10 +291,13 @@ describe('kovo seed CLI cutover', () => {
     const out = lastJson(apply)
     assert.equal(out.ok, false)
     assert.equal(out.command, 'apply')
-    assert.equal(out.error.code, 'SEED_CLI_ERROR')
-    // Past the real pin + a real ext host, the lab boot refuses the unbridged operator network (no stub port left).
-    assert.match(out.error.message, /^SEED_LAB_EXT_BRIDGE_UNAVAILABLE: --compose-network labnet/)
-    assert.doesNotMatch(apply.stdout + apply.stderr, /SEED_LAB_PORT_UNAVAILABLE/)
+    assert.equal(out.error.code, 'SEED_CLI_USAGE')
+    // Past the real pin + a real (foreign-uid-peer) ext host, the fresh boot refuses the operator network.
+    assert.match(out.error.message, /^SEED_COMPOSE_NETWORK_FRESH_BOOT: --compose-network labnet/)
+    assert.doesNotMatch(
+      apply.stdout + apply.stderr,
+      /SEED_LAB_PORT_UNAVAILABLE|SEED_LAB_EXT_BRIDGE_UNAVAILABLE/,
+    )
     assert.equal(out.lifecycle['seed.cli.ext_hosts_opened'], 1)
     assert.equal(out.lifecycle['seed.cli.ext_hosts_closed'], 1)
     assert.deepEqual(out.lifecycle.lingering, { stacks: 0, extHosts: 0 })
@@ -552,11 +573,36 @@ function fakeDocker(answer: (args: readonly string[]) => string, exitCode = 0) {
   return { docker, calls }
 }
 
+/** The one fake container supervisor: records sidecar argv (`failRun` rejects `docker run`), reaps sidecars for real. */
+function fakeSupervisor(failRun: string | null = null) {
+  const calls: string[][] = []
+  const teardowns: Array<{ runId: string; sidecar: LabExternalSidecarRecord }> = []
+  const supervisor: SeedSidecarSupervisor = {
+    docker: async args => {
+      calls.push(args)
+      if (failRun !== null && args[0] === 'run') throw new Error(failRun)
+      return ''
+    },
+    ownerExtraLabels: () => ({ 'dev.kovo.owner-pid': '4242' }),
+    teardownExternalSidecar: async (runId, sidecar) => {
+      teardowns.push({ runId, sidecar })
+      const socketDirRemoved = removeLabExternalSocketDir(sidecar)
+      return {
+        container: 'removed',
+        socketDirRemoved,
+        socketDirLeft: !socketDirRemoved && existsSync(sidecar.socketDir),
+      }
+    },
+  }
+  return { supervisor, calls, teardowns }
+}
+
 /** The one fake `LabRunner` for the seed lab port: records boots, counts stops. */
-function fakeRunner(origin: string) {
+function fakeRunner(origin: string, supervisor = fakeSupervisor().supervisor) {
   const boots: StartLabTargetParams[] = []
   let stops = 0
   const runner: SeedLabRunner = {
+    supervisor,
     startLabTarget: async params => {
       boots.push(params)
       const handle: LabTargetHandle = {
@@ -648,7 +694,7 @@ describe('kovo seed lab port', () => {
     assert.notEqual(restarted.bootGenerationId, stack.bootGenerationId)
   })
 
-  it('fails closed on unattestable origins and an unbridged --compose-network', async () => {
+  it('fails closed on unattestable origins and on --compose-network for a fresh boot', async () => {
     const signal = AbortSignal.timeout(4000)
     const { docker } = fakeDocker(composeLab('t0', 'cid-a\ncid-b\n'))
     await assert.rejects(
@@ -663,11 +709,7 @@ describe('kovo seed lab port', () => {
     const port = createSeedLabPort({ runner: lab.runner, docker })
     await assert.rejects(
       port.bootFresh({ target: target('labnet'), recipe: { kind: 'none' }, ext: EXT, signal }),
-      /^Error: SEED_LAB_EXT_BRIDGE_UNAVAILABLE: --compose-network labnet/,
-    )
-    await assert.rejects(
-      port.attach({ target: target('labnet'), origin: LAB_ORIGIN, ext: EXT, signal }),
-      /SEED_LAB_EXT_BRIDGE_UNAVAILABLE/,
+      /^SeedCliUsageError: SEED_COMPOSE_NETWORK_FRESH_BOOT: --compose-network labnet/,
     )
     await assert.rejects(
       port.bootFresh({
@@ -743,5 +785,158 @@ describe('kovo seed lab port', () => {
       port.observePin({ target: { ...t, composeFile: join(dir, 'outside.yml') }, signal }),
       /--compose-file must live under --repo/,
     )
+  })
+})
+
+// ------------------------------------------------------------------------------------------------ --compose-network
+
+/** A real ext host in a fresh `access` socket dir under a short (sun_path-safe) base; the base is removed after. */
+async function realExtHost(access: LabSocketDirAccess) {
+  const base = mkdtempSync(join(tmpdir(), 'ksb-'))
+  after(() => rmSync(base, { recursive: true, force: true }))
+  const sockets = createLabSocketDir({ baseDir: base, access })
+  const host = await LabExternalServicesHost.create(
+    { issuer: 'http://mock-idp:8080/', tokenLifetimeSec: 300, captureBudgetBytes: 1 << 20 },
+    {
+      statePath: join(base, 'ext-host-state.json'),
+      socketDir: sockets.dir,
+      loopback: 'disabled',
+      nowMs: () => Date.now(),
+    },
+  )
+  return { base, sockets, host }
+}
+
+const getOverSocket = (socketPath: string, path: string) =>
+  new Promise<{ status: number; body: string }>((resolveGet, reject) => {
+    const req = request({ socketPath, path, agent: false }, res => {
+      let body = ''
+      res.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')))
+      res.on('end', () => resolveGet({ status: res.statusCode ?? 0, body }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+
+/** Entries of `base` named like socket dirs (`kl-*`): the ext host's own plus any leaked sidecar dir. */
+const socketDirsIn = (base: string): string[] => readdirSync(base).filter(n => n.startsWith('kl-'))
+
+describe('kovo seed --compose-network ext bridge', () => {
+  it('binds sockets per socket-dir access class and fails closed on any other dir mode', async () => {
+    const owner = await realExtHost({ kind: 'owner_only' })
+    const ownerEp = await owner.host.start()
+    for (const ep of [ownerEp.oidc, ownerEp.smtp, ownerEp.http])
+      assert.equal(statSync(ep.socketPath).mode & 0o777, 0o600)
+    await owner.host.close()
+
+    const peer = await realExtHost({ kind: 'foreign_uid_peer' })
+    assert.equal(statSync(peer.sockets.dir).mode & 0o777, 0o711)
+    const peerEp = await peer.host.start()
+    for (const ep of [peerEp.oidc, peerEp.smtp, peerEp.http])
+      assert.equal(statSync(ep.socketPath).mode & 0o777, 0o666)
+    await peer.host.close()
+
+    const listable = await realExtHost({ kind: 'owner_only' })
+    chmodSync(listable.sockets.dir, 0o755)
+    await assert.rejects(listable.host.start(), /mode 0700 \(owner-only\) or 0711 .*mode 755\)/)
+    assert.deepEqual(readdirSync(listable.sockets.dir), [], 'nothing bound in a refused dir')
+    await listable.host.close()
+  })
+
+  it('attach starts the hardened kovo-ext sidecar and links the live ext sockets into its dir', async () => {
+    const { base, sockets, host } = await realExtHost({ kind: 'foreign_uid_peer' })
+    const ext = await host.start()
+    const sup = fakeSupervisor()
+    const port = createSeedLabPort({
+      runner: fakeRunner(LAB_ORIGIN, sup.supervisor).runner,
+      docker: fakeDocker(composeLab('2026-12-11T00:00:00Z')).docker,
+    })
+    const signal = AbortSignal.timeout(4000)
+    const stack = await port.attach({ target: target('opnet'), origin: LAB_ORIGIN, ext, signal })
+
+    const run = sup.calls.find(args => args[0] === 'run') ?? []
+    const flag = (name: string): string | undefined => run[run.indexOf(name) + 1]
+    assert.equal(flag('--network'), 'opnet')
+    assert.equal(flag('--user'), '65534:65534')
+    assert.equal(flag('--cap-drop'), 'ALL')
+    assert.equal(flag('--security-opt'), 'no-new-privileges:true')
+    assert.ok(run.includes('--read-only'))
+    assert.ok(run.includes(`dev.kovo.run=${stack.bootGenerationId}`))
+    assert.ok(
+      run.includes('dev.kovo.owner-pid=4242'),
+      'owner labels spare a live owner on recoverAll',
+    )
+    const mount = /^type=bind,source=(.+),target=\/kovo-ext,readonly$/.exec(flag('--mount') ?? '')
+    const sidecarDir = mount?.[1] ?? ''
+    assert.equal(
+      join(sidecarDir, '..'),
+      base,
+      'sidecar dir shares the ext host base (same filesystem)',
+    )
+    assert.equal(statSync(sidecarDir).mode & 0o777, 0o711)
+    for (const ep of [ext.oidc, ext.smtp, ext.http]) {
+      const linked = statSync(join(sidecarDir, ep.socketPath.slice(sockets.dir.length + 1)))
+      assert.equal(linked.ino, statSync(ep.socketPath).ino, `${ep.socketPath} hard-linked`)
+      assert.equal(linked.mode & 0o777, 0o666)
+    }
+    // The sidecar's path reaches the SAME in-process listener (no host relay).
+    const discovery = await getOverSocket(
+      join(sidecarDir, 'oidc.sock'),
+      '/.well-known/openid-configuration',
+    )
+    assert.equal(discovery.status, 200)
+    assert.equal((JSON.parse(discovery.body) as { issuer: string }).issuer, 'http://mock-idp:8080/')
+
+    await stack.dispose()
+    assert.deepEqual(
+      sup.teardowns.map(t => [t.runId, t.sidecar.socketDir, t.sidecar.networkOwned]),
+      [[stack.bootGenerationId, sidecarDir, false]],
+    )
+    assert.equal(existsSync(sidecarDir), false, 'sidecar dir (and links) removed on dispose')
+    assert.ok(existsSync(ext.oidc.socketPath), 'the ext host still owns its own sockets')
+    assert.ok(!sup.calls.some(args => args[0] === 'network'), 'operator network is never removed')
+    await host.close()
+    assert.deepEqual(socketDirsIn(base), [basename(sockets.dir)])
+  })
+
+  it('rolls the sidecar back when its start or the socket links fail', async () => {
+    const signal = AbortSignal.timeout(4000)
+    const docker = fakeDocker(composeLab('2026-12-11T00:00:00Z')).docker
+    const { base, sockets, host } = await realExtHost({ kind: 'foreign_uid_peer' })
+    const ext = await host.start()
+
+    const refused = fakeSupervisor('network opnet not found')
+    const refusedPort = createSeedLabPort({
+      runner: fakeRunner(LAB_ORIGIN, refused.supervisor).runner,
+      docker,
+    })
+    await assert.rejects(
+      refusedPort.attach({ target: target('opnet'), origin: LAB_ORIGIN, ext, signal }),
+      /kovo-ext sidecar start failed: network opnet not found/,
+    )
+    assert.deepEqual(
+      socketDirsIn(base),
+      [basename(sockets.dir)],
+      'half-started sidecar dir removed',
+    )
+
+    const unlinkable = fakeSupervisor()
+    const unlinkablePort = createSeedLabPort({
+      runner: fakeRunner(LAB_ORIGIN, unlinkable.supervisor).runner,
+      docker,
+    })
+    const gone = { socketPath: join(sockets.dir, 'gone.sock'), loopback: null }
+    await assert.rejects(
+      unlinkablePort.attach({
+        target: target('opnet'),
+        origin: LAB_ORIGIN,
+        ext: { ...ext, http: gone },
+        signal,
+      }),
+      /ENOENT/,
+    )
+    assert.equal(unlinkable.teardowns.length, 1, 'a started sidecar is torn down on link failure')
+    assert.deepEqual(socketDirsIn(base), [basename(sockets.dir)])
+    await host.close()
   })
 })

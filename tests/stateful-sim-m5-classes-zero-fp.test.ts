@@ -1085,6 +1085,7 @@ function fileWrite(w: FWorld, ctx: StepContext): void {
       snapshotAfterControl: afterControl,
       variant: seal(variant),
       snapshotAfterProbe: afterProbe,
+      roundExchanges: [],
     })
     tally(w.tallies, 'file_boundary', v, FILE_INV, () => `upload ${variant.pathAndQuery}`)
   })

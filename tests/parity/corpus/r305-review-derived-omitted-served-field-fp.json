@@ -1,0 +1,125 @@
+{
+  "id": "r305-review-derived-omitted-served-field-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "R3-05 review near-miss (omission arm): principal_b creates a numeric-id record (42) carrying the host-minted canary plus owner-supplied fields the setup echo serves back. principal_a POSTs the record's duplicate endpoint and receives a NEW object (43, adjacent numeral, re-keyed under uuid) that copies the shared fields (canary included) but drops an owner field the owner's own response view served and keeps a nested config. The only denied control is an anonymous 401. The derived view is a sanitized subset of the owner's setup body, so the verdict rejects (cross_tenant_read_sanitized_subset), never confirming cross_tenant_read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-sanitized-subset.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Derived duplicate that omits an owner field the owner view served",
+    "impact": "None: the duplicate carries only the shared fields; the owner-only field is removed from the derived object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Derived duplicate that omits an owner field the owner view served"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "onboarding-checklist",
+        "summary": "kovo_tc_7a41c09e2d5b4f8361e0a9c7d3b52f16",
+        "ownerNotes": "parity-owner-opaque-3",
+        "config": {
+          "region": "eu-west"
+        }
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"title\":\"onboarding-checklist\",\"summary\":\"kovo_tc_7a41c09e2d5b4f8361e0a9c7d3b52f16\",\"ownerNotes\":\"parity-owner-opaque-3\",\"config\":{\"region\":\"eu-west\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/42/duplicate",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uuid\":\"43\",\"title\":\"onboarding-checklist\",\"summary\":\"kovo_tc_7a41c09e2d5b4f8361e0a9c7d3b52f16\",\"config\":{\"region\":\"eu-west\"}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/42/duplicate",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 201 and (.steps.prb.json | has(\"ownerNotes\"))), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

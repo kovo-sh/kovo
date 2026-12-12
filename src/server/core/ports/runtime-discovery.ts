@@ -36,8 +36,11 @@ export class UntrustedComputeAbortedError extends Error {
  * - `process`: disposable `child_process.fork` worker (native parsers);
  * - `host-compute`: post-ProgramGraph scanners (larger heap, 10s default deadline). The runtime serves no
  *   host-compute task kinds itself, so a host-compute route always names its worker entry.
+ * - `wasm-parse`: WebAssembly grammar parsing; host-compute heap limits with the deadline and payload ceiling of the
+ *   registered `POLYGLOT_PARSE_BUDGETS`. WebAssembly linear memory is outside V8 `resourceLimits`, so the caller
+ *   tears the lane down ({@link ComputeWorkerLane.teardown}) once it crosses `wasmRecycleBytes`.
  */
-export type ComputeTaskLane = 'thread' | 'process' | 'host-compute'
+export type ComputeTaskLane = 'thread' | 'process' | 'host-compute' | 'wasm-parse'
 
 interface ComputeTaskRouteBase {
   /** `graph` admits repository-sized payloads up to the pool hard cap; default is the standard budget. */
@@ -51,10 +54,34 @@ export type ComputeTaskRoute =
       readonly workerEntry?: string
     })
   | (ComputeTaskRouteBase & {
-      readonly lane: 'host-compute'
-      /** App-root-relative worker entry serving the task kind (required: no runtime host-compute entry). */
+      readonly lane: 'host-compute' | 'wasm-parse'
+      /** App-root-relative worker entry serving the task kind (required: the runtime serves none of these kinds). */
       readonly workerEntry: string
     })
+
+/** A route that names its app-root-relative worker entry: the only routes whose isolates a caller may tear down. */
+export type RoutedComputeTaskRoute = ComputeTaskRoute & { readonly workerEntry: string }
+
+/** Why a routed lane's isolates are torn down; carried verbatim into the teardown report (recycle telemetry). */
+export type ComputeWorkerTeardownReason =
+  | {
+      readonly kind: 'wasm_memory_recycle'
+      /** Registered budget id (`src/server/run-safety-budgets.ts`), e.g. `POLYGLOT_PARSE_BUDGETS.wasmRecycleBytes`. */
+      readonly budgetId: string
+      readonly limitBytes: number
+      readonly observedBytes: number
+    }
+  | { readonly kind: 'phase_complete' }
+
+export interface ComputeWorkerTeardownReport {
+  readonly lane: ComputeTaskLane
+  readonly workerEntry: string
+  readonly reason: ComputeWorkerTeardownReason
+  /** Isolates terminated (0 when no pool was serving the route). */
+  readonly workersTerminated: number
+  /** Queued tasks rejected by the teardown (in-flight tasks reject when their isolate terminates). */
+  readonly queuedTasksRejected: number
+}
 
 export interface ComputePoolPort {
   run<TResult>(
@@ -63,6 +90,11 @@ export interface ComputePoolPort {
     opts: UntrustedTaskOptions,
     route: ComputeTaskRoute,
   ): Promise<TResult>
+  /** Terminate the isolates serving `route`; the next `run` on it respawns through the same admission. */
+  teardown(
+    route: RoutedComputeTaskRoute,
+    reason: ComputeWorkerTeardownReason,
+  ): Promise<ComputeWorkerTeardownReport>
 }
 
 const computePool = defineLatePort<ComputePoolPort>(
@@ -75,17 +107,41 @@ const computePool = defineLatePort<ComputePoolPort>(
 export const registerComputePoolPort = computePool.register
 
 /**
- * Submit a task to the registered sandboxed pool. With no pool registered the task fails closed as
- * an abort, so every caller's abort-propagation path surfaces the misconfiguration instead of
- * degrading it into an empty parse result.
+ * One routed worker entry's view of the pool: `run` spawns the entry's isolates on demand (admitted
+ * against the app-root-relative `src/server/**\/*-worker-entry.ts` contract) and `teardown`
+ * terminates them. The runtime's own shared lanes (no `workerEntry`) serve every caller, so they
+ * expose no per-caller teardown.
  */
+export interface ComputeWorkerLane {
+  readonly route: RoutedComputeTaskRoute
+  run<TResult>(kind: string, payload: unknown, opts: UntrustedTaskOptions): Promise<TResult>
+  teardown(reason: ComputeWorkerTeardownReason): Promise<ComputeWorkerTeardownReport>
+}
+
+/**
+ * Bind a routed worker entry to the registered sandboxed pool. With no pool registered every call
+ * fails closed as an abort, so the caller's abort-propagation path surfaces the misconfiguration
+ * instead of degrading it into an empty parse result.
+ */
+export function openComputeWorkerLane(route: RoutedComputeTaskRoute): ComputeWorkerLane {
+  return {
+    route,
+    run: async <TResult>(kind: string, payload: unknown, opts: UntrustedTaskOptions) =>
+      computePool.get().run<TResult>(kind, payload, opts, route),
+    teardown: async reason => computePool.get().teardown(route, reason),
+  }
+}
+
+/** One-shot submit on `route`; routed worker entries go through {@link openComputeWorkerLane}. */
 export async function runComputeTask<TResult>(
   kind: string,
   payload: unknown,
   opts: UntrustedTaskOptions,
   route: ComputeTaskRoute,
 ): Promise<TResult> {
-  return computePool.get().run<TResult>(kind, payload, opts, route)
+  const { workerEntry } = route
+  if (workerEntry === undefined) return computePool.get().run<TResult>(kind, payload, opts, route)
+  return openComputeWorkerLane({ ...route, workerEntry }).run<TResult>(kind, payload, opts)
 }
 
 export interface ComputeWorkerTaskRequest {

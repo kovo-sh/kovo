@@ -81,6 +81,7 @@ export function renderExploreOutput(
       bytes: ex.bytes,
       preview: ex.preview,
       ...(ex.redirectCanaryOrigin ? { redirectCanaryOrigin: ex.redirectCanaryOrigin } : {}),
+      ...(ex.foreignCanaryHits ? { foreignCanaryHits: ex.foreignCanaryHits } : {}),
       ...(ex.archive
         ? {
             body: {

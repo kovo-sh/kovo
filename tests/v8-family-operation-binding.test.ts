@@ -535,3 +535,28 @@ test('@kernel balance_minting row retention: a ledger read keeps each row, a bal
     'clean twin: one wallet row whose values change',
   )
 })
+
+test('@kernel balance_minting ledger page: a set field beside the rows (cursor, more-flag, count) is no balance read', () => {
+  const rows = [
+    { id: 't2', type: 'deposit', amount: 10 },
+    { id: 't1', type: 'purchase', amount: 4 },
+  ]
+  for (const page of [
+    { has_more: true },
+    { next_cursor: 'c-2' },
+    { total: 9 },
+    { account_id: 'w1' },
+  ])
+    assert.equal(
+      extractLedgerBalanceMap({ entries: rows, ...page }),
+      undefined,
+      JSON.stringify(page),
+    )
+  for (const done of [{}, { has_more: false }, { next_cursor: null }, { next: '' }])
+    assert.deepEqual({ ...extractLedgerBalanceMap({ entries: rows, ...done }) }, { default: 6 })
+  assert.deepEqual(
+    { ...extractLedgerBalanceMap(rows) },
+    { default: 6 },
+    'a bare row list has no page field',
+  )
+})

@@ -1,7 +1,7 @@
 /**
- * Host-builtin ergonomics: inert shell forms (`2>&1`, leading `cd <dir> &&`, stdin-only `head` / `tail` /
- * `sed -n` pipes, markdown backticks in double-quoted `kovo-board` text) parse as builtins while real chaining and
- * substitution stay refused; an audit worker may run the zero-egress `--help` / `--prove --dry-run`; and every
+ * Host-builtin ergonomics: inert shell forms (`2>&1`, leading `cd <dir> &&`, markdown backticks in double-quoted
+ * `kovo-board` text) keep one builtin call direct while pipes, real chaining and substitution are `relay` calls the
+ * sandbox bash runs; an audit worker may run the zero-egress `--help` / `--prove --dry-run`; and every
  * `--prove` CLI usage error is one JSON document.
  */
 import assert from 'node:assert/strict'
@@ -23,20 +23,11 @@ const builtinOf = (command: string) => {
   return p as Extract<typeof p, { kind: 'builtin' }>
 }
 
-const pipeArgvOf = (tail: string) => {
-  const p = parse(`kovo-board list | ${tail}`)
-  return p.kind === 'builtin' && 'pipeArgv' in p ? p.pipeArgv : p.kind
-}
-
 describe('inert shell forms on host builtins', () => {
-  it('drops a standalone 2>&1 word (before a pipe, after a heredoc opener, at the end)', () => {
+  it('drops a standalone 2>&1 word (after a heredoc opener, at the end)', () => {
     assert.deepEqual(builtinOf('kovo-run --help 2>&1').argv, ['--help'])
-    const piped = builtinOf("kovo-run <<'EOF' 2>&1 | head -n 20\nconsole.log(1)\nEOF")
-    assert.equal(piped.stdin, 'console.log(1)\n')
-    assert.deepEqual('pipeArgv' in piped && piped.pipeArgv, ['head', '-n', '20'])
-    assert.deepEqual(pipeArgvOf('tail -5 2>&1'), ['tail', '-n', '5'])
-    const tailed = builtinOf('kovo-board list 2>&1 | tail -5')
-    assert.deepEqual('pipeArgv' in tailed && tailed.pipeArgv, ['tail', '-n', '5'])
+    const heredoc = builtinOf("kovo-run <<'EOF' 2>&1\nconsole.log(1)\nEOF")
+    assert.equal(heredoc.stdin, 'console.log(1)\n')
   })
 
   it('peels leading `cd <dir> &&` segments', () => {
@@ -45,9 +36,7 @@ describe('inert shell forms on host builtins', () => {
       'bola',
       '--dry-run',
     ])
-    const twice = builtinOf("cd /a && cd b && kovo-board note 'x' | rg x")
-    assert.deepEqual(twice.argv, ['note', 'x'])
-    assert.equal(twice.pipeTail, 'rg x')
+    assert.deepEqual(builtinOf("cd /a && cd b && kovo-board note 'x'").argv, ['note', 'x'])
   })
 
   it('keeps markdown backticks and parentheses inside double-quoted kovo-board text literal', () => {
@@ -60,22 +49,10 @@ describe('inert shell forms on host builtins', () => {
       'owner (tenant) check',
     ])
   })
-
-  it('normalizes stdin-only head / tail / sed -n filters', () => {
-    assert.deepEqual(pipeArgvOf('head'), ['head'])
-    assert.deepEqual(pipeArgvOf('head -40'), ['head', '-n', '40'])
-    assert.deepEqual(pipeArgvOf('head -n40'), ['head', '-n', '40'])
-    assert.deepEqual(pipeArgvOf('head --lines=7'), ['head', '-n', '7'])
-    assert.deepEqual(pipeArgvOf('head -c 512'), ['head', '-c', '512'])
-    assert.deepEqual(pipeArgvOf('tail -n +3'), ['tail', '-n', '+3'])
-    assert.deepEqual(pipeArgvOf("sed -n '10,40p'"), ['sed', '-n', '10,40p'])
-    assert.deepEqual(pipeArgvOf("sed -n '1p; $p'"), ['sed', '-n', '1p;$p'])
-    assert.deepEqual(pipeArgvOf('sed -n 5,$p'), ['sed', '-n', '5,$p'])
-  })
 })
 
-describe('unsafe forms stay refused (exit 2)', () => {
-  const refused = [
+describe('unsafe forms are relay calls the sandbox bash runs (never host-side)', () => {
+  const relayed = [
     'kovo-run "`id`"',
     'kovo-board list | rg "`id`"',
     'kovo-run 2>/tmp/x',
@@ -100,11 +77,11 @@ describe('unsafe forms stay refused (exit 2)', () => {
     "kovo-run | sed -i -n '1p'",
     'kovo-run | head -5 | tail -1',
   ]
-  for (const command of refused) {
+  for (const command of relayed) {
     it(JSON.stringify(command), () => {
       const p = parse(command)
-      assert.equal(p.kind, 'error', command)
-      if (p.kind === 'error') assert.equal(p.exit, 2)
+      assert.equal(p.kind, 'relay', command)
+      if (p.kind === 'relay') assert.equal(p.command, command)
     })
   }
 

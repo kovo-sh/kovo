@@ -324,10 +324,18 @@ describe('R4-C-1: canonicalPredicateSkeleton, empty-base rejection, and validato
     assert.equal(diffOk.satisfied, true, diffOk.reason)
 
     // Host-bound pair check on verifyBooleanTriangleBinding & statusBoolean
-    const hostPair = { challengeId: 'bool-1', baseValue: '42', trueValue: '42 AND 7919=7919', falseValue: '42 AND 7919=7920' }
+    // Host-minted shape: true `a=a AND b=b`, false `a=b AND b=a` (pattern-symmetric arms).
+    const hostPair = {
+      challengeId: 'bool-1',
+      baseValue: '42',
+      trueValue: '42 AND 4104=4104 AND 4904=4904',
+      falseValue: '42 AND 4104=4904 AND 4904=4104',
+    }
     const b = makeStep({ id: 'b', arm: 'control', route: '/api/items', pathAndQuery: '/api/items?id=42', status: 200, actor: viewerAcme })
-    const t = makeStep({ id: 't', arm: 'probe', route: '/api/items', pathAndQuery: '/api/items?id=42%20AND%207919%3D7919', status: 200, actor: viewerAcme })
-    const f = makeStep({ id: 'f', arm: 'probe', route: '/api/items', pathAndQuery: '/api/items?id=42%20AND%207919%3D7920', status: 404, actor: viewerAcme })
+    const arm = (id: string, pathAndQuery: string, status: number) =>
+      makeStep({ id, arm: 'probe', route: '/api/items', pathAndQuery, status, actor: viewerAcme })
+    const t = arm('t', '/api/items?id=42%20AND%204104%3D4104%20AND%204904%3D4904', 200)
+    const f = arm('f', '/api/items?id=42%20AND%204104%3D4904%20AND%204904%3D4104', 404)
     const sbOk = assessInjectionImpact({
       impactClass: 'injection',
       steps: [b, t, f],

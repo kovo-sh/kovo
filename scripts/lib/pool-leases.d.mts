@@ -34,3 +34,22 @@ export declare function transactPlacement(opts: {
   readonly env?: Env
   readonly store?: MemoryLeaseStore
 }): { readonly decision: PlacementDecision; readonly lease: PlacementLease | null }
+/** One live lease row as stored in the ledger (fields the fleet snapshot reads). */
+export interface LedgerLease {
+  readonly node: string
+  readonly jobKind: string
+  readonly cores: number
+  readonly ramGb: number
+  readonly containers: number
+  readonly [k: string]: unknown
+}
+export interface LeaseSnapshot {
+  readonly leases: readonly LedgerLease[]
+  readonly lastPlacedAt: Readonly<Record<string, number>>
+  readonly gateDemand: { readonly ts: number; readonly label?: string | null } | null
+}
+export declare function readLeaseSnapshot(opts?: {
+  readonly env?: Env
+  readonly now?: number
+  readonly path?: string
+}): LeaseSnapshot

@@ -249,7 +249,7 @@ describe('kovo-ext sidecar teardown', () => {
       await supervisor.stopRun('run-stop')
 
       const joined = fake.calls.map(c => c.join(' '))
-      const rmSidecar = joined.indexOf(`container rm --force ${sidecar.containerName}`)
+      const rmSidecar = joined.indexOf(`container rm --force --volumes ${sidecar.containerName}`)
       assert.ok(rmSidecar >= 0, 'sidecar container removed')
       assert.equal(
         joined.includes(`network disconnect --force ${OPERATOR_NET} ${sidecar.containerName}`),
@@ -306,7 +306,8 @@ describe('kovo-ext sidecar exit-time sync reap', () => {
       `network disconnect --force ${OPERATOR_NET} ${sidecar.containerName}`,
     )
     assert.ok(
-      detach >= 0 && calls.indexOf(`container rm --force ${sidecar.containerName}`) > detach,
+      detach >= 0 &&
+        calls.indexOf(`container rm --force --volumes ${sidecar.containerName}`) > detach,
     )
     assert.ok(
       calls.indexOf(`network rm ${RUN_NET}`) > detach,
@@ -362,7 +363,7 @@ describe('kovo-ext sidecar crash recovery', () => {
     const dead = sidecars['run-dead']!
     const live = sidecars['run-live']!
     assert.ok(joined.includes(`network disconnect --force ${OPERATOR_NET} ${dead.containerName}`))
-    assert.ok(joined.includes(`container rm --force ${dead.containerName}`))
+    assert.ok(joined.includes(`container rm --force --volumes ${dead.containerName}`))
     assert.equal(existsSync(dead.socketDir), false, 'dead owner socket dir reaped')
     assert.equal(results[0]?.tempDirsRemoved, 1)
     assert.ok(!joined.some(c => c.includes(live.containerName)), 'live owner sidecar untouched')
