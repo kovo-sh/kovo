@@ -741,6 +741,8 @@ describe('run-fast-tests.sh --pool: proportional sharding, fallback guards, and 
       'scripts/pool-daemon.mjs',
       'scripts/pool-exec.mjs',
       'scripts/test-tiers.ts',
+      'scripts/lib/flaky-auto-quarantine.mts', // test-tiers.ts import closure
+      'scripts/lib/kovo-tmpdir.mjs',
       'scripts/runtime-profile.ts',
       'scripts/lib/fast-test-batches.mjs',
     ])) {
