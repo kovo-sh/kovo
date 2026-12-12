@@ -21,3 +21,7 @@
   integers, epoch s/ms, zero-padded integers and degenerate digit strings still fail `baseline_id_invalid`. A real
   snowflake that happens to end in `000` (about 1 in 1000) stays rejected; that is an accepted false negative.
 - No existing corpus case carries an all-digit id of 15 or more digits, so no existing verdict moves.
+- R3-05 review: an all-digit id above 2^53 that equals its own double rendering (`String(Number(t)) === t`) is rejected.
+  A JSON number leaf that large parses lossily, so roughly 256 distinct wire ids render to that one string, and an
+  attacker's adjacent own-team id would otherwise match the victim FK. Pinned by
+  `r305-secondary-fk-lossy-double-snowflake-fp`.

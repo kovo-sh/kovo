@@ -172,6 +172,9 @@ describe('secondary FK baseline ids: high-entropy snowflake digits admitted, num
       '123412341234123412',
       '100000000000000001',
       '777777771234567',
+      // R3-05: lossy IEEE-754 renderings of 64-bit JSON numbers (~256 distinct wire ids collapse onto each).
+      '1782246541986353200',
+      '839201746351928300',
     ]) {
       assert.equal(isValidBaselineObjectId(bad), false, bad)
       const v = evaluateTenancyCanary(childFkRefInput(bad, SNOWFLAKE_ATTACKER))
