@@ -697,17 +697,19 @@ function capabilityGuardLine(
   const terms = cond.split('&&').map(t => t.trim())
   const tested = terms.filter(t => wordsOf(stripStrings(t)).includes(p))
   if (tested.length !== 1 || !lacksCapability(index, tested[0]!, p)) return null
-  const waived = terms.some(t => {
-    const lit = LITERAL_EXEMPTION_RE.exec(t)?.[1]
-    return t !== tested[0] && !NEGATED_MEMBER_RE.test(t) && (!lit || lit === method.toUpperCase())
-  })
-  if (waived) return null
-  const branch = blockLines(d.lines, g!),
-    end = branch.at(-1) ?? g!
   const heads = body.filter(k => k < g! && text(k).search(FUNC_LITERAL_RE) >= 0)
   const params = heads.flatMap(k =>
     [...text(k).matchAll(FUNC_LITERAL_RE)].flatMap(m => paramNamesOf(m[1]!)),
   )
+  // A bypass flag read off a request-bound parameter is caller-controlled; an unknown method waives every exemption.
+  const waived = terms.some(t => {
+    const lit = LITERAL_EXEMPTION_RE.exec(t)?.[1]
+    const bypass = NEGATED_MEMBER_RE.test(t) && !params.includes(wordsOf(t)[0] ?? '')
+    return t !== tested[0] && !bypass && (!lit || !method || lit === method.toUpperCase())
+  })
+  if (waived) return null
+  const branch = blockLines(d.lines, g!),
+    end = branch.at(-1) ?? g!
   const pass = body.filter(k => k > end).flatMap(k => callRoots(stripStrings(text(k))))
   const next = params.find(c => c && pass.includes(c))
   if (!next || !branch.some(k => isDenyExit(stripStrings(text(k))))) return null
@@ -742,10 +744,10 @@ export function capabilityMiddlewareHits(
   const sites = [anchor]
   for (let k = anchor - 1; k > decl; k -= 1) {
     const s = lines[k - 1]!
-    if (!live(s) || indentOf(s) > at) continue
-    const m = RECEIVER_STMT_RE.exec(s.trim())
+    const m = live(s) ? RECEIVER_STMT_RE.exec(s.trim()) : null
+    // A rebinding anywhere (a nested block included) detaches the earlier middleware; nested `.Use` never gates.
     if (m?.[1] === recv && m[2]) break
-    if (m?.[1] === recv && m[3] === 'Use') sites.push(k)
+    if (m?.[1] === recv && m[3] === 'Use' && indentOf(s) === at) sites.push(k)
   }
   const localNames = new Set([
     ...paramNamesOf(head[2]!),
