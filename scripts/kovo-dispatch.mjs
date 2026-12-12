@@ -119,6 +119,7 @@ import { ALLOW_PROACTIVE_CYBER_FLAG, ALLOW_PROACTIVE_CYBER_KEY, PROACTIVE_CYBER_
 import { proactiveCyberRefusal } from './lib/dispatch-proactive-cyber.mts'
 import { EXTERNAL_JOB_GATES, EXTERNAL_WORKER_EXEC_FLAG, REPO_FLAG, expandRepoDir, externalPinReason } from './lib/kovo-dispatch-repo.mts'
 import { externalRepoContext, externalRepoLine, externalSalvageSkip, resolveDispatchRepo, wtNewArgs } from './lib/kovo-dispatch-repo.mts'
+import { relayDispatchToHost, shouldRelayDispatchToHost } from './lib/dispatch-from-node.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
 export const SELF_REL = 'scripts/kovo-dispatch.mjs'
@@ -1686,11 +1687,14 @@ function planForCwd(cwd, env, deps, external = false) {
   }
 }
 
+const relayCtx = () => ({ env: process.env, cwd: process.cwd(), stderr: process.stderr }) // node -> coordinator gateway
+
 async function main() {
   const [sub, ...rest] = process.argv.slice(2)
   try {
     if (sub === 'worker-exec') process.exitCode = await runWorkerExec(rest)
     else if (sub === 'job-done') process.exitCode = await runJobDoneWithResume(rest)
+    else if (shouldRelayDispatchToHost(process.env)) process.exitCode = await relayDispatchToHost(process.argv.slice(2), relayCtx())
     else process.exitCode = await runKovoDispatch(process.argv.slice(2), { recordRejection: recordDispatchRejection })
   } catch (err) {
     if (err instanceof KovoDispatchUsageError) {

@@ -245,6 +245,10 @@ const SPAWNERS: Record<
     reason: 'brief lint imported by the dispatcher',
   },
   'scripts/lib/dispatch-codex.mjs': { decision: 'none', reason: 'backend module (doc mention)' },
+  'scripts/lib/dispatch-from-node.mts': {
+    decision: 'none',
+    reason: 'node-side relay client (doc mention); the host gateway spawns the dispatcher',
+  },
   'scripts/lib/dispatch-ops-mode.mjs': {
     decision: 'none',
     reason: 'ops-mode module (doc mention)',
@@ -270,6 +274,10 @@ const SPAWNERS: Record<
   'scripts/lib/post-merge-p0-dispatch.mts': {
     decision: 'auto-merge',
     reason: 'post-merge P0 fix-forward workers land through the merge train',
+  },
+  'scripts/kovo-dispatch-host-gateway.mts': {
+    decision: 'none',
+    reason: "relays the node caller's own argv (incl. --hold) verbatim; adds no landing flag",
   },
   'scripts/merge-stream.sh': { decision: 'none', reason: 'shares the merge lock path (comment)' },
   'scripts/mjs-legacy-baseline.json': { decision: 'none', reason: 'ratchet baseline entry' },
