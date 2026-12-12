@@ -18,6 +18,7 @@ import {
   sha256Hex,
 } from './kernel/invariants/crypto-forgery.ts'
 import { ctlBound, ctlRead, rbPair, refundOn, sumBalance } from './kernel/support/econ-binding.ts'
+import { sameEntryOperation } from './kernel/support/observed-operation.ts'
 import { shannonEntropy } from './kernel/support/signed-url-parse.ts'
 import { OWNER_TENANT_KEYS } from './kernel/support/tenant-nouns.ts'
 import {
@@ -25,11 +26,20 @@ import {
   custodyHeadersAgree,
   differentialBodiesBound,
   hasDuplicateJsonKeyInRaw,
+  completeBalanceMap,
+  isClippedSnapshot,
+  isInternalTransferRequest,
+  ledgerRows,
+  ledgerRowsRetained,
+  mixedUnitRows,
+  ownStringField,
+  transferAccountsRead,
   isStrictHostChrono,
   parseJsonPayload,
   requestBodiesAgree,
   settledOrderOperands,
   tenantSelectorsAgree,
+  uniqueBalance,
   type SettledOrderOperands,
 } from './kernel/support/v8-family-evidence.ts'
 import {
@@ -982,33 +992,30 @@ const SINGLE_BAL_KEYS = keyVars(
 )
 function extractBalanceMap(rec: HRec | undefined): Record<string, number> | undefined {
   const json = parseRecJson(rec)
-  if (json == null || typeof json !== 'object') return undefined
+  if (json == null || typeof json !== 'object' || mixedUnitRows([json], LEDGER_CURRENCY_KEYS))
+    return undefined // BH87
   const obj = json as StrRec
   for (const mapKey of ['balances', 'accounts', 'wallets']) {
     const sub = hasOwn(obj, mapKey) ? obj[mapKey] : undefined
-    if (isPlainRec(sub)) {
-      const pairs = Object.entries(sub).filter(
-        ([k, n]) => !FORBIDDEN_KEYS.has(k) && typeof n === 'number' && Number.isFinite(n),
-      )
-      if (pairs.length > 0) return Object.fromEntries(pairs as Array<[string, number]>)
-    }
+    // BH87: a present collection is the read; an unread, skipped or repeated account makes it no read
+    if (isPlainRec(sub)) return completeBalanceMap(sub)
     if (Array.isArray(sub)) {
+      if (sub.length === 0 || isClippedSnapshot(sub)) return undefined // never sum a row prefix
       const pairs = new Map<string, number>()
-      for (const item of sub.slice(0, 32))
-        if (isPlainRec(item)) {
-          const acct = findStringField(item, ACCT_ID_KEYS),
-            bal = findNumericField(item, ITEM_BAL_KEYS)
-          if (acct && !FORBIDDEN_KEYS.has(acct) && bal !== undefined) pairs.set(acct, bal)
-        }
-      if (pairs.size > 0) return Object.fromEntries(pairs)
+      for (const item of sub) {
+        const acct = isPlainRec(item) ? ownStringField(item, ACCT_ID_KEYS) : undefined,
+          bal = isPlainRec(item) ? uniqueBalance(item, ITEM_BAL_KEYS) : undefined
+        if (!acct || FORBIDDEN_KEYS.has(acct) || bal === undefined || pairs.has(acct))
+          return undefined
+        pairs.set(acct, bal)
+      }
+      return Object.fromEntries(pairs)
     }
   }
-  const single = findNumericField(json, SINGLE_BAL_KEYS)
+  const single = uniqueBalance(json, SINGLE_BAL_KEYS)
   if (single === undefined) return extractLedgerBalanceMap(json)
   const rawAcct = findStringField(json, SINGLE_ACCT_ID_KEYS)
-  return Object.fromEntries([
-    [rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default', single],
-  ])
+  return { [rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default']: single }
 }
 const SECRET_LEAF_KEY_RE =
   /secret|passw|token|auth|cookie|cred|private|api_?key|jwt|session|sig|hmac/i
@@ -1084,13 +1091,6 @@ function deriveHostSurface(entry: HEntry | undefined, rec: HRec | undefined): st
   return /(?:^|\/)webhooks?(?:\/|$)/.test(route) ? 'webhook' : 'http'
 }
 const SIG_QUERY_KEYS: ReadonlySet<string> = wordSet('sig signature hmac mac token x-amz-signature')
-const TRANSFER_PAIRS: readonly [string, string][] = [
-  ['from', 'to'],
-  ['source', 'destination'],
-  ['fromaccount', 'toaccount'],
-  ['sourceaccount', 'destinationaccount'],
-  ['debitaccount', 'creditaccount'],
-]
 function extractRequestSigDigest(rec: HRec | undefined, entry?: HEntry): string | null | undefined {
   let dig: string | undefined,
     hasRedactedCarrier = false
@@ -1258,11 +1258,6 @@ function rawRequestBodyText(entry: HEntry | undefined): string {
   )
 }
 const reqBodyOf = (e: HEntry) => ({ raw: rawRequestBodyText(e), fields: reqFields(e.step) })
-const isInternalTransferRequest = (req: unknown): boolean => {
-  if (!isPlainRec(req)) return false
-  const keys = new Set(Object.keys(req).map(k => k.replace(/[_-]/g, '').toLowerCase()))
-  return TRANSFER_PAIRS.some(([from, to]) => keys.has(from) && keys.has(to))
-}
 export type V8OracleInferenceResult =
   | { kind: 'matched'; family: V8OracleFamily }
   | { kind: 'ambiguous'; families: V8OracleFamily[] }
@@ -2257,16 +2252,12 @@ const LEDGER_DEBIT_RE =
 const LEDGER_NONFINAL_RE =
   /^(?:failed|fail|pending|processing|queued|reversed|void|voided|declined|cancelled|canceled|rejected|expired|draft|unconfirmed)$/i
 export function extractLedgerBalanceMap(json: unknown): Record<string, number> | undefined {
-  if (!json || typeof json !== 'object') return undefined
-  const rec = json as StrRec,
-    items = Array.isArray(json)
-      ? json
-      : LEDGER_ARRAY_KEYS.map(k => (hasOwn(rec, k) ? rec[k] : undefined)).find(Array.isArray)
-  if (!items || items.length === 0) return undefined
-  const totals = new Map<string, number>(),
-    currencies = new Set<string>()
-  for (const item of items.slice(0, 4096)) {
-    if (!isPlainRec(item)) continue
+  const items = ledgerRows(json, LEDGER_ARRAY_KEYS)
+  if (items.length === 0) return undefined
+  if (isClippedSnapshot(items) || mixedUnitRows(items, LEDGER_CURRENCY_KEYS)) return undefined // BH87: one unit
+  const totals = new Map<string, number>()
+  for (const item of items) {
+    if (!isPlainRec(item)) return undefined // BH87: an unread row makes the ledger no read
     let amt: number | undefined,
       dir = '',
       group = ''
@@ -2279,10 +2270,8 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
       } else if (!dir && LEDGER_DIR_KEYS.has(lk) && sv) dir = sv
       else if (!group && LEDGER_GROUP_KEYS.has(lk) && sv) group = sv
       else if (LEDGER_STATUS_KEYS.has(lk) && LEDGER_NONFINAL_RE.test(sv)) return undefined
-      else if (LEDGER_CURRENCY_KEYS.has(lk) && sv && currencies.add(sv.toLowerCase()).size > 1)
-        return undefined
     }
-    if (amt === undefined) continue
+    if (amt === undefined) return undefined
     if (dir && !LEDGER_DEBIT_RE.test(dir) && !LEDGER_CREDIT_RE.test(dir)) return undefined
     const key = group && !FORBIDDEN_KEYS.has(group) ? group : 'default'
     totals.set(
@@ -2290,7 +2279,7 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
       (totals.get(key) ?? 0) + (dir && LEDGER_DEBIT_RE.test(dir) && amt > 0 ? -amt : amt),
     )
   }
-  return totals.size > 0
+  return totals.size > 0 && !(totals.has('default') && totals.size > 1) // BH87: the placeholder never names an account
     ? Object.assign(Object.create(null) as Record<string, number>, Object.fromEntries(totals))
     : undefined
 }
@@ -2587,6 +2576,13 @@ export function deriveBalanceConservationOperands(params: {
   const done = (reason: string, ok = bound) => ({ ok, authorizedDeposits: authDep, reason })
   if (Number.isNaN(authDep)) return done('unexplained_credit_amount', false) // BH35: unreadable credit (NaN)
   if (probeOk.length === 0) return done('no_mutating_probe_actions', false)
+  const snaps = [extractBalanceMap(baseRec) ?? {}, extractBalanceMap(finRec) ?? {}] as const
+  const legs = [...win.values(), ...[...all.values()].filter(e => inWin(e) && isRealMut(e))]
+  if (
+    !legs.every(e => transferAccountsRead(e, reqFields(e.step), ...snaps)) ||
+    !ledgerRowsRetained(parseRecJson(baseRec), parseRecJson(finRec), LEDGER_ARRAY_KEYS)
+  )
+    return done('balance_account_set_unbound', false) // BH87: every transfer leg read (any status); ledger rows kept
   // BH56: multiplicity is two or more ACCEPTED requests of one batch on one concrete request (one 2xx is serialized).
   const rg = new Map<string, number>()
   for (const e of probeOk) {
@@ -2623,6 +2619,7 @@ export function deriveBalanceConservationOperands(params: {
           stepReadsState(e.step) &&
           isPosTs(e.timestampMs) &&
           routeFamily(entryRoute(e)) === rbFam &&
+          ctlRead(e, fE) && // the final read's exact request, actor and scope
           (!rbActor || !normLow(actorOfEntry(e)) || normLow(actorOfEntry(e)) === rbActor),
       )
       .sort(compareChronoAsc)
@@ -2637,9 +2634,8 @@ export function deriveBalanceConservationOperands(params: {
       )
         continue
       if (!pKeys.has(actorRouteKey(ctrl))) continue
-      const on = rbs.filter(r => ctlRead(r, fE))
-      const before = [...on].reverse().find(r => isChronoBeforeEntry(r, ctrl) && bal(r) !== null)
-      const after = on.find(r => r !== before && isChronoBeforeEntry(ctrl, r) && bal(r) !== null)
+      const before = [...rbs].reverse().find(r => isChronoBeforeEntry(r, ctrl) && bal(r) !== null)
+      const after = rbs.find(r => r !== before && isChronoBeforeEntry(ctrl, r) && bal(r) !== null)
       if (!before || !after) continue
       if (ctlBound([before, after], ctrl, entries, bal, tol, credit, actIds))
         return done('conserving_benign_control_verified')
@@ -3621,7 +3617,9 @@ function inferFixedPointStateTransitions<
             return false
           return (
             abM ||
-            (Boolean(toFam) && hp.normRouteFam(entryRoute(ab), ab.entityId ?? sEid) === toFam)
+            (Boolean(toFam) &&
+              hp.normRouteFam(entryRoute(ab), ab.entityId ?? sEid) === toFam &&
+              sameEntryOperation(ab, pair.t)) // BH87: the ablation is the read's decoded operation
           )
         }
         const ab =

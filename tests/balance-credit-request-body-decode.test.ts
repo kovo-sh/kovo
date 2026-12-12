@@ -253,13 +253,10 @@ test('balance_minting: a transfer pair seen only through body decode never autho
       assert.equal(confirmed(chain), false, label)
     }
   }
+  // BH87: a structured transfer whose accounts the balance read never lists is missing evidence, not a delta.
   const structured = { fromAccount: 'acc_1', toAccount: 'acc_2', amount: 50 }
-  assert.equal(
-    hydrate(depositChain(200, structured, JSON_CT)).authorizedDeposits,
-    0,
-    'a structured JSON transfer stays excluded from credit',
-  )
-  assert.equal(confirmed(depositChain(200, structured, JSON_CT)), true)
+  assert.equal(hydrate(depositChain(200, structured, JSON_CT)).authorizedDeposits, undefined)
+  assert.equal(confirmed(depositChain(200, structured, JSON_CT)), false)
 })
 
 test('balance_minting: an unreadable credit amount fails closed instead of reading as minted value', () => {
