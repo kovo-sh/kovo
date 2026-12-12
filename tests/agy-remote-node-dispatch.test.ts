@@ -333,15 +333,20 @@ describe('session pins', () => {
       down.stderr,
       /AGY_PINNED_NODE_UNAVAILABLE: pin-s: agy session pinned to node=kw-2 account=bo\*\*\*@example\.org .*\(offline\)/,
     )
-    const local = dispatch(
-      [...research('pin-s', brief), '--pool', 'local', '--dry-run', '--json'],
-      repo,
-      env,
-    )
-    assert.match(
-      local.stderr,
+    const place = (pool: string) => () =>
+      reg.placeAgyJob({
+        key: 'pin-s',
+        pool,
+        localPin: null,
+        store,
+        moveSession: false,
+        ErrorClass: Error,
+      })
+    assert.throws(
+      place('local'),
       /AGY_PINNED_NODE_UNAVAILABLE: .*--pool local excludes the pinned remote node/,
     )
+    assert.throws(place('auto'), /AGY_PINNED_NODE_UNAVAILABLE: .*\(offline\)/)
 
     const moved = dispatch(
       [...research('pin-s', brief), reg.AGY_MOVE_SESSION_FLAG, '--dry-run', '--json'],
