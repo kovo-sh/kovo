@@ -183,7 +183,10 @@ describe('merge-batch LANDING_TIMING', () => {
 
     // The daemon's own stderr log echoes the same LANDING_TIMING line (newer mtime, no GATE_TIMING):
     // the landing counts once and the gate breakdown still comes from the landing group's log.
-    writeFileSync(join(logs, 'merge-queue-daemon-standing.log'), `noise\n${gateLog.match(LINE_RE)?.[0]}\n`)
+    writeFileSync(
+      join(logs, 'merge-queue-daemon-standing.log'),
+      `noise\n${gateLog.match(LINE_RE)?.[0]}\n`,
+    )
     const dup = spawnSync(process.execPath, [REPORT, '--dir', logs, '--last', '1', '--json'], {
       encoding: 'utf8',
       timeout: 10_000,
