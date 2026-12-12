@@ -90,7 +90,11 @@ interface CliRun {
   readonly stdout: string
   readonly stderr: string
 }
-/** Spawns the real `scripts/cli.ts` (group-killed on teardown); every spawn starts at load so they overlap. */
+/**
+ * Spawns the real `scripts/cli.ts` (group-killed on teardown); every spawn starts at load so they overlap.
+ * `TMPDIR=/tmp`: the CLI's ext host roots its `kl-*` socket dir at `tmpdir()`, and a gate runner's long `TMPDIR`
+ * would trip the 63B sun_path budget. Only that tiny socket dir lands there; test artifacts go via explicit paths.
+ */
 function runCliProcess(...args: string[]): Promise<CliRun> {
   const { child } = spawnDisposable(
     { defer: fn => after(() => fn()) },
@@ -98,7 +102,7 @@ function runCliProcess(...args: string[]): Promise<CliRun> {
     [...CLI_NODE_FLAGS, 'scripts/cli.ts', ...args],
     {
       cwd: REPO_ROOT,
-      env: { ...process.env, NODE_TEST_CONTEXT: '', KOVO_ALLOW_LOCAL_LAB: '1' },
+      env: { ...process.env, NODE_TEST_CONTEXT: '', KOVO_ALLOW_LOCAL_LAB: '1', TMPDIR: '/tmp' },
     },
   )
   let stdout = ''
@@ -292,7 +296,7 @@ describe('kovo seed CLI cutover', () => {
     const out = lastJson(apply)
     assert.equal(out.ok, false)
     assert.equal(out.command, 'apply')
-    assert.equal(out.error.code, 'SEED_CLI_USAGE')
+    assert.equal(out.error.code, 'SEED_CLI_USAGE', out.error.message)
     // Past the real pin + a real (foreign-uid-peer) ext host, the fresh boot refuses the operator network.
     assert.match(out.error.message, /^SEED_COMPOSE_NETWORK_FRESH_BOOT: --compose-network labnet/)
     assert.doesNotMatch(
@@ -795,9 +799,13 @@ describe('kovo seed lab port', () => {
 
 // ------------------------------------------------------------------------------------------------ --compose-network
 
-/** A real ext host in a fresh `access` socket dir under a short (sun_path-safe) base; the base is removed after. */
+/**
+ * A real ext host in a fresh `access` socket dir under a short (sun_path-safe) base; the base is removed after.
+ * The base is pinned to `/tmp` (not `tmpdir()`): gate runners export long `TMPDIR`s that push the `kl-*` socket
+ * dir past the 63B budget. Only this tiny socket dir lives there.
+ */
 async function realExtHost(access: LabSocketDirAccess) {
-  const base = mkdtempSync(join(tmpdir(), 'ksb-'))
+  const base = mkdtempSync('/tmp/ksb-')
   after(() => rmSync(base, { recursive: true, force: true }))
   const sockets = createLabSocketDir({ baseDir: base, access })
   const host = await LabExternalServicesHost.create(
