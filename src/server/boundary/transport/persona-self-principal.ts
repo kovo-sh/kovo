@@ -62,7 +62,7 @@ export class PersonaSelfPrincipalLedger {
   private readonly selfIds = new Map<string, Set<string>>()
   private omitted = 0
 
-  /** Record a shared persona's `2xx` GET; learn caller-relative ids once a peer persona read the same path. */
+  /** Record a persona's (any session) `2xx` GET; learn caller-relative ids once a peer persona read the same path. */
   observe(
     x: SelfPrincipalExchange,
     response: { readonly body: string; readonly mediaType: string },
@@ -100,7 +100,7 @@ export class PersonaSelfPrincipalLedger {
   }
 
   /**
-   * Denial reason when a shared persona session's state-changing request names the persona's OWN attested principal id
+   * Denial reason when any session of a persona sends a state-changing request naming the persona's OWN attested id
    * as a path segment (`null` = admitted: another principal, a safe method, or no attestation).
    */
   ownPrincipalMutationDenial(
@@ -116,10 +116,10 @@ export class PersonaSelfPrincipalLedger {
     if (own === undefined) return null
     return (
       `Refused: ${method.toUpperCase()} ${pathname} mutates persona "${handle}"'s OWN principal (principal id ` +
-      `${own}, attested by its own responses) on the shared persona session; a credential, email, role or status ` +
+      `${own}, attested by its own responses). Every session of the persona (shared, \`kovo-run --prove\` round ` +
+      'and isolated `session` labels alike) logs into that ONE account, so a credential, email, role or status ' +
       'change there would brick or skew it for every worker for the rest of the run. Target another principal id ' +
-      'for IDOR / BFLA evidence, or run it (also when the id names a different resource) from a run-isolated persona ' +
-      'session (a `kovo-run --prove` round session or an explicit isolated `session` label).'
+      'for IDOR / BFLA evidence.'
     )
   }
 

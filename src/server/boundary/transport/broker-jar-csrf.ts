@@ -253,6 +253,14 @@ export interface FormTokenConsumedFact {
   readonly replayedSpentRender: boolean
 }
 
+/** The submit's form-token fact once the app REJECTED it (`>= 400`); an accepted submit surfaces nothing. */
+export function rejectedFormSubmit(
+  fact: FormTokenConsumedFact | null,
+  status: number,
+): (FormTokenConsumedFact & { readonly status: number }) | null {
+  return fact && status >= 400 ? { ...fact, status } : null
+}
+
 /**
  * Companion records hang off the jar token OBJECT: a re-GET of the form writes a new token (fresh record), and jar
  * eviction / purge / persona disposal drops the token, so the companions die with the jar that owns them.
@@ -266,6 +274,8 @@ const FORM_OPEN_TAG_RE = /<form\b[^<>]{0,1024}>/gi
 const FORM_BOUNDARY_RE = /<\/?form\b/gi
 const FORM_INPUT_TAG_RE = /<input\b[^<>]{0,1024}>/gi
 const QUOTED_ATTR_VALUE_RE = /"[^"]*"|'[^']*'/g
+/** Formset scaffolding inputs (an empty-form template's `-__prefix__-` slot, `initial-` shadow values): never sent. */
+const FORMSET_SCAFFOLD_FIELD_RE = /-__prefix__-|^initial-/
 const HTML_CHAR_REF_RE = /&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|quot|apos|lt|gt));/gi
 const HTML_NAMED_REFS: Readonly<Record<string, string>> = {
   amp: '&',
@@ -321,10 +331,9 @@ function renderedPostForms(
       const name = readAttr(inputTag, 'name')
       if (!name || readAttr(inputTag, 'type')?.toLowerCase() !== 'hidden') continue
       if (/\sdisabled\b/i.test(inputTag.replace(QUOTED_ATTR_VALUE_RE, ''))) continue
-      hidden.push({
-        name: decodeHtmlCharRefs(name),
-        value: decodeHtmlCharRefs(readAttr(inputTag, 'value') ?? ''),
-      })
+      const fieldName = decodeHtmlCharRefs(name)
+      if (FORMSET_SCAFFOLD_FIELD_RE.test(fieldName)) continue
+      hidden.push({ name: fieldName, value: decodeHtmlCharRefs(readAttr(inputTag, 'value') ?? '') })
     }
     forms.push({ actionKey: formActionKey(resolved), hidden })
   }

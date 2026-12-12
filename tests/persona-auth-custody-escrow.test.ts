@@ -8,7 +8,8 @@
  * - A same-principal JWT rotated in-band by a `2xx` persona mutation is escrowed; the later confirmed session death (known-good
  *   liveness endpoint -> 401) adopts it via `PersonaSessionPool.rotate()`, retries the request, and quarantines the
  *   self-bricking mutation for the run.
- * - An unrecoverable confirmed death posts exactly ONE deduplicated `[auth_degraded]` host note on the swarm board.
+ * - An unrecoverable confirmed death posts exactly ONE deduplicated `[auth_degraded]` host note on the swarm board, and
+ *   the degraded persona's further sends are refused pre-wire (`persona_degraded`).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -258,8 +259,14 @@ test('unrecoverable: a confirmed death posts ONE deduplicated [auth_degraded] ho
     assert.equal((await t.send('GET', '/api/me')).status, 200)
     assert.equal((await t.send('POST', '/api/account/kill')).status, 200)
     assert.equal((await t.send('GET', '/api/orders')).status, 401)
-    assert.equal((await t.send('GET', '/api/orders')).status, 401)
-    assert.equal((await t.send('GET', '/api/me')).status, 401)
+    // The degraded persona is fenced pre-wire: its 401s would be dead credentials, not authorization evidence.
+    const wireBefore = seen.length
+    for (const path of ['/api/orders', '/api/me'])
+      await assert.rejects(
+        t.send('GET', path),
+        (e: unknown) => (e as { reasonCode?: string }).reasonCode === 'persona_degraded',
+      )
+    assert.equal(seen.length, wireBefore, 'no fenced send reached the app')
     const degraded = t.events.filter(e => e.kind === 'broker.persona_auth.degraded')
     assert.equal(degraded.length, 1)
     assert.match(String(degraded[0]!.detail.reason), /^static_unrecoverable/)
