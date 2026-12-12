@@ -86,6 +86,26 @@ describe('file_boundary Base64 sentinel: corpus pins', () => {
   })
 })
 
+describe('file_boundary Base64 sentinel: whitespace-joined sub-window request echoes', () => {
+  const wrapped = JSON.parse(
+    readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        'parity/corpus/r305-file-boundary-base64-wrapped-subwindow-echo-fp.json',
+      ),
+      'utf8',
+    ),
+  ) as typeof corpus
+  it('rejects line-joined sub-window echoes while full-window MIME / PEM wrapping confirms', () => {
+    assert.equal(wrapped.side, 'fp')
+    assert.equal(wrapped.expected.confirmed, false)
+    assert.ok(wrapped.fileBoundaryPins.filter(p => !p.expected.confirmed).length >= 3)
+    assert.ok(wrapped.fileBoundaryPins.filter(p => p.expected.confirmed).length >= 2)
+    for (const p of wrapped.fileBoundaryPins)
+      expectVerdict(structuredClone(p.input), p.expected.rejectedBy, p.id)
+  })
+})
+
 describe('file_boundary Base64 sentinel: exact encodings confirm', () => {
   it('confirms every exact Base64 form of the bare, LF- and CRLF-terminated file bytes', () => {
     const s = sentinel(tp())

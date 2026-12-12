@@ -424,11 +424,29 @@ function sentinelEncodedForms(sentinel: string): readonly string[] {
   })
   return [...new Set([sentinel, ...b64])]
 }
-/** Verbatim (unchanged), or an exact encoded form in the body or its squeezed copy. */
+/**
+ * A line-wrapped match counts only when every wrapped piece of it is a full B64_FRAGMENT window: shorter pieces evade
+ * the request fragment scan, so whitespace-joined sub-window request echoes never confirm.
+ */
+function wrappedCarries(body: string, forms: readonly string[]): boolean {
+  const pieces = body.split(/(?:\\[nr]|\s)+/)
+  const flat = pieces.join('')
+  const cuts: number[] = []
+  for (let n = 0, i = 0; i < pieces.length - 1; i++) cuts.push((n += (pieces[i] as string).length))
+  return forms.some(f => {
+    for (let at = flat.indexOf(f); at >= 0; at = flat.indexOf(f, at + 1)) {
+      const b = [at, ...cuts.filter(c => c > at && c < at + f.length), at + f.length]
+      if (b.every((x, i) => i === 0 || x - (b[i - 1] as number) >= B64_FRAGMENT)) return true
+    }
+    return false
+  })
+}
+/** Verbatim (unchanged), or an exact encoded form in the body contiguous or line-wrapped in full windows. */
 function variantCarriesSentinel(body: string, sentinel: string): boolean {
   const [raw, ...enc] = sentinelEncodedForms(sentinel)
-  const flat = squeeze(body)
-  return body.includes(raw as string) || enc.some(f => body.includes(f) || flat.includes(f))
+  return (
+    body.includes(raw as string) || enc.some(f => body.includes(f)) || wrappedCarries(body, enc)
+  )
 }
 const b64Std = (t: string): string => t.replace(/\\\//g, '/').replace(/-/g, '+').replace(/_/g, '/')
 /** Any 66-bit window of an encoded form (base64url / JSON `\/` folded) in a request: split / spliced Base64 echoes. */
