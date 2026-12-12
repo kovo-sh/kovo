@@ -1,7 +1,7 @@
 /**
  * Wave-3 SDK friction: worker idioms that used to bounce off the host.
- *   1. `kovo-run ... 2>&1 | head` / `2>/dev/null | jq` / `| grep` / `| wc -l` reach one stdin-only filter, while file
- *      redirections, recursive / file-reading filter forms and shell chaining stay `exit=2` refusals;
+ *   1. `kovo-run ... 2>&1` / `2>/dev/null` stay one direct builtin call; any pipe or redirection (`| head`, `| jq`,
+ *      `> file`) is a `relay` call the sandbox bash runs, its builtin served through the relay shims;
  *   2. `new Blob('text')` fails with a TypeError naming the received type and the array form to use;
  *   3. a proof script's response `headers` carry non-enumerable fetch-style `get` / `has` / `forEach` / `entries` reads
  *      across the realm membrane without changing the record's enumerable keys.
@@ -21,62 +21,34 @@ import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-m
 
 const parse = (command: string) => parseCodingSwarmCommand(command, undefined, 'execute')
 
-describe('kovo-run stderr forms before a read-only filter', () => {
-  const accepted: ReadonlyArray<readonly [string, readonly string[]]> = [
-    ['kovo-run --json 2>&1 | head -40', ['head', '-n', '40']],
-    ['kovo-run --json 2>/dev/null | jq .', ['jq', '.']],
-    ['kovo-run --json 2> /dev/null | tail -5', ['tail', '-n', '5']],
-    [
-      "kovo-run <<'EOF' 2>&1 | grep -i -A2 status\nkovo.get('alice', '/x')\nEOF",
-      ['grep', '-i', '-A2', '--', 'status'],
-    ],
-    ['kovo-board list 2>&1 | wc -l', ['wc', '-l']],
-    ['kovo-run --json | grep -c -- -x', ['grep', '-c', '--', '-x']],
-  ]
-  for (const [command, pipeArgv] of accepted) {
-    it(`accepts ${JSON.stringify(command)}`, () => {
-      const p = parse(command)
-      assert.equal(p.kind, 'builtin', JSON.stringify(p))
-      if (p.kind === 'builtin') assert.deepEqual('pipeArgv' in p ? p.pipeArgv : undefined, pipeArgv)
-    })
-  }
-
-  it('2>/dev/null without a pipe is an inert word on the builtin argv', () => {
-    const p = parse('kovo-run --json 2>/dev/null')
-    assert.equal(p.kind, 'builtin')
-    if (p.kind === 'builtin') assert.deepEqual([p.argv, p.pipeTail], [['--json'], undefined])
+describe('kovo-run stderr forms and filters', () => {
+  it('2>&1 / 2>/dev/null without a pipe are inert words on a direct builtin call', () => {
+    for (const command of ['kovo-run --json 2>/dev/null', 'kovo-run --json 2> /dev/null 2>&1'])
+      assert.deepEqual(parse(command), {
+        kind: 'builtin',
+        builtin: 'kovo-run',
+        argv: ['--json'],
+        stdin: undefined,
+      })
   })
 
-  const refused = [
+  const relayed = [
+    'kovo-run --json 2>&1 | head -40',
+    'kovo-run --json 2>/dev/null | jq .',
+    "kovo-run <<'EOF' 2>&1 | grep -i -A2 status\nkovo.get('alice', '/x')\nEOF",
+    'kovo-board list 2>&1 | wc -l',
     'kovo-run 2>/tmp/x | head',
-    'kovo-run 2>/dev/nullx | head',
     'kovo-run >/dev/null | head',
-    'kovo-run &>/dev/null | head',
-    'kovo-run 2>>/dev/null | head',
-    'kovo-run 2>&1 ; | head',
-    'kovo-run 2>&1 | grep -r secret',
-    'kovo-run | grep -f patterns.txt',
-    'kovo-run | grep x /etc/passwd',
-    'kovo-run | grep -e x',
-    'kovo-run | wc -l /etc/passwd',
-    'kovo-run | wc --files0-from=list',
     'kovo-run | grep x | wc -l',
-    'kovo-run 2>/dev/null | head > /tmp/x',
+    'kovo-run | tee out.txt',
   ]
-  for (const command of refused) {
-    it(`refuses ${JSON.stringify(command)}`, () => {
+  for (const command of relayed) {
+    it(`${JSON.stringify(command)} is a relay call (the sandbox bash runs every filter)`, () => {
       const p = parse(command)
-      assert.equal(p.kind, 'error', JSON.stringify(p))
-      if (p.kind === 'error') assert.equal(p.exit, 2)
+      assert.equal(p.kind, 'relay', JSON.stringify(p))
+      if (p.kind === 'relay') assert.equal(p.command, command)
     })
   }
-
-  it('the refusal lists every accepted filter and the inert stderr words', () => {
-    const p = parse('kovo-run | tee out.txt')
-    assert.equal(p.kind, 'error')
-    if (p.kind === 'error')
-      assert.match(p.message, /jq, rg, grep, wc, head, tail.*2>&1.*2>\/dev\/null/)
-  })
 
   it('a non-builtin command with 2>/dev/null stays a shell command', () => {
     assert.deepEqual(parse('ls 2>/dev/null | head'), {

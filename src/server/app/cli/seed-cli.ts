@@ -125,6 +125,7 @@ export interface SeedCliDeps {
     readonly seed: LabExternalHostSeed
     /** Short, DooD-shared base for the ext-host AF_UNIX socket dirs. */
     readonly socketBaseDir: string
+    /** Socket access without `--compose-network` (a `--compose-network` stack is always `foreign_uid_peer`). */
     readonly socketAccess: LabSocketDirAccess
   }
   /** Operator abort signal (SIGINT / SIGTERM). */
@@ -182,16 +183,25 @@ interface OpenExtHost {
   readonly endpoints: LabExternalEndpoints
 }
 
+/**
+ * Socket access for the ext host of a stack on `target`: a `--compose-network` stack's sockets are dialed by the
+ * `kovo-ext` sidecar's non-root uid (search-only dir, `0666` sockets), otherwise the operator-configured access.
+ */
+function extSocketAccess(deps: SeedCliDeps, target: SeedComposeTarget): LabSocketDirAccess {
+  return target.composeNetwork === null ? deps.ext.socketAccess : { kind: 'foreign_uid_peer' }
+}
+
 async function openExtHost(
   scope: CleanupScope,
   deps: SeedCliDeps,
   life: Lifecycle,
   workDir: string,
   name: string,
+  target: SeedComposeTarget,
 ): Promise<OpenExtHost> {
   const sockets = createLabSocketDir({
     baseDir: deps.ext.socketBaseDir,
-    access: deps.ext.socketAccess,
+    access: extSocketAccess(deps, target),
   })
   scope.defer(async () => sockets.remove())
   const statePath = join(workDir, `${name}-ext-host-state.json`)
@@ -289,7 +299,7 @@ async function runSynthesize(
   const { target, allowExec } = args
   const pin = await deps.lab.observePin({ target, signal: deps.signal })
   const workDir = await openWorkDir(scope, args.outDir)
-  const dirtyExt = await openExtHost(scope, deps, life, workDir, 'explore')
+  const dirtyExt = await openExtHost(scope, deps, life, workDir, 'explore', target)
   const dirty = await trackStack(scope, life, () =>
     deps.lab.bootFresh({
       target,
@@ -306,7 +316,7 @@ async function runSynthesize(
       rooms += 1
       // The recipe is key-independent: each clean room mints from its own ephemeral apply key.
       const applyKey = randomBytes(32).toString('hex')
-      const ext = await openExtHost(room, deps, life, workDir, `clean-${rooms}`)
+      const ext = await openExtHost(room, deps, life, workDir, `clean-${rooms}`, target)
       const stack = await trackStack(room, life, () =>
         deps.lab.bootFresh({
           target,
@@ -379,7 +389,7 @@ async function runApply(
   const { apply } = args
   const observedPin = await deps.lab.observePin({ target: apply.target, signal })
   const workDir = await openWorkDir(scope, args.outDir)
-  const ext = await openExtHost(scope, deps, life, workDir, 'apply')
+  const ext = await openExtHost(scope, deps, life, workDir, 'apply', apply.target)
   const stack = await trackStack(scope, life, () => {
     switch (apply.kind) {
       case 'replay':

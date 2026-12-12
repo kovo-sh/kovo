@@ -168,23 +168,32 @@ describe('PSI ceilings', () => {
   const PSI_MEM =
     'some avg10=0.00 avg60=10.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=2.00 avg300=0.00 total=0\n'
 
+  const some = (peak: number) => ({ avg10: peak, avg60: peak, peak })
+  const pressure = (cpu: number | null, mem: number | null) => ({
+    cpu: cpu == null ? null : some(cpu),
+    memory: mem == null ? null : some(mem),
+    io: null,
+    procsRunning: null,
+    procsBlocked: null,
+    unreadable: [],
+  })
+
   it('caps cpu at 1 - cpu% and ram at 1 - 4 x mem%; unknown PSI never caps', () => {
-    assert.deepEqual([hr.parsePsiSomeAvg60(PSI_CPU), hr.parsePsiSomeAvg60(PSI_MEM)], [40, 10])
-    const h = pool.computeHeadroom(node('kovo-worker-1', { psiCpuSome60: 40, psiMemSome60: 10 }))
+    const h = pool.computeHeadroom(node('kovo-worker-1', { pressure: pressure(40, 10) }))
     assert.deepEqual(
       [h.psiCpuCeiling, h.freeCpuRatio, h.psiMemCeiling, h.freeRamRatio],
       [0.6, 0.6, 0.6, 0.6],
     )
-    const none = pool.computeHeadroom(node('kovo-worker-1', { psiCpuSome60: null }))
+    const none = pool.computeHeadroom(node('kovo-worker-1', { pressure: pressure(null, null) }))
     assert.deepEqual([none.freeCpuRatio, none.psiCpuCeiling], [1, 1])
-    const stalled = node('kovo-worker-1', { psiMemSome60: 30 })
+    const stalled = node('kovo-worker-1', { pressure: pressure(null, 30) })
     assert.equal(
       pool.selectNode([stalled, node('kovo-worker-2', { load1: 12 })], 'coding-worker').node,
       'kovo-worker-2',
     )
   })
 
-  it('local probe reads /proc/pressure; the remote line carries pc/pm after the container fields', async () => {
+  it('local probe reads /proc/pressure (max avg10/avg60); the remote fast line follows the bench field', async () => {
     const files: Record<string, string> = {
       '/proc/pressure/cpu': PSI_CPU,
       '/proc/pressure/memory': PSI_MEM,
@@ -199,14 +208,15 @@ describe('PSI ceilings', () => {
       disk: () => ({}),
       containers: () => ({}),
     })
-    assert.deepEqual([s.psiCpuSome60, s.psiMemSome60], [40, 10])
+    assert.deepEqual([s.pressure.cpu.peak, s.pressure.memory.peak, s.pressure.io], [40, 10, null])
     const p = pool.parseRemoteProbe(
-      `0.5 0.4 32 96000000 70000000 1 1 1 0:0,0,0,0,0,0,0:0,0,0,0,0,0,0 ${30 * GB} 5 ${GB} 3 7.5 -1\n`,
+      `0.5 0.4 32 96000000 70000000 1 1 1 0:0,0,0,0,0,0,0:0,0,0,0,0,0,0 ${30 * GB} 5 ${GB} 3 -1 -1 0 0` +
+        ' 2.5 7.5 -1 -1 1 0.5 4 0\n',
     )
     assert.deepEqual(
       [
-        p.psiCpuSome60,
-        p.psiMemSome60,
+        p.pressure.cpu.peak,
+        p.pressure.memory,
         p.standingWarmContainers,
         p.activeEphemeralContainers,
         p.heavyProcs.total,
@@ -214,10 +224,7 @@ describe('PSI ceilings', () => {
       [7.5, null, 3, 2, 0],
     )
     const live = remoteProbe('')
-    assert.ok(
-      live && 'psiCpuSome60' in live && 'standingWarmContainers' in live,
-      JSON.stringify(live),
-    )
+    assert.ok(live && 'pressure' in live && 'standingWarmContainers' in live, JSON.stringify(live))
   })
 })
 

@@ -1,0 +1,577 @@
+import assert from 'node:assert/strict'
+import { channel } from 'node:diagnostics_channel'
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import { buildLabProxyRunArgs, runDocker, spawnDockerSync } from '../src/server/lab-proxy.ts'
+import {
+  buildLabContainerRunArgs,
+  buildLabNetworkCreateArgs,
+} from '../src/server/runtime/lab/lab-proxy-container-args.ts'
+import {
+  assertSandboxRuleArgv,
+  type SandboxRuleRole,
+  type SandboxRuleVerb,
+} from '../src/server/runtime/lab/sandbox-rule.ts'
+
+const IMAGE = 'node:24-bookworm-slim'
+
+function labRunArgs(): string[] {
+  return buildLabContainerRunArgs({
+    containerName: 'kovo-lab-app-abc',
+    networkName: 'kovo-lab-run-abc',
+    runId: 'run-1',
+    serviceName: 'app',
+    imageName: IMAGE,
+    cmd: ['node', 'server.js'],
+    internalPort: 8080,
+    mountArgs: [
+      '--mount',
+      'type=volume,source=kovo-lab-vol-run1-app-1a2b3c4d,target=/var/lib/data',
+    ],
+    env: { APP_MODE: 'lab' },
+    extraEnv: {},
+    memoryLimit: '512m',
+    cpus: '1',
+    pidsLimit: 256,
+    user: '1000:1000',
+    writableTmpfs: ['/var/run/app:rw,nosuid,nodev,size=16m,uid=1000,gid=1000,mode=0775'],
+  })
+}
+
+/** Insert `extra` flags just before the `--` image separator of a run argv. */
+function withFlags(base: readonly string[], extra: readonly string[]): string[] {
+  const sep = base.indexOf('--')
+  return [...base.slice(0, sep), ...extra, ...base.slice(sep)]
+}
+
+function withoutFlag(base: readonly string[], flag: string): string[] {
+  const at = base.indexOf(flag)
+  assert.ok(at >= 0, `${flag} present in base argv`)
+  return [...base.slice(0, at), ...base.slice(at + 2)]
+}
+
+function rejects(
+  verb: SandboxRuleVerb,
+  argv: readonly string[],
+  role: SandboxRuleRole = 'lab',
+  code?: RegExp,
+): void {
+  assert.throws(
+    () => assertSandboxRuleArgv(argv, role),
+    (err: unknown) => {
+      assert.ok(
+        err instanceof Error && err.name === 'SandboxRuleViolation',
+        `violation for ${argv.join(' ')}`,
+      )
+      if (code) assert.match(err.message, code)
+      return true
+    },
+    `expected rejection: ${verb} ${argv.join(' ')}`,
+  )
+}
+
+function admits(
+  verb: SandboxRuleVerb,
+  argv: readonly string[],
+  role: SandboxRuleRole = 'lab',
+): void {
+  assert.equal(assertSandboxRuleArgv(argv, role), verb, `expected admission: ${argv.join(' ')}`)
+}
+
+describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
+  test('real lab producers (app run, internal network, proxy run) pass the grammar', () => {
+    admits('run', labRunArgs())
+    admits('network', buildLabNetworkCreateArgs('run-1', 'kovo-lab-run-abc', '10.220.0.16/28'))
+    admits(
+      'run',
+      buildLabProxyRunArgs({
+        containerName: 'kovo-lab-proxy-abc',
+        networkName: 'kovo-lab-run-abc',
+        runId: 'run-1',
+        proxyDir: '/tmp/kovo-lab-proxy-run-abc123',
+        user: '1000:1000',
+        targetHost: 'kovo-lab-app-abc',
+        targetPort: 8080,
+        socketMode: '600',
+        ownerLabels: { 'dev.kovo.owner-pid': '4242' },
+      }),
+      'relay',
+    )
+  })
+
+  test('relay role passes only with --log-driver none (space or = spelling)', () => {
+    admits('run', withFlags(labRunArgs(), ['--log-driver', 'none']), 'relay')
+    admits(
+      'create',
+      withFlags(['create', ...labRunArgs().slice(2)], ['--log-driver=none']),
+      'relay',
+    )
+  })
+
+  test('equivalent = and short spellings of hardening flags pass', () => {
+    const spelled = [
+      'run',
+      '--rm',
+      '--network=none',
+      '-u1000:1000',
+      '--cap-drop=all',
+      '--security-opt=no-new-privileges:true',
+      '--read-only',
+      '-di',
+      '-e',
+      'A=1',
+      IMAGE,
+      'sh',
+      '-c',
+      'echo --privileged',
+    ]
+    admits('run', spelled)
+  })
+
+  test('volume clone, build, volume, network, lifecycle and inspect verbs pass', () => {
+    admits('run', [
+      'run',
+      '--rm',
+      '--pull=never',
+      '--network',
+      'none',
+      '--user',
+      '1000:1000',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges',
+      '--read-only',
+      '--label',
+      'dev.kovo.lab=1',
+      '--entrypoint',
+      'cp',
+      '--mount',
+      'type=volume,source=src-vol,target=/kovo-clone-src,readonly',
+      '--mount',
+      'type=volume,source=dst-vol,target=/var/lib/postgresql/data',
+      '--mount',
+      'type=bind,source=/home/lab/.cache/kovo/sentinel,target=/kovo-sentinel,readonly',
+      '-v',
+      'named-vol:/data:ro',
+      '--',
+      IMAGE,
+      '-a',
+      '/kovo-clone-src/.',
+      '/var/lib/postgresql/data/',
+    ])
+    admits('build', [
+      '--config',
+      '/home/lab/.cache/kovo/anon-docker-config',
+      'build',
+      '--pull=false',
+      '--network',
+      'none',
+      '-f',
+      '/home/lab/repo/Dockerfile',
+      '-t',
+      'kovo-lab-img-abc',
+      '--',
+      '/home/lab/repo',
+    ])
+    admits('volume', ['volume', 'create', '--label', 'dev.kovo.lab=1', 'kovo-lab-vol-a'])
+    admits('volume', ['volume', 'rm', '-f', 'kovo-lab-vol-a'])
+    admits('volume', ['volume', 'inspect', '-f', '{{.Name}}', 'kovo-lab-vol-a'])
+    admits('network', ['network', 'rm', 'kovo-lab-run-abc'])
+    admits('network', ['network', 'ls', '-q', '--filter', 'label=dev.kovo.lab=1'])
+    admits('network', ['network', 'disconnect', '--force', 'operator-net', 'kovo-lab-ext-abc'])
+    admits('ps', ['ps', '-aq', '--filter', 'label=dev.kovo.lab=1'])
+    admits('start', ['start', 'kovo-lab-app-abc'])
+    admits('stop', ['stop', '-t', '5', 'kovo-lab-app-abc'])
+    admits('rm', ['rm', '-f', '-v', 'kovo-lab-app-abc'])
+    admits('container', ['container', 'rm', '--force', 'kovo-lab-ext-abc'])
+    admits('container', ['container', 'start', '--attach', '--interactive', 'kovo-lab-app-abc'])
+    admits('inspect', [
+      'inspect',
+      '-f',
+      '{{.State.Status}} exit={{.State.ExitCode}}',
+      'kovo-lab-proxy-abc',
+    ])
+    admits('image', ['image', 'inspect', '-f', '{{json .Config.ExposedPorts}}', '--', IMAGE])
+    admits('image', ['image', 'rm', '--force', 'kovo-lab-img-abc'])
+    admits('image', ['image', 'pull', IMAGE])
+    admits('pull', ['pull', '-q', IMAGE])
+    admits('exec', ['exec', 'kovo-lab-proxy-abc', 'node', '-e', 'process.exit(0)'])
+    admits('exec', ['exec', '-i', '-u', '1000', 'kovo-lab-app-abc', 'id', '-u'])
+  })
+})
+
+describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
+  const forbidden: readonly (readonly string[])[] = [
+    ['--privileged'],
+    ['--privileged=true'],
+    ['--network', 'host'],
+    ['--network=host'],
+    ['--network', 'HOST'],
+    ['--network', 'container:kovo-lab-app-abc'],
+    ['--network=container:abc'],
+    ['--network', 'ns:/proc/1/ns/net'],
+    ['--net', 'host'],
+    ['--volumes-from', 'other'],
+    ['--volumes-from=other'],
+    ['--cgroupns', 'host'],
+    ['--cgroupns=host'],
+    ['--cgroup-parent', '/system.slice'],
+    ['--runtime', 'runc'],
+    ['--runtime=sysbox-runc'],
+    ['--security-opt', 'seccomp=unconfined'],
+    ['--security-opt=seccomp:unconfined'],
+    ['--security-opt', 'apparmor=unconfined'],
+    ['--security-opt', 'apparmor:unconfined'],
+    ['--security-opt', 'label=disable'],
+    ['--security-opt', 'label:disable'],
+    ['--security-opt', 'systempaths=unconfined'],
+    ['--security-opt', 'no-new-privileges:false'],
+    ['--add-host', 'host.docker.internal:host-gateway'],
+    ['--add-host=x:1.2.3.4'],
+    ['--group-add', '0'],
+    ['--group-add=docker'],
+    ['--sysctl', 'net.ipv4.ip_forward=1'],
+    ['--sysctl=kernel.shm_rmid_forced=1'],
+    ['--device', '/dev/sda'],
+    ['--device=/dev/kvm'],
+    ['--device-cgroup-rule', 'a *:* rwm'],
+    ['--device-cgroup-rule=c 1:3 mr'],
+    ['--gpus', 'all'],
+    ['--gpus=all'],
+    ['-p', '8080:80'],
+    ['-p8080:80'],
+    ['--publish', '80'],
+    ['--publish=127.0.0.1:80:80'],
+    ['-P'],
+    ['--publish-all'],
+    ['-itp', '80:80'],
+    ['--pid', 'host'],
+    ['--ipc=host'],
+    ['--uts', 'host'],
+    ['--userns', 'host'],
+    ['--cap-add', 'SYS_ADMIN'],
+    ['--cap-add=ALL'],
+    ['--cap-drop', 'NET_RAW'],
+    ['--env-file', '/etc/environment'],
+    ['-e', 'HOME'],
+    ['--restart', 'always'],
+    ['--log-driver', 'syslog'],
+    ['--log-opt', 'max-size=1m'],
+    ['--pids-limit', '-1'],
+    ['--pull', 'always'],
+    ['--read-only=yes'],
+    ['--user', '0'],
+    ['--user', '0:0'],
+    ['--user', '00:1000'],
+    ['--user', '1000:0'],
+    ['--user=root'],
+    ['-u', '0:1000'],
+    ['-u0:1000'],
+    ['-u=0:0'],
+    ['-v', '/var/run/docker.sock:/var/run/docker.sock'],
+    ['--volume=/run/docker.sock:/s'],
+    ['-v/var/run/docker.sock:/s'],
+    ['-v', '/var/run:/r'],
+    ['-v', '/run:/r'],
+    ['-v', '/:/host'],
+    ['-v', '/var:/v'],
+    ['-v', '/run/user/1000:/x'],
+    ['-v', '/home/lab/.docker/run/docker.sock:/s'],
+    ['-v', '/run/podman/podman.sock:/s:ro'],
+    ['-v', '/var/run/../run/docker.sock:/s'],
+    ['-v', 'relative/dir:/s'],
+    ['-v', 'named:/data:rshared'],
+    ['--mount', 'type=bind,source=/var/run/docker.sock,target=/s'],
+    ['--mount=type=bind,src=/run/user/1000,target=/s'],
+    ['--mount', 'type=bind,source=/,target=/host,readonly'],
+    ['--mount', 'type=bind,source=/home/lab/.docker,target=/cfg'],
+    ['--mount', 'type=bind,target=/s'],
+    ['--mount', 'type=Bind,source=/var/run/docker.sock,target=/s'],
+    ['--mount', 'type=volume,source=v,target=/d,volume-driver=local'],
+    ['--mount', 'type=volume,source=v,target=/d,volume-opt=type=none,volume-opt=device=/'],
+    ['--mount', 'type=bind,source=/srv/x,target=/x,bind-propagation=rshared'],
+    ['--mount', 'type=npipe,source=x,target=/x'],
+    ['--mount', 'type=bind,source=/srv/a,source=/var/run/docker.sock,target=/x'],
+    ['--mount', 'type=bind,"source=/var/run/docker.sock",target=/x'],
+    ['--some-future-flag'],
+    ['--some-future-flag=1'],
+    ['-Z'],
+  ]
+
+  for (const extra of forbidden) {
+    test(`run and create reject ${extra.join(' ')}`, () => {
+      rejects('run', withFlags(labRunArgs(), extra))
+      rejects('create', withFlags(['create', ...labRunArgs().slice(2)], extra))
+      rejects('container', withFlags(['container', ...labRunArgs()], extra))
+    })
+  }
+
+  test('missing hardening flags fail as missing_required', () => {
+    const base = labRunArgs()
+    rejects('run', withoutFlag(base, '--cap-drop'), 'lab', /missing_required.*cap-drop/)
+    rejects(
+      'run',
+      withoutFlag(base, '--security-opt'),
+      'lab',
+      /missing_required.*no-new-privileges/,
+    )
+    rejects('run', withoutFlag(base, '--user'), 'lab', /missing_required.*--user/)
+    rejects('run', withoutFlag(base, '--network'), 'lab', /missing_required.*--network/)
+    rejects('run', base, 'relay', /missing_required.*log-driver none/)
+    rejects('run', withFlags(base, ['--log-driver', 'json-file']), 'relay', /forbidden_value/)
+    rejects('run', [
+      'run',
+      '--network',
+      'none',
+      '-u',
+      '1000:1000',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges',
+    ])
+  })
+
+  test('flags after the image are the container command, not engine flags', () => {
+    admits('run', [...labRunArgs(), '--privileged', '-p', '80'])
+  })
+})
+
+describe('SANDBOX-RULE argv monitor: rejected verbs and per-verb grammars', () => {
+  test('exec as uid 0 or privileged is rejected in every spelling', () => {
+    for (const argv of [
+      ['exec', '-u', '0', 'c', 'id'],
+      ['exec', '-u0', 'c', 'id'],
+      ['exec', '-u', '0:1000', 'c', 'id'],
+      ['exec', '--user=0', 'c', 'id'],
+      ['exec', '--user', 'root', 'c', 'id'],
+      ['exec', '-itu0', 'c', 'sh'],
+      ['exec', '--privileged', 'c', 'id'],
+      ['exec', '--privileged=true', 'c', 'id'],
+      ['exec', '-e', 'PATH', 'c', 'id'],
+      ['exec', 'c'],
+    ]) {
+      rejects('exec', argv)
+      rejects('container', ['container', ...argv])
+    }
+  })
+
+  test('cp, commit, unknown verbs and sub-verbs are rejected', () => {
+    const unknown = (verb: string): SandboxRuleVerb => verb as SandboxRuleVerb
+    rejects(unknown('cp'), ['cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)
+    rejects(
+      unknown('commit'),
+      ['commit', '--change', 'USER root', 'c', 'img'],
+      'lab',
+      /unknown_verb/,
+    )
+    rejects(unknown('system'), ['system', 'prune', '-af'], 'lab', /unknown_verb/)
+    rejects('container', ['container', 'cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)
+    rejects('container', ['container', 'commit', '--change', 'USER 0', 'c'], 'lab', /unknown_verb/)
+    rejects('image', ['image', 'import', 'https://example.test/rootfs.tar'], 'lab', /unknown_verb/)
+    rejects('image', ['image', 'load', '-i', '/tmp/x.tar'], 'lab', /unknown_verb/)
+    rejects('volume', ['volume', 'prune', '-f'], 'lab', /unknown_verb/)
+    rejects('network', ['network', 'connect', 'bridge', 'c'], 'lab', /unknown_verb/)
+    rejects('network', ['network'], 'lab', /unknown_verb/)
+  })
+
+  test('global options other than --config are rejected', () => {
+    rejects(
+      'run',
+      ['--host', 'tcp://10.0.0.1:2375', ...labRunArgs()],
+      'lab',
+      /global option --host/,
+    )
+    rejects('run', ['-H', 'tcp://10.0.0.1:2375', ...labRunArgs()], 'lab', /global option -H/)
+    rejects('run', ['--context=remote', ...labRunArgs()], 'lab', /global option --context/)
+    rejects('build', ['--config'], 'lab', /malformed/)
+  })
+
+  test('volume create rejects driver options in every spelling', () => {
+    for (const argv of [
+      ['volume', 'create', '-o', 'type=none', 'v'],
+      ['volume', 'create', '--opt', 'device=/', 'v'],
+      ['volume', 'create', '--opt=o=bind', 'v'],
+      ['volume', 'create', '-otype=none', 'v'],
+      ['volume', 'create', 'v', '-o', 'device=/'],
+      ['volume', 'create', '--driver', 'local', 'v'],
+      ['volume', 'create', '-d', 'local', 'v'],
+      ['volume', 'create', '--driver=nfs', 'v'],
+    ]) {
+      rejects('volume', argv, 'lab', /flag_not_allowlisted/)
+    }
+  })
+
+  test('build rejects output, contexts, entitlements, secrets, ssh and networked builds', () => {
+    const base = ['build', '--pull=false', '--network', 'none', '-t', 'img', '/home/lab/repo']
+    for (const extra of [
+      ['--output', 'type=local,dest=/'],
+      ['-o', '/'],
+      ['--output=type=tar,dest=/tmp/x'],
+      ['--build-context', 'host=/'],
+      ['--build-context=x=docker-image://alpine'],
+      ['--allow', 'network.host'],
+      ['--allow=security.insecure'],
+      ['--secret', 'id=x,src=/etc/shadow'],
+      ['--secret=id=x,src=/root/.ssh/id_rsa'],
+      ['--ssh', 'default'],
+      ['--ssh=default=/run/user/1000/ssh-agent'],
+      ['--build-arg', 'X=1'],
+    ]) {
+      rejects(
+        'build',
+        [...base.slice(0, -1), ...extra, base.at(-1) ?? ''],
+        'lab',
+        /flag_not_allowlisted/,
+      )
+    }
+    rejects('build', ['build', '--network', 'host', '/home/lab/repo'], 'lab', /forbidden_value/)
+    rejects('build', ['build', '--network=default', '/home/lab/repo'], 'lab', /forbidden_value/)
+    rejects('build', ['build', '/home/lab/repo'], 'lab', /missing_required/)
+    rejects(
+      'build',
+      ['build', '--network', 'none', 'https://example.test/repo.git'],
+      'lab',
+      /forbidden_value/,
+    )
+    rejects('build', ['build', '--network', 'none', '-'], 'lab')
+  })
+
+  test('network create requires an internal plain bridge', () => {
+    rejects('network', ['network', 'create', 'n'], 'lab', /missing_required.*--internal/)
+    rejects('network', ['network', 'create', '--internal=false', 'n'], 'lab', /missing_required/)
+    rejects(
+      'network',
+      ['network', 'create', '--internal', '--driver', 'macvlan', 'n'],
+      'lab',
+      /forbidden_value/,
+    )
+    rejects(
+      'network',
+      ['network', 'create', '--internal', '-d', 'host', 'n'],
+      'lab',
+      /forbidden_value/,
+    )
+    rejects(
+      'network',
+      ['network', 'create', '--internal', '-o', 'parent=eth0', 'n'],
+      'lab',
+      /forbidden_value/,
+    )
+    rejects(
+      'network',
+      ['network', 'create', '--internal', '--attachable', 'n'],
+      'lab',
+      /flag_not_allowlisted/,
+    )
+  })
+
+  test('lifecycle verbs reject unknown flags, including after positionals', () => {
+    rejects('rm', ['rm', 'c', '--privileged'], 'lab', /flag_not_allowlisted/)
+    rejects('start', ['start', '--checkpoint', 'x', 'c'], 'lab', /flag_not_allowlisted/)
+    rejects('inspect', ['inspect', '--type', 'plugin', 'x'], 'lab', /forbidden_value/)
+    rejects('pull', ['pull', '--platform', 'linux/amd64', IMAGE], 'lab', /flag_not_allowlisted/)
+    rejects('pull', ['pull', IMAGE, 'second'], 'lab', /malformed/)
+    rejects('stop', ['stop', '-t', '-1', 'c'], 'lab', /forbidden_value/)
+    rejects('rm', ['rm'], 'lab', /missing_required/)
+  })
+})
+
+describe('ContainerEngineRunner spawn choke point', () => {
+  const shimDir = mkdtempSync(join(tmpdir(), 'kovo-sandbox-rule-shim-'))
+  const marker = join(shimDir, 'spawned')
+  writeFileSync(
+    join(shimDir, 'docker'),
+    [
+      '#!/bin/sh',
+      `printf 'spawned' > '${marker}'`,
+      'if [ "$2" = "fail-me" ]; then printf "no such object" >&2; exit 3; fi',
+      'if [ "$2" = "hang-me" ]; then PATH=/usr/bin:/bin exec sleep 30; fi',
+      'printf "%s|" "$@"',
+      '',
+    ].join('\n'),
+  )
+  chmodSync(join(shimDir, 'docker'), 0o755)
+  const allowlistChecked = channel('lab.sandbox_rule.allowlist_checked')
+  const counts: unknown[] = []
+  const count = (message: unknown) => counts.push(message)
+  const originalEnv = { PATH: process.env.PATH, DOCKER_HOST: process.env.DOCKER_HOST }
+
+  before(() => {
+    process.env.PATH = shimDir
+    process.env.DOCKER_HOST = 'unix:///run/kovo-test/docker.sock'
+    allowlistChecked.subscribe(count)
+  })
+  after(() => {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    allowlistChecked.unsubscribe(count)
+    rmSync(shimDir, { recursive: true, force: true })
+  })
+
+  test('the production runner forwards admitted argv and counts it', async () => {
+    const argv = ['inspect', '-f', '{{.Id}}', 'kovo-lab-app-abc']
+    assert.equal(await runDocker(argv, AbortSignal.timeout(4_000)), `${argv.join('|')}|`)
+    assert.deepEqual(counts.splice(0), [{ by: 1, verb: 'inspect' }])
+    assert.equal(existsSync(marker), true)
+  })
+
+  test('the production runner refuses unsafe argv and relay argv that leaves logging enabled', async () => {
+    rmSync(marker, { force: true })
+    await assert.rejects(
+      runDocker(withFlags(labRunArgs(), ['--privileged'])),
+      /SANDBOX-RULE violation \[flag_not_allowlisted\] run: --privileged/,
+    )
+    await assert.rejects(
+      runDocker(labRunArgs(), undefined, 'relay'),
+      /missing_required.*log-driver none/,
+    )
+    assert.equal(counts.length, 0)
+    assert.equal(existsSync(marker), false)
+  })
+
+  test('exit-time cleanup validates and counts through the same runner', () => {
+    const argv = ['ps', '-aq', '--filter', 'label=dev.kovo.lab=1']
+    assert.equal(spawnDockerSync(argv), `${argv.join('|')}|`)
+    assert.deepEqual(counts.splice(0), [{ by: 1, verb: 'ps' }])
+    assert.equal(existsSync(marker), true)
+
+    rmSync(marker, { force: true })
+    assert.equal(spawnDockerSync(['ps', '--some-future-flag']), '')
+    assert.equal(existsSync(marker), false)
+    assert.equal(counts.length, 0)
+  })
+
+  test('engine failures surface stderr; non-Unix endpoints and aborted signals fail closed', async () => {
+    await assert.rejects(
+      runDocker(['inspect', 'fail-me'], AbortSignal.timeout(4_000)),
+      /Docker command failed \(inspect\): no such object/,
+    )
+    rmSync(marker, { force: true })
+    const localHost = process.env.DOCKER_HOST
+    process.env.DOCKER_HOST = 'tcp://10.0.0.1:2375'
+    try {
+      await assert.rejects(runDocker(['inspect', 'c']), /requires a local Docker Unix socket/)
+    } finally {
+      process.env.DOCKER_HOST = localHost
+    }
+    const aborted = AbortSignal.abort(new Error('caller aborted'))
+    await assert.rejects(runDocker(['inspect', 'c'], aborted), /caller aborted/)
+    assert.equal(existsSync(marker), false)
+    assert.deepEqual(counts.splice(0), [{ by: 1, verb: 'inspect' }])
+  })
+
+  test('aborting a running engine command kills its process group and rejects with the abort reason', async () => {
+    const controller = new AbortController()
+    const started = Date.now()
+    const pending = runDocker(['inspect', 'hang-me'], controller.signal)
+    setTimeout(() => controller.abort(new Error('lab teardown')), 100)
+    await assert.rejects(pending, /lab teardown/)
+    assert.ok(Date.now() - started < 4_000, 'the hung engine CLI is reaped promptly')
+  })
+})

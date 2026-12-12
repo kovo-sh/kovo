@@ -87,6 +87,8 @@ export function buildHermeticTestEnv(
   env.XDG_CONFIG_HOME = join(resolvedTmp, 'xdg-c')
   env.XDG_STATE_HOME = join(resolvedTmp, 'xdg-s')
   env.NODE_OPTIONS = options.nodeOptions ?? DEFAULT_TEST_NODE_OPTIONS
+  // Hermetic suites never pace on (or join) the host-wide PSI burst gate (scripts/psi-burst-gate.mts).
+  env.KOVO_PSI_BURST_GATE = '0'
   // Operator-selected leak-detector mode reaches the child's `--import` preload.
   if (baseEnv.KOVO_LEAK_DETECT !== undefined) env.KOVO_LEAK_DETECT = baseEnv.KOVO_LEAK_DETECT
 

@@ -1,8 +1,9 @@
 /**
- * SDK DevEx S4: the sandbox surface the model reads and the builtin pipe contract it relies on (< 5s, no Docker).
+ * SDK DevEx S4: the sandbox surface the model reads and the builtin output contract it relies on (< 5s, no Docker).
  *
- *   - `last-run.out` is staged on EVERY `kovo-run` (help, refusals, host errors, failed rounds), and `| jq` runs with
- *     pipefail semantics (`builtinExit || filterExit`) whenever the builtin printed anything;
+ *   - `last-run.out` is staged on EVERY `kovo-run` (help, refusals, host errors, failed rounds); a compound builtin
+ *     command (`kovo-run ... | jq`) needs the workspace relay, so a worker without a workspace refuses it (exit 2,
+ *     `NO_RELAY_USAGE`) before any builtin runs;
  *   - `kovo-run --help` answers in audit mode; the exit taxonomy is 0 ok / 1 rejection / 2 refusal / 3 host error;
  *   - the `bash` schema carries ONE generated discovery line (help, dry-run, `/kovo-sdk` docs, exit codes);
  *   - explore rounds pass `runTag: r<N>`, support `--json`, and end with an artifact footer;
@@ -35,7 +36,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
   CODING_SWARM_TOOLS,
-  dispatchCodingSwarmToolCall,
+  NO_RELAY_USAGE,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   createSwarmRunLedger,
@@ -148,8 +149,8 @@ async function runSteps(
 const exitOf = (out: string): number => Number(/^exit=(\d+)/.exec(out)?.[1])
 const bodyOf = (out: string): string => out.slice(out.indexOf('\n') + 1)
 
-describe('S4 builtin pipes + exit taxonomy (real worker loop, real bash + jq filter)', () => {
-  it('stages last-run.out on every kovo-run and pipes failing builtins with pipefail', async () => {
+describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () => {
+  it('stages last-run.out on every kovo-run; a piped builtin without a workspace relay is refused', async () => {
     const inputs: ExploreScriptInput[] = []
     const failed: ExploreScriptOutcome = {
       ok: false,
@@ -192,7 +193,7 @@ describe('S4 builtin pipes + exit taxonomy (real worker loop, real bash + jq fil
     // Explore rounds name their archives by script id.
     assert.deepEqual(
       inputs.map(i => i.archive?.runTag),
-      ['r1', 'r2', 'r3'],
+      ['r1', 'r2'],
     )
     // (1) --json: one JSON document; the failed round settles exit 1 and is staged verbatim.
     assert.equal(exitOf(outputs[0]!), 1)
@@ -207,19 +208,11 @@ describe('S4 builtin pipes + exit taxonomy (real worker loop, real bash + jq fil
     assert.equal(doc.artifacts.browser?.exchanges, 2)
     assert.match(doc.artifacts.readme, /README\.md$/)
     assert.equal(lastRun[0], bodyOf(outputs[0]!))
-    // (2) pipefail: the filter ran on the failed round's output; the builtin's exit 1 wins.
-    assert.equal(exitOf(outputs[1]!), 1)
-    assert.match(
-      bodyOf(outputs[1]!),
-      /^404\n\[pipefail\] kovo-run exited 1; its full output is in last-run\.out$/,
-    )
-    assert.equal(
-      (JSON.parse(lastRun[1]!) as { id: string }).id,
-      'r2',
-      'the full output stays in last-run.out',
-    )
+    // (2) no workspace, no relay: the piped call is refused before the builtin runs (last-run.out untouched).
+    assert.deepEqual([exitOf(outputs[1]!), bodyOf(outputs[1]!)], [2, NO_RELAY_USAGE])
+    assert.equal(lastRun[1], lastRun[0], 'a refused relay call never stages last-run.out')
     // (3) text explore: compact artifact footer closes the table.
-    assert.match(bodyOf(outputs[2]!), /^\[r3\] explore failed/)
+    assert.match(bodyOf(outputs[2]!), /^\[r2\] explore failed/)
     assert.match(
       bodyOf(outputs[2]!),
       /\nartifacts: browser 2 exchange\(s\) -> \S+wire-index\.jsonl · plane \S+README\.md$/,
@@ -245,25 +238,6 @@ describe('S4 builtin pipes + exit taxonomy (real worker loop, real bash + jq fil
     assert.deepEqual(outputs.map(exitOf), [0, 0, 2])
     assert.match(lastRun[0]!, /^usage: kovo-run/)
     assert.match(lastRun[2]!, /audit-mode worker has no target egress/)
-  })
-
-  it('a filter never runs on empty builtin output (the builtin exit passes through)', async () => {
-    const call = {
-      id: 'c1',
-      type: 'function' as const,
-      function: {
-        name: 'bash',
-        arguments: JSON.stringify({ command: "kovo-run | rg 'x'", stdin: 'return 1' }),
-      },
-    }
-    const out = await dispatchCodingSwarmToolCall(call, {
-      kovoRun: async () => ({ exitCode: 1, text: '' }),
-      kovoBoard: () => assert.fail('unexpected board call'),
-      shell: async () => assert.fail('a builtin pipe never reaches the shell handler'),
-      pipeBuiltin: async () => assert.fail('an empty builtin output is never filtered'),
-      counter: () => {},
-    })
-    assert.deepEqual(out, { exitCode: 1, text: '' })
   })
 
   it('a preflight refusal (0 requests) is exit 2; a settled rejection stays exit 1', () => {

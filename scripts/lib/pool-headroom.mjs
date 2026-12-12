@@ -8,8 +8,10 @@
  *    ramped active-CPU weight of probed heavy groups (pool-heavy-procs.mjs `kindCores`) minus the `jobs` the caller
  *    already tracks in flight (the lightest groups are treated as tracked, so the estimate stays conservative).
  *    A legacy total-only census (old remote probes) falls back to HEAVY_PROC_BURST_CORES per group.
- *  - PSI: `/proc/pressure/{cpu,memory}` `some avg60` (local + remote) caps the ratios: cpu <= 1 - cpu%, ram <=
- *    1 - MEM_PSI_WEIGHT * mem% (memory stalls hurt more than run-queue waits). Unknown PSI never caps.
+ *  - Fast pressure (`node.pressure`, pool-psi-probe.mts `computeFastPressureCeiling`): `/proc/pressure/{cpu,memory,io}`
+ *    `some max(avg10, avg60)` plus `/proc/stat` procs_running / procs_blocked (local + remote) cap the ratios:
+ *    cpu <= min(1 - cpu%, 1 - (R - 1) / cores), ram <= 1 - MEM_PSI_WEIGHT * mem%, and the IO ceiling
+ *    min(1 - io%, 1 - D / cores) caps the effective ratio. A host without /proc/pressure fails open (never caps).
  *
  * SCHEDULER-TURBO (real-utilization headroom, all placement paths share it through `billedProfile`/`selectNode`):
  *  - I/O-bound billing: `requiresClaude` kinds (coding / research workers) spend ~85% of wall clock waiting on API
@@ -47,6 +49,14 @@ import { HEAVY_KINDS, HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
 import { diskAdmission, dockerAdmission } from './pool-disk-quota.mjs'
 import { JOB_PROFILES, RESERVES } from './pool-profiles.mjs'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
+import { MEM_PSI_WEIGHT, REMOTE_FAST_PSI_FIELDS } from './pool-psi-probe.mts'
+import {
+  buildRemoteFastPsiProbeSnippet,
+  computeFastPressureCeiling,
+  parseRemoteFastPsiLine,
+} from './pool-psi-probe.mts'
+
+export { MEM_PSI_WEIGHT }
 
 export const MIN_HEADROOM = 0.15
 /** A job's predicted cost counts in full until load1 / MemAvailable catch up with it ... */
@@ -63,8 +73,6 @@ export const HEADLESS_FIRST_MIN_RATIO = 0.3
 export const HEALTHY_HEADROOM_RATIO = HEADLESS_FIRST_MIN_RATIO
 /** Candidates whose effectiveFreeRatio is within this of the best are tie-broken (slots, then LRP). */
 export const NEAR_TIE_RATIO = 0.05
-/** Memory PSI multiplier: 10% `some avg60` memory stall caps RAM headroom at 60%. */
-export const MEM_PSI_WEIGHT = 4
 /**
  * A fresh lease's predicted CPU decays linearly from 100% to 0% over this window (load1 absorbs it). One window with
  * the untracked heavy-census ramp (HEAVY_RAMP_MS), so tracked and untracked launches leave the load1 lag together.
@@ -130,45 +138,33 @@ const finite = v => (Number.isFinite(v) ? v : null)
 // Pressure stall information (PSI)
 // ---------------------------------------------------------------------------------------------
 
-/** `some avg60` (percent) of one /proc/pressure/* file, or null. */
-export function parsePsiSomeAvg60(text) {
-  const m = /^some\b.*\bavg60=(\d+(?:\.\d+)?)/m.exec(String(text ?? ''))
-  return m ? Number(m[1]) : null
-}
-
+const UNKNOWN_FAST_PSI_LINE = REMOTE_FAST_PSI_FIELDS.map(() => '-1').join(' ')
 /**
- * Local PSI probe via the injected reader (`/proc/pressure/{cpu,memory}`). A kernel without PSI (or an unreadable
- * file) reads as null: surfaced as unknown in `status --json`, never guessed, never capping headroom.
+ * POSIX sh fragment setting `fp` to the pool-psi-probe fast line (`cpu10 cpu60 mem10 mem60 io10 io60 procsR procsD`);
+ * a failed awk leaves all-unknown `-1` fields so the probe line's later positions never shift.
  */
-export function probeLocalPsi(readFile) {
-  const read = path => {
-    try {
-      return parsePsiSomeAvg60(readFile(path))
-    } catch {
-      return null // advisory probe field: unknown (see doc above)
-    }
+export const REMOTE_FAST_PSI_PROBE_SH = `fp=$(${buildRemoteFastPsiProbeSnippet()}); [ -n "$fp" ] || fp='${UNKNOWN_FAST_PSI_LINE}'`
+/** Fields REMOTE_FAST_PSI_PROBE_SH contributes to the probe line (REMOTE_FAST_PSI_FIELDS.length tokens). */
+export const REMOTE_FAST_PSI_PROBE_FIELDS = '$fp'
+
+/** Remote fast-pressure tokens -> `{ pressure }` (pool-psi-probe FastNodePressure; `-1` / missing -> null). */
+export function parseRemotePressureFields(tokens = []) {
+  return {
+    pressure: parseRemoteFastPsiLine(tokens.slice(0, REMOTE_FAST_PSI_FIELDS.length).join(' ')),
   }
-  return { psiCpuSome60: read('/proc/pressure/cpu'), psiMemSome60: read('/proc/pressure/memory') }
 }
 
-const REMOTE_PSI_AWK = `'/^some/{for(i=2;i<=NF;i++)if($i~/^avg60=/){sub(/^avg60=/,"",$i);print $i}}'`
-/** POSIX sh fragments setting `pc` / `pm` (PSI some avg60 %, -1 unknown). Appended to REMOTE_PROBE_SCRIPT. */
-export const REMOTE_PSI_PROBE_SH = Object.freeze(
-  [
-    ['pc', 'cpu'],
-    ['pm', 'memory'],
-  ].map(
-    ([v, f]) =>
-      `${v}=$(awk ${REMOTE_PSI_AWK} /proc/pressure/${f} 2>/dev/null); case "$${v}" in ''|*[!0-9.]*) ${v}=-1;; esac`,
-  ),
-)
-/** Fields REMOTE_PSI_PROBE_SH contributes to the probe line, in order. */
-export const REMOTE_PSI_PROBE_FIELDS = '$pc $pm'
-
-/** Parse `[pc, pm]` remote PSI fields; negative / non-finite -> null. */
-export function parseRemotePsiFields([pc, pm] = []) {
-  const known = v => (Number.isFinite(v) && v >= 0 ? v : null)
-  return { psiCpuSome60: known(pc), psiMemSome60: known(pm) }
+/** Fast pressure ceilings of one probed node; a node without `pressure` (no /proc/pressure) never caps. */
+export function nodePressureCeiling(node) {
+  const p = node.pressure
+  return computeFastPressureCeiling({
+    cpuPeak: p?.cpu?.peak,
+    memPeak: p?.memory?.peak,
+    ioPeak: p?.io?.peak,
+    procsRunning: p?.procsRunning,
+    procsBlocked: p?.procsBlocked,
+    cores: node.nproc,
+  })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -212,7 +208,7 @@ export function untrackedHeavyCores(heavyProcs, trackedJobs = 0) {
 
 /**
  * Headroom of one node after its reserve, live load, predicted in-flight cost ({ cores, ramGb, jobs }), the
- * untracked heavy reserve, and the PSI ceilings.
+ * untracked heavy reserve, and the fast pressure ceilings (cpu / mem cap their ratios, IO caps the effective one).
  */
 export function computeHeadroom(node, inflight = {}) {
   const reserve = reserveFor(node)
@@ -226,10 +222,9 @@ export function computeHeadroom(node, inflight = {}) {
   const freeCores = usableCores - Math.max(node.load1 ?? 0, heavyBurstCores) - inflightCores
   const usableRamGb = node.memTotalKb / KB_PER_GB - reserve.ramGb
   const freeRamGb = node.memAvailKb / KB_PER_GB - reserve.ramGb - inflightRamGb
-  const psiCpu = finite(node.psiCpuSome60)
-  const psiMem = finite(node.psiMemSome60)
-  const psiCpuCeiling = psiCpu == null ? 1 : clamp01(1 - psiCpu / 100)
-  const psiMemCeiling = psiMem == null ? 1 : clamp01(1 - (MEM_PSI_WEIGHT * psiMem) / 100)
+  const fast = nodePressureCeiling(node)
+  const psiCpuCeiling = fast.cpuCeiling
+  const psiMemCeiling = fast.memCeiling
   const freeCpuRatio = Math.min(
     usableCores > 0 ? clamp01(freeCores / usableCores) : 0,
     psiCpuCeiling,
@@ -252,9 +247,11 @@ export function computeHeadroom(node, inflight = {}) {
     activeSlots: untrackedHeavy + trackedJobs,
     psiCpuCeiling: round(psiCpuCeiling),
     psiMemCeiling: round(psiMemCeiling),
+    ioCeiling: fast.ioCeiling,
+    pressureBottleneck: fast.bottleneck,
     freeCpuRatio: round(freeCpuRatio),
     freeRamRatio: round(freeRamRatio),
-    effectiveFreeRatio: round(Math.min(freeCpuRatio, freeRamRatio)),
+    effectiveFreeRatio: round(Math.min(freeCpuRatio, freeRamRatio, fast.ioCeiling)),
   }
 }
 

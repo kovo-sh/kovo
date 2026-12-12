@@ -270,11 +270,9 @@ test('host-written scratch files (last-run.out, outputs/turn-N spills, explore a
   try {
     const mountGid = statSync(scratch.scratchDir).gid
     if (uid !== 0 && uid !== 10001) assert.equal(mountGid, resolveWorkerSharedGid(process.env))
-    const seen: string[] = []
     const sandbox: RuntimeSandboxPort = {
-      async execBash({ command }) {
-        seen.push(command)
-        return { exitCode: 0, stdout: 'filtered', stderr: '' }
+      async execBash() {
+        return assert.fail('staging last-run.out never runs a sandbox command')
       },
     }
     const workspace = {
@@ -285,9 +283,8 @@ test('host-written scratch files (last-run.out, outputs/turn-N spills, explore a
       release: async () => {},
     }
     const ws = new WorkerScratch(scratch.scratchDir, workspace)
-    const piped = await ws.pipeBuiltin('builtin output', ['jq', '.'], sandbox, true)
-    assert.deepEqual(piped, { exitCode: 0, text: 'filtered' })
-    assert.equal(seen[0], "cat '/kovo-scratch/last-run.out' | 'jq' '.'")
+    // Every kovo-run output is staged as last-run.out (a relay shell filter reads it at /kovo-scratch/last-run.out).
+    await ws.stageLastRun('builtin output')
     // A turn-N spill nested under `outputs/` (written by the host exactly as `shapeOutput` does).
     const outputs = join(scratch.scratchDir, 'outputs')
     const spill = join(outputs, 'turn-1.txt')
@@ -377,21 +374,6 @@ test('host-written scratch files (last-run.out, outputs/turn-N spills, explore a
     process.umask(previous)
     scratch.cleanup()
   }
-})
-
-test('pipeBuiltin turns a sandbox exec failure into a model-visible bash error instead of throwing', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-pipe-sandbox-error-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const sandbox: RuntimeSandboxPort = {
-    async execBash() {
-      throw Object.assign(new Error('lease broken'), { status: 503 })
-    },
-  }
-  const ws = new WorkerScratch(dir, undefined)
-  assert.deepEqual(await ws.pipeBuiltin('out', ['jq', '.'], sandbox, false), {
-    exitCode: 1,
-    text: 'bash: sandbox error: Error (status 503): lease broken',
-  })
 })
 
 test('dedicated leases never wait on shared capacity, dispose on release, and are released by pool.close', async () => {

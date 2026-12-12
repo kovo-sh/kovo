@@ -23,6 +23,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Store } from '../src/server/store.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'kovo-pool-sync.mjs')
@@ -134,6 +135,10 @@ function fixture({
     HOME: join(dir, 'remote-home'),
     PATH: `${fakeBin}:${process.env.PATH}`,
     FAKE_DOCKER_LABEL_FILE: labelFile,
+    // The gate runner's compile cache (when set) keeps the remote creds program's product import warm.
+    ...(process.env.NODE_COMPILE_CACHE
+      ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }
+      : {}),
   }
   const calls: Call[] = []
   const run = async (
@@ -282,7 +287,7 @@ describe('kovo-pool-sync: args and node discovery', () => {
   })
 })
 
-describe('kovo-pool-sync: --check', () => {
+describe('kovo-pool-sync: --check', { concurrency: true }, () => {
   it('reports converged (exit 0) with zero writes, every ssh call on the ~/.cache/kovo ControlMaster', async () => {
     const fx = fixture()
     const res = await ps.poolSync(opts(['--check']), { env: fx.env, run: fx.run })
@@ -320,7 +325,7 @@ describe('kovo-pool-sync: --check', () => {
   })
 })
 
-describe('kovo-pool-sync: sync mode', () => {
+describe('kovo-pool-sync: sync mode', { concurrency: true }, () => {
   it('fast-forwards attached + detached checkouts, rebuilds a stale image, and is idempotent', async () => {
     const fx = fixture({ remoteBehind: true, imageLabel: 'stale' })
     const res = await ps.poolSync(opts(['--with-image']), { env: fx.env, run: fx.run })
@@ -354,7 +359,8 @@ describe('kovo-pool-sync: sync mode', () => {
   })
 })
 
-describe('kovo-pool-sync: credential mirror', () => {
+// Each case owns its fixture() dir and passes env/run explicitly; the remote creds programs are async children.
+describe('kovo-pool-sync: credential mirror', { concurrency: true }, () => {
   const CANARY = 'sk-or-v1-canary0123456789abcdef'
   const PAT_CANARY = 'ghp_patcanary0123456789abcdef'
 
@@ -522,8 +528,8 @@ function readdirCred(dataDir: string) {
   return id
 }
 
-describe('kovo-pool-sync: CLI', () => {
-  it('--json emits the stable schema; bad args exit 2', () => {
+describe('kovo-pool-sync: CLI', { concurrency: true }, () => {
+  it('--json emits the stable schema; bad args exit 2', async t => {
     const fx = fixture()
     const sshShim = join(fx.fakeBin, 'ssh-shim')
     writeExec(
@@ -531,7 +537,17 @@ describe('kovo-pool-sync: CLI', () => {
       '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\nshift 2\n[ -n "$1" ] || exit 0\nexec sh -c "$1"\n',
     )
     const env = { ...fx.env, ...fx.remoteEnv, HOME: fx.home, KOVO_SSH_BIN: sshShim }
-    const r = spawnSync(process.execPath, [SCRIPT, '--check', '--json'], { env, encoding: 'utf8' })
+    const cli = (args: string[]) =>
+      spawnAsync(t, process.execPath, [SCRIPT, ...args], {
+        cwd: process.cwd(),
+        env,
+        timeout: 60_000,
+      })
+    const [r, table, bad] = await Promise.all([
+      cli(['--check', '--json']),
+      cli(['--check']),
+      cli(['--nope']),
+    ])
     assert.equal(r.status, 0, r.stderr)
     const out = JSON.parse(r.stdout)
     assert.deepEqual(Object.keys(out), [
@@ -558,16 +574,12 @@ describe('kovo-pool-sync: CLI', () => {
     ])
     assert.deepEqual(Object.keys(out.nodes[0].guardian), ['state', 'remoteHead', 'detail'])
     assert.deepEqual(Object.keys(out.nodes[0].image), ['state', 'remoteHash', 'detail'])
-    const table = spawnSync(process.execPath, [SCRIPT, '--check'], { env, encoding: 'utf8' })
     assert.match(table.stdout, /NODE\s+\| GUARDIAN\s+\| FOUNDRY\s+\| CREDS\s+\| IMAGE\s+\| STATUS/)
     assert.match(table.stdout, /w1\s+\| ok \w{8}/)
-    assert.equal(
-      spawnSync(process.execPath, [SCRIPT, '--nope'], { env, encoding: 'utf8' }).status,
-      2,
-    )
+    assert.equal(bad.status, 2)
   })
 
-  it('a sole legacy pool.json still drives the run end to end, with a rename warning on stderr', () => {
+  it('a sole legacy pool.json still drives the run end to end, with a rename warning on stderr', async t => {
     const fx = fixture()
     const sshShim = join(fx.fakeBin, 'ssh-shim')
     writeExec(
@@ -578,7 +590,11 @@ describe('kovo-pool-sync: CLI', () => {
     copyFileSync(fx.env.KOVO_POOL_CONFIG, join(fx.env.KOVO_STATE_DIR, 'pool.json'))
     const { KOVO_POOL_CONFIG: _file, ...base } = { ...fx.env, ...fx.remoteEnv, HOME: fx.home }
     const env = { ...base, KOVO_SSH_BIN: sshShim }
-    const r = spawnSync(process.execPath, [SCRIPT, '--check', '--json'], { env, encoding: 'utf8' })
+    const r = await spawnAsync(t, process.execPath, [SCRIPT, '--check', '--json'], {
+      cwd: process.cwd(),
+      env,
+      timeout: 60_000,
+    })
     assert.equal(r.status, 0, r.stderr)
     const out = JSON.parse(r.stdout)
     assert.deepEqual([out.ok, out.nodes[0].node, out.warnings.length], [true, 'w1', 1])

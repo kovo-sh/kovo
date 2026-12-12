@@ -275,6 +275,11 @@ const SPAWNERS: Record<
     decision: 'auto-merge',
     reason: 'single-owner repairs of orphaned branches re-enter the merge train',
   },
+  'scripts/lib/kovo-dispatch-target-branch.mts': {
+    decision: 'auto-merge',
+    reason:
+      '--auto-resolve-target-sync resolver job fast-merges onto the --target-branch, never main',
+  },
   'scripts/lib/flaky-test-dispatch.mts': {
     decision: 'auto-merge',
     reason: 'flaky-test fix workers (P1 lane) land through the merge train',

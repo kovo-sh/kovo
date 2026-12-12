@@ -177,6 +177,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     ACTIVE_SUPERVISORS.add(this)
     trackForwarderSockets(state.forwarder)
     this.inFlightBootIds.delete(runId)
+    this.absorbBootRecord(runId, state)
     this.active.set(runId, state)
     this.persistState(runId)
   }
@@ -395,14 +396,17 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     return { spared, remaining }
   }
 
-  /** Artifact cleanup; `cleanup_pending` names exactly what Docker still holds so callers retain a record. */
+  /**
+   * Artifact cleanup; `cleanup_pending` names exactly what Docker still holds, and that residual is
+   * already retained for the run (`retainArtifactResidual`) so no caller can leak it by dropping the result.
+   */
   async cleanupDockerArtifacts(params: {
-    runId?: string
+    runId: string
     volumes?: readonly string[]
     images?: readonly string[]
     networkName?: string
   }): Promise<LabArtifactCleanup> {
-    const runId = params.runId ?? 'unknown'
+    const { runId } = params
     const denied = new Set<string>()
     const drained = await this.drainVolumes(runId, params.volumes ?? [], denied)
     const images = await this.drainImages(runId, params.images ?? [], denied)
@@ -421,12 +425,9 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     if (drained.remaining.length === 0 && images.remaining.length === 0 && networkName === '') {
       return { status: 'complete', volumes: [], images: [], networkName: '' }
     }
-    return {
-      status: 'cleanup_pending',
-      volumes: drained.remaining,
-      images: images.remaining,
-      networkName,
-    }
+    const residual = { volumes: drained.remaining, images: images.remaining, networkName }
+    this.retainArtifactResidual(runId, residual)
+    return { status: 'cleanup_pending', ...residual }
   }
 
   async sweepOrphanContainersForRun(runId: string): Promise<void> {

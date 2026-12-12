@@ -3,7 +3,9 @@
  * phase (staging, build, runtime) leaves a write-ahead crash record, and recovery reaps the union of
  * that record, `lab_containers` rows, and `dev.kovo.run` labels: containers WITH their anonymous
  * volumes (`--volumes`), networks, named volumes, and ephemeral images, while `dev.kovo.cache=1`
- * images are spared and an engine failure is reported as a `cleanup_pending` residual.
+ * images are spared and an engine failure is reported as a `cleanup_pending` residual. Ephemeral run
+ * images are built through the production `buildLabImageBuildArgs` argv: the fake daemon labels an
+ * image only from that argv (CLI `--label` overriding Dockerfile `LABEL`), never from test seeding.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -15,6 +17,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { newRun } from '../src/domain/project-inputs.ts'
+import { buildLabImageBuildArgs } from '../src/server/runtime/lab/oss-onboarder.ts'
 import {
   ContainerSupervisor,
   labRunRecordPath,
@@ -34,7 +37,8 @@ interface FakeDaemon {
   networks: Map<string, string>
   /** Named volumes carry their run label; anonymous `VOLUME` volumes carry none (`null`). */
   volumes: Map<string, string | null>
-  images: Map<string, { runId: string; cache: boolean }>
+  /** `runId: null` = no `dev.kovo.run` label, so no run-filtered listing ever finds the image. */
+  images: Map<string, { runId: string | null; cache: boolean }>
   calls: string[][]
   imageRmFailure: string | null
   docker: (args: string[]) => Promise<string>
@@ -55,6 +59,10 @@ function fakeDaemon(): FakeDaemon {
         ? filter.slice('label=dev.kovo.run='.length)
         : null
       const owned = (runId: string | null) => runFilter === null || runId === runFilter
+      if (args[0] === '--config' && args[2] === 'build') {
+        daemonBuild(daemon, args)
+        return ''
+      }
       const [verb, sub] = args
       if (verb === 'ps') {
         return [...daemon.containers]
@@ -121,6 +129,42 @@ function fakeDaemon(): FakeDaemon {
     },
   }
   return daemon
+}
+
+/** `docker build`: Dockerfile `LABEL key=value` lines first, then CLI `--label`s override them. */
+function daemonBuild(daemon: FakeDaemon, args: string[]): void {
+  const flag = (name: string) => args[args.indexOf(name) + 1] ?? ''
+  const labels = new Map<string, string>()
+  for (const line of readFileSync(flag('-f'), 'utf8').split('\n')) {
+    const match = /^LABEL\s+([^=\s]+)=(\S*)\s*$/.exec(line)
+    if (match?.[1]) labels.set(match[1], match[2] ?? '')
+  }
+  args.forEach((a, i) => {
+    const [key, ...value] = args[i - 1] === '--label' ? a.split('=') : []
+    if (key) labels.set(key, value.join('='))
+  })
+  daemon.images.set(flag('-t'), {
+    runId: labels.get('dev.kovo.run') ?? null,
+    cache: labels.get('dev.kovo.cache') === '1',
+  })
+}
+
+/**
+ * Build an ephemeral run image exactly as `LabRunner` does. The target Dockerfile tries to opt its image
+ * out of draining with `LABEL dev.kovo.cache=1`; the production argv must override that.
+ */
+async function buildRunImage(
+  t: TestContext,
+  daemon: FakeDaemon,
+  runId: string,
+  imageName: string,
+): Promise<void> {
+  const contextDir = mkdtempSync(join(tmpdir(), 'kovo-zero-leak-build-'))
+  t.after(() => rmSync(contextDir, { recursive: true, force: true }))
+  const dockerfile = join(contextDir, 'Dockerfile')
+  writeFileSync(dockerfile, 'FROM node:24-slim\nLABEL dev.kovo.cache=1\n')
+  await daemon.docker(buildLabImageBuildArgs({ dockerfile, imageName, contextDir, runId }))
+  assert.ok(daemon.images.has(imageName), 'the build created the image')
 }
 
 function quietWarnings(t: TestContext): string[] {
@@ -219,13 +263,13 @@ function supervisedState(input: {
 }
 
 /** Seed one run's Docker objects: a DB container with an anonymous `VOLUME`, its images, and artifacts. */
-function seedRunObjects(daemon: FakeDaemon, runId: string): void {
+async function seedRunObjects(t: TestContext, daemon: FakeDaemon, runId: string): Promise<void> {
   daemon.networks.set(`kovo-lab-net-${runId.slice(0, 8)}`, runId)
   daemon.volumes.set(`kovo-lab-data-${runId.slice(0, 8)}`, runId)
   daemon.containers.set('kovo-lab-db-1', { runId, anonVolume: 'anon-db-1' })
   daemon.volumes.set('anon-db-1', null)
-  daemon.images.set('kovo-lab-img-app-1:local', { runId, cache: false })
   daemon.images.set('kovo-lab-cache-base:local', { runId, cache: true })
+  await buildRunImage(t, daemon, runId, 'kovo-lab-img-app-1:local')
 }
 
 function assertContainerRmAlwaysDropsVolumes(daemon: FakeDaemon): void {
@@ -263,8 +307,10 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const { store, runId } = storeWithRun(t)
     const crashed = supervisor(daemon, stateDir, CRASHED_PID)
     crashed.markBooting(runId)
-    seedRunObjects(daemon, runId)
+    await seedRunObjects(t, daemon, runId)
     crashed.recordContainerRow(store, runId, 'kovo-lab-db-1', 'postgres:16', 'running')
+    // The built image is in neither the write-ahead record nor the rows: only its build-time label finds it.
+    assert.deepEqual(readLabRunRecord(stateDir, runId)?.images ?? [], [])
 
     const [result] = await supervisor(daemon, stateDir, RECOVERER_PID).recoverAll(store)
     assert.equal(result?.residual, undefined)
@@ -283,7 +329,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const stateDir = stateDirFor(t)
     const { store, runId } = storeWithRun(t)
     const crashed = supervisor(daemon, stateDir, CRASHED_PID)
-    seedRunObjects(daemon, runId)
+    await seedRunObjects(t, daemon, runId)
     daemon.containers.set('kovo-lab-proxy-1', { runId, anonVolume: null })
     crashed.markBooting(runId)
     crashed.recordContainerRow(store, runId, 'kovo-lab-db-1', 'postgres:16', 'running')
@@ -322,8 +368,8 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const stateDir = stateDirFor(t)
     const { store, runId } = storeWithRun(t)
     const owner = supervisor(daemon, stateDir, CRASHED_PID)
-    seedRunObjects(daemon, runId)
-    daemon.images.set('kovo-lab-img-sidecar-2:local', { runId, cache: false })
+    await seedRunObjects(t, daemon, runId)
+    await buildRunImage(t, daemon, runId, 'kovo-lab-img-sidecar-2:local')
     owner.registerActiveRun(
       runId,
       supervisedState({
@@ -420,6 +466,53 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
       'stray stop never drops a boot record',
     )
     owner.clearBooting(runId)
+    assert.equal(readLabRunRecord(stateDir, runId), null)
+  })
+
+  test('a relaunch keeps the previous stack residual images through the new boot until drained', async t => {
+    quietWarnings(t)
+    const daemon = fakeDaemon()
+    const stateDir = stateDirFor(t)
+    const { store, runId } = storeWithRun(t)
+    const owner = supervisor(daemon, stateDir, CRASHED_PID)
+    const oldImage = 'kovo-lab-img-app-old:local'
+    const newImage = 'kovo-lab-img-app-new:local'
+    const stack = (tag: string, image: string) => {
+      daemon.networks.set(`kovo-lab-net-${tag}`, runId)
+      daemon.images.set(image, { runId: '', cache: false })
+      return supervisedState({
+        runId,
+        storage: store,
+        networkName: `kovo-lab-net-${tag}`,
+        containerNames: [],
+        volumes: [],
+        builtImages: [image],
+        proxyContainerName: '',
+      })
+    }
+    owner.markBooting(runId)
+    owner.registerActiveRun(runId, stack('old', oldImage))
+
+    // Relaunch: the new boot stops the previous stack, whose (unlabelled) image removal fails.
+    owner.markBooting(runId)
+    daemon.imageRmFailure =
+      'Error response from daemon: conflict: unable to delete image (engine busy)'
+    await owner.stopRun(runId)
+    assert.deepEqual(readLabRunRecord(stateDir, runId)?.images, [oldImage])
+    daemon.imageRmFailure = null
+    owner.registerActiveRun(runId, stack('new', newImage))
+    assert.deepEqual(
+      [...(readLabRunRecord(stateDir, runId)?.images ?? [])].sort(),
+      [newImage, oldImage],
+      'the new boot record keeps the residual next to the new stack',
+    )
+
+    await owner.stopRun(runId)
+    assert.deepEqual(
+      [...daemon.images.keys()],
+      [],
+      'the residual image is drained with the new stack',
+    )
     assert.equal(readLabRunRecord(stateDir, runId), null)
   })
 

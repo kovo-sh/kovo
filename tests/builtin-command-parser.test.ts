@@ -68,7 +68,7 @@ describe('heredoc extraction', () => {
   })
 })
 
-describe('unsafe builtin pipes and chaining are refused (exit 2)', () => {
+describe('compound builtin commands are relay calls the sandbox bash runs verbatim', () => {
   const cases = [
     'kovo-run --prove tenancy | jq . | rg foo',
     'cd $(id) && kovo-run',
@@ -84,12 +84,8 @@ describe('unsafe builtin pipes and chaining are refused (exit 2)', () => {
   for (const cmd of cases) {
     it(JSON.stringify(cmd), () => {
       const p = parseCodingSwarmCommand(cmd, undefined)
-      assert.equal(p.kind, 'error')
-      if (p.kind === 'error') {
-        assert.equal(p.exit, 2)
-        assert.match(p.message, /host builtin/)
-        assert.match(p.message, /separate bash call/)
-      }
+      assert.equal(p.kind, 'relay', JSON.stringify(p))
+      if (p.kind === 'relay') assert.equal(p.command, cmd)
     })
   }
 
@@ -168,7 +164,7 @@ describe('plain parsing', () => {
         argv: [],
         stdin: undefined,
       })
-      assert.equal(parseCodingSwarmCommand(`${command} | rg foo`, undefined).kind, 'error')
+      assert.equal(parseCodingSwarmCommand(`${command} | rg foo`, undefined).kind, 'relay')
       assert.deepEqual(parseCodingSwarmCommand(command, undefined, 'execute'), {
         kind: 'shell',
         command,

@@ -17,6 +17,10 @@
  *   bursts/<pid>-<start>-<rand>.json      one per admitted burst (counts toward activeBursts)
  *   waiters/<ms>-<pid>-<start>-<rand>.json FIFO tickets; only the oldest live ticket may be admitted
  * A waiter that exceeds `maxWaitMs` is admitted anyway (`wait_ceiling_fail_open`) and logs telemetry.
+ *
+ * Priority (`BurstPriority`): `gate` (merge gates) never queues behind worker pressure: it takes its burst lock at once
+ * (`gate_priority`, logged) so worker bursts still pace around it. `off` (`KOVO_PSI_BURST_GATE=0`, hermetic tests)
+ * runs the command with no gate files at all (`opted_out`).
  */
 import type { SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
@@ -50,7 +54,22 @@ export type BurstAdmission =
   | { admit: true; reason: 'first_burst' | 'headroom_open' }
   | { admit: false; reason: 'runqueue_full' | 'cpu_psi_hot' | 'io_psi_hot' }
 
-export type BurstAdmissionReason = BurstAdmission['reason'] | 'wait_ceiling_fail_open'
+export type BurstAdmissionReason =
+  | BurstAdmission['reason']
+  | 'wait_ceiling_fail_open'
+  | 'gate_priority'
+  | 'opted_out'
+
+export type BurstPriority = 'burst' | 'gate' | 'off'
+export const BURST_PRIORITIES: readonly BurstPriority[] = ['burst', 'gate', 'off']
+
+/** `KOVO_PSI_BURST_GATE=0` opts out (hermetic tests); otherwise the requested priority applies. */
+export function resolveBurstPriority(
+  requested: BurstPriority,
+  env: Record<string, string | undefined> = process.env,
+): BurstPriority {
+  return env.KOVO_PSI_BURST_GATE?.trim() === '0' ? 'off' : requested
+}
 
 type ReadFileFn = (path: string) => string
 
@@ -301,6 +320,8 @@ export interface PsiBurstGateOptions {
   command: string
   args?: readonly string[]
   label?: string
+  /** Default `burst` (FIFO + pressure admission); see the module header. */
+  priority?: BurstPriority
   gateDir?: string
   maxWaitMs?: number
   pollMs?: number
@@ -358,9 +379,33 @@ export async function runWithPsiBurstGate(opts: PsiBurstGateOptions): Promise<Ps
   for (const [sig, fn] of handlers) process.on(sig, fn)
   process.on('exit', cleanup)
 
+  const runChild = (): Promise<number> => {
+    const spawned = spawnFn(opts.command, opts.args ?? [], { stdio: 'inherit' })
+    child = spawned
+    return new Promise<number>(resolve => {
+      spawned.once('error', (err: Error) => {
+        log(`[psi-burst-gate] spawn failed command=${opts.command}: ${errorCode(err)}`)
+        resolve(127)
+      })
+      spawned.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+        resolve(code ?? signalExitCode(signal ?? caughtSignal ?? 'SIGTERM'))
+      })
+    })
+  }
+
   const startedMs = Date.now()
+  const priority = opts.priority ?? 'burst'
   try {
     const now = startedMs
+    if (priority !== 'burst') {
+      const admission = priority === 'gate' ? 'gate_priority' : 'opted_out'
+      if (priority === 'gate') {
+        lock = createEntry(gateDir, BURSTS, '', label, now)
+        log(`[psi-burst-gate] admitted label=${label} reason=${admission} waited_ms=0`)
+      }
+      const exitCode = await runChild()
+      return { exitCode, admission, waitedMs: 0 }
+    }
     ticket = createEntry(gateDir, WAITERS, `${String(now).padStart(15, '0')}-`, label, now)
     let admission: BurstAdmissionReason | null = null
     let loggedBlocked: string | null = null
@@ -422,17 +467,7 @@ export async function runWithPsiBurstGate(opts: PsiBurstGateOptions): Promise<Ps
     if (loggedBlocked !== null)
       log(`[psi-burst-gate] admitted label=${label} reason=${admission} waited_ms=${waitedMs}`)
 
-    const spawned = spawnFn(opts.command, opts.args ?? [], { stdio: 'inherit' })
-    child = spawned
-    const exitCode = await new Promise<number>(resolve => {
-      spawned.once('error', (err: Error) => {
-        log(`[psi-burst-gate] spawn failed command=${opts.command}: ${errorCode(err)}`)
-        resolve(127)
-      })
-      spawned.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
-        resolve(code ?? signalExitCode(signal ?? caughtSignal ?? 'SIGTERM'))
-      })
-    })
+    const exitCode = await runChild()
     return { exitCode, admission, waitedMs }
   } finally {
     cleanup()

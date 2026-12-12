@@ -30,6 +30,11 @@ import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract
 import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-queue.mjs'
 import { recordDispatchRejection } from './dispatch-rejections.mts'
 import {
+  DEFER_UNWIRED_FLAG,
+  deferUnwiredForTarget,
+  withUnwiredDeferEnv,
+} from './dispatch-preflight.mts'
+import {
   POST_JOB_KIND,
   logPostJobFallback,
   postJobGateSpec,
@@ -45,6 +50,12 @@ export const PREFLIGHT_GATE_FAILED = 'preflight-gate-failed'
 export const PREFLIGHT_GATE_CMD = Object.freeze(['bash', 'scripts/worker-gate.sh', '--preflight'])
 /** Custom / hermetic preflight gate command (`bash -c`, in the worktree), like merge-batch's KOVO_MERGE_BATCH_GATE_CMD. */
 export const PREFLIGHT_GATE_CMD_ENV = 'KOVO_PREFLIGHT_GATE_CMD'
+/**
+ * The preflight gate shell command for a placed (pool remote-gate) run and the self-repair brief: ONE string, so a
+ * cutover (`deferUnwired`) repair re-runs exactly the gate the dispatcher ran, wherever it was placed.
+ */
+export const preflightGateCommand = deferUnwired =>
+  [...PREFLIGHT_GATE_CMD, ...(deferUnwired ? [DEFER_UNWIRED_FLAG] : [])].join(' ')
 export const REVIEW_SCRIPT_REL = 'scripts/opus-diff-review.mjs'
 /** The dispatcher checkout's reviewer (like merge-batch.mjs), not the branch's possibly-edited copy. */
 const REVIEW_SCRIPT = fileURLToPath(new URL('../opus-diff-review.mjs', import.meta.url))
@@ -162,7 +173,16 @@ export function classifyRound({ gate, review }) {
 }
 
 /** The focused self-repair brief (rule IDs, files, proofs; no secrets, no raw probe strings). */
-export function buildSelfRepairPrompt({ stream, branch, base, gate, findings }) {
+export function buildSelfRepairPrompt({
+  stream,
+  branch,
+  base,
+  gate,
+  findings,
+  deferUnwired = false,
+}) {
+  // A cutover repair re-runs the same deferred gate the dispatcher ran (check-unwired stays strict on main).
+  const gateCmd = preflightGateCommand(deferUnwired)
   const lines = [
     `# Pre-merge self-repair: \`${branch}\` (stream ${stream})`,
     '',
@@ -171,7 +191,7 @@ export function buildSelfRepairPrompt({ stream, branch, base, gate, findings }) 
     '',
   ]
   if (!gate.ok) {
-    lines.push(`## \`${PREFLIGHT_GATE_CMD.join(' ')}\` failed (last ${TAIL_LINES} lines)`, '```')
+    lines.push(`## \`${gateCmd}\` failed (last ${TAIL_LINES} lines)`, '```')
     lines.push(gate.tail || '(no output)', '```', '')
   }
   if (findings.length) {
@@ -198,19 +218,23 @@ export function buildSelfRepairPrompt({ stream, branch, base, gate, findings }) 
   }
   lines.push(
     '## Then',
-    `1. Re-run \`${PREFLIGHT_GATE_CMD.join(' ')}\` until it passes.`,
+    `1. Re-run \`${gateCmd}\` until it passes.`,
     `2. Commit on \`${branch}\` (never push / merge / touch main). Exit non-zero if you cannot fix it.`,
     '',
   )
   return lines.join('\n')
 }
 
-/** `{ cmd, args, opts }` of the preflight gate (shared by `runPreflightGate` and the concurrent gate + review round). */
-function preflightGateSpec({ worktree, base, env }) {
+/**
+ * `{ cmd, args, opts }` of the preflight gate (shared by `runPreflightGate` and the concurrent gate + review round).
+ * `deferUnwired` (a non-main `--target-branch`, `deferUnwiredForTarget`) sets `KOVO_GATE_DEFER_UNWIRED=1`; otherwise
+ * the var is stripped so an ambient value can never defer check-unwired on a main-targeted preflight.
+ */
+function preflightGateSpec({ worktree, base, env, deferUnwired }) {
   const custom = env[PREFLIGHT_GATE_CMD_ENV]
   const [cmd, ...args] = custom ? ['bash', '-c', custom] : PREFLIGHT_GATE_CMD
   const opts = {
-    env: { ...ensureKovoTmpEnv(env), KOVO_GATE_BASE_REF: base },
+    env: withUnwiredDeferEnv({ ...ensureKovoTmpEnv(env), KOVO_GATE_BASE_REF: base }, deferUnwired),
     encoding: 'utf8',
     maxBuffer: 64 << 20,
     cwd: worktree,
@@ -225,8 +249,14 @@ const gateResult = r => ({ ok: r.status === 0, tail: tail(r) })
  * contract / trailer / format checks diff against the stream's real base) -> `{ ok, tail }`. Shared by this
  * chain and the pre-`fastMergeOntoTarget` fail-fast (kovo-dispatch-helpers.mjs).
  */
-export function runPreflightGate({ worktree, base, env = process.env, spawnSync = nodeSpawnSync }) {
-  const { cmd, args, opts } = preflightGateSpec({ worktree, base, env })
+export function runPreflightGate({
+  worktree,
+  base,
+  env = process.env,
+  spawnSync = nodeSpawnSync,
+  deferUnwired = false,
+}) {
+  const { cmd, args, opts } = preflightGateSpec({ worktree, base, env, deferUnwired })
   return gateResult(spawnSync(cmd, args, opts))
 }
 
@@ -340,7 +370,13 @@ function defaultRunners(job, deps) {
   const opts = { env, encoding: 'utf8', maxBuffer: 64 << 20 }
   const post = { repoRoot: deps.repoRoot, env, say: deps.say, spawnSync }
   const gatePin = env[PREFLIGHT_GATE_CMD_ENV] ? `${PREFLIGHT_GATE_CMD_ENV} is host-local` : null
-  const remoteGate = { baseRef: preflightReviewBase(job), gateCmd: PREFLIGHT_GATE_CMD.join(' ') }
+  // Cutover (non-main --target-branch) preflights defer check-unwired to --promote-main's strict merge gate.
+  const deferUnwired = deferUnwiredForTarget(preflightReviewBase(job))
+  // worker-gate.sh resolves the deferral the same in every placement (the remote-gate's KOVO_MERGE_STREAM_BASE included).
+  const remoteGate = {
+    baseRef: preflightReviewBase(job),
+    gateCmd: preflightGateCommand(deferUnwired),
+  }
   const gateSpec = (range, p) =>
     p.where === 'remote'
       ? postJobGateSpec(
@@ -348,13 +384,13 @@ function defaultRunners(job, deps) {
           { ...range, ...remoteGate, timeoutMs: PREFLIGHT_GATE_TIMEOUT_SEC * 1000 },
           post,
         )
-      : preflightGateSpec({ ...range, env })
+      : preflightGateSpec({ ...range, env, deferUnwired })
   // A remote unreachable before the gate ran falls back to the local gate; a remote gate FAIL never does.
   const settleGate = (r, p, range) => {
     const why = p.where === 'remote' ? remoteFallbackReason(r) : null
     if (why === null) return gateResult(r)
     logPostJobFallback(job, POST_JOB_KIND.gate, p, why, post)
-    return runPreflightGate({ ...range, env, spawnSync })
+    return runPreflightGate({ ...range, env, spawnSync, deferUnwired })
   }
   const placedGate = run => withPostJobPlacement(job, POST_JOB_KIND.gate, post, run, gatePin)
   const runReview = range => {
@@ -502,6 +538,7 @@ export function runPreflightReviewChain(job, deps) {
     const prompt = buildSelfRepairPrompt({
       stream: job.stream,
       branch: job.branch,
+      deferUnwired: deferUnwiredForTarget(reviewBase),
       ...range,
       ...round,
       gate,

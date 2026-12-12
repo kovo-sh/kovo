@@ -8,27 +8,55 @@
  * custody, a missing stamp or a cross-epoch pair is `unordered` / `unplaced`, never ordered by `seq` alone. Claims stay
  * in value-less `Claimed<T>` boxes: they can veto, or be corroborated against an attested wire value by a seal-minted
  * `RegisteredWireCheck`. A corroborated claim credits the wire value, never the claim.
- * `bind()` arrives in S3, so this module imports nothing from `support/evidence-binding.ts`.
+ * `bind()` (S3a) judges each dimension on sealed wire facts through the same leaf helpers `bindEvidence` delegates to,
+ * folded by `support/evidence-binding-types.ts`. It never imports `support/evidence-binding.ts` (and so never reaches
+ * the `composite-terminal.ts` cycle behind it).
  */
 import type {
   Attested,
   AttestedExchangeRef,
+  BoundEvidenceBrand,
   Claimed,
   ExhaustiveWalkProof,
   RegisteredWireCheck,
 } from '../../../shared/brands.ts'
+import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
+import { normalizeHttpOrigin } from '../oracles/sca-corroborated-cve.ts'
+import {
+  foldEvidenceBinding,
+  evidenceBindingRejectSuffix,
+  type EvidenceBindingDimension,
+  type EvidenceUnboundReason,
+} from '../support/evidence-binding-types.ts'
 import { hostOrderOf, precedes, type WindowArm } from '../support/host-window.ts'
+import {
+  isObservedOperation,
+  operationsAgree,
+  requestOperation,
+} from '../support/observed-operation.ts'
+import {
+  credentialHeaderEntries,
+  nonCredHeadersMatch,
+  type HeaderPlane,
+} from '../support/request-credentials.ts'
+import { exactResourceKey } from '../support/resource-identity.ts'
+import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
+import { foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import {
   assessDecodedValue,
   EvidenceViewForeignRefError,
+  type BoundEvidence,
   type ContradictedFact,
   type ContradictedRejectSuffix,
+  type EvidenceMiss,
   type EvidenceView,
   type HostOrderRelation,
   type HostWindow,
-  type SealInputExchange,
+  type SealInput,
+  type SealInputRequest,
   type UnobservedFact,
   type UnobservedRejectSuffix,
+  type ViewBindOptions,
   type WalkPresence,
   type WindowPlacement,
   type WireScalar,
@@ -43,11 +71,18 @@ import {
 
 /** `live`: host custody (stamps required). `offline_snapshot`: untimed corpus transcripts (tests only). */
 type Custody = 'live' | 'offline_snapshot'
-type Placed = { readonly kind: 'exchange'; readonly x: SealInputExchange; readonly arm: WindowArm }
+type Placed = {
+  readonly kind: 'exchange'
+  readonly x: SealInput
+  readonly arm: WindowArm
+  /** The sealed request (`null` = response-only exchange: every request dimension is unobserved). */
+  readonly req: SealInputRequest | null
+}
 type Slot =
   | Placed
   | { readonly kind: 'value'; readonly value: unknown }
   | { readonly kind: 'proof' }
+  | { readonly kind: 'bound' }
 
 const unobserved = (suffix: UnobservedRejectSuffix): UnobservedFact => ({
   kind: 'unobserved',
@@ -57,8 +92,79 @@ const contradicted = (suffix: ContradictedRejectSuffix): ContradictedFact => ({
   kind: 'contradicted',
   suffix,
 })
+const isUnobservedFact = (c: object): c is UnobservedFact =>
+  Reflect.get(c, 'kind') === 'unobserved' && typeof Reflect.get(c, 'suffix') === 'string'
 
-function sealView(exchanges: readonly SealInputExchange[], custody: Custody): EvidenceView {
+/** Same normalized http(s) origin: unparseable is unobserved, a different origin contradicts. */
+function originReason(a: SealInputRequest, b: SealInputRequest): EvidenceUnboundReason | null {
+  const [oa, ob] = [normalizeHttpOrigin(a.origin), normalizeHttpOrigin(b.origin)]
+  if (oa === null || ob === null) return 'unobserved_fact'
+  return oa === ob ? null : 'origin_mismatch'
+}
+
+const headerPlane = (r: SealInputRequest): HeaderPlane => ({
+  requestHeaders: r.headers,
+  attestedAuthHeaders: r.attestedAuthHeaders,
+})
+const bindingStep = (x: SealInput, r: SealInputRequest): BindingStep => ({
+  method: r.method,
+  pathAndQuery: x.target,
+  status: x.status,
+  actor: { handle: null },
+  requestHeaders: r.headers,
+  ...(r.body === null ? {} : { requestBody: r.body }),
+})
+const decodedOperation = (x: SealInput, r: SealInputRequest) =>
+  requestOperation({
+    origin: r.origin,
+    method: r.method,
+    pathAndQuery: x.target,
+    requestHeaders: r.headers,
+    requestBody: r.body ?? undefined,
+  })
+
+/** First unbound reason of one request-side dimension between two sealed, requested exchanges (`null` = bound). */
+function requestDimensionReason(
+  dimension: Exclude<EvidenceBindingDimension, 'delta'>,
+  claim: Placed & { readonly req: SealInputRequest },
+  cite: Placed & { readonly req: SealInputRequest },
+): EvidenceUnboundReason | null {
+  switch (dimension) {
+    case 'origin':
+      return originReason(claim.req, cite.req)
+    case 'object': {
+      // The same concrete object on the same origin: an equal path on another origin is another object.
+      const origin = originReason(claim.req, cite.req)
+      if (origin !== null) return origin === 'unobserved_fact' ? origin : 'object_not_exact'
+      const same = sameImpactTarget(bindingStep(claim.x, claim.req), bindingStep(cite.x, cite.req))
+      return same ? null : 'object_not_exact'
+    }
+    case 'operation': {
+      const [a, b] = [decodedOperation(claim.x, claim.req), decodedOperation(cite.x, cite.req)]
+      if (!isObservedOperation(a) || !isObservedOperation(b)) return 'unobserved_fact'
+      return operationsAgree(a, b) ? null : 'operation_mismatch'
+    }
+    case 'principal': {
+      const [a, b] = [claim.req, cite.req].map(r => credentialHeaderEntries(headerPlane(r)))
+      if (!a?.length || !b?.length) return 'anonymous_principal'
+      return JSON.stringify(a) === JSON.stringify(b) ? null : 'principal_mismatch'
+    }
+    case 'requestPlane':
+      return nonCredHeadersMatch(headerPlane(claim.req), headerPlane(cite.req))
+        ? null
+        : 'request_plane_mismatch'
+    default:
+      return assertNeverDimension(dimension)
+  }
+}
+
+function assertNeverDimension(d: never): never {
+  throw new TypeError(`unknown evidence binding dimension ${JSON.stringify(d)}`)
+}
+
+const requested = (p: Placed): p is Placed & { readonly req: SealInputRequest } => p.req !== null
+
+function sealView(exchanges: readonly SealInput[], custody: Custody): EvidenceView {
   const slots = new WeakMap<object, Slot>()
   const byId = new Map<string, AttestedExchangeRef>()
   for (const x of exchanges) {
@@ -72,6 +178,7 @@ function sealView(exchanges: readonly SealInputExchange[], custody: Custody): Ev
       kind: 'exchange',
       x,
       arm: { seq: x.seq, hostOrder: hostOrderOf(x.sent, x.done) },
+      req: 'request' in x ? x.request : null,
     })
     byId.set(x.exchangeId, ref)
   }
@@ -80,7 +187,7 @@ function sealView(exchanges: readonly SealInputExchange[], custody: Custody): Ev
     slots.set(att, { kind: 'value', value })
     return att
   }
-  const placed = (handle: AttestedExchangeRef, operation: string): Placed => {
+  const placed = (handle: object, operation: string): Placed => {
     const slot = slots.get(handle)
     if (slot?.kind !== 'exchange') throw new EvidenceViewForeignRefError(operation)
     return slot
@@ -111,6 +218,90 @@ function sealView(exchanges: readonly SealInputExchange[], custody: Custody): Ev
     const afterOpen = open === null || precedes(open.arm, x.arm)
     const beforeClose = close === null || precedes(x.arm, close.arm)
     return afterOpen && beforeClose ? 'inside' : 'overlapping'
+  }
+  /** Complete raw-wire 2xx JSON payload of a sealed exchange, canonicalized (`null` = unobserved). */
+  const okPayload = (p: Placed): string | null => {
+    if (!outcomeIsOk(foldStatus(p.x.status))) return null
+    if (assessEnvelopeCompleteness(p.x.responseBody).kind !== 'complete') return null
+    const folded = assessDecodedValue(decodeRawWireJson(p.x.responseBody))
+    return folded.kind === 'decoded' ? stableCanonicalJson(folded.value) : null
+  }
+  /**
+   * `delta`: the citation is a readback strictly after the claim, the baseline the same read strictly before it, on the
+   * claim's REST resource (a shared GraphQL / RPC endpoint path never addresses the object), and the two complete 2xx
+   * payloads differ. Order is host custody order: unstamped or cross-epoch arms are unobserved. Never a refutation.
+   */
+  const deltaReason = (
+    claim: Placed,
+    cite: Placed,
+    base: Placed | null,
+  ): EvidenceUnboundReason | null => {
+    if (base === null || base === cite || base === claim) return 'absent_baseline_delta'
+    if (!requested(claim) || !requested(cite) || !requested(base)) return 'unobserved_fact'
+    if (!orderable([base, claim]) || !precedes(base.arm, claim.arm)) return 'readback_unbound'
+    if (!orderable([claim, cite]) || !precedes(claim.arm, cite.arm)) return 'readback_unbound'
+    if (!sameImpactTarget(bindingStep(base.x, base.req), bindingStep(cite.x, cite.req)))
+      return 'readback_unbound'
+    // R3-05: the baseline is the readback's own read on an earlier clock (same origin, principal and header plane):
+    // another persona's, origin's or projection's view of the object differs without any write.
+    const sameRead = (['origin', 'principal', 'requestPlane'] as const).every(
+      d => requestDimensionReason(d, base, cite) === null,
+    )
+    if (!sameRead) return 'readback_unbound'
+    const [op, rb] = [decodedOperation(claim.x, claim.req), decodedOperation(cite.x, cite.req)]
+    if (op?.transport !== 'rest' || rb?.transport !== 'rest') return 'readback_unbound'
+    // A repeated write is its own delta: only a read observes the claim's persisted state.
+    if (rb.isReadOperation !== true) return 'readback_unbound'
+    if (originReason(claim.req, cite.req) !== null) return 'readback_unbound'
+    if (
+      exactResourceKey({ pathAndQuery: claim.x.target }) !==
+      exactResourceKey({ pathAndQuery: cite.x.target })
+    )
+      return 'readback_unbound'
+    const [before, after] = [okPayload(base), okPayload(cite)]
+    if (before === null || after === null) return 'unobserved_fact'
+    return before === after ? 'absent_baseline_delta' : null
+  }
+  const bind = <const D extends EvidenceBindingDimension>(
+    claimRef: AttestedExchangeRef,
+    citation: AttestedExchangeRef | UnobservedFact | Claimed<unknown>,
+    dimensions: readonly D[],
+    opts: ViewBindOptions,
+  ): BoundEvidence<D> | EvidenceMiss => {
+    const claim = placed(claimRef, 'bind')
+    const base = opts.baseline === null ? null : placed(opts.baseline, 'bind')
+    const miss = (
+      fact: UnobservedFact | ContradictedFact,
+      dimension: EvidenceBindingDimension | null = null,
+    ): EvidenceMiss => Object.freeze({ kind: 'miss', dimension, fact })
+    if (!slots.has(citation)) {
+      if (Object.hasOwn(citation, CLAIM_SLOT)) return miss(unobserved('claim_uncorroborated'))
+      if (isUnobservedFact(citation)) return miss(unobserved(citation.suffix))
+      throw new EvidenceViewForeignRefError('bind')
+    }
+    const cite = placed(citation, 'bind')
+    if (cite === claim) return miss(unobserved('citation_is_claim'))
+    const binding = foldEvidenceBinding(
+      dimensions.map(dimension => ({
+        dimension,
+        reason:
+          dimension === 'delta'
+            ? deltaReason(claim, cite, base)
+            : requested(claim) && requested(cite)
+              ? requestDimensionReason(dimension, claim, cite)
+              : 'unobserved_fact',
+      })),
+    )
+    if (!binding.bound) {
+      const fact =
+        binding.kind === 'contradicted'
+          ? contradicted(evidenceBindingRejectSuffix(binding))
+          : unobserved(evidenceBindingRejectSuffix(binding))
+      return miss(fact, 'dimension' in binding ? binding.dimension : null)
+    }
+    const bound = Object.freeze({}) as BoundEvidenceBrand<D>
+    slots.set(bound, { kind: 'bound' })
+    return bound
   }
   const view = {
     ref: (exchangeId: string): AttestedExchangeRef | UnobservedFact =>
@@ -149,12 +340,13 @@ function sealView(exchanges: readonly SealInputExchange[], custody: Custody): Ev
       slots.set(proof, { kind: 'proof' })
       return { kind: 'absent', needle, proof }
     },
+    bind,
   }
   return Object.freeze(view) as EvidenceView
 }
 
 /** Seals live host custody: every order/window question needs same-epoch host stamps. */
-export function sealLiveEvidenceView(exchanges: readonly SealInputExchange[]): EvidenceView {
+export function sealLiveEvidenceView(exchanges: readonly SealInput[]): EvidenceView {
   return sealView(exchanges, 'live')
 }
 
@@ -162,7 +354,7 @@ export function sealLiveEvidenceView(exchanges: readonly SealInputExchange[]): E
  * Test-only minter for offline corpus snapshots (untimed transcripts keep host-window's seq-only fallback). The
  * brand registry restricts it: no `src/**` or `scripts/**` file outside this one may reference it.
  */
-export function sealOfflineSnapshotForTests(exchanges: readonly SealInputExchange[]): EvidenceView {
+export function sealOfflineSnapshotForTests(exchanges: readonly SealInput[]): EvidenceView {
   return sealView(exchanges, 'offline_snapshot')
 }
 

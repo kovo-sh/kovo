@@ -6,7 +6,7 @@
  * the `--model` it got and which ANTHROPIC_* custody vars reached it, a stub `codex` (sol-fast edits), and a temp
  * KOVO_CYBER_ENV_FILE. The pool-sync custody script runs for real under `sh` with a temp remote HOME.
  */
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -25,6 +25,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 type CyberState = { digest: string | null; mode: string | null; error: string | null }
@@ -171,7 +172,8 @@ function makeRepo(behavior: { claude: string; cyber: string; cyberEnv: string | 
   }
 }
 
-function cli(args: string[], cwd: string, env: Record<string, string>) {
+/** Real dispatcher child (async, so the concurrent describes overlap independent cases). */
+async function cli(t: TestContext, args: string[], cwd: string, env: Record<string, string>) {
   const base: Record<string, string | undefined> = { ...process.env, KOVO_POOL_OFF: '', CI: '' }
   for (const k of [
     'ANTHROPIC_BASE_URL',
@@ -180,9 +182,8 @@ function cli(args: string[], cwd: string, env: Record<string, string>) {
     'KOVO_CYBER_FABLE_MODEL',
   ])
     delete base[k]
-  const r = spawnSync(process.execPath, [KOVO_DISPATCH, ...args], {
+  const r = await spawnAsync(t, process.execPath, [KOVO_DISPATCH, ...args], {
     cwd,
-    encoding: 'utf8',
     env: { ...base, ...env },
     timeout: 60_000,
   })
@@ -218,23 +219,24 @@ const implement = (stream: string, brief: string, model: string) => [
   ...['--stream', stream, '--prompt-file', brief, '--model', model, '--pool', 'local', '--hold'],
 ]
 
-describe('real-process kovo-dispatch --model opus-cyber', () => {
-  it('a: regular opus never loads the cyber env file nor its proxy credentials', () => {
+// Every case owns its temp repo, state, logs, and stream names; await cli(t, ) never mutates process.env.
+describe('real-process kovo-dispatch --model opus-cyber', { concurrency: true }, () => {
+  it('a: regular opus never loads the cyber env file nor its proxy credentials', async t => {
     const fx = makeRepo({ claude: 'clean', cyber: 'clean', cyberEnv: CYBER_ENV })
-    const r = cli(review('cy-a', fx.brief, 'opus'), fx.repo, fx.env)
+    const r = await cli(t, review('cy-a', fx.brief, 'opus'), fx.repo, fx.env)
     assert.equal(r.code, 0, r.all)
     const [call] = fx.claude()
     assert.deepEqual([call.alias, call.baseUrl, call.apiKey], ['opus', null, null])
     assert.equal(call.authToken, 'host-login-token', 'plain opus keeps the host login untouched')
   })
 
-  it('b: --model opus-cyber loads the file, pins KOVO_CYBER_OPUS_MODEL (default claude-opus-5-5), never logs the key', () => {
+  it('b: --model opus-cyber loads the file, pins KOVO_CYBER_OPUS_MODEL (default claude-opus-5-5), never logs the key', async t => {
     const fx = makeRepo({ claude: 'clean', cyber: 'clean', cyberEnv: CYBER_ENV })
-    const r = cli(review('cy-b', fx.brief, 'opus-cyber'), fx.repo, fx.env)
+    const r = await cli(t, review('cy-b', fx.brief, 'opus-cyber'), fx.repo, fx.env)
     assert.equal(r.code, 0, r.all)
     const pinned = 'claude-opus-5-5-cyber-canary'
     writeFileSync(fx.env.KOVO_CYBER_ENV_FILE, `${CYBER_ENV}KOVO_CYBER_OPUS_MODEL=${pinned}\n`)
-    const again = cli(review('cy-b2', fx.brief, 'opus-cyber'), fx.repo, fx.env)
+    const again = await cli(t, review('cy-b2', fx.brief, 'opus-cyber'), fx.repo, fx.env)
     assert.equal(again.code, 0, again.all)
     const calls = fx.claude()
     assert.deepEqual(
@@ -250,9 +252,9 @@ describe('real-process kovo-dispatch --model opus-cyber', () => {
     assert.equal(logs.stdout.trim(), '', 'no worker log holds the proxy key')
   })
 
-  it('c: an opus genuine safety stop hops to opus-cyber only when the cyber env exists', () => {
+  it('c: an opus genuine safety stop hops to opus-cyber only when the cyber env exists', async t => {
     const fx = makeRepo({ claude: 'safety', cyber: 'edit', cyberEnv: CYBER_ENV })
-    const r = cli(implement('cy-c', fx.brief, 'opus'), fx.repo, fx.env)
+    const r = await cli(t, implement('cy-c', fx.brief, 'opus'), fx.repo, fx.env)
     assert.equal(r.code, 0, r.all)
     assert.match(
       r.stderr,
@@ -270,7 +272,7 @@ describe('real-process kovo-dispatch --model opus-cyber', () => {
     assert.equal(git(fx.repo, 'show', '--format=', '--name-only', 'agents/cy-c'), 'cyber-edit.txt')
 
     const absent = makeRepo({ claude: 'safety', cyber: 'edit', cyberEnv: null })
-    const s = cli(implement('cy-c2', absent.brief, 'opus'), absent.repo, absent.env)
+    const s = await cli(t, implement('cy-c2', absent.brief, 'opus'), absent.repo, absent.env)
     assert.equal(s.code, 0, s.all)
     assert.match(
       s.stderr,
@@ -284,16 +286,21 @@ describe('real-process kovo-dispatch --model opus-cyber', () => {
     )
   })
 
-  it('d: opus-cyber 429 and cyber-env-missing fall through to sol-fast', () => {
+  it('d: opus-cyber 429 and cyber-env-missing fall through to sol-fast', async t => {
     const fx = makeRepo({ claude: 'clean', cyber: 'ratelimit', cyberEnv: CYBER_ENV })
-    const r = cli(implement('cy-d', fx.brief, 'opus-cyber'), fx.repo, fx.env)
+    const r = await cli(t, implement('cy-d', fx.brief, 'opus-cyber'), fx.repo, fx.env)
     assert.equal(r.code, 0, r.all)
     assert.match(r.stderr, /AUTO_ESCALATE job=cy-d from=opus-cyber to=sol-fast reason=/)
     assert.match(r.stdout, /cy-d \| implement \| sol-fast \| local \| 0 \| clean/)
     assert.ok(fx.claude().every(c => c.baseUrl === FAKE_URL))
 
     const missing = makeRepo({ claude: 'clean', cyber: 'clean', cyberEnv: '' })
-    const m = cli(implement('cy-d2', missing.brief, 'opus-cyber'), missing.repo, missing.env)
+    const m = await cli(
+      t,
+      implement('cy-d2', missing.brief, 'opus-cyber'),
+      missing.repo,
+      missing.env,
+    )
     assert.equal(m.code, 0, m.all)
     const logs = spawnSync('grep', ['-rh', 'reason=cyber-env-missing', missing.state], {
       encoding: 'utf8',
@@ -310,19 +317,19 @@ describe('real-process kovo-dispatch --model opus-cyber', () => {
     assert.match(m.stdout, /cy-d2 \| implement \| sol-fast \| local \| 0 \| clean/)
   })
 
-  it('e: a quota-gated (exit 3) opus job skips opus-cyber straight to sol-fast', () => {
+  it('e: a quota-gated (exit 3) opus job skips opus-cyber straight to sol-fast', async t => {
     const fx = makeRepo({ claude: 'clean', cyber: 'edit', cyberEnv: CYBER_ENV })
     writeFileSync(join(fx.state, 'usage-quota.json'), 'not json') // fails closed: r305 lane only
-    const r = cli(implement('cy-e', fx.brief, 'opus'), fx.repo, fx.env)
+    const r = await cli(t, implement('cy-e', fx.brief, 'opus'), fx.repo, fx.env)
     assert.equal(r.code, 0, r.all)
     assert.match(r.stderr, /AUTO_ESCALATE job=cy-e from=opus to=sol-fast reason=quota-gated/)
     assert.doesNotMatch(r.all, /opus-cyber/)
     assert.equal(fx.claude().length, 0)
   })
 
-  it('f: an Opus review takes only the cyber hop; an opus-cyber review stop never reaches codex', () => {
+  it('f: an Opus review takes only the cyber hop; an opus-cyber review stop never reaches codex', async t => {
     const fx = makeRepo({ claude: 'safety', cyber: 'safety', cyberEnv: CYBER_ENV })
-    const r = cli(review('cy-f', fx.brief, 'opus'), fx.repo, fx.env)
+    const r = await cli(t, review('cy-f', fx.brief, 'opus'), fx.repo, fx.env)
     assert.equal(r.code, 42, r.all)
     assertInOrder(r.stderr, [
       /AUTO_ESCALATE job=cy-f from=opus to=opus-cyber reason=genuine-safety-stop/,
@@ -332,10 +339,10 @@ describe('real-process kovo-dispatch --model opus-cyber', () => {
   })
 })
 
-describe('real-process kovo-dispatch --model fable-cyber', () => {
-  it('g: regular fable never loads the cyber env file nor its proxy credentials', () => {
+describe('real-process kovo-dispatch --model fable-cyber', { concurrency: true }, () => {
+  it('g: regular fable never loads the cyber env file nor its proxy credentials', async t => {
     const fx = makeRepo({ claude: 'clean', cyber: 'clean', cyberEnv: CYBER_TOKEN_ENV })
-    const r = cli(review('fc-g', fx.brief, 'fable'), fx.repo, fx.env)
+    const r = await cli(t, review('fc-g', fx.brief, 'fable'), fx.repo, fx.env)
     assert.equal(r.code, 0, r.all)
     const [call] = fx.claude()
     assert.deepEqual(
@@ -344,14 +351,14 @@ describe('real-process kovo-dispatch --model fable-cyber', () => {
     )
   })
 
-  it('h: --model fable-cyber takes ANTHROPIC_AUTH_TOKEN custody, pins KOVO_CYBER_FABLE_MODEL, never logs it', () => {
+  it('h: --model fable-cyber takes ANTHROPIC_AUTH_TOKEN custody, pins KOVO_CYBER_FABLE_MODEL, never logs it', async t => {
     const fx = makeRepo({ claude: 'clean', cyber: 'clean', cyberEnv: CYBER_TOKEN_ENV })
-    const r = cli(review('fc-h', fx.brief, 'fable-cyber'), fx.repo, fx.env)
+    const r = await cli(t, review('fc-h', fx.brief, 'fable-cyber'), fx.repo, fx.env)
     assert.equal(r.code, 0, r.all)
     const pinned = 'claude-fable-5-2-cyber-canary'
     const pins = `KOVO_CYBER_OPUS_MODEL=claude-opus-5-5-wrong\nKOVO_CYBER_FABLE_MODEL=${pinned}\n`
     writeFileSync(fx.env.KOVO_CYBER_ENV_FILE, `${CYBER_TOKEN_ENV}${pins}`)
-    const again = cli(review('fc-h2', fx.brief, 'fable-cyber'), fx.repo, fx.env)
+    const again = await cli(t, review('fc-h2', fx.brief, 'fable-cyber'), fx.repo, fx.env)
     assert.equal(again.code, 0, again.all)
     assert.deepEqual(
       fx.claude().map(c => [c.alias, c.baseUrl, c.apiKey, c.authToken]),
@@ -366,9 +373,9 @@ describe('real-process kovo-dispatch --model fable-cyber', () => {
     assert.equal(logs.stdout.trim(), '', 'no worker log holds the proxy token')
   })
 
-  it('i: a fable genuine safety stop hops to fable-cyber only when the cyber env exists', () => {
+  it('i: a fable genuine safety stop hops to fable-cyber only when the cyber env exists', async t => {
     const fx = makeRepo({ claude: 'safety', cyber: 'edit', cyberEnv: CYBER_TOKEN_ENV })
-    const r = cli(implement('fc-i', fx.brief, 'fable'), fx.repo, fx.env)
+    const r = await cli(t, implement('fc-i', fx.brief, 'fable'), fx.repo, fx.env)
     assert.equal(r.code, 0, r.all)
     assert.match(
       r.stderr,
@@ -384,7 +391,7 @@ describe('real-process kovo-dispatch --model fable-cyber', () => {
     )
 
     const absent = makeRepo({ claude: 'safety', cyber: 'edit', cyberEnv: null })
-    const s = cli(implement('fc-i2', absent.brief, 'fable'), absent.repo, absent.env)
+    const s = await cli(t, implement('fc-i2', absent.brief, 'fable'), absent.repo, absent.env)
     assert.notEqual(s.code, 0, s.all)
     assert.match(
       s.stderr,
@@ -395,9 +402,9 @@ describe('real-process kovo-dispatch --model fable-cyber', () => {
     assert.equal(absent.codex().length, 0)
   })
 
-  it('j: fable-cyber 429 and cyber-env-missing stop cleanly (fable is off-ladder)', () => {
+  it('j: fable-cyber 429 and cyber-env-missing stop cleanly (fable is off-ladder)', async t => {
     const fx = makeRepo({ claude: 'clean', cyber: 'ratelimit', cyberEnv: CYBER_TOKEN_ENV })
-    const r = cli(implement('fc-j', fx.brief, 'fable-cyber'), fx.repo, fx.env)
+    const r = await cli(t, implement('fc-j', fx.brief, 'fable-cyber'), fx.repo, fx.env)
     assert.notEqual(r.code, 0, r.all)
     assert.match(
       r.stderr,
@@ -411,7 +418,12 @@ describe('real-process kovo-dispatch --model fable-cyber', () => {
       cyber: 'clean',
       cyberEnv: `ANTHROPIC_BASE_URL=${FAKE_URL}\n`,
     })
-    const m = cli(implement('fc-j2', missing.brief, 'fable-cyber'), missing.repo, missing.env)
+    const m = await cli(
+      t,
+      implement('fc-j2', missing.brief, 'fable-cyber'),
+      missing.repo,
+      missing.env,
+    )
     assert.notEqual(m.code, 0, m.all)
     assert.match(
       m.stderr,

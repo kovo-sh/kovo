@@ -2,8 +2,11 @@
  * c57 M2 `LabExternalServicesHost`: one host-side facade over the lab's external-party mocks (OIDC IdP, SMTP inbox,
  * HTTP / webhook / OpenAI sink).
  *
- * - Listeners: each service binds a short AF_UNIX socket under `socketDir` (mode `0600`, relayed into target
- *   containers) plus an optional `127.0.0.1` ephemeral port for host-side HTTP / browser access. Every listener is
+ * - Listeners: each service binds a short AF_UNIX socket under `socketDir` (relayed into target containers) plus an
+ *   optional `127.0.0.1` ephemeral port for host-side HTTP / browser access. The socket mode follows the dir's
+ *   `lab-socket-dir.ts` access class, read from disk at `start()`: an owner-only `0700` dir gets `0600` sockets, a
+ *   foreign-uid-peer `0711` dir (search-only, for the non-root `kovo-ext` sidecar) gets `0666` sockets; any other
+ *   dir mode, a non-directory, or a dir another uid owns fails closed before anything binds. Every listener is
  *   data plane only; subject / client / route programming and capture queries are in-process methods on
  *   `oidc` / `smtp` / `http`, never an HTTP route.
  * - Bounds: request bodies and SMTP frames are bounded by the operator capture budget, validated against the
@@ -30,6 +33,26 @@ import { MockSmtpInbox } from './ext-mock-smtp.ts'
 
 /** `sun_path` is 108 bytes on Linux including the NUL terminator (unix(7)). */
 const UNIX_SOCKET_PATH_BYTES = 107
+
+/** Socket inode mode per socket-dir mode (the `lab-socket-dir.ts` access classes); any other dir mode fails closed. */
+const SOCKET_MODE_BY_DIR_MODE: ReadonlyMap<number, number> = new Map([
+  [0o700, 0o600], // owner_only: only the creating uid reaches the dir
+  [0o711, 0o666], // foreign_uid_peer: a non-root peer uid may search (never list) the dir and connect
+])
+
+/** The socket mode the dir's access class allows; refuses a non-directory, a foreign owner, or an unknown mode. */
+async function socketModeForDir(socketDir: string): Promise<number> {
+  const stat = await lstat(socketDir)
+  const dirMode = stat.mode & 0o777
+  const socketMode = SOCKET_MODE_BY_DIR_MODE.get(dirMode)
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || socketMode === undefined) {
+    throw new Error(
+      `lab external host: socket dir ${socketDir} must be a directory this uid owns with mode 0700 (owner-only) ` +
+        `or 0711 (foreign-uid peer) (got ${stat.isDirectory() ? 'dir' : 'non-dir'} uid ${stat.uid} mode ${dirMode.toString(8)})`,
+    )
+  }
+  return socketMode
+}
 
 /** Identity fixed when the state is first created (persisted; not overridable on load). */
 export interface LabExternalHostSeed {
@@ -179,10 +202,11 @@ export class LabExternalServicesHost {
   /** Binds every service listener; resolves with the socket paths and loopback ports. */
   async start(): Promise<LabExternalEndpoints> {
     if (this.#listeners.length > 0) throw new Error('lab external host: already started')
+    const socketMode = await socketModeForDir(this.#runtime.socketDir)
     return {
-      oidc: await this.#bindHttp('oidc', req => this.oidc.handle(req)),
-      smtp: await this.#bindSmtp(),
-      http: await this.#bindHttp('http', req => this.http.handle(req)),
+      oidc: await this.#bindHttp('oidc', socketMode, req => this.oidc.handle(req)),
+      smtp: await this.#bindSmtp(socketMode),
+      http: await this.#bindHttp('http', socketMode, req => this.http.handle(req)),
     }
   }
 
@@ -232,6 +256,7 @@ export class LabExternalServicesHost {
 
   async #bindHttp(
     service: 'oidc' | 'http',
+    socketMode: number,
     handler: (req: ExtHttpRequest) => ExtHttpReply,
   ): Promise<LabExternalEndpoint> {
     const make = (): HttpServer => {
@@ -239,10 +264,10 @@ export class LabExternalServicesHost {
       this.#listeners.push({ kind: 'http', server })
       return server
     }
-    return this.#bind(service, make)
+    return this.#bind(service, socketMode, make)
   }
 
-  async #bindSmtp(): Promise<LabExternalEndpoint> {
+  async #bindSmtp(socketMode: number): Promise<LabExternalEndpoint> {
     const make = (): NetServer => {
       const sockets = new Set<Socket>()
       const server = createNetServer(socket => {
@@ -260,18 +285,19 @@ export class LabExternalServicesHost {
       this.#listeners.push({ kind: 'net', server, sockets })
       return server
     }
-    return this.#bind('smtp', make)
+    return this.#bind('smtp', socketMode, make)
   }
 
   async #bind(
     service: keyof LabExternalEndpoints,
+    socketMode: number,
     make: () => NetServer | HttpServer,
   ): Promise<LabExternalEndpoint> {
     const socketPath = this.#socketPath(service)
     await rm(socketPath, { force: true })
     await listen(make(), { path: socketPath })
     this.#socketPaths.push(socketPath)
-    await chmod(socketPath, 0o600)
+    await chmod(socketPath, socketMode)
     if (this.#runtime.loopback === 'disabled') return { socketPath, loopback: null }
     const loopbackServer = make()
     await listen(loopbackServer, { host: '127.0.0.1', port: 0 })

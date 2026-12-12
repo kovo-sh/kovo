@@ -16,10 +16,7 @@
  * Zero dependencies.
  */
 
-/**
- * Memory stalls hurt more than run-queue waits. Mirrors pool-headroom.mjs MEM_PSI_WEIGHT (pinned equal by
- * tests/pool-psi-probe.test.ts until pool-headroom consumes this module).
- */
+/** Memory stalls hurt more than run-queue waits (pool-headroom.mjs re-exports this weight). */
 export const MEM_PSI_WEIGHT = 4
 
 export type PsiSome = {

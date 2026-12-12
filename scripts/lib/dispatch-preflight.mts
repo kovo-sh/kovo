@@ -11,7 +11,9 @@
 
 import { spawnSync } from 'node:child_process'
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { basename, dirname, extname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** One backticked repo path cited in a brief, with the brief line it came from. */
 export interface CitedPath {
@@ -39,7 +41,8 @@ export type SpawnSyncText = (
   command: string,
   args: readonly string[],
   options: SpawnSyncOptionsWithStringEncoding,
-) => Pick<SpawnSyncReturns<string>, 'status' | 'stdout'>
+) => Pick<SpawnSyncReturns<string>, 'status' | 'stdout'> &
+  Partial<Pick<SpawnSyncReturns<string>, 'stderr'>>
 
 export const PREFLIGHT_HEADING = '## Path Preflight Notes'
 /** Notes appended to one worker brief (prompt-render budget; the tail is never a work/recall cut). */
@@ -170,4 +173,127 @@ export function listTrackedFiles(repoRoot: string, spawn: SpawnSyncText = spawnS
   })
   if (r.status !== 0 || typeof r.stdout !== 'string') return []
   return r.stdout.split('\n').filter(Boolean)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Cutover unwired deferral + worker pre-exit checks (COORD-AUTOMATION-UPGRADES: c).
+//
+// A dispatcher-run `worker-gate.sh --preflight` against a non-main `--target-branch` (a Wave-0/1 cutover
+// integration branch) defers the `check-unwired` ratchet: intra-cutover exports are wired by sibling streams
+// that land on the same branch. The gate honors the deferral ONLY under `--preflight`, outside merge gates, and
+// never against a `main` base — so `merge-stream.sh` (every main merge, and `--promote-main`'s single merge of
+// the integration branch) always enforces the strict 0-new-unwired ratchet.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `worker-gate.sh --preflight` flag that defers the unwired-export ratchet (env twin: `DEFER_UNWIRED_ENV=1`). */
+export const DEFER_UNWIRED_FLAG = '--defer-unwired'
+export const DEFER_UNWIRED_ENV = 'KOVO_GATE_DEFER_UNWIRED'
+/** Refs that name main (mirrored by worker-gate.sh's `DEFER_UNWIRED_MAIN_RE`). */
+const MAIN_REF_RE = /^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)?main$/
+
+/** True iff a preflight landing on `targetBranch` may defer check-unwired: a named, non-main integration ref. */
+export function deferUnwiredForTarget(targetBranch: string | null | undefined): boolean {
+  const ref = String(targetBranch ?? '').trim()
+  return ref !== '' && !MAIN_REF_RE.test(ref)
+}
+
+/** The gate env with the deferral set ('1') or REMOVED (so an ambient value never defers a main-targeted gate). */
+export function withUnwiredDeferEnv(
+  env: Record<string, string | undefined>,
+  defer: boolean,
+): Record<string, string | undefined> {
+  const out = { ...env }
+  if (defer) out[DEFER_UNWIRED_ENV] = '1'
+  else delete out[DEFER_UNWIRED_ENV]
+  return out
+}
+
+export const PRE_EXIT_HEADING =
+  '## Pre-exit checks (before you exit; auto-injected by scripts/dispatch-worker.mjs)'
+export const PROVENANCE_SCRIPT_REL = 'scripts/check-fix-provenance.ts'
+const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
+
+/** The concise pre-exit checklist appended to every implement worker's velocity preamble. */
+export function formatPreExitChecklist(): string {
+  return [
+    PRE_EXIT_HEADING,
+    `- Kernel diffs: every commit touching a \`${KERNEL_MANIFEST_REL}\` file needs a \`Fixes: <ID>\` trailer that ` +
+      'resolves in `plans/*.md` (same trailer block as Co-Authored-By). Before exiting run ' +
+      `\`node ${PROVENANCE_SCRIPT_REL} --base "\${KOVO_GATE_BASE_REF:-main}"\`; dispatch-worker re-runs it on ` +
+      'your commits after exit and logs PRE_EXIT_PROVENANCE_FAIL (a 15-minute kernel-review bounce).',
+    '- Unwired exports: every new export needs a live production caller — `node scripts/check-unwired.ts` must ' +
+      `pass. Only the dispatcher's preflight for a non-main \`--target-branch\` (cutover) defers it ` +
+      `(\`${DEFER_UNWIRED_FLAG}\`); \`--promote-main\` and every main merge enforce it strictly.`,
+  ].join('\n')
+}
+
+/** Outcome of the post-exit provenance re-check (`skipped`: no kernel file changed in `base..HEAD`). */
+export interface PreExitProvenance {
+  status: 'skipped' | 'pass' | 'fail'
+  kernelFiles: string[]
+  detail: string
+}
+
+const PROVENANCE_TAIL_LINES = 20
+const tailOf = (r: { stdout?: string | null; stderr?: string | null }): string =>
+  `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split('\n').slice(-PROVENANCE_TAIL_LINES).join('\n')
+
+/** Manifest kernel file set, or null when unreadable (the caller then fails closed: every changed file counts). */
+function readKernelFiles(worktree: string, readFile: (p: string) => string): Set<string> | null {
+  try {
+    const parsed = JSON.parse(readFile(`${worktree}/${KERNEL_MANIFEST_REL}`)) as { files?: unknown }
+    return Array.isArray(parsed.files) ? new Set(parsed.files.map(String)) : null
+  } catch {
+    return null // unreadable / malformed: fail closed below (check-fix-provenance then reports the manifest error)
+  }
+}
+
+/**
+ * Post-commit provenance re-check of `base..HEAD` in `worktree`: when any kernel-manifest file changed, run the
+ * repo's own `check-fix-provenance.ts` (this checkout's copy, `--root <worktree>`). A git failure is a `fail`.
+ */
+export function runPreExitProvenanceCheck({
+  worktree,
+  base,
+  spawn = spawnSync,
+  readFile = (p: string) => readFileSync(p, 'utf8'),
+}: {
+  worktree: string
+  base: string
+  spawn?: SpawnSyncText
+  readFile?: (p: string) => string
+}): PreExitProvenance {
+  const diff = spawn('git', ['-C', worktree, 'diff', '--name-only', `${base}..HEAD`], {
+    encoding: 'utf8',
+    maxBuffer: 64 << 20,
+  })
+  if (diff.status !== 0 || typeof diff.stdout !== 'string')
+    return {
+      status: 'fail',
+      kernelFiles: [],
+      detail: `git diff ${base}..HEAD failed (exit ${diff.status})`,
+    }
+  const changed = diff.stdout.split('\n').filter(Boolean)
+  const kernel = readKernelFiles(worktree, readFile)
+  const kernelFiles = kernel ? changed.filter(f => kernel.has(f)) : changed
+  if (kernelFiles.length === 0)
+    return { status: 'skipped', kernelFiles, detail: 'no kernel-manifest file changed' }
+  const script = fileURLToPath(new URL(`../${basename(PROVENANCE_SCRIPT_REL)}`, import.meta.url))
+  const r = spawn(process.execPath, [script, '--root', worktree, '--base', base], {
+    encoding: 'utf8',
+    maxBuffer: 64 << 20,
+    cwd: worktree,
+  })
+  return { status: r.status === 0 ? 'pass' : 'fail', kernelFiles, detail: tailOf(r) }
+}
+
+/** `PRE_EXIT_PROVENANCE_<STATUS> kernel=<n> base=<sha12>` (+ the check's output tail on FAIL). */
+export function formatPreExitProvenance(r: PreExitProvenance, base: string): string[] {
+  const head = `PRE_EXIT_PROVENANCE_${r.status.toUpperCase()} kernel=${r.kernelFiles.length} base=${base.slice(0, 12)}`
+  if (r.status === 'skipped') return [`${head} (${r.detail})`]
+  if (r.status === 'pass') return [head]
+  return [
+    `${head}: add a \`Fixes: <ID>\` trailer (resolving in plans/*.md) to each kernel commit before handoff`,
+    ...r.detail.split('\n').map(l => `  ${l}`),
+  ]
 }
