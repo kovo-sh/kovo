@@ -21,6 +21,7 @@ import type {
 } from '../../src/server/boundary/browser/scoped-browser-types.ts'
 import { listenDisposable } from '../helpers/disposable.ts'
 import type { DisposableListener } from '../helpers/disposable.ts'
+import { assertLayoutGates } from './_gates.ts'
 
 const NONCE = 'kovo_att_runtime_origin_fixture_0123456789'
 const SETTLED = 'kovo-binding-settled'
@@ -93,6 +94,7 @@ async function visit(
   const settled = page.waitForEvent('console', { predicate: m => m.text() === SETTLED })
   await page.goto(`${server.origin}${path}`)
   await settled
+  await assertLayoutGates(page, { label: `runtime-origin fixture ${path}` })
   return { snap: attestor.snapshot(), page }
 }
 
