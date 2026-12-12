@@ -40,6 +40,13 @@
   and confirms on main. Its asctime `Retry-After` variant confirms on main only on hosts west of UTC, so it is pinned at
   unit level (rejects in every TZ) rather than as a TZ-dependent corpus case.
 
+- Round 4 (fresh `claude-opus-5-5` session): APPROVE. The kernel diff only adds rejects; no new accept path or seam
+  change. Reviewer pin `bh100-review4-xff-spoof-arm-only-reset-rollover-fp` (confirms on main): the depleted rollover
+  where only the post-rollover spoofed arm carries a reset. That reset bounds the fresh window, not the drained
+  baseline window, so it must stay outside the rollover guard (baseline evidence only). It rejects as
+  `xff_missing_reset_evidence`. modernSaas cases are not pinnable in `pin-signatures/`, so `rejectedByOneOf` pins the
+  rejecter.
+
 ## Notes
 
 - The non-depleted variant of the shared-bucket rollover was already rejected: with a baseline of at least 3
