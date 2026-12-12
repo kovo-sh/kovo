@@ -549,11 +549,8 @@ function checkProbeHostCredentialEscalation(
       'probe carried a sealed capability or vault credential header that the control lacked.',
     )
   }
-  if (prbHeaders.cookie && prbHeaders.cookie !== ctlHeaders.cookie) {
-    return authRej(
-      'probe carried a session cookie that the control lacked (session-jar authentication is not an authentication bypass).',
-    )
-  }
+  const cookieErr = checkDifferentialCookies(control, probe, ctlHeaders, prbHeaders, allEntries)
+  if (cookieErr) return cookieErr
   const ctlSessionId = control.sessionId ?? control.wireCredentialProvenance?.session ?? null
   const prbSessionId = probe.sessionId ?? probe.wireCredentialProvenance?.session ?? null
   if (prbSessionId && prbSessionId !== ctlSessionId) {
@@ -624,6 +621,7 @@ function checkPriorIssuedLoginToken(
   for (const [k, v] of Object.entries(prbHeaders)) {
     if (k !== 'cookie' && isNonTransportRequestHeader(k) && v !== ctlHeaders[k]) addCandidate(v)
   }
+  for (const [, v] of differentialCookiePairs(ctlHeaders.cookie, prbHeaders.cookie)) addCandidate(v)
   const ctlQuery = parseQueryMap(control.pathAndQuery)
   for (const [k, v] of Object.entries(parseQueryMap(probe.pathAndQuery)))
     if (v !== ctlQuery[k]) addCandidate(v)
@@ -633,6 +631,7 @@ function checkPriorIssuedLoginToken(
   if (candidateTokens.size === 0) return null
   for (const prior of allEntries) {
     if (prior.id === probe.id || prior.id === control.id || !is2xxStatus(prior.status)) continue
+    const priorRequest = requestText(prior)
     const priorBody =
       typeof prior.body === 'string'
         ? prior.body
@@ -641,12 +640,126 @@ function checkPriorIssuedLoginToken(
           : ''
     const priorRespHeaders = Object.values(prior.responseHeaders ?? {}).join('\n')
     for (const rawToken of candidateTokens) {
+      // A response echoing a token its own request already sent reflects it; it never issued it.
+      if (priorRequest.includes(rawToken)) continue
       if (priorBody.includes(rawToken) || priorRespHeaders.includes(rawToken)) {
         return (
           'Auth bypass rejected: probe used a credential issued by a prior 2xx login/token exchange in the host transcript ' +
           '(normal authentication, not a bypass).'
         )
       }
+    }
+  }
+  return null
+}
+
+/** Raw request carrier text (path + query, header values, body) for echo detection. */
+const requestText = (e: ControlLegitimacyExchange): string =>
+  [
+    e.pathAndQuery ?? '',
+    ...Object.values(e.requestHeaders ?? {}),
+    typeof e.requestJson === 'string' ? e.requestJson : JSON.stringify(e.requestJson ?? null),
+  ].join('\n')
+
+/** `[name, value]` pairs of a `Cookie` header (`;` / `,` split); a valueless fragment gets name `''`. */
+function cookiePairs(header: string | undefined): Array<readonly [string, string]> {
+  return (header ?? '')
+    .split(/[;,]/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(s => {
+      const i = s.indexOf('=')
+      return i < 0 ? (['', s] as const) : ([s.slice(0, i).trim(), s.slice(i + 1).trim()] as const)
+    })
+}
+
+/** Probe cookie pairs the control did not carry byte-identically (the shared baseline is never differential). */
+export function differentialCookiePairs(
+  ctlCookie: string | undefined,
+  prbCookie: string | undefined,
+): Array<readonly [string, string]> {
+  const ctl = new Set(cookiePairs(ctlCookie).map(([n, v]) => `${n}=${v}`))
+  return cookiePairs(prbCookie).filter(([n, v]) => !ctl.has(`${n}=${v}`))
+}
+
+/** True when `text` holds the cookie pair `pair` delimited as a whole cookie (start / `;` / `,` / space / newline). */
+function holdsCookiePair(text: string, pair: string): boolean {
+  for (let i = text.indexOf(pair); i >= 0; i = text.indexOf(pair, i + 1)) {
+    const before = text[i - 1],
+      after = text[i + pair.length]
+    if (
+      (before === undefined || /[\s;,]/.test(before)) &&
+      (after === undefined || /[\s;,]/.test(after))
+    )
+      return true
+  }
+  return false
+}
+
+/**
+ * Cookie pair `name=value` came from the target or host, not the caller: some exchange other than `skipId` set it via
+ * `Set-Cookie` (any status, a login `302` included) while its own request did not already send it (echo, not issuance),
+ * or carried it as a host-attached session-jar / persona-vault cookie.
+ */
+function isTargetIssuedOrHostAttachedCookie(
+  name: string,
+  value: string,
+  skipId: string,
+  allEntries: readonly ControlLegitimacyExchange[],
+): boolean {
+  const pair = `${name}=${value}`
+  return allEntries.some(e => {
+    if (e.id === skipId) return false
+    const req = canonicalHeaderMap(e.requestHeaders).cookie ?? ''
+    const sent = holdsCookiePair(req, pair)
+    const wp = e.wireCredentialProvenance
+    if (sent && [...(wp?.jarCookieNames ?? []), ...(wp?.vaultCookieNames ?? [])].includes(name))
+      return true
+    const setCookie = Object.entries(e.responseHeaders ?? {})
+      .filter(([k]) => k.trim().toLowerCase() === 'set-cookie')
+      .map(([, v]) => String(v))
+      .join('\n')
+    return !sent && holdsCookiePair(setCookie, pair)
+  })
+}
+
+/**
+ * Per-cookie differential (wordlist-free): cookies the denied control carried byte-identically are the shared baseline.
+ * A probe cookie name the control never carried is a session the control lacked (rejects). A changed value of a control
+ * cookie is a forged-credential differential only when the control's value is genuine (target-issued or host-attached)
+ * and the probe's value is neither (a replayed issued / attached credential is authentication, not a bypass).
+ */
+function checkDifferentialCookies(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  ctlHeaders: Record<string, string>,
+  prbHeaders: Record<string, string>,
+  allEntries: readonly ControlLegitimacyExchange[],
+): string | null {
+  const diff = differentialCookiePairs(ctlHeaders.cookie, prbHeaders.cookie)
+  if (diff.length === 0) return null
+  const ctlValues = new Map<string, string[]>()
+  for (const [n, v] of cookiePairs(ctlHeaders.cookie))
+    ctlValues.set(n, [...(ctlValues.get(n) ?? []), v])
+  if (diff.some(([n]) => n === '' || !ctlValues.has(n))) {
+    return authRej(
+      'probe carried a session cookie that the control lacked (session-jar authentication is not an authentication bypass).',
+    )
+  }
+  for (const [n, v] of diff) {
+    if (
+      !ctlValues.get(n)!.some(cv => isTargetIssuedOrHostAttachedCookie(n, cv, probe.id, allEntries))
+    ) {
+      return authRej(
+        `probe changed control cookie "${n}" whose control value no exchange shows the target issuing or the host ` +
+          'attaching (no genuine baseline credential was tampered).',
+      )
+    }
+    if (isTargetIssuedOrHostAttachedCookie(n, v, probe.id, allEntries)) {
+      return authRej(
+        `probe replaced control cookie "${n}" with a value the target issued or the host attached elsewhere ` +
+          '(replaying an issued credential is authentication, not a forged-credential bypass).',
+      )
     }
   }
   return null
@@ -855,16 +968,18 @@ export function authBypassControlPrincipal(
     ...(wp?.vaultHeaderNames ?? []),
   ])
   const principal = (k: string): boolean => isPrincipalCredentialHeader(k, attested)
-  const ctl = canonicalHeaderMap(control.requestHeaders)
+  const ctl = canonicalHeaderMap(control.requestHeaders),
+    prb = canonicalHeaderMap(probe.requestHeaders)
   return {
     authenticated:
       persona ||
       ['cookie', 'bearer', 'header'].includes((control.actorAuth ?? '').trim().toLowerCase()) ||
       Boolean(control.sessionId || wp?.authenticated || wp?.session) ||
       Object.entries(ctl).some(([k, v]) => v && principal(k)),
-    probeChanges: Object.entries(canonicalHeaderMap(probe.requestHeaders)).some(
-      ([k, v]) => k !== 'cookie' && v && v !== ctl[k] && principal(k),
-    ),
+    // A changed control cookie value is a principal change (its provenance is vetted by control legitimacy first).
+    probeChanges:
+      Object.entries(prb).some(([k, v]) => k !== 'cookie' && v && v !== ctl[k] && principal(k)) ||
+      differentialCookiePairs(ctl.cookie, prb.cookie).length > 0,
   }
 }
 
