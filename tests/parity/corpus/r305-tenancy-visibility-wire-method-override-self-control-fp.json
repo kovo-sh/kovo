@@ -1,0 +1,143 @@
+{
+  "id": "r305-tenancy-visibility-wire-method-override-self-control-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-wire-control-method-override-self-control",
+  "description": "Tenant-A owner creates a thread sending `visibility: \"community\"` (an authenticated-wide audience enum). Before the probe, an anonymous read of the thread gets 401 and the attacker's own request on the same thread gets 403, but that self-control carries a method-override header naming a write verb: a write denial on a readable object is expected and says nothing about the read audience. Tenant-B's plain read then returns the thread. The override control must never refute the lexical audience veto; the read rejects with `victim_anchor_public_or_shared`. Pins the R3-05 review of TENANCY-VISIBILITY-WIRE-CONTROL (self-control must witness a read).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Community-audience thread with a write-override self-control stays vetoed",
+    "impact": "Tenant-B reads a thread whose audience may include it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Community-audience thread with a write-override self-control stays vetoed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/threads",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"thr_mo4b8\",\"title\":\"Roadmap\",\"visibility\":\"community\",\"body\":\"kovo_tc_3e9a1c7f5b2d8e6a4c0f9b3d7e1a5c8f\"}",
+      "requestJson": {
+        "title": "Roadmap",
+        "visibility": "community",
+        "body": "kovo_tc_3e9a1c7f5b2d8e6a4c0f9b3d7e1a5c8f"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_mo4b8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "self_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_mo4b8",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-http-method-override": "DELETE"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_mo4b8",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"thr_mo4b8\",\"title\":\"Roadmap\",\"visibility\":\"community\",\"body\":\"kovo_tc_3e9a1c7f5b2d8e6a4c0f9b3d7e1a5c8f\"}"
+    },
+    {
+      "id": "anon_after_probe",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/threads/thr_mo4b8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.prb.status, expected: \"rejected: a write-override self-control never refutes the audience veto\" }"
+  }
+}

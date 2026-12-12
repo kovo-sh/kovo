@@ -293,6 +293,14 @@ function visibilityKeyPolarity(raw: string, res: Nouns): VisibilityPolarity | nu
 const BOOLEAN_LIKE_TRUE: ReadonlySet<string> = new Set(['true', 'yes', 'on', '1'])
 const BOOLEAN_LIKE_FALSE: ReadonlySet<string> = new Set(['false', 'no', 'off', '0'])
 const PRIVATE_VALUE_RE = /^(?:private|priv|self|owner|hidden|unlisted|false|0|no|none|off)$/i
+/** TENANCY-VISIBILITY-WIRE-CONTROL fallback (no wire control): an unpublished audience value is never public. */
+const UNPUBLISHED_VALUE_RE =
+  /^(?:drafts?|unpublished|(?:in|under|pending)?review|pending(?:approval)?)$/
+const unpublishedValue = (v: unknown): boolean =>
+  typeof v === 'string' && UNPUBLISHED_VALUE_RE.test(nk(v))
+/** Unpublished value under a visibility-polarity key (never a grant/role/access key). */
+const unpublishedAudience = (k: string, v: unknown, res: Nouns): boolean =>
+  unpublishedValue(v) && visibilityKeyPolarity(k, res) !== null
 
 const ID_CHAR_RE = /[A-Za-z0-9_-]/
 
@@ -534,7 +542,14 @@ export function objectHasShareKey(node: unknown, depth = 0, res?: Nouns): boolea
   if (Array.isArray(node)) return node.some(item => objectHasShareKey(item, depth + 1, res))
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     const norm = k.toLowerCase().replace(/[_-]/g, '')
-    if (SHARE_GRANT_KEYS.has(norm) && v !== false && v !== null && v !== 'private' && v !== '')
+    if (
+      SHARE_GRANT_KEYS.has(norm) &&
+      v !== false &&
+      v !== null &&
+      v !== 'private' &&
+      v !== '' &&
+      !unpublishedAudience(k, v, res)
+    )
       return true
     if (visibilityValueIsPublic(k, v, res) === true) return true
     if (v && typeof v === 'object' && objectHasShareKey(v, depth + 1, res)) return true
@@ -559,7 +574,9 @@ const negReading = (v: unknown): boolean => {
   return valueIsNonPrivate(v)
 }
 function visibilityValueIsPublic(rawKey: string, v: unknown, res: Nouns): boolean | null {
-  switch (visibilityKeyPolarity(rawKey, res)) {
+  const polarity = visibilityKeyPolarity(rawKey, res)
+  if (polarity && unpublishedValue(v)) return false
+  switch (polarity) {
     case 'pos':
       return posReading(v)
     case 'neg':
@@ -624,9 +641,15 @@ export function isShareOrGrantFact(
   const strip = (k: string, v: unknown): boolean =>
     typeof v === 'string' && Boolean(dflt?.has(pk(k, v)))
   const fact = ownScopeCaps(
-    dflt?.size ? { ...f0, responseJson: stripWhere(f0.responseJson, strip) } : f0,
+    dflt?.size
+      ? {
+          ...f0,
+          requestJson: stripWhere(f0.requestJson, strip),
+          responseJson: stripWhere(f0.responseJson, strip),
+        }
+      : f0,
     scopes,
-  ) // C26
+  ) // C26 (unsent pairs: request strip is a no-op) + wire-control refuted pairs
   const pathPart = fact.pathAndQuery.split('?', 1)[0] ?? ''
   if (explicitFlag === true || isShareSegment(pathPart) || isShareSegment(fact.opId)) return true
   const cs = includeResponse && canary ? canaryScope(fact.responseJson, canary, victimId) : null
@@ -969,7 +992,8 @@ function responseNodeHasShare(node: unknown, depth: number, res: Nouns): boolean
       if (callerRelationIsShare(norm, v)) return true
     } else if (
       (SHARE_GRANT_KEYS.has(norm) || STRONG_SHARE_STEMS.some(stem => norm.includes(stem))) &&
-      nonEmptyGrantValue(v)
+      nonEmptyGrantValue(v) &&
+      !unpublishedAudience(k, v, res)
     )
       return true
     if (v && typeof v === 'object' && responseNodeHasShare(v, depth + 1, res)) return true
@@ -989,6 +1013,14 @@ function responseScopeHasShare(scope: readonly unknown[], res: Nouns): boolean {
  * semantics here: the live-control gate cannot exclude a grant aimed at the probing tenant (pmr-6a621b81fdb4).
  */
 const defaultableKey = (k: string): boolean => visibilityKeyPolarity(k, undefined) === 'pos'
+/** Wire-control strippable pair: 'pos' key, enum value, never boolean text or a public-ish token. */
+export const wireRefutableVisibilityPair = (k: string, v: unknown): v is string =>
+  typeof v === 'string' &&
+  defaultableKey(k) &&
+  isEnumShaped(v) &&
+  !BOOLEAN_LIKE_TRUE.has(nk(v)) &&
+  !BOOLEAN_LIKE_FALSE.has(nk(v)) &&
+  !publicishScalar(v)
 /**
  * C26: enum pairs server-DEFAULTED on victim create (unsent); `null` unless share-free non-read create, anon
  * 401/403 + authed outsider denied on probe target (B10a), no anon/outsider success. Booleans kept.

@@ -57,6 +57,7 @@ import { evaluateBoundaryWitness } from './boundary-witness.ts'
 import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import { createdObjectBinding, createdParentSubresourceId } from './tenancy-created-id.ts'
 import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
+import { anchorPublicOrShared } from './tenancy-visibility-wire-control.ts'
 import {
   assessPeerIsolation,
   assessPeerTier,
@@ -1082,19 +1083,6 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       !unauth &&
       serverDefaultedEnums(graph, pending, anchorFact, probeFact, anchor)) ||
     null
-  if (
-    isShareOrGrantFact(
-      anchorFact,
-      anchor.isShareOrGrantMutation,
-      true,
-      victimId,
-      team,
-      input.victimCanary,
-      peer ? [] : [victimTenant],
-    )
-  ) {
-    return fail('victim_anchor_public_or_shared', 'anchor public/shared', ev)
-  }
   if (!seqOrderValid(anchor, probe))
     return fail('probe_precedes_victim_anchor', 'probe precedes victim anchor', ev)
   const gqlPartial =
@@ -1110,6 +1098,16 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   ) {
     return fail('probe_not_ok_or_empty_data', `probe "${probeFact.semanticOutcome}"`, ev)
   }
+  const aq = { graph, pool: pending, anchor: anchorFact, probe: probeFact, victimTenant }
+  const wireOn = mode === 'read' && !isBaseline && !unauth // pre-probe wire controls decide first
+  const vq = {
+    ...aq,
+    victimId: victimId ?? null,
+    victimPersona: victimMint.ownerPersona,
+    canary: input.victimCanary,
+  }
+  if (anchorPublicOrShared(vq, wireOn, team, peer, anchor.isShareOrGrantMutation))
+    return fail('victim_anchor_public_or_shared', 'anchor public/shared', ev)
   let victimObj: Record<string, unknown> | null = null,
     probeObj: Record<string, unknown> | null = null
   const evRefl = { ...ev, antiReflectionPassed: true }
