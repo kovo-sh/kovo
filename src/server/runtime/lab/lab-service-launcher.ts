@@ -92,11 +92,26 @@ export interface LaunchedLabPlanService {
 export type LabServiceLaunchError =
   | { readonly kind: 'image_missing'; readonly service: string }
   | { readonly kind: 'scratch_untrusted'; readonly scratchDir: string; readonly reason: string }
-  | { readonly kind: 'env_rejected'; readonly service: string; readonly key: string; readonly reason: string }
+  | {
+      readonly kind: 'env_rejected'
+      readonly service: string
+      readonly key: string
+      readonly reason: string
+    }
   | { readonly kind: 'config_volume_rejected'; readonly service: string; readonly path: string }
-  | { readonly kind: 'engine_failed'; readonly service: string; readonly step: string; readonly message: string }
+  | {
+      readonly kind: 'engine_failed'
+      readonly service: string
+      readonly step: string
+      readonly message: string
+    }
   | { readonly kind: 'write_ahead_failed'; readonly service: string; readonly message: string }
-  | { readonly kind: 'not_ready'; readonly service: string; readonly port: number; readonly cause: string }
+  | {
+      readonly kind: 'not_ready'
+      readonly service: string
+      readonly port: number
+      readonly cause: string
+    }
 
 export type LabServiceLaunchResult =
   | { readonly ok: true; readonly services: readonly LaunchedLabPlanService[] }
@@ -152,7 +167,9 @@ export function supervisorLaunchLedger(
       if (!supervisor.isBooting(runId)) throw new Error(`run ${runId} holds no boot claim`)
       const record = readLabRunRecord(supervisor.stateDir, runId)
       if (record === null || record.pid !== supervisor.ownerPid) {
-        throw new Error(`run ${runId} write-ahead record is missing or not owned by pid ${supervisor.ownerPid}`)
+        throw new Error(
+          `run ${runId} write-ahead record is missing or not owned by pid ${supervisor.ownerPid}`,
+        )
       }
       if (record.containerNames.includes(containerName)) return
       writeLabRunRecord(supervisor.stateDir, {
@@ -165,8 +182,16 @@ export function supervisorLaunchLedger(
 
 /** Deterministic per-run container name for a plan service (a valid engine object name). */
 export function labPlanContainerName(runId: string, service: string): string {
-  const run = validateLabRunId(runId).replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'run'
-  const svc = service.replace(/[^a-z0-9]/gi, '').slice(0, 20).toLowerCase() || 'svc'
+  const run =
+    validateLabRunId(runId)
+      .replace(/[^a-z0-9]/gi, '')
+      .slice(0, 12)
+      .toLowerCase() || 'run'
+  const svc =
+    service
+      .replace(/[^a-z0-9]/gi, '')
+      .slice(0, 20)
+      .toLowerCase() || 'svc'
   const digest = createHash('sha256').update(`${runId}\0${service}`).digest('hex').slice(0, 8)
   return `kovo-lab-${run}-${svc}-${digest}`
 }
@@ -189,7 +214,10 @@ function assertOwnerOnlyScratch(scratchDir: string): void {
 }
 
 /** Synthetic lab env first, plan env after (the plan wins), each pair validated for the line-based env-file format. */
-function serviceEnvLines(service: LabServiceSpec, planEnv: Readonly<Record<string, string>>): string {
+function serviceEnvLines(
+  service: LabServiceSpec,
+  planEnv: Readonly<Record<string, string>>,
+): string {
   const env: Record<string, string> = { KOVO_LAB: '1' }
   if (service.internalPort !== undefined) {
     env.PORT = String(service.internalPort)
@@ -210,8 +238,8 @@ function serviceEnvLines(service: LabServiceSpec, planEnv: Readonly<Record<strin
   return lines.join('')
 }
 
-/** Create the `0600` env file exclusively (`wx`: never follows or reuses an existing path). */
-function writeEnvFile(path: string, body: string): void {
+/** Exclusive `0600` create (`wx`: never follows or reuses an existing path) for secret-bearing lab files. */
+export function writeOwnerOnlyFile(path: string, body: string): void {
   const fd = openSync(path, 'wx', 0o600)
   try {
     writeSync(fd, body)
@@ -228,7 +256,9 @@ function serviceCommand(service: LabServiceSpec): { entrypoint: string | null; c
   else if (typeof raw === 'string' && raw.trim()) cmd = ['sh', '-c', raw.trim()]
   const entry = service.entrypoint
   if (Array.isArray(entry)) {
-    return entry.length === 0 ? { entrypoint: null, cmd } : { entrypoint: entry[0], cmd: [...entry.slice(1), ...cmd] }
+    return entry.length === 0
+      ? { entrypoint: null, cmd }
+      : { entrypoint: entry[0], cmd: [...entry.slice(1), ...cmd] }
   }
   return { entrypoint: typeof entry === 'string' && entry.trim() ? entry.trim() : null, cmd }
 }
@@ -255,18 +285,23 @@ async function configVolumeTmpfs(
   user: string,
   signal: AbortSignal,
 ): Promise<string[]> {
-  const out = await engineStep(ports, service.name, 'image inspect', [
-    'image',
-    'inspect',
-    '--format',
-    '{{json .Config.Volumes}}',
-    image,
-  ], signal)
+  const out = await engineStep(
+    ports,
+    service.name,
+    'image inspect',
+    ['image', 'inspect', '--format', '{{json .Config.Volumes}}', image],
+    signal,
+  )
   let parsed: unknown
   try {
     parsed = JSON.parse(out.trim() || 'null')
   } catch (err) {
-    throw new LaunchRefused({ kind: 'engine_failed', service: service.name, step: 'image inspect', message: messageOf(err) })
+    throw new LaunchRefused({
+      kind: 'engine_failed',
+      service: service.name,
+      step: 'image inspect',
+      message: messageOf(err),
+    })
   }
   if (parsed === null) return []
   if (typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -294,7 +329,11 @@ async function configVolumeTmpfs(
 }
 
 function labelArgs(input: LabServiceLaunchInput, service: string): string[] {
-  const labels = [`${LAB_LABELS.lab}=1`, `${LAB_LABELS.run}=${input.runId}`, `${LAB_LABELS.service}=${service}`]
+  const labels = [
+    `${LAB_LABELS.lab}=1`,
+    `${LAB_LABELS.run}=${input.runId}`,
+    `${LAB_LABELS.service}=${service}`,
+  ]
   for (const [key, value] of Object.entries(input.ownerLabels)) {
     if (!/^dev\.kovo\.[a-z-]{1,32}$/.test(key) || !SAFE_LABEL_VALUE.test(value)) continue
     labels.push(`${key}=${value}`)
@@ -370,7 +409,12 @@ async function awaitTcpReady(
     probes += 1
     const probe = await ports.readiness.tcpProbe(service.name, port, input.probe.timeoutMs)
     if (!probe.ok) {
-      throw new LaunchRefused({ kind: 'not_ready', service: service.name, port, cause: `mux_${probe.error.kind}` })
+      throw new LaunchRefused({
+        kind: 'not_ready',
+        service: service.name,
+        port,
+        cause: `mux_${probe.error.kind}`,
+      })
     }
     if (probe.reachable) return { kind: 'tcp_ready', port, probes }
     cause = probe.code
@@ -380,7 +424,12 @@ async function awaitTcpReady(
       break
     }
   }
-  throw new LaunchRefused({ kind: 'not_ready', service: service.name, port, cause: `aborted_after_${cause}` })
+  throw new LaunchRefused({
+    kind: 'not_ready',
+    service: service.name,
+    port,
+    cause: `aborted_after_${cause}`,
+  })
 }
 
 async function launchOne(
@@ -406,9 +455,13 @@ async function launchOne(
   try {
     ports.ledger.writeAhead(input.runId, containerName)
   } catch (err) {
-    throw new LaunchRefused({ kind: 'write_ahead_failed', service: service.name, message: messageOf(err) })
+    throw new LaunchRefused({
+      kind: 'write_ahead_failed',
+      service: service.name,
+      message: messageOf(err),
+    })
   }
-  writeEnvFile(envFile, envBody)
+  writeOwnerOnlyFile(envFile, envBody)
   let containerId: string
   try {
     containerId = (await engineStep(ports, service.name, 'run', argv, input.signal)).trim()
@@ -416,7 +469,13 @@ async function launchOne(
     // The engine CLI read the file while parsing argv; the secret-bearing env never outlives the call.
     unlinkSync(envFile)
   }
-  const record = { service: service.name, containerName, containerId, image, configVolumeTmpfs: tmpfs }
+  const record = {
+    service: service.name,
+    containerName,
+    containerId,
+    image,
+    configVolumeTmpfs: tmpfs,
+  }
   // Started containers are reported even when readiness fails, so the caller's teardown sees every one of them.
   launched.push({ ...record, readiness: { kind: 'unconfirmed' } })
   const readiness = await awaitTcpReady(ports, input, service)

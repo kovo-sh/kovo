@@ -20,15 +20,12 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import {
   chmodSync,
-  closeSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   renameSync,
   rmSync,
   unlinkSync,
-  writeSync,
 } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -40,13 +37,17 @@ import { resolveKovoPaths } from '../../core/config/kovo-paths.ts'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import { LAB_STDIO_MUX_MAX_FRAME_BYTES } from '../../run-safety-budgets.ts'
 import { listenDisposable } from '../disposable-handles.ts'
-import { closeForwarderBounded, trackForwarderSockets } from '../sandbox/container-supervisor-reaper.ts'
+import {
+  closeForwarderBounded,
+  trackForwarderSockets,
+} from '../sandbox/container-supervisor-reaper.ts'
 import { spawnEngineArgv } from './container-engine-runner.ts'
 import { describeLabExtTransportError, openLabExtTransport } from './lab-ext-transport.ts'
 import type { LabExtService, LabExtTransport } from './lab-ext-transport.ts'
 import { validateLabRunId } from './lab-proxy-relay.ts'
 import { createLabSocketDir, probeAndCleanupStaleUnixSocket } from './lab-socket-dir.ts'
 import type { LabSocketDir } from './lab-socket-dir.ts'
+import { writeOwnerOnlyFile } from './lab-service-launcher.ts'
 import { LabStdioMuxBridge } from './lab-stdio-mux.ts'
 import type { LabStdioMuxBridgeOptions } from './lab-stdio-mux.ts'
 
@@ -117,7 +118,8 @@ function assertOwnerOnly(path: string, kind: 'directory' | 'file'): void {
   const typeOk = kind === 'directory' ? st.isDirectory() : st.isFile()
   if (st.isSymbolicLink() || !typeOk) throw new Error(`lab bridge: ${path} is not a real ${kind}`)
   const uid = typeof process.getuid === 'function' ? process.getuid() : null
-  if (uid !== null && st.uid !== uid) throw new Error(`lab bridge: ${path} is owned by uid ${st.uid}`)
+  if (uid !== null && st.uid !== uid)
+    throw new Error(`lab bridge: ${path} is owned by uid ${st.uid}`)
   if ((st.mode & 0o077) !== 0) {
     throw new Error(`lab bridge: ${path} mode 0${(st.mode & 0o777).toString(8)} is not owner-only`)
   }
@@ -126,19 +128,10 @@ function assertOwnerOnly(path: string, kind: 'directory' | 'file'): void {
 function ensureOwnerOnlyDir(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 })
   const st = lstatSync(path)
-  if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`lab bridge: ${path} is not a real directory`)
+  if (st.isSymbolicLink() || !st.isDirectory())
+    throw new Error(`lab bridge: ${path} is not a real directory`)
   chmodSync(path, 0o700)
   assertOwnerOnly(path, 'directory')
-}
-
-/** Exclusive `0600` create (never follows or reuses an existing path). */
-function writeOwnerOnlyFile(path: string, body: string): void {
-  const fd = openSync(path, 'wx', 0o600)
-  try {
-    writeSync(fd, body)
-  } finally {
-    closeSync(fd)
-  }
 }
 
 function readOwnerOnlyFile(path: string): string {
@@ -188,7 +181,9 @@ function bearerMatches(header: string | undefined, token: Buffer): 'ok' | 'missi
   return presented.length === token.length && timingSafeEqual(presented, token) ? 'ok' : 'mismatch'
 }
 
-type ControlBody = { ok: true; body: Record<string, unknown> } | { ok: false; status: number; code: string }
+type ControlBody =
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; status: number; code: string }
 
 function readControlBody(req: IncomingMessage, labId: string): Promise<ControlBody> {
   return new Promise(resolve => {
@@ -268,7 +263,11 @@ class HostLabBridgeDaemon implements LabBridgeDaemon {
       void init.parts.bridge.routeIngress(socket).then(routed => {
         if (routed.ok) return
         const code = routed.error.kind === 'relay_refused' ? routed.error.code : routed.error.kind
-        daemonEvents.publish({ kind: 'ingress_refused', labId, code } satisfies LabBridgeDaemonEvent)
+        daemonEvents.publish({
+          kind: 'ingress_refused',
+          labId,
+          code,
+        } satisfies LabBridgeDaemonEvent)
       })
     }
   }
@@ -304,7 +303,8 @@ class HostLabBridgeDaemon implements LabBridgeDaemon {
       await step('descriptor', () => rmSync(this.descriptorPath, { force: true }))
       await step('control dir', () => this.#socketDir.remove())
       this.#settleClosed()
-      if (failures.length > 0) throw new Error(`lab bridge ${this.descriptor.labId} close: ${failures.join('; ')}`)
+      if (failures.length > 0)
+        throw new Error(`lab bridge ${this.descriptor.labId} close: ${failures.join('; ')}`)
     })()
     return this.#closing
   }
@@ -313,7 +313,11 @@ class HostLabBridgeDaemon implements LabBridgeDaemon {
     const { labId } = this.descriptor
     const auth = bearerMatches(req.headers.authorization, this.#token)
     if (auth !== 'ok') {
-      daemonEvents.publish({ kind: 'auth_refused', labId, reason: auth } satisfies LabBridgeDaemonEvent)
+      daemonEvents.publish({
+        kind: 'auth_refused',
+        labId,
+        reason: auth,
+      } satisfies LabBridgeDaemonEvent)
       req.resume()
       return reply(res, 401, { ok: false, code: 'unauthorized' })
     }
@@ -323,11 +327,17 @@ class HostLabBridgeDaemon implements LabBridgeDaemon {
     const { bridge } = this.#parts
     switch (route) {
       case 'GET /status':
-        return reply(res, 200, { ok: true, labId, bridge: bridge.stats(), ext: this.#extEndpoints() })
+        return reply(res, 200, {
+          ok: true,
+          labId,
+          bridge: bridge.stats(),
+          ext: this.#extEndpoints(),
+        })
       case 'POST /retarget': {
         const host = stringField(body.body, 'host')
         const port = intField(body.body, 'port')
-        if (host === null || port === null) return reply(res, 400, { ok: false, code: 'bad_request' })
+        if (host === null || port === null)
+          return reply(res, 400, { ok: false, code: 'bad_request' })
         const result = await bridge.retarget(host, port)
         return reply(res, result.ok ? 200 : 409, { ...result })
       }
@@ -363,11 +373,19 @@ class HostLabBridgeDaemon implements LabBridgeDaemon {
  * Take ownership of `parts` and publish the authenticated control socket. The ext transport is bound into the bridge
  * (`OPEN_EXT`) and the forwarder's connections are routed over `OPEN_INGRESS`; everything closes with the daemon.
  */
-export async function startLabBridgeDaemon(input: StartLabBridgeDaemonInput): Promise<LabBridgeDaemon> {
+export async function startLabBridgeDaemon(
+  input: StartLabBridgeDaemonInput,
+): Promise<LabBridgeDaemon> {
   const labId = validateLabRunId(input.labId)
   const forwarderAddress = input.parts.forwarder.address()
-  if (!input.parts.forwarder.listening || forwarderAddress === null || typeof forwarderAddress === 'string') {
-    throw new Error('lab bridge: the forwarder must be pre-bound to a loopback TCP port before the daemon starts')
+  if (
+    !input.parts.forwarder.listening ||
+    forwarderAddress === null ||
+    typeof forwarderAddress === 'string'
+  ) {
+    throw new Error(
+      'lab bridge: the forwarder must be pre-bound to a loopback TCP port before the daemon starts',
+    )
   }
   const base = labBridgeBaseDir(input.env)
   ensureOwnerOnlyDir(base)
@@ -385,7 +403,13 @@ export async function startLabBridgeDaemon(input: StartLabBridgeDaemonInput): Pr
     tokenPath,
     forwarderPort: forwarderAddress.port,
   }
-  const daemon = new HostLabBridgeDaemon({ descriptor, descriptorPath, parts: input.parts, token, socketDir })
+  const daemon = new HostLabBridgeDaemon({
+    descriptor,
+    descriptorPath,
+    parts: input.parts,
+    token,
+    socketDir,
+  })
   input.host.defer(() => daemon.close())
   writeOwnerOnlyFile(tokenPath, token.toString('utf8'))
   input.parts.bridge.attachExtHost(input.parts.ext)
@@ -441,7 +465,8 @@ export async function bootLabBridgeDaemon(
     { ...env },
   )
   const { stdout, stdin } = relay.child
-  if (stdout === null || stdin === null) throw new Error('lab bridge: relay attach has no stdio pipes')
+  if (stdout === null || stdin === null)
+    throw new Error('lab bridge: relay attach has no stdio pipes')
   const attached = await bridge.attach({ input: stdout, output: stdin }, config.attachSignal)
   if (!attached.ok) throw new Error(`lab bridge: relay attach failed (${attached.error.kind})`)
   return startLabBridgeDaemon({
@@ -483,7 +508,9 @@ export function requestLabBridgeControl(input: {
         res.on('data', (chunk: Buffer) => {
           bytes += chunk.length
           if (bytes > LAB_STDIO_MUX_MAX_FRAME_BYTES) {
-            res.destroy(new Error(`lab bridge: control reply exceeds ${LAB_STDIO_MUX_MAX_FRAME_BYTES} bytes`))
+            res.destroy(
+              new Error(`lab bridge: control reply exceeds ${LAB_STDIO_MUX_MAX_FRAME_BYTES} bytes`),
+            )
             return
           }
           chunks.push(chunk)
@@ -491,7 +518,10 @@ export function requestLabBridgeControl(input: {
         res.once('error', reject)
         res.once('end', () => {
           try {
-            resolve({ status: res.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+            resolve({
+              status: res.statusCode ?? 0,
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+            })
           } catch (err) {
             reject(err)
           }
