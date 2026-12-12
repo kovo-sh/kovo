@@ -78,6 +78,7 @@
     "src/server/kernel/oracles/tenancy-location-id.ts",
     "src/server/kernel/oracles/tenancy-peer-binding.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+    "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
     "src/server/kernel/oracles/tenancy-probe-window.ts",
     "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
@@ -1414,6 +1415,18 @@
         "assessUnauthPrivateWitness"
       ],
       "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
