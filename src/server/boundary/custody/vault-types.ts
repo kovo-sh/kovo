@@ -125,6 +125,9 @@ export interface ResolvedPersona {
   sessionMtimeMs?: number | undefined
   sessionIno?: number | undefined
   session?: MintedPersonaSession | null
-  /** Operator-supplied extra headers sent alongside a static persona's primary credential (0600 `.headers` sidecar). */
+  /**
+   * Operator-supplied extra headers (0600 `.headers` sidecar): literal values beside a static persona's primary
+   * credential; for a login persona, `$ref(capture:...)` templates resolved against the live session at frame time.
+   */
   extraHeaders?: Record<string, string>
 }
