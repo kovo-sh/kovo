@@ -113,7 +113,7 @@ export const LAB_PATHS = {
   proxyPrefix: LAB_PROXY_DIR_PREFIX,
 } as const
 
-export const FORBIDDEN_ENV_KEYS = new Set([
+const FORBIDDEN_ENV_KEYS: ReadonlySet<string> = new Set([
   'LD_PRELOAD',
   'LD_LIBRARY_PATH',
   'LD_AUDIT',
@@ -135,6 +135,19 @@ export const FORBIDDEN_ENV_KEYS = new Set([
   'HOSTALIASES',
   'OPENSSL_CONF',
 ])
+
+/**
+ * The only admitted `NODE_OPTIONS` shape: numeric V8 heap-sizing flags. Module preloading (`--require` / `--import` /
+ * `--loader`), `--eval`, the inspector, and config-file flags never reach a lab container.
+ */
+const NODE_OPTIONS_HEAP_SIZING_ONLY =
+  /^--max-(?:old|semi)-space-size=[0-9]+(?:\s+--max-(?:old|semi)-space-size=[0-9]+)*$/
+
+/** True when `key=value` must never reach a lab container ({@link FORBIDDEN_ENV_KEYS}, bar heap-only `NODE_OPTIONS`). */
+export function isForbiddenLabEnvEntry(key: string, value: string): boolean {
+  if (!FORBIDDEN_ENV_KEYS.has(key)) return false
+  return !(key === 'NODE_OPTIONS' && NODE_OPTIONS_HEAP_SIZING_ONLY.test(value))
+}
 
 export const FORBIDDEN_COMPOSE_KEYS = new Set([
   'privileged',
@@ -194,14 +207,20 @@ export function assertSafeLabImageReference(image: unknown, context = 'lab conta
 
 export function validateEnvMap(env: Record<string, string> | undefined, context: string): void {
   if (!env) return
-  for (const key of Object.keys(env)) {
+  for (const [key, value] of Object.entries(env)) {
     if (!SAFE_ENV_KEY.test(key)) {
       throw new Error(
         `Unsafe environment variable key "${key}" rejected in ${context}: must match ${SAFE_ENV_KEY.source}.`,
       )
     }
-    if (FORBIDDEN_ENV_KEYS.has(key)) {
-      throw new Error(`Forbidden unsafe environment variable key "${key}" rejected in ${context}.`)
+    if (isForbiddenLabEnvEntry(key, String(value))) {
+      const hint =
+        key === 'NODE_OPTIONS'
+          ? ' (only numeric --max-old-space-size / --max-semi-space-size flags are admitted)'
+          : ''
+      throw new Error(
+        `Forbidden unsafe environment variable key "${key}" rejected in ${context}${hint}.`,
+      )
     }
   }
 }
@@ -210,7 +229,8 @@ const SAFE_NAMED_VOLUME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 /** Absolute container path: plain segments only, so it can never inject `--mount` CSV fields (`,` / `=`). */
 const SAFE_VOLUME_TARGET = /^(?:\/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}){1,16}$/
 /**
- * Container system mount points a stack volume may never shadow (the lab owns `/tmp` and `/app`). `/etc` itself is
+ * Container system mount points a stack volume may never shadow (the lab owns `/tmp` and `/app`; only a
+ * data dir below the `/usr/src/app` image `WORKDIR` is admitted under `/usr`). `/etc` itself is
  * reserved but an application config directory below it (`/etc/<app>`) is admitted, except the engine-managed and
  * account-database files a volume would shadow.
  */
@@ -242,6 +262,16 @@ const RESERVED_ETC_ENTRIES: ReadonlySet<string> = new Set([
   'sudoers.d',
 ])
 
+/**
+ * A data directory BELOW the conventional `/usr/src/app` image `WORKDIR` (`/usr/src/app/<dir>...`): the rest of
+ * `/usr` stays reserved, and `/usr/src/app` itself is never shadowed (it holds the image's application code).
+ */
+function isWorkdirDataTarget(segments: readonly string[]): boolean {
+  return (
+    segments.length >= 4 && segments[0] === 'usr' && segments[1] === 'src' && segments[2] === 'app'
+  )
+}
+
 /** Fail-closed admission of one stack-private named volume mount (never a host path, never `/` or a system root). */
 export function assertSafeLabNamedVolumeMount(
   mount: LabNamedVolumeMount,
@@ -257,7 +287,7 @@ export function assertSafeLabNamedVolumeMount(
   if (
     !SAFE_VOLUME_TARGET.test(mount.target) ||
     segments.some(segment => segment === '.' || segment === '..') ||
-    RESERVED_VOLUME_TARGET_ROOTS.has(segments[0] ?? '') ||
+    (RESERVED_VOLUME_TARGET_ROOTS.has(segments[0] ?? '') && !isWorkdirDataTarget(segments)) ||
     (segments[0] === 'etc' &&
       (segments.length < 2 || RESERVED_ETC_ENTRIES.has(segments[1] ?? ''))) ||
     (segments[0] === 'var' && segments[1] === 'run')

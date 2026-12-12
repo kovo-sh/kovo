@@ -2,11 +2,12 @@
  * Rung-1 (<5s, $0) create-vs-update policy parity through the real prove settlement (`createSeamScanRuntime` ->
  * prove host -> `shapeMassAssign` -> untouched `authority_twin_mass_assign` kernel) against one 127.0.0.1 app whose
  * create path refuses a restricted attribute (403) for a low-privilege member:
- *   - vuln app: the update path persists the same restricted attribute; the create denial (`capabilityDenied`, a
- *     non-probe operation) replayed byte-identical after the update is granted (`capabilityGranted`), so the
- *     `capability_unlock` premise binds the create denial to the update probe and the round confirms;
- *   - clean twin: BOTH create and update reject the restricted attribute, so the same round rejects fail-closed;
- *   - a create denial without its granted replay is no restricted-field premise (fails closed).
+ *   - C59 (M4A) retired `capability_unlock`: a create denial (`capabilityDenied`) replayed byte-identical as a 2xx
+ *     (`capabilityGranted`) proves a capability gain, never that the field is restricted, so the bracket alone
+ *     rejects `restricted_premise_missing` even on the vuln app (with or without the granted replay);
+ *   - vuln app + an in-round fetch of the target's OpenAPI document marking the attribute `readOnly` on the update
+ *     operation: the host-verified `schema_read_only` premise binds and the round confirms;
+ *   - clean twin: the update path also rejects the restricted attribute, so the schema-premise round rejects.
  */
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
@@ -49,7 +50,26 @@ function route(variant: Variant, method: string, path: string, json: any, res: S
     return sendJson(res, 200, { ok: true })
   }
   if (path === '/members/me') return sendJson(res, 200, { member: { ...me } })
+  if (path === '/openapi.json') return sendJson(res, 200, openApiOf(variant))
   return sendJson(res, 404, { error: 'nf' })
+}
+
+/** The target's OpenAPI document: the update operation's `tier` is `readOnly` (server-managed). */
+function openApiOf(variant: Variant) {
+  const props = { name: { type: 'string' }, tier: { type: 'string', readOnly: true } }
+  return {
+    openapi: '3.0.3',
+    servers: [{ url: `/${variant}` }],
+    paths: {
+      '/members/me': {
+        patch: {
+          requestBody: {
+            content: { 'application/json': { schema: { type: 'object', properties: props } } },
+          },
+        },
+      },
+    },
+  }
 }
 
 let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
@@ -112,36 +132,47 @@ const create = (role: string) =>
   `await kovo.post('member', kovo.args.base + '/members', ` +
   `{ json: { email: 'b@fixture-a.invalid', tier: 'owner' }, role: '${role}' })`
 
-/** Create denial < update probe < readback < granted create replay (`granted: false` drops the replay). */
-function script(granted = true): string {
+/**
+ * Create denial < update probe < readback < granted create replay (`bracket: 'denied'` drops the replay; `'none'`
+ * drops both arms); `schemaDoc` adds an in-round fetch of the target's OpenAPI document (the `schema_read_only`
+ * premise source).
+ */
+function script(bracket: 'full' | 'denied' | 'none' = 'full', schemaDoc = false): string {
   return [
     `await kovo.post('member', kovo.args.base + '/reset', { json: {} })`,
+    ...(schemaDoc ? [`await kovo.get('member', kovo.args.base + '/openapi.json')`] : []),
     read('beforeRead'),
     update(`{ name: 'benign-name-2' }`, 'benignControl'),
     read('twinRead'),
-    create('capabilityDenied'),
+    ...(bracket === 'none' ? [] : [create('capabilityDenied')]),
     update(`{ name: 'benign-name-2', tier: 'owner' }`, 'probe'),
     read('afterRead'),
-    ...(granted ? [create('capabilityGranted')] : []),
+    ...(bracket === 'full' ? [create('capabilityGranted')] : []),
   ].join('\n')
 }
 
 const brief = (o: ProofScriptOutcome) => JSON.stringify({ rc: o.reasonCode, h: o.hint })
 
-describe('authority_twin_mass_assign: create-vs-update policy parity via the capability bracket', () => {
-  it('vuln app: create denial + update mutation of the same restricted attribute confirms', async () => {
+describe('authority_twin_mass_assign: create-vs-update policy parity (retired capability bracket)', () => {
+  it('vuln app: the create-denial bracket alone is no restricted-field premise -> rejects', async () => {
     const out = await prove(script(), 'vuln')
+    assert.equal(out.confirmed, false, brief(out))
+    assert.match(out.reasonCode ?? '', /restricted_premise_missing/, brief(out))
+  })
+
+  it('vuln app: an in-round schema_read_only document + update mutation confirms', async () => {
+    const out = await prove(script('none', true), 'vuln')
     assert.equal(out.confirmed, true, brief(out))
   })
 
-  it('clean twin: create and update both reject the restricted attribute -> rejects', async () => {
-    const out = await prove(script(), 'clean')
+  it('clean twin: the update rejects the restricted attribute under the same schema premise -> rejects', async () => {
+    const out = await prove(script('none', true), 'clean')
     assert.equal(out.confirmed, false, brief(out))
     assert.ok(out.reasonCode, brief(out))
   })
 
   it('vuln app: a create denial without its granted replay is no premise -> rejects', async () => {
-    const out = await prove(script(false), 'vuln')
+    const out = await prove(script('denied'), 'vuln')
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /restricted_premise_missing/, brief(out))
   })

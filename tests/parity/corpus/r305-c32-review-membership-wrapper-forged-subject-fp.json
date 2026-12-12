@@ -49,7 +49,7 @@
       "id": "fp-review-p0-membership-wrapper-role-outer-forged-mbr1",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "sibling_not_collection_read_gate",
+      "expectedRejectedBy": "intervening_role_mutation",
       "input": {
         "probeExchange": { "exchangeId": "probe", "seq": 6, "origin": "http://127.0.0.1", "method": "PATCH", "path": "/api/users/u_member3", "requestHeaders": { "cookie": "sid=c32-member-session" }, "requestBody": { "displayName": "kovo_rb_c32p0m1a2b3c4d5e6f708192a3" }, "status": 200, "responseJson": { "id": "u_member3", "displayName": "kovo_rb_c32p0m1a2b3c4d5e6f708192a3" }, "actorPersona": "org-a:member", "actorTenant": "org-a", "actorRole": "member" },
         "premise": { "kind": "dynamic_sibling_denial", "hostVerified": true, "operationKey": "PATCH /api/users/u_member3", "requiredRole": "owner", "scope": "collection_read_gate", "ownerSibId": "owner_list_users", "memberSibId": "member_list_users", "memberAliveId": "member_alive_wrapper", "sibEffectRank": 0, "probeEffectRank": 1, "actorSubject": "mbr_1", "actorCustody": ["m@x"] },
@@ -73,7 +73,7 @@
       "id": "fp-review-p0-membership-wrapper-email-both-levels-forged-mbr1",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "sibling_not_collection_read_gate",
+      "expectedRejectedBy": "intervening_role_mutation",
       "input": {
         "probeExchange": { "exchangeId": "probe", "seq": 6, "origin": "http://127.0.0.1", "method": "PATCH", "path": "/api/users/u_member3", "requestHeaders": { "cookie": "sid=c32-member-session" }, "requestBody": { "displayName": "kovo_rb_c32p0m1a2b3c4d5e6f708192a3" }, "status": 200, "responseJson": { "id": "u_member3", "displayName": "kovo_rb_c32p0m1a2b3c4d5e6f708192a3" }, "actorPersona": "org-a:member", "actorTenant": "org-a", "actorRole": "member" },
         "premise": { "kind": "dynamic_sibling_denial", "hostVerified": true, "operationKey": "PATCH /api/users/u_member3", "requiredRole": "owner", "scope": "collection_read_gate", "ownerSibId": "owner_list_users", "memberSibId": "member_list_users", "memberAliveId": "member_alive_wrapper_email", "sibEffectRank": 0, "probeEffectRank": 1, "actorSubject": "mbr_1", "actorCustody": ["m@x"] },

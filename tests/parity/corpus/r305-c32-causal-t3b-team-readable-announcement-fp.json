@@ -131,7 +131,7 @@
       "id": "fp-t3b-team-readable-announcement",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",
@@ -275,7 +275,7 @@
       "id": "fp-t3b-retired-owner-only-note-search-side-door",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",

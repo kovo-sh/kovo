@@ -25,6 +25,7 @@ import {
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { redactForExport } from '../../redact.ts'
+import { resolveLabColdBootDiscoveryMs } from '../../run-safety-budgets.ts'
 import {
   type LabExternalEndpoints,
   type LabExternalHostSeed,
@@ -90,10 +91,12 @@ export type SeedLabBootRecipe =
 export interface SeedLabPort {
   /** Host-observed pin for the tree / compose / registry images (never trusted from the recipe). */
   observePin(req: { target: SeedComposeTarget; signal: AbortSignal }): Promise<SeedRecipePin>
+  /** `discoveryTimeoutMs`: cold-boot HTTP endpoint discovery wait, sized from the operator timeout. */
   bootFresh(req: {
     target: SeedComposeTarget
     recipe: SeedLabBootRecipe
     ext: LabExternalEndpoints
+    discoveryTimeoutMs: number
     signal: AbortSignal
   }): Promise<SeedLabStack>
   attach(req: {
@@ -247,6 +250,18 @@ function containerExecOf(stack: SeedLabStack, allowExec: readonly string[]): See
   return { kind: 'allowed', services: new Set(allowExec), run: req => stack.exec.run(req) }
 }
 
+/** Lab cold-boot discovery wait under the operator timeout (no `--timeout-sec`: the registered physical ceiling). */
+function discoveryTimeoutOf(timeout: SeedCliTimeout): number {
+  switch (timeout.kind) {
+    case 'operator_signal_only':
+      return resolveLabColdBootDiscoveryMs(null)
+    case 'bounded':
+      return resolveLabColdBootDiscoveryMs(timeout.sec * 1000)
+    default:
+      return assertNever(timeout, 'Unhandled seed CLI timeout')
+  }
+}
+
 function boundedSignal(operator: AbortSignal, timeout: SeedCliTimeout): AbortSignal {
   switch (timeout.kind) {
     case 'operator_signal_only':
@@ -300,11 +315,13 @@ async function runSynthesize(
   const pin = await deps.lab.observePin({ target, signal: deps.signal })
   const workDir = await openWorkDir(scope, args.outDir)
   const dirtyExt = await openExtHost(scope, deps, life, workDir, 'explore', target)
+  const discoveryTimeoutMs = resolveLabColdBootDiscoveryMs(args.timeoutSec * 1000)
   const dirty = await trackStack(scope, life, () =>
     deps.lab.bootFresh({
       target,
       recipe: { kind: 'none' },
       ext: dirtyExt.endpoints,
+      discoveryTimeoutMs,
       signal: deps.signal,
     }),
   )
@@ -322,6 +339,7 @@ async function runSynthesize(
           target,
           recipe: { kind: 'recipe', recipeText, applyKey },
           ext: ext.endpoints,
+          discoveryTimeoutMs,
           signal,
         }),
       )
@@ -360,15 +378,26 @@ async function runSynthesize(
       nowMs: deps.nowMs,
     },
   })
-  const { outcome } = result
+  const { outcome, stopReason } = result
+  // Export redaction on top of the synthesizer's recorded-secret redaction (drift text quotes live responses).
+  const lastDrift =
+    result.lastDrift === null
+      ? null
+      : { ...result.lastDrift, message: redactForExport(result.lastDrift.message) }
+  const driftNote =
+    lastDrift === null
+      ? ''
+      : `; last drift ${lastDrift.stage}/${lastDrift.reason}: ${lastDrift.message}`
   return {
     ok: outcome.kind === 'accepted',
     headline:
       outcome.kind === 'accepted'
         ? `wrote ${outcome.recipePath} (clean-room replay verified, $${result.spendUsd.toFixed(4)})`
-        : `no recipe accepted (${outcome.kind}, $${result.spendUsd.toFixed(4)})`,
+        : `no recipe accepted (${outcome.kind}: ${stopReason}, $${result.spendUsd.toFixed(4)}${driftNote})`,
     body: {
       outcome,
+      stopReason,
+      lastDrift,
       seedingNeedsPath: result.seedingNeedsPath,
       spendUsd: result.spendUsd,
       counters: result.counters,
@@ -397,6 +426,7 @@ async function runApply(
           target: apply.target,
           recipe: { kind: 'recipe', recipeText, applyKey },
           ext: ext.endpoints,
+          discoveryTimeoutMs: discoveryTimeoutOf(args.timeout),
           signal,
         })
       case 'running':

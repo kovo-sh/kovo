@@ -298,10 +298,21 @@ test('@kernel c49_fp_401_carrier_or_mfa_mismatch: carrier-kind drift, step-up ch
     status: 200,
     responseJson: { ok: true },
   })
+  // C59-W3-K4B: a COMMITTED same-member non-read is an in-window actor mutation (structural custody) and rejects first.
   assertRejects(
     make401Input({ ownerSib: { seq: 0 }, memberSib: { seq: 1 }, extraTranscript: [stepUp] }),
-    'sibling_401_denial_unguarded',
+    'intervening_role_mutation',
     'in-session step-up between 401 and probe',
+  )
+  // An uncommitted step-up never enters the mutation window: the guarded-401 witness itself must still fail closed.
+  assertRejects(
+    make401Input({
+      ownerSib: { seq: 0 },
+      memberSib: { seq: 1 },
+      extraTranscript: [{ ...stepUp, status: 422, responseJson: { error: 'invalid_code' } }],
+    }),
+    'sibling_401_denial_unguarded',
+    'uncommitted in-session step-up between 401 and probe',
   )
   // R3-05 (2nd review): a same-member read-classified redirect hop (magic-link / SSO-callback re-auth) in the window.
   const reauthHop = memberEx({

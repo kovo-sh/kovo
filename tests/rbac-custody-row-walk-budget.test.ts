@@ -81,7 +81,7 @@ test('@kernel self-set widening sees own records up to the registered depth and 
   txEntry(fp, 'member_own_profile').responseJson = nestAt(deepest, OWN_RECORD)
   const fpRes = evaluateIntraTenantRbac(fp)
   assert.equal(fpRes.confirmed, false, 'own record at the deepest walkable depth must widen self')
-  assert.equal(fpRes.rejectedBy, 'sibling_not_collection_read_gate')
+  assert.equal(fpRes.rejectedBy, 'intervening_role_mutation')
 
   const tp = pinInput(OWN_PROFILE_FILE, tpId)
   txEntry(tp, 'member_own_profile').responseJson = nestAt(deepest, OWN_RECORD)

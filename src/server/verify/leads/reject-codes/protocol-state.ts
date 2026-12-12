@@ -13,7 +13,6 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     // contradicting arms (never a clean refutation) are host-resuppliable; malformed declarations are integrity.
     writer_authority_missing: 'flash_suppliable',
     after_readback_echo: 'flash_suppliable',
-    capability_unlock_unproven: 'flash_suppliable',
     cross_tenant_unproven: 'flash_suppliable',
     restricted_premise_missing: 'premise_gap',
     restricted_premise_unbound: 'premise_gap',

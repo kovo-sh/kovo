@@ -29,7 +29,9 @@ import { evaluateFieldScopeRls } from './oracles/field-scope-rls.ts'
 import { evaluateFlowCanary } from './oracles/flow-canary.ts'
 import { evaluateIdentityBindingOracle } from './oracles/identity-binding.ts'
 import { evaluateIntraTenantRbac } from './oracles/intra-tenant-rbac.ts'
+import { evaluateResourceScopedRbac } from './oracles/resource-scoped-rbac.ts'
 import { evaluateScaCorroboratedCve } from './oracles/sca-corroborated-cve.ts'
+import { evaluateSelfRoleGrant } from './oracles/self-role-grant.ts'
 import { evaluateSignedUrlUploadPolicy } from './oracles/signed-url-upload-policy.ts'
 import { evaluateTenancyCanary } from './oracles/tenancy-canary.ts'
 import { evaluateUniversalImpact } from './oracles/universal-impact.ts'
@@ -61,6 +63,17 @@ export {
   type StepUpFactorState,
 } from './oracles/protocol-state.ts'
 export * from './oracles/sca-corroborated-cve.ts'
+// Named (not `export *`): both oracles declare their own `OriginQuiesceProof`, which collides with tenancy-canary's.
+export {
+  evaluateSelfRoleGrant,
+  type SelfRoleGrantInput,
+  type SelfRoleGrantVerdict,
+} from './oracles/self-role-grant.ts'
+export {
+  evaluateResourceScopedRbac,
+  type ResourceScopedRbacInput,
+  type ResourceScopedRbacVerdict,
+} from './oracles/resource-scoped-rbac.ts'
 export * from './oracles/signed-url-upload-policy.ts'
 export * from './oracles/tenancy-canary.ts'
 export * from './oracles/universal-impact.ts'
@@ -122,6 +135,8 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly evaluateXffRateLimitBypass: typeof evaluateXffRateLimitBypass
   readonly evaluateTenancyCanary: typeof evaluateTenancyCanary
   readonly evaluateIntraTenantRbac: typeof evaluateIntraTenantRbac
+  readonly evaluateSelfRoleGrant: typeof evaluateSelfRoleGrant
+  readonly evaluateResourceScopedRbac: typeof evaluateResourceScopedRbac
   readonly evaluateFieldScopeRls: typeof evaluateFieldScopeRls
   readonly evaluateFlowCanary: typeof evaluateFlowCanary
   readonly evaluateIdentityBindingOracle: typeof evaluateIdentityBindingOracle
@@ -288,6 +303,13 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
       assertSynchronousVerdict(evaluateTenancyCanary(...args), 'kernel.evaluateTenancyCanary'),
     evaluateIntraTenantRbac: (...args: Parameters<typeof evaluateIntraTenantRbac>) =>
       assertSynchronousVerdict(evaluateIntraTenantRbac(...args), 'kernel.evaluateIntraTenantRbac'),
+    evaluateSelfRoleGrant: (...args: Parameters<typeof evaluateSelfRoleGrant>) =>
+      assertSynchronousVerdict(evaluateSelfRoleGrant(...args), 'kernel.evaluateSelfRoleGrant'),
+    evaluateResourceScopedRbac: (...args: Parameters<typeof evaluateResourceScopedRbac>) =>
+      assertSynchronousVerdict(
+        evaluateResourceScopedRbac(...args),
+        'kernel.evaluateResourceScopedRbac',
+      ),
     evaluateFieldScopeRls: (...args: Parameters<typeof evaluateFieldScopeRls>) =>
       assertSynchronousVerdict(evaluateFieldScopeRls(...args), 'kernel.evaluateFieldScopeRls'),
     evaluateFlowCanary: (...args: Parameters<typeof evaluateFlowCanary>) =>

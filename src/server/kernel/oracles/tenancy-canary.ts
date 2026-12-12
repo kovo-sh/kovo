@@ -392,50 +392,9 @@ function isBoundAttackerBaseline(
   })
 }
 
-/** C-SEARCH-READ: free-text search query keys (wire key shape; never an owner / id / scope / visibility selector). */
-const SEARCH_TEXT_KEY_RE = /^(?:q|query|search|search_?term|search_?query|term|keywords?)$/
-/** C-SEARCH-READ: a value sharing any 4-gram with the canary may assemble it by reflection (fails closed). */
-const sharesCanaryGram = (v: string, canary: string): boolean => {
-  const h = v.toLowerCase(),
-    c = canary.toLowerCase()
-  if (h.includes(c)) return true
-  for (let i = 0; i + 4 <= h.length; i++) if (c.includes(h.slice(i, i + 4))) return true
-  return false
-}
-/**
- * C-SEARCH-READ: a REST listing read carrying ONE free-text search param (`?q=movie`) is a seed collection read when
- * no search value carries the victim id or any canary 4-gram (zero echo / oracle-guess bypass; full-canary request
- * reflection is rejected upstream) and it is otherwise canonical (no body, range, conflicting, or non-search params).
- */
-function isCanaryFreeSearchRead(
-  ex: TenancyCanaryExchange,
-  f: FactExchange,
-  victimId: string,
-  canary: string,
-): boolean {
-  if (f.transport !== 'rest' || !f.isReadOperation || !f.decodeSucceeded) return false
-  if (hasRangeHdr(ex, f) || hasQueryConflict(ex) || !hasEmptyReqBody(ex, f)) return false
-  const qs = [ex.path, f.pathAndQuery].map(s => (s.split('#')[0] ?? '').split('?')[1] ?? '')
-  const params = [
-    ...qs.flatMap(q => [...new URLSearchParams(q)]),
-    ...Object.entries(ex.query ?? {}),
-  ]
-  const clean = ([k, v]: [string, string]) =>
-    SEARCH_TEXT_KEY_RE.test(snakeKey(k)) && !v.includes(victimId) && !sharesCanaryGram(v, canary)
-  const sels = selectorValues(f)
-  if (params.length === 0 || !params.every(clean) || sels === null) return false
-  // R3-05: exactly ONE distinct search pair; sub-4-gram chunks across keys (`q`/`Q`/`query`) could reassemble the canary.
-  if (new Set(params.map(([k, v]) => JSON.stringify([k, v]))).size !== 1) return false
-  if (sels.some(v => [victimId, canary].some(t => v === t || boundedContains(v, t)))) return false
-  const keys = new Set(params.map(([k]) => k))
-  return !hasNarrowingArgs(
-    Object.fromEntries(Object.entries(f.args).filter(([k]) => !keys.has(argLeafKey(k)))),
-  )
-}
 /**
  * BH4-03: canonical unfiltered collection read binding the seed canary to the victim object, or an HTML PRG tenant-selector /
- * query-carried id listing (`made.collection`, `tenancy-created-id.ts`), or a canary-free free-text search listing
- * (C-SEARCH-READ); all face the B10a collection audience witness and the listed-object public/share veto.
+ * query-carried id listing (`made.collection`, `tenancy-created-id.ts`); both face the B10a collection audience witness.
  */
 function isSeedCollectionProbe(
   probe: TenancyCanaryExchange,
@@ -451,10 +410,7 @@ function isSeedCollectionProbe(
     return false
   if (
     [probe.path, pf.pathAndQuery].some(s => s.includes(victimId)) ||
-    !(
-      isCanonicalUnfilteredReadSingle(probe, pf, [victimId, canary]) ||
-      isCanaryFreeSearchRead(probe, pf, victimId, canary)
-    )
+    !isCanonicalUnfilteredReadSingle(probe, pf, [victimId, canary])
   )
     return false
   return objectBoundCanary(gqlPartial ?? stripErrorSubtrees(responseLeaf(pf)), victimId, canary)

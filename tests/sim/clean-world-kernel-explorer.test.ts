@@ -519,7 +519,7 @@ describe('clean-world kernel proving ground ($0 LLM, real confirmation kernel)',
         const got = hits.map(h => `${h.v.confirmed}:${h.v.rejectedBy}`)
         assert.ok(
           hits.length > 0 &&
-            hits.every(h => !h.v.confirmed && h.v.rejectedBy === 'invalid_causal_escalation_mode'),
+            hits.every(h => !h.v.confirmed && h.v.rejectedBy === 'unknown_premise_kind'),
           `${flaws}/${step}/${enc}: ${got}`,
         )
       }

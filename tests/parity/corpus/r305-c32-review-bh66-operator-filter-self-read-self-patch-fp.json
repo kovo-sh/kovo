@@ -151,7 +151,7 @@
     {
       "id": "fp-bh66-eq-wrapped-self-read-self-patch",
       "side": "fp",
-      "expectedRejectedBy": "sibling_not_collection_read_gate",
+      "expectedRejectedBy": "intervening_role_mutation",
       "input": {
         "probeExchange": {
           "exchangeId": "probe",
@@ -381,7 +381,7 @@
     {
       "id": "fp-bh66-in-array-self-read-self-patch",
       "side": "fp",
-      "expectedRejectedBy": "sibling_not_collection_read_gate",
+      "expectedRejectedBy": "intervening_role_mutation",
       "input": {
         "probeExchange": {
           "exchangeId": "probe",

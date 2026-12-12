@@ -5,7 +5,8 @@
  *   - 3A `minted_capability_escalation`: a member's own effect that unlocks a denied gate is wire-identical to an
  *     authorized self-service elevation (just-in-time / eligible-role activation provisioned before the transcript),
  *     and a sub-scope membership row that carries the parent tenant id cannot be told from a tenant role on the wire.
- * Every `causal_escalation` premise rejects fail-closed (`invalid_causal_escalation_mode`) before resolving arms, and
+ * C59-W3-K4B deleted the retired `causal_escalation` premise kind outright: every such premise now rejects fail-closed
+ * as an unknown premise kind (`unknown_premise_kind`) before resolving arms, and
  * every pin of the eleven R3-05 corpus files (`tests/parity/corpus/r305-c32-causal-*.json`) is a rejecting FP pin.
  */
 import assert from 'node:assert/strict'
@@ -15,7 +16,6 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   evaluateIntraTenantRbac,
-  type CausalEscalationPremise,
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
@@ -23,6 +23,15 @@ import {
   buildOracleFactGraph,
   oracleFactId,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+
+/** Shape of the deleted C32 Tier 3 premise kind (kept test-local: the kernel no longer accepts it). */
+type CausalEscalationPremise = {
+  readonly kind: 'causal_escalation'
+  readonly mode: string
+  readonly hostVerified: boolean
+  readonly operationKey: string
+  readonly requiredRole: string
+}
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(REPO_ROOT, 'tests', 'parity', 'corpus')
@@ -79,7 +88,12 @@ function assemble(
     operationKey: opKeyOf(probe),
     ...s.premise,
   } as CausalEscalationPremise
-  return { probeExchange: probe, premise: merged, transcript, targetTenant: 'org-a' }
+  return {
+    probeExchange: probe,
+    premise: merged as unknown as IntraTenantRbacInput['premise'],
+    transcript,
+    targetTenant: 'org-a',
+  }
 }
 
 /** Role slot read: `/api/me/membership` reports the caller's own role (observed role change witness). */
@@ -193,7 +207,7 @@ function rejects(input: IntraTenantRbacInput, code: string, label: string): void
   assert.equal(v.rejectedBy, code, `${label}: expected ${code}, got ${v.rejectedBy} (${v.reason})`)
 }
 
-const RETIRED = 'invalid_causal_escalation_mode'
+const RETIRED = 'unknown_premise_kind'
 const pf = (o: Partial<Ex>) => (a: Arms) => void (a.pf = { ...a.pf!, ...o })
 /** The probe's operation key after `patch` (the premise binds the probe's own operation). */
 const opOfPf = (patch: (a: Arms) => void): Partial<CausalEscalationPremise> => {

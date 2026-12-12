@@ -10,8 +10,11 @@ import { test } from 'node:test'
 import {
   LIVE_DENIAL_LEDGER_PAIRS_RECORDED,
   LiveRoleDenialLedger,
-  type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
+import {
+  type SequentialDenialExchange,
+  recordSequential,
+} from './helpers/live-denial-sequential.ts'
 import { scrubAttestedAuthHeaders } from '../src/server/engine/captured-wire-vault.ts'
 import {
   evaluateIntraTenantRbac,
@@ -36,7 +39,7 @@ const PROFILE = { id: 'usr_member_3', email: 'member@example.test', account_id: 
 type Who = 'owner' | 'member'
 
 let n = 0
-const live = (who: Who, o: Partial<LiveRoleDenialExchange>): LiveRoleDenialExchange => ({
+const live = (who: Who, o: Partial<SequentialDenialExchange>): SequentialDenialExchange => ({
   exchangeId: `ex_${(n += 1)}`,
   origin: ORIGIN,
   method: 'GET',
@@ -101,8 +104,9 @@ const round = (
 /** Owner 200 vs member JSON 401 on GET entity, then the member `/profile` read (optionally a refreshed generation). */
 function recordDenial(opts: { readonly aliveGen?: string; readonly expired401?: boolean } = {}) {
   const { ledger, counts } = ledgerWithCounter()
-  ledger.recordExchange(live('owner', {}))
-  ledger.recordExchange(
+  recordSequential(ledger, live('owner', {}))
+  recordSequential(
+    ledger,
     live('member', {
       status: 401,
       responseBody: JSON.stringify({ error: 'unauthorized' }),
@@ -114,7 +118,8 @@ function recordDenial(opts: { readonly aliveGen?: string; readonly expired401?: 
         : {}),
     }),
   )
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     live('member', {
       pathAndQuery: '/api/v1/profile',
       responseBody: JSON.stringify(PROFILE),
@@ -246,14 +251,16 @@ test('@kernel c49_fp_401_expiry_refresh: mid-run expiry then refreshed generatio
   assert.equal(expired.ledger.pairsRecorded, 0)
   // A login-redirect page denial flagged as expiry never pairs either.
   const { ledger } = ledgerWithCounter()
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     live('owner', {
       pathAndQuery: '/admin',
       responseHeaders: { 'content-type': 'text/html' },
       responseBody: '<html>admin</html>',
     }),
   )
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     live('member', {
       pathAndQuery: '/admin',
       status: 302,
@@ -291,13 +298,15 @@ test('@kernel c49_fp_401_smuggled_shaping_header: x-tenant-id / x-role in the at
   assert.deepEqual(canonicalAttestedAuthHeaders(['X-Tenant-Id', 'x-role', HDR]), [HDR])
   const { ledger } = ledgerWithCounter()
   const smuggled = ['x-tenant-id', 'x-role', HDR]
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     live('owner', {
       requestHeaders: { [HDR]: TOK.owner, 'x-role': 'admin', 'x-tenant-id': TENANT },
       attestedAuthHeaders: smuggled,
     }),
   )
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     live('member', {
       status: 401,
       responseBody: JSON.stringify({ error: 'unauthorized' }),
@@ -309,13 +318,15 @@ test('@kernel c49_fp_401_smuggled_shaping_header: x-tenant-id / x-role in the at
   assert.equal(ledger.pairsRecorded, 0)
   // Snapshots never digest a shaping header (only the canonical attested carrier is scrubbed).
   const { ledger: l2 } = ledgerWithCounter()
-  l2.recordExchange(
+  recordSequential(
+    l2,
     live('owner', {
       requestHeaders: { [HDR]: TOK.owner, 'x-role': 'admin' },
       attestedAuthHeaders: smuggled,
     }),
   )
-  l2.recordExchange(
+  recordSequential(
+    l2,
     live('member', {
       status: 403,
       responseBody: '{}',

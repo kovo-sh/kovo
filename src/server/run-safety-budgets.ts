@@ -368,3 +368,18 @@ export function resolveOriginRestartGraceMs(
       : defaultMs
   return resolveBoundedBudgetCap(undefined, ORIGIN_RESTART_GRACE_ENV_KEY, fallback, hardMaxMs, env)
 }
+
+// ---- C57 Rung-3: lab cold-boot HTTP discovery wait + boot-failure log tail (`runtime/lab/lab-runner-boot.ts`) ----
+/**
+ * Physical wall-clock ceiling (ms) on one lab pre-seed HTTP endpoint discovery: cold-booting stacks run DB migrations
+ * for 60-180s before HTTP answers. Matches the `labConfig.healthTimeoutMs` schema ceiling; an operator timeout below it
+ * bounds discovery to that timeout instead ({@link resolveLabColdBootDiscoveryMs}).
+ */
+export const LAB_COLD_BOOT_DISCOVERY_MAX_MS = 300_000
+/** Lines of a lab container's log tail folded into an HTTP discovery timeout (byte-bounded by the exit diagnostic). */
+export const LAB_BOOT_LOG_TAIL_LINES = 40 // kovo-cap: physical: boot-failure diagnostic excerpt, byte-bounded downstream
+/** Discovery wait for a lab boot under an operator timeout (`null`: unbounded operator run, the physical ceiling). */
+export function resolveLabColdBootDiscoveryMs(operatorTimeoutMs: number | null): number {
+  if (operatorTimeoutMs === null) return LAB_COLD_BOOT_DISCOVERY_MAX_MS
+  return Math.max(1, Math.min(Math.floor(operatorTimeoutMs), LAB_COLD_BOOT_DISCOVERY_MAX_MS))
+}

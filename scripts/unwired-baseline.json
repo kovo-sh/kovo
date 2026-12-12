@@ -34,6 +34,9 @@
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
+    "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
+    "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
+    "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
@@ -378,6 +381,24 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",

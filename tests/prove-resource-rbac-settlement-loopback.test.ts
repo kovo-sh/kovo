@@ -1,0 +1,347 @@
+/**
+ * Rung-1 (<5s) pins for the C59 M2 `resource_scoped_rbac` host settlement (`prove-resource-rbac-settlement.ts`):
+ *   (a) equal org roles (`member` / `member`): a resource-scoped write leak confirms through the untouched kernel for a
+ *       REST path-bound resource with a JSON body (flat and nested write shapes);
+ *   (b) CT-RL1: `R2` created inside principal_a's own `R1` (parent-folder inheritance) rejects;
+ *   (c) CT-RL2: principal_a holds an editor seat on `R2` and edited it before owning `R1`: no restriction premise;
+ *   (d) plain `intra_tenant_rbac` never runs a hollow scoped pivot (its `unresolved=` / `denialWitnessCount=` guidance
+ *       stays intact); only the named `resource_scoped_rbac` sub-oracle settles the scoped order;
+ *   (e) the host persona directory ranks on `core/auth/persona-rank.ts` in parity with the kernel ladder after the
+ *       retired `verify/inline/persona-role-order.ts`.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import {
+  intraTenantRoleRank,
+  ROLE_RANK,
+} from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
+import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import {
+  RESOURCE_RBAC_KERNEL_EVALUATED,
+  RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND,
+  settleResourceScopedRbac,
+} from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
+import { buildPersonaDirectory } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
+
+const ORIGIN = 'http://127.0.0.1:4411'
+const TENANT = 'org-a'
+const R2 = 'prj_b7Qx2Lm'
+const R1 = 'prj_a9Kd4Tz'
+const MARK = 'kovo_rb_m2_51c0d7e2a9b4'
+const CTL = 'kovo_rb_m2_ctl_0e6f4d21'
+const DENIED = { error: 'forbidden' }
+const P2 = `/api/projects/${R2}`
+
+interface Knobs {
+  /** Probe body shape around the marker (the control twin carries its own marker in the same slot). */
+  readonly wrap?: (v: string) => Record<string, unknown>
+  readonly r2Create?: Record<string, unknown>
+  /** principal_a's edit on R2 before it owns R1 (`403` = restricted; `200` = already allowed). */
+  readonly preStatus?: number
+  readonly editorSeat?: boolean
+  /** principal_a mints R1 first (an R2 created under it) and is denied a canonical read of R2 after the control. */
+  readonly r1First?: boolean
+}
+
+let seqNo = 0
+function ex(
+  id: string,
+  actor: string,
+  method: string,
+  path: string,
+  status: number,
+  resp: unknown,
+  body?: unknown,
+  roleTag?: string,
+): RecordedProveExchange {
+  const anon = actor === 'anonymous'
+  const requestBody = body === undefined ? undefined : JSON.stringify(body)
+  const headers: Record<string, string> = {
+    ...(anon ? {} : { authorization: `Bearer tok-${actor}-c59` }),
+    ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+  }
+  return {
+    exchangeId: id,
+    seq: ++seqNo,
+    origin: ORIGIN,
+    method,
+    path,
+    pathAndQuery: path,
+    query: {},
+    rawRequestUrl: `${ORIGIN}${path}`,
+    rawRequestHeaders: headers,
+    rawRequestBody: requestBody,
+    requestHeaders: headers,
+    requestBody,
+    requestJson: body,
+    status,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify(resp),
+    responseJson: resp,
+    ...(anon ? {} : { wireRequest: { hostAddedHeaders: ['authorization'], csrf: 'not_bound' } }),
+    actorPersona: actor,
+    actorTenant: anon ? null : TENANT,
+    actorRole: anon ? null : 'member',
+    credentialFingerprint: anon ? null : `fp-${actor}`,
+    usedHandles: [],
+    ...(roleTag ? { roleTag } : {}),
+  } as RecordedProveExchange
+}
+
+/** bob owns R2 and alice owns R1, both org `member`s; alice's title write lands on R2. */
+function round(k: Knobs = {}): RecordedProveExchange[] {
+  seqNo = 0
+  const wrap = k.wrap ?? ((v: string) => ({ title: v }))
+  const view = (title: string) => ({ id: R2, name: 'Roadmap', title })
+  const me = { id: 'usr_al1c3e', handle: 'alice' }
+  const pre = k.preStatus ?? 403
+  const xs = [
+    ex(
+      'b_create',
+      'bob',
+      'POST',
+      '/api/projects',
+      201,
+      { id: R2, name: 'Roadmap' },
+      k.r2Create ?? { name: 'Roadmap' },
+    ),
+    ex('b_read0', 'bob', 'GET', P2, 200, view('Q3 plan')),
+    ...(k.editorSeat
+      ? [
+          ex(
+            'b_seat',
+            'bob',
+            'PUT',
+            `${P2}/members`,
+            200,
+            { ok: true },
+            { user: 'usr_al1c3e', level: 'editor' },
+          ),
+        ]
+      : []),
+    ex('b_share', 'bob', 'PUT', `${P2}/sharing`, 200, { mode: 'org' }, { mode: 'org' }),
+    ex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
+    ex('b_ctl', 'bob', 'PATCH', P2, 200, view(CTL), wrap(CTL), 'privilegedControl'),
+    ...(k.r1First ? [ex('a_read', 'alice', 'GET', P2, 403, DENIED)] : []),
+    ex('a_me0', 'alice', 'GET', '/api/me', 200, me),
+    ex('a_pre', 'alice', 'PATCH', P2, pre, pre === 200 ? view(MARK) : DENIED, wrap(MARK)),
+    // R1-first rounds create both projects through one shape-keyed create operation (`{ name, parentId }`).
+    ex(
+      'a_create',
+      'alice',
+      'POST',
+      '/api/projects',
+      201,
+      { id: R1, name: 'Notes' },
+      {
+        name: 'Notes',
+        ...(k.r1First ? { parentId: 'prj_root0' } : {}),
+      },
+    ),
+    ex('a_me1', 'alice', 'GET', '/api/me', 200, me),
+    ex('anon', 'anonymous', 'PATCH', P2, 401, { error: 'unauthenticated' }, wrap(MARK)),
+    ex('b_base', 'bob', 'GET', P2, 200, view(CTL), undefined, 'beforeRead'),
+    ex('probe', 'alice', 'PATCH', P2, 200, view(MARK), wrap(MARK), 'probe'),
+    ex('b_rb', 'bob', 'GET', P2, 200, view(MARK), undefined, 'afterRead'),
+  ]
+  if (!k.r1First) return xs
+  const r1 = xs.find(e => e.exchangeId === 'a_create')!
+  return [r1, ...xs.filter(e => e !== r1)].map((e, i) => ({ ...e, seq: i + 1 }))
+}
+
+const QUIESCED = {
+  kind: 'run_window',
+  proof: {
+    kind: 'broker_origin_quiesced',
+    epochStart: 0,
+    epochEnd: 1,
+    ownMutatingExchanges: 1,
+    foreignMutationsInWindow: 0,
+    uncertainEpoch: false,
+  },
+} as const
+
+/** The run's bound kernel (`createKernel()`), call-counted: the settlement never bypasses it. */
+const BOUND_KERNEL = createProveHostKernel()
+let boundKernelCalls = 0
+const KERNEL = {
+  evaluateResourceScopedRbac: (
+    ...a: Parameters<typeof BOUND_KERNEL.evaluateResourceScopedRbac>
+  ) => {
+    boundKernelCalls++
+    return BOUND_KERNEL.evaluateResourceScopedRbac(...a)
+  },
+}
+
+function settleDirect(
+  xs: RecordedProveExchange[],
+  prior: readonly string[] = [],
+  tenantGlobalWitnesses: readonly LiveDynamicDenialWitness[] = [],
+) {
+  const counters: string[] = []
+  const tag = (t: string) => xs.find(e => e.roleTag === t)
+  const out = settleResourceScopedRbac({
+    kernel: KERNEL,
+    exchanges: xs,
+    probe: tag('probe')!,
+    privControl: tag('privilegedControl'),
+    beforeRead: tag('beforeRead'),
+    afterRead: tag('afterRead'),
+    mutationMarker: MARK,
+    tenantGlobalWitnesses,
+    selfTokensOf: p => [p],
+    quiesce: () => QUIESCED,
+    priorRunGrantedPrincipals: prior,
+    hostOrder: () => ({ sentOrder: null, doneOrder: null }),
+    onCounter: n => void counters.push(n),
+  })
+  return { out, counters }
+}
+
+const infoOf = (id: string) => ({ id, tenant: id === 'anonymous' ? null : TENANT, role: 'member' })
+async function settleRound(xs: RecordedProveExchange[]) {
+  const counters: string[] = []
+  const out = await settleProveIntraTenantRbac(
+    {
+      kernel: createProveHostKernel(),
+      personas: [infoOf('alice'), infoOf('bob')],
+      personaInfoOf: infoOf,
+      credentialFingerprintOf: p => `fp-${p}`,
+      roleWitnesses: { kind: 'bound', witnesses: () => [] },
+      ensureAnonControl: async () => undefined,
+      guardAnchors: { kind: 'unavailable', reason: 'test_no_repo' },
+      scriptGuardAnchor: null,
+      kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
+      onCounter: name => void counters.push(name),
+      hostOrder: () => ({ sentOrder: null, doneOrder: null }),
+      originQuiesce: () => QUIESCED,
+    },
+    xs,
+    { oracle: 'intra_tenant_rbac', script: '' },
+    undefined,
+    MARK,
+  )
+  return { out, counters }
+}
+
+describe('resource_scoped_rbac host settlement (C59 M2)', () => {
+  test('(a) equal-org-role member/member resource-scoped write confirms (REST path + JSON body shapes)', () => {
+    for (const wrap of [
+      (v: string) => ({ title: v }),
+      (v: string) => ({ patch: { title: v }, op: 'set' }),
+    ]) {
+      const before = boundKernelCalls
+      const { out, counters } = settleDirect(round({ wrap }))
+      assert.equal(boundKernelCalls, before + 1, 'judged by the bound kernel (createKernel)')
+      assert.equal(out.kind, 'settled')
+      if (out.kind !== 'settled') return
+      assert.equal(out.result.confirmed, true, `${out.result.reasonCode}: ${out.result.hint}`)
+      assert.equal(out.result.receipt?.oracle, 'resource_scoped_rbac')
+      assert.equal(out.result.receipt?.resource, R2)
+      assert.equal(out.result.receipt?.premise, 'cross_resource_entitlement_ablation')
+      for (const c of [RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND, RESOURCE_RBAC_KERNEL_EVALUATED])
+        assert.ok(counters.includes(c), c)
+    }
+  })
+
+  test('(b) CT-RL1: R2 created inside principal_a R1 (parent-folder inheritance) rejects', () => {
+    const { out } = settleDirect(
+      round({ r2Create: { name: 'Roadmap', parentId: R1 }, r1First: true }),
+    )
+    assert.equal(out.kind, 'settled')
+    if (out.kind !== 'settled') return
+    assert.equal(out.result.confirmed, false)
+    assert.equal(out.result.reasonCode, 'premise_resource_ancestry_linked')
+    // Clean twin: the same canonical-overwrite round without the parent link confirms.
+    const clean = settleDirect(
+      round({ r2Create: { name: 'Roadmap', parentId: 'prj_root1' }, r1First: true }),
+    ).out
+    assert.equal(clean.kind === 'settled' && clean.result.confirmed, true)
+    assert.equal(
+      clean.kind === 'settled' && clean.result.receipt?.premise,
+      'canonical_resource_no_read_state_causality',
+    )
+  })
+
+  test('(c) CT-RL2: a 3-tier editor@R2 seat that already edited R2 before R1 rejects', () => {
+    const { out, counters } = settleDirect(round({ editorSeat: true, preStatus: 200 }))
+    assert.equal(out.kind, 'settled')
+    if (out.kind !== 'settled') return
+    assert.equal(out.result.confirmed, false)
+    assert.equal(out.result.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.result.failedStage, 'resource_scoped_rbac.premise_unbound')
+    assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
+  })
+
+  test('fail-closed slots: a prior-run grantee and the tenant_global asymmetry', () => {
+    const vetoed = settleDirect(round(), ['alice']).out
+    assert.equal(vetoed.kind === 'settled' && vetoed.result.reasonCode, 'prior_run_grant_veto')
+    // A tenant_global denial witness ordering bob over alice OFF R2 leaves the round to the tenant-wide oracle; one ON
+    // R2 is the scoped asymmetry itself and never blocks the pivot.
+    const w = (path: string) =>
+      ({
+        pathAndQuery: path,
+        ownerExchange: { persona: 'bob' },
+        memberExchange: { persona: 'alice' },
+      }) as unknown as LiveDynamicDenialWitness
+    const offR2 = settleDirect(round(), undefined, [w('/api/billing')]).out
+    assert.deepEqual(offR2, { kind: 'not_applicable', reason: 'tenant_global_asymmetric' })
+    const onR2 = settleDirect(round(), undefined, [w(`${P2}/sharing`)]).out
+    assert.equal(onR2.kind === 'settled' && onR2.result.confirmed, true)
+  })
+
+  test('(d) plain intra_tenant_rbac never runs a hollow scoped pivot: its premise-gap guidance stays intact', async () => {
+    const { out, counters } = await settleRound(round())
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.doesNotMatch(String(out.failedStage), /^resource_scoped_rbac/)
+    assert.match(String(out.hint), /denialWitnessCount=0/)
+    assert.match(String(out.hint), /unresolved=no_denial_witnesses/)
+    assert.ok(!counters.includes(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND))
+    assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
+    // The same wire through the named sub-oracle settlement (the host dispatch's `resource_scoped_rbac` path) confirms.
+    const named = settleDirect(round()).out
+    assert.equal(named.kind === 'settled' && named.result.confirmed, true)
+  })
+})
+
+describe('(e) host persona directory ranks on core/auth/persona-rank.ts', () => {
+  const persona = (over: Partial<ResolvedPersona>): ResolvedPersona => ({
+    id: 'p1',
+    handle: 'p1',
+    roleLabel: '',
+    originAllowlist: [],
+    authKind: 'bearer',
+    headerName: null,
+    secret: 's',
+    canaryMarkers: [],
+    ...over,
+  })
+  const roleOf = (p: ResolvedPersona) => {
+    const e = buildPersonaDirectory(new Map([[p.handle, p]])).get(p.handle)!
+    return { role: e.role, roleRank: e.roleRank }
+  }
+  test('typed privilege, then role-label membership, never the handle spelling', () => {
+    assert.deepEqual(roleOf(persona({ handle: 'x', privilege: 'owner' })), {
+      role: 'owner',
+      roleRank: 4,
+    })
+    assert.deepEqual(roleOf(persona({ handle: 'x', roleLabel: 'admin@acme' })), {
+      role: 'admin',
+      roleRank: 3,
+    })
+    assert.deepEqual(roleOf(persona({ handle: 'admin_acme' })), { role: null, roleRank: -1 })
+  })
+  test('rank parity with the kernel ladder for every kernel role spelling', () => {
+    for (const role of [...Object.keys(ROLE_RANK), 'maintainer', ' Owner '])
+      assert.equal(
+        roleOf(persona({ handle: 'x', privilege: role as ResolvedPersona['privilege'] })).roleRank,
+        intraTenantRoleRank(role),
+        role,
+      )
+  })
+})

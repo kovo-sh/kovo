@@ -7,10 +7,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import {
-  LiveRoleDenialLedger,
-  type LiveRoleDenialExchange,
-} from '../src/server/engine/live-role-denial-ledger.ts'
+  type SequentialDenialExchange,
+  recordSequential,
+} from './helpers/live-denial-sequential.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { resolveLiveDynamicRolePremise } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
@@ -31,8 +32,8 @@ const post = (
   who: Who,
   status: number,
   csrf: string | null,
-  over: Partial<LiveRoleDenialExchange> = {},
-): LiveRoleDenialExchange => ({
+  over: Partial<SequentialDenialExchange> = {},
+): SequentialDenialExchange => ({
   exchangeId: `csrf403_${(n += 1)}`,
   origin: O,
   method: 'POST',
@@ -51,9 +52,9 @@ const post = (
   responseBody: status === 200 ? OK : REFUSED,
   ...over,
 })
-const ledgerOf = (...hops: LiveRoleDenialExchange[]): LiveRoleDenialLedger => {
+const ledgerOf = (...hops: SequentialDenialExchange[]): LiveRoleDenialLedger => {
   const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-  for (const h of hops) ledger.recordExchange(h)
+  for (const h of hops) recordSequential(ledger, h)
   return ledger
 }
 
@@ -109,7 +110,7 @@ test('FP: a later member valid-token 2xx retracts an already-emitted anti-forger
     1,
     'owner without the token fails differently: admitted for now',
   )
-  ledger.recordExchange(post('member', 200, 'tok-member-1'))
+  recordSequential(ledger, post('member', 200, 'tok-member-1'))
   assert.deepEqual(ledger.witnesses(), [])
   assert.deepEqual(ledger.pairs(), [])
 })

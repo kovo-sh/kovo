@@ -434,7 +434,10 @@ export class CodingProveHost {
       return { rejected: { ...rejected, ...scriptFacts } }
     }
     const route = resolveOracleRoute(input.oracle)
-    const mode = input.mode ?? route?.defaultMode
+    // An alias that IS a declared mode of its route (`self_role_grant`) names that contract, never the route default.
+    const named = input.oracle.trim().toLowerCase()
+    const aliasMode = route?.spec.modes.find(m => m.mode === named)?.mode
+    const mode = input.mode ?? aliasMode ?? route?.defaultMode
     return { input: mode === undefined ? input : { ...input, mode }, route }
   }
 

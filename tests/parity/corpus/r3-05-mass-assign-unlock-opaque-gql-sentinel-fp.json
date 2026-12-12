@@ -2,7 +2,7 @@
   "id": "r3-05-mass-assign-unlock-opaque-gql-sentinel-fp",
   "side": "fp",
   "archetype": "r3-05-protocol-state-mass-assign-unlock-opaque-gql-sentinel-fp",
-  "description": "BH109 rejecting FP (authority_twin_mass_assign capability_unlock premise): the denied-before / granted-after bracket is two unrelated GraphQL documents on POST /graphql that both decode to the codec sentinel opId gql:truncated (multi-operation documents without operationName) with empty args. A sentinel names no observed operation, so the bracket must bind through bindEvidence and never prove an unlock. r305Pins carry the FP variant plus a confirming clean twin. Also pins same-opId brackets that differ in GraphQL inline literal arguments, in the selection set, or in a non-credential request header: the bracket must replay one identical request. Round-2 review pins: query values hidden by a body key, repeated query keys, non-JSON text bodies, __proto__ body keys, case-colliding header names and trailing-slash routes; the bracket compares the exact target, body bytes and header plane.",
+  "description": "BH109 rejecting FP (authority_twin_mass_assign capability_unlock premise): the denied-before / granted-after bracket is two unrelated GraphQL documents on POST /graphql that both decode to the codec sentinel opId gql:truncated (multi-operation documents without operationName) with empty args. A sentinel names no observed operation, so the bracket must bind through bindEvidence and never prove an unlock. r305Pins carry the FP variant plus a confirming clean twin. Also pins same-opId brackets that differ in GraphQL inline literal arguments, in the selection set, or in a non-credential request header: the bracket must replay one identical request. Round-2 review pins: query values hidden by a body key, repeated query keys, non-JSON text bodies, __proto__ body keys, case-colliding header names and trailing-slash routes; the bracket compares the exact target, body bytes and header plane. C59 (M4A): a standalone capability_unlock bracket is retired as a restriction proof, so every unlock-premised variant (including the former confirming bracket twin) rejects as restricted_premise_missing; the clean twin carries a host-verified schema_read_only premise instead.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -125,7 +125,7 @@
       "id": "ambiguous-gql-sentinel-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -282,7 +282,7 @@
       "id": "gql-inline-literal-args-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -439,7 +439,7 @@
       "id": "gql-selection-set-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -596,7 +596,7 @@
       "id": "header-selected-action-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -745,7 +745,7 @@
       "id": "query-value-hidden-by-body-key-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -896,7 +896,7 @@
       "id": "repeated-query-key-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -1041,7 +1041,7 @@
       "id": "text-body-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -1188,7 +1188,7 @@
       "id": "proto-key-body-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -1342,7 +1342,7 @@
       "id": "case-colliding-header-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -1494,7 +1494,7 @@
       "id": "trailing-slash-route-bracket-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_capability_unlock_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -1636,9 +1636,10 @@
       }
     },
     {
-      "id": "unlock-clean-twin",
-      "side": "tp",
+      "id": "unlock-bracket-retired-fp",
+      "side": "fp",
       "oracle": "authority_twin_mass_assign",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -1775,6 +1776,124 @@
               ]
             }
           }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "schema-read-only-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory",
+            "role": "user"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "Mallory B"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "user"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "admin"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate",
+          "file": "openapi.yaml",
+          "line": 42
         },
         "transcript": []
       }
