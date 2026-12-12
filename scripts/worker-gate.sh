@@ -677,6 +677,11 @@ test_needs_build() {
   grep -Eq "build/(server|client)|npm run build|['\"]build['\"]" "$1" 2>/dev/null
 }
 FAST_CMD=(bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json)
+# PSI burst pacing (scripts/psi-burst-gate.mts): tsc / fast-suite bursts self-pace on live /proc/pressure + run queues.
+# Merge gates run at `gate` priority (admitted at once, never parked behind workers); KOVO_PSI_BURST_GATE=0 opts out.
+PSI_BURST_PRIORITY=burst; [[ -z "${KOVO_MERGE_STREAM_BASE:-}" ]] || (( PREFLIGHT == 1 )) || PSI_BURST_PRIORITY=gate
+psi_burst() { local l="$1"; shift; [[ -f scripts/psi-burst-gate.mts ]] || { "$@"; return; }
+  node scripts/psi-burst-gate.mts --label "$l" --priority "$PSI_BURST_PRIORITY" -- "$@"; }
 FAST_SEL_ARGS=()
 if [[ "$FAST_TEST_MODE" == "scoped" ]]; then
   for tf in "${SCOPED_TEST_FILES[@]}"; do FAST_SEL_ARGS+=(--file "$tf"); done
@@ -1006,7 +1011,7 @@ run_typecheck_incremental() {
   # Apply the heap override to tsc's process group only.
   [[ -z "$GATE_TSC_HEAP_MB" ]] || export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=${GATE_TSC_HEAP_MB}"
   if [[ "$TSC_INCREMENTAL" == "0" ]]; then
-    npm run check
+    psi_burst tsc npm run check
     return $?
   fi
   local warm=0 rc
@@ -1014,12 +1019,12 @@ run_typecheck_incremental() {
   [[ -x "${tsc[0]}" ]] || tsc=(npx tsc)
   tsc+=(--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo --pretty false)
   [[ ! -f "$TSC_LOCAL_BUILDINFO" ]] || warm=1
-  if "${tsc[@]}"; then return 0; else rc=$?; fi
+  if psi_burst tsc "${tsc[@]}"; then return 0; else rc=$?; fi
   (( warm == 1 )) || return "$rc"
   # bg_launch captures both compiler streams here before invoking this function.
   if grep -Eq 'error TS[0-9]+:' "$GATE_LOG_DIR/tsc.log"; then return "$rc"; fi
   echo "typecheck: incremental run exited $rc; retrying once with a cold cache" >&2
-  tsc_clear_buildinfo && "${tsc[@]}"
+  tsc_clear_buildinfo && psi_burst tsc "${tsc[@]}"
 }
 
 # Publish the local buildinfo (+ `.origin.json` sidecar, + `.sha` stamp when given) via scripts/lib/tsc-seed.mts.
@@ -1121,7 +1126,7 @@ elif (( FAST_RUN_NOW == 1 && PREBUILD_BG == 1 )); then
   fi
 fi
 if (( FAST_RUN_NOW == 1 )); then
-  bg_launch "$GATE_LOG_DIR/fast.log" "$GATE_LOG_DIR/fast.rc" "${FAST_CMD[@]}" "${FAST_NOW_ARGS[@]}"
+  bg_launch "$GATE_LOG_DIR/fast.log" "$GATE_LOG_DIR/fast.rc" psi_burst fast-tests "${FAST_CMD[@]}" "${FAST_NOW_ARGS[@]}"
   fast_pid=$BG_LAST_PID
 fi
 
@@ -1148,7 +1153,8 @@ prebuild_harvest() {
   (( SHARD_K > 1 )) || bg_launch "$GATE_LOG_DIR/prod-deps.log" "$GATE_LOG_DIR/prod-deps.rc" "${PROD_DEPS_CMD[@]}"
   (( SHARD_K > 1 )) || watch_check prod-deps "$PROD_DEPS_LABEL" "$BG_LAST_PID" "$GATE_LOG_DIR/prod-deps.rc"
   if (( FAST_RUN_LATE == 1 )); then
-    bg_launch "$GATE_LOG_DIR/fast-late.log" "$GATE_LOG_DIR/fast-late.rc" "${FAST_CMD[@]}" "${FAST_LATE_ARGS[@]}"
+    bg_launch "$GATE_LOG_DIR/fast-late.log" "$GATE_LOG_DIR/fast-late.rc" \
+      psi_burst fast-tests "${FAST_CMD[@]}" "${FAST_LATE_ARGS[@]}"
     fast_late_pid=$BG_LAST_PID
   fi
   pending=1

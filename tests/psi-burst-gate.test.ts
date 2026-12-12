@@ -223,7 +223,8 @@ describe('runWithPsiBurstGate', () => {
 describe('psi-burst-gate CLI (real process)', () => {
   const cliEnv = (t: TestContext) => {
     const gateDir = gateDirFor(t)
-    return { gateDir, env: { ...process.env, KOVO_CACHE_DIR: resolve(gateDir, '..') } }
+    const cache = resolve(gateDir, '..')
+    return { gateDir, env: { ...process.env, KOVO_CACHE_DIR: cache, KOVO_PSI_BURST_GATE: '1' } }
   }
 
   it('propagates the child exit code and leaves no gate files behind', async t => {

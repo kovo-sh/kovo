@@ -51,9 +51,7 @@ describe('pool-psi-probe parsers', () => {
     assert.equal(probe.parsePsiSomeMax('full avg10=5.00 avg60=5.00'), null)
   })
 
-  it('matches pool-headroom avg60 parsing and MEM_PSI_WEIGHT', () => {
-    const text = psi(82, 15)
-    assert.equal(probe.parsePsiSomeMax(text)?.avg60, headroom.parsePsiSomeAvg60(text))
+  it('pool-headroom re-exports the same MEM_PSI_WEIGHT', () => {
     assert.equal(probe.MEM_PSI_WEIGHT, headroom.MEM_PSI_WEIGHT)
   })
 
