@@ -124,7 +124,9 @@ esac
 `,
     { mode: 0o700 },
   )
-  const { stdout } = await runProcess(
+  // The real process reads the host's AppArmor userns sysctl (Ubuntu 24.04 CI restricts it), so the exit
+  // code is host-dependent: parse the report on either exit and pin the exit code to `report.ok`.
+  const run = runProcess(
     process.execPath,
     [join(pkg, 'bin', 'kovo.mjs'), 'doctor', '--dir', home, '--json'],
     {
@@ -138,8 +140,17 @@ esac
       },
       timeout: 4_000,
     },
+  ).then(
+    ({ stdout }) => ({ code: 0, stdout }),
+    (error: { code?: unknown; stdout?: unknown }) => {
+      if (error.code !== 1 || typeof error.stdout !== 'string') throw error
+      return { code: 1, stdout: error.stdout }
+    },
   )
-  const { runtimeProfile } = JSON.parse(stdout)
+  const { code, stdout } = await run
+  const report = JSON.parse(stdout)
+  assert.equal(code, report.ok ? 0 : 1)
+  const { runtimeProfile } = report
   assert.equal(runtimeProfile.status, 'profiled')
   assert.equal(runtimeProfile.allowLocalLab, true)
   assert.equal(runtimeProfile.socketPath, socketPath)

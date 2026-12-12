@@ -93,7 +93,7 @@ async function runBatch(
       gate: moveBaseOnFirstGate(env),
       ...(kernelReview ? { kernelReview } : {}),
       landingChecks: async () => ({ ok: true }),
-      rerunOnBase: async () => ({ ok: true, failedCases: {}, error: '' }),
+      rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
       postMergeReview: () => ({ started: false, skipped: 'test' }),
       skipSync: true,
     },
@@ -173,7 +173,7 @@ describe('merge-batch re-runs the R3-05 kernel review on the exact tip that land
       {
         gate: async () => ({ ok: true }),
         landingChecks: async () => ({ ok: true }),
-        rerunOnBase: async () => ({ ok: true, failedCases: {}, error: '' }),
+        rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
         postMergeReview: () => ({ started: false, skipped: 'test' }),
         skipSync: true,
       },

@@ -429,10 +429,13 @@ describe('merge-stream.sh speculative pre-gate + merge lock', { concurrency: tru
     assert.equal(parsed.status, 'PASS')
     assert.equal(git('rev-parse', 'main'), parsed.newSha)
     assert.deepEqual(trace(), ['unlocked'], 'the speculative gate never holds the merge lock')
+    // Uncontended means no live-holder observation; `waited Ns` is whole-second wall clock and
+    // ticks to 1s when the acquire helper straddles a second boundary under gate load.
     assert.match(
       res.stderr,
-      /speculative gate base [0-9a-f]{8} still current \(merge lock: owned, waited 0s\)/,
+      /speculative gate base [0-9a-f]{8} still current \(merge lock: owned, waited \d+s\)/,
     )
+    assert.doesNotMatch(res.stderr, /waiting for merge lock/, 'uncontended lock is never awaited')
     assert.match(
       git('notes', '--ref=refs/notes/merge-gate', 'show', parsed.newSha),
       /^merge-gate: PASS [0-9a-f]{64} [0-9a-f]{40}$/,

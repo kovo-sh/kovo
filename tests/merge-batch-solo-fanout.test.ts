@@ -115,7 +115,7 @@ async function run(env: Env, branches: string[], deps: Record<string, unknown>) 
       {
         kernelReview: () => ({ ok: true }),
         skipSync: true,
-        rerunOnBase: async () => ({ ok: true, failedCases: {}, error: '' }),
+        rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
         ...deps,
       },
     )
@@ -238,7 +238,7 @@ describe('merge-batch solo fan-out', () => {
       gates += 1
       return { ok: false, host: 'stub', logPath: env.log('batch') }
     }
-    const rerunOnBase = async () => ({ ok: true, failedCases: { [FAILING_TEST]: [] }, error: '' })
+    const rerunOnBase = async () => ({ kind: 'conclusive', value: { [FAILING_TEST]: [] } })
     const { s, row, stderr } = await run(env, ['b1', 'b2', 'b3'], { gate, rerunOnBase })
     assert.equal(gates, 1)
     assert.equal(s.gateCalls, 1)

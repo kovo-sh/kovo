@@ -36,6 +36,7 @@ export type ProtocolStateOracleId =
   | 'jwt_oauth_bypass'
   | 'csrf_bypass'
   | 'serial_twin_race'
+  | 'mixed_op_race'
   | 'authority_twin_mass_assign'
   | 'step_up_bypass'
   | 'protocol_state'
@@ -305,6 +306,28 @@ export const sameRequest = (a: ProbeWrite, b: ProbeWrite): boolean =>
   a.pathAndQuery === b.pathAndQuery &&
   bodyText(a) === bodyText(b) &&
   canonicalJson(a.requestHeaders ?? {}) === canonicalJson(b.requestHeaders ?? {})
+
+/**
+ * `requestText` with every verbatim JSON-escaped occurrence of `v` folded to one marker (twin identity modulo a
+ * host-minted witness); `null` when `v` is empty or not carried verbatim.
+ */
+export function requestTextModulo(ex: ProbeWrite, v: string): string | null {
+  const needle = JSON.stringify(v).slice(1, -1)
+  const parts = needle ? requestText(ex).split(needle) : []
+  return parts.length > 1 ? parts.join('\u0002') : null
+}
+
+/** Canonical request identity: origin, method, raw target incl. query, body text, headers, principal, credential. */
+export const requestText = (ex: ProbeWrite): string =>
+  JSON.stringify([
+    ex.origin,
+    ex.method,
+    ex.pathAndQuery,
+    bodyText(ex),
+    canonicalJson(ex.requestHeaders ?? {}),
+    principal(ex),
+    fingerprint(ex),
+  ])
 
 /** R3-05: `v` rides the exchange's own request (body text, raw or decoded target, header), case-insensitively. */
 export function requestCarries(ex: ProbeWrite, v: string): boolean {

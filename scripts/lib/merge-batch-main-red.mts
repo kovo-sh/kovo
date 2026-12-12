@@ -6,8 +6,9 @@
  *     `FLAKE_RETRY_FAIL: tests/...`, scoped-runner `TEST_FAIL|TEST_TIMEOUT|OPEN_HANDLE_HANG tests/...:`).
  *   - rerunTestsOnBase(): re-runs exactly those files in a detached worktree of the base SHA through the base's own
  *     scoped runner (`bash scripts/run-fast-tests.sh --files a,b`, per-file wall cap SCOPED_FILE_TIMEOUT_SEC).
- *     Only a `TEST_FAIL` verdict counts as reproduced (with the case names it lists); an errored / timed-out /
- *     missing re-run reproduces nothing (fail closed: the branches keep the normal GATE_FAILED blame).
+ *     Only a `TEST_FAIL` verdict counts as reproduced (with the case names it lists). An errored / timed-out /
+ *     killed re-run, or a non-zero exit that names no per-file verdict for some file, is `inconclusive`
+ *     (merge-infra-verdict.mts): base state unknown, never "0 failures" (no main-red, no branch blame).
  *   - createMainRedClassifier(): red confirmation (FLAKY-TESTS rule a). Each failing file is re-run on base
  *     BASE_CONFIRM_RUNS (3) times: >= RED_CONFIRM_MIN_FAILS (2) fails = red (locks main), 1 = FLAKY, 0 = branch
  *     blame. Kernel / critical suites are never FLAKY: any base reproduction is red (as before). A FLAKY file only
@@ -35,6 +36,13 @@ import { dirname, join } from 'node:path'
 import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
+import {
+  type InfraVerdict,
+  childVerdict,
+  closeExit,
+  conclusive,
+  inconclusive,
+} from './merge-infra-verdict.mts'
 import { redLockFields } from './merge-train-queue.mjs'
 
 export const MAIN_RED_LOCK_SOURCE = 'merge_batch_main_red'
@@ -72,12 +80,10 @@ export function reproducedFailures(scopedOutput: string): Record<string, string[
   return out
 }
 
-export interface BaseRerun {
-  readonly ok: boolean
-  /** Reproduced file -> failing case names the scoped runner listed (`[]`: failed without a usable case list). */
-  readonly failedCases: Readonly<Record<string, readonly string[]>>
-  readonly error: string
-}
+/** Reproduced file -> failing case names the scoped runner listed (`[]`: failed without a usable case list). */
+export type FailedCases = Readonly<Record<string, readonly string[]>>
+/** One base re-run: conclusive reproduced failures, or inconclusive (base state unknown). */
+export type BaseRerun = InfraVerdict<FailedCases>
 export type RerunOnBase = (req: {
   readonly repo: string
   readonly baseSha: string
@@ -85,11 +91,32 @@ export type RerunOnBase = (req: {
 }) => Promise<BaseRerun>
 
 /** `failedCases` restricted to `files` (a re-run never reproduces a file it was not asked to run). Pure. */
-export const onlyFiles = (
-  cases: Readonly<Record<string, readonly string[]>>,
-  files: readonly string[],
-): Record<string, readonly string[]> =>
+const onlyFiles = (cases: FailedCases, files: readonly string[]): FailedCases =>
   Object.fromEntries(Object.entries(cases).filter(([f]) => files.includes(f)))
+
+/** Files the scoped runner named ANY per-file verdict for (PASS / TEST_FAIL / TEST_TIMEOUT / OPEN_HANDLE_HANG). */
+function verdictFiles(scopedOutput: string): Set<string> {
+  const named = new Set<string>()
+  for (const line of String(scopedOutput || '').split('\n')) {
+    const m = SCOPED_VERDICT_RE.exec(line.replace(ANSI_RE, '').trim())
+    if (m) named.add(m[2])
+  }
+  return named
+}
+
+/**
+ * A completed scoped-runner exit -> reproduced failures, or null (no verdict) when the runner exited non-zero
+ * without naming a per-file verdict for every file (a crashed loader / runner: base state unknown). Pure.
+ */
+export function scopedRerunCases(
+  code: number,
+  scopedOutput: string,
+  files: readonly string[],
+): FailedCases | null {
+  const named = verdictFiles(scopedOutput)
+  if (code !== 0 && files.some(f => !named.has(f))) return null
+  return onlyFiles(reproducedFailures(scopedOutput), files)
+}
 
 const git = (cwd: string, args: string[]) =>
   spawnSync('git', args, { cwd, encoding: 'utf8', env: ensureKovoTmpEnv(), maxBuffer: 16 << 20 })
@@ -101,18 +128,14 @@ export const rerunTestsOnBase: RerunOnBase = async ({ repo, baseSha, files }) =>
   try {
     const add = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, baseSha])
     if (add.status !== 0)
-      return {
-        ok: false,
-        failedCases: {},
-        error: `worktree add rc=${add.status}: ${add.stderr.trim()}`,
-      }
+      return inconclusive('setup', `worktree add rc=${add.status}: ${add.stderr.trim()}`)
     // A file absent on base (added by the batch) can never reproduce there.
     const present = files.filter(f => existsSync(join(wt, f)))
-    if (!present.length) return { ok: true, failedCases: {}, error: '' }
+    if (!present.length) return conclusive<FailedCases>({})
     linkWorktreeDeps(repo, wt)
     const args = ['scripts/run-fast-tests.sh', '--files', present.join(',')]
     const wallMs = (present.length + 1) * SCOPED_FILE_TIMEOUT_SEC * 1000
-    const r = await new Promise<{ code: number | null; out: string; error: string }>(done => {
+    return await new Promise<BaseRerun>(done => {
       const child = spawn('bash', args, {
         cwd: wt,
         env: ensureKovoTmpEnv(),
@@ -121,19 +144,28 @@ export const rerunTestsOnBase: RerunOnBase = async ({ repo, baseSha, files }) =>
       const chunks: Buffer[] = []
       child.stdout.on('data', (c: Buffer) => chunks.push(c))
       child.stderr.on('data', (c: Buffer) => chunks.push(c))
-      const timer = setTimeout(() => child.kill('SIGKILL'), wallMs)
+      let timedOut = ''
+      const timer = setTimeout(() => {
+        timedOut = `wall clock ${wallMs}ms`
+        child.kill('SIGKILL')
+      }, wallMs)
       child.on('error', err => {
         clearTimeout(timer)
-        done({ code: null, out: '', error: `spawn: ${err.message}` })
+        done(
+          childVerdict<FailedCases>(
+            { kind: 'spawn_error', message: err.message },
+            'base re-run',
+            () => null,
+          ),
+        )
       })
       child.on('close', (code, signal) => {
         clearTimeout(timer)
         const out = Buffer.concat(chunks).toString('utf8')
-        done({ code, out, error: signal ? `killed by ${signal} after ${wallMs}ms` : '' })
+        const exit = closeExit(code, signal, timedOut)
+        done(childVerdict(exit, 'base re-run', rc => scopedRerunCases(rc, out, present)))
       })
     })
-    if (r.error) return { ok: false, failedCases: {}, error: r.error }
-    return { ok: true, failedCases: onlyFiles(reproducedFailures(r.out), present), error: '' }
   } finally {
     git(repo, ['worktree', 'remove', '--force', wt])
     rmSync(wt, { recursive: true, force: true })
@@ -234,15 +266,15 @@ export function createMainRedClassifier(opts: {
     const cases = new Map(files.map(f => [f, new Set<string>()]))
     for (let i = 0; i < BASE_CONFIRM_RUNS; i += 1) {
       const r = await opts.rerunOnBase({ repo: opts.repo, baseSha, files })
-      if (!r.ok) {
+      if (r.kind === 'inconclusive') {
         opts.say(
-          `merge-batch: base re-run on ${short(baseSha)} inconclusive (${r.error}; run ${i + 1}/${BASE_CONFIRM_RUNS}); ` +
-            'retried on the next classify',
+          `merge-batch: base re-run on ${short(baseSha)} inconclusive (${r.fault}: ${r.detail}; ` +
+            `run ${i + 1}/${BASE_CONFIRM_RUNS}); retried on the next classify`,
         )
         return null
       }
       for (const f of files) {
-        const named = Object.hasOwn(r.failedCases, f) ? r.failedCases[f] : null
+        const named = Object.hasOwn(r.value, f) ? r.value[f] : null
         if (!named) continue
         fails.set(f, (fails.get(f) ?? 0) + 1)
         for (const c of named) cases.get(f)?.add(c)
