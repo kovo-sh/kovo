@@ -21,6 +21,7 @@ import { test } from 'node:test'
 
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
+  assessBusinessLogicImpact,
   assessMassAssignmentImpact,
   checkCitedWindowCompleteness,
   collectCatalogPrices,
@@ -327,6 +328,29 @@ test('R3-05 review: forged unread markers, empty raw body, cross-domain and copy
     allTranscriptSteps: [write('w', { startedAt: 15, endedAt: 16 })],
   })
   assert.deepEqual(timed, { complete: false, uncitedMutatingIds: ['w'] })
+})
+
+test('R3-05 review: an own-seq cited write the transcript cannot place is never the probe twin (BH73)', () => {
+  const peer: ActorIdentity = { ...member, handle: 'member_c' }
+  const ONE = '/api/orders/ord_11111111'
+  const st = (id: string, o: Partial<ImpactStep>): ImpactStep =>
+    step({ id, route: ONE, pathAndQuery: ONE, ...o })
+  const [denied, before, prb, other, after] = [
+    st('peer', { method: 'PATCH', actor: peer, status: 403, requestJson: { status: 'shipped' } }),
+    st('before', { seq: 2, json: { id: 'ord_11111111', status: 'pending' } }),
+    st('prb', { seq: 3, arm: 'probe', method: 'PATCH', requestJson: { status: 'shipped' } }),
+    st('other', { seq: 4, method: 'PATCH', actor: peer, requestJson: { status: 'shipped' } }),
+    st('after', { seq: 5, json: { id: 'ord_11111111', status: 'shipped' } }),
+  ]
+  const bl = (steps: ImpactStep[], allTranscriptSteps: ImpactStep[]) =>
+    assessBusinessLogicImpact({ impactClass: 'business_logic', steps, allTranscriptSteps })
+  // Mixed transcript (the denied control has no seq) that omits the cited same-route peer write (a non-http op).
+  const offTranscript = bl([denied, before, prb, other, after], [denied, before, prb, after])
+  assert.equal(offTranscript.satisfied, false, offTranscript.reason)
+  assert.match(offTranscript.reason, /confounded/)
+  // Clean twin: no peer write inside the window confirms through the boundary exit.
+  const clean = bl([denied, before, prb, after], [denied, before, prb, after])
+  assert.equal(clean.satisfied, true, clean.reason)
 })
 
 test('promoted :958 catalog walk: every row is read; a cut walk leaves the catalog unknown (price echo vetoed)', () => {

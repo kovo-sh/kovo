@@ -2560,9 +2560,9 @@ function arrayParentPath(path: string): string | null {
 }
 
 /**
- * C60-S10 (n5): host-order domains looked up by step id (transcript copy first), never mixed: own `seq` when all have one,
- * else transcript order plus, when mixed, the partial own-`seq` domain. Inside a window in either is inside it; a step the
- * partial domain cannot place is inside it too (a mixed placement is unordered: an unplaced write keeps the veto).
+ * C60-S10 (n5): host-order domains by step id (transcript copy first), never mixed: own `seq` when all have one, else
+ * transcript order plus, if mixed, the partial own-`seq` domain. Inside a window in either is inside (a partial-unplaced
+ * write keeps the veto). R3-05: steps placed `apart` in ANY domain are never a BH73 twin (own-seq step off transcript).
  */
 type SeqDomain = { order: ReadonlyMap<string, number>; own: boolean | 'partial' }
 const seqDomainsOf = (t: readonly ImpactStep[]): SeqDomain[] => {
@@ -2574,6 +2574,7 @@ const seqDomainsOf = (t: readonly ImpactStep[]): SeqDomain[] => {
 }
 const between = (q: number | null, lo: number | null, hi: number | null, d?: SeqDomain): boolean =>
   lo !== null && hi !== null && (q === null ? d?.own === 'partial' : q > lo && q < hi)
+const apart = (a: number | null, b: number | null): boolean => a !== null && b !== null && a !== b
 const stepSeqOf = (step: ImpactStep, d?: SeqDomain): number | null =>
   d?.order.get(step.id) ?? (!d || d.own ? (Number.isFinite(step.seq) ? step.seq! : null) : null)
 
@@ -2674,11 +2675,11 @@ function citedWriteConfounds(
         inTime ||
         ((bSeq === null || aSeq === null || sSeq === null) && idx > bIdx && idx < aIdx)
       const twin = own.probes.some(p => {
-        const [pIv, pSeq] = [stepIntervalOf(p), stepSeqOf(p, domains[0])]
+        const pIv = stepIntervalOf(p)
         const disjoint =
           sIv && pIv
             ? sIv.end < pIv.start || sIv.start > pIv.end
-            : sSeq !== null && pSeq !== null && sSeq !== pSeq
+            : domains.some(d => apart(stepSeqOf(s, d), stepSeqOf(p, d)))
         return own.twinOf(s, p) && s.arm !== 'setup' && !disjoint
       })
       return inWin && !twin
