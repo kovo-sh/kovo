@@ -9,6 +9,7 @@ import { z } from 'zod'
 import {
   httpHeaderNameSchema,
   id,
+  personaCanaryMarkers,
   personaHandle,
   personaPrivilegeSchema,
   personaTenantRefSchema,
@@ -66,7 +67,7 @@ export const createBrowserSessionPersonaSchema = z.object({
   verifyPath: optionalVerifyPath,
   idpOrigins: idpOriginsSchema.optional(),
   refreshIntervalSec: z.number().int().min(15).max(3600).optional(),
-  canaryMarkers: z.array(shortText).max(16).default([]),
+  canaryMarkers: personaCanaryMarkers.default([]),
 }).superRefine((data, ctx) => {
   if (!data.captureToken && data.storageState === undefined) {
     ctx.addIssue({
@@ -94,7 +95,7 @@ export const updateBrowserSessionPersonaSchema = z.object({
   /** `null` (or `[]`) clears the stored IdP origins; omitted keeps the captured/prior value. */
   idpOrigins: idpOriginsSchema.nullable().optional(),
   refreshIntervalSec: z.number().int().min(15).max(3600).optional(),
-  canaryMarkers: z.array(shortText).max(16).optional(),
+  canaryMarkers: personaCanaryMarkers.optional(),
 })
 
 export const registerBrowserSessionPersona = createServerFn({ method: 'POST' })
