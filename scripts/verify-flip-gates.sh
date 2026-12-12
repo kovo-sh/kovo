@@ -132,7 +132,29 @@ done
 if [[ "$RUN_L1" == 0 && "$RUN_L2" == 0 ]]; then RUN_L1=1; RUN_L2=1; fi
 [[ "$DRY_RUN" == 1 && "$RESCORE" == 1 ]] && usage_error "--dry-run and --rescore are mutually exclusive"
 
+# Resolve node to the host's mise-pinned version ahead of /usr/bin: older distro node (< 26.14.0) has a node:test
+# harness that activates promise hooks, so tests/v9-durable-transcript.test.ts falsely fails with
+# [sandbox_timeout/host_promise_hooks_active]. Shims dir first; else the dir of `mise which node`; else PATH as-is.
+prefer_mise_node() {
+  local shims="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims" mise_node=""
+  if [[ -d "$shims" ]]; then
+    PATH="$shims:$PATH"
+    log "node: prepended mise shims $shims to PATH"
+  elif command -v mise >/dev/null 2>&1; then
+    if mise_node="$(mise which node 2>/dev/null)" && [[ -x "$mise_node" ]]; then
+      PATH="$(dirname "$mise_node"):$PATH"
+      log "node: prepended $(dirname "$mise_node") (mise which node) to PATH"
+    else
+      log "node: mise is installed but 'mise which node' resolved nothing; using PATH node"
+    fi
+  else
+    log "node: no mise shims or mise binary; using PATH node"
+  fi
+  export PATH
+}
+prefer_mise_node
 command -v node >/dev/null 2>&1 || { log "missing prerequisite: node"; exit 3; }
+log "node: $(command -v node) $(node -v)"
 cd "$ROOT"
 
 # ------------------------------------------------------------------------------------------------

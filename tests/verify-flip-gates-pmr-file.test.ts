@@ -8,9 +8,17 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -48,11 +56,12 @@ function fixtureRoot(pmr: Doc, pmrRc: number, kr: Doc, krRc: number): string {
 function runFixture(
   dir: string,
   args: string[],
+  envOverrides: NodeJS.ProcessEnv = {},
 ): { status: number | null; json: Doc | null; stderr: string; tmp: string } {
   const tmp = tempDir()
   const r = spawnSync('bash', [join(dir, 'scripts', 'verify-flip-gates.sh'), ...args], {
     cwd: dir,
-    env: { ...process.env, TMPDIR: tmp },
+    env: { ...process.env, TMPDIR: tmp, ...envOverrides },
     encoding: 'utf8',
     timeout: 30_000,
     maxBuffer: 64 * 1024 * 1024,
@@ -127,4 +136,69 @@ test('a >200 KB ledger of open P0s fails the verdict closed without E2BIG (resco
   assert.equal(r.json!.passed, false)
   assert.match(r.stderr, /FAIL \(artifacts:/)
   assert.deepEqual(readdirSync(r.tmp), [], 'checker JSON scratch dir is removed on exit')
+})
+
+/** Executable sh script at `path`. */
+const writeExe = (path: string, body: string): void =>
+  writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+
+/**
+ * PATH whose first entry is a stand-in for an old distro `/usr/bin/node` that exits 97, so the runner only
+ * succeeds when it puts the mise-resolved node ahead of it. Returns the PATH and a node wrapper that records
+ * each invocation in `marker` before exec'ing this test's own node.
+ */
+function nodePathFixture(): { sysPath: string; wrapper: (dir: string) => string; marker: string } {
+  const root = tempDir()
+  const sys = join(root, 'usr-bin')
+  mkdirSync(sys)
+  writeExe(join(sys, 'node'), 'echo v0.0.0-system; exit 97')
+  const marker = join(root, 'mise-node.calls')
+  const wrapper = (dir: string): string => {
+    mkdirSync(dir, { recursive: true })
+    writeExe(join(dir, 'node'), `echo x >> '${marker}'\nexec '${process.execPath}' "$@"`)
+    return join(dir, 'node')
+  }
+  return { sysPath: `${sys}${delimiter}${process.env.PATH ?? ''}`, wrapper, marker }
+}
+
+const cleanPmr = { ok: true, openP0: [], malformed: 0 }
+const smallKernel = { ok: true, open: [], violations: [], window: 'fixture' }
+
+test('runner prepends $HOME/.local/share/mise/shims ahead of a system node and logs node -v', () => {
+  const src = readFileSync(SCRIPT, 'utf8')
+  assert.ok(
+    src.indexOf('prefer_mise_node\n') < src.indexOf('command -v node >/dev/null'),
+    'mise resolution runs before the node prerequisite check',
+  )
+  const fx = nodePathFixture()
+  const home = tempDir()
+  const shims = join(home, '.local', 'share', 'mise', 'shims')
+  const shimNode = fx.wrapper(shims)
+  const r = runFixture(fixtureRoot(cleanPmr, 0, smallKernel, 0), ['--dry-run', '--layer1'], {
+    HOME: home,
+    PATH: fx.sysPath,
+    MISE_DATA_DIR: '',
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(existsSync(fx.marker), 'node resolved through the mise shims dir')
+  assert.match(r.stderr, new RegExp(`prepended mise shims ${shims} to PATH`))
+  assert.ok(r.stderr.includes(`node: ${shimNode} ${process.version}`), r.stderr)
+  assert.doesNotMatch(r.stderr, /v0\.0\.0-system/)
+})
+
+test('without a shims dir the runner prepends the `mise which node` install dir', () => {
+  const fx = nodePathFixture()
+  const home = tempDir()
+  const installNode = fx.wrapper(join(home, 'installs', 'node', 'bin'))
+  const bin = join(tempDir(), 'bin')
+  mkdirSync(bin)
+  writeExe(join(bin, 'mise'), `[ "$1 $2" = "which node" ] && echo '${installNode}'`)
+  const r = runFixture(fixtureRoot(cleanPmr, 0, smallKernel, 0), ['--dry-run', '--layer1'], {
+    HOME: home,
+    PATH: `${bin}${delimiter}${fx.sysPath}`,
+    MISE_DATA_DIR: '',
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(existsSync(fx.marker), 'node resolved through `mise which node`')
+  assert.ok(r.stderr.includes(`node: ${installNode} ${process.version}`), r.stderr)
 })
