@@ -30,11 +30,25 @@ import * as githubAuth from '../src/server/github-auth.ts'
 import * as labProxy from '../src/server/lab-proxy.ts'
 import * as labRunner from '../src/server/lab-runner.ts'
 import type { DockerRunner, LabContainerStore } from '../src/server/lab-runner.ts'
+import { LAB_PROXY_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import * as githubConnector from '../src/server/remediation/github-connector.ts'
 import * as githubRepoSync from '../src/server/remediation/github-repo-sync.ts'
 import type { Store } from '../src/server/store.ts'
 import { parseDnsInventory } from '../src/shared/passive-dns.ts'
 import { withEnv } from './helpers/with-env.ts'
+
+/** C58 `legacy-lab-symbol` bans: tolerated on the facade only until the cutover deletes them, never pinned as surface. */
+const C58_RETIRING_LAB_SYMBOLS: ReadonlySet<string> = new Set([
+  'LAB_PROXY_SCRIPT',
+  'detectLabDatabaseKind',
+  'resolveStartCommand',
+])
+function liveExportKeys(mod: object): string[] {
+  return Object.keys(mod)
+    .filter(key => !C58_RETIRING_LAB_SYMBOLS.has(key))
+    .sort()
+}
 
 // Consolidated from tests/arch-w1d-discovery-browser.test.ts.
 describe('discovery browser port', () => {
@@ -303,7 +317,6 @@ describe('lab-runner and github-connector module split', () => {
       'LAB_PATHS',
       'LAB_PROXY_IMAGE_DEFAULT',
       'LAB_PROXY_IMAGE_ENV',
-      'LAB_PROXY_SCRIPT',
       'LabRunner',
       'MAX_LAB_CPUS',
       'MAX_LAB_MEMORY_LIMIT_MB',
@@ -320,7 +333,6 @@ describe('lab-runner and github-connector module split', () => {
       'createLoopbackSocketForwarder',
       'defaultLabDatabasePort',
       'deriveHealthPathFromHealthcheck',
-      'detectLabDatabaseKind',
       'getSharedContainerSupervisor',
       'getSharedLabRunner',
       'labBootTimeoutMs',
@@ -344,7 +356,7 @@ describe('lab-runner and github-connector module split', () => {
       'writeLabRunRecord',
     ].sort()
 
-    const actualLabExports = Object.keys(labRunner).sort()
+    const actualLabExports = liveExportKeys(labRunner)
     assert.deepEqual(actualLabExports, expectedLabExports)
 
     // Verify identity parity between facade and extracted modules.
@@ -355,7 +367,6 @@ describe('lab-runner and github-connector module split', () => {
       'LAB_PATHS',
       'LAB_PROXY_IMAGE_DEFAULT',
       'LAB_PROXY_IMAGE_ENV',
-      'LAB_PROXY_SCRIPT',
       'buildLabContainerRunArgs',
       'buildLabNetworkCreateArgs',
       'buildLabProxyRunArgs',
@@ -364,7 +375,6 @@ describe('lab-runner and github-connector module split', () => {
       'createLoopbackSocketForwarder',
       'defaultLabDatabasePort',
       'deriveHealthPathFromHealthcheck',
-      'detectLabDatabaseKind',
       'labDataVolumeName',
       'labProxySocketMode',
       'normalizeImageRepository',
@@ -486,7 +496,8 @@ describe('lab-runner and github-connector module split', () => {
     const live = new Map<string, string>()
     const servers: Array<{ close: (cb: () => void) => void }> = []
     let seq = 0
-    const docker: DockerRunner = async args => {
+    const docker: DockerRunner = async (args, _signal, role) => {
+      assertSandboxRuleArgv(args, role ?? 'lab')
       if (args[0] === 'network' || args[0] === 'volume' || args[0] === 'build' || args[0] === 'exec' || args[0] === 'ps') return ''
       if (args[0] === 'run') {
         const name = args[args.indexOf('--name') + 1]
@@ -497,7 +508,7 @@ describe('lab-runner and github-connector module split', () => {
             socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'))
             socket.on('error', () => undefined)
           })
-          await new Promise<void>(resolvePromise => server.listen(join(dir, 'proxy.sock'), resolvePromise))
+          await new Promise<void>(resolvePromise => server.listen(join(dir, LAB_PROXY_SOCKET_FILE), resolvePromise))
           servers.push(server)
         }
         seq += 1
