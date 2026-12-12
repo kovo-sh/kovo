@@ -343,15 +343,14 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // (round 2) every derived view of O_a too: the afterRead record and the derivation's own body. Each is presented as a
   // created record, because this oracle already proved O_a is a new object (`copyId !== victimId`, bound through the
   // derivation), whatever status the clone answered (200, bodyless 201 + Location, 204 import). This is a veto only.
-  const created = (view: TenancyCanaryExchange): TenancyCanaryInput => ({
-    ...input,
-    probeExchange: {
-      ...probe,
-      status: 201,
-      responseBody: view.responseBody,
-      responseJson: view.responseJson,
-    },
-  })
+  const created = (view: TenancyCanaryExchange): TenancyCanaryInput => {
+    const { responseBody: _probeBody, ...rest } = probe
+    const body = view.responseBody === undefined ? {} : { responseBody: view.responseBody }
+    return {
+      ...input,
+      probeExchange: { ...rest, status: 201, ...body, responseJson: view.responseJson },
+    }
+  }
   for (const vi of [input, created(after), created(probe)]) {
     const sub = sanitizedSubsetVeto(vi, { ...ok, mode: 'read' })
     if (!sub.confirmed) return { ...sub, mode: 'derived_copy' }
