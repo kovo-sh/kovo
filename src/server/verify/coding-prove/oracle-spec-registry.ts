@@ -374,8 +374,9 @@ for (const [who, role] of [[b, 'victimRead'], [a, 'probe']]) await kovo.get(who.
     summary: 'A lower-ranked same-tenant persona performs an outranking-role action.',
     note:
       'The role premise is host-derived, never script-declared: an outranking same-tenant persona 2xx plus the ' +
-      'probe persona 403 on a sibling GET under the probe path and a probe-persona active-session GET (read ' +
-      'probes need a white-box guard premise). Role order: privilegedControl -> beforeRead -> probe -> afterRead ' +
+      'probe persona 403 on a sibling GET at an ancestor prefix of the probe path, then a post-denial ' +
+      'probe-persona active-session GET (read probes need a white-box guard premise). Role order: ' +
+      'privilegedControl -> beforeRead -> probe -> afterRead ' +
       '(a distinct outranking persona 2xx on the same target, before any readback).',
     modes: [
       {

@@ -1638,3 +1638,11 @@ test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser,
     assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
   assert.ok(dts.includes('Never call account-deletion'), 'kovo.d.ts warns against destructive seeded-persona calls')
 })
+
+test('Check 24: the intra_tenant_rbac help states the sibling-GET ancestor-prefix contract the premise resolver checks', () => {
+  const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'intra_tenant_rbac')
+  assert.ok(route?.kind === 'route', 'intra_tenant_rbac is a registry route')
+  assert.ok(route.note?.includes('sibling GET at an ancestor prefix of the probe path'), String(route.note))
+  assert.ok(!route.note?.includes('under the probe path'), 'no "under" wording (the check is a path-prefix match)')
+  assert.ok(route.note?.includes('post-denial'), 'the liveness read must follow the denial')
+})
