@@ -617,6 +617,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-created-id-readback-uid-alias-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
   },
+  // R3-05 independent review: a readback record owning the id only via the generic `resourceId` key never witnesses it.
+  'r305-created-id-readback-generic-only-record-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
   'r305-drf-pk-mismatch-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: create FK scalar `org: 7` coincides with the probed parent; canary only in its child array.
   'r305-drf-pk-fk-coincident-parent-array-canary-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
