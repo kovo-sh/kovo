@@ -16,6 +16,10 @@ node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" \
 # Codebase research / forensics / architecture lookups (read-only: Read,Grep,Glob; --out written locally)
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode research --out "$OUT"
 
+# Read-only seam audit of an unmerged branch (research/review only; local detached worktree of <ref> + <ref>.diff vs main, removed on exit)
+node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode research --audit-branch agents/c<N>-cutover --out "$OUT"
+#   --dag: per-job "auditBranch": "<ref>" (not combinable with --target-mirror)
+
 # Live ops: SSH w1..w3 / Docker / SQLite / VM / verify-flip-gates.sh / ~/foundry/scripts/arena-cluster-race.mjs
 # (Bash,Read,Grep,Glob — no Edit/Write, ALWAYS local, current checkout, no commits; never merges, incompatible with --kernel-review)
 node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode ops --out "$OUT"
