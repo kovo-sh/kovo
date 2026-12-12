@@ -37,3 +37,8 @@
   closed at `edge_binding`). Residuals: the hop-target match check keeps its own last-succeeding-probe scan over the
   hop (no edge binding depends on it), and a derived edge into a non-terminal hop binds any execution arm there
   (its schema declares no `targetExchangeId`; only terminal-hop derived edges waive controls).
+- R3-05 round 3 (claude-opus-5-5, APPROVE): `value_binding` filtering and the context terminal resolver are
+  behavior-identical to main; the derived edge only narrows an existential witness, so no new accept path. Pin
+  `bh106-review3-omitted-terminal-id-succeeding-benign-sibling-holds-attestation-fp` (omitted id; an earlier
+  protocol-succeeding benign sibling probe holds the attestation, the later privileged terminal probe does not):
+  confirms on main, rejects at `edge_binding`, and a binder admitting "any succeeding probe" would still confirm it.
