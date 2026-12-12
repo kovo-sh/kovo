@@ -126,31 +126,39 @@ describe('compute_expr same_exchange operand-outside-expression guard (@kernel)'
   })
 })
 
-const CASE_ID = 'bh89-compute-expr-same-exchange-operand-outside-expr-fp'
+const CASE_IDS = [
+  'bh89-compute-expr-same-exchange-operand-outside-expr-fp',
+  'bh89-r305-review7-stored-eval-word-operands-fp',
+]
 type Pin = {
   id: string
   side: 'fp' | 'tp'
   input: ComputeExprInput
   expected: { confirmed: boolean; reasonCode: string }
 }
-const corpus = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
-) as { id: string; side: string; expected: { confirmed: boolean }; kernelPins: Pin[] }
+type Case = { id: string; side: string; expected: { confirmed: boolean }; kernelPins: Pin[] }
+const load = (id: string): Case =>
+  JSON.parse(
+    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
+  ) as Case
 
-describe('compute_expr same_exchange operand custody corpus pins (@kernel)', () => {
-  it('is a rejecting FP case with rejecting variants and clean twins', () => {
-    assert.equal(corpus.id, CASE_ID)
-    assert.equal(corpus.side, 'fp')
-    assert.equal(corpus.expected.confirmed, false)
-    assert.ok(corpus.kernelPins.some(p => p.side === 'fp'))
-    assert.ok(corpus.kernelPins.some(p => p.side === 'tp'))
-  })
-
-  for (const p of corpus.kernelPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateComputeExprOracle(p.input)
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
+for (const caseId of CASE_IDS) {
+  const corpus = load(caseId)
+  describe(`compute_expr operand custody corpus pins: ${caseId} (@kernel)`, () => {
+    it('is a rejecting FP case with rejecting variants and clean twins', () => {
+      assert.equal(corpus.id, caseId)
+      assert.equal(corpus.side, 'fp')
+      assert.equal(corpus.expected.confirmed, false)
+      assert.ok(corpus.kernelPins.some(p => p.side === 'fp'))
+      assert.ok(corpus.kernelPins.some(p => p.side === 'tp'))
     })
-  }
-})
+
+    for (const p of corpus.kernelPins) {
+      it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
+        const v = evaluateComputeExprOracle(p.input)
+        assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
+        assert.equal(v.confirmed, p.expected.confirmed, p.id)
+      })
+    }
+  })
+}

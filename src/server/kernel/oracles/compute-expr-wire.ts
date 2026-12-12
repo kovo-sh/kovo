@@ -269,11 +269,34 @@ function mintedTokens(
   return new Set(tokens.filter(t => !factors.some(f => t.includes(f))))
 }
 
-/** A read token addresses a minted id: it holds a store-response token and no digit outside it (`n102` <- `102`). */
-const minted = (t: string, ids: ReadonlySet<string>): boolean =>
-  [...ids].some(id => id.length > 0 && t.includes(id) && !ANY_NUMERAL_RE.test(t.split(id).join('')))
+/** Read token `t` with one id cut out, per id it holds that only its own store response minted (`twin` lacks it); no
+ * numeral may sit outside it (`n102`). */
+const mintedResidues = (
+  t: string,
+  ids: ReadonlySet<string>,
+  twin: ReadonlySet<string>,
+): Set<string> =>
+  new Set(
+    [...ids]
+      .filter(id => id.length > 0 && !twin.has(id) && t.includes(id))
+      .map(id => t.split(id).join('\u0000'))
+      .filter(r => !ANY_NUMERAL_RE.test(r)),
+  )
 
-/** Both arms agree token-wise, except ids each eval read took from its own store response. */
+/** Twin read tokens address their own minted ids in the same frame: they differ only in ids each store alone returned,
+ * so no per-challenge text (operands spelled without numerals beside an id, or a choice among tokens both stores
+ * returned such as `ok` / `true`) reaches the app. */
+const sameMintedSlot = (
+  ta: string,
+  tb: string,
+  ma: ReadonlySet<string>,
+  mb: ReadonlySet<string>,
+): boolean => {
+  const ra = mintedResidues(ta, ma, mb)
+  return ra.size > 0 && [...mintedResidues(tb, mb, ma)].some(r => ra.has(r))
+}
+
+/** Both arms agree token-wise, except ids each eval read took from its own store response (same frame). */
 function armsAgree(
   a: OperandCustodyArm<OutcomeExchange>,
   b: OperandCustodyArm<OutcomeExchange>,
@@ -289,7 +312,7 @@ function armsAgree(
     const [ta, tb] = [p.split(TOKEN_SPLIT_RE), pb[i]!.split(TOKEN_SPLIT_RE)]
     return (
       ta.length === tb.length &&
-      ta.every((t, j) => t === tb[j] || (j % 2 === 0 && minted(t, ma) && minted(tb[j]!, mb)))
+      ta.every((t, j) => t === tb[j] || (j % 2 === 0 && sameMintedSlot(t, tb[j]!, ma, mb)))
     )
   })
 }
