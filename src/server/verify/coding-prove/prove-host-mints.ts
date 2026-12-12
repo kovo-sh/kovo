@@ -86,7 +86,7 @@ function structuredMint<T extends object>(
 /** Maximal digit runs of `text`: the operand tokens a kernel would attribute digit-bounded inside it. */
 const digitRuns = (text: string): string[] => text.match(/\d+/g) ?? []
 
-/** Re-mint bound for an operand-disjoint math challenge (a shared operand has ~0.5% odds per mint). */
+/** Re-mint bound for a round-distinct math challenge (shared operand / nested product: low odds per mint). */
 const MATH_DISJOINT_MINT_ATTEMPTS = 16
 // kovo-cap: physical:FS_SENTINEL_BYTES — 256-bit read secret / write nonce (kernel `file_boundary` sentinel floor).
 const FS_SENTINEL_BYTES = 32
@@ -466,14 +466,23 @@ export function mintMathChallenge(
     ...state.mathChallenges.flatMap(m => digitRuns(m.benignLiteral)),
   ])
   const mint = () => state.oracle.mintExpressionChallenge(family, '*', { runId: core.runId })
+  // Host twin of the kernel's A/B distinctness rule (kernel/oracles/compute-expr.ts `challenge_not_distinct`): any
+  // two round challenges must carry 4 distinct operands and expected products neither containing the other.
+  const earlier = state.mathChallenges
+  const roundConflict = (c: ReturnType<typeof mint>): boolean => {
+    const [a, b, e] = [String(c.operandA), String(c.operandB), c.expectedOutput]
+    return (
+      a === b ||
+      avoid.has(a) ||
+      avoid.has(b) ||
+      earlier.some(m => m.factors.includes(a) || m.factors.includes(b)) ||
+      earlier.some(m => m.expected.includes(e) || e.includes(m.expected))
+    )
+  }
   let challenge = mint()
-  for (
-    let i = 1;
-    avoid.has(String(challenge.operandA)) || avoid.has(String(challenge.operandB));
-    i += 1
-  ) {
+  for (let i = 1; roundConflict(challenge); i += 1) {
     if (i >= MATH_DISJOINT_MINT_ATTEMPTS)
-      throw new Error('CodingProveHost failed to mint an operand-disjoint math challenge')
+      throw new Error('CodingProveHost failed to mint a round-distinct math challenge')
     challenge = mint()
   }
   const [a, b, expected] = [challenge.operandA, challenge.operandB, challenge.expectedOutput]
