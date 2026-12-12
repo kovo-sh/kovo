@@ -1,10 +1,10 @@
-import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, chownSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { awaitOriginRecovery, recordOriginBootFacts } from './boundary/transport/origin-recovery-probe.ts'
 import { parseComposeDocument } from './compose-parse.ts'
-import { dockerEnv as workerDockerEnv } from './runtime/sandbox/worker-backend.ts'
+import { runEngineArgv, runEngineArgvSync } from './runtime/lab/container-engine-runner.ts'
+import type { SandboxRuleRole } from './runtime/lab/sandbox-rule.ts'
 import { MAX_SERVICE_COUNT } from './core/compose/compose-parse-limits.ts'
 import type { ComposeHealthcheckSpec, ParsedComposeDocument } from './compose-parse.ts'
 import { choosePrimaryService, validateComposeServiceSource } from './runtime/lab/lab-proxy-compose.ts'
@@ -336,6 +336,7 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
     '--user', containerUser,
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
+    '--log-driver', 'none',
     '--read-only',
     '--tmpfs', '/tmp:rw,nosuid,nodev,size=16m',
     '--memory', input.memoryLimit ?? '128m',
@@ -456,49 +457,14 @@ export function resolveLabStackServices(params: {
   return { services, primaryService, sidecarServices }
 }
 
-/** Shared worker Docker env (`DOCKER_HOST`, else the active CLI context; HOME/DOCKER_CONFIG kept), Unix socket only. */
-function dockerEnv(): NodeJS.ProcessEnv {
-  const env = workerDockerEnv()
-  if (!/^unix:\/\/\/[^/?#\r\n][^?#\r\n]*$/.test(env.DOCKER_HOST ?? '')) {
-    throw new Error('Kovo LabRunner requires a local Docker Unix socket.')
-  }
-  return env
-}
-
-export function runDocker(args: string[], signal?: AbortSignal): Promise<string> {
-  signal?.throwIfAborted()
-  return new Promise((resolvePromise, reject) => {
-    const proc = spawn('docker', args, {
-      signal,
-      env: dockerEnv(),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    const stdoutChunks: Buffer[] = []
-    const stderrChunks: Buffer[] = []
-    proc.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
-    proc.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
-    proc.once('error', err => reject(signal?.aborted ? signal.reason : err))
-    proc.once('close', code => {
-      if (code === 0) {
-        resolvePromise(Buffer.concat(stdoutChunks).toString('utf8'))
-      } else {
-        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
-        reject(new Error(`Docker command failed (${args.slice(0, 3).join(' ')}): ${stderr || `exit ${code}`}`))
-      }
-    })
-  })
+export function runDocker(
+  args: string[],
+  signal?: AbortSignal,
+  role: SandboxRuleRole = 'lab',
+): Promise<string> {
+  return runEngineArgv(args, signal, role, process.env)
 }
 
 export function spawnDockerSync(args: string[], timeoutMs = 5_000): string {
-  try {
-    const result = spawnSync('docker', args, {
-      env: dockerEnv(),
-      timeout: timeoutMs,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    return typeof result.stdout === 'string' ? result.stdout : ''
-  } catch {
-    return ''
-  }
+  return runEngineArgvSync(args, timeoutMs, process.env)
 }
