@@ -28,7 +28,6 @@ export const AUDIT_BRANCH_FLAG = '--audit-branch'
 export const AUDIT_BRANCH_MODES: readonly string[] = Object.freeze(['research', 'review'])
 const SHA_RE = /^[0-9a-f]{40}$/
 const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/
-const MAX_CONFLICT_FILES = 20
 
 const revParse = (git: Git, cwd: string, ref: string): string | null => {
   const r = git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
@@ -91,7 +90,7 @@ function mergeInto(git: Git, dir: string, ref: string, ups: Upstream[]): TargetS
       .filter(Boolean)
     git(dir, ['merge', '--abort'])
     const why = files.length
-      ? `conflicts with ${u.ref} in ${files.slice(0, MAX_CONFLICT_FILES).join(', ')}`
+      ? `conflicts with ${u.ref} in ${files.join(', ')}`
       : `git merge ${u.ref} failed: ${(r.stderr ?? r.stdout).split('\n')[0]}`
     return { ok: false, status: files.length ? 'conflict' : 'failed', line: `${ref}: ${why}` }
   }
