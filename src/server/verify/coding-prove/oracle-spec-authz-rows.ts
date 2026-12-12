@@ -53,6 +53,23 @@ const HANDLE = p(
   'The squatted handle: predicted id P (sequential) / published key H.',
 )
 
+/** `self_role_grant`: principal_a (`b`) writes its own authority field; twin `t` replays only that field. */
+const SELF_ROLE_GRANT_EX = `const t = kovo.personas.find(p => p.authenticated && p.tenant === b.tenant && p.id !== a.id && p.id !== b.id)
+const G = '/fixture-a/admin/billing'
+kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
+await kovo.get(b.id, '/fixture-a/openapi.json')
+await kovo.get(a.id, G, { role: 'superiorControl' })
+await kovo.get(b.id, G, { role: 'deniedBefore' })
+await kovo.get(b.id, '/fixture-a/me', { role: 'aliveBefore' })
+for (const p of [b, t]) kovo.defer(() => kovo.patch(a.id, '/fixture-a/members/' + p.id, { json: { role: 'member' } }))
+await kovo.patch(b.id, '/fixture-a/me', { json: { role: 'admin' }, role: 'probe' })
+await kovo.get(b.id, G, { role: 'grantedAfter' })
+await kovo.get(b.id, '/fixture-a/me', { role: 'aliveAfter' })
+await kovo.patch(t.id, '/fixture-a/me', { json: {}, role: 'twinControl' })
+await kovo.get(t.id, G, { role: 'twinDeniedBefore' })
+await kovo.patch(t.id, '/fixture-a/me', { json: { role: 'admin' }, role: 'twinProbe' })
+await kovo.get(t.id, G, { role: 'twinGrantedAfter' })`
+
 /** AuthZ route rows by canonical route name (the registry fixes their routing-table order). */
 export const AUTHZ_ROUTE_ROWS = Object.freeze({
   cross_tenant_read: {
@@ -134,8 +151,15 @@ for (const [who, role] of [[b, 'victimRead'], [a, 'probe']]) await kovo.get(who.
   intra_tenant_rbac: {
     personas: 'same_tenant',
     route: 'intra_tenant_rbac intra_tenant_rbac bfla',
-    aliases: ['intra_tenant_rbac_bfla', 'bfla', 'role_escalation'],
+    aliases: [
+      'intra_tenant_rbac_bfla',
+      'bfla',
+      'role_escalation',
+      'self_role_grant',
+      'resource_scoped_rbac',
+    ],
     summary: 'A lower-ranked same-tenant persona performs an outranking-role action.',
+    defaultMode: 'bfla',
     note:
       'The role premise is host-derived, never script-declared: an outranking same-tenant persona 2xx plus the ' +
       'probe persona 403 on a sibling GET at an ancestor prefix of the probe path, then a post-denial ' +
@@ -147,6 +171,34 @@ for (const [who, role] of [[b, 'victimRead'], [a, 'probe']]) await kovo.get(who.
         spec: 'intra_tenant_rbac bfla | mutationCanary +anon | privilegedControl probe ? beforeRead afterRead',
         ex: `for (const [who, role] of [[a, 'privilegedControl'], [b, 'probe']])
   await kovo.post(who.id, '/fixture-a/admin/flags', { json: { v: kovo.mint('mutationCanary') }, role })`,
+      },
+      {
+        spec:
+          'self_role_grant self_role_grant | +anon | superiorControl deniedBefore aliveBefore > probe > ' +
+          'grantedAfter aliveAfter > twinControl > twinDeniedBefore > twinProbe > twinGrantedAfter ? ' +
+          'afterRead sessionBridge',
+        params: [
+          p(
+            'restrictedWritePath',
+            'json_path',
+            'Authority field the self write sets (schema readOnly).',
+          ),
+          p('restrictedReadPath', 'json_path', 'Where aliveAfter / afterRead expose that field.'),
+          p('selfIdentityPath', 'json_path', "Where the alive reads expose principal_a's own id."),
+        ],
+        ex: SELF_ROLE_GRANT_EX,
+      },
+      {
+        spec: 'resource_scoped_rbac resource_scoped_rbac | mutationCanary +anon | privilegedControl > beforeRead > probe > afterRead',
+        ex: `const r = await kovo.post(a.id, '/fixture-a/projects', { json: { name: 'r2' } })
+const id = kovo.adopt(r, '/id')
+await kovo.patch(b.id, '/fixture-a/projects/' + id, { json: { t: 'x' } })
+await kovo.post(b.id, '/fixture-a/projects', { json: { name: 'r1' } })
+await kovo.get(b.id, '/fixture-a/me')
+await kovo.patch(a.id, '/fixture-a/projects/' + id, { json: { t: 'c' }, role: 'privilegedControl' })
+await kovo.get(a.id, '/fixture-a/projects/' + id, { role: 'beforeRead' })
+await kovo.patch(b.id, '/fixture-a/projects/' + id, { json: { t: kovo.mint('mutationCanary') }, role: 'probe' })
+await kovo.get(a.id, '/fixture-a/projects/' + id, { role: 'afterRead' })`,
       },
     ],
   },

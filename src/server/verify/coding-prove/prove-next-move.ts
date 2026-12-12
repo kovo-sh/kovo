@@ -165,6 +165,22 @@ const ACTOR_PRECONDITION_MOVES: Readonly<Record<string, string>> = Object.freeze
 })
 
 /**
+ * C59 grant-restore defects (never a target refutation): round 2 found `G` already serving principal_a before its own
+ * write (the round-1 grant was never restored), or the run quarantined the principal after its post-restore re-probe of
+ * `G` was not denied. Coach the in-round `kovo.defer` restore instead of an unchanged retry (refused identically).
+ */
+const GRANT_RESTORE_MOVES: Readonly<Record<string, string>> = Object.freeze({
+  denied_before_not_strict:
+    "G no longer denies principal_a before its write: an earlier round's grant was never restored. Register the " +
+    'restore inside the granting round, kovo.defer(() => <the superior persona resets principal_a and the twin to ' +
+    'their prior role>), so every round starts from a denied principal, then re-run',
+  prior_run_grant_veto:
+    'principal_a or the twin still holds an unrestored grant from an earlier round of this run (the host re-probed G ' +
+    'after the round and it was not denied, so the principal is quarantined on this origin). Restore the grant with ' +
+    'kovo.defer(...) in the granting round and re-run with fresh principals',
+})
+
+/**
  * Kernel refutations that the probe's data lacked the owner's seeded canary: a refutation only when the host saw the
  * owner seed persist. An owner seed write that returned 2xx (e.g. a form re-render) with no later owner exchange
  * echoing its canary never put the canary in the target, so the probe could not have read it.
@@ -271,6 +287,8 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
   // The probe's status never decides these: the kernel refused the actor model before judging the response.
   if (Object.hasOwn(ACTOR_PRECONDITION_MOVES, c))
     return move('evidence_gap', `${code}: ${ACTOR_PRECONDITION_MOVES[c]}`)
+  if (Object.hasOwn(GRANT_RESTORE_MOVES, c))
+    return move('evidence_gap', `${code}: ${GRANT_RESTORE_MOVES[c]}`)
   if (c === MISSING_ROLE_PREMISE_CODE) return deniedOr(facts, rolePremiseMoveOf(code, facts.hint))
   if (c === RBAC_STATE_READBACK_CODE && facts.settlement === 'intra_tenant_rbac')
     return deniedOr(facts, rbacStateReadbackMoveOf(code, facts.round))

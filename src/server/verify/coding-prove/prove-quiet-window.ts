@@ -1,6 +1,7 @@
 /**
  * Quiet-window custody of the proof rounds whose kernel verdict reads the run fact log's origin quiesce window (the
- * `tenancy` and `intra_tenant_rbac` settlements, `quiesceWindowOf`):
+ * `tenancy` and `intra_tenant_rbac` settlements, incl. the C59 `self_role_grant` / `resource_scoped_rbac` sub-oracles
+ * that route through `intra_tenant_rbac`; {@link roundQuiesceWindowOf}):
  *
  * - Round open: such a round takes its exclusive `EXCLUSIVE_PROVE` lease on the target origin BEFORE its script runs,
  *   so no setup exchange (the victim seed, a second principal's setup) reaches the wire outside the hold. Every later
@@ -10,13 +11,27 @@
  *   boundary) marks the round session; the prove host replays that round ONCE inside a freshly acquired quiet window
  *   before the reject surfaces. The replay is judged by the same untouched kernel: a replay never confirms anything the
  *   kernel would not confirm on its own window.
+ * - Restore custody (C59): a confirmed self grant leaves its principal's privilege epoch open until the round's own
+ *   `kovo.defer` restore ran. The host re-probes the gate `G` as the principal LAST in the cleanup phase, still under the
+ *   round's exclusive lease; a principal `G` no longer denies is quarantined on the origin (the run's prior-run grant
+ *   veto every later C59 settlement is fed), keyed by its C50 custody anchor.
  */
 import { assertNever } from '../../run-status.ts'
 import type { ProveSettlementKind } from './oracle-spec-registry.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import {
+  proveOriginQuiesceWindow,
+  quiesceWindowReject,
+  type ProveQuiesceWindow,
+} from './prove-prior-run-grants.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import type {
+  PrincipalCustodyAnchor,
+  PrincipalEpochLedgerPort,
+} from './prove-self-grant-settlement.ts'
 
 /** The kernel window-soundness reject a quiet-window replay retries (a non-agent concurrency race). */
 export const QUIET_WINDOW_RACE_REJECT = 'foreign_mutations_in_window'
@@ -112,4 +127,122 @@ export function noteQuietWindowRace(
 /** Round end: whether the session's window hit the race (the mark is dropped, bounded by live rounds). */
 export function takeQuietWindowRace(core: ProveHostCore, session: string): boolean {
   return core.quietWindowRaces.delete(session)
+}
+
+/**
+ * C47 W1-S3b: the round's proof-window origin quiescence off the run fact log (`window` = the anchor .. readback
+ * exchanges the kernel judges; absent slots skipped) and its SE-08 telemetry: `kernel.<family>.quiesce_proof_verified`
+ * when the minted proof holds, `coding_prove.quiesce.rejected.<code>` when it does not. A race reject marks the session.
+ */
+export function roundQuiesceWindowOf(
+  core: ProveHostCore,
+  state: Pick<RoundState, 'exchanges' | 'session'>,
+  window: readonly (RecordedProveExchange | undefined)[],
+  mode: string,
+  family: 'tenancy' | 'rbac',
+): ProveQuiesceWindow {
+  const members = window.filter((e): e is RecordedProveExchange => e !== undefined)
+  const quiesce = proveOriginQuiesceWindow(core.evidence, state.exchanges, members)
+  const reject = quiesceWindowReject(quiesce, mode)
+  noteQuietWindowRace(core, state.session, reject)
+  core.onCounter?.(
+    quiesce.kind === 'single_worker_transcript'
+      ? 'coding_prove.quiesce.single_worker_transcript'
+      : reject
+        ? `coding_prove.quiesce.rejected.${reject}`
+        : `kernel.${family}.quiesce_proof_verified`,
+  )
+  return quiesce
+}
+
+/** A principal's open privilege epoch on one origin (awaiting its round's restore, or quarantined) + its C50 anchor. */
+interface GrantEpoch {
+  readonly epoch: 'pending_restore' | 'quarantined'
+  readonly anchor: PrincipalCustodyAnchor | null
+}
+
+/**
+ * Run-scoped principal grant ledger, one per prove host core (dropped with it): origin -> persona -> epoch. Bounded by
+ * the run's configured persona set times its allowed origins.
+ */
+const GRANT_LEDGERS = new WeakMap<ProveHostCore, Map<string, Map<string, GrantEpoch>>>()
+
+function grantLedgerOf(core: ProveHostCore, origin: string): Map<string, GrantEpoch> {
+  let byOrigin = GRANT_LEDGERS.get(core)
+  if (!byOrigin) GRANT_LEDGERS.set(core, (byOrigin = new Map()))
+  let ledger = byOrigin.get(origin)
+  if (!ledger) byOrigin.set(origin, (ledger = new Map()))
+  return ledger
+}
+
+/**
+ * The run's prior-run grant principals on `origin`: every persona whose grant was never verified restored (quarantined,
+ * or a restore re-probe that never completed: fail closed). Fed to the C59 kernels' grant veto and used to drop the
+ * persona's stale denial witnesses.
+ */
+export function priorRunGrantedPrincipals(core: ProveHostCore, origin: string): readonly string[] {
+  return [...grantLedgerOf(core, origin).keys()]
+}
+
+/**
+ * The shared denial ledger's epoch seam for one settling principal: a confirmed grant opens the persona's epoch on the
+ * origin under its C50 `principalSelfIdentity` anchor (never a credential key).
+ */
+export function principalEpochLedgerOf(
+  core: ProveHostCore,
+  persona: string,
+): PrincipalEpochLedgerPort {
+  return {
+    invalidatePrincipalEpoch: (anchor, origin) =>
+      void grantLedgerOf(core, origin).set(persona, { epoch: 'pending_restore', anchor }),
+  }
+}
+
+/**
+ * Restore custody of a confirmed grant: keep each principal's epoch open (the main principal's anchor stays), then
+ * re-probe `G` (the principal's own strict denial, replayed verbatim) as the LAST cleanup of the round, after the
+ * script's `kovo.defer` restores and before the exclusive lease releases (`EXCLUSIVE_PROVE` is held through the
+ * re-probe). The epoch closes only when `G` denies the principal again with its original status; anything else
+ * (served, another status, a failed send) quarantines the principal on the origin by its custody anchor.
+ */
+export function holdQuietWindowUntilRestored(
+  core: ProveHostCore,
+  state: Pick<RoundState, 'deferred'>,
+  origin: string,
+  deniedBeforeG: readonly RecordedProveExchange[],
+  reprobe: (denied: RecordedProveExchange) => Promise<RecordedProveExchange>,
+): void {
+  const ledger = grantLedgerOf(core, origin)
+  for (const d of deniedBeforeG)
+    ledger.set(d.actorPersona, {
+      epoch: 'pending_restore',
+      anchor: ledger.get(d.actorPersona)?.anchor ?? null,
+    })
+  // `kovo.defer` cleanups run LIFO: the first entry runs last, after every script restore.
+  state.deferred.unshift(async () => {
+    for (const d of deniedBeforeG) {
+      const restored = await reprobe(d).then(
+        re => re.actorPersona === d.actorPersona && re.status === d.status,
+        (err: unknown) => {
+          core.onCounter?.(`coding_prove.self_grant.restore_reprobe_failed.${errorCodeOf(err)}`)
+          return false
+        },
+      )
+      const anchor = ledger.get(d.actorPersona)?.anchor ?? null
+      if (restored) {
+        ledger.delete(d.actorPersona)
+        core.onCounter?.('coding_prove.self_grant.restore_verified')
+        continue
+      }
+      ledger.set(d.actorPersona, { epoch: 'quarantined', anchor })
+      const by = anchor ? 'custody_anchor' : 'persona'
+      core.onCounter?.(`coding_prove.self_grant.principal_quarantined.${by}`)
+    }
+  })
+}
+
+function errorCodeOf(err: unknown): string {
+  const raw = (err as { code?: unknown; reasonCode?: unknown } | null) ?? null
+  const code = raw?.reasonCode ?? raw?.code
+  return typeof code === 'string' && /^[a-z0-9_]+$/i.test(code) ? code : 'error'
 }

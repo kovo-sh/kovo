@@ -218,8 +218,8 @@ function kernelRejects(obs: SelfGrantObservations, code: string): void {
   const r = settle(obs)
   assert.equal(r.s.kind, 'evaluated')
   if (r.s.kind !== 'evaluated') return
-  assert.equal(r.s.verdict.confirmed, false, `expected ${code}`)
-  assert.equal(r.s.verdict.rejectedBy, code)
+  assert.equal(r.s.confirmed, false, `expected ${code}`)
+  assert.equal(r.s.rejectedBy, code)
   assert.equal(r.s.principalEpochInvalidated, false)
   assert.deepEqual(r.counters, [SELF_GRANT_KERNEL_EVALUATED])
   assert.deepEqual(r.invalidated, [])
@@ -237,7 +237,7 @@ describe('self-grant settlement: JWT refresh bridge C_0 -> C_1', () => {
     const r = settle(bridged())
     assert.equal(r.s.kind, 'evaluated')
     if (r.s.kind !== 'evaluated') return
-    assert.equal(r.s.verdict.confirmed, true, r.s.verdict.reason)
+    assert.equal(r.s.confirmed, true, r.s.reason)
     assert.equal(r.s.principalEpochInvalidated, true)
     assert.deepEqual(r.invalidated, [
       [{ kind: 'principal_self_identity', path: ['id'], value: 'u_alice' }, ORIGIN],
@@ -257,7 +257,7 @@ describe('self-grant settlement: JWT refresh bridge C_0 -> C_1', () => {
   test('host-level fail-closed legs never reach the kernel', () => {
     hostRejects(
       bridged({ quiesce: { kind: 'unattested', reason: 'no run log' } }),
-      'origin_quiesce_unattested',
+      'origin_quiesce_unproven',
     )
     hostRejects(
       bridged({ writer: { ...WRITER, privilege: 'elevated' } }),
@@ -305,7 +305,7 @@ describe('self-grant settlement: CT-SG1 multi-org switch', () => {
   })
   test('the clean foreign-scope twin still confirms through the settlement', () => {
     const r = settle(obs('clean-twin-foreign-scope-self-bind'))
-    assert.equal(r.s.kind === 'evaluated' && r.s.verdict.confirmed, true)
+    assert.equal(r.s.kind === 'evaluated' && r.s.confirmed, true)
     assert.equal(r.invalidated.length, 1)
   })
 })
@@ -384,7 +384,7 @@ describe('self-grant settlement: R3-05 twin request-skeleton authority pins', ()
       const obs = fromKernelInput(i, schemaArm(i))
       if (pin.side === 'fp') return kernelRejects(obs, pin.expectedRejectedBy!)
       const r = settle(obs)
-      assert.equal(r.s.kind === 'evaluated' && r.s.verdict.confirmed, true)
+      assert.equal(r.s.kind === 'evaluated' && r.s.confirmed, true)
       assert.equal(r.invalidated.length, 1)
     })
 })
@@ -424,7 +424,7 @@ describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)',
   test('a read-only schema premise confirms; the same transcript with a 202 M rejects', () => {
     const premise = schemaPremise(readOnlyRole, ['profile', 'role'])
     const r = settle(bridged({ premise }))
-    assert.equal(r.s.kind === 'evaluated' && r.s.verdict.confirmed, true)
+    assert.equal(r.s.kind === 'evaluated' && r.s.confirmed, true)
     const pending = bridgedTranscript().map(x => (x.exchangeId === 'm' ? { ...x, status: 202 } : x))
     kernelRejects(bridged({ premise, transcript: pending }), 'mutation_not_committed')
   })

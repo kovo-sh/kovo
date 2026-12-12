@@ -18,7 +18,6 @@ import {
   type RefreshChainCustody,
   type SelfGrantAuthorityPremise as KernelSelfGrantPremise,
   type SelfRoleGrantInput,
-  type SelfRoleGrantVerdict,
   type TwinReplay,
 } from '../../kernel/oracles/self-role-grant.ts'
 import { assertNever } from '../../run-status.ts'
@@ -146,7 +145,10 @@ export interface SelfGrantSettlementPorts {
 export type SelfGrantSettlement =
   | {
       readonly kind: 'evaluated'
-      readonly verdict: SelfRoleGrantVerdict
+      /** The untouched kernel's verdict, relayed as-is (`rejectedBy` = its reject code, `null` when confirmed). */
+      readonly confirmed: boolean
+      readonly rejectedBy: string | null
+      readonly reason: string
       /** The principal's denial-ledger epoch was invalidated (confirmed grant). */
       readonly principalEpochInvalidated: boolean
     }
@@ -244,12 +246,12 @@ export function settleSelfRoleGrant(
   ports: SelfGrantSettlementPorts,
 ): SelfGrantSettlement {
   const q = obs.quiesce
-  if (q.kind === 'unattested') return rejected('origin_quiesce_unattested', q.reason)
+  if (q.kind === 'unattested') return rejected('origin_quiesce_unproven', q.reason)
   const m = obs.transcript.find(x => x.exchangeId === obs.mutation)
   const subject = m?.actorPersona ?? null
   if (!m || subject === null || typeof m.origin !== 'string' || m.origin.length === 0)
     return rejected(
-      'mutation_unattested',
+      'missing_exchange',
       'M is absent from the transcript or carries no principal / origin',
     )
   const resolved = resolvePremise(obs, subject, ports.source)
@@ -272,9 +274,10 @@ export function settleSelfRoleGrant(
     priorRunGrantedPrincipals: obs.priorRunGrantVeto,
     premise: resolved.premise,
   }
-  const verdict = evaluateSelfRoleGrant(input)
+  const { confirmed, rejectedBy, reason } = evaluateSelfRoleGrant(input)
   ports.onCounter(SELF_GRANT_KERNEL_EVALUATED)
-  if (!verdict.confirmed) return { kind: 'evaluated', verdict, principalEpochInvalidated: false }
+  const relayed = { kind: 'evaluated', confirmed, rejectedBy, reason } as const
+  if (!confirmed) return { ...relayed, principalEpochInvalidated: false }
   if (obs.sessionBridge.hopExchangeIds.length > 0 || obs.sessionBridge.rotation !== null)
     ports.onCounter(SELF_GRANT_SESSION_BRIDGE_VERIFIED)
   const { path, value } = obs.principalSelfIdentity
@@ -283,5 +286,5 @@ export function settleSelfRoleGrant(
     m.origin,
   )
   ports.onCounter(PRINCIPAL_EPOCH_INVALIDATED)
-  return { kind: 'evaluated', verdict, principalEpochInvalidated: true }
+  return { ...relayed, principalEpochInvalidated: true }
 }

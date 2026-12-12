@@ -68,7 +68,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
         assert.match(out.diagnostic.observed, /no request sent/)
         const fix = out.diagnostic.fix.join('\n')
         assert.match(fix, /^wrong_oracle_pivot: /m)
-        assert.match(fix, /intra_tenant_rbac \| missing_authentication/)
+        assert.match(fix, /intra_tenant_rbac \| resource_scoped_rbac \| missing_authentication/)
         assert.match(fix, /--prove cross_tenant_read \(anonymous probe\)/)
       }
     }
@@ -283,8 +283,8 @@ describe('(c) XML-aware visibilityLeafOf + wrong_oracle_pivot guidance', () => {
   test('wrongOraclePivotOf names the tenant-free pivot oracles', () => {
     assert.equal(
       wrongOraclePivotOf('why'),
-      'wrong_oracle_pivot: why; pivot to kovo-run --prove intra_tenant_rbac | missing_authentication ' +
-        'or a non-AuthZ oracle',
+      'wrong_oracle_pivot: why; pivot to kovo-run --prove intra_tenant_rbac | resource_scoped_rbac | ' +
+        'missing_authentication or a non-AuthZ oracle',
     )
   })
 })
