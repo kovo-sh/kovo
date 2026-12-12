@@ -466,8 +466,8 @@ export function consumeMergeHookEnv(env = process.env) {
  *   kernelReview({ repo, worktree, base, branch }) => { ok, note? } (preflight per branch + every landing tip)
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
- *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (ONE base re-run of failing tests; the
- *     classifier runs it 3x: >=2/3 red -> MAIN_RED lock, 1/3 FLAKY -> land + ledger + auto-quarantine; default: a
+ *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failedCases, error }> (ONE base re-run of failing tests; 3x:
+ *     >=2/3 red -> MAIN_RED lock, 1/3 FLAKY (same cases) -> ledger + quarantine, one re-gate lands on a pass; default: a
  *     pool node via runRemoteJob, local worktree fallback — lib/merge-batch-remote-rerun.mts)
  *   flakyDispatch: Partial<FlakyDispatchDeps> (fix-worker spawn for the first FLAKY row per test; lib/flaky-test-dispatch.mts)
  *   wrapGate(gate) => gate (speculative train: reuse an exact base+tree speculative verdict, observe the head tip)
@@ -704,9 +704,12 @@ async function runBatch(rawOpts, deps, buildCache) {
   async function settleFail(res, retries, split = soloFanout) {
     const red = res.unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
     if (red?.flaky.length) flaky.note(red.flaky)
-    if (red?.flakyOnly && !res.landingFault) { // FLAKY-only gate failure: noise, the group lands (ledger + quarantine)
-      say(`merge-batch: ${red.note}; landing`)
-      return land({ ...res, flakyNote: 'FLAKY gate' }, retries)
+    if (red?.flakyOnly && !res.landingFault && !res.flakyRegate) { // FLAKY noise: lands ONLY on a passing re-gate
+      say(`merge-batch: ${red.note}; re-gating once`)
+      const again = await test(res.group, 'any')
+      if (!again.group.length) return
+      return again.pass ? land({ ...again, flakyNote: 'FLAKY gate, re-gate passed' }, retries)
+        : settleFail({ ...again, flakyRegate: true }, retries, split) // red again: normal blame / split
     }
     if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
     if (red?.inconclusive) { for (const b of res.group) set(b.name, 'GATE_UNAVAILABLE', b.sha, red.note, res.logPath); return }
