@@ -44,6 +44,11 @@ import type { Guard, ParsedFile, PolicyRule, PolicyScope, ResourcePolicySummary,
 export type { ExtractedRolePremise, GuardLevelLead, MissingRoleGuardLead, PolicyGuardKind, PolicyLanguage } from './policy-model-types.ts'
 export type { PolicyModel, PolicyRule, PolicyScope, ResourcePolicySummary } from './policy-model-types.ts'
 import { applyJaxRsRoutes, parseFile, type PolicyUnitParseHost } from './policy-unit-parse.ts' // handler units, route hints, class guards
+import { policySyntaxReader } from './policy-unit-parse.ts' // per-extraction view of the run-scoped polyglot IR index
+import type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
+export type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
+import { walkDecl, walkStmts } from '../syntax/flow.ts'
+import type { Expr, ParsedSyntaxFile } from '../syntax/polyglot-ir.ts'
 import { fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
 import { phpGuardAtLine, phpStructureOf } from './php-structural-guards.ts' // structural PHP principal guards
 import { parseCsharpFiles } from './policy-csharp-attributes.ts' // ASP.NET `[Authorize]` / `[AllowAnonymous]` attribute grammar
@@ -243,7 +248,7 @@ export function roleConditionBypassable(file: string, lines: readonly string[], 
 
 const LANG_BY_EXT: Readonly<Record<string, PolicyLanguage>> = {
   '.ts': 'typescript', '.tsx': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.js': 'typescript', '.jsx': 'typescript', '.mjs': 'typescript',
-  '.cjs': 'typescript', '.py': 'python', '.rb': 'ruby', '.go': 'go', '.php': 'php', '.java': 'java', '.kt': 'java', '.cs': 'csharp',
+  '.cjs': 'typescript', '.py': 'python', '.rb': 'ruby', '.go': 'go', '.php': 'php', '.java': 'java', '.cs': 'csharp',
 }
 const CLASS_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|final|abstract|static|sealed|open|data)\s+)*class\s+([A-Za-z_]\w*)(.*)$/
 const HANDLER_CLASS_RE = /(?:Controller|Handlers?|Resource|ViewSet|APIView|Views?|Resolver|Router|Api|API|Endpoints?)$/
@@ -336,6 +341,27 @@ const scopeOf = (text: string, roles: readonly string[]): PolicyScope =>
   roles.includes('superadmin') || /superuser|super_?admin|is_staff|site_?admin|instance_?admin|sysadmin/i.test(text) ? 'global'
     : /org|team|workspace|tenant|member|project|account/i.test(text) ? 'tenant' : 'unknown'
 
+const NO_SYNTAX_COVERAGE: PolicySyntaxCoverage = Object.freeze({ parsed: 0, lineGrammar: 0, 'unparsed.unsupported_language': 0,
+  'unparsed.budget_exceeded': 0, 'unparsed.parse_fault': 0 })
+/** `Facade::method` static call: the PHP IR spells it `member(ident(Facade), method)`; a namespace prefix is dropped. */
+const isStaticCall = (e: Expr, owner: string, method: string): boolean => e.kind === 'member' && e.property === method
+  && e.object.kind === 'ident' && (e.object.name.split('\\').at(-1) ?? '') === owner
+/**
+ * Laravel `Gate::define('ability', <callback>)` registrations -> `[ability, callback source]`. From the IR the callback is
+ * the whole argument span (no length cap); the line grammar (no syntax index) reads up to the first `})`.
+ */
+function gateDefinitions(text: string, sf: ParsedSyntaxFile | null): Array<readonly [string, string]> {
+  if (!sf) return [...text.matchAll(/Gate::define\(\s*['"]([\w-]+)['"]([\s\S]*?)\}\s*\)/g)].map(m => [m[1]!, m[2]!] as const)
+  const out: Array<readonly [string, string]> = []
+  const expr = (e: Expr): void => {
+    const [name, ...rest] = e.kind === 'call' && isStaticCall(e.callee, 'Gate', 'define') ? e.args : []
+    if (name?.value.kind !== 'string' || !rest.length) return
+    out.push([name.value.value, text.slice(rest[0]!.span.startOffset, rest.at(-1)!.span.endOffset)])
+  }
+  for (const d of sf.decls) walkDecl(d, { expr, decl: () => undefined })
+  walkStmts(sf.topLevel, { expr, decl: () => undefined })
+  return out
+}
 /** Extract the whole-app policy model (rules, role premises, sibling RBAC divergence leads) from a repo root or a prebuilt index. */
 export function extractPolicyModel(input: {
   readonly repoRoot?: string; readonly index?: RepoSourceIndex; readonly env?: Readonly<Record<string, string | undefined>>
@@ -343,14 +369,18 @@ export function extractPolicyModel(input: {
   readonly limits?: PolicyModelScanOverrides
   /** Optional Phase-0 Next.js Server Actions (`pageRoute` + `Next-Action` ID) to bind onto matching `'use server'` leads & premises. */
   readonly runtimeServerActions?: readonly NextServerActionBinding[]
+  /** The run's polyglot IR index; absent = `line_grammar` until every caller attaches it (C61-W2-POLICY-SYNTAX-CALLERS). */
+  readonly syntax?: PolicySyntaxSource
 }): PolicyModel {
   const env = input.env ?? process.env, overrides = input.limits ? { overrides: input.limits } : {}
   const lim = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env, ...overrides }), env, input.limits?.maxFiles)
   const index = input.index ?? (input.repoRoot ? buildPolicySourceIndex(input.repoRoot, lim.walk) : undefined)
   if (!index) {
     return { rules: [], roleHierarchy: [], resourcePolicies: [], missingGuardLeads: [], rolePremises: [], guardLevelLeads: [],
-      truncated: false, filesScanned: 0 }
+      truncated: false, filesScanned: 0, syntaxCoverage: NO_SYNTAX_COVERAGE }
   }
+  const syntax = policySyntaxReader(input.syntax ?? { kind: 'line_grammar', reason: 'caller attached no syntax index' }, index.files,
+    ext => LANG_BY_EXT[ext])
   const parsed: ParsedFile[] = [], routes = new Map<string, RouteEntry<Guard>[]>()
   let truncated = index.truncated
   const trpcKeys = collectTrpcRouterKeys(index.files)
@@ -360,11 +390,13 @@ export function extractPolicyModel(input: {
     const lang = LANG_BY_EXT[f.ext]
     if (!lang || lang === 'csharp') continue // C# units come from the structural attribute scan below
     if (ROUTE_FILE_RE.test(f.text)) collectRoutes(f, (t, n) => detectGuards(t, lang, n), normRes, routes)
-    if (hasGuardWords(f.text) || isHandlerPath(f.rel) || declaresPolicyClass(f.text)) parsed.push(parseFile(UNIT_HOST, f, lang, trpcKeys))
+    if (hasGuardWords(f.text) || isHandlerPath(f.rel) || declaresPolicyClass(f.text))
+      parsed.push(parseFile(UNIT_HOST, f, lang, syntax.syntaxOf(f), trpcKeys))
   }
   parsed.push(...parseCsharpFiles(UNIT_HOST, callArgs, index.files)) // every `.cs` file: class chain + action attributes folded per unit
   const helperLang = (ext: string): PolicyLanguage | undefined => (LANG_BY_EXT[ext] === 'csharp' ? undefined : LANG_BY_EXT[ext])
-  expandCalleeHelperFiles(index.files, parsed, privRoles, f => helperLang(f.ext) && parseFile(UNIT_HOST, f, helperLang(f.ext)!, trpcKeys))
+  expandCalleeHelperFiles(index.files, parsed, privRoles,
+    f => helperLang(f.ext) && parseFile(UNIT_HOST, f, helperLang(f.ext)!, syntax.syntaxOf(f), trpcKeys))
   applyJaxRsRoutes(UNIT_HOST, parsed, index.files)
   const units = parsed.flatMap(p => p.units)
   const callArgTools = { rolesInArgs, privRoles, deniesAuthz: (t: string) => DENY_SIGNAL_RE.test(t) }
@@ -401,8 +433,8 @@ export function extractPolicyModel(input: {
   }
   for (const f of index.files) {
     if (f.ext !== '.php' || !f.text.includes('Gate::define')) continue
-    for (const m of f.text.matchAll(/Gate::define\(\s*['"]([\w-]+)['"]([\s\S]{0,600}?)\}\s*\)/g)) {
-      addRoles(gateRoles, m[1]!.toLowerCase(), privRoles(m[2]!.split('\n').flatMap(l => detectGuards(l, 'php', 0)).flatMap(g => g.roles)))
+    for (const [ability, body] of gateDefinitions(f.text, syntax.syntaxOf(f))) {
+      addRoles(gateRoles, ability.toLowerCase(), privRoles(body.split('\n').flatMap(l => detectGuards(l, 'php', 0)).flatMap(g => g.roles)))
     }
   }
   const resolve = (g: Guard, unit?: Unit): Guard => {
@@ -593,6 +625,6 @@ export function extractPolicyModel(input: {
   }
   return {
     rules, roleHierarchy: rankRoles(rules.map(r => r.role).filter(r => ROLE_RANK.includes(r))), resourcePolicies, missingGuardLeads, rolePremises,
-    guardLevelLeads, truncated, filesScanned: index.files.length, unguardedOperations,
+    guardLevelLeads, truncated, filesScanned: index.files.length, unguardedOperations, syntaxCoverage: syntax.coverage(),
   }
 }
