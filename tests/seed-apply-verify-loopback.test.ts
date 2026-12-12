@@ -1,14 +1,13 @@
 /**
- * c57 W1 `$0` seed applier + verification triad + generation publish + volume-preserving patch rebuild, end to end
+ * c57 W1 `$0` seed applier + verification triad + generation publish, end to end
  * against a real 127.0.0.1 multi-tenant app that deliberately leaks private notes across tenants (IDOR).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-imports.ts'
 import { containsHostMarkerLiteral, HOST_MARKER_RE } from '../src/domain/seed-recipe.ts'
@@ -16,7 +15,6 @@ import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-
 import {
   type LabSeedGenerationInput,
   readSeedManifest,
-  rebuildLabWithPatch,
   runLabSeedGeneration,
 } from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -412,73 +410,5 @@ describe('c57 seed apply + verify loopback', () => {
       'owner_readback',
       'EXPECT_CONTAINS_MISSING',
     )
-  })
-
-  it('recipe re-apply fallback reuses the apply key and remaps re-created object ids', async t => {
-    const first = await fixture(t)
-    const previous = await runLabSeedGeneration(first.input)
-    const wiped = await fixture(t)
-    const next = {
-      ...wiped.input,
-      bootGenerationId: 'boot-2',
-      generationDir: join(wiped.root, 'gen', 'boot-2'),
-    }
-    await assert.rejects(
-      rebuildLabWithPatch({
-        kind: 'recipe_reapply',
-        previous,
-        next: { ...next, applyKey: 'other' },
-        rebuild: async () => {},
-      }),
-      /reuse the previous apply key/,
-    )
-    const outcome = await rebuildLabWithPatch({
-      kind: 'recipe_reapply',
-      previous,
-      next,
-      rebuild: async () => {},
-    })
-    assert.equal(outcome.kind, 'recipe_reapplied')
-    if (outcome.kind !== 'recipe_reapplied') return
-    const oldNote = previous.captures.get('note-a.id') ?? ''
-    assert.equal(outcome.idRemap.get(oldNote), outcome.generation.captures.get('note-a.id'))
-  })
-
-  it('volume snapshot/restore preserves a SQLite DB across a container directory wipe', async t => {
-    const root = await mkdtemp(join(tmpdir(), 'c57-vol-'))
-    t.after(() => rm(root, { recursive: true, force: true }))
-    const volumeDir = join(root, 'pgdata')
-    await mkdir(join(volumeDir, 'nested'), { recursive: true })
-    await writeFile(join(volumeDir, 'nested', 'PG_VERSION'), '16\n')
-    const db = new DatabaseSync(join(volumeDir, 'app.sqlite'))
-    db.exec(
-      "CREATE TABLE objects (id TEXT PRIMARY KEY, body TEXT); INSERT INTO objects VALUES ('n42', 'seeded')",
-    )
-    db.close()
-    let resumedRow: unknown = null
-    const outcome = await rebuildLabWithPatch({
-      kind: 'volume_snapshot',
-      swap: {
-        volumeDir,
-        snapshotDir: join(root, 'snapshot'),
-        quiesce: async () => {},
-        rebuild: async () => {
-          await rm(volumeDir, { recursive: true, force: true })
-          await mkdir(volumeDir)
-        },
-        resume: async () => {
-          const reopened = new DatabaseSync(join(volumeDir, 'app.sqlite'))
-          resumedRow = reopened.prepare('SELECT body FROM objects WHERE id = ?').get('n42')
-          reopened.close()
-        },
-      },
-    })
-    assert.equal(outcome.kind, 'volume_restored')
-    if (outcome.kind !== 'volume_restored') return
-    assert.equal(outcome.restore.counters['lab.patch_rebuild.volume_restored'], 1)
-    assert.equal(outcome.restore.files, 2)
-    assert.deepEqual({ ...(resumedRow as object) }, { body: 'seeded' })
-    assert.equal(await readFile(join(volumeDir, 'nested', 'PG_VERSION'), 'utf8'), '16\n')
-    assert.deepEqual((await readdir(root)).sort(), ['pgdata'])
   })
 })

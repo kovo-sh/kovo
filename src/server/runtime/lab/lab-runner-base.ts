@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { isLocalLabAllowed, resolveSafetyConfig } from '../../core/config/index.ts'
 import {
   ContainerSupervisor,
@@ -10,15 +9,8 @@ import type {
   LabRecoveryResult,
   PersistedLabContainerRef,
 } from '../sandbox/container-supervisor.ts'
-import {
-  parseSeededPersonasFromStdout,
-  validateLabRunId,
-  waitForHealthCheck,
-  writeLabProxyTarget,
-} from '../../lab-proxy.ts'
+import { validateLabRunId, waitForHealthCheck, writeLabProxyTarget } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
-import { createLabForwarderPersona, listProjectPersonas } from '../../boundary/custody/vault.ts'
-import type { Store } from '../../store.ts'
 import { withLabExclusiveLease } from './lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from './lab-runner-repo-sandbox.ts'
 import type {
@@ -26,8 +18,14 @@ import type {
   LabTargetHandle,
   LaunchedLabService,
   LaunchLabServiceParams,
-  SeededPersonaSummary,
 } from './lab-runner-types.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import {
+  type LabPatchRebuildOutcome,
+  type LabPatchRebuildPlan,
+  type LabVolumeCloneSwap,
+  rebuildLabWithPatch,
+} from './lab-seed-orchestrator.ts'
 
 /** Compose socket-proxy service host (README topology: `DOCKER_HOST=tcp://docker-proxy:2375`). */
 const COMPOSE_DOCKER_PROXY_HOST = 'docker-proxy'
@@ -92,7 +90,191 @@ export function assertLabRunnerAllowed(environment: string): void {
   assertLocalLabOptIn()
 }
 
-/** Shared LabRunner state, seeding, patch rebuild, and supervisor delegation; launch/start live in the facade. */
+/**
+ * Where a run's primary service writes its DB state, recorded at primary launch. `volume` = per-run named volume
+ * (`baselineVolume` is the frozen pre-patch volume once a patch rebuild ran); `tmpfs` = ephemeral data dir (dies with
+ * its container); `none` = the primary holds no DB state (sidecar DBs are never swapped by a patch rebuild).
+ */
+export type LabPrimaryData =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'volume'
+      readonly volumeName: string
+      readonly volumeNonce: string
+      readonly dataDir: string
+      readonly baselineVolume: string | null
+    }
+  | { readonly kind: 'tmpfs'; readonly dataDir: string }
+
+export type LabPrimaryVolume = LabPrimaryData & { readonly kind: 'volume' }
+
+/** Facade-owned primary data-volume operations (the launch profile lives in the facade). */
+export interface LabPrimaryVolumePort {
+  /** Re-points the run's primary at `data` (the next primary launch mounts its volume). */
+  repoint(runId: string, data: LabPrimaryData): void
+  /**
+   * Creates a fresh labelled data volume holding a copy of `fromVolume`, made by an unprivileged `--network none`
+   * helper on `imageName`; returns the primary data that mounts it. Removes its own volume on failure.
+   */
+  clone(
+    runId: string,
+    data: LabPrimaryVolume,
+    fromVolume: string,
+    imageName: string,
+    signal: AbortSignal | undefined,
+  ): Promise<LabPrimaryVolume>
+}
+
+interface LabPatchContext {
+  readonly docker: DockerRunner
+  readonly supervisor: ContainerSupervisor
+  readonly volumes: LabPrimaryVolumePort
+}
+
+/** The runner-side swap steps every patch-rebuild plan shares. */
+interface LabPatchSwap {
+  readonly prevContainer: string
+  readonly prevImage: string
+  /** Launches + health-gates the patched primary; removes its own container on failure. */
+  swapContainer(): Promise<void>
+  /** Removes the previous container (idempotent). */
+  retirePrevious(): Promise<void>
+}
+
+/** Wall-clock bound on restarting the previous container after a failed patch swap (caller signal may be aborted). */
+const LAB_PATCH_RESUME_TIMEOUT_MS = 30_000
+/** Wall-clock bound on best-effort removal of a superseded patch image / volume. */
+const LAB_PATCH_ARTIFACT_RM_TIMEOUT_MS = 5_000
+
+/** Patch-rebuild telemetry on the run's event stream (the active run keeps the boot `Store` as its container store). */
+function patchRebuildEvent(
+  storage: LabContainerStore | undefined,
+  runId: string,
+  kind: string,
+  message: string,
+  detail: Record<string, unknown>,
+): void {
+  if (storage && 'event' in storage && typeof storage.event === 'function')
+    storage.event(runId, kind, message, detail)
+}
+
+/** Maps the primary's data backing onto the one {@link rebuildLabWithPatch} plan. */
+function patchRebuildPlan(
+  ctx: LabPatchContext,
+  runId: string,
+  data: LabPrimaryData,
+  swap: LabPatchSwap,
+  signal: AbortSignal | undefined,
+): LabPatchRebuildPlan {
+  switch (data.kind) {
+    case 'volume':
+      return { kind: 'volume_clone', swap: volumeCloneSwap(ctx, runId, data, swap, signal) }
+    case 'tmpfs':
+    case 'none':
+      return { kind: 'container_swap', data: data.kind, rebuild: swap.swapContainer }
+    default:
+      return assertNever(data, 'Unhandled lab primary data')
+  }
+}
+
+function volumeCloneSwap(
+  ctx: LabPatchContext,
+  runId: string,
+  data: LabPrimaryVolume,
+  swap: LabPatchSwap,
+  signal: AbortSignal | undefined,
+): LabVolumeCloneSwap {
+  const activeRun = () => {
+    const state = ctx.supervisor.getActiveRun(runId)
+    if (!state) throw new Error(`No active local-lab target found for run ${runId}.`)
+    return state
+  }
+  const baselineVolume = data.baselineVolume ?? data.volumeName
+  let clone: LabPrimaryVolume | undefined
+  return {
+    liveVolume: data.volumeName,
+    baselineVolume: data.baselineVolume,
+    quiesce: async () => {
+      await ctx.docker(['stop', swap.prevContainer], signal)
+    },
+    cloneVolume: async from => {
+      clone = {
+        ...(await ctx.volumes.clone(runId, data, from, swap.prevImage, signal)),
+        baselineVolume,
+      }
+      activeRun().volumes.push(clone.volumeName)
+      ctx.supervisor.persistState(runId)
+      return clone.volumeName
+    },
+    rebuild: async volume => {
+      if (clone?.volumeName !== volume)
+        throw new Error(`Lab patch rebuild: volume ${volume} is not the fresh clone.`)
+      ctx.volumes.repoint(runId, clone)
+      try {
+        await swap.swapContainer()
+      } catch (err) {
+        ctx.volumes.repoint(runId, data)
+        throw err
+      }
+    },
+    resume: async () => {
+      await ctx.docker(
+        ['start', swap.prevContainer],
+        AbortSignal.timeout(LAB_PATCH_RESUME_TIMEOUT_MS),
+      )
+    },
+    retirePrevious: swap.retirePrevious,
+    removeVolume: async volume => {
+      const { volumes: retained } = await ctx.supervisor.cleanupDockerArtifacts({
+        runId,
+        volumes: [volume],
+      })
+      // A volume Docker refused to drop stays tracked, so run teardown reaps it.
+      const state = activeRun()
+      if (retained.length === 0) state.volumes = state.volumes.filter(v => v !== volume)
+      ctx.supervisor.persistState(runId)
+    },
+  }
+}
+
+/** Patch-rebuild telemetry: the seeded-state outcome of the swap on the run's event stream. */
+function reportPatchRebuild(
+  storage: LabContainerStore | undefined,
+  runId: string,
+  data: LabPrimaryData,
+  outcome: LabPatchRebuildOutcome,
+): void {
+  switch (outcome.kind) {
+    case 'volume_cloned':
+      patchRebuildEvent(
+        storage,
+        runId,
+        'lab.patch_rebuild.volume_cloned',
+        'Patched primary boots on a clone of the pre-patch DB volume',
+        {
+          baselineVolume: outcome.baselineVolume,
+          volume: outcome.volume,
+          discardedVolume: outcome.discardedVolume,
+        },
+      )
+      return
+    case 'state_reset':
+      patchRebuildEvent(
+        storage,
+        runId,
+        'lab.patch_rebuild.state_reset',
+        'Unseeded primary DB state is tmpfs-backed and resets on the patch swap',
+        { dataDir: data.kind === 'tmpfs' ? data.dataDir : null },
+      )
+      return
+    case 'stateless':
+      return
+    default:
+      assertNever(outcome, 'Unhandled lab patch rebuild outcome')
+  }
+}
+
+/** Shared LabRunner state, patch rebuild, and supervisor delegation; launch/start live in the facade. */
 export abstract class LabRunnerBase {
   readonly supervisor: ContainerSupervisor
   protected readonly docker: DockerRunner
@@ -134,68 +316,22 @@ export abstract class LabRunnerBase {
     params: LaunchLabServiceParams,
   ): Promise<LaunchedLabService>
 
-  protected async runSeedCommand(params: {
-    seedCommand?: string
-    containerName: string
-    origin: string
-    storage?: Store
-    projectId?: string
-    signal?: AbortSignal
-  }): Promise<SeededPersonaSummary[]> {
-    const seededPersonas: SeededPersonaSummary[] = []
-    if (!params.seedCommand?.trim()) return seededPersonas
-    const seedSignal = AbortSignal.any([
-      AbortSignal.timeout(30_000),
-      ...(params.signal ? [params.signal] : []),
-    ])
-    const seedStdout = await this.docker(
-      ['exec', params.containerName, 'sh', '-c', params.seedCommand.trim()],
-      seedSignal,
-    )
-    const parsedPersonas = parseSeededPersonasFromStdout(seedStdout)
-    const existingHandles =
-      params.storage && params.projectId
-        ? new Set(listProjectPersonas(params.storage, params.projectId).map(p => p.handle))
-        : new Set<string>()
+  /** Where the run's primary writes DB state (recorded by the facade at primary launch). */
+  protected abstract primaryDataOf(runId: string): LabPrimaryData
 
-    for (const p of parsedPersonas) {
-      let personaId: string | undefined
-      if (params.storage && params.projectId && !existingHandles.has(p.handle)) {
-        const created = createLabForwarderPersona(
-          params.storage,
-          {
-            requestId: randomUUID(),
-            projectId: params.projectId,
-            handle: p.handle,
-            roleLabel: p.roleLabel,
-            authKind: p.authKind,
-            headerName: p.headerName,
-            secret: p.secret,
-            canaryMarkers: p.canaryMarkers,
-          },
-          params.origin,
-        )
-        personaId = created.id
-        existingHandles.add(p.handle)
-      }
-      seededPersonas.push({
-        handle: p.handle,
-        roleLabel: p.roleLabel,
-        authKind: p.authKind,
-        // Legacy seed stdout attests no tenancy: unattributed until c57-cutover-lab replaces this parser.
-        tenantRef: null,
-        privilege: null,
-        ...(p.headerName ? { headerName: p.headerName } : {}),
-        ...(personaId ? { personaId } : {}),
-      })
-    }
-    return seededPersonas
-  }
+  /** Facade-owned primary data-volume operations a volume-backed patch rebuild needs. */
+  protected abstract readonly primaryVolumes: LabPrimaryVolumePort
 
   /**
    * Apply `patchDiff` and swap the run's lab container under the per-run lab exclusivity lease, so no Verify-Fix
    * retest can replay mid-swap. Reentrant: a Gate-6 trial already holding the lease (apply → retest → rollback)
    * rebuilds without re-queueing, and Verify-Fix retests stay blocked until its rollback completes.
+   *
+   * Seeded state goes through the one {@link rebuildLabWithPatch} path: a seed-bound primary is `volume`-backed by
+   * default, is quiesced, and the patched container boots on a fresh clone of the run's frozen pre-patch baseline
+   * volume (seeded object ids survive; a previous trial's writes never leak into a rollback); a failed swap discards
+   * the clone and restarts the previous container. An unseeded `tmpfs` primary resets with its container (reported as
+   * `lab.patch_rebuild.state_reset`).
    */
   async rebuildWithPatch(
     runId: string,
@@ -216,42 +352,66 @@ export abstract class LabRunnerBase {
         applyUnifiedDiffToDirectory(state.handle.sanitizedRepoDir, patchDiff)
 
         const prevContainer = state.handle.containerName
+        const prevImage = state.handle.imageName
         const prevContainerId = state.containerIds[state.containerNames.indexOf(prevContainer)]
-        const prevBuiltImage = state.builtImages.includes(state.handle.imageName)
-          ? state.handle.imageName
-          : undefined
+        const prevBuiltImage = state.builtImages.includes(prevImage) ? prevImage : undefined
+        const data = this.primaryDataOf(runId)
 
-        const launched = await this.launchServiceContainer({
-          runId,
-          networkName: state.handle.networkName,
-          sanitizedRepoDir: state.handle.sanitizedRepoDir,
-          service: state.primaryService,
-          labConfig: state.labConfig,
-          isPrimary: true,
-          storage: state.storage,
-          signal,
-        })
-
-        writeLabProxyTarget(state.proxyDir, launched.containerName, state.handle.internalPort)
-
-        try {
-          await waitForHealthCheck(
-            state.handle.origin,
-            state.handle.healthPath,
-            state.labConfig.healthTimeoutMs ?? 30_000,
-            Date.now(),
+        let launched: LaunchedLabService | undefined
+        /** Launch the patched primary + health-gate it; a failed health gate removes the new container. */
+        const swapContainer = async (): Promise<void> => {
+          const next = await this.launchServiceContainer({
+            runId,
+            networkName: state.handle.networkName,
+            sanitizedRepoDir: state.handle.sanitizedRepoDir,
+            service: state.primaryService,
+            labConfig: state.labConfig,
+            isPrimary: true,
+            storage: state.storage,
             signal,
-          )
-        } catch (err) {
-          writeLabProxyTarget(state.proxyDir, prevContainer, state.handle.internalPort)
-          this.supervisor.markContainerOrphaned(state.storage, runId, launched.containerName)
-          await this.supervisor.removeContainerAndRow(state.storage, runId, launched.containerName)
-          await this.supervisor.cleanupDockerArtifacts({
-            volumes: launched.volumes,
-            images: launched.builtImage ? [launched.imageName] : [],
           })
-          throw err
+          writeLabProxyTarget(state.proxyDir, next.containerName, state.handle.internalPort)
+          try {
+            await waitForHealthCheck(
+              state.handle.origin,
+              state.handle.healthPath,
+              state.labConfig.healthTimeoutMs ?? 30_000,
+              Date.now(),
+              signal,
+            )
+          } catch (err) {
+            writeLabProxyTarget(state.proxyDir, prevContainer, state.handle.internalPort)
+            this.supervisor.markContainerOrphaned(state.storage, runId, next.containerName)
+            await this.supervisor.removeContainerAndRow(state.storage, runId, next.containerName)
+            await this.supervisor.cleanupDockerArtifacts({
+              volumes: next.volumes,
+              images: next.builtImage ? [next.imageName] : [],
+            })
+            throw err
+          }
+          launched = next
         }
+
+        let retired: Promise<unknown> | undefined
+        const retirePrevious = async (): Promise<void> => {
+          await (retired ??= this.supervisor.removeContainerAndRow(
+            state.storage,
+            runId,
+            prevContainer,
+          ))
+        }
+        const swap: LabPatchSwap = { prevContainer, prevImage, swapContainer, retirePrevious }
+        const outcome = await rebuildLabWithPatch(
+          patchRebuildPlan(
+            { docker: this.docker, supervisor: this.supervisor, volumes: this.primaryVolumes },
+            runId,
+            data,
+            swap,
+            signal,
+          ),
+        )
+        if (!launched) throw new Error(`Lab patch rebuild for run ${runId} launched no container.`)
+        reportPatchRebuild(state.storage, runId, data, outcome)
 
         const prevIndex = state.containerNames.indexOf(prevContainer)
         state.containerNames = state.containerNames.filter(c => c !== prevContainer)
@@ -271,12 +431,12 @@ export abstract class LabRunnerBase {
           startedAt: Date.now(),
         }
 
-        await this.supervisor.removeContainerAndRow(state.storage, runId, prevContainer)
+        await retirePrevious()
         if (prevBuiltImage && prevBuiltImage !== launched.imageName) {
           state.builtImages = state.builtImages.filter(i => i !== prevBuiltImage)
           await this.docker(
             ['image', 'rm', '--force', prevBuiltImage],
-            AbortSignal.timeout(5_000),
+            AbortSignal.timeout(LAB_PATCH_ARTIFACT_RM_TIMEOUT_MS),
           ).catch(() => undefined)
         }
         state.containerIds = state.containerIds.filter(id => id !== prevContainerId)

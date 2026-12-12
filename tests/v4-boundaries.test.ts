@@ -103,7 +103,6 @@ interface V4LabServiceSpec {
 
 interface V4LabConfig extends LabConfig {
   services?: V4LabServiceSpec[]
-  seedCommand?: string
   iastEnabled?: boolean
   iastRuntime?: 'node' | 'python' | 'generic'
 }
@@ -1153,13 +1152,6 @@ test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose
     "}).listen(8080, '0.0.0.0')",
     '',
   ].join('\n'))
-  writeFileSync(join(repoDir, 'seed.js'), [
-    "fetch('http://sidecar:9090/').then(r => r.text()).then(body => {",
-    "  if (body !== 'SIDECAR_OK') process.exit(2)",
-    "  console.log(JSON.stringify({ personas: [{ handle: 'persona_a', authKind: 'bearer', secret: 'seed-tok-a' }, { handle: 'persona_b', authKind: 'bearer', secret: 'seed-tok-b' }] }))",
-    '}).catch(err => { console.error(err); process.exit(1) })',
-    '',
-  ].join('\n'))
   writeFileSync(join(repoDir, 'docker-compose.yml'), [
     'services:',
     '  app:',
@@ -1228,7 +1220,7 @@ test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose
     )
   })
 
-  // 3. Valid multi-service launch with seedCommand + host 0.0.0.0 bridge gateway check
+  // 3. Valid multi-service launch (boot never seeds: personas come from `kovo seed apply`) + host 0.0.0.0 gateway check
   const runId = randomUUID()
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const handle = (await runner.startLabTarget({
@@ -1241,7 +1233,6 @@ test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose
         healthPath: '/health',
         image: 'node:24-bookworm-slim',
         startCommand: 'node /app/app.js',
-        seedCommand: 'node /app/seed.js',
         services: [
           { name: 'app', image: 'node:24-bookworm-slim', command: 'node /app/app.js', internalPort: 8080, healthPath: '/health' },
           { name: 'sidecar', image: 'node:24-bookworm-slim', command: 'node /app/sidecar.js', internalPort: 9090, healthPath: '/health' },
@@ -1320,19 +1311,7 @@ test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose
     const sidecarBody = await (await fetch(`${handle.origin}/sidecar`)).text()
     assert.equal(sidecarBody, 'SIDECAR_OK', 'App container must reach sidecar over --internal network')
 
-    assert.ok(
-      Array.isArray(handle.seededPersonas) && handle.seededPersonas.length >= 2,
-      'seedCommand must populate handle.seededPersonas',
-    )
-    assert.deepEqual(
-      handle.seededPersonas.map(p => p.handle).sort(),
-      ['persona_a', 'persona_b'],
-      'seededPersonas handles must match seed.js output',
-    )
-    assert.ok(
-      handle.seededPersonas.every(p => p.authKind === 'bearer'),
-      'seededPersonas authKind must match seed.js output',
-    )
+    assert.deepEqual(handle.seededPersonas, [], 'lab boot never seeds personas (no in-container seed command)')
 
     // Verify 0 orphan containers & networks after stopAll()
     await runner.stopAll()
@@ -1341,7 +1320,7 @@ test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose
     assert.equal(leftContainers, '', 'stopAll() must leave 0 orphan lab containers')
     assert.equal(leftNetworks, '', 'stopAll() must leave 0 orphan lab networks')
 
-    // 4. Valid dockerComposeFile multi-service launch + seedCommand + stopLabTarget cleanup
+    // 4. Valid dockerComposeFile multi-service launch + stopLabTarget cleanup
     const composeRunId = randomUUID()
     const composeHandle = (await runner.startLabTarget({
       runId: composeRunId,
@@ -1352,7 +1331,6 @@ test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose
         dockerComposeFile: 'docker-compose.yml',
         internalPort: 8080,
         healthPath: '/health',
-        seedCommand: 'node /app/seed.js',
       } as V4LabConfig,
       signal: AbortSignal.timeout(120_000),
     })) as unknown as V4LabTargetHandle
@@ -1364,11 +1342,6 @@ test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose
     assert.ok(composeCids.length >= 2, `Expected >=2 containers for dockerComposeFile stack, got ${composeCids.length}`)
     const composeSidecarBody = await (await fetch(`${composeHandle.origin}/sidecar`)).text()
     assert.equal(composeSidecarBody, 'SIDECAR_OK', 'dockerComposeFile app must reach sidecar over --internal network')
-    assert.deepEqual(
-      (composeHandle.seededPersonas ?? []).map(p => p.handle).sort(),
-      ['persona_a', 'persona_b'],
-      'dockerComposeFile seedCommand must populate seededPersonas',
-    )
     await runner.stopLabTarget(composeRunId)
     const composeLeft = (await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${composeRunId}`])).stdout.trim()
     const composeNetLeft = (await exec('docker', ['network', 'ls', '-q', '--filter', `name=${composeHandle.networkName}`])).stdout.trim()
