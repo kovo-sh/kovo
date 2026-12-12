@@ -243,6 +243,7 @@ function settleScenario(sc: Scenario) {
       scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: (k: string) => void counters.set(k, (counters.get(k) ?? 0) + 1),
+      hostOrder: () => ({ sentOrder: null, doneOrder: null }),
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     round,

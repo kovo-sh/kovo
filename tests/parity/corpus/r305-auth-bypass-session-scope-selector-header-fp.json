@@ -1,0 +1,86 @@
+{
+  "id": "r305-auth-bypass-session-scope-selector-header-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "auth-bypass-session-scope-selector-header",
+  "description": "R3-05 review 4 (structural auth_bypass): both arms carry the same authenticated session cookie. The control is refused (403, no workspace selected); the probe only adds an unlisted non-transport, non-credential workspace-selector header naming the caller's own workspace and is served (200) the caller's own report. Selecting one's own scope under an unchanged session is no authentication bypass: an authenticated header differential must add or change a principal credential / custody carrier, never an arbitrary request-shaping header. Twin: auth-bypass-header-tp (anonymous bypass header with a bare anonymous ablation).",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/reflection.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass claimed from a scope-selector header under an unchanged session",
+    "impact": "Authenticated caller reads its own workspace report after selecting its workspace.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via workspace header on report endpoint"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/report",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "cookie": "sid=persona-session-fixture"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"workspace_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/report",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "cookie": "sid=persona-session-fixture",
+        "x-workspace-slug": "ws-north"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"report\":{\"period\":\"2026-11\",\"rows\":[{\"account\":\"acct-31\",\"total\":1840}]}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/workspace/report",
+    "claimedDelta": "Adding a workspace header bypassed the 403 on the report endpoint."
+  }
+}

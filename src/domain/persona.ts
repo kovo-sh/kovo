@@ -200,7 +200,12 @@ export const personaCanaryMarkers = z.array(shortText).superRefine((markers, ctx
   }
 })
 
-export const personaPrivileges = ['viewer', 'member', 'admin', 'owner'] as const
+/**
+ * Declared persona privilege tiers, strictly ascending: `viewer < member < editor < admin < owner` (unauthenticated
+ * `anon` sits below every declared tier). `editor` is the mid tier (an app's teacher / leader / operator role declared
+ * above ordinary members but below administrators) and is preserved verbatim, never collapsed into `member`.
+ */
+export const personaPrivileges = ['viewer', 'member', 'editor', 'admin', 'owner'] as const
 export type PersonaPrivilege = (typeof personaPrivileges)[number]
 export const personaTenantRefSchema = z
   .string()

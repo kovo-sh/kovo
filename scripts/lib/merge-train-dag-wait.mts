@@ -108,3 +108,47 @@ export async function waitForTicket<O>(branch: string, sha: string, deps: WaitDe
     sweep = await deps.kick()
   }
 }
+
+/** Extra probes for following a ticket another live process (the stream's repair-claim owner) will enqueue. */
+export interface RepairWaitDeps<O> extends WaitDeps<O> {
+  /** Current `refs/heads/<branch>` tip, else null. */
+  readonly tip: (branch: string) => string | null
+  /** True once the owner's repair claim is released (the probe never keeps it). */
+  readonly claimReleased: () => boolean
+}
+
+/**
+ * Wait for the landing of a branch whose repair another live process owns. A live ticket is followed through
+ * `waitForTicket` (re-followed when its head is replaced); a settled ticket counts only when it is for the
+ * branch's CURRENT tip (an older ticket's verdict says nothing about the repaired head): landed / superseded
+ * resolve at once, failed only once the owner releases its claim (it may still push a new head) or the deadline
+ * (`lockTimeoutMs`) passes. A released claim with no ticket for the tip returns `noLanding`; an expired deadline
+ * with none returns STILL_QUEUED.
+ */
+export async function waitForRepairLanding<O>(
+  branch: string,
+  noLanding: string,
+  deps: RepairWaitDeps<O>,
+): Promise<O> {
+  const deadline = deps.now() + deps.lockTimeoutMs
+  for (;;) {
+    const ticket = deps.readTicket(branch)
+    if (ticket && LIVE_STATES.has(ticket.state)) {
+      const out = await waitForTicket(branch, ticket.sha, {
+        ...deps,
+        lockTimeoutMs: Math.max(0, deadline - deps.now()),
+      })
+      if (deps.now() >= deadline) return out
+      continue // settled or head replaced: re-read from the top
+    }
+    const current = ticket !== undefined && ticket.sha === deps.tip(branch)
+    const released = deps.claimReleased()
+    const expired = deps.now() >= deadline
+    if (current && (released || expired || ticket.state !== 'failed'))
+      return waitForTicket(branch, ticket.sha, deps)
+    if (released) return deps.outcome(branch, noLanding, 1, 'claim released with no ticket')
+    if (expired)
+      return deps.outcome(branch, MERGE_STATUS.STILL_QUEUED, 1, 'no ticket for the branch tip')
+    await deps.sleep(deps.lockPollMs)
+  }
+}

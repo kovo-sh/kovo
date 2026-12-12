@@ -9,6 +9,13 @@
  * `memberships=`) or add declared tenants (`tenantRef` first), which same-tenant vetoes rely on.
  */
 
+import type { PersonaPrivilege } from '../domain/persona.ts'
+
+/** The declared mid-tier privilege (`viewer < member < editor < admin < owner`); matched exactly, never by label text. */
+const DECLARED_EDITOR: PersonaPrivilege = 'editor'
+/** Lowest-privilege-first rank of a declared `editor`: strictly above `member` (1), strictly below `elevated` (4-5). */
+export const DECLARED_EDITOR_RANK = 2
+
 export type PersonaPrivilegeLevel = 'low' | 'elevated' | 'revoked'
 export type PersonaPrivilegeTier = 'low' | 'standard' | 'multi_tenant' | 'revoked_stale' | 'elevated'
 
@@ -51,6 +58,7 @@ const ELEVATED_ROLE_TOKEN_RE = /(?:^|[^a-z0-9])(?:owner|admin|superadmin|superus
  * Universal privilege rank ladder (aligned with `principal.ts` `EXPLICIT_PRIVILEGE_RANK`):
  *   rank 0 `low`      — anonymous / outsider / non-member / guest / viewer / read-only personas;
  *   rank 1 `standard` — ordinary tenant members / users;
+ *   rank 2 `standard` — a declared mid-tier `editor` (`DECLARED_EDITOR_RANK`): above members, below every elevated tier;
  *   rank 2 `multi_tenant`, rank 3 `revoked_stale`, rank 4-5 `elevated`.
  */
 const LOWEST_PRIV_ROLE_TOKEN_RE = /(?:^|[^a-z0-9])(?:anon|anonymous|unauthenticated|public|outsider|non[_-]?member|no[_-]?org|external|guest|viewer|readonly|read[_-]?only|observer|limited|basic|free|low|unprivileged)(?:[^a-z0-9]|$)/i
@@ -264,6 +272,10 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
       return makeClassification('elevated', 'elevated', 4, tenants, false)
     }
     if (hasExplicitMultiTenants) return makeClassification('low', 'multi_tenant', 2, tenants, true)
+    // The declared mid tier keeps its own rung (never collapsed into `member`), yet stays non-elevated.
+    if (explicitPriv === DECLARED_EDITOR) {
+      return makeClassification('low', 'standard', DECLARED_EDITOR_RANK, tenants, false)
+    }
     // `viewer`-style typed privileges are the lowest rung; every other non-elevated typed privilege
     // (`member`, ...) is a standard tenant member.
     return LOWEST_PRIV_ROLE_TOKEN_RE.test(explicitPriv)

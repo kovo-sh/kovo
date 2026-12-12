@@ -80,6 +80,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   missing_same_object_anon_control: F,
   missing_same_operation_anon_control: F,
   missing_same_operation_denied_control: F,
+  // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control.
+  collection_audience_unscoped: F,
   missing_attacker_baseline_control: F,
   missing_before_readback: F,
   missing_publicness_control: F,

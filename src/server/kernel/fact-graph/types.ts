@@ -5,6 +5,7 @@
  * zero wall-clock or random calls, zero module-level mutable state, lines <= 160 chars.
  */
 import type { ArgSlot, ProtocolTransport, SemanticOutcome } from '../../protocol/operation-ir.ts'
+import type { HostOrder } from '../support/host-window.ts'
 
 export type FactExchangeArm = 'setup' | 'probe' | 'control' | 'readback' | 'other'
 
@@ -31,6 +32,9 @@ export interface RawFactExchangeInput {
   readonly exchangeId: string
   readonly seq: number
   readonly timestampMs?: number | null
+  /** Prove-host event-order stamps; validated into `FactExchange.hostOrder` (absent / malformed = unstamped). */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
   readonly origin?: string | null
   readonly method: string
   readonly pathAndQuery?: string | null
@@ -74,6 +78,8 @@ export interface FactExchange {
   readonly exchangeId: string
   readonly seq: number
   readonly timestampMs: number | null
+  /** Host event order; `seq` is completion-ordered, so windows and chronology compare this (`null` = unstamped). */
+  readonly hostOrder: HostOrder | null
   readonly origin: string
   readonly method: string
   readonly pathAndQuery: string

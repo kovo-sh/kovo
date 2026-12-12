@@ -293,7 +293,10 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
           sentFrames: req.sendMessages?.length ?? 0,
           receivedFrames: 1,
           totalBytes: 2,
-          frames: [...(req.sendMessages ?? []), '{"ok":true}'].map((data, i, all) => ({
+          frames: [
+            ...(req.sendMessages ?? []).map(m => (typeof m === 'string' ? m : m.binaryBase64)),
+            '{"ok":true}',
+          ].map((data, i, all) => ({
             direction: i < all.length - 1 ? ('sent' as const) : ('received' as const),
             opcode: 'text' as const,
             data,
