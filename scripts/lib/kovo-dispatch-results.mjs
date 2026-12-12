@@ -36,6 +36,7 @@ import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contract
 import { MERGE_STATUS } from './merge-status.mts'
 import { classifyGatePhases, KERNEL_REVIEW, preEnqueueVerdict } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
+import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import {
   UNKNOWN_BRANCH_FILES,
@@ -681,6 +682,8 @@ export async function runJobDone(argv, deps = {}) {
     // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
+      // $0 isolated retry of untouched fast-test files: a transient flake enqueues instead of AUTO_REPAIR.
+      if (recheckPreEnqueueFlake(job, pre, preDeps).kind === 'recovered') return
       const text = formatPreEnqueueFailure(job.stream, pre)
       const head = text.split('\n', 1)[0] // the PRE_ENQUEUE_FAIL line: failed=<files> first_error=...
       const [body, safeHead] = [extractMergeErrorSummary(text), extractMergeErrorSummary(head)]
