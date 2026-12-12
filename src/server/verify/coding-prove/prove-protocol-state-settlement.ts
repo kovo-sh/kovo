@@ -23,6 +23,7 @@ import type {
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
 import { jwtTokenCustodyGap } from '../../kernel/oracles/protocol-state-jwt.ts'
+import { isScalar, readPath, type Scalar } from '../../kernel/oracles/protocol-state-helpers.ts'
 import {
   decodeOp,
   type RestrictedFieldPremise,
@@ -211,16 +212,23 @@ const stringParam = (state: RoundState, key: string): string => {
   return typeof raw === 'string' ? raw : ''
 }
 
-/** The own-property scalar at `path` of a host-parsed request body (`undefined` when absent / non-scalar). */
-function scalarAt(json: unknown, path: JsonPath): string | number | boolean | undefined {
-  let cur: unknown = json
-  for (const seg of path) {
-    if (!isPlainRecord(cur) || !Object.hasOwn(cur, seg)) return undefined
-    cur = cur[seg]
-  }
-  return typeof cur === 'string' || typeof cur === 'number' || typeof cur === 'boolean'
-    ? cur
-    : undefined
+/** Sorted-key JSON: equal structures spell equal strings whatever their key order; array order is kept. */
+const canonicalJson = (v: unknown): string =>
+  JSON.stringify(v, (_key, x: unknown) =>
+    isPlainRecord(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : x,
+  )
+
+/**
+ * The value the authority twin compares at `path` of a host-parsed request body, read through the kernel's own
+ * own-property grammar (array indices included): a scalar leaf as-is, a non-scalar (array / object / null) as its
+ * canonical JSON so distinct structures stay distinct, `undefined` when absent.
+ */
+export function settledValueAt(json: unknown, path: JsonPath): Scalar | undefined {
+  const r = readPath(json, path)
+  if (!r.found) return undefined
+  return isScalar(r.value) ? r.value : canonicalJson(r.value)
 }
 
 const headerOf = (headers: Readonly<Record<string, string>>, name: string): string | null =>
@@ -592,7 +600,7 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
       : 'mass_assignment'
   const restrictedWritePath = pathArg(state, 'restrictedWritePath')
   const benignFieldPath = pathArg(state, 'benignFieldPath')
-  const benignValue = scalarAt(benign && requestJsonOf(benign), benignFieldPath)
+  const benignValue = settledValueAt(benign && requestJsonOf(benign), benignFieldPath)
   const read = resolveBenignReadPath({
     explicit:
       paramsOf(state)['benignReadPath'] === undefined ? null : pathArg(state, 'benignReadPath'),
@@ -629,7 +637,7 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
         vulnClass,
         restrictedWritePath,
         restrictedReadPath: pathArg(state, 'restrictedReadPath'),
-        attackerValue: scalarAt(probe && requestJsonOf(probe), restrictedWritePath) ?? '',
+        attackerValue: settledValueAt(probe && requestJsonOf(probe), restrictedWritePath) ?? '',
         benignFieldPath,
         benignValue: benignValue ?? '',
         benignReadPath: read.path,
