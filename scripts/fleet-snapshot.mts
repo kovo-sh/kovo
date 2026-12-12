@@ -143,7 +143,13 @@ interface DagMeta {
   baseRef?: string
   nodes?: unknown
 }
-type WaveEntry = { status?: unknown; state?: unknown; id?: unknown; wave?: unknown; name?: unknown } | null
+type WaveEntry = {
+  status?: unknown
+  state?: unknown
+  id?: unknown
+  wave?: unknown
+  name?: unknown
+} | null
 
 export const FLEET_SNAPSHOT_SCHEMA = 'kovo.fleet-snapshot/v1' as const
 
@@ -267,7 +273,8 @@ function collectPool(
       jobKinds,
     }
   })
-  const sum = (key: 'leases' | 'cores' | 'ramGb' | 'containers'): number => nodes.reduce((s, n) => s + n[key], 0)
+  const sum = (key: 'leases' | 'cores' | 'ramGb' | 'containers'): number =>
+    nodes.reduce((s, n) => s + n[key], 0)
   return {
     nodes,
     totals: {
@@ -280,7 +287,11 @@ function collectPool(
   }
 }
 
-function collectDag(dir: string, readFile: ReadFile, pidAlive: (pid: number) => boolean): DagSection {
+function collectDag(
+  dir: string,
+  readFile: ReadFile,
+  pidAlive: (pid: number) => boolean,
+): DagSection {
   let ids: string[]
   try {
     ids = readdirSync(dir).sort()
@@ -420,7 +431,8 @@ const tildify = (p: string): string => {
 
 /** The human readout: a fixed set of lines (one per section plus one detail line each), never per-item rows. */
 export function formatFleetSnapshot(s: FleetSnapshot): string {
-  const fail = (name: string): string => `unavailable (${s.errors.find(e => e.section === name)?.message ?? 'error'})`
+  const fail = (name: string): string =>
+    `unavailable (${s.errors.find(e => e.section === name)?.message ?? 'error'})`
   const lines = [`fleet snapshot ${s.generatedAt} · state ${tildify(s.stateDir)}`]
 
   const g = s.git
@@ -520,7 +532,10 @@ export function parseArgs(argv: readonly string[]): CliOptions {
 
 export function main(
   argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr }: { stdout?: Writable; stderr?: Writable } = {},
+  {
+    stdout = process.stdout,
+    stderr = process.stderr,
+  }: { stdout?: Writable; stderr?: Writable } = {},
 ): number {
   let o: CliOptions
   try {
