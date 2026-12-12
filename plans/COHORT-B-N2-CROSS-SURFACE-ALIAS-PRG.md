@@ -26,6 +26,10 @@ alias route ended at `victim_object_binding_missing`, even with the canary in th
 - Cross-resource numeric collision: the same id under another collection segment (`/invoices/42/...`, `/requests/partners/42`).
 - Attested tenant-scoped prefixes (`/tenant-a/requests/42/...`, `/tenant-c/requests/42`). Existing pin
   `r305-tenancy-tenant-prefix-third-tenant-fp` still rejects.
+- R3-05 review: verb-route cross-resource collision (`POST /items` -> `/items/edit/42`, probe `/invoices/edit/42`). The owner
+  prefix must be the create's server-attested collection (the `POST` path or the 1a collection `Location`). The probe prefix may
+  only add or drop leading namespace segments, so a sibling namespace (`/customers/requests/42`) also rejects. Pin
+  `r305-review-created-id-verb-route-alias-collision-fp`.
 - Digit-bearing prefix (`/v2/...`) or tail (`/requests/42/7`), a different id, `%`-escaped targets, and a JSON alias probe.
 
 ## Out of scope

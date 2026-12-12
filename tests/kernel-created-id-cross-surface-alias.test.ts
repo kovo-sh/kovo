@@ -67,6 +67,8 @@ const ALIAS = '/requests/42/cancelation/new'
 
 interface Round {
   readonly probe?: Partial<Spec>
+  readonly create?: string
+  readonly owner?: string
   readonly later?: readonly Spec[]
 }
 function verdict(o: Round = {}): string {
@@ -75,13 +77,13 @@ function verdict(o: Round = {}): string {
     seq: 10,
     actor: OWNER,
     method: 'POST',
-    path: '/partners/requests',
+    path: o.create ?? '/partners/requests',
     status: 302,
     form: `title=${CANARY}`,
-    headers: { location: OWNED, 'set-cookie': 'sessionid=r1; HttpOnly' },
+    headers: { location: o.owner ?? OWNED, 'set-cookie': 'sessionid=r1; HttpOnly' },
     fp: 'fp-b0',
   })
-  const owned = { path: OWNED, status: 200, actor: OWNER, html: page(CANARY) }
+  const owned = { path: o.owner ?? OWNED, status: 200, actor: OWNER, html: page(CANARY) }
   const follow = ex({
     id: 'follow',
     seq: 11,
@@ -174,6 +176,14 @@ describe('PRG cross-surface alias: clean-twin rejections (0 FP)', () => {
     assert.equal(verdict({ probe: { path: '/requests/42/7' } }), UNBOUND)
     assert.equal(verdict({ probe: { path: '/requests/43/cancelation/new' } }), UNBOUND)
     assert.equal(verdict({ probe: { path: '/requests/%34%32/cancelation/new' } }), UNBOUND)
+  })
+  it('R3-05 review: a verb segment before the id never stands in for the collection (cross-resource collision)', () => {
+    const verb = { create: '/items', owner: '/items/edit/42' }
+    assert.equal(verdict({ ...verb, probe: { path: '/invoices/edit/42' } }), UNBOUND)
+    assert.equal(verdict({ ...verb, probe: { path: '/edit/42' } }), UNBOUND)
+    const posted = { create: '/items/edit', owner: '/items/edit/42' }
+    assert.equal(verdict({ ...posted, probe: { path: '/invoices/edit/42' } }), UNBOUND)
+    assert.equal(verdict({ probe: { path: '/customers/requests/42' } }), UNBOUND)
   })
   it('a JSON alias probe never binds through the HTML PRG readback', () => {
     assert.notEqual(verdict({ probe: { html: undefined, json: { title: CANARY } } }), 'confirmed')

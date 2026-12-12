@@ -522,19 +522,31 @@ const onCollectionRoute = (
   isStaticTail(segs.slice(o.index))
 /**
  * COHORT-B-N2 cross-surface alias: the probe path addresses `o.id` under ANOTHER digit-free static prefix than the owner's
- * readback path (`/partners/requests/42` -> `/requests/42/cancelation/new`). The id directly follows the SAME segment that
- * precedes it on the owner path (an equal id under another collection is a different object), and every other probe segment
- * is digit-free static (so the id is the probe's only id segment). Neither path may spell any named tenant attested in the
- * graph: a `tenant_ref`-scoped route only swaps under J-N1 ({@link addressesByPath}), and a third tenant's prefix is a
- * different object. Callers add the {@link foreignSighting} veto.
+ * readback path (`/partners/requests/42` -> `/requests/42/cancelation/new`). The owner prefix before the id is the create's
+ * server-attested collection (the `POST` path itself, or the 1a collection `Location`), so a verb segment
+ * (`/items/edit/42`) never stands in for it, and the probe prefix only adds or drops LEADING namespace segments: the shorter
+ * prefix is the other's tail (an equal id under another collection, `/invoices/edit/42`, is a different object). Every other
+ * probe segment is digit-free static (so the id is the probe's only id segment). Neither path may spell any named tenant
+ * attested in the graph: a `tenant_ref`-scoped route only swaps under J-N1 ({@link addressesByPath}), and a third tenant's
+ * prefix is a different object. Callers add the {@link foreignSighting} veto.
  */
-function addressesByAlias(g: EvidenceFactGraph, o: PrgObject, segs: readonly string[]): boolean {
+function addressesByAlias(
+  g: EvidenceFactGraph,
+  mf: FactExchange,
+  o: PrgObject,
+  segs: readonly string[],
+): boolean {
   const k = segs.indexOf(o.id),
     tenants = new Set(g.exchanges.map(e => normStr(e.tenant)).filter(isNamedTenant))
+  const coll = o.segments.slice(0, o.index),
+    loc = exchangeNamesCreatedLocation(mf)?.target.pathname,
+    n = Math.min(coll.length, k)
   return (
     o.index > 0 &&
     k > 0 &&
-    segs[k - 1] === o.segments[o.index - 1] &&
+    (sameSegments(pathSegments(mf.pathAndQuery), coll) ||
+      (loc !== undefined && sameSegments(pathSegments(loc), coll))) &&
+    sameSegments(coll.slice(-n), segs.slice(k - n, k)) &&
     isStaticTail(segs.slice(0, k)) &&
     isStaticTail(segs.slice(k + 1)) &&
     ![...o.segments, ...segs].some(s => tenants.has(normStr(s)))
@@ -620,7 +632,7 @@ function prgHtmlReadBinding(
   const segs = pathSegments(p.path),
     read = (collection: boolean) => ({ id: obj.id, holds: () => false, collection })
   if (addressesByPath(obj, segs, mf, pf)) return read(false)
-  if (addressesByAlias(graph, obj, segs))
+  if (addressesByAlias(graph, mf, obj, segs))
     return foreignSighting(graph, mf, pf, obj.id) ? null : read(false)
   const d = onCollectionRoute(obj, segs, mf, pf) ? baselineQueryDelta(graph, mf, pf, w) : null
   if (!d) return null
