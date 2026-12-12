@@ -3,7 +3,8 @@
  * only if: attacker-owned C (never outside the attacker, never issued naming the victim, no unseen cross-principal
  * artifact); F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no attacker write
  * but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted c; no echo /
- * anon / third-party view; zero consent. C55-K2, no wordlists: F submits an untraced binding artifact (or mints C'), and
+ * anon / third-party view; zero consent. C55-K2, no wordlists: F mints C', or submits an untraced binding artifact after
+ * which R's root identity is displaced from the attacker's to the victim's (`identityDisplaced`), and
  * every non-attacker act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
  * (`untracedArtifact`). BH94: every window and chronology step compares host event order (`host-window.ts`), never
  * completion-ordered `seq` alone.
@@ -251,6 +252,47 @@ function namesVictim(ex: FactExchange, idents: ReadonlySet<string>): boolean {
   return false
 }
 
+/** Identity displacement (R3-05 c55-k2 review #2): an untraced F argument alone cannot tell an out-of-band grant from a
+ * client nonce, tag or out-of-band-known address of a followed principal, and a visibility grant (follow, subscribe,
+ * join) only adds the victim's content to R. A binding swaps the self: R's root object holds c and, at an identifier key
+ * (IDENT_KEYS / `*id`), a victim identifier where the pre-F control's root held a different non-empty value that is no
+ * victim identifier, is gone from R, and appears on no non-attacker exchange. */
+function identityDisplaced(
+  graph: EvidenceFactGraph,
+  ctl: FactExchange,
+  r: FactExchange,
+  idents: ReadonlySet<string>,
+  c: string,
+  attacker: string,
+): boolean {
+  const before = ctl.responseJson,
+    after = r.responseJson
+  if (!isRec(before) || !isRec(after) || !Object.values(after).some(v => v === c)) return false
+  const leaf = (v: unknown): string =>
+    typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''
+  const rText = responseText(r)
+  const foreign = graph.exchanges.filter(x => x.canonicalActor !== attacker)
+  return Object.entries(after).some(([k, v]) => {
+    const kn = keyNorm(k),
+      now = leaf(v),
+      was = leaf(before[k])
+    return (
+      (IDENT_KEYS.has(kn) || kn.endsWith('id')) &&
+      now.length >= MIN_IDENT_LEN &&
+      now !== c &&
+      idents.has(now) &&
+      was.length >= MIN_IDENT_LEN &&
+      was !== now &&
+      !idents.has(was) &&
+      !rText.includes(was) &&
+      !foreign.some(x =>
+        `${x.pathAndQuery}\n${reqBody(x)}\n${serialize(x.requestHeaders)}\n${responseText(x)}`.includes(
+          was,
+        ),
+      )
+    )
+  })
+}
 /** Host-ledger setup: `ex` is the recorded mint exchange of a host-minted canary that its own actor sent. */
 const hostMinted = (graph: EvidenceFactGraph, ex: FactExchange): boolean =>
   ex.canonicalActor !== null &&
@@ -505,15 +547,18 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       (!ex.isReadOperation || onFlow(ex)),
   )
   if (granted) return consent(granted)
-  // Structural post-setup binding (C55-K2, replaces the binding-route wordlist): F submits an out-of-band binding artifact
-  // its actor was never issued on the wire (code, subject address, invite, callback state: `untracedArtifact`) or mints
-  // the rotated C'. An argument-free F (health, cache refresh) binds nothing, and an F naming only an identifier the
-  // attacker could already see (follow / subscribe to a public principal by handle or directory id) is ordinary
-  // visibility, never an identity binding (R3-05 c55-k2 review). Last, so every consent / hand-off veto keeps its code.
-  if (!rotated && !untracedArtifact(graph, f))
+  // Structural post-setup binding (C55-K2, replaces the binding-route wordlist): F mints the rotated C', or submits an
+  // out-of-band artifact its actor was never issued on the wire (`untracedArtifact`) AND R's identity is displaced from
+  // the attacker's own to the victim's (`identityDisplaced`). An argument-free F binds nothing; an untraced value alone
+  // (client nonce / tag, a followed principal's known address) cannot tell a grant from a follow, whose R only gains the
+  // victim's content (R3-05 c55-k2 reviews #1, #2). Last, so every consent / hand-off veto keeps its code.
+  if (
+    !rotated &&
+    !(untracedArtifact(graph, f) && identityDisplaced(graph, ctl, r, idents, c, attacker))
+  )
     return reject(
       'binding_not_identity_flow',
-      'F submits no untraced binding artifact and mints no credential',
+      'F mints no credential, or submits no untraced artifact that displaces the self-read identity',
       ctx,
     )
   return verdict(true, null, 'attacker C bound by F self-reads victim c', ctx)

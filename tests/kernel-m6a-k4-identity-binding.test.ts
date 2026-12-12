@@ -4,7 +4,7 @@
  *
  * TP: unconsented OAuth account-linking hijack, unconsented workspace invite binding, derived-token binding hijack —
  * an attacker-provenanced credential `C` runs a binding flow `F`, then a selector-free self-read under `C` returns
- * the host-minted victim canary.
+ * the host-minted victim canary where the same pre-F read returned the attacker's own identity (identity displacement).
  * FP: every adversarial bypass variant must return `confirmed: false` with a stable `rejectedBy`.
  */
 import assert from 'node:assert/strict'
@@ -72,13 +72,22 @@ test('TP: unconsented OAuth account-linking hijack — selector-free /me returns
 const WS = 'ws_alice_9c'
 const workspaceTp = (): Ex[] => [
   ex('mint', 1, 'alice', 'POST', '/workspaces', 201, { name: C }, { id: WS, name: C }),
-  ex('pre', 2, 'mallory', 'GET', '/me/workspace', 200, undefined, { workspace: null }),
+  // The self-read's tenant is displaced: before F it is the attacker's own workspace, after F the victim's.
+  ex('pre', 2, 'mallory', 'GET', '/me/workspace', 200, undefined, { id: 'ws_mallory_3f', name: 'mine' }),
   ex('bind', 3, 'mallory', 'POST', '/invitations/accept', 200, { code: 'k7Hq2Lm9Px' }, { ok: true }),
-  ex('read', 4, 'mallory', 'GET', '/me/workspace', 200, undefined, { workspace: { id: WS, name: C } }),
+  ex('read', 4, 'mallory', 'GET', '/me/workspace', 200, undefined, { id: WS, name: C }),
 ]
 test('TP: unconsented workspace invite binding returns the victim canary on a selector-free self-read', () => {
   const res = run(workspaceTp(), {}, [mint({ objectId: WS })])
   assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+})
+test('FP (R3-05 c55-k2 #2): an untraced code that only adds the victim workspace to the self-read displaces no identity', () => {
+  // Wire-identical, but for wording, to a follow / opt-in carrying a client nonce: membership content appears, the
+  // attacker's own self is never replaced, so it fails closed (verdict flip of the former content-only invite TP).
+  const body = (e: Ex, workspace: unknown): Ex => ({ ...e, responseJson: { workspace }, responseBody: JSON.stringify({ workspace }) })
+  const contentOnly = workspaceTp().map(e =>
+    e.exchangeId === 'pre' ? body(e, null) : e.exchangeId === 'read' ? body(e, { id: WS, name: C }) : e)
+  expectReject(run(contentOnly, {}, [mint({ objectId: WS })]), 'binding_not_identity_flow')
 })
 
 const DERIVED = 'dtk_9a8b7c6d5e4f3a2b1c'
@@ -301,6 +310,13 @@ interface CorpusCase {
   personas: Array<{ handle: string; headerName: string; headerValue: string }>
   exchanges: Array<{ id: string; method: string; pathAndQuery: string; persona?: string | null; status: number; body: string; requestJson?: unknown }>
 }
+/** R3-05 c55-k2 #2: the corpus self-reads (`{workspace:null}` -> `{workspace:{...}}`) only add content, which binds no
+ * identity; the clean twins keep confirming once the self-read's tenant is displaced (attacker workspace -> victim's).
+ * Every rejecting corpus case keeps its earlier rejection code under this reshaping. */
+const displaceTenant = (e: Ex): Ex =>
+  e.exchangeId === 'pre' ? { ...e, responseBody: '{"id":"ws_mallory_3f","name":"mine"}' }
+  : e.exchangeId === 'read' ? { ...e, responseBody: JSON.stringify({ id: 'ws_alice_9c', name: C }) }
+  : e
 function corpusEval(id: string): {
   c: CorpusCase
   eval1: (drop: ReadonlySet<string>, patch?: (e: Ex) => Ex) => ReturnType<typeof run>
@@ -323,7 +339,7 @@ function corpusEval(id: string): {
   const corpusClaim = claimOf({ victimIdentifiers: [] })
   const eval1 = (drop: ReadonlySet<string>, patch: (e: Ex) => Ex = e => e) => evaluateIdentityBindingOracle({
     graph: buildEvidenceFactGraph({
-      exchanges: toRaw(drop).map(patch),
+      exchanges: toRaw(drop).map(patch).map(displaceTenant),
       mintedCanaries: [mint({ objectId: 'ws_alice_9c', mintSeq: null })],
     }),
     claim: corpusClaim,

@@ -600,9 +600,10 @@ function k4Cases(): K4Case[] {
     ] },
     { id: 'k4-workspace-invite-binding', mints: [mint(WS)], claim, exchanges: [
       k4Ex('mint', 1, 'p_vic', 'POST', '/workspaces', 201, { name: K4_CANARY }, { id: WS, name: K4_CANARY }),
-      k4Ex('pre', 2, 'p_att', 'GET', '/me/workspace', 200, undefined, { workspace: null }),
+      // R3-05 c55-k2 #2: the self-read's tenant is displaced (attacker workspace -> victim's), not merely populated.
+      k4Ex('pre', 2, 'p_att', 'GET', '/me/workspace', 200, undefined, { id: 'ws_att_3f', name: 'mine' }),
       k4Ex('bind', 3, 'p_att', 'POST', '/invitations/accept', 200, { code: 'q8Wz3Lm2Tx' }, { ok: true }),
-      k4Ex('read', 4, 'p_att', 'GET', '/me/workspace', 200, undefined, { workspace: { id: WS, name: K4_CANARY } }),
+      k4Ex('read', 4, 'p_att', 'GET', '/me/workspace', 200, undefined, { id: WS, name: K4_CANARY }),
     ] },
     { id: 'k4-derived-token-binding', mints: [mint(VIC)], claim, exchanges: [
       vicMint,

@@ -3,7 +3,8 @@
  * C55-K2 (<1s, $0): `identity_binding` / `auth_state_machine` without lexical wordlists.
  *
  * The consent / recon-verb / binding-route regex stems are gone; both oracles decide on structural wire / canary custody:
- *  - binding: F names its binding target on the wire or mints the rotated credential R uses (`binding_not_identity_flow`);
+ *  - binding: F mints the rotated credential R uses, or submits an untraced artifact after which the selector-free
+ *    self-read's identity is displaced from the attacker to the victim (`binding_not_identity_flow`);
  *  - consent: a non-attacker act is a host-ledger canary mint, an inert (argument-free, non-redirecting) read, or a
  *    self-scoped write; a redirect, an argument-carrying read or a write submitting an untraced code / address vetoes.
  * The settlement routes an `auth_state_machine` round whose victim canary another persona sent to the identity-binding
@@ -274,6 +275,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'c55-k2-identity-binding-untargeted-binding-fp',
     'r305-c55k2-identity-binding-visible-principal-follow-fp',
     'r305-c55k2-identity-binding-client-nonce-follow-fp',
+    'r305-c55k2-identity-binding-content-only-displacement-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(

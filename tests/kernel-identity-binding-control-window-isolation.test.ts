@@ -20,7 +20,7 @@ const TOKENS: Readonly<Record<string, string>> = {
   mallory: 'att-tok-4e7a1c9b3d5f2e80',
   alice: 'vic-tok-9b2d6f1e8a3c5d74',
 }
-const POST_ID = 'p_alice_31'
+const VIC_ID = 'u_alice_31'
 
 type Ex = RawFactExchangeInput
 function ex(
@@ -47,7 +47,7 @@ function ex(
 }
 const seqd = (exs: readonly Ex[]): Ex[] => exs.map((e, i) => ({ ...e, seq: i + 1 }))
 const mints: readonly MintedCanaryInput[] = [
-  { value: CANARY, persona: 'alice', mintExchangeId: 'mint', mintSeq: 1, objectId: POST_ID },
+  { value: CANARY, persona: 'alice', mintExchangeId: 'mint', mintSeq: 1, objectId: VIC_ID },
 ]
 const run = (exs: readonly Ex[]) =>
   evaluateIdentityBindingOracle({
@@ -62,9 +62,12 @@ const run = (exs: readonly Ex[]) =>
     },
   })
 
+// R3-05 c55-k2 #2: a binding displaces the self-read's identity (attacker -> victim); a feed that merely gains the victim's
+// post is visibility, which no wording-free kernel can tell from a follow, so the twins read the attacker's own `/me`.
 const victimPost = (): Ex =>
-  ex('mint', 'alice', 'POST', '/posts', 201, { body: CANARY }, { id: POST_ID, body: CANARY })
-const feedControl = (): Ex => ex('ctl', 'mallory', 'GET', '/feed', 200, undefined, { items: [] })
+  ex('mint', 'alice', 'PATCH', '/me', 200, { bio: CANARY }, { id: VIC_ID, bio: CANARY })
+const feedControl = (): Ex =>
+  ex('ctl', 'mallory', 'GET', '/me', 200, undefined, { id: 'u_mallory_31', bio: 'hi' })
 // Consent-free social follow: attacker-side, not consent-shaped, names the victim by handle.
 const followVictim = (): Ex =>
   ex('follow', 'mallory', 'POST', '/follows', 201, { handle: 'alice' }, { following: true })
@@ -83,9 +86,7 @@ const oauthCallback = (): Ex =>
     undefined,
   )
 const feedRead = (): Ex =>
-  ex('read', 'mallory', 'GET', '/feed', 200, undefined, {
-    items: [{ author: 'alice', body: CANARY }],
-  })
+  ex('read', 'mallory', 'GET', '/me', 200, undefined, { id: VIC_ID, bio: CANARY })
 
 test('clean twin: unconsented OAuth callback binding with an isolated control window confirms', () => {
   const res = run([victimPost(), feedControl(), oauthCallback(), feedRead()])

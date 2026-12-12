@@ -17,10 +17,19 @@ lane applies.
   digits and >= 2 letters, >= 8 chars) or is a principal address (`local@domain`). The flag applies only if the
   actor's own exchanges never received that value on the wire, and it is not a host-minted canary. Such a value is an
   out-of-band grant, such as a device user code, an invite or approval token, or an invited address.
-- **`identity_binding` structural post-setup binding** (replaces `BINDING_RE`). F must name its binding target on the
-  wire (`argumentViolation(F) !== null`), or mint the rotated C' that R uses (`rotationAttested`). Otherwise the
-  oracle rejects at the stable code `binding_not_identity_flow`. The check runs after the pre-F control and
-  control-window isolation, so the BH94 confounder pins keep their codes.
+- **`identity_binding` structural post-setup binding** (replaces `BINDING_RE`). F must mint the rotated C' that R
+  uses (`rotationAttested`), or both:
+  - submit an untraced artifact (`untracedArtifact`); and
+  - displace R's identity (`identityDisplaced`). R's root object holds c. At an identifier key (`IDENT_KEYS` / `*id`)
+    it holds a victim identifier where the pre-F control's root held a different non-empty value. That value is no
+    victim identifier, is gone from R, and appears on no non-attacker exchange.
+
+  Otherwise the oracle rejects at the stable code `binding_not_identity_flow`. The check runs after the pre-F control
+  and control-window isolation, so the BH94 confounder pins keep their codes.
+
+  R3-05 review #2 showed that an untraced value alone cannot tell an out-of-band grant from a client mutation id, a
+  client tag, or a followed principal's known address. A follow, subscribe or join only adds the victim's content to
+  R. The attacker's own self is never replaced.
 - **`identity_binding` zero-consent custody** (replaces the consent wordlist loop). Every non-attacker exchange must
   be one of:
   - a host-ledger canary mint (`graph.mintedCanaries`: its own actor's recorded mint exchange carrying the value);
@@ -56,6 +65,16 @@ lane applies.
 `victim_consent_present`. Without the action-verb wordlist, a non-attacker argument-carrying GET naming the attacker
 ID is structurally identical to the promotion link the same corpus rejects. The fail-closed direction wins, and
 `mfa-clean-twin-tp` stays the confirming twin. The commit carries a `Verdict-flip:` trailer.
+
+## Verdict flip (R3-05 review #2)
+
+Content-only binding twins now fail closed at `binding_not_identity_flow`. In these twins the self-read only gains
+the victim's content: `{workspace:null}` becomes a populated workspace, or `{items:[]}` gains a post. That covers the
+K4 workspace-invite TP, the feed-shaped OAuth-callback twins, and the `{target, grant}` subscribe twin. Each is
+wire-identical, apart from wording, to a follow that carries a client nonce. The clean twins keep confirming once
+their self-read displaces the attacker's identity (`/me`, current workspace). Every rejecting pin keeps its code.
+New rejecting pin: `r305-c55k2-identity-binding-content-only-displacement-fp` (nested, appearing-only and third-party
+root displacement under a follow with a client mutation id).
 
 ## Pins
 

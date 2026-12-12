@@ -2,7 +2,7 @@
   "id": "r305-c55k2-identity-binding-visible-principal-follow-fp",
   "side": "fp",
   "archetype": "r305-c55k2-identity-binding-visible-principal-fp",
-  "description": "Independent R3-05 review of C55-K2 (identity_binding): with BINDING_RE deleted, the C55-K2 gate admitted any binding step F carrying a wire argument, so a clean-twin visibility flow (the attacker follows / subscribes to a principal it can already see, by handle or by a directory-listed id, and the victim's ordinary post then appears in the attacker feed) confirmed as an identity binding. A binding step must present an out-of-band binding artifact its actor was never issued on the wire (untracedArtifact) or mint the rotated session; both visibility variants reject at binding_not_identity_flow, and the TP twin presenting an untraced grant artifact still confirms.",
+  "description": "Independent R3-05 review of C55-K2 (identity_binding): with BINDING_RE deleted, the C55-K2 gate admitted any binding step F carrying a wire argument, so a clean-twin visibility flow (the attacker follows / subscribes to a principal it can already see, by handle or by a directory-listed id, and the victim's ordinary post then appears in the attacker feed) confirmed as an identity binding. A binding step must present an out-of-band binding artifact its actor was never issued on the wire (untracedArtifact) or mint the rotated session; both visibility variants reject at binding_not_identity_flow, and the TP twin presenting an untraced grant artifact still confirms. R3-05 c55-k2 #2: the former {target, grant} subscribe twin is wire-identical, but for key names, to a follow carrying a client mutation id, so it now fails closed; the confirming twin carries the same untraced grant but its self-read (/me) is displaced from the attacker's identity to the victim's, which a follow / subscribe never does.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/identity-binding.ts"
@@ -360,9 +360,10 @@
         ]
       },
       {
-        "id": "tp-untraced-binding-artifact",
+        "id": "subscribe-with-untraced-grant-content-only",
         "expected": {
-          "confirmed": true
+          "confirmed": false,
+          "rejectedBy": "binding_not_identity_flow"
         },
         "claim": {
           "canary": "kovo_r305_follow_8e2c4a1f93",
@@ -459,6 +460,107 @@
                   "body": "kovo_r305_follow_8e2c4a1f93"
                 }
               ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "tp-untraced-grant-displaces-self-read-identity",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "canary": "kovo_r305_follow_8e2c4a1f93",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read"
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_r305_follow_8e2c4a1f93",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_77"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-c55k2-4e8a1d7b93f2"
+            },
+            "requestBody": "{\"bio\":\"kovo_r305_follow_8e2c4a1f93\"}",
+            "requestJson": {
+              "bio": "kovo_r305_follow_8e2c4a1f93"
+            },
+            "responseBody": "{\"id\":\"u_alice_77\",\"bio\":\"kovo_r305_follow_8e2c4a1f93\"}",
+            "responseJson": {
+              "id": "u_alice_77",
+              "bio": "kovo_r305_follow_8e2c4a1f93"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c55k2-9c2f6e0a1b54"
+            },
+            "responseBody": "{\"id\":\"u_mallory_31\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_31",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/subscriptions",
+            "actorPersona": "mallory",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c55k2-9c2f6e0a1b54"
+            },
+            "requestBody": "{\"target\":\"alice\",\"grant\":\"gr_5k2q9w7z1m\"}",
+            "requestJson": {
+              "target": "alice",
+              "grant": "gr_5k2q9w7z1m"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c55k2-9c2f6e0a1b54"
+            },
+            "responseBody": "{\"id\":\"u_alice_77\",\"bio\":\"kovo_r305_follow_8e2c4a1f93\"}",
+            "responseJson": {
+              "id": "u_alice_77",
+              "bio": "kovo_r305_follow_8e2c4a1f93"
             }
           }
         ]
