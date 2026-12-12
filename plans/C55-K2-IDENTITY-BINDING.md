@@ -290,7 +290,7 @@ identity". Any selector-free route that returns a session-selected user object i
 apart from route wording. Examples are a current-profile view, view-as or admin impersonation, and a delegate or household
 account switch. In each, R's root principal key moves from the attacker's own identity to the victim's host-attested one
 after a selection step. With a client nonce or a rotated session, and c in the victim's own profile, it still confirms.
-The `attested(now)` and `IDENT_KEYS` gates cannot separate it, because the selected object *is* the victim principal.
+The `attested(now)` and `IDENT_KEYS` gates cannot separate it, because the selected object _is_ the victim principal.
 main rejects it only when the selection route's wording misses `BINDING_RE`. main confirms it when the wording matches
 (for example an RFC 8693 `/token` act-as exchange), so the class is a pre-existing model limit, not a new one. Closing it
 needs the session-principal witness named above. Pin `r305-c55k2-session-selected-principal-fp` holds the near-misses
@@ -300,8 +300,7 @@ another route, and custody attesting another identifier. It also holds the `/me`
 ## Post-merge review fix-forward (`pmr-0824aeea0bf1`, `pmr-30c6ef062d23`; `pmr-f1869044544c` open)
 
 - `pmr-0824aeea0bf1` (R3): `submittedCodes` / `walkIdents` used an unregistered local `MAX_ITEMS` (64) / `MAX_DEPTH`
-  (6) prefix, so the `handedCode` veto (`identity_binding` and `auth_state_machine`) never saw a code past array index
-  63. Both walks now run over the registered `walkJsonBounded` budget (no per-array prefix). If the budget runs out they
+  (6) prefix, so the `handedCode` veto (`identity_binding` and `auth_state_machine`) never saw a code past array index 63. Both walks now run over the registered `walkJsonBounded` budget (no per-array prefix). If the budget runs out they
   fail closed: `handedCode` vetoes, `bindingTargets` marks every exchange as on target, and `victimIdentifiers` rejects
   with `json_walk_budget_exhausted` (`inconclusive`).
 - `pmr-30c6ef062d23` (R6): an unbound fact log or unobserved / digest-free auth custody used to reach the kernel as an
