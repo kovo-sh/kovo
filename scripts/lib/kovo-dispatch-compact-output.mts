@@ -196,7 +196,9 @@ export function createCompactConsole(o: {
       for (const s of ['out', 'err'] as const) if (partial[s]) onLine(s, partial[s])
       const foot = { seq: seq++, stream: 'out' as const, text: clipBytes(footer), bytes: 0 }
       foot.bytes = byteLen(foot.text) + 1
-      const pinned = [dagRunShown ? null : dagRun, ...finalBlock].filter((l): l is Line => l !== null)
+      const pinned = [dagRunShown ? null : dagRun, ...finalBlock].filter(
+        (l): l is Line => l !== null,
+      )
       const stale = rescued.filter(l => !pinned.includes(l)) // an older final, superseded
       const pool = [...rescued.filter(l => pinned.includes(l)), ...held].sort(
         (a, b) => a.seq - b.seq,

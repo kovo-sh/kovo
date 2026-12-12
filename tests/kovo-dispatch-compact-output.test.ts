@@ -272,7 +272,10 @@ describe('compact console: summary block pinning', () => {
     assert.match(t.err, /OUTPUT_TRUNCATED/, 'the noise really overflowed the cap')
     assert.match(t.out, /^\[kovo-dispatch\] DONE exit=0 jobs=3 ok=3 /m)
     for (const r of rows) {
-      const m = new RegExp(`^${r.stream} \\| ops \\| carbon \\| local \\| 0 \\| .* \\| (\\S+\\.log)$`, 'm')
+      const m = new RegExp(
+        `^${r.stream} \\| ops \\| carbon \\| local \\| 0 \\| .* \\| (\\S+\\.log)$`,
+        'm',
+      )
       assert.equal(m.exec(t.out)?.[1], r.log, t.out)
     }
     assert.ok(t.out.trimEnd().endsWith(`[kovo-dispatch] LOG path=${h.path}`))
@@ -283,10 +286,14 @@ describe('compact console: summary block pinning', () => {
     const h = harness()
     for (let i = 0; i < 20; i++)
       h.con.stderr.write(`[kovo-dispatch] HEAD n=${i} ${'h'.repeat(120)}\n`)
-    h.con.stdout.write('[kovo-dispatch] DONE exit=1 jobs=1 ok=0\nold-job | x | y | z | 1 | gone | /old.log\n')
+    h.con.stdout.write(
+      '[kovo-dispatch] DONE exit=1 jobs=1 ok=0\nold-job | x | y | z | 1 | gone | /old.log\n',
+    )
     for (let i = 0; i < 40; i++)
       h.con.stderr.write(`[kovo-dispatch] MERGE_WAIT n=${i} ${'w'.repeat(120)}\n`)
-    h.con.stdout.write('[kovo-dispatch] DONE exit=0 jobs=1 ok=1\nnew-job | x | y | z | 0 | ok | /new.log\n')
+    h.con.stdout.write(
+      '[kovo-dispatch] DONE exit=0 jobs=1 ok=1\nnew-job | x | y | z | 0 | ok | /new.log\n',
+    )
     const t = h.done()
     assert.ok(bytes(t.all) <= DISPATCH_OUTPUT_CAP_BYTES, `${bytes(t.all)} bytes`)
     assert.match(t.out, /^new-job \| .* \| \/new\.log$/m)
