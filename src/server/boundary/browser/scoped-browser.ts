@@ -194,21 +194,100 @@ function isHttpOrigin(origin: string): boolean {
   }
 }
 
+/** One `Page.getFrameTree` node: Chromium's own record of a frame's document URL and security origin. */
+interface HostFrameNode {
+  /** `url` + `urlFragment`: the same form Playwright's `frame.url()` reports. */
+  readonly url: string
+  /** Raw security origin (`"://"` for an opaque / sandboxed origin). */
+  readonly securityOrigin: string
+  readonly childFrames: readonly HostFrameNode[]
+}
+
+/** The host-held CDP session of an attached page; page scripts (any world) can never reach or answer it. */
+interface HostFrameTreeSession {
+  send(method: 'Page.getFrameTree'): Promise<unknown>
+}
+
+/** Field of a CDP JSON object, `undefined` for a non-object. */
+function cdpField(raw: unknown, key: string): unknown {
+  return typeof raw === 'object' && raw !== null ? Reflect.get(raw, key) : undefined
+}
+
+/** Strictly parse a CDP `FrameTree`; any malformed node yields `null` (the read fails closed). */
+function parseHostFrameNode(raw: unknown): HostFrameNode | null {
+  const frame = cdpField(raw, 'frame')
+  const url = cdpField(frame, 'url')
+  const fragment = cdpField(frame, 'urlFragment')
+  const securityOrigin = cdpField(frame, 'securityOrigin')
+  const rawChildren = cdpField(raw, 'childFrames') ?? []
+  if (typeof url !== 'string' || typeof securityOrigin !== 'string' || !Array.isArray(rawChildren)) return null
+  const childFrames: HostFrameNode[] = []
+  for (const child of rawChildren) {
+    const node = parseHostFrameNode(child)
+    if (node === null) return null
+    childFrames.push(node)
+  }
+  return { url: url + (typeof fragment === 'string' ? fragment : ''), securityOrigin, childFrames }
+}
+
+/** The invoking frame's URL chain, main frame first (`parentFrame()` walk; a cycle yields `null`). */
+function frameUrlChain(frame: unknown): string[] | null {
+  const chain: string[] = []
+  const seen = new Set<unknown>()
+  for (let at: unknown = frame; at !== null; at = parentFrameOf(at)) {
+    if (seen.has(at)) return null
+    seen.add(at)
+    chain.unshift(handleUrl(at))
+  }
+  return chain
+}
+
 /**
- * Host-side read of the invoking frame's executing-context origin (`self.origin`): unlike the URL, it is `"null"` for
- * `<iframe sandbox="allow-scripts">` (incl. `about:srcdoc`) and `CSP: sandbox allow-scripts` documents. A detached /
- * navigated frame (the read throws) is `unreadable` and fails the callback closed.
+ * Open the attached page's host-side CDP session (`page.context().newCDPSession(page)`). `null` when the page exposes
+ * no CDP channel: every runtime read on it is then `unreadable` (fails closed).
+ */
+async function openHostFrameTreeSession(page: PlaywrightPage): Promise<HostFrameTreeSession | null> {
+  if (!('context' in page) || typeof page.context !== 'function') return null
+  const context: unknown = page.context()
+  if (typeof context !== 'object' || context === null) return null
+  if (!('newCDPSession' in context) || typeof context.newCDPSession !== 'function') return null
+  try {
+    const session: unknown = await context.newCDPSession(page)
+    if (typeof session !== 'object' || session === null) return null
+    if (!('send' in session) || typeof session.send !== 'function') return null
+    const send = session.send.bind(session)
+    return { send: async method => send(method) }
+  } catch (err) {
+    console.warn(`C-8 host frame-tree session unavailable: ${err instanceof Error ? err.message : String(err)}`)
+    return null
+  }
+}
+
+/**
+ * Host-side read of the invoking frame's security origin from Chromium's frame tree (CDP `Page.getFrameTree`), never
+ * from main-world `self.origin` (a `[Replaceable]` attribute any page script can overwrite). Opaque origins
+ * (`<iframe sandbox="allow-scripts">` incl. `about:srcdoc`, `CSP: sandbox allow-scripts`) read `"://"` and never
+ * attest. The frame is located by its URL chain from the main frame; a missing / detached / navigated frame, an
+ * ambiguous match (same-URL frames with differing origins), or no host session reads `unreadable` (fails closed).
  */
 async function readRuntimeOrigin(
-  frame: { evaluate(expression: string): Promise<unknown> },
+  session: HostFrameTreeSession | null,
+  frame: unknown,
 ): Promise<BindingRuntimeOrigin> {
-  let origin: unknown
+  const chain = frameUrlChain(frame)
+  if (session === null || chain === null) return { kind: 'unreadable' }
+  let root: HostFrameNode | null
   try {
-    origin = await frame.evaluate('self.origin')
-  } catch {
+    root = parseHostFrameNode(cdpField(await session.send('Page.getFrameTree'), 'frameTree'))
+  } catch (err) {
+    console.warn(`C-8 host frame-tree read failed: ${err instanceof Error ? err.message : String(err)}`)
     return { kind: 'unreadable' }
   }
-  return typeof origin === 'string' ? { kind: 'attested', origin } : { kind: 'unreadable' }
+  let level: readonly HostFrameNode[] = root !== null && root.url === chain[0] ? [root] : []
+  for (const url of chain.slice(1)) level = level.flatMap(node => node.childFrames.filter(c => c.url === url))
+  const origins = new Set(level.map(node => node.securityOrigin))
+  const [origin] = origins
+  return origins.size === 1 && origin !== undefined ? { kind: 'attested', origin } : { kind: 'unreadable' }
 }
 
 type CallbackOrigin =
@@ -218,10 +297,10 @@ type CallbackOrigin =
 const REJECTED: CallbackOrigin = { kind: 'rejected' }
 
 /**
- * The origin a nonce-matched C-8 callback attests. The URL walk must not name an opaque / foreign origin; the runtime
- * reading must be an http(s) origin agreeing with it (`"null"` = sandboxed/opaque execution never attests). A source
- * frame exposing `evaluate` (every real Playwright frame) without a reading fails closed; only a structural handle
- * with no `evaluate` settles on URL evidence alone (`runtimeOrigin: null`).
+ * The origin a nonce-matched C-8 callback attests. The URL walk must not name an opaque / foreign origin; the host
+ * runtime reading must be an http(s) origin agreeing with it (`"://"` / `"null"` = sandboxed/opaque execution never
+ * attests). A source frame exposing `evaluate` (every real Playwright frame) without a reading fails closed; only a
+ * structural handle with no `evaluate` settles on URL evidence alone (`runtimeOrigin: null`).
  */
 function callbackOrigin(
   source: PlaywrightBindingSource | undefined,
@@ -405,15 +484,15 @@ export function createHostExecutionAttestor(options: {
     handleBindingCall,
     async attachToPage(page: PlaywrightPage): Promise<boolean> {
       if (typeof page.exposeBinding !== 'function') return false
+      // Opened before any binding is exposed, so every callback reads the origin through the host session.
+      const session = await openHostFrameTreeSession(page)
       await page.exposeBinding(bindingName, (source, rawNonce, rawSink) => {
         const frame = source?.frame
         // A wrong nonce rejects before any frame read; a structural handle with no `evaluate` settles synchronously.
         if (!nonceMatches(rawNonce) || typeof frame?.evaluate !== 'function') {
           return handleBindingCall(source, rawNonce, rawSink)
         }
-        const evaluate = frame.evaluate.bind(frame)
-        return readRuntimeOrigin({ evaluate }).then(runtime =>
-          handleBindingCall(source, rawNonce, rawSink, runtime))
+        return readRuntimeOrigin(session, frame).then(runtime => handleBindingCall(source, rawNonce, rawSink, runtime))
       })
       if (shortBindingName !== null) {
         await page.exposeBinding(shortBindingName, (source, rawStrings) => {
@@ -422,8 +501,7 @@ export function createHostExecutionAttestor(options: {
           if (!nonceMatches(aliasNonce) || typeof frame?.evaluate !== 'function') {
             return routeShortCall(judgeBindingCall(source, aliasNonce))
           }
-          const evaluate = frame.evaluate.bind(frame)
-          return readRuntimeOrigin({ evaluate }).then(runtime =>
+          return readRuntimeOrigin(session, frame).then(runtime =>
             routeShortCall(judgeBindingCall(source, aliasNonce, undefined, runtime)))
         })
         shortStatus = 'pending'

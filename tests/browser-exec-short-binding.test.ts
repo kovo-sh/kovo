@@ -41,9 +41,21 @@ const SHORT_RE = /^[a-z$][a-z0-9]$/
 
 type BindingCallback = (source: PlaywrightBindingSource, ...args: unknown[]) => unknown
 
-/** A same-origin Playwright frame double whose `self.origin` reads the target origin. */
+/** A same-origin Playwright frame double; main-world `self.origin` is page-writable and must never be read. */
 const source = (): PlaywrightBindingSource => ({
-  frame: { url: () => `${APP}/inbox`, evaluate: async () => APP },
+  frame: {
+    url: () => `${APP}/inbox`,
+    evaluate: async () => assert.fail('C-8 read the page-writable main world'),
+  },
+})
+
+/** Host CDP session double: Chromium's frame tree reports the source frame on the target origin. */
+const hostContext = () => ({
+  newCDPSession: async () => ({
+    send: async () => ({
+      frameTree: { frame: { url: `${APP}/inbox`, securityOrigin: APP }, childFrames: [] },
+    }),
+  }),
 })
 
 /** Fake page: records every `exposeBinding`; `evaluate` runs the serialized check against a provided verdict. */
@@ -55,6 +67,7 @@ function fakePage(check: (fn: unknown, arg: unknown) => Promise<unknown>) {
       bindings.set(name, cb)
     },
     evaluate: check,
+    context: hostContext,
   }
   const call = async (name: string, ...args: unknown[]) => {
     const cb = bindings.get(name)
