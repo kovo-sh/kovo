@@ -304,9 +304,13 @@ const mutualCase = JSON.parse(
 ) as MutualCounterCase
 
 /** Delegated `tenant_global` verdict over the case's pre-probe facts (`drop` removes exchanges). */
-function tenantGlobalVerdict(drop: readonly string[] = []): string | null {
-  const tenantOf = new Map(mutualCase.personas.map(p => [p.handle, p.tenant]))
-  const exchanges = mutualCase.exchanges
+function tenantGlobalVerdict(
+  drop: readonly string[] = [],
+  c: MutualCounterCase = mutualCase,
+  pair: { readonly inferior: string; readonly superior: string } = c.c59Pins,
+): string | null {
+  const tenantOf = new Map(c.personas.map(p => [p.handle, p.tenant]))
+  const exchanges = c.exchanges
     .filter(ex => ex.arm !== 'probe' && !drop.includes(ex.id))
     .map((ex, i) => ({
       exchangeId: ex.id,
@@ -322,7 +326,7 @@ function tenantGlobalVerdict(drop: readonly string[] = []): string | null {
       ...(ex.requestJson === undefined ? {} : { requestJson: ex.requestJson }),
     }))
   const facts = [...buildEvidenceFactGraph({ exchanges }).exchanges]
-  const { inferior, superior } = mutualCase.c59Pins,
+  const { inferior, superior } = pair,
     tenant = tenantOf.get(inferior)!
   const lattice = buildCapabilityLattice(facts)
   const out = assessScopedCapabilityDominance({
@@ -347,4 +351,27 @@ test(`W2-K4A FP corpus pin ${MUTUAL_COUNTER_ID}: delegated tenant_global mutual 
   assert.equal(tenantGlobalVerdict(['a_export']), null)
   // Control: without p_b9c2's other export the reverse witness closes a cycle, which also rejects.
   assert.equal(tenantGlobalVerdict(['b_export_other']), 'not_dominated')
+})
+
+const TRANSITIVE_ID = 'r305-c59-w2-k4a-transitive-counter-pruned-dominance-fp'
+const transitiveCase = JSON.parse(
+  readFileSync(new URL(`./parity/corpus/${TRANSITIVE_ID}.json`, import.meta.url), 'utf8'),
+) as MutualCounterCase & { readonly c59Pins: { readonly middle: string } }
+
+test(`R3-05 review pin ${TRANSITIVE_ID}: a counter cell vetoes a two-hop inferred tenant_global edge`, () => {
+  const { inferior, middle, superior } = transitiveCase.c59Pins
+  assert.equal(transitiveCase.expected.confirmed, false)
+  assert.equal(transitiveCase.c59Pins.scope, 'tenant_global')
+  assert.equal(tenantGlobalVerdict([], transitiveCase), transitiveCase.c59Pins.expectedRejectedBy)
+  // The chain itself is live: both witnessed hops dominate, so the closure does reach the superior.
+  assert.equal(tenantGlobalVerdict([], transitiveCase, { inferior, superior: middle }), null)
+  assert.equal(tenantGlobalVerdict([], transitiveCase, { inferior: middle, superior }), null)
+  // Control: the veto IS the export counter (the inferred edge dominates once it is gone).
+  assert.equal(tenantGlobalVerdict(['c_export'], transitiveCase), null)
+  // Control: without the superior's other export the reverse witness closes a 3-cycle that poisons every edge.
+  assert.equal(tenantGlobalVerdict(['s_export_other'], transitiveCase), 'not_dominated')
+  assert.equal(
+    tenantGlobalVerdict(['s_export_other'], transitiveCase, { inferior, superior: middle }),
+    'not_dominated',
+  )
 })
