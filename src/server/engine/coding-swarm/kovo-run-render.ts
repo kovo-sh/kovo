@@ -22,6 +22,7 @@
  * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
  */
+import { isAbsolute } from 'node:path'
 import type {
   ExploreScriptExchange,
   ExploreScriptOutcome,
@@ -273,7 +274,19 @@ export function proveScriptSourceOf(
   return { usage: proveUsageError(args.prove, why), counter: 'kovo_run.from_missing' }
 }
 
-const GUARD_ANCHOR_RE = /^[^\s:][^\s]*:[1-9]\d*$/
+/**
+ * The ONE guard-anchor grammar: `relPath:line[:col]` exactly as the authoritative host verifier
+ * (`verifyCamGuardAnchor`) parses it — the path may contain spaces (quote the argv value), must be non-empty after
+ * trim and repo-relative, and `line` must be >= 1. `kovo.bind({ guardAnchor })` defers shape to that same verifier,
+ * so the CLI and the in-script spelling accept the same anchors; `tests/kovo-run-render-spaced-guard-anchors.test.ts`
+ * pins the parity against the real verifier.
+ */
+const GUARD_ANCHOR_RE = /^(.+?):(\d+)(?::\d+)?$/
+const isGuardAnchorShape = (anchor: string): boolean => {
+  const m = GUARD_ANCHOR_RE.exec(anchor)
+  const relPath = m?.[1]?.trim() ?? ''
+  return relPath.length > 0 && Number(m?.[2]) > 0 && !isAbsolute(relPath)
+}
 
 /**
  * The validated `--guard-anchor` / `--guard-scope` pair for `ProofScriptInput.guardAnchor` (`{}` when absent), or a
@@ -291,8 +304,10 @@ export function proveGuardAnchorOf(
           '--guard-scope is only valid with --guard-anchor <relPath:line>',
         )
   }
-  if (!GUARD_ANCHOR_RE.test(anchor.trim()))
-    return proveUsageError(args.prove, `--guard-anchor must be <relPath:line> (got '${anchor}')`)
+  if (!isGuardAnchorShape(anchor.trim())) {
+    const why = `--guard-anchor must be <relPath:line> (repo-relative; quote paths with spaces) (got '${anchor}')`
+    return proveUsageError(args.prove, why)
+  }
   if (scope !== undefined && scope !== 'target' && scope !== 'sibling')
     return proveUsageError(args.prove, `--guard-scope must be target or sibling (got '${scope}')`)
   return { guardAnchor: { anchor: anchor.trim(), scope: scope ?? 'target' } }
