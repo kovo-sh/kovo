@@ -127,7 +127,7 @@ export function createLandingTiming(o: {
   }
 }
 
-const LANDING_RE = /^LANDING_TIMING .*\btotal=(\S+) phases=(\S+) detail=(\S+)/
+const LANDING_RE = /^LANDING_TIMING .*\bsha=(\S+) total=(\S+) phases=(\S+) detail=(\S+)/
 const GATE_RE = /^GATE_TIMING phases=(\S+)/
 const GATE_WALL_RE = /^worker-gate: (?:PASS|FAIL) \((\d+)s\)\s*$/gm
 
@@ -149,13 +149,20 @@ function report(dir: string, last: number | null) {
   const logs = existsSync(dir)
     ? readdirSync(dir)
         .filter(n => n.endsWith('.log'))
-        .map(n => ({ path: join(dir, n), mtime: statSync(join(dir, n)).mtimeMs }))
-        .sort((a, b) => b.mtime - a.mtime)
+        .map(n => ({
+          path: join(dir, n),
+          // Landing-group logs (beside GATE_TIMING) first: the daemon's own stderr log echoes every
+          // LANDING_TIMING line without GATE_TIMING, and once read first it starved the gate breakdown.
+          batch: n.startsWith('merge-batch-') ? 1 : 0,
+          mtime: statSync(join(dir, n)).mtimeMs,
+        }))
+        .sort((a, b) => b.batch - a.batch || b.mtime - a.mtime)
     : []
   const landing: Record<string, number[]> = {}
   const gate: Record<string, number[]> = {}
   let landings = 0
   let gates = 0
+  const seen = new Set<string>()
   for (const { path } of logs) {
     if (last !== null && landings >= last) break
     const text = readFileSync(path, 'utf8')
@@ -165,13 +172,14 @@ function report(dir: string, last: number | null) {
     let hit = false
     for (const line of lines) {
       const m = LANDING_RE.exec(line)
-      if (!m || (last !== null && landings >= last)) continue
+      if (!m || seen.has(m[1]) || (last !== null && landings >= last)) continue
+      seen.add(m[1])
       hit = true
       landings += 1
-      parseKv(`total:${m[1]},${m[2]},${m[3]}`, landing)
+      parseKv(`total:${m[2]},${m[3]},${m[4]}`, landing)
       if (!walls.length) continue
       const one: Record<string, number[]> = {}
-      parseKv(`${m[2]},${m[3]}`, one)
+      parseKv(`${m[3]},${m[4]}`, one)
       const run = Math.max(...walls)
       const ship = (one.gate?.[0] ?? 0) - (one.gate_place?.[0] ?? 0) - run
       parseKv(`gate_run:${run},gate_ship:${Math.max(0, ship)}`, landing)

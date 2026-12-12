@@ -180,6 +180,19 @@ describe('merge-batch LANDING_TIMING', () => {
       },
     )
     assert.equal(empty.status, 1, 'no landings in the dir -> exit 1')
+
+    // The daemon's own stderr log echoes the same LANDING_TIMING line (newer mtime, no GATE_TIMING):
+    // the landing counts once and the gate breakdown still comes from the landing group's log.
+    writeFileSync(join(logs, 'merge-queue-daemon-standing.log'), `noise\n${gateLog.match(LINE_RE)?.[0]}\n`)
+    const dup = spawnSync(process.execPath, [REPORT, '--dir', logs, '--last', '1', '--json'], {
+      encoding: 'utf8',
+      timeout: 10_000,
+    })
+    assert.equal(dup.status, 0, dup.stderr)
+    const dj = JSON.parse(dup.stdout)
+    assert.equal(dj.landings, 1, 'one landing, counted once across logs')
+    assert.equal(dj.gateLogs, 1, 'the gate breakdown is not starved by the daemon log')
+    assert.deepEqual(dj.gate.typecheck, { p50: 4, p90: 4 })
   })
 
   test('post-gate checks run beside the gate (off the critical path); claim time comes from the merge-train claim', async t => {
