@@ -84,6 +84,7 @@ import {
 import { outsiderServedListing, scopesAudience } from './tenancy-control-audience.ts'
 import { baselineNotProber, verifyBaselineAttribution } from './tenancy-peer-binding.ts'
 import { hostMinted, victimIssuedHandle } from './tenancy-handle-veto.ts'
+import { assessDerivedCopy, assessIndirectPageWitness } from './tenancy-derived-copy.ts'
 import {
   baselineHostBound,
   baselineWindowOf,
@@ -113,7 +114,7 @@ export type TenancyCanaryExchange = WindowEvidenceExchange & {
   readonly factLogSeq?: number
 }
 export interface TenancyCanaryInput {
-  readonly mode: TenancyCanaryMode
+  readonly mode: TenancyCanaryMode | 'derived_copy' // C56-M7B: settled by `assessDerivedCopy`
   readonly victimCanary: string
   readonly mutationCanary?: string
   readonly secondaryFkField?: string
@@ -148,7 +149,7 @@ export interface TenancyCanaryEvidence extends GrantProvenance {
 export interface TenancyCanaryVerdict {
   readonly confirmed: boolean
   readonly oracleId: 'tenancy_canary'
-  readonly mode: TenancyCanaryMode | 'unknown'
+  readonly mode: TenancyCanaryMode | 'derived_copy' | 'unknown'
   readonly transport: ProtocolTransport | 'unknown'
   readonly operationKey: string | null
   readonly rejectedBy: string | null
@@ -428,6 +429,8 @@ function findDeniedControl(
 ): string | null {
   const ak = oracleFactId(anchor)
   if (victim.collection && outsiderServedListing(graph, pf, victimT, attackerT, victim)) return null
+  const indirect = victim.collection && assessIndirectPageWitness(graph, pool, anchor, pf, victim)
+  if (indirect) return indirect // C56-M7B BH4-03 indirect cross-page witness
   for (const c of pool) {
     const ck = oracleFactId(c)
     if (ck === pf.exchangeId || ck === ak || isStaleGenerationEvidence(c)) continue
@@ -460,7 +463,8 @@ function findDeniedControl(
 }
 
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
-  const v = sanitizedSubsetVeto(input, canaryCore(input))
+  const dc = input?.mode === 'derived_copy' // C56-M7B: its own oracle, never canaryCore
+  const v = dc ? assessDerivedCopy(input) : sanitizedSubsetVeto(input, canaryCore(input))
   return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
 }
 function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {

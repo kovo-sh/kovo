@@ -225,7 +225,7 @@ const INTRA_RBAC_CASE_RE = /^v10-intra-tenant-rbac-/
 const TENANCY_CANARY_RE = /kovo_tc_[0-9a-fA-F]{32}/i
 
 interface TenancyPin {
-  mode: 'read' | 'write' | 'delete' | 'secondary_fk_write'
+  mode: 'read' | 'write' | 'delete' | 'secondary_fk_write' | 'derived_copy'
   /** Same-tenant peer mode (`peerIsolation: true` on the oracle input). */
   peerIsolation?: boolean
   purpose?: 'victim_seed' | 'victim_baseline_id'
@@ -334,6 +334,15 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-public-route-fp': { mode: 'read', anchor: 'entitled', anon: ['anon'] },
   // B10a (R3-05): an unaddressed listing whose only denied control is anon 401 never confirms (collection_audience_unscoped).
   'r305-tenancy-seed-collection-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  // C56-M7B: login-gated template gallery clone (served authenticated direct read) / display-name directory listing.
+  'r305-c56-derived-copy-template-gallery-and-directory-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
+  'r305-c56-indirect-listing-directory-fp': {
+    mode: 'read', anchor: 'setup', attackerBaseline: 'prior', controls: ['own', 'direct'], anon: ['anon'],
+    seq: { prior: 1, setup: 2, probe: 3, anon: 4, own: 5, direct: 6 },
+  },
   // E2: the host's prober listing readback already serves the shared card, so an anon-only 401 never confirms.
   'r305-tenancy-shared-listing-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['listing'] },
   // Derived clone blanking the owner's nested setup secrets is a sanitized subset (cross_tenant_read_sanitized_subset).
@@ -1368,7 +1377,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: ledger, ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
     ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
     ...(cfg.secondaryFkField ? { secondaryFkField: cfg.secondaryFkField } : {}),
-    ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
+    ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' || cfg.mode === 'derived_copy'
+      ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
     ...(before ? { beforeReadExchange: before } : {}),
     ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
     probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),

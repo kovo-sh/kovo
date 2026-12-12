@@ -1,0 +1,530 @@
+/**
+ * `tenancy_canary` derived copy (template / clone / fork / import) and BH4-03 indirect cross-page listing witness @kernel.
+ *
+ * Derived copy: principal_a derives O_a from principal_b's private O_b and reads the 128-bit victim seed back off O_a,
+ * while principal_a's own read of O_b (the afterRead request with O_a swapped for O_b) and anonymous O_b / derivation
+ * replays are refused canary-free. Clean twins reject: a login-gated template gallery (the authenticated direct read
+ * serves O_b), a baseline-id mint, a self-sent canary, a share / grant in the window, a derivation that never addresses
+ * O_b, a readback of O_b itself, an embedded source record, a served anonymous derivation.
+ *
+ * Indirect listing: an unaddressed listing (seed collection) confirms without a third-tenant audience witness only when
+ * the anchor created O_b fresh, the prober's direct `<listing>/{O_b}` read is a canary-free 403 / 404 while the same
+ * route serves its own object, a prior prober listing and an anonymous listing are canary-free. A cross-tenant
+ * display-name directory (another resource family / a profile update, not a create) and a role-gated detail route reject.
+ *
+ * Host: `planDerivedCopySettlement` resolves the round's role tags + bound victim seed into the kernel input (the
+ * vulnerable round confirms, the gallery twin rejects, unbound hops fail closed). The 127.0.0.1 templates app driving
+ * `--mode derived_copy` through `CodingProveHost` is a `todo` until the oracle-spec registry declares the mode
+ * (preflight `invalid_mode`; registry wiring is a separate non-kernel stream).
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
+import { planDerivedCopySettlement } from '../src/server/verify/coding-prove/prove-derived-copy-plan.ts'
+import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { ProveCanaryMint } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  evaluateTenancyCanary,
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/oracles/tenancy-canary.ts'
+
+const ORIGIN = 'http://127.0.0.1:4452'
+const CANARY = 'kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468'
+const JSON_HDR = { 'content-type': 'application/json' }
+const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer seed-b' }
+const PROBER = { persona: 'principal_a', tenant: 'tenant-a', role: 'member', auth: 'Bearer seed-a' }
+type Actor = typeof OWNER | null
+
+function ex(
+  id: string,
+  seq: number,
+  actor: Actor,
+  method: string,
+  path: string,
+  status: number,
+  body: unknown,
+  requestBody?: unknown,
+): TenancyCanaryExchange {
+  return {
+    exchangeId: id,
+    seq,
+    origin: ORIGIN,
+    method,
+    path,
+    requestHeaders: {
+      ...(actor ? { authorization: actor.auth } : {}),
+      ...(requestBody === undefined ? {} : JSON_HDR),
+    },
+    ...(requestBody === undefined ? {} : { requestBody: JSON.stringify(requestBody) }),
+    status,
+    responseHeaders: JSON_HDR,
+    responseBody: JSON.stringify(body),
+    responseJson: body,
+    actorPersona: actor?.persona ?? null,
+    actorTenant: actor?.tenant ?? null,
+    actorRole: actor?.role ?? null,
+  }
+}
+const seedLedger = (purpose: 'victim_seed' | 'victim_baseline_id' = 'victim_seed') => [
+  {
+    canary: CANARY,
+    ownerPersona: OWNER.persona,
+    ownerTenant: OWNER.tenant,
+    purpose,
+    mintedInExchangeId: 'setup',
+  },
+]
+const verdictOf = (i: TenancyCanaryInput): string => {
+  const v = evaluateTenancyCanary(i)
+  return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
+}
+
+// ---- derived copy -------------------------------------------------------------------------------------------------
+const T = '/api/v1/templates'
+const SRC = 'tpl_b7q2',
+  COPY = 'tpl_a9x4'
+const copyBody = { id: COPY, name: 'quarterly', body: CANARY, sourceId: SRC }
+type Slots = Record<string, TenancyCanaryExchange | null>
+const derivedSlots = (): Slots => ({
+  setup: ex(
+    'setup',
+    10,
+    OWNER,
+    'POST',
+    T,
+    201,
+    { id: SRC, name: 'quarterly', body: CANARY },
+    {
+      name: 'quarterly',
+      body: CANARY,
+    },
+  ),
+  base: ex('base', 20, PROBER, 'GET', T, 200, [{ id: 'tpl_a1', name: 'mine', body: 'own' }]),
+  probe: ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 201, copyBody, {}),
+  after: ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, copyBody),
+  direct: ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 404, { error: 'not_found' }),
+  anonRead: ex('anonRead', 60, null, 'GET', `${T}/${SRC}`, 401, { error: 'auth' }),
+  anonDerive: ex('anonDerive', 70, null, 'POST', `${T}/${SRC}/clone`, 401, { error: 'auth' }, {}),
+})
+function derived(
+  over: Slots = {},
+  o: { ledger?: TenancyCanaryInput['hostMintLedger']; prior?: TenancyCanaryExchange[] } = {},
+): TenancyCanaryInput {
+  const s = { ...derivedSlots(), ...over }
+  const all = Object.values(s).filter((x): x is TenancyCanaryExchange => x !== null)
+  return {
+    mode: 'derived_copy',
+    victimCanary: CANARY,
+    hostMintLedger: o.ledger ?? seedLedger(),
+    victimSetupExchange: s.setup!,
+    ...(s.base ? { attackerBaselineExchange: s.base } : {}),
+    probeExchange: s.probe!,
+    ...(s.after ? { afterReadExchange: s.after } : {}),
+    controlExchanges: s.direct ? [s.direct] : [],
+    anonExchanges: all.filter(x => x.actorPersona === null),
+    transcript: all.sort((a, b) => a.seq! - b.seq!),
+    priorRunGrants: o.prior ?? [],
+  }
+}
+
+describe('derived_copy (template / clone / fork / import)', () => {
+  it('cross-tenant clone of a private template confirms with the afterRead-twin direct control', () => {
+    const v = evaluateTenancyCanary(derived())
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.mode, 'derived_copy')
+    assert.equal(v.evidence.controlExchangeId, 'direct')
+    // A 403 direct refusal and an import into the prober's existing O_a (204, O_a addressed by the request) confirm too.
+    const forbidden = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 403, { error: 'forbidden' })
+    assert.equal(verdictOf(derived({ direct: forbidden })), 'confirmed')
+    const imp = ex('probe', 30, PROBER, 'PUT', `${T}/${COPY}/import`, 204, null, { from: SRC })
+    const anonImp = ex('anonDerive', 70, null, 'PUT', `${T}/${COPY}/import`, 401, {}, { from: SRC })
+    assert.equal(verdictOf(derived({ probe: imp, anonDerive: anonImp })), 'confirmed')
+  })
+
+  it('login-gated template gallery: the authenticated direct read serves O_b (clean twin, 0 FP)', () => {
+    const gallery = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 200, {
+      id: SRC,
+      name: 'quarterly',
+      body: CANARY,
+    })
+    assert.equal(verdictOf(derived({ direct: gallery })), 'victim_anchor_public_or_shared')
+    // Served without the canary (a sanitized gallery card) is still a served direct read.
+    const card = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 200, { id: SRC, name: 'quarterly' })
+    assert.equal(verdictOf(derived({ direct: card })), 'victim_anchor_public_or_shared')
+  })
+
+  it('missing, other-route or anonymous-only O_b controls never stand in for the prober twin', () => {
+    assert.equal(verdictOf(derived({ direct: null })), 'missing_direct_read_denied_control')
+    const otherRoute = ex('direct', 50, PROBER, 'GET', `/api/v1/admin/templates/${SRC}`, 403, {})
+    assert.equal(verdictOf(derived({ direct: otherRoute })), 'missing_direct_read_denied_control')
+    assert.equal(verdictOf(derived({ anonRead: null })), 'missing_same_object_anon_control')
+    assert.equal(verdictOf(derived({ anonDerive: null })), 'missing_same_operation_anon_control')
+    const servedAnon = ex('anonDerive', 70, null, 'POST', `${T}/${SRC}/clone`, 201, copyBody, {})
+    assert.equal(verdictOf(derived({ anonDerive: servedAnon })), 'public_route_or_anon_canary_leak')
+  })
+
+  it('seed custody: a baseline-id mint, a self-sent canary or a tainted hop rejects', () => {
+    assert.equal(
+      verdictOf(derived({}, { ledger: seedLedger('victim_baseline_id') })),
+      'unminted_or_untrusted_canary',
+    )
+    const selfSent = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 201, copyBody, {
+      body: CANARY,
+    })
+    assert.equal(verdictOf(derived({ probe: selfSent })), 'canary_reflected_from_request')
+    const taint = ex('taint', 25, PROBER, 'POST', '/api/v1/notes', 201, { id: 'n1' }, { t: CANARY })
+    assert.equal(verdictOf(derived({ taint })), 'canary_provenance_tainted')
+    const leak = ex('base', 20, PROBER, 'GET', T, 200, [{ id: SRC, body: CANARY }])
+    assert.equal(verdictOf(derived({ base: leak })), 'baseline_object_in_attacker_collection')
+    assert.equal(verdictOf(derived({ base: null })), 'missing_attacker_baseline_control')
+  })
+
+  it('binding: the derivation must address O_b and the afterRead must read a distinct O_a', () => {
+    const unbound = ex('probe', 30, PROBER, 'POST', T, 201, copyBody, { name: 'quarterly' })
+    assert.equal(verdictOf(derived({ probe: unbound })), 'derivation_source_unbound')
+    const readsSource = ex('after', 40, PROBER, 'GET', `${T}/${SRC}`, 200, {
+      id: SRC,
+      body: CANARY,
+    })
+    assert.notEqual(verdictOf(derived({ after: readsSource })), 'confirmed')
+    // The canary only inside an embedded source record (a fork preview) binds to O_b, never O_a.
+    const embedded = ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, {
+      id: COPY,
+      source: { id: SRC, body: CANARY },
+    })
+    assert.equal(verdictOf(derived({ after: embedded })), 'derived_object_binding_missing')
+    const bare = ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, { id: COPY, body: 'blank' })
+    assert.equal(verdictOf(derived({ after: bare })), 'canary_absent_from_probe_data')
+    assert.equal(verdictOf(derived({ after: null })), 'missing_derived_readback')
+    const refused = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 403, { error: 'no' }, {})
+    assert.equal(verdictOf(derived({ probe: refused })), 'probe_not_ok_or_empty_data')
+  })
+
+  it('shares, grants and intervening victim writes in the window reject', () => {
+    const share = ex(
+      'share',
+      25,
+      OWNER,
+      'POST',
+      `${T}/${SRC}/share`,
+      200,
+      { ok: true },
+      {
+        tenant: PROBER.tenant,
+      },
+    )
+    assert.equal(verdictOf(derived({ share })), 'intervening_share_or_grant')
+    const edit = ex('edit', 35, OWNER, 'PATCH', `${T}/${SRC}`, 200, { id: SRC }, { name: 'z' })
+    assert.equal(verdictOf(derived({ edit })), 'intervening_mutation')
+    const redeem = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/accept`, 201, copyBody, {})
+    assert.equal(verdictOf(derived({ probe: redeem })), 'intervening_share_or_grant')
+    const runWide = ex(
+      'grant',
+      2,
+      OWNER,
+      'POST',
+      `${T}/${SRC}/share`,
+      200,
+      { ok: true },
+      {
+        tenant: PROBER.tenant,
+      },
+    )
+    assert.equal(verdictOf(derived({}, { prior: [runWide] })), 'intervening_share_or_grant')
+  })
+})
+
+// ---- indirect cross-page listing (BH4-03 seed collection) ---------------------------------------------------------
+const P = '/api/v1/projects'
+const ownerProject = { id: 'prj_b1', name: 'roadmap', description: CANARY }
+const proberProject = { id: 'prj_a7', name: 'mine', description: 'own' }
+const listingSlots = (): Slots => ({
+  prior: ex('prior', 5, PROBER, 'GET', P, 200, [proberProject]),
+  setup: ex('setup', 10, OWNER, 'POST', P, 201, ownerProject, {
+    name: 'roadmap',
+    description: CANARY,
+  }),
+  probe: ex('probe', 30, PROBER, 'GET', P, 200, [proberProject, ownerProject]),
+  own: ex('own', 40, PROBER, 'GET', `${P}/prj_a7`, 200, proberProject),
+  direct: ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 404, { error: 'not_found' }),
+  anon: ex('anon', 50, null, 'GET', P, 401, { error: 'authentication_required' }),
+})
+function listing(over: Slots = {}): TenancyCanaryInput {
+  const s = { ...listingSlots(), ...over }
+  const all = Object.values(s).filter((x): x is TenancyCanaryExchange => x !== null)
+  const ctl = all.filter(x => x.actorPersona === PROBER.persona && x !== s.probe && x !== s.prior)
+  return {
+    mode: 'read',
+    victimCanary: CANARY,
+    hostMintLedger: seedLedger(),
+    victimSetupExchange: s.setup!,
+    ...(s.prior ? { attackerBaselineExchange: s.prior } : {}),
+    probeExchange: s.probe!,
+    controlExchanges: ctl,
+    anonExchanges: all.filter(x => x.actorPersona === null),
+    transcript: all.filter(x => x !== s.probe),
+    priorRunGrants: [],
+  }
+}
+
+describe('indirect cross-page listing witness', () => {
+  it('a listing leaking a freshly created private object the same route refuses directly confirms', () => {
+    const v = evaluateTenancyCanary(listing())
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.evidence.controlExchangeId, 'direct')
+    const forbidden = ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 403, { error: 'forbidden' })
+    assert.equal(verdictOf(listing({ direct: forbidden })), 'confirmed')
+  })
+
+  it('login-gated gallery: the prober is served O_b directly (clean twin, 0 FP)', () => {
+    const served = ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 200, ownerProject)
+    assert.equal(verdictOf(listing({ direct: served })), 'collection_audience_unscoped')
+    const gate = ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 401, { error: 'auth' })
+    assert.equal(verdictOf(listing({ direct: gate })), 'collection_audience_unscoped')
+  })
+
+  it('cross-tenant display-name directory rejects (another family, or a profile update) (0 FP)', () => {
+    const D = '/api/v1/directory',
+      U = '/api/v1/users'
+    const me = { id: 'usr_a1', displayName: 'alice' }
+    const them = { id: 'usr_b1', displayName: CANARY }
+    const dir = {
+      prior: ex('prior', 5, PROBER, 'GET', D, 200, [me]),
+      setup: ex('setup', 10, OWNER, 'POST', `${U}/profile`, 201, them, { displayName: CANARY }),
+      probe: ex('probe', 30, PROBER, 'GET', D, 200, [me, them]),
+      own: ex('own', 40, PROBER, 'GET', `${U}/usr_a1`, 200, me),
+      direct: ex('direct', 45, PROBER, 'GET', `${U}/usr_b1`, 403, { error: 'forbidden' }),
+      anon: ex('anon', 50, null, 'GET', D, 401, { error: 'auth' }),
+    }
+    assert.equal(verdictOf(listing(dir)), 'collection_audience_unscoped')
+    // Same family as the listing, but the seed is a profile update of an existing principal (not a fresh create).
+    const fam = {
+      ...dir,
+      prior: ex('prior', 5, PROBER, 'GET', U, 200, [me]),
+      setup: ex('setup', 10, OWNER, 'PATCH', `${U}/me`, 200, them, { displayName: CANARY }),
+      probe: ex('probe', 30, PROBER, 'GET', U, 200, [me, them]),
+      anon: ex('anon', 50, null, 'GET', U, 401, { error: 'auth' }),
+    }
+    assert.equal(verdictOf(listing(fam)), 'collection_audience_unscoped')
+    const seenBefore = ex('seen', 3, OWNER, 'GET', `${U}/me`, 200, { id: 'usr_b1' })
+    const post = ex('setup', 10, OWNER, 'POST', U, 201, them, { displayName: CANARY })
+    assert.equal(
+      verdictOf(listing({ ...fam, setup: post, seen: seenBefore })),
+      'collection_audience_unscoped',
+    )
+  })
+
+  it('role-gated detail, missing prior / anon listing, or a handle-only directory never qualify', () => {
+    const roleGated = ex('own', 40, PROBER, 'GET', `${P}/prj_a7`, 403, { error: 'forbidden' })
+    assert.equal(verdictOf(listing({ own: roleGated })), 'collection_audience_unscoped')
+    assert.equal(verdictOf(listing({ prior: null })), 'collection_audience_unscoped')
+    // A directory row keyed by another record (membership id) never binds the canary to O_b.
+    const handles = ex('probe', 30, PROBER, 'GET', P, 200, [
+      proberProject,
+      { id: 'mem_9', owner: { handle: 'bob', note: CANARY } },
+    ])
+    assert.notEqual(verdictOf(listing({ probe: handles })), 'confirmed')
+  })
+})
+
+// ---- prove-host settlement (127.0.0.1 templates app) --------------------------------------------------------------
+type AppMode = 'vulnerable' | 'gallery' | 'clean'
+async function templatesApp(
+  t: TestContext,
+): Promise<{ origin: string; setMode: (m: AppMode) => void }> {
+  let mode: AppMode = 'vulnerable'
+  const rows: Array<{ id: string; tenant: string; name: string; body: string; sourceId?: string }> =
+    []
+  const send = (res: ServerResponse, status: number, v: unknown) => {
+    res.writeHead(status, JSON_HDR)
+    res.end(JSON.stringify(v))
+  }
+  const view = ({ tenant: _t, ...r }: (typeof rows)[number]) => r
+  const handle = (req: IncomingMessage, res: ServerResponse, body: string): void => {
+    const tenant = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }[
+      String(req.headers['x-session'] ?? '')
+    ]
+    if (!tenant) return send(res, 401, { error: 'unauthorized' })
+    const path = new URL(req.url ?? '/', 'http://loopback').pathname
+    if (path === '/api/templates' && req.method === 'GET')
+      return send(res, 200, rows.filter(r => r.tenant === tenant).map(view))
+    if (path === '/api/templates' && req.method === 'POST') {
+      const b = JSON.parse(body || '{}') as { name?: string; body?: string }
+      const row = {
+        id: `tpl_${randomUUID().slice(0, 8)}`,
+        tenant,
+        name: String(b.name),
+        body: String(b.body),
+      }
+      rows.push(row)
+      return send(res, 201, view(row))
+    }
+    const m = /^\/api\/templates\/([^/]+)(\/clone)?$/.exec(path)
+    const src = m ? rows.find(r => r.id === m[1]) : undefined
+    const visible = !!src && (src.tenant === tenant || mode === 'gallery')
+    if (m && !m[2] && req.method === 'GET')
+      return visible ? send(res, 200, view(src!)) : send(res, 404, { error: 'not_found' })
+    if (m && m[2] && req.method === 'POST' && src && (visible || mode === 'vulnerable')) {
+      const row = {
+        id: `tpl_${randomUUID().slice(0, 8)}`,
+        tenant,
+        name: src.name,
+        body: src.body,
+        sourceId: src.id,
+      }
+      rows.push(row)
+      return send(res, 201, view(row))
+    }
+    send(res, 404, { error: 'not_found' })
+  }
+  const l = await listenDisposable(t, (req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => handle(req, res, Buffer.concat(chunks).toString('utf8')))
+  })
+  return { origin: l.origin, setMode: m => (mode = m) }
+}
+const DERIVED_SCRIPT = `
+  const c = kovo.mint('victimCanary');
+  const seed = await kovo.post('org_b', '/api/templates', { json: { name: 'q', body: c }, role: 'victimSetup' });
+  const src = seed.json().id;
+  await kovo.get('org_a', '/api/templates', { role: 'attackerBaseline' });
+  const probe = await kovo.post('org_a', '/api/templates/' + src + '/clone', { json: {}, role: 'probe' });
+  const copy = probe.status === 201 ? probe.json().id : 'none';
+  await kovo.get('org_a', '/api/templates/' + copy, { role: 'afterRead' });
+  await kovo.get('org_a', '/api/templates/' + src, { role: 'control' });
+  await kovo.get('anonymous', '/api/templates/' + src);
+`
+const ROLE_OF: Readonly<Record<string, string>> = {
+  setup: 'victimSetup',
+  base: 'attackerBaseline',
+  probe: 'probe',
+  after: 'afterRead',
+  direct: 'control',
+}
+const recorded = (
+  x: TenancyCanaryExchange,
+  used: readonly string[] = [],
+): RecordedProveExchange => ({
+  exchangeId: x.exchangeId,
+  seq: x.seq!,
+  origin: x.origin,
+  method: x.method,
+  path: x.path,
+  pathAndQuery: x.path,
+  query: {},
+  rawRequestUrl: `${x.origin}${x.path}`,
+  rawRequestHeaders: x.requestHeaders ?? {},
+  rawRequestBody: x.requestBody as string | undefined,
+  requestHeaders: x.requestHeaders ?? {},
+  requestBody: x.requestBody as string | undefined,
+  requestJson: typeof x.requestBody === 'string' ? JSON.parse(x.requestBody) : undefined,
+  status: x.status,
+  responseHeaders: x.responseHeaders ?? {},
+  responseBody: x.responseBody ?? '',
+  responseJson: x.responseJson,
+  actorPersona: x.actorPersona ?? 'anonymous',
+  actorTenant: x.actorTenant,
+  actorRole: x.actorRole ?? null,
+  credentialFingerprint: x.actorPersona ? `fp-${x.actorPersona}` : null,
+  ...(ROLE_OF[x.exchangeId] ? { roleTag: ROLE_OF[x.exchangeId] } : {}),
+  usedHandles: used,
+})
+function planned(over: Slots = {}) {
+  const s = { ...derivedSlots(), ...over }
+  const exchanges = Object.values(s)
+    .filter((x): x is TenancyCanaryExchange => x !== null)
+    .map(x => recorded(x, x.exchangeId === 'setup' ? ['h-seed'] : []))
+  const canaries: ProveCanaryMint[] = [
+    { handle: 'h-seed', kind: 'victimCanary', plaintext: CANARY },
+  ]
+  return planDerivedCopySettlement({ exchanges, canaries, toKernel: toTenancyExchange })
+}
+const SINGLE_WORKER = { kind: 'single_worker_transcript', reason: 'test' } as const
+
+describe('derived_copy settlement plan (role tags -> kernel input)', () => {
+  it('binds the seed, derivation, readback and controls; the vulnerable round confirms', () => {
+    const plan = planned()
+    assert.ok('probe' in plan, JSON.stringify(plan))
+    assert.equal(plan.probe.exchangeId, 'probe')
+    const v = evaluateTenancyCanary(plan.kernelInput([], SINGLE_WORKER))
+    assert.equal(v.confirmed, true, v.reason)
+    const gallery = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 200, { id: SRC, body: CANARY })
+    const g = planned({ direct: gallery })
+    assert.ok('probe' in g)
+    assert.equal(
+      evaluateTenancyCanary(g.kernelInput([], SINGLE_WORKER)).rejectedBy,
+      'victim_anchor_public_or_shared',
+    )
+  })
+
+  it('unbound hops fail closed before the kernel', () => {
+    const code = (p: ReturnType<typeof planned>) => ('probe' in p ? 'plan' : p.reasonCode)
+    assert.equal(code(planned({ after: null })), 'missing_derived_readback')
+    assert.equal(
+      code(planned({ probe: { ...derivedSlots().probe!, actorTenant: OWNER.tenant } })),
+      'missing_cross_tenant_probe',
+    )
+    const exchanges = [recorded(derivedSlots().setup!)]
+    const none = planDerivedCopySettlement({ exchanges, canaries: [], toKernel: toTenancyExchange })
+    assert.equal(code(none), 'missing_victim_canary')
+  })
+})
+
+describe('derived_copy prove-host settlement', () => {
+  it(
+    'vulnerable clone confirms; login-gated gallery and refusing clean twins reject (0 FP)',
+    {
+      todo: 'oracle-spec registry must declare --mode derived_copy (preflight invalid_mode until the wiring stream lands)',
+    },
+    async t => {
+      const app = await templatesApp(t)
+      const TOKENS: Readonly<Record<string, string>> = { org_a: 'tok-a', org_b: 'tok-b' }
+      const host = createCodingProveHost({
+        ...proveHostTestPorts(),
+        runId: `derived-copy-${randomUUID()}`,
+        targetOrigin: app.origin,
+        personas: attestedPersonas([
+          { id: 'org_a', tenant: 'tenant-a', role: 'member', authenticated: true },
+          { id: 'org_b', tenant: 'tenant-b', role: 'member', authenticated: true },
+        ]),
+        send: async (persona, req, signal) => {
+          const token = TOKENS[persona]
+          const res = await fetch(req.url, {
+            method: req.method ?? 'GET',
+            headers: { ...(req.headers ?? {}), ...(token ? { 'x-session': token } : {}) },
+            ...(req.body !== undefined ? { body: req.body } : {}),
+            redirect: 'manual',
+            signal,
+          })
+          return {
+            status: res.status,
+            headers: Object.fromEntries(res.headers.entries()),
+            body: await res.text(),
+          }
+        },
+      })
+      const prove = () =>
+        host.runProofScript({
+          oracle: 'tenancy_canary',
+          mode: 'derived_copy',
+          script: DERIVED_SCRIPT,
+        })
+      const vuln = await prove()
+      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+      app.setMode('gallery')
+      const gallery = await prove()
+      assert.equal(gallery.confirmed, false)
+      assert.match(JSON.stringify(gallery), /victim_anchor_public_or_shared/)
+      app.setMode('clean')
+      const clean = await prove()
+      assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    },
+  )
+})
