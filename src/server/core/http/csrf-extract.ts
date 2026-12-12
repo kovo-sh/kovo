@@ -48,48 +48,60 @@ function boundedCsrfHtmlScanWindow(body: string): string {
 }
 
 /**
- * Lowercased name segments split on punctuation, brackets and camelCase (`__RequestVerificationToken` →
- * `request·verification·token`, `user[adm_csrf_token]` → `user·adm·csrf·token`).
+ * Framework anti-forgery form-field wire names (exact, case-insensitive), like `ANTI_FORGERY_HEADER_NAMES`: `_csrf`,
+ * `csrfmiddlewaretoken`, `authenticity_token`, `__RequestVerificationToken`, `_token` and the generic `csrf` /
+ * `csrf_token` / `csrf-token` / `csrftoken` forms. A canonical field is never shadowed by a generic hidden carrier.
  */
-function nameSegments(name: string): string[] {
+const ANTI_FORGERY_FORM_FIELD_NAMES: ReadonlySet<string> = new Set([
+  '_csrf',
+  'csrf',
+  'csrf_token',
+  'csrf-token',
+  'csrftoken',
+  'csrfmiddlewaretoken',
+  '__requestverificationtoken',
+  'authenticity_token',
+  '_token',
+])
+
+/** `<meta name>` wire names that carry the request anti-forgery token (exact, case-insensitive). */
+const ANTI_FORGERY_META_NAMES: ReadonlySet<string> = new Set([
+  'csrf-token',
+  'xsrf-token',
+  '_csrf',
+  'csrf_token',
+])
+
+/**
+ * Last syntactic segment of a form field name, split on punctuation, brackets and camelCase (`user[formToken]` →
+ * `token`, `token_type` → `type`, `tokentype` → `tokentype`).
+ */
+function finalNameSegment(name: string): string | undefined {
   return name
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .split(/[^A-Za-z0-9]+/)
     .filter(Boolean)
-    .map(s => s.toLowerCase())
-}
-
-/**
- * Structural anti-forgery carrier rank of a field / meta name. The name's head (final) segment must denote the token
- * value itself (`*_token`, `*nonce`, bare `_csrf`): descriptor and identifier heads (`csrf-param`, `_csrf_header`,
- * `record_id`, `user_uuid`, `token_type`) are never carriers. `2` = the name explicitly marks anti-forgery
- * (CSRF / XSRF, or the authenticity / request-verification framework forms); `1` = a generic token / nonce carrier.
- */
-function antiForgeryNameRank(name: string): 0 | 1 | 2 {
-  const segments = nameSegments(name)
-  const head = segments.at(-1)
-  if (!head || !/csrf|xsrf|token|nonce/.test(head)) return 0
-  return /csrf|xsrf|authenticity|requestverification/.test(segments.join('')) ? 2 : 1
+    .at(-1)
+    ?.toLowerCase()
 }
 
 /**
  * A plain integer: an ordinal / offset (page cursor, row number), never an opaque per-session or per-form token. UUID
  * values are NOT vetoed here: per-form tokens are commonly rendered as random UUIDs. A UUID entity reference is
- * excluded by its name head (`*_uuid` / `*_id` / `guid`) or by an unmarked name.
+ * excluded by its final name segment (`*_uuid` / `*_id` / `guid` are never `token`).
  */
 function isOrdinalValue(value: string): boolean {
   return /^[+-]?\d+$/.test(value.trim())
 }
 
-/** First `<meta>` anti-forgery token (`csrf-token` / `xsrf-token` / `_csrf` / …) in the scanned HTML window. */
+/** First `<meta>` anti-forgery token (an exact `ANTI_FORGERY_META_NAMES` name) in the scanned HTML window. */
 function firstCsrfMeta(
   html: string,
   extractHtmlAttr: (tag: string, attrName: string) => string | null,
 ): Pick<CsrfBodyToken, 'value' | 'detectedName'> | null {
   for (const tag of html.match(CSRF_META_TAG_RE) ?? []) {
     const name = extractHtmlAttr(tag, 'name')
-    // Only explicit CSRF/XSRF metas: `csp-nonce` / `*-token` metas carry other secrets, not request carriers.
-    if (!name || antiForgeryNameRank(name) !== 2) continue
+    if (!name || !ANTI_FORGERY_META_NAMES.has(name.toLowerCase())) continue
     const content = extractHtmlAttr(tag, 'content')
     if (content) return { value: content, detectedName: name }
   }
@@ -97,10 +109,11 @@ function firstCsrfMeta(
 }
 
 /**
- * The anti-forgery form field in the scanned HTML window, harvested structurally: an explicit CSRF/XSRF-marked field
- * (any input type, any opaque value — Spring renders a UUID `_csrf`) wins over every generic hidden token / nonce
- * carrier; a generic carrier must be `type="hidden"` with a non-ordinal value. Identifier-headed fields (`record_id`,
- * `user_uuid`) never rank, so a hidden object reference is never rewritten as a CSRF echo. Ties go to document order.
+ * The anti-forgery form field in the scanned HTML window: the first canonical `ANTI_FORGERY_FORM_FIELD_NAMES` field
+ * (any input type, any opaque value — a UUID `_csrf` included) wins over every generic carrier. The generic fallback is
+ * the first `type="hidden"` field whose final name segment is exactly `token` (`form_token`, `formToken`) with a
+ * non-ordinal value; `token_type`, `record_id` and page cursors never qualify. Other hidden inputs of the same `<form>`
+ * (single-use nonces) are echoed structurally by the jar's same-form companion custody, not guessed here by name.
  */
 function firstHiddenCsrfField(
   html: string,
@@ -109,11 +122,12 @@ function firstHiddenCsrfField(
   let generic: CsrfFormFieldToken | null = null
   for (const tag of html.match(CSRF_INPUT_TAG_RE) ?? []) {
     const name = extractHtmlAttr(tag, 'name')
-    const rank = name ? antiForgeryNameRank(name) : 0
-    if (!name || rank === 0 || (rank === 1 && generic)) continue
+    if (!name) continue
+    const canonical = ANTI_FORGERY_FORM_FIELD_NAMES.has(name.toLowerCase())
+    if (!canonical && (generic || finalNameSegment(name) !== 'token')) continue
     const value = extractHtmlAttr(tag, 'value')
     if (!value) continue
-    if (rank === 2) return { value, detectedName: name }
+    if (canonical) return { value, detectedName: name }
     if (extractHtmlAttr(tag, 'type')?.toLowerCase() !== 'hidden') continue
     if (!isOrdinalValue(value)) generic = { value, detectedName: name }
   }
