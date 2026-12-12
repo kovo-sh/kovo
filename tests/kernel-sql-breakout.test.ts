@@ -16,6 +16,7 @@ import {
   assessBooleanDifferential,
   canonicalPredicateSkeleton,
   verifyBooleanTriangleBinding,
+  verifyHostBooleanPairShape,
   type BooleanDifferentialArm,
 } from '../src/server/proof-kernel/boolean-differential.ts'
 import {
@@ -238,14 +239,18 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
         controlValue: p0!.trueValue,
         variantValue: p0!.falseValue,
       })
-      assert.equal(parityWithoutPair.ok, true, `${tc.label}: parity without hostPair`)
-
-      const parsedTrue = canonicalPredicateSkeleton(p0!.trueValue)
+      // Token-symmetric `a>=b` / `a=b` arms bind only through the exact host-minted shape, never as worker arms.
+      assert.equal(parityWithoutPair.ok, false, `${tc.label}: parity without hostPair fails closed`)
+      assert.equal(verifyHostBooleanPairShape(p0!).ok, true, `${tc.label}: exact host shape`)
+      assert.equal(
+        p0!.trueValue.replace('>=', '='),
+        p0!.falseValue,
+        `${tc.label}: one operator flip`,
+      )
       const parsedFalse = canonicalPredicateSkeleton(p0!.falseValue)
-      assert.ok(parsedTrue && parsedFalse, `${tc.label}: canonical skeleton parses`)
-      assert.equal(parsedTrue.baseValue, tc.base, `${tc.label}: true base`)
+      assert.ok(parsedFalse, `${tc.label}: canonical skeleton parses the false arm`)
       assert.equal(parsedFalse.baseValue, tc.base, `${tc.label}: false base`)
-      assert.equal(parsedTrue.skeleton, parsedFalse.skeleton, `${tc.label}: shared skeleton`)
+      assert.equal(parsedFalse.truth, false, `${tc.label}: false arm is a contradiction`)
 
       const { receipt, transcript } = buildStampedTranscript(host, pairs, {
         trueStatus: 200,

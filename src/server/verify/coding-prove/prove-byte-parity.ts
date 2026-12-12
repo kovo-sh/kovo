@@ -502,7 +502,12 @@ function randomOperandValue(format: BooleanOperandFormat): string {
   return out
 }
 
-/** Mint fresh cryptographic `{ a, bEqual, bUnequal }` operand handles (distinct from `usedPlaintexts`). */
+/**
+ * Mint fresh cryptographic `{ a, bEqual, bUnequal }` operand handles (distinct from `usedPlaintexts`). `a` = `bEqual` =
+ * `x.y` and `bUnequal` = `y.x` over two fresh words `x != y` (a decimal literal unquoted, a plain string quoted): the
+ * true arm `a == bEqual` and the false arm `a == bUnequal` carry one word-token multiset, so `query_differential`'s
+ * `operand_token_asymmetry` precondition holds (a token / trigram search cannot rank the arms apart).
+ */
 export function mintBooleanOperands(
   usedPlaintexts: Set<string>,
   format: BooleanOperandFormat,
@@ -523,8 +528,11 @@ export function mintBooleanOperands(
     usedPlaintexts.add(fallback)
     return fallback
   }
-  const aValue = nextFresh()
-  const bUnequalValue = nextFresh(aValue)
+  const x = nextFresh()
+  const y = nextFresh(x)
+  const aValue = `${x}.${y}`
+  const bUnequalValue = `${y}.${x}`
+  usedPlaintexts.add(aValue).add(bUnequalValue)
   return {
     challengeId: `bo_${randomBytes(4).toString('hex')}`,
     aHandle: mintHandle(),

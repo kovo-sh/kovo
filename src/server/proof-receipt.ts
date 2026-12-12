@@ -70,14 +70,14 @@ import type { ImpactClass, ImpactInput, ImpactStep, RoleName } from './oracle-in
 import {
   assessBooleanDifferential,
   buildBooleanPairChallengeBase,
-  hasEqualLengthAndCharMultiset,
   stepToBooleanArm,
   uncitedBooleanPairRound,
   verifyBooleanTriangleBinding,
-  verifySqlBooleanBreakoutPair,
+  verifyHostBooleanPairShape,
   verifyStampedBooleanPairRound as verifyStampedBooleanPairRoundKernel,
   type BooleanDifferentialArm,
   type BooleanDifferentialRound,
+  type HostBooleanPairBinding,
   type SqlBooleanBreakout,
 } from './proof-kernel/boolean-differential.ts'
 import { jsonParamHits, parseIndexedJsonPath } from './proof-kernel/json-leaf-path.ts'
@@ -248,6 +248,7 @@ export interface HostStampedBooleanPair {
   readonly falseValue: string
   readonly param?: string | null
   readonly style?: BooleanPairStyle
+  readonly sqlBreakout?: SqlBooleanBreakout
   readonly nonceStamp?: NonceStamp
 }
 
@@ -674,6 +675,7 @@ export class HostMintedOracle {
       falseValue: challenge.falseValue,
       ...(challenge.param !== undefined ? { param: challenge.param } : {}),
       style: challenge.style,
+      ...(challenge.sqlBreakout !== undefined ? { sqlBreakout: challenge.sqlBreakout } : {}),
       ...(armStamp ? { nonceStamp: armStamp } : {}),
     })
   }
@@ -717,12 +719,7 @@ export class HostMintedOracle {
       })
     )
       return null
-    if (
-      stored.baseValue.trim().length === 0 ||
-      !hasEqualLengthAndCharMultiset(stored.trueValue, stored.falseValue)
-    )
-      return null
-    if (stored.sqlBreakout !== undefined && !verifySqlBooleanBreakoutPair(stored).ok) return null
+    if (!verifyHostBooleanPairShape(stored).ok) return null
     if (
       !stored.trueValue.startsWith(stored.baseValue) ||
       !stored.falseValue.startsWith(stored.baseValue)
@@ -1534,9 +1531,8 @@ export function verifyReceipt(
       )
     }
     const entryByStep = new Map(citedEntries.map(entry => [entry.step, entry]))
-    const arms = citedEntries.map(entry => entry.step)
     const triangle = statusDifferentialRounds(
-      arms,
+      citedEntries,
       receipt.target.param ? stripBodyParamPrefix(receipt.target.param) : null,
     )
     if (!triangle) {
@@ -4424,18 +4420,21 @@ function verifyEvaluatedExpression(
   }
 }
 
+type StatusRound = Record<'benign' | 'tautology' | 'contradiction', ImpactStep> & {
+  readonly hostPair: HostBooleanPairBinding | null
+}
 /**
  * Rebuild the benign / tautology / contradiction triangle from cited arms; every round goes
  * through the shared kernel `verifyBooleanTriangleBinding` (R3-C-4): identical
  * stripped base values, named-parameter predicates, and request shape.
  */
 function statusDifferentialRounds(
-  arms: readonly ImpactStep[],
-  param?: string | null,
-): {
-  rounds: Array<{ benign: ImpactStep; tautology: ImpactStep; contradiction: ImpactStep }>
-} | null {
-  const entries = arms as Array<ImpactStep & { evidenceRole?: string }>
+  cited: readonly ReceiptTranscriptEntry[],
+  param: string | null,
+): { rounds: StatusRound[] } | null {
+  // A round binds through its tautology arm's host pair stamp (claimed values; the caller verifies each round's stamps).
+  const pairOf = (step: ImpactStep) => cited.find(e => e.step === step)?.hostBooleanPair ?? null
+  const entries = cited.map(e => e.step) as Array<ImpactStep & { evidenceRole?: string }>
   const byRole = (role: string): ImpactStep[] => entries.filter(arm => arm.evidenceRole === role)
   const roleBenign = byRole('benign_baseline')
   const roleTautology = byRole('tautology')
@@ -4453,8 +4452,9 @@ function statusDifferentialRounds(
       baseline: stepToBooleanArm(benign),
       armA: stepToBooleanArm(tautology),
       armB: stepToBooleanArm(contradiction),
-      param: param ?? null,
+      param,
       requireNamedParam: false,
+      hostPair: pairOf(tautology),
     })
     return binding.ok && binding.trueArm === 'armA'
   }
@@ -4464,14 +4464,13 @@ function statusDifferentialRounds(
       return null
     const count = Math.min(roleTautology.length, roleContradiction.length)
     if (count === 0) return null
-    const rounds: Array<{ benign: ImpactStep; tautology: ImpactStep; contradiction: ImpactStep }> =
-      []
+    const rounds: StatusRound[] = []
     for (let index = 0; index < count; index += 1) {
       const benign = roleBenign[index] ?? roleBenign[roleBenign.length - 1]!
       const tautology = roleTautology[index]!
       const contradiction = roleContradiction[index]!
       if (!verifyRound(benign, tautology, contradiction)) return null
-      rounds.push({ benign, tautology, contradiction })
+      rounds.push({ benign, tautology, contradiction, hostPair: pairOf(tautology) })
     }
     return { rounds }
   }
@@ -4482,7 +4481,7 @@ function statusDifferentialRounds(
   const failArms = entries.filter(step => finishing(step.status))
   if (okArms.length < 2 || failArms.length === 0) return null
   const usedTautologies = new Set<ImpactStep>()
-  const rounds: Array<{ benign: ImpactStep; tautology: ImpactStep; contradiction: ImpactStep }> = []
+  const rounds: StatusRound[] = []
   for (const contradiction of failArms) {
     let matched: { benign: ImpactStep; tautology: ImpactStep } | null = null
     for (const benign of okArms) {
@@ -4497,7 +4496,8 @@ function statusDifferentialRounds(
     }
     if (!matched) return null
     usedTautologies.add(matched.tautology)
-    rounds.push({ benign: matched.benign, tautology: matched.tautology, contradiction })
+    const { benign, tautology } = matched
+    rounds.push({ benign, tautology, contradiction, hostPair: pairOf(tautology) })
   }
   return rounds.length > 0 ? { rounds } : null
 }

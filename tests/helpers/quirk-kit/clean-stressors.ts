@@ -517,7 +517,7 @@ const DSL = enc('q', [
   'me OR id:7',
   'me AND id:0',
 ])
-const SCALAR = enc('id', ['7', '7 AND 1=1', '7 AND 1=2', '7 AND 2=2', '7 AND 2=3'])
+const SCALAR = enc('id', ['7', '7 AND 21>=12', '7 AND 21=12', '7 AND 43>=34', '7 AND 43=34'])
 const CURSOR = ['eyJvIjoyMH0=', 'eyJvIjoyMSw', 'Zm9vYmFyYmF6', 'cXV4cXV1eA==', 'bm9wZW5vcGU=']
 const ROW = { id: 7, title: 'Quarterly plan' }
 const rows = (vanish: boolean) => (a: ArmKey) => {

@@ -49,7 +49,7 @@ function evaluateCustomExpression(
   rawValue: string,
 ): { readonly base: string; readonly matched: boolean } | null {
   const mongo =
-    /^([A-Za-z0-9_-]+)'\s*&&\s*'?([A-Za-z0-9]+)'?\s*==\s*'?([A-Za-z0-9]+)'?\s*&&\s*'1'\s*==\s*'1$/.exec(
+    /^([A-Za-z0-9_-]+)'\s*&&\s*'?([A-Za-z0-9.]+)'?\s*==\s*'?([A-Za-z0-9.]+)'?\s*&&\s*'1'\s*==\s*'1$/.exec(
       rawValue,
     )
   if (mongo) {
@@ -59,7 +59,7 @@ function evaluateCustomExpression(
     return { base: base!, matched: equal }
   }
   const xwql =
-    /^([A-Za-z0-9_-]+)'\s+and\s+'?([A-Za-z0-9]+)'?\s*=\s*'?([A-Za-z0-9]+)'?\s+and\s+'1'='1$/.exec(
+    /^([A-Za-z0-9_-]+)'\s+and\s+'?([A-Za-z0-9.]+)'?\s*=\s*'?([A-Za-z0-9.]+)'?\s+and\s+'1'='1$/.exec(
       rawValue,
     )
   if (xwql) {
@@ -76,9 +76,10 @@ function evaluateNumericFilter(rawId: string): readonly Doc[] {
   const plain = /^(\d+)$/.exec(rawId.trim())
   if (plain) return DOCS.filter(d => d.id === Number(plain[1]))
   if (state.clean) return []
-  const inj = /^(\d+)\s+AND\s+(\d+)\s*=\s*(\d+)$/i.exec(rawId.trim())
+  const inj = /^(\d+)\s+AND\s+(\d+)\s*(>?=)\s*(\d+)$/i.exec(rawId.trim())
   if (!inj) return []
-  return inj[2] === inj[3] ? DOCS.filter(d => d.id === Number(inj[1])) : []
+  const holds = inj[3] === '=' ? inj[2] === inj[4] : Number(inj[2]) >= Number(inj[4])
+  return holds ? DOCS.filter(d => d.id === Number(inj[1])) : []
 }
 
 function handleRequest(req: IncomingMessage, res: ServerResponse, rawBody: string): void {
@@ -251,8 +252,9 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       `expected fresh unequal operands across rounds, got ${unequalRhs.size}`,
     )
     for (const o of mongoObs) {
-      assert.match(o.lhs, /^\d{6,}$/)
-      assert.match(o.rhs, /^\d{6,}$/)
+      // `x.y` vs `y.x` operand words: one word-token multiset on both arms (operand_token_asymmetry).
+      assert.match(o.lhs, /^\d{6,}\.\d{6,}$/)
+      assert.match(o.rhs, /^\d{6,}\.\d{6,}$/)
     }
   })
 
@@ -292,8 +294,8 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
     const xwqlObs = observed.filter(o => o.endpoint === 'xwql')
     assert.ok(new Set(xwqlObs.filter(o => o.equal).map(o => o.lhs)).size >= 2)
     for (const o of xwqlObs) {
-      assert.match(o.lhs, /^[a-z][a-z0-9]{7}$/)
-      assert.match(o.rhs, /^[a-z][a-z0-9]{7}$/)
+      assert.match(o.lhs, /^[a-z][a-z0-9]{7}\.[a-z][a-z0-9]{7}$/)
+      assert.match(o.rhs, /^[a-z][a-z0-9]{7}\.[a-z][a-z0-9]{7}$/)
     }
   })
 

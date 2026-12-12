@@ -163,7 +163,7 @@ const SQL_BREAKOUT_CLOSE_PARENS_RE = /^\)*$/
 const SQL_BREAKOUT_CAST_TYPE_RE = /^[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*$/
 const SQL_BREAKOUT_CAST_SUFFIX_RE = /::[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*$/
 const SQL_BREAKOUT_COMMENT_TAIL_RE = /^(?:|-- ?|#|\/\*)$/
-const SQL_BREAKOUT_PRED_RE = /^ AND ([1-9][0-9]*)=([1-9][0-9]*)$/
+const HOST_PAIR_OPERAND_RE = /^[1-9][0-9]*$/
 const STANDALONE_EMPTY_BASE_PRED_RE =
   /^\s*(?:['")]*\s*(?:AND|OR|&&|\|\|)\s*)?(?:NOT\s+)?\(?\s*(?:\d+\s*(?:==|=|!=|<>)\s*\d+(?:\s*[+-]\s*\d+)?|['"][^'"]*['"]\s*(?:==|=|!=|<>)\s*['"][^'"]*['"]?|(?:TRUE|FALSE))\s*\)?\s*(?:--[^\r\n]*|#[^\r\n]*|\/\*[\s\S]*?\*\/)?\s*$/i
 const XML_TAG_RE = /^[a-z_][\w:.-]*$/
@@ -296,22 +296,13 @@ export function buildBooleanPairChallengeBase(
     d3 = randomInt(0, 10)
     challengeId = `bool_${randomUUID()}`
   }
-  const a = d1 * 100 + d2 * 10 + d3
-  const b = d2 * 100 + d1 * 10 + d3
-  const trueSuffix = breakout
-    ? `${breakout.framing} AND ${a}=${a}${breakout.commentTail}`
-    : style === 'single_quote'
-      ? `' AND '${a}'='${a}'--`
-      : style === 'double_quote'
-        ? `" AND "${a}"="${a}"--`
-        : ` AND ${a}=${a}`
-  const falseSuffix = breakout
-    ? `${breakout.framing} AND ${a}=${b}${breakout.commentTail}`
-    : style === 'single_quote'
-      ? `' AND '${a}'='${b}'--`
-      : style === 'double_quote'
-        ? `" AND "${a}"="${b}"--`
-        : ` AND ${a}=${b}`
+  // Token-symmetric arms (Run 3 CWE-89 FP): true `hi>=lo`, false `hi=lo`; see `verifyHostBooleanPairShape`.
+  const [a, b] = [d1 * 100 + d2 * 10 + d3, d2 * 100 + d1 * 10 + d3]
+  const [hi, lo] = a > b ? [`${a}`, `${b}`] : [`${b}`, `${a}`]
+  const frame = hostPairFrame(style, breakout)
+  if (!frame) throw new Error('mintBooleanPair requires a supported style.')
+  const trueSuffix = hostPairSuffix(frame, hi, lo, '>=')
+  const falseSuffix = hostPairSuffix(frame, hi, lo, '=')
   return {
     challengeId,
     baseValue,
@@ -326,37 +317,53 @@ export function buildBooleanPairChallengeBase(
   }
 }
 
-export function verifySqlBooleanBreakoutPair(
+interface HostPairFrame {
+  readonly lead: string
+  readonly quote: string
+  readonly tail: string
+}
+
+/** Breakout: framing / bare operands / comment tail; quoted: `' AND 'a'<op>'b'--`; numeric: ` AND a<op>b`. */
+function hostPairFrame(
+  style: BooleanPairStyle | undefined,
+  breakout: NormalizedSqlBooleanBreakout | null,
+): HostPairFrame | null {
+  if (breakout) return { lead: breakout.framing, quote: '', tail: breakout.commentTail }
+  if (style === 'numeric') return { lead: '', quote: '', tail: '' }
+  const q = style === 'single_quote' ? "'" : style === 'double_quote' ? '"' : null
+  return q === null ? null : { lead: q, quote: q, tail: '--' }
+}
+
+const hostPairSuffix = (f: HostPairFrame, a: string, b: string, op: '>=' | '='): string =>
+  `${f.lead} AND ${f.quote}${a}${f.quote}${op}${f.quote}${b}${f.quote}${f.tail}`
+
+/**
+ * Exact host-minted pair shape (Run 3 CWE-89 FP): ONE comparison over the same two operands in the same order on both
+ * arms (identical word-token multiset, token order and trigram set), true `a>=b` vs false `a=b` with `a > b` of equal
+ * width. Every false-arm character also occurs in the true arm, which is one byte longer, so a character / length
+ * filter that refuses the false arm refuses the true arm too (no confirmation). Re-derives both arms byte-for-byte from
+ * the stored style / breakout; any other layout (legacy `a=a` / `a=b`, swapped or repeated operands) fails closed.
+ */
+export function verifyHostBooleanPairShape(
   pair: HostMintedBooleanPairLike,
-): { ok: true; normalized: NormalizedSqlBooleanBreakout } | { ok: false; reason: string } {
-  const normalized = resolveSqlBooleanBreakout(pair.style, pair.sqlBreakout)
-  if (!normalized || !pair.baseValue.trim())
-    return { ok: false, reason: 'Invalid host-minted SQL breakout pair.' }
-  if (!hasEqualLengthAndCharMultiset(pair.trueValue, pair.falseValue))
-    return { ok: false, reason: 'Invalid host-minted SQL breakout pair.' }
-  const prefix = `${pair.baseValue}${normalized.framing}`
-  const { commentTail } = normalized
-  const extract = (value: string) =>
-    value.startsWith(prefix) &&
-    value.endsWith(commentTail) &&
-    value.length >= prefix.length + commentTail.length
-      ? value.slice(prefix.length, value.length - commentTail.length)
-      : null
-  const t = extract(pair.trueValue)
-  const f = extract(pair.falseValue)
-  const tm = t ? SQL_BREAKOUT_PRED_RE.exec(t) : null
-  const fm = f ? SQL_BREAKOUT_PRED_RE.exec(f) : null
-  if (
-    !tm ||
-    !fm ||
-    tm[1] !== tm[2] ||
-    fm[1] === fm[2] ||
-    tm[1] !== fm[1] ||
-    tm[2]!.length !== fm[2]!.length
-  ) {
-    return { ok: false, reason: 'Invalid host-minted SQL breakout predicate contrast.' }
-  }
-  return { ok: true, normalized }
+): { ok: true } | { ok: false; reason: string } {
+  const bad = { ok: false as const, reason: 'Invalid host-minted boolean pair shape.' }
+  const breakout =
+    pair.sqlBreakout !== undefined ? resolveSqlBooleanBreakout(pair.style, pair.sqlBreakout) : null
+  const frame = hostPairFrame(pair.style ?? 'numeric', breakout)
+  if (!frame || (pair.sqlBreakout !== undefined && !breakout) || !pair.baseValue.trim()) return bad
+  const head = `${pair.baseValue}${frame.lead} AND ${frame.quote}`
+  const foot = `${frame.quote}${frame.tail}`
+  const t = pair.trueValue
+  if (!t.startsWith(head) || !t.endsWith(foot) || t.length < head.length + foot.length) return bad
+  const ops = t.slice(head.length, t.length - foot.length).split(`${frame.quote}>=${frame.quote}`)
+  const [a = '', b = ''] = ops
+  if (ops.length !== 2 || a.length !== b.length || !(a > b)) return bad
+  if (!HOST_PAIR_OPERAND_RE.test(a) || !HOST_PAIR_OPERAND_RE.test(b)) return bad
+  const ok =
+    t === `${pair.baseValue}${hostPairSuffix(frame, a, b, '>=')}` &&
+    pair.falseValue === `${pair.baseValue}${hostPairSuffix(frame, a, b, '=')}`
+  return ok ? { ok: true } : bad
 }
 export function stepToBooleanArm(s: ImpactStep): BooleanDifferentialArm {
   const arm: BooleanDifferentialArm = {
@@ -633,12 +640,8 @@ export function verifyBooleanArmBaseParityCore(input: {
   ) => ({ ok: true as const, sharedBase, controlTruth, variantTruth })
   if (hp) {
     if (!hp.baseValue.trim()) return bad('host-minted pair has empty base')
-    if (!hasEqualLengthAndCharMultiset(hp.trueValue, hp.falseValue))
-      return bad('host-minted pair violates length/multiset invariants')
-    if (hp.sqlBreakout !== undefined) {
-      const checked = verifySqlBooleanBreakoutPair(hp)
-      if (!checked.ok) return bad(checked.reason)
-    }
+    const checked = verifyHostBooleanPairShape(hp)
+    if (!checked.ok) return bad(checked.reason)
     if (bv !== undefined && bv !== hp.baseValue) return bad('baseline != host-minted base')
     const d = pairDir(hp, cv, vv)
     return d
@@ -1072,8 +1075,8 @@ export function verifyBooleanTriangleBinding(input: {
     return fail('base_binding', 'Baseline must be a scalar literal, not a query clause.')
   if (hostPair && (bVal !== hostPair.baseValue || !pairDir(hostPair, vA, vB)))
     return fail('base_binding', `"${param}" != host-minted boolean pair.`)
-  if (hostPair?.sqlBreakout !== undefined) {
-    const checked = verifySqlBooleanBreakoutPair(hostPair)
+  if (hostPair) {
+    const checked = verifyHostBooleanPairShape(hostPair)
     if (!checked.ok) return fail('predicate', checked.reason)
     return {
       ok: true,
@@ -1083,7 +1086,7 @@ export function verifyBooleanTriangleBinding(input: {
       code: 'ok',
       reason: '',
       pathSegmentIndex: segIdx,
-      skeleton: 'host-minted-sql-breakout',
+      skeleton: hostPair.sqlBreakout ? 'host-minted-sql-breakout' : 'host-minted-boolean-pair',
       trueArmLength: hostPair.trueValue.length,
       falseArmLength: hostPair.falseValue.length,
     }

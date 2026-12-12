@@ -282,6 +282,11 @@ const body = (items: unknown[], n: number, extra: Record<string, unknown> = {}):
     servedAt: `2026-12-04T10:00:0${n}Z`,
     ...extra,
   })
+/** Arm marker `t1` / `f1` -> `p1.q1` / `q1.p1`: fresh per arm, one word-token multiset per pair. */
+const armMarker = (arm: string): string => {
+  const m = /^([tf])(\d)$/.exec(arm)
+  return !m ? arm : m[1] === 't' ? `p${m[2]}.q${m[2]}` : `q${m[2]}.p${m[2]}`
+}
 const qx = (
   exchangeId: string,
   arm: string,
@@ -291,7 +296,7 @@ const qx = (
   exchangeId,
   seq: nestedArmSeq(exchangeId),
   method: 'GET',
-  pathAndQuery: `${QR}?id=7&kovo_arm=${arm}`,
+  pathAndQuery: `${QR}?id=7&kovo_arm=${armMarker(arm)}`,
   status,
   responseHeaders: H,
   responseBody,

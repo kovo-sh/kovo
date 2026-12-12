@@ -51,7 +51,7 @@ function mkStep(overrides: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' |
 // 1. R4-C-1: Mandatory host-minted stamped boolean pairs on boolean & status_differential
 // ============================================================================
 
-test('R4-C-1: HostMintedOracle.mintBooleanPair enforces non-empty base, equal length, and identical char multiset', () => {
+test('R4-C-1: HostMintedOracle.mintBooleanPair enforces non-empty base, one operator flip, and false-arm char subset', () => {
   const oracle = new HostMintedOracle()
   const runId = 'run-r4-c1-unit'
   assert.throws(() => oracle.mintBooleanPair('', { binding: { runId } }), /non-empty baseValue/i)
@@ -59,12 +59,13 @@ test('R4-C-1: HostMintedOracle.mintBooleanPair enforces non-empty base, equal le
 
   for (const style of ['numeric', 'single_quote', 'double_quote'] as const) {
     const pair = oracle.mintBooleanPair('42', { style, param: 'id', binding: { runId } })
-    assert.equal(pair.trueValue.length, pair.falseValue.length, `${style}: equal length invariant`)
-    assert.notEqual(pair.trueValue, pair.falseValue)
+    // Token-symmetric arms: true `a>=b`, false `a=b` (same operands, same order); the true arm is one `>` longer.
+    assert.equal(pair.trueValue.replace('>=', '='), pair.falseValue, `${style}: one operator flip`)
+    assert.equal(pair.trueValue.length, pair.falseValue.length + 1)
     assert.equal(
-      [...pair.trueValue].sort().join(''),
+      [...pair.trueValue.replace('>', '')].sort().join(''),
       [...pair.falseValue].sort().join(''),
-      `${style}: identical character multiset invariant`,
+      `${style}: false-arm characters are a subset of the true arm's`,
     )
     assert.ok(pair.trueValue.startsWith('42'))
     assert.ok(pair.falseValue.startsWith('42'))
