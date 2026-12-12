@@ -9,6 +9,7 @@ import {
   buildWireCredentialProvenance,
   computeWireCredentialFingerprint,
 } from '../src/server/boundary/transport/broker-types.ts'
+import { computeCredentialFingerprint } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { isPrincipalCredentialHeader } from '../src/server/core/http/credential-headers.ts'
 
 const VAULT_HEADERS = ['x-csrf-token', 'private-token'] as const
@@ -77,5 +78,23 @@ describe('csrf header credential fingerprint', () => {
       assert.equal(isPrincipalCredentialHeader(name, attested), false, name)
     for (const name of ['cookie', 'authorization', 'x-api-key', 'x-session-token'])
       assert.equal(isPrincipalCredentialHeader(name, new Set()), true, name)
+  })
+
+  test('R3-05 review: an attested double-submit anti-forgery pair never masks the session cookie', () => {
+    const attested = ['x-csrf-token']
+    const fp = (sid: string, csrf: string): string =>
+      computeCredentialFingerprint(
+        { cookie: `sid=${sid}; csrftoken=${csrf}`, 'x-csrf-token': csrf },
+        attested,
+      )
+    assert.equal(
+      fp('owner-session-1', 'dbl-csrf-aaaa1111'),
+      fp('owner-session-1', 'dbl-csrf-bbbb2222'),
+    )
+    assert.notEqual(
+      fp('owner-session-1', 'dbl-csrf-aaaa1111'),
+      fp('owner-session-2', 'dbl-csrf-aaaa1111'),
+    )
+    assert.notEqual(fp('owner-session-1', 'dbl-csrf-aaaa1111'), 'anon')
   })
 })

@@ -1080,6 +1080,14 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
   },
+  // R3-05 review (H-P0-2): a double-submit anti-forgery cookie + header never launders two session cookies.
+  'r305-fp-rbac-double-submit-csrf-cookie-launder': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
+      effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
+    },
+  },
   'c10-tp-rbac-role-change-capability-unlock': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
     premise: {
