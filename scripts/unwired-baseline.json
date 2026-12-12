@@ -30,9 +30,6 @@
     }
   ],
   "baselinedExports": [
-    "src/server/app/cli/seed-cli-args.ts::SeedCliUsageError",
-    "src/server/app/cli/seed-cli-args.ts::formatSeedCliHelp",
-    "src/server/app/cli/seed-cli-args.ts::parseSeedCliArgs",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
@@ -74,34 +71,11 @@
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
-    "src/server/runtime/disposable-handles.ts::spawnDisposable",
-    "src/server/runtime/lab/ext-mock-http.ts::CaptureRing",
-    "src/server/runtime/lab/ext-mock-http.ts::MockHttpSink",
-    "src/server/runtime/lab/ext-mock-http.ts::SeedRecipeDriftError",
-    "src/server/runtime/lab/ext-mock-oidc.ts::MockOidcProvider",
-    "src/server/runtime/lab/ext-mock-smtp.ts::MockSmtpInbox",
     "src/server/runtime/lab/lab-ext-resolver.ts::LabExtResolverMap",
-    "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
-    "src/server/runtime/lab/lab-seed-orchestrator.ts::readSeedManifest",
     "src/server/runtime/lab/lab-seed-orchestrator.ts::rebuildLabWithPatch",
-    "src/server/runtime/lab/lab-seed-orchestrator.ts::runLabSeedGeneration",
-    "src/server/runtime/lab/lab-seed-reset.ts::remapSeedCaptureIds",
-    "src/server/runtime/lab/lab-seed-reset.ts::snapshotAndRestoreLabVolume",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
-    "src/server/runtime/lab/seed-apply.ts::applySeedRecipe",
-    "src/server/runtime/lab/seed-symbolic-recorder.ts::createSeedSymbolicRecorder",
-    "src/server/runtime/lab/seed-symbolic-recorder.ts::driftSiteOf",
-    "src/server/runtime/lab/seed-symbolic-recorder.ts::renderSeedingNeeds",
-    "src/server/runtime/lab/seed-symbolic-recorder.ts::seedingNeedCategories",
-    "src/server/runtime/lab/seed-symbolic-recorder.ts::verifyNeedEvidence",
-    "src/server/runtime/lab/seed-synthesizer-prompt.ts::SEED_SYNTH_TOOL_NAMES",
-    "src/server/runtime/lab/seed-synthesizer-prompt.ts::renderSeedSynthDossier",
-    "src/server/runtime/lab/seed-synthesizer-prompt.ts::renderSeedSynthHostFacts",
-    "src/server/runtime/lab/seed-synthesizer-prompt.ts::renderSeedSynthSystemPrompt",
-    "src/server/runtime/lab/seed-synthesizer.ts::synthesizeSeedRecipe",
-    "src/server/runtime/lab/seed-verify.ts::verifySeededState",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -122,6 +96,12 @@
       "owner": "c51-w0-custody-facts",
       "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
       "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
@@ -170,6 +150,18 @@
       "owner": "bl-del-k4-trim-composite-host-structural-diff",
       "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/text/unicode-tokens.ts::hunkTokens",
+      "owner": "fix-p0-pmr-fcf6a4f13f31",
+      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
+      "owner": "fix-p0-pmr-fcf6a4f13f31",
+      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
@@ -334,16 +326,40 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/runtime/disposable-handles.ts::spawnDisposable",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
+      "key": "src/server/runtime/lab/lab-ext-resolver.ts::LabExtResolverMap",
+      "owner": "c57-w1-resolver-auth",
+      "ticket": "c57-w2-lab-runner-resolver-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
+      "owner": "c57-w1-ext-sidecar-reaper",
+      "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
       "owner": "r3s-20-del-oss-dead",
       "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::rebuildLabWithPatch",
+      "owner": "c57-w1-applier-verifier",
+      "ticket": "C57-W1-SEED-APPLY-CLI-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
+      "owner": "c57-w0-supervisor-net",
+      "ticket": "c57-w1-ext-sidecar-reaper",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
+      "owner": "c57-w1-resolver-auth",
+      "ticket": "c57-w2-lab-runner-resolver-wire",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
@@ -362,204 +378,6 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
-      "owner": "c57-w0-vault-login-headers",
-      "ticket": "c57-w1-vault-bundle-wire",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
-      "owner": "c57-w0-supervisor-net",
-      "ticket": "c57-w1-ext-sidecar-reaper",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
-      "owner": "c57-w1-ext-sidecar-reaper",
-      "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-ext-resolver.ts::LabExtResolverMap",
-      "owner": "c57-w1-resolver-auth",
-      "ticket": "c57-w2-lab-runner-resolver-wire",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
-      "owner": "c57-w1-resolver-auth",
-      "ticket": "c57-w2-lab-runner-resolver-wire",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::rebuildLabWithPatch",
-      "owner": "c57-w1-applier-verifier",
-      "ticket": "C57-W1-SEED-APPLY-CLI-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/app/cli/seed-cli-args.ts::formatSeedCliHelp",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/app/cli/seed-cli-args.ts::parseSeedCliArgs",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/app/cli/seed-cli-args.ts::SeedCliUsageError",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/text/unicode-tokens.ts::hunkTokens",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/ext-mock-http.ts::CaptureRing",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/ext-mock-http.ts::MockHttpSink",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/ext-mock-http.ts::SeedRecipeDriftError",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/ext-mock-oidc.ts::MockOidcProvider",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/ext-mock-smtp.ts::MockSmtpInbox",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-external-host.ts::LabExternalServicesHost",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::readSeedManifest",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-seed-orchestrator.ts::runLabSeedGeneration",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-seed-reset.ts::remapSeedCaptureIds",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-seed-reset.ts::snapshotAndRestoreLabVolume",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-apply.ts::applySeedRecipe",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-symbolic-recorder.ts::createSeedSymbolicRecorder",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-symbolic-recorder.ts::driftSiteOf",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-symbolic-recorder.ts::renderSeedingNeeds",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-symbolic-recorder.ts::seedingNeedCategories",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-symbolic-recorder.ts::verifyNeedEvidence",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-synthesizer-prompt.ts::renderSeedSynthDossier",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-synthesizer-prompt.ts::renderSeedSynthHostFacts",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-synthesizer-prompt.ts::renderSeedSynthSystemPrompt",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-synthesizer-prompt.ts::SEED_SYNTH_TOOL_NAMES",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-synthesizer.ts::synthesizeSeedRecipe",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/seed-verify.ts::verifySeededState",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
     }
   ]
 }
