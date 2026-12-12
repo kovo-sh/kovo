@@ -29,6 +29,33 @@ import {
   isGraphqlWsDialect,
 } from './ws-broker.ts'
 
+/**
+ * One outbound WebSocket message: a string is a text frame (opcode `0x1`); `{ binaryBase64 }` is a binary frame
+ * (opcode `0x2`) carrying the decoded bytes. JSON-safe so the request survives every port / record boundary.
+ */
+export type WsOutboundMessage = string | { readonly binaryBase64: string }
+
+function isWsBinaryMessage(
+  message: WsOutboundMessage,
+): message is { readonly binaryBase64: string } {
+  return typeof message !== 'string'
+}
+
+/** Wire bytes + opcode of an outbound message. */
+function outboundFrameOf(message: WsOutboundMessage): {
+  readonly opcode: 'text' | 'binary'
+  readonly data: Buffer
+} {
+  return isWsBinaryMessage(message)
+    ? { opcode: 'binary', data: Buffer.from(message.binaryBase64, 'base64') }
+    : { opcode: 'text', data: Buffer.from(message) }
+}
+
+/** Admission text view: binary bytes are scanned (UTF-8 decoded) by the same destructive denylist as text frames. */
+function admissionTextOf(message: WsOutboundMessage): string {
+  return isWsBinaryMessage(message) ? outboundFrameOf(message).data.toString('utf8') : message
+}
+
 export interface BrokerWebsocketRequest {
   origin: string
   pathAndQuery: string
@@ -38,7 +65,7 @@ export interface BrokerWebsocketRequest {
   personaHandle?: string
   personaHeaders?: Record<string, string>
   subprotocols?: string[]
-  sendMessages?: string[]
+  sendMessages?: WsOutboundMessage[]
   maxFrames?: number
   maxBytes?: number
   timeoutMs?: number
@@ -102,7 +129,7 @@ export type WebsocketTransport = (
   options: {
     headers: Record<string, string>
     subprotocols?: string[] | undefined
-    sendMessages: string[]
+    sendMessages: WsOutboundMessage[]
     maxFrames: number
     maxBytes: number
     timeoutMs: number
@@ -172,18 +199,21 @@ async function runRawWsScript(
 ): Promise<string | null> {
   let sent = 0
   let received = 0
-  const sendAll = async (messages: readonly string[]): Promise<string | null> => {
-    for (const text of messages) {
-      const exhausted = log.record('sent', { opcode: 'text', data: Buffer.from(text) }, Date.now())
+  const sendAll = async (messages: readonly WsOutboundMessage[]): Promise<string | null> => {
+    for (const message of messages) {
+      const frame = outboundFrameOf(message)
+      const exhausted = log.record('sent', frame, Date.now())
       if (exhausted) return budgetFailure(log, exhausted)
-      await session.sendText(text)
+      if (frame.opcode === 'binary') await session.sendBinary(frame.data)
+      else await session.sendText(frame.data.toString('utf8'))
       sent += 1
     }
     return null
   }
   const script = options.sendMessages.slice(0, options.maxFrames)
   const [first, ...rest] = script
-  let held = first !== undefined && graphqlWsFrameType(first) === 'connection_init' ? rest : []
+  const opensWithInit = typeof first === 'string' && graphqlWsFrameType(first) === 'connection_init'
+  let held = opensWithInit ? rest : []
   const openFailure = await sendAll(held.length > 0 && first !== undefined ? [first] : script)
   if (openFailure) return openFailure
   while (received < options.maxFrames) {
@@ -397,7 +427,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
             pathAndQuery: req.pathAndQuery,
             headers: req.headers,
             personaHandle: personaHandle ?? null,
-            wsSendMessages: [...sendMessages, ...gqlFrames],
+            wsSendMessages: [...sendMessages.map(admissionTextOf), ...gqlFrames],
             wsOriginHeader: req.originHeader,
             wsSubprotocols: subprotocols,
           },
@@ -584,7 +614,8 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
 
         ctx.websocketResult = {
           origin: initialOrigin,
-          pathAndQuery: decision.normalizedPath,
+          // Connect query parameters can carry credentials: the recorded path is redacted like every header.
+          pathAndQuery: redact(decision.normalizedPath, secrets),
           personaHandle: personaHandle ?? null,
           originHeader: redact(effectiveOriginHeader, secrets),
           requestHeaders: redactHeaders(normalizeHeaders(wsHeaders), secrets),
