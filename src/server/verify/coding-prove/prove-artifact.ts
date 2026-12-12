@@ -11,6 +11,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 import type { CodingProvePersonaInfo } from './prove-host.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -221,9 +222,28 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
   }
 }
 
-/** Canonical JSON (fixed key order via the validator's own projection). */
+/**
+ * Persistence custody: every free-form field (script source, `kovo.args`, target path, role premise, persona
+ * bindings) passes the canonical structural redaction before it can reach `finding_prove_artifacts`, so a persona
+ * password, auth header, bearer/JWT token or credential-named value never persists in plaintext. The seal is
+ * re-minted over the scrubbed source: retest replays exactly what was stored (a literal credential the script
+ * inlined replays as its placeholder; proof custody re-mints per round, so a well-formed script is unchanged).
+ */
+function redactPersistedProveArtifact(artifact: PersistedProveArtifact): PersistedProveArtifact {
+  const scriptSource = redact(artifact.scriptSource)
+  return validatePersistedProveArtifact({
+    ...artifact,
+    scriptSource,
+    scriptSha256: sha256Hex(scriptSource),
+    args: redactJsonValue(artifact.args),
+    targetPath: artifact.targetPath === null ? null : redact(artifact.targetPath),
+    roleBindings: redactJsonValue(artifact.roleBindings),
+  })
+}
+
+/** Canonical JSON (custody-scrubbed; fixed key order via the validator's own projection). */
 function serializePersistedProveArtifact(artifact: PersistedProveArtifact): string {
-  return JSON.stringify(validatePersistedProveArtifact(artifact))
+  return JSON.stringify(redactPersistedProveArtifact(validatePersistedProveArtifact(artifact)))
 }
 
 /** The storage row (`finding_prove_artifacts`) of a validated artifact: canonical JSON + version + createdAt. */
