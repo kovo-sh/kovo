@@ -1235,6 +1235,21 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       status: 200,
       responseJson: { data: { updateProjectById: { id: 'ev_0', label: MARK } } },
     }),
+    // The privileged control is the probe's own request modulo the marker leaf (window exemption, R3-05 C59 review 9).
+    privilegedControlExchange: ownerEx({
+      exchangeId: 'priv',
+      seq: 4,
+      method: 'POST',
+      path: '/graphql',
+      requestBody: {
+        operationName: 'updateProjectById',
+        query:
+          'mutation updateProjectById($id: ID!, $label: String!) { updateProjectById(id: $id, label: $label) { id label } }',
+        variables: { id: 'ev_0', label: 'owner-set' },
+      },
+      status: 200,
+      responseJson: { data: { updateProjectById: { id: 'ev_0', label: 'owner-set' } } },
+    }),
     premise: {
       kind: 'dynamic_sibling_denial',
       hostVerified: true,
@@ -1557,7 +1572,7 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
     }),
   )
   assert.equal(shadowSelfProbe.confirmed, false)
-  assert.equal(shadowSelfProbe.rejectedBy, 'sibling_entity_not_bound_by_probe')
+  assert.equal(shadowSelfProbe.rejectedBy, 'intervening_role_mutation')
 
   // P1: Scope B sub-resource create POST /api/projects/prj_1/tickets fails closed (non-canonical item route + multi-key minted ID + ID-less body).
   const makeScopeB = (opts: {

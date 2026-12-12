@@ -39,7 +39,7 @@ export type CapabilityFact = Pick<
   | 'hostOrder'
 > & { readonly replayVerified?: boolean | null }
 
-type CapabilityOutcome = 'success' | 'denied' | 'neutral' | 'unstable'
+export type CapabilityOutcome = 'success' | 'denied' | 'neutral' | 'unstable'
 
 export interface TenantCapabilityLattice {
   readonly principals: readonly string[]
@@ -100,7 +100,7 @@ function isGraphqlAuthzDenial(json: unknown): boolean {
 }
 
 /** Only 401/403 or an all-authz GraphQL envelope is `denied`. */
-function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome {
+export function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome {
   if (f.replayVerified === false) return 'unstable'
   if (isHttpAuthDenied(f.status)) return f.isSubstantive ? 'neutral' : 'denied'
   if (!isHttp2xx(f.status)) return 'neutral'
@@ -174,7 +174,7 @@ function looseTarget(pathAndQuery: string): string {
 }
 
 /** Witness identity: byte-exact target + request values; `null` = never a witness. */
-function exactKey(f: CapabilityFact): string | null {
+export function exactKey(f: CapabilityFact): string | null {
   const body =
     f.requestJson !== undefined && f.requestJson !== null
       ? canonValue(f.requestJson)
@@ -186,10 +186,10 @@ function exactKey(f: CapabilityFact): string | null {
 const targetKey = (f: CapabilityFact): string =>
   [norm(f.origin), f.operationKey, looseTarget(f.pathAndQuery), argShape(f.requestJson)].join(SEP)
 /** Capability identity: operation + argument shape across ALL objects (object ACLs are not role evidence). */
-const opKey = (f: CapabilityFact): string =>
+export const opKey = (f: CapabilityFact): string =>
   [norm(f.origin), f.operationKey, argShape(f.requestJson)].join(SEP)
 
-interface CellStats {
+export interface CellStats {
   s: number
   d: number
   u: number
@@ -201,7 +201,7 @@ interface TenantCells {
   readonly exactOp: Map<string, string>
 }
 
-function bump(
+export function bump(
   cells: Map<string, ActorStats>,
   key: string,
   actor: string,
@@ -237,53 +237,57 @@ function groupByTenant(facts: readonly CapabilityFact[]): Map<string, TenantCell
   return out
 }
 
-const pureDenied = (st: CellStats | undefined): boolean =>
+export const pureDenied = (st: CellStats | undefined): boolean =>
   Boolean(st && st.d > 0 && st.s === 0 && st.u === 0)
-const pureSuccess = (st: CellStats | undefined): boolean =>
+export const pureSuccess = (st: CellStats | undefined): boolean =>
   Boolean(st && st.s > 0 && st.d === 0 && st.u === 0)
 
 function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
   const principals = [...new Set([...cells.op.values()].flatMap(m => [...m.keys()]))].sort()
-  const n = principals.length
-  if (n > MAX_LATTICE_PRINCIPALS)
+  if (principals.length > MAX_LATTICE_PRINCIPALS)
     return { principals: Object.freeze(principals), dominance: new Set<string>() }
-  const idx = new Map(principals.map((p, i) => [p, i] as const))
-  const witness: boolean[][] = principals.map(() => new Array<boolean>(n).fill(false))
-  const counter: boolean[][] = principals.map(() => new Array<boolean>(n).fill(false))
+  const counter = new Set<string>(),
+    edges = new Map<string, Set<string>>()
   // Counter cells are operation-wide (any object).
   for (const byActor of cells.op.values()) {
     for (const [p, sp] of byActor)
-      for (const [q, sq] of byActor)
-        if (p !== q && sp.s > 0 && sq.d > 0) counter[idx.get(p)!]![idx.get(q)!] = true
+      for (const [q, sq] of byActor) if (p !== q && sp.s > 0 && sq.d > 0) counter.add(edgeKey(p, q))
   }
-  // Witness: byte-identical request AND operation-wide purity for both principals.
+  // Witness edge: byte-identical request AND operation-wide purity for both principals, never against a counter.
   for (const [exact, byActor] of cells.exact) {
     const opStats = cells.op.get(cells.exactOp.get(exact)!)!
     for (const [p, sp] of byActor) {
       if (!pureDenied(sp) || !pureDenied(opStats.get(p))) continue
       for (const [q, sq] of byActor)
-        if (p !== q && pureSuccess(sq) && pureSuccess(opStats.get(q)))
-          witness[idx.get(p)!]![idx.get(q)!] = true
+        if (
+          p !== q &&
+          pureSuccess(sq) &&
+          pureSuccess(opStats.get(q)) &&
+          !counter.has(edgeKey(p, q))
+        )
+          edges.set(p, (edges.get(p) ?? new Set()).add(q))
     }
   }
-  const reach = principals.map((_, i) =>
-    principals.map((__, j) => i !== j && witness[i]![j]! && !counter[i]![j]!),
-  )
-  for (let k = 0; k < n; k += 1) {
-    for (let i = 0; i < n; i += 1) {
-      if (!reach[i]![k]) continue
-      for (let j = 0; j < n; j += 1) if (reach[k]![j]) reach[i]![j] = true
-    }
-  }
-  const poisoned = principals.map((_, i) => reach[i]![i]!)
+  // Closure-cycle principals are poisoned; inferred edges contradicted by a counter cell are dropped.
+  const reach = new Map(principals.map(p => [p, reachable(edges, p)] as const))
   const dominance = new Set<string>()
-  for (let i = 0; i < n; i += 1) {
-    for (let j = 0; j < n; j += 1) {
-      if (i !== j && reach[i]![j] && !counter[i]![j] && !poisoned[i] && !poisoned[j])
-        dominance.add(edgeKey(principals[i]!, principals[j]!))
-    }
-  }
+  for (const [p, from] of reach)
+    for (const q of from)
+      if (p !== q && !counter.has(edgeKey(p, q)) && !from.has(p) && !reach.get(q)!.has(q))
+        dominance.add(edgeKey(p, q))
   return { principals: Object.freeze(principals), dominance }
+}
+
+/** Shared closure primitive: every node reachable from `from` over >= 1 edge (`from` itself only through a cycle). */
+function reachable<T>(edges: ReadonlyMap<T, ReadonlySet<T>>, from: T): Set<T> {
+  const seen = new Set<T>(),
+    queue = [...(edges.get(from) ?? [])]
+  for (let n = queue.shift(); n !== undefined; n = queue.shift()) {
+    if (seen.has(n)) continue
+    seen.add(n)
+    queue.push(...(edges.get(n) ?? []))
+  }
+  return seen
 }
 
 /** Per-tenant lattice; oversized input fails closed to empty. */

@@ -718,7 +718,13 @@ describe('kovo seed lab port', () => {
     const lab = fakeRunner(LAB_ORIGIN)
     const port = createSeedLabPort({ runner: lab.runner, docker })
     await assert.rejects(
-      port.bootFresh({ target: target('labnet'), recipe: { kind: 'none' }, ext: EXT, signal }),
+      port.bootFresh({
+        target: target('labnet'),
+        recipe: { kind: 'none' },
+        ext: EXT,
+        discoveryTimeoutMs: 30_000,
+        signal,
+      }),
       /^SeedCliUsageError: SEED_COMPOSE_NETWORK_FRESH_BOOT: --compose-network labnet/,
     )
     await assert.rejects(
@@ -726,6 +732,7 @@ describe('kovo seed lab port', () => {
         target: target(),
         recipe: { kind: 'recipe', recipeText: '{', applyKey: 'k' },
         ext: EXT,
+        discoveryTimeoutMs: 30_000,
         signal,
       }),
       /RECIPE_JSON_INVALID/,
@@ -743,12 +750,18 @@ describe('kovo seed lab port', () => {
       target: target(),
       recipe: { kind: 'none' },
       ext: EXT,
+      discoveryTimeoutMs: 180_000,
       signal,
     })
     const [boot] = lab.boots
     assert.equal(boot?.runId, stack.bootGenerationId)
     assert.equal(boot?.environment, 'local-lab')
-    assert.deepEqual(boot?.labConfig, { enabled: true, dockerComposeFile: 'compose.yml', env: {} })
+    assert.deepEqual(boot?.labConfig, {
+      enabled: true,
+      dockerComposeFile: 'compose.yml',
+      env: {},
+      healthTimeoutMs: 180_000,
+    })
     // Only host-reachable origins (lab-network sidecar URLs are not).
     assert.deepEqual([...stack.origins].sort(), [
       ['primary', origin],

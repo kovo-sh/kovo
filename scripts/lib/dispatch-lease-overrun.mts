@@ -143,7 +143,7 @@ export function classifyLeaseOverrun(input: LeaseOverrunInput): LeaseOverrunClas
  * declared lease at ANY landing site (main train, `--target-branch`, with or without a `--dag` / PRE_ENQUEUE_CHECK),
  * provided no other active job holds the file. Production source never qualifies: anything not listed stays strict.
  *   - `plans/*.md`, `tests/parity/corpus/*.json`, `tests/parity/pin-signatures/*.json`
- *   - `tests/kernel-parity-pin.test.ts`, `scripts/unwired-baseline.json`
+ *   - `tests/kernel-parity-pin.test.ts`, `scripts/unwired-baseline.json`, `tests/sys-contract-canary.test.ts` (hash pins)
  *   - a test file under `tests/**` the branch ADDS (absent at the plan base)
  *   - `scripts/kernel-manifest.json` only when the job opts into the kernel lane (`--allow-kernel` / `--kernel-review`)
  * Any confirmation-kernel lane file stays a companion only under that kernel opt-in.
@@ -156,9 +156,20 @@ const COMPANION_PATH_RES: readonly RegExp[] = [
 const COMPANION_FILES: ReadonlySet<string> = new Set([
   'tests/kernel-parity-pin.test.ts',
   'scripts/unwired-baseline.json',
+  'tests/sys-contract-canary.test.ts',
 ])
 const ADDED_TEST_RE = /^tests\/(?:[^/]+\/)*[^/]+\.test\.m?ts$/
 const KERNEL_MANIFEST_PATH = 'scripts/kernel-manifest.json'
+
+/**
+ * Append-only pin registries: sibling kernel jobs each append their OWN distinct pins, so a branch whose net change to
+ * one of these files is pure additions (the caller's git-measured `appendOnly` set) is sibling-mergeable — no sibling
+ * lease, DAG observation or registry hold makes it a `sibling_collision`. A branch that deletes or rewrites lines in
+ * it keeps the strict holder rule.
+ */
+export const APPEND_ONLY_REGISTRY_FILES: ReadonlySet<string> = new Set([
+  'tests/kernel-parity-pin.test.ts',
+])
 
 /** True when `file` is a companion artifact for a job (see COMPANION_PATH_RES doc). */
 export function isCompanionPath(
@@ -194,6 +205,8 @@ export interface CompanionAdmissionInput {
   readonly kernelOptIn: boolean
   /** Files among `outOfLease` absent at the plan base. */
   readonly added: ReadonlySet<string>
+  /** `APPEND_ONLY_REGISTRY_FILES` the branch only appended to (sibling-mergeable: never held). */
+  readonly appendOnly: ReadonlySet<string>
   readonly inLease: (file: string, lease: readonly string[]) => boolean
 }
 
@@ -215,7 +228,7 @@ export interface CompanionAdmission {
 /** Split an out-of-lease set into admitted companions and the rest (which keeps every existing lease rule). */
 export function classifyCompanionAdmission(input: CompanionAdmissionInput): CompanionAdmission {
   const { stream, outOfLease, siblings, observedByOthers, activeHolds, kernelFiles } = input
-  const { kernelOptIn, added, inLease } = input
+  const { kernelOptIn, added, appendOnly, inLease } = input
   const block = (blocked: CompanionAdmissionBlock): CompanionAdmission => ({
     admitted: [],
     held: [],
@@ -237,6 +250,10 @@ export function classifyCompanionAdmission(input: CompanionAdmissionInput): Comp
       rest.push(file)
       continue
     }
+    if (appendOnly.has(file)) {
+      admitted.push(file) // distinct appended pins merge across siblings: no holder claim applies
+      continue
+    }
     const holders = [
       ...others.filter(s => siblingLeaseClaims(file, s.lease, added, inLease)).map(s => s.stream),
       ...(observedByOthers.has(file) ? ['dag-observed'] : []),
@@ -248,4 +265,73 @@ export function classifyCompanionAdmission(input: CompanionAdmissionInput): Comp
     } else admitted.push(file)
   }
   return { admitted, held, rest, blocked: null }
+}
+
+/**
+ * Independent R3-05 reviewer commits (`kovo-dispatch-review-commit.mts`): after the implement head, the kernel reviewer
+ * commits its rejecting FP pin (corpus case + pin signature + `tests/kernel-parity-pin.test.ts` registration, maybe a
+ * regenerated manifest or a tightened reviewed kernel file) and the `Reviewed-by:` trailer commit. Those files are the
+ * review's output, not the worker's overrun: an out-of-lease file touched ONLY by reviewer commits (`reviewerOnly`, the
+ * caller's git partition of the branch's own commits) is admitted when it is
+ *   - a parity pin path (corpus / pin signature / the pin registry) or, with a readable kernel manifest, the manifest
+ *     itself or a kernel-lane file the review covered, and
+ *   - sibling-mergeable (an append-only registry the branch only appended to, or a pin file the branch ADDED that no
+ *     other DAG node was observed touching: a new uniquely named case), or claimed by no known sibling (lease / DAG
+ *     observation; unknown siblings: not admitted).
+ * Every file a worker commit touched, and every other path (`src/**` outside the kernel lane, docs, scripts), keeps the
+ * strict / companion / overrun rules.
+ */
+const REVIEWER_PIN_RES: readonly RegExp[] = [
+  /^tests\/parity\/corpus\/[^/]+\.json$/,
+  /^tests\/parity\/pin-signatures\/[^/]+\.json$/,
+]
+const isReviewerPinPath = (file: string) =>
+  APPEND_ONLY_REGISTRY_FILES.has(file) || REVIEWER_PIN_RES.some(re => re.test(file))
+
+export interface ReviewerAdmissionInput {
+  readonly stream: string
+  readonly outOfLease: readonly string[]
+  /** Files touched only by validated R3-05 reviewer commits (never by a worker commit). */
+  readonly reviewerOnly: ReadonlySet<string>
+  readonly siblings: readonly SiblingLease[] | null
+  readonly observedByOthers: ReadonlySet<string>
+  /** Kernel-lane files among `outOfLease`, or null when the kernel manifest could not be read. */
+  readonly kernelFiles: readonly string[] | null
+  readonly added: ReadonlySet<string>
+  readonly appendOnly: ReadonlySet<string>
+  readonly inLease: (file: string, lease: readonly string[]) => boolean
+}
+
+export interface ReviewerAdmission {
+  /** Reviewer-only files admitted outside the lease. */
+  readonly admitted: readonly string[]
+  /** Every other out-of-lease file (keeps the companion / overrun / strict rules). */
+  readonly rest: readonly string[]
+}
+
+/** Split an out-of-lease set into admitted R3-05 reviewer output and the rest (see REVIEWER_PIN_RES doc). */
+export function classifyReviewerAdmission(input: ReviewerAdmissionInput): ReviewerAdmission {
+  const { stream, outOfLease, reviewerOnly, siblings, observedByOthers, kernelFiles } = input
+  const { added, appendOnly, inLease } = input
+  const kernel = kernelFiles === null ? null : new Set(kernelFiles)
+  const others = (siblings ?? []).filter(s => s.stream !== stream)
+  const admitted: string[] = []
+  const rest: string[] = []
+  for (const file of outOfLease) {
+    const pin = isReviewerPinPath(file)
+    const reviewed = kernel !== null && (file === KERNEL_MANIFEST_PATH || kernel.has(file))
+    if (!reviewerOnly.has(file) || !(pin || reviewed)) {
+      rest.push(file)
+      continue
+    }
+    const mergeable =
+      appendOnly.has(file) || (pin && added.has(file) && !observedByOthers.has(file))
+    const claimed =
+      siblings === null ||
+      observedByOthers.has(file) ||
+      others.some(s => siblingLeaseClaims(file, s.lease, added, inLease))
+    if (mergeable || !claimed) admitted.push(file)
+    else rest.push(file)
+  }
+  return { admitted, rest }
 }

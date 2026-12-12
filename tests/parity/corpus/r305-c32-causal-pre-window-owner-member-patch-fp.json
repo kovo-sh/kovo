@@ -372,7 +372,7 @@
         ],
         "targetTenant": "org-a"
       },
-      "expectedRejectedBy": "invalid_causal_escalation_mode"
+      "expectedRejectedBy": "unknown_premise_kind"
     },
     {
       "id": "fp-owner-org-setting-before-memberBase",
@@ -598,13 +598,13 @@
         ],
         "targetTenant": "org-a"
       },
-      "expectedRejectedBy": "invalid_causal_escalation_mode"
+      "expectedRejectedBy": "unknown_premise_kind"
     },
     {
       "id": "fp-t3a-retired-member-self-escalation-no-owner-effect",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",

@@ -395,11 +395,20 @@ const TENANT_FREE_PIVOT_SETTLEMENTS = [
   'missing_authentication',
 ] as const satisfies readonly ProveSettlementKind[]
 
-/** Canonical oracles of `TENANT_FREE_PIVOT_SETTLEMENTS` (route manifest order; a missing route fails at load). */
-const TENANT_FREE_PIVOT_ORACLES: readonly string[] = TENANT_FREE_PIVOT_SETTLEMENTS.map(s => {
+/**
+ * The RBAC route's wire-only C59 pivot: an asymmetric resource-scoped order on the round's own wire settles with no
+ * declared role premise and no second tenant (`resource_scoped_rbac`, an `intra_tenant_rbac` route alias).
+ */
+const WIRE_ONLY_RBAC_PIVOT = 'resource_scoped_rbac'
+
+/** Canonical oracles of `TENANT_FREE_PIVOT_SETTLEMENTS` + the wire-only RBAC pivot (a missing route fails at load). */
+const TENANT_FREE_PIVOT_ORACLES: readonly string[] = TENANT_FREE_PIVOT_SETTLEMENTS.flatMap(s => {
   const route = describeOracles().find(r => r.settlement === s)
   if (route === undefined) throw new Error(`prove-wire-diff: no route settles ${s}`)
-  return route.canonical
+  if (s !== 'intra_tenant_rbac') return [route.canonical]
+  if (!route.aliases.includes(WIRE_ONLY_RBAC_PIVOT))
+    throw new Error(`prove-wire-diff: ${WIRE_ONLY_RBAC_PIVOT} is not an ${s} route alias`)
+  return [route.canonical, WIRE_ONLY_RBAC_PIVOT]
 })
 
 /** The `wrong_oracle_pivot` guidance line: why the oracle cannot settle here, and the oracles that can. */

@@ -25,6 +25,7 @@ export type SandboxRuleVerb =
   | 'network'
   | 'rm'
   | 'inspect'
+  | 'logs'
   | 'ps'
   | 'pull'
   | 'image'
@@ -373,6 +374,12 @@ const INSPECT = grammar(
   positionals(1, Number.POSITIVE_INFINITY, 'an object'),
 )
 
+/** Read-only log tail of one lab container (boot-failure diagnostics); a relay's forwarded traffic is never read. */
+const LOGS = grammar([['--tail', POSITIVE_INT, 'n']], true, (parsed, role, fail) => {
+  if (role === 'relay') fail('forbidden_value', 'relay container logs are never read')
+  requirePositionals(parsed, fail, 1, 1, 'a container')
+})
+
 const PULL = grammar([['--quiet', BOOL, 'q']], true, positionals(1, 1, 'an image'))
 
 /** Builds are air-gapped (`--network none`) and read a single local context directory. */
@@ -477,6 +484,7 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   build: { kind: 'leaf', grammar: BUILD },
   rm: { kind: 'leaf', grammar: RM },
   inspect: { kind: 'leaf', grammar: INSPECT },
+  logs: { kind: 'leaf', grammar: LOGS },
   ps: { kind: 'leaf', grammar: CONTAINER_LIST },
   pull: { kind: 'leaf', grammar: PULL },
   volume: {

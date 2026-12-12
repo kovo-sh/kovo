@@ -24,7 +24,8 @@ export function queryPairsOfPathAndQuery(
 
 /**
  * Legacy single-value projection of {@link queryPairsOf} (a repeated key keeps its LAST value) for the kernel's
- * `query` record field until H0b widens it; `pathAndQuery` keeps the ordered pairs losslessly beside it.
+ * `query` record field; `pathAndQuery` keeps the ordered pairs losslessly beside it, and {@link kernelPathOf} hands
+ * them to the kernel whenever a key repeats.
  */
 export function queryRecordOf(url: URL): Readonly<Record<string, string>> {
   const out: Record<string, string> = {}
@@ -37,13 +38,24 @@ export const wireRequestBodyOf = (
   ex: Pick<RecordedRoundExchange, 'requestBody' | 'requestJson'>,
 ): unknown => ex.requestBody ?? ex.requestJson
 
+/**
+ * H0b: the kernel `path` of a recorded exchange. A query repeating any key cannot fit the single-value `query` record,
+ * so the path then carries the ordered raw wire query (`pathAndQuery`, every occurrence kept) beside it: the kernel's
+ * duplicate-key veto (`hasQueryConflict`) and its raw-query readers see every value, while every pathname reader
+ * already splits at `?`. Without a repeated key the path stays the bare pathname.
+ */
+function kernelPathOf(ex: Pick<RecordedRoundExchange, 'path' | 'pathAndQuery'>): string {
+  const keys = queryPairsOfPathAndQuery(ex.pathAndQuery).map(([k]) => k)
+  return new Set(keys).size === keys.length ? ex.path : ex.pathAndQuery
+}
+
 export function toTenancyExchange(ex: RecordedRoundExchange): TenancyCanaryExchange {
   return {
     exchangeId: ex.exchangeId,
     seq: ex.seq,
     origin: ex.origin,
     method: ex.method,
-    path: ex.path,
+    path: kernelPathOf(ex),
     query: ex.query,
     requestHeaders: ex.requestHeaders,
     requestBody: wireRequestBodyOf(ex),
@@ -65,7 +77,7 @@ export function toRbacExchange(ex: RecordedRoundExchange, seqOffset = 0): IntraT
     seq: ex.seq + seqOffset,
     origin: ex.origin,
     method: ex.method,
-    path: ex.path,
+    path: kernelPathOf(ex),
     query: ex.query,
     requestHeaders: ex.requestHeaders,
     requestBody: wireRequestBodyOf(ex),

@@ -106,15 +106,22 @@ function schedulerStatus(dir: string, ledger: string): string {
   return r.stdout
 }
 
+/** Selected fast-test files the demand wait predicts savings over (2 files: K=2 halves the fast suites). */
+const SELECTED = ['tests/d0a.test.ts', 'tests/d0b.test.ts']
+/** Per-file timing so huge that the predicted savings dwarf every wait ceiling (the TTL-capped wait governs). */
+const HUGE_FILE_MS = () => 1e12
+
 /**
  * Production placement / release / demand-wait bounds over stub probe rows (`rows()` re-read every probe) and the
- * real ledger; `onSleep` runs at every re-probe wait while a fake clock advances by the poll.
+ * real ledger; `onSleep` runs at every re-probe wait while a fake clock advances by the slept ms. The timings store
+ * is written at the first placement: each SELECTED file weighs `fileMs(best pick capacity)`.
  */
 async function demandHarness(
   t: TestContext,
   dir: string,
   rows: () => ReturnType<typeof probeNode>[],
   onSleep: (round: number) => void,
+  fileMs: (capacity: number) => number = HUGE_FILE_MS,
 ) {
   const real = await poolLibs()
   const prod = defaultShardedGateDeps(async () => ({
@@ -127,8 +134,31 @@ async function demandHarness(
   let rounds = 0
   const logs: string[] = []
   const planned: number[] = []
+  const timingsPath = join(dir, 'gate-test-timings.json')
+  let seeded = false
+  const selections: string[] = []
   const deps: ShardedGateDeps = {
     ...prod,
+    placeNodes: async () => {
+      const round = await prod.placeNodes()
+      if (!seeded && round.nodes.length > 0) {
+        seeded = true
+        const ms = fileMs(round.nodes[0].capacity)
+        const files = Object.fromEntries(SELECTED.map(f => [f, ms]))
+        writeFileSync(timingsPath, JSON.stringify({ version: 1, files }))
+      }
+      return round
+    },
+    selectFiles: async req => {
+      selections.push(req.tipSha)
+      return {
+        kind: 'selected',
+        lane: 'full',
+        reason: 'touches code/config path: tsconfig.json',
+        files: SELECTED,
+        total: SELECTED.length,
+      }
+    },
     now: () => clock,
     sleep: async ms => {
       onSleep(++rounds)
@@ -166,9 +196,9 @@ async function demandHarness(
     label: 'batch',
     logPath: join(dir, 'gate.log'),
     gateCmd: 'bash scripts/worker-gate.sh',
-    timingsPath: join(dir, 'gate-test-timings.json'),
+    timingsPath,
   }
-  return { deps, req, logs, planned, rounds: () => rounds, clock: () => clock }
+  return { deps, req, logs, planned, selections, rounds: () => rounds, clock: () => clock }
 }
 
 test('1 qualifying node records a gate demand; a second node freeing mid-wait shards with K=2', async t => {
@@ -193,11 +223,21 @@ test('1 qualifying node records a gate demand; a second node freeing mid-wait sh
   assert.deepEqual(h.planned, [2], 'K=2 after the wait')
   assert.deepEqual(demands, ['merge-gate'], 'the demand is in the ledger while waiting')
   assert.match(statuses[0], /gate demand: ACTIVE \(merge-gate/)
-  const { pollMs } = await h.deps.demandWait()
+  const { maxMs, pollMs } = await h.deps.demandWait()
   const line = `SHARD_GATE_DEMAND nodes=1 waited_ms=${pollMs} outcome=sharded`
-  assert.equal(log.split('\n')[0], `[sharded-gate] ${line}`, 'gate header')
-  assert.match(log, new RegExp(`^GATE_TIMING .* K=2 weights=\\S+ ${line}$`, 'm'))
+  const predicted = `predicted_single_ms=\\d+ predicted_sharded_ms=\\d+ bound_ms=${maxMs}`
+  assert.match(
+    log.split('\n')[0],
+    new RegExp(`^\\[sharded-gate\\] ${line} ${predicted}$`),
+    'gate header',
+  )
+  assert.match(log, new RegExp(`^GATE_TIMING .* K=2 weights=\\S+ ${line} ${predicted}$`, 'm'))
   assert.ok(h.logs.some(l => l.includes(line)))
+  assert.deepEqual(
+    h.selections,
+    [h.req.tipSha],
+    'the selection resolves once for the wait and the plan',
+  )
   await new Promise(r => setImmediate(r))
   const after = readLedger(ledger)
   assert.equal(after.gateDemand, null, 'the sharded placement cleared the demand')
@@ -218,9 +258,12 @@ test('no node ever frees: bounded wait (<= GATE_DEMAND_TTL_MS), then single-node
   assert.equal(h.rounds(), Math.floor(maxMs / pollMs), 'one re-probe per poll within the bound')
   assert.ok(h.clock() <= maxMs)
   const log = readFileSync(h.req.logPath, 'utf8')
-  assert.equal(
+  assert.match(
     log.trim(),
-    `[sharded-gate] SHARD_GATE_DEMAND nodes=1 waited_ms=${h.clock()} outcome=single`,
+    new RegExp(
+      `^\\[sharded-gate\\] SHARD_GATE_DEMAND nodes=1 waited_ms=${h.clock()} outcome=single ` +
+        `predicted_single_ms=\\d+ predicted_sharded_ms=\\d+ bound_ms=${maxMs}$`,
+    ),
   )
   assert.match(h.logs.join('\n'), /sharded gate skipped .*1 headless node\(s\).*single-node gate/)
   assert.deepEqual(h.planned, [])
@@ -250,4 +293,62 @@ test('one online headless node never records a demand nor waits; 2 free nodes sh
   const r = await runShardedRemoteGate(h.req, h.deps)
   assert.deepEqual([r?.ok, h.planned], [true, [2]])
   assert.doesNotMatch(readFileSync(h.req.logPath, 'utf8'), /SHARD_GATE_DEMAND/)
+})
+
+test('predicted savings of 20s and no node frees: the wait stops at ~20s with outcome=single', async t => {
+  const { dir } = tempLedger(t)
+  // Each selected file weighs 20s of one pick's capacity: one node 40s, K=2 20s => 20s predicted savings.
+  const h = await demandHarness(
+    t,
+    dir,
+    () => [probeNode('n1', 0), probeNode('n2', 31)],
+    () => {},
+    capacity => 20_000 * capacity,
+  )
+  const { maxMs, pollMs } = await h.deps.demandWait()
+  assert.ok(maxMs > 20_000 && pollMs < 20_000, JSON.stringify({ maxMs, pollMs }))
+  assert.equal(await runShardedRemoteGate(h.req, h.deps), null)
+  assert.equal(
+    Math.round(h.clock()),
+    20_000,
+    'waited exactly the predicted savings, not the placement wait',
+  )
+  assert.equal(h.rounds(), Math.ceil(20_000 / pollMs), 'the last sleep is clipped to the bound')
+  const log = readFileSync(h.req.logPath, 'utf8').trim()
+  assert.equal(
+    log,
+    '[sharded-gate] SHARD_GATE_DEMAND nodes=1 waited_ms=20000 outcome=single ' +
+      'predicted_single_ms=40000 predicted_sharded_ms=20000 bound_ms=20000',
+  )
+  assert.deepEqual(h.planned, [])
+})
+
+test('a second node freeing at 10s (inside the 20s predicted savings) shards with K=2', async t => {
+  const { dir, ledger } = tempLedger(t)
+  let clock = () => 0
+  const h = await demandHarness(
+    t,
+    dir,
+    () => [probeNode('n1', 0), probeNode('n2', clock() >= 10_000 ? 0 : 31)],
+    () => {},
+    capacity => 20_000 * capacity,
+  )
+  clock = h.clock
+  const prodWait = await h.deps.demandWait()
+  const deps: ShardedGateDeps = {
+    ...h.deps,
+    demandWait: async () => ({ ...prodWait, pollMs: 5_000 }),
+  }
+  const r = await runShardedRemoteGate(h.req, deps)
+  assert.deepEqual([r?.ok, r?.rc], [true, 0])
+  assert.deepEqual(h.planned, [2], 'K=2 once the node frees')
+  assert.equal(h.clock(), 10_000)
+  const log = readFileSync(h.req.logPath, 'utf8')
+  assert.equal(
+    log.split('\n')[0],
+    '[sharded-gate] SHARD_GATE_DEMAND nodes=1 waited_ms=10000 outcome=sharded ' +
+      'predicted_single_ms=40000 predicted_sharded_ms=20000 bound_ms=20000',
+  )
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(readLedger(ledger).leases, [], 'every shard lease released')
 })

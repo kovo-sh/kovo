@@ -141,6 +141,10 @@ const FACADE_RUNTIME_EXPORTS = [
   'MAX_LAB_CONTAINER_MEMORY_BYTES',
   'MAX_LAB_CONTAINER_NANO_CPUS',
   'MAX_LAB_CONTAINER_PIDS',
+  // C57 Rung-3: lab cold-boot HTTP discovery wait + boot-failure log tail
+  'LAB_BOOT_LOG_TAIL_LINES',
+  'LAB_COLD_BOOT_DISCOVERY_MAX_MS',
+  'resolveLabColdBootDiscoveryMs',
 ]
 
 function withLiveEnv<T>(vars: Record<string, string>, fn: () => T): T {

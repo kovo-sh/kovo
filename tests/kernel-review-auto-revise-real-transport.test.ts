@@ -238,6 +238,20 @@ describe('kernel review auto-revise over real session processes (local and pool-
         s.git(s.job.localWorktree, 'rev-parse', 'HEAD'),
         s.git(s.repo, 'rev-parse', 'agents/feat'),
       )
+      // Host custody (pmr-c6f6181c9eb0): only the passing fresh review's range is recorded; the worker and author
+      // revision commits sit at or below `from`, so the landing gate never counts them as reviewer output.
+      const ledger = join(s.env.KOVO_STATE_DIR as string, 'kernel-reviewer-sessions.jsonl')
+      const sessions = readFileSync(ledger, 'utf8')
+        .trim()
+        .split('\n')
+        .map(l => JSON.parse(l))
+      assert.deepEqual(sessions, [
+        {
+          branch: 'agents/feat',
+          from: s.git(s.repo, 'rev-parse', 'agents/feat~1'),
+          to: s.git(s.repo, 'rev-parse', 'agents/feat'),
+        },
+      ])
     })
   }
 })

@@ -7,6 +7,9 @@
  *   - clean twin (restricted field ignored) rejects `restricted_not_persisted` (0 FP);
  *   - no capability bracket -> `restricted_premise_missing` (no premise is invented);
  *   - a bracket on the probe's own `/graphql` target never self-proves an unlock (`capability_unlock_unproven`).
+ * C59 (M4A): a standalone `capability_unlock` bracket is retired as a restriction proof and the settlement only builds
+ * that premise, so every bracketed variant now fails closed as `restricted_premise_missing`; the clean twin still
+ * rejects earlier (`restricted_not_persisted`).
  */
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
@@ -137,9 +140,10 @@ describe('authority_twin_mass_assign settlement: GraphQL capability_unlock premi
     granted: capability('capabilityGranted'),
   })
 
-  it('vuln GraphQL mass assignment confirms (premise bound to the decoded operation)', async () => {
+  it('vuln GraphQL mass assignment: the capability bracket alone no longer proves a restriction', async () => {
     const out = await prove(BRACKETED, 'vuln')
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.confirmed, false, brief(out))
+    assert.match(out.reasonCode ?? '', /restricted_premise_missing/, brief(out))
   })
 
   it('clean twin rejects: the restricted field is not persisted (0 FP)', async () => {
@@ -160,6 +164,6 @@ describe('authority_twin_mass_assign settlement: GraphQL capability_unlock premi
       'vuln',
     )
     assert.equal(out.confirmed, false, brief(out))
-    assert.match(out.reasonCode ?? '', /capability_unlock_unproven/, brief(out))
+    assert.match(out.reasonCode ?? '', /restricted_premise_missing/, brief(out))
   })
 })

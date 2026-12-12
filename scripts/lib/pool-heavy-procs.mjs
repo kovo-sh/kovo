@@ -1,8 +1,9 @@
 /**
  * Heavy-process census for pool-scheduler (local `probeLocal` + remote `REMOTE_PROBE_SCRIPT` awk, kept in parity).
  *
- * Input: `ps -eo pgid=,stat=,etimes=,args=` (HEAVY_PS_ARGS). The `etimes` column is optional and a line without a
- * leading `<pgid> <stat>` is read as bare args in its own group (legacy fixtures). A missing age reads as settled.
+ * Input: `ps -eo pid=,ppid=,pgid=,stat=,etimes=,args=` (HEAVY_PS_ARGS). Legacy `<pgid> <stat> [etimes] args` lines
+ * (no ancestry) are still read. The `etimes` column is optional, and a line without a leading `<pgid> <stat>` is
+ * read as bare args in its own group (legacy fixtures). A missing age reads as settled.
  *
  * Rules (phantom-burst fix: idle daemons and wrapper payloads once reserved 2 cores each):
  *  - Classify by the executable only: the basename of argv[0] with any .sh/.mjs/.cjs/.js/.ts suffix removed.
@@ -14,8 +15,13 @@
  *  - Idle infrastructure daemons never count (dockerd, docker-proxy, containerd, containerd-shim*, tailscaled,
  *    sshd, buildkitd, and `esbuild --service`). Chromium `--type=` helpers do not count either.
  *  - Zombie and stopped processes (stat Z / T) do not count.
- *  - One per process group: a gate's subshells and `node --test` children share its pgid, so they count once.
- *    load1 already captures real CPU, and the caller's in-flight jobs are already reserved.
+ *  - One per process TREE, not per process group: worker-gate forks every phase under `set -m`, so one gate owns
+ *    several pgids. Each heavy process joins the tree of its topmost heavy-classified ancestor (ppid walk through
+ *    any non-heavy intermediates), and tree roots sharing a pgid merge (siblings under a non-heavy launcher).
+ *    A line without ancestry columns is its own tree root. A tree reserves the ramped weight of its heaviest
+ *    member, attributed to that member's kind (first in ps order on ties), so a fresh gate launched by an old
+ *    `claude` room keeps the gate burst. load1 already captures real CPU, and the caller's in-flight jobs are
+ *    already reserved.
  *
  * Active-CPU weights (phantom 0% lockout fix: a flat 2 cores per group made 5 idle `claude` rooms + 1 chromium read
  * as a saturated desktop at load1 < 3): every group reserves HEAVY_KIND_CORES[kind].fresh at launch, fading
@@ -29,8 +35,10 @@
  * (tsc, gates, docker builds), while I/O-bound kinds (`claude` API waits, `node --test` suites) settle near zero.
  */
 
-/** `ps -eo` column list both probes use. */
-export const HEAVY_PS_ARGS = Object.freeze(['-eo', 'pgid=,stat=,etimes=,args='])
+/** `ps -eo` column list both heavy probes use (pid/ppid carry the tree ancestry). */
+export const HEAVY_PS_ARGS = Object.freeze(['-eo', 'pid=,ppid=,pgid=,stat=,etimes=,args='])
+/** Ancestry-free `ps -eo` column list of the pgid-deduplicated benchmark census (pool-placement-spread.mts). */
+export const PGID_PS_ARGS = Object.freeze(['-eo', 'pgid=,stat=,etimes=,args='])
 
 export const HEAVY_KINDS = Object.freeze([
   'tsc',
@@ -66,6 +74,7 @@ const NODE_INLINE_RE = /^(?:-e|-p|--eval|--print)$/
 const VALUE_FLAG_RE =
   /^(?:-r|--require|--import|--loader|--experimental-loader|--test-concurrency|--test-reporter|--test-reporter-destination|--test-name-pattern)$/
 const STRUCTURED_LINE_RE = /^(\d+)\s+([A-Za-z<+]+)\s+(?:(\d+)\s+)?(\S.*)$/
+const TREE_LINE_RE = /^(\d+)\s+(\d+)\s+(\d+)\s+([A-Za-z<+]+)\s+(?:(\d+)\s+)?(\S.*)$/
 const MAX_LAUNCHER_HOPS = 4
 
 /** Per-kind active-CPU reserve (cores) of one untracked group: `fresh` at launch, `settled` after the ramp. */
@@ -124,30 +133,60 @@ export function classifyHeavyArgs(tokens) {
   return null
 }
 
-/** Count heavy process groups from `ps -eo pgid=,stat=,etimes=,args=` output (+ per-kind ramped `kindCores`). */
+/** One parsed `ps` line: tree (`pid ppid pgid stat [age] args`), legacy (`pgid stat [age] args`) or bare args. */
+function parsePsLine(line, idx) {
+  const t = TREE_LINE_RE.exec(line)
+  if (t) return { pid: t[1], ppid: t[2], pgid: t[3], stat: t[4], age: t[5], args: t[6] }
+  const m = STRUCTURED_LINE_RE.exec(line)
+  if (m) return { pid: null, ppid: null, pgid: m[1], stat: m[2], age: m[3], args: m[4] }
+  return { pid: null, ppid: null, pgid: `line:${idx}`, stat: '', age: undefined, args: line }
+}
+
+/** Count heavy process trees from `ps -eo pid=,ppid=,pgid=,stat=,etimes=,args=` output (+ per-kind ramped `kindCores`). */
 export function countHeavyProcesses(psText) {
   const counts = Object.fromEntries(HEAVY_KINDS.map(k => [k, 0]))
   const kindCores = Object.fromEntries(HEAVY_KINDS.map(k => [k, 0]))
-  let total = 0
-  const groups = new Set()
+  const parent = new Map()
+  const heavy = []
+  const heavyByPid = new Map()
+  let treeLines = 0
   String(psText)
     .split('\n')
     .forEach((raw, idx) => {
       const line = raw.trim()
       if (!line || line.includes('KOVO_POOL_PROBE')) return
-      const m = STRUCTURED_LINE_RE.exec(line)
-      const group = m ? m[1] : `line:${idx}`
-      if (m && /^[ZT]/.test(m[2])) return
-      if (groups.has(group)) return
-      const kind = classifyHeavyArgs((m ? m[4] : line).split(/\s+/))
+      const p = parsePsLine(line, idx)
+      if (p.pid !== null) {
+        parent.set(p.pid, p.ppid)
+        treeLines++
+      }
+      if (/^[ZT]/.test(p.stat)) return
+      const kind = classifyHeavyArgs(p.args.split(/\s+/))
       if (!kind) return
-      groups.add(group)
-      counts[kind]++
-      kindCores[kind] += heavyGroupCores(kind, m?.[3] === undefined ? NaN : Number(m[3]))
-      total++
+      const cores = heavyGroupCores(kind, p.age === undefined ? NaN : Number(p.age))
+      const entry = { ...p, kind, cores }
+      heavy.push(entry)
+      if (p.pid !== null) heavyByPid.set(p.pid, entry)
     })
+  // Ancestry walk bounded by the listing size (a malformed ppid cycle cannot spin).
+  const trees = new Map()
+  for (const h of heavy) {
+    let root = h
+    let p = h.pid === null ? undefined : h.ppid
+    for (let steps = 0; p !== undefined && steps < treeLines; steps++) {
+      root = heavyByPid.get(p) ?? root
+      p = parent.get(p)
+    }
+    const tree = trees.get(root.pgid)
+    if (!tree) trees.set(root.pgid, { kind: h.kind, cores: h.cores })
+    else if (h.cores > tree.cores) Object.assign(tree, { kind: h.kind, cores: h.cores })
+  }
+  for (const { kind, cores } of trees.values()) {
+    counts[kind]++
+    kindCores[kind] += cores
+  }
   for (const k of HEAVY_KINDS) kindCores[k] = round2(kindCores[k])
-  return { ...counts, total, kindCores }
+  return { ...counts, total: trees.size, kindCores }
 }
 
 const awkStr = v => `"${v}"`
@@ -161,9 +200,9 @@ const AWK_KIND_CORES = HEAVY_KINDS.map(
 ).join(';')
 
 /**
- * POSIX awk port of countHeavyProcesses. Prints the deduplicated total; with `-v by=1` (REMOTE_PROBE_SCRIPT) it prints
- * the per-kind breakdown token `total:c1,..,c7:w1,..,w7` (HEAVY_KINDS order; see parseHeavyField). Exported for
- * hermetic parity tests.
+ * POSIX awk port of countHeavyProcesses (two-pass: ancestry is resolved in END). Prints the tree total; with
+ * `-v by=1` (REMOTE_PROBE_SCRIPT) it prints the per-kind breakdown token `total:c1,..,c7:w1,..,w7` (HEAVY_KINDS
+ * order; see parseHeavyField). Exported for hermetic parity tests.
  */
 export const REMOTE_HEAVY_PROC_AWK = [
   `BEGIN{${AWK_KIND_MAP};${AWK_KIND_CORES};R=${HEAVY_RAMP_MS / 1000}}`,
@@ -185,10 +224,17 @@ export const REMOTE_HEAVY_PROC_AWK = [
   'return ""}',
   'function w(k,a){if(a<0)return S[k];if(a>=R)return S[k];return F[k]-(F[k]-S[k])*a/R}',
   '/KOVO_POOL_PROBE/{next}',
-  '{a=-1;if($1~/^[0-9]+$/&&$2~/^[A-Za-z<+]+$/&&NF>2){g=$1;s=3;if($2~/^[ZT]/)next',
-  'if($3~/^[0-9]+$/&&NF>3){a=$3+0;s=4}}else{g="line:" NR;s=1}',
-  'if(g in seen)next;k=kind();if(k!=""){seen[g]=1;n++;C[k]++;W[k]+=w(k,a)}}',
-  'END{if(by!=1){print n+0;exit}c="";v="";for(i=0;i<' +
+  '{a=-1;d="";if($1~/^[0-9]+$/&&$2~/^[0-9]+$/&&$3~/^[0-9]+$/&&$4~/^[A-Za-z<+]+$/&&NF>4){',
+  'd=$1;P[d]=$2;np++;g=$3;s=5;st=$4;if($5~/^[0-9]+$/&&NF>5){a=$5+0;s=6}}',
+  'else if($1~/^[0-9]+$/&&$2~/^[A-Za-z<+]+$/&&NF>2){g=$1;s=3;st=$2',
+  'if($3~/^[0-9]+$/&&NF>3){a=$3+0;s=4}}else{g="line:" NR;s=1;st=""}',
+  'if(st~/^[ZT]/)next;k=kind();if(k=="")next',
+  'hn++;HD[hn]=d;HG[hn]=g;HK[hn]=k;HW[hn]=w(k,a);if(d!="")HP[d]=hn}',
+  'END{for(i=1;i<=hn;i++){r=i;p=(HD[i]!=""&&HD[i] in P)?P[HD[i]]:""',
+  'for(j=0;p!=""&&j<np;j++){if(p in HP)r=HP[p];p=(p in P)?P[p]:""}',
+  'q=HG[r];if(!(q in TK)){TK[q]=HK[i];TW[q]=HW[i];T[++tn]=q}else if(HW[i]>TW[q]){TK[q]=HK[i];TW[q]=HW[i]}}',
+  'for(i=1;i<=tn;i++){q=T[i];n++;C[TK[q]]++;W[TK[q]]+=TW[q]}',
+  'if(by!=1){print n+0;exit}c="";v="";for(i=0;i<' +
     String(HEAVY_KINDS.length) +
     ';i++){k=K[i];c=c (i?",":"") (C[k]+0)',
   'v=v (i?",":"") sprintf("%.2f",W[k]+0)}print (n+0) ":" c ":" v}',

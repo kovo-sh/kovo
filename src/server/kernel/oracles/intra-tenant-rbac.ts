@@ -49,7 +49,6 @@ import {
   type DynamicRolePremise,
 } from './intra-tenant-rbac-premises.ts'
 export type {
-  CausalEscalationPremise,
   DynamicEffectRank,
   DynamicRolePremise,
   DynamicSiblingDenialPremise,
@@ -557,6 +556,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
     privControlKey: input.privilegedControlExchange
       ? oracleFactId(input.privilegedControlExchange)
       : null,
+    readbackMarker: HOST_MARKER_RE.test(input.readbackMarker ?? '') ? input.readbackMarker! : null,
   })
   const prem = validatePremise(input.premise, below, probeFact, dynCtx)
   if (!prem.ok) {

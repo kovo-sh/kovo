@@ -59,6 +59,11 @@ import {
 import { canonicalRoleOperationKey } from './policy-schema-premises.ts'
 import { findHandlerAt, type Handler } from './cam-guard-ts-handlers.ts'
 import {
+  CAM_RESOURCE_GUARD_TUPLE_EXTRACTED,
+  extractResourceGuards,
+  type CamResourceGuardCounter,
+} from './cam-resource-guard-verifier.ts'
+import {
   resolveVerifiedRolePremise,
   sameOperation,
   type VerifiedRolePremise,
@@ -74,6 +79,7 @@ export type CamGuardAnchorCounter =
   | typeof CAM_GUARD_ANCHOR_HOST_VERIFIED
   | typeof CAM_GUARD_CROSS_FILE_POLICY_VERIFIED
   | typeof CAM_GUARD_POLICY_MODEL_EXTRACTED
+  | CamResourceGuardCounter
 type CountCamGuard = (counter: CamGuardAnchorCounter) => void
 
 export interface CamGuardAnchorInput {
@@ -516,7 +522,12 @@ function verifyAnchorWith(
     const handler = findHandlerAt(sf, line)
     if (!handler) return fail('no_exported_handler')
     const found = findRoleGuardHits(sf, handler, tsGuardImporter(policy))
-    if (found.hits.length === 0) return fail(missReason(found.misses, line))
+    if (found.hits.length === 0) {
+      const reason = missReason(found.misses, line)
+      if (reason === 'entity_binding_guard')
+        countResourceGuards(relPath, source, handler.routeParams, policy, count)
+      return fail(reason)
+    }
     // A `target` guard binds the probed operation's own chain; a `sibling` guard is the kernel's router-bound C20 shape.
     if (
       (input.scope ?? 'target') === 'target' &&
@@ -550,7 +561,10 @@ function verifyAnchorWith(
     // An entity / ownership operand beside the role check (`owner == u or u.access_role == ADMIN`) admits any role.
     const srcLines = source.split('\n')
     const sound = served.filter(h => !roleConditionBypassable(relPath, srcLines, h.line))
-    if (sound.length === 0) return fail('entity_binding_guard')
+    if (sound.length === 0) {
+      countResourceGuards(relPath, source, new Set(), policy, count)
+      return fail('entity_binding_guard')
+    }
     // A `target` guard binds the probed operation's own handler (PHP binds through its dispatch branch above).
     const routed =
       php || (input.scope ?? 'target') !== 'target'
@@ -695,6 +709,30 @@ function resolveAttestedSiblingGuard(
       }
   }
   return { kind: 'unresolved', reason: 'sibling_guard_unverified' }
+}
+
+/**
+ * Advisory telemetry only (never a verdict input): an `entity_binding_guard` rejection's opaque per-resource role-guard
+ * tuples (`cam-resource-guard-verifier.ts`), counted per deny-bound tuple over the run's shared module resolution.
+ */
+function countResourceGuards(
+  relPath: string,
+  source: string,
+  routeParams: ReadonlySet<string>,
+  policy: () => RepoPolicyContext,
+  count: CountCamGuard | undefined,
+): void {
+  if (!count) return
+  const tuples = extractResourceGuards({
+    file: relPath,
+    modules: {
+      textOf: f => (f === relPath ? source : policy().linesOf(f)?.join('\n')),
+      resolveModule: (from, spec) => policy().importGraph().resolveModule(from, spec),
+    },
+    routeParams,
+    count,
+  })
+  for (const t of tuples) if (t.hasDenyExit) count(CAM_RESOURCE_GUARD_TUPLE_EXTRACTED)
 }
 
 /**

@@ -130,6 +130,7 @@ function ledgerOf(owner: string, other: string, otherStatus: number): LiveRoleDe
   const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
   const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>): void =>
     void ledger.recordExchange({
+      dispatchedAfter: ledger.dispatchOrder(),
       exchangeId: id,
       origin: ORIGIN,
       method: 'GET',

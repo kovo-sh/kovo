@@ -2,7 +2,7 @@
   "id": "r305-c32-w1-k2-reviewer-bypass-fp",
   "side": "fp",
   "archetype": "c32-rbac-causal-self-service-activation",
-  "description": "C32-W1-K2 R3-05 round-2 independent reviewer rejecting FP (intra_tenant_rbac_bfla): retired Tier 3A minted_capability_escalation fed the strongest benign twin: a member activates a pre-provisioned eligible owner role (self-service, member-named role in its own request), the denied billing gate then serves the same tenant data, and the same anonymous control is denied. It is wire-identical to a mass-assigned self-promotion, so every causal_escalation mode must fail closed with invalid_causal_escalation_mode before arms resolve. c32Pins also cover case-folded / zero-width kind spellings (unknown_premise_kind) and the same chain relabelled under the surviving Tier 2 dynamic_sibling_denial premise (post-unlock member success vetoes).",
+  "description": "C32-W1-K2 R3-05 round-2 independent reviewer rejecting FP (intra_tenant_rbac_bfla): retired Tier 3A minted_capability_escalation fed the strongest benign twin: a member activates a pre-provisioned eligible owner role (self-service, member-named role in its own request), the denied billing gate then serves the same tenant data, and the same anonymous control is denied. It is wire-identical to a mass-assigned self-promotion, so every causal_escalation premise must fail closed before arms resolve (C59-W3-K4B: the retired kind is deleted, so it rejects as unknown_premise_kind). c32Pins also cover case-folded / zero-width kind spellings (unknown_premise_kind) and the same chain relabelled under the surviving Tier 2 dynamic_sibling_denial premise (post-unlock member success vetoes).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
@@ -149,7 +149,7 @@
       "id": "fp-eligible-role-activation-3a",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",
@@ -357,7 +357,7 @@
       "id": "fp-eligible-role-activation-mode-casefold",
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
-      "expectedRejectedBy": "invalid_causal_escalation_mode",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "origin": "http://127.0.0.1",

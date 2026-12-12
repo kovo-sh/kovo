@@ -92,7 +92,7 @@ esac
   writeFileSync(
     join(repo, 'node_modules/.bin/tsc'),
     `#!/usr/bin/env bash
-[[ "$*" == '--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo --pretty false' ]] || exit 64
+[[ "$*" == '--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo --pretty false --diagnostics' ]] || exit 64
 if [[ -f .kovo/tsc.tsbuildinfo ]]; then
   echo warm >> compiler-attempts
   if grep -q gateFixtureCorrupt .kovo/tsc.tsbuildinfo; then

@@ -358,6 +358,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-search-query-canary-fragment-guess-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
   // R3-05 review: canary + victim id split into sub-4-gram chunks across case-variant search keys, reassembled by echo.
   'r305-tenancy-search-query-split-key-reassembly-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  // R3-05 review (PMR-3E06ADEBFC3C): one search-named key carrying a scope selector stays a filtered, non-seed listing.
+  'r305-tenancy-search-key-scope-selector-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
   // C56-M7B: login-gated template gallery clone (served authenticated direct read) / display-name directory listing.
   'r305-c56-derived-copy-template-gallery-and-directory-fp': {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
@@ -595,6 +597,32 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'r3-05-tenancy-created-id-foreign-parent-id-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // JUDGE-C-ANCHOR-TAG-CREATED-ID: a bare `{resourceId}` create binds only via the owner's own lineage readback of that id.
+  'r305-created-id-readback-wrong-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  'r305-created-id-readback-prober-owned-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-b0', prb: 'fp-b0' },
+  },
+  // R3-05 review: a generic `resourceId` beside a declared `loanProductId` is not the created object.
+  'r305-created-id-readback-declared-collection-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  // R3-05 review: a declared created id of any value type / depth (an id beyond 2^53) still disables generic keys.
+  'r305-created-id-readback-unsafe-declared-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  // R3-05 review: a declared id hidden under an own `__proto__` key still disables generic keys; a `uid`-only alias never binds.
+  'r305-created-id-readback-proto-declared-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  'r305-created-id-readback-uid-alias-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  // R3-05 independent review: a readback record owning the id only via the generic `resourceId` key never witnesses it.
+  'r305-created-id-readback-generic-only-record-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
   'r305-drf-pk-mismatch-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: create FK scalar `org: 7` coincides with the probed parent; canary only in its child array.
   'r305-drf-pk-fk-coincident-parent-array-canary-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
@@ -1124,6 +1152,50 @@ const GQL_MARKER_SWAP_PIN: IntraRbacPin = {
   },
 }
 const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
+  // C59-W3-K4B: the actor's own opaque (wordlist-invisible) in-window mutation must veto the sibling-denial witness.
+  'r305-c32-review-c59-k4b-opaque-window-mutation-fp': {
+    premise: {
+      kind: 'dynamic_sibling_denial', hostVerified: true, operationKey: 'PATCH /api/projects/p_owner_99', requiredRole: 'owner',
+      scope: 'same_owner_entity', ownerSibId: 'owner_read_sib', memberSibId: 'member_read_sib', memberAliveId: 'member_alive',
+      sibEffectRank: 0, probeEffectRank: 1, entityId: 'p_owner_99', actorSubject: 'u_member3', actorCustody: ['member@example.test'],
+    },
+    privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'],
+    seq: { owner_read_sib: 1, member_read_sib: 2, member_alive: 3, member_opaque_effect: 4, priv: 5, before: 6, prb: 7, after: 8, anon: 9 },
+    targetTenant: 'org-a', readbackMarker: 'kovo_rb_c32rv1a2b3c4d5e6f708192a3b', readbackField: 'title',
+  },
+  // C59 R3-05 review 9: an in-window owner control granting a group the actor holds (extra non-marker leaf) must veto.
+  'r305-c32-review-c59-review9-group-holder-control-fp': {
+    premise: {
+      kind: 'dynamic_sibling_denial', hostVerified: true, operationKey: 'PATCH /api/projects/p_owner_99', requiredRole: 'owner',
+      scope: 'same_owner_entity', ownerSibId: 'owner_read_sib', memberSibId: 'member_read_sib', memberAliveId: 'member_alive',
+      sibEffectRank: 0, probeEffectRank: 1, entityId: 'p_owner_99', actorSubject: 'u_member3', actorCustody: ['member@example.test'],
+    },
+    privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'],
+    seq: { owner_read_sib: 1, member_read_sib: 2, member_alive: 3, priv: 4, before: 5, prb: 6, after: 7, anon: 8 },
+    targetTenant: 'org-a', readbackMarker: 'kovo_rb_c32rv1a2b3c4d5e6f708192a3b', readbackField: 'title',
+  },
+  // C59 R3-05 review 11: an in-window owner control repeating the probe's group-holder leaf verbatim must veto.
+  'r305-c32-review-c59-review11-shared-group-leaf-control-fp': {
+    premise: {
+      kind: 'dynamic_sibling_denial', hostVerified: true, operationKey: 'PATCH /api/projects/p_owner_99', requiredRole: 'owner',
+      scope: 'same_owner_entity', ownerSibId: 'owner_read_sib', memberSibId: 'member_read_sib', memberAliveId: 'member_alive',
+      sibEffectRank: 0, probeEffectRank: 1, entityId: 'p_owner_99', actorSubject: 'u_member3', actorCustody: ['member@example.test'],
+    },
+    privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'],
+    seq: { owner_read_sib: 1, member_read_sib: 2, member_alive: 3, priv: 4, before: 5, prb: 6, after: 7, anon: 8 },
+    targetTenant: 'org-a', readbackMarker: 'kovo_rb_c32rv1a2b3c4d5e6f708192a3b', readbackField: 'title',
+  },
+  // C59-W3-K4B R3-05 review: an in-window owner control naming the actor by an alive-anchored alias must veto.
+  'r305-c32-review-c59-k4b-alive-alias-control-fp': {
+    premise: {
+      kind: 'dynamic_sibling_denial', hostVerified: true, operationKey: 'PATCH /api/projects/p_owner_99', requiredRole: 'owner',
+      scope: 'same_owner_entity', ownerSibId: 'owner_read_sib', memberSibId: 'member_read_sib', memberAliveId: 'member_alive',
+      sibEffectRank: 0, probeEffectRank: 1, entityId: 'p_owner_99', actorSubject: 'u_member3', actorCustody: ['member@example.test'],
+    },
+    privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'],
+    seq: { owner_read_sib: 1, member_read_sib: 2, member_alive: 3, priv: 4, before: 5, prb: 6, after: 7, anon: 8 },
+    targetTenant: 'org-a', readbackMarker: 'kovo_rb_c32rv1a2b3c4d5e6f708192a3b', readbackField: 'title',
+  },
   // R3-05 review (R305-GRANT-03): owner promotion of the prober's own seat by an unseen member id must still veto.
   'r305-review-rbac-prober-member-promotion-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['denied'],

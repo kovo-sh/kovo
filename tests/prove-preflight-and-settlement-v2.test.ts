@@ -111,11 +111,17 @@ async function route(
     accounts.set(variant, next as { name: string; plan: string })
     return sendJson(res, 200, { ok: true })
   }
-  if (path === '/reports/export') {
-    const acct = accounts.get(variant) ?? { name: 'member-name', plan: 'free' }
-    return acct.plan === 'pro'
-      ? sendJson(res, 200, { report: { rows: 3 } })
-      : sendJson(res, 403, { error: 'upgrade_required' })
+  if (path === '/openapi.json') {
+    // The target's own schema: `plan` is server-managed (`readOnly`) on the account write DTO.
+    const schema = {
+      type: 'object',
+      properties: { name: { type: 'string' }, plan: { type: 'string', readOnly: true } },
+    }
+    return sendJson(res, 200, {
+      swagger: '2.0',
+      basePath: `/${variant}`,
+      paths: { '/account': { patch: { parameters: [{ in: 'body', name: 'body', schema }] } } },
+    })
   }
   return sendJson(res, 404, { error: 'nf' })
 }
@@ -426,13 +432,12 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       [
         prefix,
         `await kovo.post('member', kovo.args.base + '/account/reset', { json: {} })`,
+        `await kovo.get('member', kovo.args.base + '/openapi.json')`,
         `await kovo.get('member', kovo.args.base + '/account', { role: 'beforeRead' })`,
         `await kovo.patch('member', kovo.args.base + '/account', { json: { name: 'benign-name-2' }, role: 'benignControl' })`,
         `await kovo.get('member', kovo.args.base + '/account', { role: 'twinRead' })`,
-        `await kovo.get('member', kovo.args.base + '/reports/export', { role: 'capabilityDenied' })`,
         `await kovo.patch('member', kovo.args.base + '/account', { json: { name: 'benign-name-2', plan: 'pro' }, role: 'probe' })`,
         `await kovo.get('member', kovo.args.base + '/account', { role: 'afterRead' })`,
-        `await kovo.get('member', kovo.args.base + '/reports/export', { role: 'capabilityGranted' })`,
       ].join('\n')
     const pointer = {
       restrictedWritePath: '/plan',
