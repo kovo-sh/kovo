@@ -221,6 +221,39 @@ export function untracedArtifact(graph: EvidenceFactGraph, ex: FactExchange): bo
     (raw.match(DNS_NAME_RE) ?? []).some(d => !issued(d))
   )
 }
+/** Code-shaped (`[\w-]{6,128}`) scalar leaves an exchange submits in its JSON body, query or form body. */
+function submittedCodes(ex: FactExchange): string[] {
+  const out: string[] = []
+  const walk = (n: unknown, depth: number): void => {
+    if (depth > MAX_DEPTH || n === null || n === undefined) return
+    if (typeof n === 'string' || typeof n === 'number') out.push(String(n).trim())
+    else if (Array.isArray(n)) for (const x of n.slice(0, MAX_ITEMS)) walk(x, depth + 1)
+    else if (isRec(n)) for (const v of Object.values(n)) walk(v, depth + 1)
+  }
+  walk(ex.requestJson, 0)
+  const q = ex.pathAndQuery.split('#', 1)[0] ?? ''
+  const qs = q.includes('?') ? q.slice(q.indexOf('?') + 1) : ''
+  for (const v of [qs, ex.requestBody ?? ''])
+    for (const [, x] of new URLSearchParams(v)) out.push(x.trim())
+  return out.filter(v => /^[\w-]{6,128}$/.test(v))
+}
+const responseTokens = (ex: FactExchange): Set<string> => new Set(responseText(ex).split(/[^\w-]+/))
+/** R3-05 c55-k2 review #3: hand-off of a code too short or digit-free to be one of `artifacts` (an RFC 8628 device user
+ * code is letters only; a pairing / join code may be 6 characters). `ex` submits a code-shaped leaf that an exchange on
+ * the other side of `attacker` was issued (not after `ex`) and that `ex`'s own actor never was. */
+export function handedCode(graph: EvidenceFactGraph, ex: FactExchange, attacker: string): boolean {
+  const side = (y: FactExchange): boolean => y.canonicalActor === attacker
+  return submittedCodes(ex).some(
+    t =>
+      !graph.mintedCanaries.some(m => m.value === t) &&
+      !graph.exchanges.some(
+        y => y.canonicalActor === ex.canonicalActor && precedes(y, ex) && responseTokens(y).has(t),
+      ) &&
+      graph.exchanges.some(
+        y => side(y) !== side(ex) && !precedes(ex, y) && y !== ex && responseTokens(y).has(t),
+      ),
+  )
+}
 /** Token-shaped artifacts (>= 2 digits and letters) an exchange holds or was issued. */
 export const artifacts = (ex: FactExchange): Set<string> =>
   new Set([...credAtoms(ex), ...(responseText(ex).match(/[\w-]{8,}/g) ?? [])].filter(isArtifact))
@@ -534,6 +567,12 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       if (hit) return reject('cross_principal_handoff', 'artifact handed across principals', ctx)
     }
   }
+  if (graph.exchanges.some(d => handedCode(graph, d, attacker)))
+    return reject(
+      'cross_principal_handoff',
+      'short / digit-free code handed across principals',
+      ctx,
+    )
   // Structural pre-control consent, whatever its wording (every survivor precedes the control): a non-attacker write on
   // F's target (bindingTargets: names an attacker / victim-object id, hits F's operation, hands F an artifact) or any
   // act on F's operation. The victim's canary mint necessarily names c, so it is held to the attacker-only targets.

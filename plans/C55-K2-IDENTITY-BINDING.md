@@ -91,3 +91,17 @@ root displacement under a follow with a client mutation id).
   rounds are selected structurally from the host canary ledger under the existing modes.
 - `tests/kernel-m6a-k4-identity-binding.test.ts` `FP(f3)`: the reason text changed (the code is stable). Rename the
   test title from "non-identity op" to "argument-free binding step".
+
+## R3-05 review #3: short / digit-free code hand-off
+
+With the consent wordlists gone, only the cross-principal hand-off guard could veto a code that one principal was issued
+and the other principal submitted. It only saw `artifacts`: token-shaped, >= 8 chars, >= 2 digits and >= 2 letters. Two
+cases confirmed:
+
+- A letters-only RFC 8628 device user code that the attacker was issued and the victim approved, in both
+  `identity_binding` and `auth_state_machine`.
+- A 6-char or digits-only join code that the victim was issued and the attacker submitted next to a client nonce.
+
+`handedCode` is the shared reject-side primitive. It vetoes any submitted code-shaped leaf (`[\w-]{6,128}`) that the
+other side was issued and the sender never was. `untracedArtifact` (the F accept gate) is not widened. Pin:
+`r305-c55k2-identity-binding-short-code-handoff-fp`.

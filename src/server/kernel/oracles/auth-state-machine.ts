@@ -26,6 +26,7 @@ import {
   CRED_HDRS,
   credAtoms,
   credKey,
+  handedCode,
   isInertRead,
   pathOnly,
   reqBody,
@@ -508,9 +509,11 @@ export function evaluateAuthStateMachineOracle(
     if (ex.canonicalActor === attacker || !beforeR(ex)) continue
     // C55-K2 structural, not lexical: an inert read only consents on T's own operation; any other read (redirect or
     // argument-carrying approval link) does; a write does when aimed at the attacker / T's flow or when it submits an
-    // out-of-band code (`untracedArtifact`). Self-scoped writes precede the denied B, so they cannot explain N / T.
+    // out-of-band code (`untracedArtifact`); any act submitting a code the attacker was issued does (`handedCode`).
+    // Self-scoped writes precede the denied B, so they cannot explain N / T.
     const consents =
       sameOp(ex, t) ||
+      handedCode(graph, ex, attacker) ||
       (!isInertRead(graph, ex) && (ex.isReadOperation || onFlow(ex) || untracedArtifact(graph, ex)))
     if (!consents) continue
     return reject(
@@ -520,6 +523,12 @@ export function evaluateAuthStateMachineOracle(
     )
   }
   // Zero hand-off: no non-attacker artifact reaches a custody request unless the attacker was issued it first.
+  if ([t, n, r].some(y => handedCode(graph, y, attacker)))
+    return reject(
+      'cross_principal_handoff',
+      'short / digit-free code handed to a custody step',
+      ctx,
+    )
   // Issued only when y's response surely landed before `to` was sent (seq alone is completion-ordered).
   const issued = (a: string, to: FactExchange): boolean =>
     graph.exchanges.some(

@@ -248,6 +248,23 @@ describe('C55-K2 auth_state_machine: wording-free consent and confounders', () =
     const inert = run([ex('v', 1, 'alice', 'GET', '/q', 200, undefined, { items: [] }), ...chain()])
     assert.equal(inert.confirmed, true, `${inert.rejectedBy}: ${inert.reason}`)
   })
+  test('R3-05 review #3: a victim approving a letters-only code the attacker was issued consents', () => {
+    const pair = ex(
+      'pair',
+      1,
+      'mallory',
+      'POST',
+      '/v2/pair',
+      200,
+      { c: 'cli' },
+      { uc: 'WDJB-MJHT' },
+    )
+    const approve = ex('v', 2, 'alice', 'POST', '/q/9', 200, { v: 'WDJB-MJHT' }, { ok: true })
+    expectReject(run([pair, approve, ...chain()]), 'victim_consent_present')
+    const self = ex('v', 2, 'alice', 'POST', '/q/9', 200, { v: 'WDJB-XXXX' }, { ok: true })
+    const twin = run([pair, self, ...chain()])
+    assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+  })
   test('an argument-carrying attacker GET in the window confounds; an inert attacker read does not', () => {
     const at = (path: string) => ex('x', 0, 'mallory', 'GET', path, 200, undefined, { ok: true })
     const shifted = (x: Ex) =>
@@ -276,6 +293,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-identity-binding-visible-principal-follow-fp',
     'r305-c55k2-identity-binding-client-nonce-follow-fp',
     'r305-c55k2-identity-binding-content-only-displacement-fp',
+    'r305-c55k2-identity-binding-short-code-handoff-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(
