@@ -47,7 +47,6 @@ export interface SecondaryFkBindingRejection {
     | 'missing_victim_setup_exchange'
     | 'fk_leaf_value_unanchored'
     | 'fk_leaf_value_ambiguous'
-    | 'baseline_id_invalid'
   readonly hint: string
 }
 
@@ -199,9 +198,11 @@ const fkIdShapeOf = (id: string): string =>
 
 /**
  * The victim FK id the bindings resolved is one the kernel's `isValidBaselineObjectId` (its own `baseline_id_invalid`
- * gate) can never accept: settle that certain rejection before the kernel runs, under the kernel's code, naming the
- * refusing rule (`baselineIdIneligibility`), the id's masked shape and the anchor step, so the next round changes the
- * id source instead of re-sending the same binding.
+ * gate) can never accept: settle that certain rejection before the kernel runs, naming the refusing rule
+ * (`baselineIdIneligibility`), the id's masked shape and the anchor step, so the next round changes the id source
+ * instead of re-sending the same binding. Settled as the inconclusive host code `fk_leaf_value_unanchored` (the leaf is
+ * not anchored to a kernel-eligible victim object), never the kernel's refuting `baseline_id_invalid`: a host pre-check
+ * never refutes the target.
  */
 function ineligibleFkIdRejection(
   victimFkId: string,
@@ -211,7 +212,7 @@ function ineligibleFkIdRejection(
 ): SecondaryFkBindingRejection {
   const rule = baselineIdIneligibility(victimFkId) ?? 'numeric_id_ineligible'
   return {
-    reasonCode: 'baseline_id_invalid',
+    reasonCode: 'fk_leaf_value_unanchored',
     hint:
       `secondary_fk_id_ineligible: the victim FK id at fkLeafPath /${fkLeafPath.join('/')} ` +
       `(${fkIdShapeOf(victimFkId)}, returned by #${exchanges.indexOf(anchor) + 1} ${anchor.actorPersona}) is ` +

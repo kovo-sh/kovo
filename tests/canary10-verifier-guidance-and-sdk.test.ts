@@ -8,7 +8,7 @@
  *   - `probe_target_object_mismatch` with the canary already in the probe response names the bound id to address, or
  *     the step whose id the probe used.
  *   - `secondary_fk_write` refuses an FK id the kernel's baseline-id gate can never accept BEFORE the kernel, under the
- *     kernel's own `baseline_id_invalid` code, naming the refusing rule and the masked id shape.
+ *     inconclusive host code `fk_leaf_value_unanchored` (never refuting), naming the refusing rule and the masked id shape.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -232,10 +232,10 @@ describe('secondary_fk_write: ineligible FK id refused before the kernel', () =>
     })
   }
 
-  it('a small integer FK id names the rule and masked shape under baseline_id_invalid', () => {
+  it('a small integer FK id names the rule and masked shape (inconclusive, never refuting)', () => {
     const r = plan(42)
     assert.ok(!('probe' in r), JSON.stringify(r))
-    assert.equal(r.reasonCode, 'baseline_id_invalid')
+    assert.equal(r.reasonCode, 'fk_leaf_value_unanchored')
     assert.match(
       r.hint,
       /secondary_fk_id_ineligible: the victim FK id at fkLeafPath \/project_id \(digits\(2\), returned by #1 org_a\) is numeric_id_ineligible/,
