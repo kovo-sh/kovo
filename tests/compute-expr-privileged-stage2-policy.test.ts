@@ -80,34 +80,40 @@ describe('compute_expr privileged-actor Stage-2 policy corpus pins (@kernel)', (
   })
 })
 
-const REVIEW_ID = 'r305-fp-compute-expr-privileged-stored-login-sink'
-const review = JSON.parse(
-  readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${REVIEW_ID}.json`), 'utf8'),
-) as PolicyCase
+// R3-05 review cases; BH85: the lower replay must bind the probe's decoded operation (Next-Action / origin variants).
+const REVIEW_IDS = [
+  'r305-fp-compute-expr-privileged-stored-login-sink',
+  'bh85-compute-expr-privileged-replay-operation-binding-fp',
+]
+for (const REVIEW_ID of REVIEW_IDS) {
+  const review = JSON.parse(
+    readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${REVIEW_ID}.json`), 'utf8'),
+  ) as PolicyCase
 
-describe('compute_expr privileged-actor R3-05 review near-miss pins (@kernel)', () => {
-  it('is a rejecting FP case with stored-mode FP pins and a confirming twin', () => {
-    assert.equal(review.id, REVIEW_ID)
-    assert.equal(review.side, 'fp')
-    assert.equal(review.expected.confirmed, false)
-    assert.deepEqual(review.covers.files, ['src/server/kernel/oracles/compute-expr.ts'])
-    const fp = review.kernelPins.filter(p => p.side === 'fp')
-    assert.ok(
-      fp.some(p => p.input.mode === 'stored') && fp.every(p => p.expected.reasonCode === CODE),
-    )
-    assert.ok(review.kernelPins.some(p => p.side === 'tp'))
-  })
-
-  for (const p of review.kernelPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateComputeExprOracle(p.input)
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      if (p.side === 'fp')
-        assert.equal(v.witnessExchangeId, p.input.actorBoundary?.lowerReplay?.exchange.exchangeId)
+  describe(`compute_expr privileged-actor R3-05 review near-miss pins ${REVIEW_ID} (@kernel)`, () => {
+    it('is a rejecting FP case with stored-mode FP pins and a confirming twin', () => {
+      assert.equal(review.id, REVIEW_ID)
+      assert.equal(review.side, 'fp')
+      assert.equal(review.expected.confirmed, false)
+      assert.deepEqual(review.covers.files, ['src/server/kernel/oracles/compute-expr.ts'])
+      const fp = review.kernelPins.filter(p => p.side === 'fp')
+      assert.ok(
+        fp.some(p => p.input.mode === 'stored') && fp.every(p => p.expected.reasonCode === CODE),
+      )
+      assert.ok(review.kernelPins.some(p => p.side === 'tp'))
     })
-  }
-})
+
+    for (const p of review.kernelPins) {
+      it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
+        const v = evaluateComputeExprOracle(p.input)
+        assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
+        assert.equal(v.confirmed, p.expected.confirmed, p.id)
+        if (p.side === 'fp')
+          assert.equal(v.witnessExchangeId, p.input.actorBoundary?.lowerReplay?.exchange.exchangeId)
+      })
+    }
+  })
+}
 
 const disposers: Array<() => unknown> = []
 after(async () => {

@@ -748,7 +748,10 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   return verdict('confirmed', B.evalExchange.exchangeId, vc)
 }
 
-/** Same origin, method and request target / body planes (credential headers differ by persona by design). */
+/**
+ * Same origin, method and request target / body planes (credential headers differ by persona by design), and the
+ * replay binds the probe's decoded operation through the evidence-binding layer (an opaque or re-decoded op never binds).
+ */
 function sameRequestPayload(a: ComputeExprExchange, b: ComputeExprExchange): boolean {
   const origin = normOrigin(a)
   const [pa, pb] = [requestPlanes(a).slice(0, 3), requestPlanes(b).slice(0, 3)]
@@ -756,7 +759,8 @@ function sameRequestPayload(a: ComputeExprExchange, b: ComputeExprExchange): boo
     origin !== null &&
     origin === normOrigin(b) &&
     a.method.trim().toUpperCase() === b.method.trim().toUpperCase() &&
-    pa.every((plane, i) => plane === pb[i])
+    pa.every((plane, i) => plane === pb[i]) &&
+    operationBinding(a, [b]).bound
   )
 }
 
