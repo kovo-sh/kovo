@@ -35,7 +35,7 @@ import {
   phpStructuralAnchorHits,
   isPhpSource,
 } from './cam-guard-php-structural.ts'
-import { phpPredicateRoles, roleConditionBypassable } from './policy-model-extractor.ts'
+import { roleConditionBypassable } from './policy-model-extractor.ts'
 import {
   hasAnyDenyExit,
   isFalsy,
@@ -602,9 +602,7 @@ export function verifyCamGuardAnchor(
     const policy = opts.policyContext?.() ?? repoPolicyContextOf(realRoot)
     const php = isPhpSource(relPath)
     const anchor = { policy, relPath, source, line, operationKey: opKey }
-    const structural = php
-      ? phpStructuralAnchorHits({ ...anchor, rolesOf: phpPredicateRoles })
-      : null
+    const structural = php ? phpStructuralAnchorHits(anchor) : null
     if (structural?.kind === 'rejected') return fail(structural.reason)
     const poly = structural?.kind === 'hits' ? structural : polyglotGuardHits(anchor)
     if (poly.kind === 'none') return fail(poly.reason)

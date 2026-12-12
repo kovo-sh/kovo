@@ -4,8 +4,8 @@
  * entrypoint scope, its receiver is session-traced (or a free predicate whose in-repo body reads the session), its
  * predicate reads literal arguments only (else `entity_binding_guard`), its consequent exits (natively, or through calls
  * whose every in-repo declaration always exits), and its enclosing request-parameter dispatch branches are selected
- * by the probed operation key's query (else `operation_unbound`). The role is the one the predicate's name attests
- * through the extractor's role ladder, else the predicate member itself as an OPAQUE capability token.
+ * by the probed operation key's query (else `operation_unbound`). The role is the predicate member itself as an OPAQUE
+ * token (`isAdministrator` -> `isadministrator`): a member name is never mapped onto a role vocabulary.
  */
 import type { RepoPolicyContext } from './cam-guard-polyglot-linkage.ts'
 import { opaqueRole } from './cam-guard-role-operands.ts'
@@ -49,8 +49,6 @@ export interface PhpAnchorCtx {
   readonly source: string
   readonly line: number
   readonly operationKey: string
-  /** Roles a predicate member name attests on the extractor's role ladder (`isAdministrator` -> `admin`). */
-  readonly rolesOf: (member: string) => readonly string[]
 }
 
 const PHP_EXT_RE = /\.php$/i
@@ -106,12 +104,10 @@ export function phpStructuralAnchorHits(ctx: PhpAnchorCtx): PhpStructuralOutcome
     return { kind: 'rejected', reason: 'no_role_guard_ast' }
   if (!phpDispatchServes(g.dispatch, ctx.operationKey))
     return { kind: 'rejected', reason: 'operation_unbound' }
-  const attested = ctx.rolesOf(g.member)
-  const opaque = opaqueRole(g.member)
-  const roles = attested.length > 0 ? attested : opaque === undefined ? [] : [opaque]
-  if (roles.length === 0) return { kind: 'rejected', reason: 'no_role_guard_ast' }
+  const role = opaqueRole(g.member)
+  if (role === undefined) return { kind: 'rejected', reason: 'no_role_guard_ast' }
   const hit = {
-    roles,
+    roles: [role],
     line: g.line,
     pattern: g.text,
     symbol: g.receiver ?? g.member,
