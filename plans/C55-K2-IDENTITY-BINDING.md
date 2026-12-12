@@ -144,3 +144,23 @@ rejects the follow (binding-route wordlist). Two ways to resolve it (human / ker
   `tests/parity/golden-oss-transcripts/**`).
 - Find a host-attested witness that the attacker credential's own scope changed (for example a host re-attested tenant
   on R).
+
+## R3-05 review #5: nested self-read item displaced by a follow / open join (closes the residual above)
+
+The reviewer confirmed the open residual: a cross-tenant follow carrying a client mutation id over a tenant-labelled
+nested feed item, and a victim flag-only open-join / public-visibility write before the control followed by an opaque
+attacker reference, both confirmed through the nested branch while main rejects both. Pin (reviewer):
+`r305-c55k2-tenant-labelled-feed-item-follow-fp`.
+
+Resolution (the first option above): `identityDisplaced` only reads the self-read root; the nested recursion and the
+attested-tenant-swap gate are deleted. Any nested object holding c fails closed at `binding_not_identity_flow`, at any
+depth, with or without an attested tenant swap. Author pin: `r305-c55k2-nested-self-read-item-fails-closed-fp`. It covers
+a follow naming a victim address shown on the mint wire, an untraced DNS-name claim over a nested workspace envelope, and
+a swap two levels deep, plus a root TP twin. The former nested TP twin of
+`r305-c55k2-nested-self-envelope-unattested-swap-fp` now expects a rejection, and that pin gains a root TP twin.
+
+Verdict flip: golden `domain-claim-cross-org-join-tp` shows the victim workspace only in a `{workspace: {...}}`
+envelope, so it fails closed (`binding_not_identity_flow`). Its ledger entry returns to `requiredPrimitive: K4` with S4
+blocking (`kernelReady` 25 -> 24), and its clean twin still rejects at `binding_not_successful`. It can be promoted again
+once a host-attested witness exists that the attacker credential's own scope changed (for example a host re-attested
+tenant on R).

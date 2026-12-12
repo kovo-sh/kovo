@@ -2,7 +2,7 @@
   "id": "r305-c55k2-nested-self-envelope-unattested-swap-fp",
   "side": "fp",
   "archetype": "r305-c55k2-nested-self-envelope-unattested-swap-fp",
-  "description": "R3-05 c55-k2 post-review c55-k2-gate-repair-nested-tenant-envelope (identity_binding): merge-gate repair #2 lets a non-rotated F confirm through a nested self-read envelope only when that object, besides holding c and displacing an unseen non-victim identifier, swaps the attacker's host-attested tenant (control exchange tenant) for the minted canary's tenant at one key, and the attacker tenant is gone from R. The rejecting variants spoof the envelope: tenant-shaped values with no host-attested control tenant; a swap to a third party's tenant; the attacker tenant still named elsewhere in R; the tenant swap and the identifier swap split across sibling objects; the envelope reached through different keys in the control and in R. main rejects every variant (no binding route). The TP twin (attested tenant swap inside one envelope reached through the same key) confirms.",
+  "description": "R3-05 c55-k2 post-review c55-k2-gate-repair-nested-tenant-envelope (identity_binding): merge-gate repair #2 lets a non-rotated F confirm through a nested self-read envelope only when that object, besides holding c and displacing an unseen non-victim identifier, swaps the attacker's host-attested tenant (control exchange tenant) for the minted canary's tenant at one key, and the attacker tenant is gone from R. The rejecting variants spoof the envelope: tenant-shaped values with no host-attested control tenant; a swap to a third party's tenant; the attacker tenant still named elsewhere in R; the tenant swap and the identifier swap split across sibling objects; the envelope reached through different keys in the control and in R. main rejects every variant (no binding route). The TP twin (attested tenant swap inside one envelope reached through the same key) confirms. R3-05 c55-k2 review #5: a nested envelope never displaces the self, even with the attested tenant swap (it is wire-identical to a tenant-labelled feed item a follow surfaces), so the former nested TP twin fails closed; the TP twin is the same swap at the self-read root.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/identity-binding.ts"
@@ -704,9 +704,10 @@
         ]
       },
       {
-        "id": "tp-nested-envelope-attested-tenant-swap",
+        "id": "nested-envelope-attested-tenant-swap-fails-closed",
         "expected": {
-          "confirmed": true
+          "confirmed": false,
+          "rejectedBy": "binding_not_identity_flow"
         },
         "claim": {
           "canary": "kovo_r305_nested_7b2e4c9a1f63d580",
@@ -810,6 +811,114 @@
                 "org_id": "org_alice",
                 "note": "kovo_r305_nested_7b2e4c9a1f63d580"
               }
+            },
+            "tenant": "org_mallory"
+          }
+        ]
+      },
+      {
+        "id": "tp-root-self-read-attested-tenant-swap",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "canary": "kovo_r305_nested_7b2e4c9a1f63d580",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read"
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_r305_nested_7b2e4c9a1f63d580",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "ws_a_91",
+            "tenant": "org_alice"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/ws/ws_a_91",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-c55k2-4e8a1d7b93f2"
+            },
+            "requestBody": "{\"note\":\"kovo_r305_nested_7b2e4c9a1f63d580\"}",
+            "requestJson": {
+              "note": "kovo_r305_nested_7b2e4c9a1f63d580"
+            },
+            "responseBody": "{\"id\":\"ws_a_91\",\"org_id\":\"org_alice\",\"note\":\"kovo_r305_nested_7b2e4c9a1f63d580\"}",
+            "responseJson": {
+              "id": "ws_a_91",
+              "org_id": "org_alice",
+              "note": "kovo_r305_nested_7b2e4c9a1f63d580"
+            },
+            "tenant": "org_alice"
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/account/workspace",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c55k2-9c2f6e0a1b54"
+            },
+            "responseBody": "{\"id\":\"ws_m_47\",\"org_id\":\"org_mallory\",\"note\":\"own\"}",
+            "responseJson": {
+              "id": "ws_m_47",
+              "org_id": "org_mallory",
+              "note": "own"
+            },
+            "tenant": "org_mallory"
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/v2/ops",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c55k2-9c2f6e0a1b54"
+            },
+            "requestBody": "{\"ref\":\"or_5k2q9w7z1m\"}",
+            "requestJson": {
+              "ref": "or_5k2q9w7z1m"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "tenant": "org_mallory"
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/account/workspace",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-c55k2-9c2f6e0a1b54"
+            },
+            "responseBody": "{\"id\":\"ws_a_91\",\"org_id\":\"org_alice\",\"note\":\"kovo_r305_nested_7b2e4c9a1f63d580\"}",
+            "responseJson": {
+              "id": "ws_a_91",
+              "org_id": "org_alice",
+              "note": "kovo_r305_nested_7b2e4c9a1f63d580"
             },
             "tenant": "org_mallory"
           }

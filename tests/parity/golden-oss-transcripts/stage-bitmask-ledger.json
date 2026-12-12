@@ -568,10 +568,11 @@
       "severity": "high",
       "blockingStages": [
         "S1",
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 3,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K4",
       "hasFixture": true
     },
     {

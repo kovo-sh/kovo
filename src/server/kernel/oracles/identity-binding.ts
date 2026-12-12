@@ -300,10 +300,9 @@ function namesVictim(ex: FactExchange, idents: ReadonlySet<string>): boolean {
  * client nonce, tag or out-of-band-known address of a followed principal, and a visibility grant (follow, subscribe,
  * join) only adds the victim's content to R. A binding swaps the self: R's root object holds c and, at an identifier key
  * (IDENT_KEYS / `*id`), a victim identifier where the pre-F control's root held a different non-empty value that is no
- * victim identifier, is gone from R, and appears on no non-attacker exchange. C55-K2 merge-gate repair: a nested object
- * reached from both roots through the same object keys (`{workspace: {...}}` envelope) qualifies only if it also
- * displaces the attacker's host-attested tenant with the victim's at one key, and that tenant is gone from R; a nested
- * feed item (latest post) carries no attested tenant swap. */
+ * victim identifier, is gone from R, and appears on no non-attacker exchange. R3-05 c55-k2 review #5: root only. A nested
+ * object (`{workspace: {...}}` envelope or a `{latest: {...}}` feed item) is wire-identical to a tenant-labelled item a
+ * follow or a victim-opened join surfaces, even with an attested tenant swap, so it never displaces the self. */
 function identityDisplaced(
   graph: EvidenceFactGraph,
   ctl: FactExchange,
@@ -311,63 +310,34 @@ function identityDisplaced(
   idents: ReadonlySet<string>,
   c: string,
   attacker: string,
-  victimTenant: string | null,
 ): boolean {
   const leaf = (v: unknown): string =>
     typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''
   const rText = responseText(r)
   const foreign = graph.exchanges.filter(x => x.canonicalActor !== attacker)
-  const ownTenant = (ctl.tenant ?? '').trim(),
-    vicTenant = (victimTenant ?? '').trim()
-  const tenantSwapped = (
-    b: Readonly<Record<string, unknown>>,
-    a: Readonly<Record<string, unknown>>,
-  ) =>
-    ownTenant.length >= MIN_IDENT_LEN &&
-    vicTenant.length >= MIN_IDENT_LEN &&
-    ownTenant !== vicTenant &&
-    !rText.includes(ownTenant) &&
-    Object.entries(a).some(([k, v]) => leaf(v) === vicTenant && leaf(b[k]) === ownTenant)
-  const displaced = (
-    b: Readonly<Record<string, unknown>>,
-    a: Readonly<Record<string, unknown>>,
-    depth: number,
-  ): boolean => {
-    if (depth > MAX_DEPTH) return false
-    const here =
-      Object.values(a).some(v => v === c) &&
-      (depth === 0 || tenantSwapped(b, a)) &&
-      Object.entries(a).some(([k, v]) => {
-        const kn = keyNorm(k),
-          now = leaf(v),
-          was = leaf(b[k])
-        return (
-          (IDENT_KEYS.has(kn) || kn.endsWith('id')) &&
-          now.length >= MIN_IDENT_LEN &&
-          now !== c &&
-          idents.has(now) &&
-          was.length >= MIN_IDENT_LEN &&
-          was !== now &&
-          !idents.has(was) &&
-          !rText.includes(was) &&
-          !foreign.some(x =>
-            `${x.pathAndQuery}\n${reqBody(x)}\n${serialize(x.requestHeaders)}\n${responseText(x)}`.includes(
-              was,
-            ),
-          )
-        )
-      })
+  const b = ctl.responseJson,
+    a = r.responseJson
+  if (!isRec(b) || !isRec(a) || !Object.values(a).some(v => v === c)) return false
+  return Object.entries(a).some(([k, v]) => {
+    const kn = keyNorm(k),
+      now = leaf(v),
+      was = leaf(b[k])
     return (
-      here ||
-      Object.entries(a).some(([k, v]) => {
-        const w = b[k]
-        return isRec(v) && isRec(w) && displaced(w, v, depth + 1)
-      })
+      (IDENT_KEYS.has(kn) || kn.endsWith('id')) &&
+      now.length >= MIN_IDENT_LEN &&
+      now !== c &&
+      idents.has(now) &&
+      was.length >= MIN_IDENT_LEN &&
+      was !== now &&
+      !idents.has(was) &&
+      !rText.includes(was) &&
+      !foreign.some(x =>
+        `${x.pathAndQuery}\n${reqBody(x)}\n${serialize(x.requestHeaders)}\n${responseText(x)}`.includes(
+          was,
+        ),
+      )
     )
-  }
-  const before = ctl.responseJson,
-    after = r.responseJson
-  return isRec(before) && isRec(after) && displaced(before, after, 0)
+  })
 }
 /** Host-ledger setup: `ex` is the recorded mint exchange of a host-minted canary that its own actor sent. */
 const hostMinted = (graph: EvidenceFactGraph, ex: FactExchange): boolean =>
@@ -646,10 +616,7 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   // victim's content (R3-05 c55-k2 reviews #1, #2). Last, so every consent / hand-off veto keeps its code.
   if (
     !rotated &&
-    !(
-      untracedArtifact(graph, f) &&
-      identityDisplaced(graph, ctl, r, idents, c, attacker, mint.tenant)
-    )
+    !(untracedArtifact(graph, f) && identityDisplaced(graph, ctl, r, idents, c, attacker))
   )
     return reject(
       'binding_not_identity_flow',

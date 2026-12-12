@@ -150,8 +150,12 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
     })
     expectReject(ib([mintEx(), seen, claim(), readEx()]), 'binding_not_identity_flow')
   })
-  test('nested self envelope binds only when it also swaps the attested attacker tenant for the victim tenant', () => {
-    const run = (ctlWs: Record<string, unknown>, readWs: Record<string, unknown>) =>
+  test('only the root self-read displaces: a nested envelope fails closed even with an attested tenant swap', () => {
+    const run = (
+      ctlWs: Record<string, unknown>,
+      readWs: Record<string, unknown>,
+      wrap: (o: Record<string, unknown>) => Record<string, unknown> = o => ({ workspace: o }),
+    ) =>
       evaluateIdentityBindingOracle({
         graph: buildEvidenceFactGraph({
           exchanges: [
@@ -170,24 +174,15 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
               },
               { tenant: 'org_alice' },
             ),
-            ex(
-              'ctl',
-              2,
-              'mallory',
-              'GET',
-              '/account/ws',
-              200,
-              undefined,
-              { workspace: ctlWs },
-              {
-                tenant: 'org_mallory',
-              },
-            ),
+            ex('ctl', 2, 'mallory', 'GET', '/account/ws', 200, undefined, wrap(ctlWs), {
+              tenant: 'org_mallory',
+            }),
             bindEx({ tenant: 'org_mallory' }),
             readEx({
               pathAndQuery: '/account/ws',
               tenant: 'org_mallory',
-              responseJson: { workspace: readWs },
+              responseJson: wrap(readWs),
+              responseBody: JSON.stringify(wrap(readWs)),
             }),
           ],
           mintedCanaries: [{ ...MINT, objectId: 'ws_a_91', tenant: 'org_alice' }],
@@ -195,16 +190,23 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
         claim: CLAIM,
       })
     const own = { id: 'ws_m_47', org_id: 'org_mallory', note: 'own' }
-    const res = run(own, { id: 'ws_a_91', org_id: 'org_alice', note: C })
+    const vic = { id: 'ws_a_91', org_id: 'org_alice', note: C }
+    // R3-05 c55-k2 review #5: the root swap confirms; the same swap nested (envelope or feed item, any depth) is
+    // wire-identical to a tenant-labelled item a follow or a victim-opened join surfaces, so it fails closed.
+    const res = run(own, vic, o => o)
     assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
-    // Nested feed-item swap without the attested tenant swap stays content-only.
+    expectReject(run(own, vic), 'binding_not_identity_flow')
     expectReject(
-      run({ id: 'ws_m_47', note: 'own' }, { id: 'ws_a_91', note: C }),
+      run(own, vic, o => ({ latest: o })),
       'binding_not_identity_flow',
     )
-    // The attacker tenant still named elsewhere in R: the self was not displaced.
     expectReject(
-      run(own, { id: 'ws_a_91', org_id: 'org_alice', note: C, via: 'org_mallory' }),
+      run(own, vic, o => ({ home: { workspace: o } })),
+      'binding_not_identity_flow',
+    )
+    // The attacker identifier and tenant still named elsewhere in R: the self was not displaced.
+    expectReject(
+      run(own, { ...vic, via: ['ws_m_47', 'org_mallory'] }, o => o),
       'binding_not_identity_flow',
     )
   })
@@ -357,6 +359,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-identity-binding-argument-free-accept-fp',
     'r305-c55k2-nested-self-envelope-unattested-swap-fp',
     'r305-c55k2-tenant-labelled-feed-item-follow-fp',
+    'r305-c55k2-nested-self-read-item-fails-closed-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(
