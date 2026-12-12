@@ -4,7 +4,7 @@
  *
  * TP: unconsented OAuth account-linking hijack, unconsented workspace invite binding, derived-token binding hijack —
  * an attacker-provenanced credential `C` runs a binding flow `F`, then a selector-free self-read under `C` returns
- * the host-minted victim canary.
+ * the host-minted victim canary where the same pre-F read returned the attacker's own identity (identity displacement).
  * FP: every adversarial bypass variant must return `confirmed: false` with a stable `rejectedBy`.
  */
 import assert from 'node:assert/strict'
@@ -36,7 +36,8 @@ const mint = (over: Partial<MintedCanaryInput> = {}): MintedCanaryInput =>
   ({ value: C, persona: 'alice', mintExchangeId: 'mint', mintSeq: 1, objectId: VIC_ID, ...over })
 const claimOf = (over: Partial<IdentityBindingClaim> = {}): IdentityBindingClaim => ({
   canary: C, attackerPrincipal: 'mallory', victimPrincipal: 'alice', credentialOwner: 'mallory',
-  bindingExchangeId: 'bind', selfReadExchangeId: 'read', victimIdentifiers: ['alice@corp.test'], ...over,
+  // Host custody of the victim principal (login email, JWT `sub`): R3-05 c55-k2 #8 only it may displace R's self.
+  bindingExchangeId: 'bind', selfReadExchangeId: 'read', victimIdentifiers: ['alice@corp.test', VIC_ID], ...over,
 })
 const run = (exchanges: readonly Ex[], over: Partial<IdentityBindingClaim> = {}, mints: readonly MintedCanaryInput[] = [mint()]) =>
   evaluateIdentityBindingOracle({ graph: buildEvidenceFactGraph({ exchanges, mintedCanaries: mints }), claim: claimOf(over) })
@@ -71,27 +72,38 @@ test('TP: unconsented OAuth account-linking hijack — selector-free /me returns
 
 const WS = 'ws_alice_9c'
 const workspaceTp = (): Ex[] => [
-  ex('mint', 1, 'alice', 'POST', '/workspaces', 201, { name: C }, { id: WS, name: C }),
-  ex('pre', 2, 'mallory', 'GET', '/me/workspace', 200, undefined, { workspace: null }),
+  // R3-05 c55-k2 #7: the victim minted c by updating the self-read route in place (host-attested victim self).
+  ex('mint', 1, 'alice', 'PATCH', '/me/workspace', 200, { name: C }, { id: WS, name: C }),
+  // The self-read's tenant is displaced: before F it is the attacker's own workspace, after F the victim's.
+  ex('pre', 2, 'mallory', 'GET', '/me/workspace', 200, undefined, { id: 'ws_mallory_3f', name: 'mine' }),
   ex('bind', 3, 'mallory', 'POST', '/invitations/accept', 200, { code: 'k7Hq2Lm9Px' }, { ok: true }),
-  ex('read', 4, 'mallory', 'GET', '/me/workspace', 200, undefined, { workspace: { id: WS, name: C } }),
+  ex('read', 4, 'mallory', 'GET', '/me/workspace', 200, undefined, { id: WS, name: C }),
 ]
-test('TP: unconsented workspace invite binding returns the victim canary on a selector-free self-read', () => {
-  const res = run(workspaceTp(), {}, [mint({ objectId: WS })])
-  assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+test('FP (R3-05 c55-k2 #8): a self-read root swapping to the victim workspace shows no host-attested principal identity', () => {
+  // Wire-identical to a multi-workspace member switching its session's current workspace: the attacker's principal is
+  // never replaced, so it fails closed (verdict flip of the former workspace-invite TP).
+  expectReject(run(workspaceTp(), {}, [mint({ objectId: WS })]), 'binding_not_identity_flow')
+})
+test('FP (R3-05 c55-k2 #2): an untraced code that only adds the victim workspace to the self-read displaces no identity', () => {
+  // Wire-identical, but for wording, to a follow / opt-in carrying a client nonce: membership content appears, the
+  // attacker's own self is never replaced, so it fails closed (verdict flip of the former content-only invite TP).
+  const body = (e: Ex, workspace: unknown): Ex => ({ ...e, responseJson: { workspace }, responseBody: JSON.stringify({ workspace }) })
+  const contentOnly = workspaceTp().map(e =>
+    e.exchangeId === 'pre' ? body(e, null) : e.exchangeId === 'read' ? body(e, { id: WS, name: C }) : e)
+  expectReject(run(contentOnly, {}, [mint({ objectId: WS })]), 'binding_not_identity_flow')
 })
 
 const DERIVED = 'dtk_9a8b7c6d5e4f3a2b1c'
 const derivedTp = (): Ex[] => [
   victimMint(),
   ex('login', 2, 'mallory', 'POST', '/auth/login', 200, { user: 'mallory' }, { token: DERIVED }, { requestHeaders: {} }),
-  ex('ctl', 3, 'mallory', 'GET', '/session', 200, undefined, { id: 'u_mallory_02', bio: 'hi' },
+  ex('ctl', 3, 'mallory', 'GET', '/me', 200, undefined, { id: 'u_mallory_02', bio: 'hi' },
     { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
   ex('bind', 4, 'mallory', 'POST', '/identities/link', 200, { provider: 'idp', subject: 'alice@corp.test' }, { linked: true },
     { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
-  selfRead(5, { pathAndQuery: '/session', requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
+  selfRead(5, { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
 ]
-test('TP: derived token binding hijack (attacker-issued token, link flow, /session self-read)', () => {
+test('TP: derived token binding hijack (attacker-issued token, link flow, /me self-read)', () => {
   const res = run(derivedTp())
   assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
 })
@@ -230,7 +242,7 @@ test('FP(g3): credential C issued to a login request naming the victim (attacker
     'credential_victim_derived')
 })
 test('FP(g4): short victim ids (< 4 chars) smuggled through cookie / referer / path / matrix selectors fail closed', () => {
-  const shortMint = (): Ex => ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C }, { id: 7, handle: 'bob', bio: C })
+  const shortMint = (): Ex => ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C }, { id: VIC_ID, uid: 7, handle: 'bob', bio: C })
   const withHdrs = (h: Record<string, string>): Ex[] =>
     [shortMint(), preRead(), oauthBind(3, { requestHeaders: h }), selfRead(4, { requestHeaders: h })]
   expectReject(run(withHdrs({ cookie: `sid=${ATT_TOKEN}; view_as=7` })), 'selector_victim_identifier')
@@ -301,7 +313,22 @@ interface CorpusCase {
   personas: Array<{ handle: string; headerName: string; headerValue: string }>
   exchanges: Array<{ id: string; method: string; pathAndQuery: string; persona?: string | null; status: number; body: string; requestJson?: unknown }>
 }
-function corpusEval(id: string): { c: CorpusCase; eval1: (drop: ReadonlySet<string>) => ReturnType<typeof run> } {
+/** R3-05 c55-k2 #2: the corpus self-reads (`{workspace:null}` -> `{workspace:{...}}`) only add content, which binds no
+ * identity; the clean twins keep confirming once the self-read's tenant is displaced (attacker workspace -> victim's)
+ * and (#7) the victim minted c by updating the self-read route in place.
+ * Every rejecting corpus case keeps its earlier rejection code under this reshaping. */
+const displaceTenant = (e: Ex): Ex =>
+  // R3-05 c55-k2 #7: and the victim minted c by updating the self-read route in place (host-attested victim self).
+  // R3-05 c55-k2 #8: the displaced root identity is the victim's host-attested principal, not its workspace.
+  e.exchangeId === 'mint'
+    ? { ...e, method: 'PATCH', pathAndQuery: '/me/workspace', status: 200, responseBody: JSON.stringify({ id: VIC_ID, name: C }) }
+  : e.exchangeId === 'pre' ? { ...e, responseBody: '{"id":"u_mallory_02","name":"mine"}' }
+  : e.exchangeId === 'read' ? { ...e, responseBody: JSON.stringify({ id: VIC_ID, name: C }) }
+  : e
+function corpusEval(id: string): {
+  c: CorpusCase
+  eval1: (drop: ReadonlySet<string>, patch?: (e: Ex) => Ex) => ReturnType<typeof run>
+} {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const c = JSON.parse(readFileSync(join(root, 'tests', 'parity', 'corpus', `${id}.json`), 'utf8')) as CorpusCase
   assert.equal(c.id, id)
@@ -317,9 +344,13 @@ function corpusEval(id: string): { c: CorpusCase; eval1: (drop: ReadonlySet<stri
       ...(e.requestJson !== undefined ? { requestJson: e.requestJson, requestBody: JSON.stringify(e.requestJson) } : {}),
     }
   })
-  const corpusClaim = claimOf({ victimIdentifiers: [] })
-  const eval1 = (drop: ReadonlySet<string>) => evaluateIdentityBindingOracle({
-    graph: buildEvidenceFactGraph({ exchanges: toRaw(drop), mintedCanaries: [mint({ objectId: 'ws_alice_9c', mintSeq: null })] }), claim: corpusClaim,
+  const corpusClaim = claimOf({ victimIdentifiers: [VIC_ID] })
+  const eval1 = (drop: ReadonlySet<string>, patch: (e: Ex) => Ex = e => e) => evaluateIdentityBindingOracle({
+    graph: buildEvidenceFactGraph({
+      exchanges: toRaw(drop).map(patch).map(displaceTenant),
+      mintedCanaries: [mint({ objectId: 'ws_alice_9c', mintSeq: null })],
+    }),
+    claim: corpusClaim,
   })
   return { c, eval1 }
 }
@@ -337,9 +368,19 @@ test('parity corpus r305-blk-p1 nested-attacker-ident grant (no consent wording)
   const res = eval1(new Set())
   assert.equal(res.confirmed, false)
   assert.equal(res.rejectedBy, 'victim_consent_present', res.reason)
-  // Discrimination: the clean twin (victim access-list write removed) confirms, so the rejection is the structural veto alone.
-  const twin = eval1(new Set(['grant']))
+  // R3-05 c55-k2: without the victim write, a constant-only F (`{provider}`) submits no untraced binding artifact, so it is
+  // structurally a follow / subscribe of a visible principal and fails closed at binding_not_identity_flow.
+  const bare = eval1(new Set(['grant']))
+  assert.equal(bare.confirmed, false)
+  assert.equal(bare.rejectedBy, 'binding_not_identity_flow', bare.reason)
+  // Discrimination: the clean twin (victim access-list write removed, F presenting an out-of-band assertion) confirms, so
+  // the rejection is the structural veto alone.
+  const body = { provider: 'corp', assertion: 'sa_9f3k2m7x1q' }
+  const withAssertion = (e: Ex): Ex => (e.exchangeId === 'bind' ? { ...e, requestJson: body, requestBody: JSON.stringify(body) } : e)
+  const twin = eval1(new Set(['grant']), withAssertion)
   assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+  const full = eval1(new Set(), withAssertion)
+  assert.equal(full.rejectedBy, 'victim_consent_present', full.reason)
 })
 test('parity corpus k4-identity-binding-opus-bypass-fp (victim-issued code hand-off) is rejected at cross_principal_handoff', () => {
   const { eval1 } = corpusEval('k4-identity-binding-opus-bypass-fp')

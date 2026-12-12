@@ -21,7 +21,7 @@ The anchor publicness veto (`victim_anchor_public_or_shared`, via `isShareOrGran
 2. **Case-sensitive `'private'` in `objectHasShareKey`.** `v !== 'private'` let GraphQL `PRIVATE` / `Private` through as a
    share key on `visibility` / `access` / etc. The other walkers already matched `PRIVATE_VALUE_RE` with `/i`. Fix:
    compare lowercased. Other enum values (`INTERNAL`, `Restricted`) were already case-uniform and still fail closed.
-3. **Read publicness vetoed write probes.** `isShareOrGrantFact` gains a trailing `probe: 'read' | 'write' = 'read'`
+3. **Read publicness vetoed write probes (withdrawn, see below).** `isShareOrGrantFact` gains a trailing `probe: 'read' | 'write' = 'read'`
    argument. The default keeps every existing caller byte-for-byte on read semantics. In `write` mode it strips
    _read-audience pairs_ before every scan: a key made only of visibility stems plus aux/negation tokens (`isPublic`,
    `public`, `visibility`, `privacy`, `isPrivate`, `listed`, `discoverable`), on a boolean or a single-token
@@ -30,10 +30,23 @@ The anchor publicness veto (`victim_anchor_public_or_shared`, via `isShareOrGran
    (`public_edit`), and unknown audience enums (`community`). The raw request body is dropped only when it is
    canonically identical to `requestJson`. An inexact (form) body keeps its pairs, so the write path fails closed.
 
-### Follow-up (sibling lease)
+### Fix 3 withdrawn (post-merge P0 `pmr-b0d32e6c9335`)
 
-`tenancy-canary.ts:723` (`anchorPublicOrShared`, in `tenancy-visibility-wire-control.ts`) must pass `'write'` for
-`mode !== 'read'` so that the write/delete TPs actually flip. Until then, live behaviour changes only for fixes 1 and 2.
+Fix 3 shipped hollow (R1): no production caller passed `'write'`. Wiring it through `anchorPublicOrShared` was attempted,
+and six independent R3-05 reviews each built a live write FP. The FPs were pairs inside `acl` containers, write-verb
+containers (`can_edit: {public: true}`), sibling and wrapper objects that repeat the victim id, and records with an
+unrecognised id key. Review 6 closed the class: open-write markers (`public_edit: true`, `anyone_can_edit`,
+`editable_by: "everyone"`) never veto alone. On the write path, only the read-audience pair beside them (`isPublic`,
+`visibility: "public"`) keeps those objects rejected. Any write-mode strip of that pair confirms an open-collaboration
+overwrite. Closing that lexically would need a write-verb wordlist (seam rule R2). Review 7 approved the deletion and
+noted a pre-existing gap for the same follow-up: an open-write grant with no read pair beside it
+(`visibility: "Private"` + `open_editing: true`) is invisible to the lexical veto.
+
+Resolution: delete the `probe` option and `readAudiencePair`. Write/delete probes keep the read veto, which is the
+behaviour main already had live, so production behaviour is unchanged. Fixes 1 and 2 stay. The write/delete TPs fix 3
+targeted stay vetoed until a structural (wire / attested) write-grant witness exists. That is a follow-up, not a lexical
+strip. All nine review FPs are pinned as rejecting cases (`r305-review*-tenancy-write-*-fp`), so any re-introduction
+must stay 0-FP. Static guard plus regression: `tests/tenancy-canary-write-public-anchor.test.ts`.
 
 ## 0-FP pins
 

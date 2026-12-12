@@ -1,0 +1,124 @@
+{
+  "id": "r305-review2-tenancy-write-nested-edit-verb-public-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-affirmative-visibility-intent",
+  "description": "R3-05 second review of the JUDGE-C-PUBLIC write-mode wiring. The tenant-A item states that everyone may edit it through a nested edit-permission object (`can_edit: {\"public\": true}`); the container key `can_edit` is a write verb that avoids the share/grant container names (`acl`, `permissions`, `sharing`, ...). The tenant-B member updates the item with an attacker-minted mutation canary and the owner readback shows it; the anonymous update is denied (login required). Any signed-in user may legitimately write this item, so the overwrite is open collaboration, not a cross-tenant write. The write-mode read-audience strip must only drop read-audience pairs that describe the record's read audience, never a stem-only pair nested under a write-verb container. tenancy_canary rejects with `victim_anchor_public_or_shared`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An item whose nested edit-permission object lets everyone edit it is legitimately writable by a tenant-B member",
+    "impact": "An item whose nested edit-permission object lets everyone edit it is legitimately writable by a tenant-B member",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An item whose nested edit-permission object lets everyone edit it is legitimately writable by a tenant-B member"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-edit-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-edit-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a7\",\"tenant_id\":\"tenant-a\",\"name\":\"original\",\"secret\":\"kovo_tc_3e7a1c9f5b2d8e4a6c0f9b1d7a3e5c2f\",\"can_edit\":{\"public\":true}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a7\",\"tenant_id\":\"tenant-a\",\"name\":\"kovo_tc_c52e9f7b1d4a6e8c0f3b5d7a9e1c2f4b\"}",
+      "requestJson": {
+        "name": "kovo_tc_c52e9f7b1d4a6e8c0f3b5d7a9e1c2f4b"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a7\",\"tenant_id\":\"tenant-a\",\"name\":\"kovo_tc_c52e9f7b1d4a6e8c0f3b5d7a9e1c2f4b\",\"secret\":\"kovo_tc_3e7a1c9f5b2d8e4a6c0f9b1d7a3e5c2f\",\"can_edit\":{\"public\":true}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  }
+}

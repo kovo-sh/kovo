@@ -5,10 +5,19 @@ export const IDENTITY_BINDING_REJECT_CODES: OracleRejectCodes = {
   registry: 'identity-binding',
   kernel: {
     canary_not_victim_attributed: 'unseedable_custody',
+    // pmr-0824aeea0bf1: a victim body or request JSON exceeded the kernel walk budget (identity_binding / auth_state_machine).
+    json_walk_budget_exhausted: 'inconclusive',
     pre_binding_control_missing: 'flash_suppliable',
     credential_provenance_missing: 'integrity',
   },
-  host: {},
+  // C55-K2 settlement gaps (`prove-identity-binding-settlement.ts`): the round lacked the F / R arms, or the kernel's
+  // reject token was not machine-shaped, so no refutation was judged. `inconclusive`, never `refuted`.
+  host: {
+    missing_identity_binding_steps: 'inconclusive',
+    identity_binding_rejected: 'inconclusive',
+    // pmr-30c6ef062d23: no host-attested principal custody (unobserved / digest-free); a host gap, never a refutation.
+    principal_custody_unattested: 'inconclusive',
+  },
   refuted: {
     // BH94 identity_binding: an attacker write besides F lands between the control and R (non-binding visibility cause).
     attacker_write_in_control_window: true,

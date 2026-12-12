@@ -67,8 +67,6 @@
     "src/server/kernel/evidence-view/seal.ts::wrapClaim",
     "src/server/kernel/evidence-view/types.ts::EvidenceViewForeignRefError",
     "src/server/kernel/evidence-view/types.ts::assessDecodedValue",
-    "src/server/kernel/evidence-view/wire-completeness.ts::assessEnvelopeCompleteness",
-    "src/server/kernel/evidence-view/wire-completeness.ts::decodeRawWireJson",
     "src/server/kernel/evidence-view/wire-completeness.ts::isUnnarrowedArgs",
     "src/server/kernel/evidence-view/wire-completeness.ts::parseQueryMultiMap",
     "src/server/kernel/evidence-view/wire-completeness.ts::walkPayload",
@@ -488,18 +486,6 @@
     },
     {
       "key": "src/server/kernel/evidence-view/types.ts::EvidenceViewForeignRefError",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/wire-completeness.ts::assessEnvelopeCompleteness",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/wire-completeness.ts::decodeRawWireJson",
       "owner": "c60-s1a-evidence-view-core",
       "ticket": "C60-W1-S1B-WIRING",
       "expires": "2026-12-26"

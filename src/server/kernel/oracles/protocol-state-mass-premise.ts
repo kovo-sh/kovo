@@ -6,8 +6,9 @@
  * proof is structural: a host-minted canary under a prototype segment).
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
 import {
   exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
@@ -162,7 +163,7 @@ export function templateMatches(template: string, path: string): boolean {
 }
 
 type WireArm = H.ProtocolExchange & { readonly requestHeaders?: Readonly<Record<string, string>> }
-/** Decoded logical operation of an arm (multiplexed transports carry `#<opId>`); shared with the readback views. */
+/** Codec decode of an arm (route / batch parity and the settlement opId hint); identity reads `observedOp`. */
 export const decodeOp = (ex: WireArm) =>
   decodeProtocolRequest({
     origin: ex.origin,
@@ -171,6 +172,21 @@ export const decodeOp = (ex: WireArm) =>
     headers: ex.requestHeaders ?? {},
     body: ex.requestJson,
   })
+/**
+ * C60-S5: the observed decoded operation of an arm, shared with the readback views (multiplexed transports carry
+ * `#<opId>`). `null` = unobserved, fail closed: a JSON carrier repeats a decoded key (the codec folds last-wins while a
+ * first-wins server may act on the shadowed operation or field) or the codec returned a sentinel opId.
+ */
+export function observedOp(ex: WireArm): DecodedRequest | null {
+  const d = requestOperation({
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    requestHeaders: ex.requestHeaders ?? null,
+    requestBody: ex.requestJson,
+  })
+  return isObservedOperation(d) ? d : null
+}
 /** Path-addressed transports bind by template; every other transport shares a path and needs the exact `opId`. */
 const PATH_BOUND: ReadonlySet<string> = new Set(['rest', 'trpc'])
 
@@ -292,8 +308,8 @@ export function assessMassPremise(
   ) {
     return 'restricted_premise_unbound'
   }
-  const op = decodeOp(probe)
-  if (op.operationKey !== decodeOp(ctx.arms[1]!).operationKey) return 'twin_operation_mismatch'
+  const [op, twinOp] = [observedOp(probe), observedOp(ctx.arms[1]!)]
+  if (!op || !twinOp || op.operationKey !== twinOp.operationKey) return 'twin_operation_mismatch'
   if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId)
     return 'restricted_premise_unbound'
   if (ROLE_DEPENDENT.has(p.kind) && auth.privilege !== 'low_priv') {

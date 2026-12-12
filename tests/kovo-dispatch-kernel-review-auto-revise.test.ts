@@ -204,7 +204,10 @@ describe('kernel review auto-revise (max 1 author revision + brand-new review)',
     const s = setup(t)
     const infra: [string, Step][] = [
       ['timeout (SIGTERM)', () => ({ status: null, signal: 'SIGTERM', stdout: REJECT })],
-      ['quota handoff exit 42', () => ({ status: 42, stdout: REJECT })],
+      [
+        'quota handoff exit 42 (no handoff record: no cyber hop)',
+        () => ({ status: 42, stdout: REJECT }),
+      ],
       ['crash exit 1', () => ({ status: 1, stdout: REJECT })],
       ['clean exit, no marker, gates fail', () => ({ status: 0, stdout: 'done\n' })],
     ]

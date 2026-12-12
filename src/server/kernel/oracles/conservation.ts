@@ -4,8 +4,10 @@
  * Synchronous, deterministic, zero-I/O, fail-closed. NEVER accepts caller-supplied balances or deltas: every number is
  * read from Plane-1 host-witnessed read responses via `extractWireLeaves` at ONE declared canonical leaf path (exactly
  * one numeric leaf per read, else reject). Requires:
- *   - host-asserted `zeroInterveningMutations === true` and monotonic host sequence numbers
- *     (`before < every mutation < after` per twin; the two twins' windows never interleave);
+ *   - host-asserted `zeroInterveningMutations === true` and host event order (`before < every mutation < after` per
+ *     twin, serial mutations strictly sequential, the two twins' windows never interleave). `seq` is completion-ordered,
+ *     so once any arm carries prove-host stamps every compared pair needs `done < sent` (BH94 `host-window.ts`); a
+ *     completion-order straddle or a one-sided stamp rejects (C60-S5);
  *   - four GET/HEAD reads with one principal, credential fingerprint and `authorization` / `cookie` binding, shared by
  *     every mutation's principal + fingerprint (`read_binding_mismatch`);
  *   - a SERIAL control twin and a CONCURRENT burst issuing the same mutation multiset (surface, principal, credential
@@ -24,6 +26,7 @@
  * the burst confirms `lost_update` only for a non-zero residual with `0 <= effect < Σcommitted`. Unattributed
  * heterogeneous commits fail closed.
  */
+import { hostOrderOf, precedes, type WindowArm } from '../support/host-window.ts'
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
   exchangeSurface,
@@ -127,7 +130,11 @@ const mutationIdentity = (m: WitnessedWireExchange): string =>
   ])
 const mutationMultiset = (t: ConservationTwin): string =>
   t.mutations.map(mutationIdentity).sort().join('\n')
-const windowOf = (t: ConservationTwin): [number, number] => [t.before.seq, t.after.seq]
+/** Host window arm: completion `seq` plus prove-host event-order stamps (the one custody read of `seq` here). */
+const armOf = (x: WitnessedWireExchange): WindowArm => ({
+  seq: x.seq,
+  hostOrder: hostOrderOf(x.sentOrder, x.doneOrder),
+})
 
 /** Witnessed committed amount of one accepted operation: exactly one numeric response leaf at the path, else `null`. */
 function committedAmount(m: WitnessedWireExchange, path: string): number | null {
@@ -216,15 +223,18 @@ function reconcileCommitted(
   )
 }
 
+/** C60-S5: every arm must host-precede the next (`seq` alone never orders a stamped twin: completion straddle). */
 function twinOrderError(t: ConservationTwin, label: string): string | null {
-  let prev = t.before.seq
+  const [open, close] = [armOf(t.before), armOf(t.after)]
+  let prev = open
   for (const m of t.mutations) {
-    if (m.seq <= t.before.seq || m.seq >= t.after.seq)
+    const arm = armOf(m)
+    if (!precedes(open, arm) || !precedes(arm, close))
       return `${label}_mutation_outside_read_window`
-    if (label === 'serial' && m.seq <= prev) return 'serial_mutations_not_sequential'
-    prev = m.seq
+    if (label === 'serial' && !precedes(prev, arm)) return 'serial_mutations_not_sequential'
+    prev = arm
   }
-  return t.before.seq < t.after.seq ? null : `${label}_reads_not_monotonic`
+  return precedes(open, close) ? null : `${label}_reads_not_monotonic`
 }
 
 /** Economic conservation verdict over a serial control twin and a concurrent burst. */
@@ -271,10 +281,8 @@ export function evaluateEconomicConservation(
     )
   }
   const orderErr = twinOrderError(s, 'serial') ?? twinOrderError(b, 'burst')
-  if (orderErr) return reject(orderErr, 'host sequence numbers are not monotonic')
-  const [s0, s1] = windowOf(s),
-    [b0, b1] = windowOf(b)
-  if (!(s1 < b0 || b1 < s0))
+  if (orderErr) return reject(orderErr, 'host event order is not monotonic')
+  if (!precedes(armOf(s.after), armOf(b.before)) && !precedes(armOf(b.after), armOf(s.before)))
     return reject('twin_windows_interleave', 'the serial and burst windows overlap')
   const readSurface = exchangeSurface(s.before)
   if (
@@ -374,8 +382,8 @@ export function evaluateEconomicConservation(
     `Concurrent burst violated conservation (${subRule}) relative to the serial control twin.`,
     {
       ...evidence,
-      serialWindow: [s0, s1],
-      burstWindow: [b0, b1],
+      serialWindow: [armOf(s.before), armOf(s.after)],
+      burstWindow: [armOf(b.before), armOf(b.after)],
     },
   )
 }

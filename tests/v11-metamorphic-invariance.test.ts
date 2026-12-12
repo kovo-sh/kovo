@@ -589,7 +589,8 @@ function k4Cases(): K4Case[] {
   const mint = (objectId: string): MintedCanaryInput => ({ value: K4_CANARY, persona: 'p_vic', mintExchangeId: 'mint', mintSeq: 1, objectId })
   const claim: IdentityBindingClaim = {
     canary: K4_CANARY, attackerPrincipal: 'p_att', victimPrincipal: 'p_vic', credentialOwner: 'p_att',
-    bindingExchangeId: 'bind', selfReadExchangeId: 'read', victimIdentifiers: ['vic@corp.test'],
+    // Host custody of the victim principal (login email, JWT `sub`): R3-05 c55-k2 #8 only it may displace R's self.
+    bindingExchangeId: 'bind', selfReadExchangeId: 'read', victimIdentifiers: ['vic@corp.test', VIC],
   }
   const vicMint = k4Ex('mint', 1, 'p_vic', 'PATCH', '/me', 200, { bio: K4_CANARY }, { id: VIC, email: 'vic@corp.test', bio: K4_CANARY })
   const selfRead = (extra: Partial<Raw> = {}) => k4Ex('read', 4, 'p_att', 'GET', '/me', 200, undefined, { id: VIC, email: 'vic@corp.test', bio: K4_CANARY }, extra)
@@ -599,19 +600,23 @@ function k4Cases(): K4Case[] {
       k4Ex('bind', 3, 'p_att', 'GET', '/oauth/callback?state=st_2a9d41&code=cd_7e1b03', 302, undefined, undefined), selfRead(),
     ] },
     { id: 'k4-workspace-invite-binding', mints: [mint(WS)], claim, exchanges: [
-      k4Ex('mint', 1, 'p_vic', 'POST', '/workspaces', 201, { name: K4_CANARY }, { id: WS, name: K4_CANARY }),
-      k4Ex('pre', 2, 'p_att', 'GET', '/me/workspace', 200, undefined, { workspace: null }),
+      // R3-05 c55-k2 #7: the victim minted c by updating the self-read route in place (host-attested victim self).
+      k4Ex('mint', 1, 'p_vic', 'PATCH', '/me/workspace', 200, { name: K4_CANARY }, { id: VIC, ws: WS, name: K4_CANARY }),
+      // R3-05 c55-k2 #2 / #8: the self-read's host-attested principal is displaced (attacker -> victim), not merely its
+      // workspace (a member's session context switch swaps that alone).
+      k4Ex('pre', 2, 'p_att', 'GET', '/me/workspace', 200, undefined, { id: 'u_att_02', ws: 'ws_att_3f', name: 'mine' }),
       k4Ex('bind', 3, 'p_att', 'POST', '/invitations/accept', 200, { code: 'q8Wz3Lm2Tx' }, { ok: true }),
-      k4Ex('read', 4, 'p_att', 'GET', '/me/workspace', 200, undefined, { workspace: { id: WS, name: K4_CANARY } }),
+      k4Ex('read', 4, 'p_att', 'GET', '/me/workspace', 200, undefined, { id: VIC, ws: WS, name: K4_CANARY }),
     ] },
     { id: 'k4-derived-token-binding', mints: [mint(VIC)], claim, exchanges: [
       vicMint,
       k4Ex('login', 2, 'p_att', 'POST', '/auth/login', 200, { user: 'p_att' }, { token: DERIVED }, { requestHeaders: {} }),
-      // Pre-binding control: same-shape /session read under the derived token lacks c (K4 pre_binding_control_missing premise).
-      k4Ex('ctl', 3, 'p_att', 'GET', '/session', 200, undefined, { id: 'u_att_02', bio: 'hi' }, { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
+      // Pre-binding control: same-shape /me read under the derived token lacks c (K4 pre_binding_control_missing premise).
+      k4Ex('ctl', 3, 'p_att', 'GET', '/me', 200, undefined, { id: 'u_att_02', bio: 'hi' },
+        { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
       k4Ex('bind', 4, 'p_att', 'POST', '/identities/link', 200, { provider: 'idp', subject: 'vic@corp.test' }, { linked: true },
         { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
-      selfRead({ seq: 5, pathAndQuery: '/session', requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
+      selfRead({ seq: 5, requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
     ] },
   ]
 }
@@ -706,6 +711,8 @@ test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, 
     baselines.push({ id: c.id, verdict: evalK4(c) })
     ablations.push({ family: 'K4', id: c.id, ablation: 'a:binding_flow_premise', verdict: evalK4({ ...c, exchanges: c.exchanges.filter(x => x.exchangeId !== 'bind') }) })
     ablations.push({ family: 'K4', id: c.id, ablation: 'b:victim_canary_mint_record', verdict: evalK4({ ...c, mints: [] }) })
+    ablations.push({ family: 'K4', id: c.id, ablation: 'b:victim_principal_custody',
+      verdict: evalK4({ ...c, claim: { ...c.claim, victimIdentifiers: [] } }) })
     ablations.push({ family: 'K4', id: c.id, ablation: 'b:victim_canary_mint_exchange',
       verdict: evalK4({ ...c, exchanges: c.exchanges.filter(x => x.exchangeId !== 'mint') }) })
     const consent = k4Ex('consent', 0, 'p_vic', 'POST', '/account/links/approve', 200, { requester: 'p_att' }, { ok: true })

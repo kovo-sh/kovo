@@ -1,8 +1,12 @@
 /**
  * Flaky-test ledger (FLAKY-TESTS rules a/b/c): `<state>/flaky-tests.jsonl`, append-only JSONL.
  *
- *   flaky_test            merge-batch classified a gate-failing file FLAKY on base (fails/runs < red threshold):
- *                         test, failing cases, base sha, fails/runs, gate log, auto-quarantine outcome.
+ *   flaky_test            one flaky observation, `origin`:
+ *                           gate_rerun    merge-batch classified a gate-failing file FLAKY on base (fails/runs < red
+ *                                         threshold): test, failing cases, base sha, fails/runs, gate log, quarantine.
+ *                           flake_ledger  a recurring FLAKY_PASS file of `<state>/flake-ledger.jsonl` (failed under
+ *                                         gate concurrency, passed its isolated retry) on >= 2 distinct base SHAs;
+ *                                         one row per SHA (flaky-flake-recurrence.mts). The gate passed: no quarantine.
  *   flaky_dispatched      the ONE fix worker owning the test (stream `fix-flaky-<slug>`, P1 lane).
  *   flaky_dispatch_error  a dispatch attempt failed (the next flaky row retries; never silent).
  *   flaky_fix_landed      the owner stream's branch landed through merge-batch.
@@ -19,8 +23,10 @@ export const flakyLedgerPath = (stateDir: string): string => join(stateDir, FLAK
 export const flakyStructuralLogPath = (stateDir: string): string =>
   join(stateDir, 'merge-logs', 'flaky-structural-tickets.log')
 
+export type FlakyOrigin = 'gate_rerun' | 'flake_ledger'
 export interface FlakyTestRow {
   readonly kind: 'flaky_test'
+  readonly origin: FlakyOrigin
   readonly id: string
   readonly test: string
   readonly cases: readonly string[]
@@ -90,7 +96,12 @@ export function readFlakyRows(stateDir: string): FlakyRow[] {
       const row = JSON.parse(l) as FlakyRow
       if (!row || !KINDS.has(row.kind) || typeof row.test !== 'string')
         throw new Error(`${file}:${i + 1}: not a flaky ledger row`)
-      return row
+      if (row.kind !== 'flaky_test') return row
+      // Rows written before `origin` existed all came from the gate re-run classifier (its only producer then).
+      const origin = (row as { origin?: unknown }).origin ?? 'gate_rerun'
+      if (origin !== 'gate_rerun' && origin !== 'flake_ledger')
+        throw new Error(`${file}:${i + 1}: unknown flaky_test origin ${JSON.stringify(origin)}`)
+      return { ...row, origin }
     })
 }
 

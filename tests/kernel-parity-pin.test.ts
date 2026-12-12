@@ -281,6 +281,9 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 })
 
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
+  'c60-s3b-review-conn-mode-strip-deep-grant-veto-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, ds: 2, prb: 3, denied: 4 },
+  },
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
@@ -388,6 +391,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['sibling_read', 'grant'],
     seq: { entitled: 1, sibling_read: 2, grant: 3, prb: 4, denied: 5 },
   },
+  // R3-05 review of pmr-44c5fa9b2861: an in-window closed tRPC grant naming the exact proof object still vetoes.
+  'r305-review-pmr44-inwindow-trpc-exact-object-grant-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+    seq: { entitled: 1, grant: 2, prb: 3, denied: 4 },
+  },
+  // Independent R3-05 review of pmr-44c5fa9b2861: a victim-issued access key in the probe's tRPC input still vetoes.
+  'r305-review2-pmr44-victim-issued-trpc-handle-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+    seq: { entitled: 1, prb: 2, denied: 3 },
+  },
   // BH43: the mutation canary sits only in an embedded child record (own id), never on the victim note itself.
   'bh43-tenancy-write-child-create-subtree-canary-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
@@ -489,6 +502,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-location-embedded-existing-id-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
+  // COHORT-B-N2: a cross-surface alias probe of a PRG id the prober's own page already linked never binds.
+  'r305-created-id-foreign-sighted-alias-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
+  // R3-05 review (COHORT-B-N2): a verb-route alias (`/invoices/edit/42` vs owner `/items/edit/42`) is another resource, never bound.
+  'r305-review-created-id-verb-route-alias-collision-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
   },
   // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
   'r305-tenancy-html-prg-reissued-id-fp': {
@@ -810,6 +833,39 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-visibility-public-enum-and-bool-read-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: an epoch-scale integer audience reference is never an event time (only time-token keys are).
   'r305-review-tenancy-visibility-epoch-scale-audience-id-read-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // pmr-b0d32e6c9335: R3-05 review FPs that a write-mode read-audience strip let through. The strip was withdrawn;
+  // write/delete probes keep the read publicness veto, and these pin that any re-introduction stays 0-FP.
+  'r305-review-tenancy-write-acl-publish-everyone-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review2-tenancy-write-nested-edit-verb-public-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review3-tenancy-write-sibling-policy-repeats-id-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review4-tenancy-write-policy-wrapper-owns-id-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review5-tenancy-write-policy-wrapper-numeric-id-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review5-tenancy-write-policy-wrapper-inner-uid-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review6-tenancy-write-own-edit-visibility-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review6-tenancy-write-public-edit-flag-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review7-tenancy-write-negated-private-string-open-editing-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  // R3-05 review 8: a bare `published` key (no time token) on an epoch-scale integer stays a public flag on write probes.
+  'r305-review8-tenancy-write-bare-published-epoch-open-edit-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
   'fp-visibility-ui-hidden-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-ui-hidden-routed-noun-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c26-fp-team-visibility-same-tenant-or-anon-ok': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
@@ -1467,6 +1523,9 @@ const FIELD_SCOPE_PINS: Readonly<Record<string, FieldScopePin>> = {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
   'r305-bh64-review-field-scope-credless-masks-share-window-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-c60-s4b-duplicate-key-witness-object-fp': {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
   'bh102-field-scope-rest-mask-other-projection-fp': {

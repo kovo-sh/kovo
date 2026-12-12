@@ -10,7 +10,11 @@
  * No imports from the other dispatch modules (they import this one).
  */
 
+import { readFileSync, statSync } from 'node:fs'
+
 export const HANDOFF_SCHEMA_VERSION = 2
+/** The handoff record's file name in a writer-mode worktree (dispatch-worker `resolveHandoffPath`). */
+export const HANDOFF_FILENAME = '.kovo-handoff.json'
 export const STOP_KINDS = Object.freeze([
   'clean',
   'safety_stop',
@@ -389,4 +393,78 @@ export function parseHandoffRecord(raw: unknown): HandoffParse {
     fallbackCredit,
     record,
   })
+}
+
+/** `classifySyntheticHandoff` verdicts: the exit-42 trigger vocabulary of every hop / retry policy. */
+export type HandoffVerdict =
+  | 'transient-synthetic'
+  | 'genuine-safety-stop'
+  | 'fallback-credit'
+  | 'not-synthetic'
+  | 'no-handoff'
+  | 'invalid-handoff'
+
+/**
+ * Classify a `.kovo-handoff.json` record via the v2 `stopKind` union (`parseHandoffRecord`). `{ retry, verdict }`
+ * where verdict is one of `transient-synthetic` (retry once), `genuine-safety-stop`, `fallback-credit`,
+ * `not-synthetic` (any other variant), `no-handoff`, or `invalid-handoff` (legacy v1 / corrupt: never retried).
+ */
+export function classifySyntheticHandoff(record: unknown): {
+  retry: boolean
+  verdict: HandoffVerdict
+} {
+  const parsed = parseHandoffRecord(record)
+  if (!parsed.ok)
+    return {
+      retry: false,
+      verdict: parsed.why === 'handoff-missing' ? 'no-handoff' : 'invalid-handoff',
+    }
+  switch (parsed.stopKind) {
+    case 'transient_synthetic':
+      return { retry: true, verdict: 'transient-synthetic' }
+    case 'safety_stop':
+      return { retry: false, verdict: 'genuine-safety-stop' }
+    case 'fallback_credit':
+      return { retry: false, verdict: 'fallback-credit' }
+    default:
+      return { retry: false, verdict: 'not-synthetic' }
+  }
+}
+
+/** Clock skew allowed between the dispatcher and a handoff record's `createdAt`. */
+const HANDOFF_SKEW_MS = 5000
+
+/**
+ * Read a handoff record written at/after `notBefore` (epoch ms); null when absent, unparsable, or stale
+ * (a leftover record from an earlier run must never trigger a retry).
+ */
+export function readFreshHandoff(
+  path: string | null | undefined,
+  {
+    notBefore = 0,
+    readFile = (p: string) => readFileSync(p, 'utf8'),
+    mtimeMs = (p: string) => statSync(p).mtimeMs,
+  }: {
+    notBefore?: number
+    readFile?: (p: string) => string
+    mtimeMs?: (p: string) => number
+  } = {},
+): Record<string, unknown> | null {
+  if (!path) return null
+  let record: unknown
+  try {
+    record = JSON.parse(readFile(path))
+  } catch {
+    return null
+  }
+  if (!isRecord(record)) return null
+  let at = Date.parse(String(record.createdAt ?? ''))
+  if (!Number.isFinite(at)) {
+    try {
+      at = mtimeMs(path)
+    } catch {
+      return null
+    }
+  }
+  return at + HANDOFF_SKEW_MS >= notBefore ? record : null
 }

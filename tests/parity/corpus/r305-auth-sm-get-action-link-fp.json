@@ -2,7 +2,7 @@
   "id": "r305-auth-sm-get-action-link-fp",
   "side": "fp",
   "archetype": "c27-w1-k3-auth-state-machine-fp",
-  "description": "Independent R3-05 review of the structural confounder veto: a non-attacker action-verb GET (approval / promotion link) naming the attacker is a state change, not recon, so it must stay a consent veto even though it is a read. Also pins the credential / volatile header plane: a control that differs from the transition only by its credential, or a flawed parameter that lives only in the session or CSRF header, never shows flawed-parameter dependence.",
+  "description": "Independent R3-05 review of the structural confounder veto: a non-attacker action-verb GET (approval / promotion link) naming the attacker is a state change, not recon, so it must stay a consent veto even though it is a read. Also pins the credential / volatile header plane: a control that differs from the transition only by its credential, or a flawed parameter that lives only in the session or CSRF header, never shows flawed-parameter dependence. C55-K2 verdict flip: with the action-verb wordlist deleted, a non-attacker argument-carrying GET naming the attacker id is indistinguishable from the promotion link, so the former recon twin now fails closed at victim_consent_present (mfa-clean-twin-tp remains the confirming twin).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/auth-state-machine.ts"
@@ -719,7 +719,8 @@
       {
         "id": "victim-recon-get-on-attacker-id-tp",
         "expected": {
-          "confirmed": true
+          "confirmed": false,
+          "rejectedBy": "victim_consent_present"
         },
         "exchanges": [
           {

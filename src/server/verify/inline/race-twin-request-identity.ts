@@ -14,8 +14,11 @@
  *     encoding collides with another).
  *
  * Fresh-twin custody runs each twin on its own fresh state, so a twin may carry its own host-attested fresh-state
- * token (`kovo.mint('mutationCanary')` plaintext / `kovo.adopt` value). Only whole string values equal to the twin's
- * own token are abstracted. Raw text bodies are never rewritten.
+ * token (`kovo.mint('mutationCanary')` plaintext / `kovo.adopt` value). Every occurrence of the twin's own token in a
+ * decoded string value (JSON string, form / query value, path segment — e.g. a URL or `code-<token>` value carrying it)
+ * is abstracted, but only at a token boundary (`\b`-like: an alphanumeric token edge never abuts an alphanumeric
+ * neighbour), so two twins match only where they differ exactly by their own tokens; `redeemA` vs `redeemB` stays
+ * distinct. Header values and raw text bodies are never rewritten.
  *
  * Fail closed: a missing record, or a stored request body whose digest differs from the recorded `bodySha256`
  * (unreadable / truncated), yields `null`, and the adapter then forwards no valid arm.
@@ -64,6 +67,37 @@ export interface RaceArmRequestIdentity {
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
+const ALNUM_RE = /[A-Za-z0-9]/
+const isAlnum = (c: string | undefined): boolean => c !== undefined && ALNUM_RE.test(c)
+
+/** `value` with every token-boundary occurrence of `token` replaced by the fresh-state placeholder. */
+function abstractOccurrences(value: string, token: string): string {
+  const leftEdge = isAlnum(token[0]),
+    rightEdge = isAlnum(token.at(-1))
+  let out = ''
+  let from = 0
+  let at = value.indexOf(token)
+  while (at >= 0) {
+    const end = at + token.length
+    if ((!leftEdge || !isAlnum(value[at - 1])) && (!rightEdge || !isAlnum(value[end]))) {
+      out += value.slice(from, at) + FRESH_STATE
+      from = end
+      at = value.indexOf(token, end)
+    } else at = value.indexOf(token, at + 1)
+  }
+  return out + value.slice(from)
+}
+
+/**
+ * The twin's own fresh-state token abstracted in one decoded string value (plain and percent-encoded spellings); the
+ * identity function when the twins share one state (`freshToken` `null` / empty).
+ */
+function freshTokenAbstraction(freshToken: string | null): (v: string) => string {
+  if (!freshToken) return v => v
+  const spellings = [...new Set([freshToken, encodeURIComponent(freshToken)])]
+  return v => spellings.reduce(abstractOccurrences, v)
+}
+
 function decodeBody(raw: string, mediaType: string, abstract: (v: string) => string): RaceArmBody {
   if (raw === '') return { text: '' }
   try {
@@ -90,7 +124,7 @@ export function raceArmRequestIdentity(
   if (!req) return null
   const raw = transcript.requestBody(exchangeId) ?? ''
   if (sha256(raw) !== req.bodySha256) return null
-  const abstract = (v: string): string => (freshToken && v === freshToken ? FRESH_STATE : v)
+  const abstract = freshTokenAbstraction(freshToken)
   const { path, rawQuery } = splitPathAndQuery(req.pathAndQuery, freshToken)
   const pairs = [...new URLSearchParams(rawQuery)].map(([k, v]) => [k, abstract(v)] as const)
   const mediaType = requestMediaTypeOf(req.headers)
@@ -116,13 +150,8 @@ function splitPathAndQuery(
   freshToken: string | null,
 ): { readonly path: readonly string[]; readonly rawQuery: string } {
   const q = pathAndQuery.indexOf('?')
-  const path = (q >= 0 ? pathAndQuery.slice(0, q) : pathAndQuery)
-    .split('/')
-    .map(seg =>
-      freshToken && (seg === freshToken || seg === encodeURIComponent(freshToken))
-        ? FRESH_STATE
-        : seg,
-    )
+  const abstract = freshTokenAbstraction(freshToken)
+  const path = (q >= 0 ? pathAndQuery.slice(0, q) : pathAndQuery).split('/').map(abstract)
   return { path, rawQuery: q >= 0 ? pathAndQuery.slice(q + 1) : '' }
 }
 

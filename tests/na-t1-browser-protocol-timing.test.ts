@@ -222,9 +222,11 @@ describe('timing_dose settlement (host-timed interleaved dose schedule -> evalua
     'timing_dose_baseline_drift',
   ]
 
-  // 60 ms dose unit: wide enough that a loaded gate's scheduler stalls on dose-0 trials keep full separation.
+  // 150 ms dose unit: with 6 samples per dose, ONE dose-0 trial slower than every unit-dose trial already pushes the
+  // one-sided Mann-Whitney p to ~0.03 (> 0.01), so the unit must exceed the worst host-pipeline / GC stall a loaded
+  // CI runner adds to a single trial (60 ms did not: CI run 48980885695).
   it('mssql_waitfor_delay: vulnerable confirms; constant-latency clean twin rejects (0 FP)', async () => {
-    const s = script(d => `"1; WAITFOR DELAY '" + ${d} + "'"`, 0.06)
+    const s = script(d => `"1; WAITFOR DELAY '" + ${d} + "'"`, 0.15)
     assertConfirmed(await prove('timing_dose', 'mssql_waitfor_delay', s, 'vuln'), 'mssql vuln')
     assertRejected(
       await prove('timing_dose', 'mssql_waitfor_delay', s, 'clean'),
