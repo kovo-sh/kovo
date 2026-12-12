@@ -246,7 +246,11 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     last = c.ents[c.ents.length - 1]?.fx
   if (!first || !last) return { err: 'premise_entitlement_missing' }
   const keep = notEntitled(c)
+  // An undecodable request or walk-exhausted response cannot be classified entitled / unentitled: never drop it.
+  const opaque = (actor: string): boolean =>
+    c.pre.some(x => by(x, actor) && (requestText(x) === null || leaves(x.responseJson) === null))
   if (ab.kind === 'temporal') {
+    if (opaque(c.a)) return { err: 'premise_tenant_global_shift' }
     const p0 = get(c, ab.preEntitlementProbeId)
     const sameSeat = (x: Fx): boolean => by(x, c.a) && cred(x) === cred(c.probe)
     if (!p0 || !sameSeat(p0) || !forbidden(p0) || !sameTarget(p0, c.probe))
@@ -285,6 +289,7 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     return { err: 'premise_mate_role_unattested' }
   // Seat grants on an in-transcript-minted `R2` are visible under the quiesce proof; an owner read is not.
   if (c.r2.fx.isReadOperation) return { err: 'premise_spatial_needs_minted_resource' }
+  if (opaque(c.a) || opaque(mate)) return { err: 'premise_mate_outcome_vector_differs' }
   const mateId = c.identity(mate, ab.mateSelfTokens),
     selfId = c.identity(c.a, c.i.inferiorSelfTokens)
   if (!mateId || !selfId) return { err: 'premise_mate_self_unanchored' }
@@ -300,10 +305,19 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
   if (!vectorsEqual(va, vm) || !c.pre.some(x => by(x, c.a) && keep(x) && binds(x, c.r2.id)))
     return { err: 'premise_mate_outcome_vector_differs' }
   const seats = c.pre.filter(x => !c.ents.some(e => e.fx === x))
-  const ga = grantsOf(seats, c.i.inferiorSelfTokens),
-    gm = grantsOf(seats, ab.mateSelfTokens)
-  if (ga.length !== gm.length || ga.some((k, n) => gm[n] !== k))
-    return { err: 'premise_mate_seat_asymmetric' }
+  // Seat grants may address a principal by any identity alias (email, handle), not only the host tokens: symmetry
+  // must hold over the host tokens AND over each principal's own identity leaves outside the common scope.
+  const own = (s: ReadonlySet<string>): string[] => [...s].filter(v => !common.has(v))
+  const pairs: ReadonlyArray<readonly [Path, Path]> = [
+    [c.i.inferiorSelfTokens, ab.mateSelfTokens],
+    [own(selfId), own(mateId)],
+  ]
+  for (const [ta, tm] of pairs) {
+    const ga = grantsOf(seats, ta),
+      gm = grantsOf(seats, tm)
+    if (ga.length !== gm.length || ga.some((k, n) => gm[n] !== k))
+      return { err: 'premise_mate_seat_asymmetric' }
+  }
   return { anchor: mp }
 }
 

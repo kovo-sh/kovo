@@ -383,6 +383,7 @@ interface C59Pin {
   readonly input: ResourceScopedRbacInput
 }
 const CORPUS = [
+  'r305-c59-resource-rbac-alias-seat-grant-fp',
   'r305-c59-resource-rbac-folder-inheritance-fp',
   'r305-c59-resource-rbac-three-tier-editor-fp',
 ]
