@@ -34,7 +34,6 @@
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
-    "src/server/core/auth/scoped-persona-rank.ts::createScopedPersonaRankPort",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
@@ -51,17 +50,12 @@
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
-    "src/server/kernel/oracles/resource-scoped-rbac.ts::assessResourceRestrictionPremise",
-    "src/server/kernel/oracles/resource-scoped-rbac.ts::evaluateResourceScopedRbac",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
     "src/server/kernel/oracles/self-role-grant.ts::assessSelfGrantAuthorityPremise",
     "src/server/kernel/oracles/self-role-grant.ts::evaluateSelfRoleGrant",
     "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
     "src/server/kernel/support/evidence-binding.ts::recordsBindDifferential",
     "src/server/kernel/support/missing-authentication.ts::assessMissingAuthenticationClaim",
-    "src/server/kernel/support/scoped-capability-lattice.ts::KERNEL_MAX_SCOPE_CELLS",
-    "src/server/kernel/support/scoped-capability-lattice.ts::KERNEL_MAX_SLOTS_PER_FACT",
-    "src/server/kernel/support/scoped-capability-lattice.ts::assessScopedCapabilityDominance",
     "src/server/kernel/support/structural-diff.ts::MAX_STRUCTURAL_NORMALIZE_BYTES",
     "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential",
     "src/server/kernel/support/structural-diff.ts::normalizeStructuralTokens",
@@ -104,7 +98,6 @@
     "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
     "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
-    "src/server/verify/inline/live-resource-scoped-witnesses.ts::extractResourceScopedWitnesses",
     "src/server/verify/inline/live-resource-scoped-witnesses.ts::scopedPersonaRankFromFactLog"
   ],
   "ticketedAdditions": [
@@ -131,6 +124,30 @@
       "owner": "bl-w10k-kernel-dead-exports",
       "ticket": "BL-W10K-REPLAY-MODES-UNEXPORT",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
+      "owner": "c58-w0-env-model-bootstrap",
+      "ticket": "c58-M5-2-wire-env-model-bootstrap",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -209,6 +226,18 @@
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
       "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/kernel/oracles/self-role-grant.ts::assessSelfGrantAuthorityPremise",
+      "owner": "c59-cutover",
+      "ticket": "C59-W1-SELF-ROLE-GRANT-CUTOVER-WIRING",
+      "expires": "2027-01-15"
+    },
+    {
+      "key": "src/server/kernel/oracles/self-role-grant.ts::evaluateSelfRoleGrant",
+      "owner": "c59-cutover",
+      "ticket": "C59-W1-SELF-ROLE-GRANT-CUTOVER-WIRING",
+      "expires": "2027-01-15"
     },
     {
       "key": "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
@@ -379,6 +408,12 @@
       "expires": "2026-12-25"
     },
     {
+      "key": "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
+      "owner": "c58-w0-env-model-bootstrap",
+      "ticket": "c58-M5-2-wire-env-model-bootstrap",
+      "expires": "2026-12-25"
+    },
+    {
       "key": "src/server/runtime/sandbox/worker-backend-docker.ts::withLabExtHostEntries",
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
@@ -389,6 +424,12 @@
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
+      "owner": "c59-w1-h2-field-and-guard-verifiers",
+      "ticket": "C59-M4-FIELD-PREMISE-SHAPE-MASS-ASSIGN-WIRING",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
@@ -403,100 +444,10 @@
       "expires": "2027-01-10"
     },
     {
-      "key": "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
-      "owner": "c59-w1-h2-field-and-guard-verifiers",
-      "ticket": "C59-M4-FIELD-PREMISE-SHAPE-MASS-ASSIGN-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/auth/scoped-persona-rank.ts::createScopedPersonaRankPort",
-      "owner": "c59-w0-h1-scoped-rank-witnesses",
-      "ticket": "c59-cutover",
-      "expires": "2027-01-12"
-    },
-    {
-      "key": "src/server/verify/inline/live-resource-scoped-witnesses.ts::extractResourceScopedWitnesses",
-      "owner": "c59-w0-h1-scoped-rank-witnesses",
-      "ticket": "c59-cutover",
-      "expires": "2027-01-12"
-    },
-    {
       "key": "src/server/verify/inline/live-resource-scoped-witnesses.ts::scopedPersonaRankFromFactLog",
       "owner": "c59-w0-h1-scoped-rank-witnesses",
       "ticket": "c59-cutover",
       "expires": "2027-01-12"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/kernel/support/scoped-capability-lattice.ts::assessScopedCapabilityDominance",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/kernel/support/scoped-capability-lattice.ts::KERNEL_MAX_SCOPE_CELLS",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/kernel/support/scoped-capability-lattice.ts::KERNEL_MAX_SLOTS_PER_FACT",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/kernel/oracles/self-role-grant.ts::assessSelfGrantAuthorityPremise",
-      "owner": "c59-cutover",
-      "ticket": "C59-W1-SELF-ROLE-GRANT-CUTOVER-WIRING",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/kernel/oracles/self-role-grant.ts::evaluateSelfRoleGrant",
-      "owner": "c59-cutover",
-      "ticket": "C59-W1-SELF-ROLE-GRANT-CUTOVER-WIRING",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/kernel/oracles/resource-scoped-rbac.ts::assessResourceRestrictionPremise",
-      "owner": "c59-w1-k3-resource-rbac-oracle",
-      "ticket": "C59-W2-RESOURCE-RBAC-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/oracles/resource-scoped-rbac.ts::evaluateResourceScopedRbac",
-      "owner": "c59-w1-k3-resource-rbac-oracle",
-      "ticket": "C59-W2-RESOURCE-RBAC-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
-      "owner": "c58-w0-env-model-bootstrap",
-      "ticket": "c58-M5-2-wire-env-model-bootstrap",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
-      "owner": "c58-w0-env-model-bootstrap",
-      "ticket": "c58-M5-2-wire-env-model-bootstrap",
-      "expires": "2026-12-25"
     }
   ]
 }

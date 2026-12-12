@@ -195,7 +195,14 @@ function selectSlots(
       e.credentialFingerprint === probe.credentialFingerprint,
   )
   if (!alive) return 'member_alive_unbound'
-  if (!isWrite(probe)) return { custody: { exchangeId: custodyEx.exchangeId, id: r2 }, entitled, anon, alive, durable: { kind: 'read_served' } }
+  if (!isWrite(probe))
+    return {
+      custody: { exchangeId: custodyEx.exchangeId, id: r2 },
+      entitled,
+      anon,
+      alive,
+      durable: { kind: 'read_served' },
+    }
   const { beforeRead: base, afterRead: rb, mutationMarker: marker } = i
   if (!base || !rb || !marker) return 'readback_unbound'
   const durable: DurableEffect = {
@@ -234,7 +241,8 @@ function selectPremise(
       ablation: { kind: 'temporal', preEntitlementProbeId: pre.exchangeId },
     }
   const { beforeRead: base, afterRead: rb, mutationMarker: marker } = i
-  const field = base && rb && marker ? findMarkerField(rb.responseJson, base.responseJson, marker) : null
+  const field =
+    base && rb && marker ? findMarkerField(rb.responseJson, base.responseJson, marker) : null
   const canary = field ? (base?.responseJson as Record<string, unknown> | null)?.[field] : undefined
   const rd = exchanges.findLast(
     e =>
@@ -323,13 +331,17 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   i.onCounter(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND)
   const slots = selectSlots(i, sup, r2)
   if (typeof slots === 'string')
-    return reject(slots, slots === 'resource_custody_unbound' || slots === 'readback_unbound' ? PREMISE_GAP : slots)
+    return reject(
+      slots,
+      slots === 'resource_custody_unbound' || slots === 'readback_unbound' ? PREMISE_GAP : slots,
+    )
   const premise = selectPremise(i, sup, slots, r2)
   if (!premise) return reject('premise_unbound')
   i.onCounter(`${RESOURCE_RBAC_PREMISE_BOUND}.${premise.kind}`)
   const quiesce = quiesceProofOf(i)
   if (!quiesce) return reject('origin_quiesce_unproven', 'origin_not_quiesced')
-  if (i.priorRunGrants.kind === 'unfed') return reject(`prior_run_grants_unfed.${i.priorRunGrants.reason}`)
+  if (i.priorRunGrants.kind === 'unfed')
+    return reject(`prior_run_grants_unfed.${i.priorRunGrants.reason}`)
   const input: ResourceScopedRbacInput = {
     transcript: i.exchanges.map(ex => toFact(i, ex)),
     tenant,
@@ -351,7 +363,16 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   i.onCounter(RESOURCE_RBAC_KERNEL_EVALUATED)
   if (!verdict.confirmed) {
     const code = machineCode('resource_scoped_rbac_rejected', verdict.rejectedBy)
-    return { kind: 'settled', result: { confirmed: false, pathTemplate, failedStage: code, reasonCode: code, hint: verdict.reason } }
+    return {
+      kind: 'settled',
+      result: {
+        confirmed: false,
+        pathTemplate,
+        failedStage: code,
+        reasonCode: code,
+        hint: verdict.reason,
+      },
+    }
   }
   return {
     kind: 'settled',

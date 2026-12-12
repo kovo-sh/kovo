@@ -34,7 +34,10 @@ const norm = (s: string | null | undefined): string =>
 function resolveHostRole(p: ResolvedPersona): { role: string | null; roleRank: number } {
   const priv = norm(p.privilege)
   if (rankRole(priv) >= 0) return { role: priv, roleRank: rankRole(priv) }
-  const { role } = resolvePersonaIdentity({ roleLabel: p.roleLabel, tenantRef: p.tenantRef ?? null })
+  const { role } = resolvePersonaIdentity({
+    roleLabel: p.roleLabel,
+    tenantRef: p.tenantRef ?? null,
+  })
   return role ? { role, roleRank: rankRole(role) } : { role: null, roleRank: -1 }
 }
 

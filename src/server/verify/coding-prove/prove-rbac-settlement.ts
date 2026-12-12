@@ -671,7 +671,7 @@ export async function settleProveIntraTenantRbac(
         onCounter: deps.onCounter,
       })
   if (scoped?.kind === 'settled') return scoped.result
-  const toKernel =(ex: RecordedProveExchange) => ({
+  const toKernel = (ex: RecordedProveExchange) => ({
     ...toRbacExchange(ex, extraTranscript.length),
     ...afterPreRound(deps.hostOrder(ex.exchangeId)),
   })

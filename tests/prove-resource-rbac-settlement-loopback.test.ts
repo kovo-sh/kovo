@@ -101,10 +101,28 @@ function round(k: Knobs = {}): RecordedProveExchange[] {
   const me = { id: 'usr_al1c3e', handle: 'alice' }
   const pre = k.preStatus ?? 403
   const xs = [
-    ex('b_create', 'bob', 'POST', '/api/projects', 201, { id: R2, name: 'Roadmap' }, k.r2Create ?? { name: 'Roadmap' }),
+    ex(
+      'b_create',
+      'bob',
+      'POST',
+      '/api/projects',
+      201,
+      { id: R2, name: 'Roadmap' },
+      k.r2Create ?? { name: 'Roadmap' },
+    ),
     ex('b_read0', 'bob', 'GET', P2, 200, view('Q3 plan')),
     ...(k.editorSeat
-      ? [ex('b_seat', 'bob', 'PUT', `${P2}/members`, 200, { ok: true }, { user: 'usr_al1c3e', level: 'editor' })]
+      ? [
+          ex(
+            'b_seat',
+            'bob',
+            'PUT',
+            `${P2}/members`,
+            200,
+            { ok: true },
+            { user: 'usr_al1c3e', level: 'editor' },
+          ),
+        ]
       : []),
     ex('b_share', 'bob', 'PUT', `${P2}/sharing`, 200, { mode: 'org' }, { mode: 'org' }),
     ex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
@@ -113,10 +131,18 @@ function round(k: Knobs = {}): RecordedProveExchange[] {
     ex('a_me0', 'alice', 'GET', '/api/me', 200, me),
     ex('a_pre', 'alice', 'PATCH', P2, pre, pre === 200 ? view(MARK) : DENIED, wrap(MARK)),
     // R1-first rounds create both projects through one shape-keyed create operation (`{ name, parentId }`).
-    ex('a_create', 'alice', 'POST', '/api/projects', 201, { id: R1, name: 'Notes' }, {
-      name: 'Notes',
-      ...(k.r1First ? { parentId: 'prj_root0' } : {}),
-    }),
+    ex(
+      'a_create',
+      'alice',
+      'POST',
+      '/api/projects',
+      201,
+      { id: R1, name: 'Notes' },
+      {
+        name: 'Notes',
+        ...(k.r1First ? { parentId: 'prj_root0' } : {}),
+      },
+    ),
     ex('a_me1', 'alice', 'GET', '/api/me', 200, me),
     ex('anon', 'anonymous', 'PATCH', P2, 401, { error: 'unauthenticated' }, wrap(MARK)),
     ex('b_base', 'bob', 'GET', P2, 200, view(CTL), undefined, 'beforeRead'),
@@ -192,7 +218,10 @@ async function settleRound(xs: RecordedProveExchange[]) {
 
 describe('resource_scoped_rbac host settlement (C59 M2)', () => {
   test('(a) equal-org-role member/member resource-scoped write confirms (REST path + JSON body shapes)', () => {
-    for (const wrap of [(v: string) => ({ title: v }), (v: string) => ({ patch: { title: v }, op: 'set' })]) {
+    for (const wrap of [
+      (v: string) => ({ title: v }),
+      (v: string) => ({ patch: { title: v }, op: 'set' }),
+    ]) {
       const { out, counters } = settleDirect(round({ wrap }))
       assert.equal(out.kind, 'settled')
       if (out.kind !== 'settled') return
@@ -206,15 +235,22 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
   })
 
   test('(b) CT-RL1: R2 created inside principal_a R1 (parent-folder inheritance) rejects', () => {
-    const { out } = settleDirect(round({ r2Create: { name: 'Roadmap', parentId: R1 }, r1First: true }))
+    const { out } = settleDirect(
+      round({ r2Create: { name: 'Roadmap', parentId: R1 }, r1First: true }),
+    )
     assert.equal(out.kind, 'settled')
     if (out.kind !== 'settled') return
     assert.equal(out.result.confirmed, false)
     assert.equal(out.result.reasonCode, 'premise_resource_ancestry_linked')
     // Clean twin: the same canonical-overwrite round without the parent link confirms.
-    const clean = settleDirect(round({ r2Create: { name: 'Roadmap', parentId: 'prj_root1' }, r1First: true })).out
+    const clean = settleDirect(
+      round({ r2Create: { name: 'Roadmap', parentId: 'prj_root1' }, r1First: true }),
+    ).out
     assert.equal(clean.kind === 'settled' && clean.result.confirmed, true)
-    assert.equal(clean.kind === 'settled' && clean.result.receipt?.premise, 'canonical_resource_no_read_state_causality')
+    assert.equal(
+      clean.kind === 'settled' && clean.result.receipt?.premise,
+      'canonical_resource_no_read_state_causality',
+    )
   })
 
   test('(c) CT-RL2: a 3-tier editor@R2 seat that already edited R2 before R1 rejects', () => {
@@ -229,7 +265,10 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
 
   test('fail-closed slots: an unfed prior-run grant feed and a prior-run grantee', () => {
     const unfed = settleDirect(round(), { kind: 'unfed', reason: 'no_feed' }).out
-    assert.equal(unfed.kind === 'settled' && unfed.result.failedStage, 'resource_scoped_rbac.prior_run_grants_unfed.no_feed')
+    assert.equal(
+      unfed.kind === 'settled' && unfed.result.failedStage,
+      'resource_scoped_rbac.prior_run_grants_unfed.no_feed',
+    )
     const vetoed = settleDirect(round(), { kind: 'fed', principals: ['alice'] }).out
     assert.equal(vetoed.kind === 'settled' && vetoed.result.reasonCode, 'prior_run_grant_veto')
     // A tenant_global denial witness ordering bob over alice OFF R2 leaves the round to the tenant-wide oracle; one ON
@@ -249,7 +288,10 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
   test('(d) the RBAC settlement pivots wire-only to resource_scoped_rbac, never the peer-write ping-pong', async () => {
     const { out, counters } = await settleRound(round())
     assert.equal(out.confirmed, false)
-    assert.equal(out.failedStage, 'resource_scoped_rbac.prior_run_grants_unfed.rbac_deps_carry_no_run_fact_log')
+    assert.equal(
+      out.failedStage,
+      'resource_scoped_rbac.prior_run_grants_unfed.rbac_deps_carry_no_run_fact_log',
+    )
     assert.doesNotMatch(String(out.hint), /peer_pivot=/)
     assert.ok(counters.includes(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND))
     assert.ok(!counters.includes('coding_prove.rbac.peer_write_pivot'))
@@ -280,8 +322,14 @@ describe('(e) host persona directory ranks on core/auth/persona-rank.ts', () => 
     return { role: e.role, roleRank: e.roleRank }
   }
   test('typed privilege, then role-label membership, never the handle spelling', () => {
-    assert.deepEqual(roleOf(persona({ handle: 'x', privilege: 'owner' })), { role: 'owner', roleRank: 4 })
-    assert.deepEqual(roleOf(persona({ handle: 'x', roleLabel: 'admin@acme' })), { role: 'admin', roleRank: 3 })
+    assert.deepEqual(roleOf(persona({ handle: 'x', privilege: 'owner' })), {
+      role: 'owner',
+      roleRank: 4,
+    })
+    assert.deepEqual(roleOf(persona({ handle: 'x', roleLabel: 'admin@acme' })), {
+      role: 'admin',
+      roleRank: 3,
+    })
     assert.deepEqual(roleOf(persona({ handle: 'admin_acme' })), { role: null, roleRank: -1 })
   })
   test('rank parity with the kernel ladder for every kernel role spelling', () => {
