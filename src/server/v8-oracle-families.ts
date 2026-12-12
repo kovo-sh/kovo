@@ -2766,15 +2766,15 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
     if (!isOk(base.status)) return deny(F_TEMP, 'baseline_not_active', sub)
     if (tsOf(rev) < tsOf(base)) return deny(F_TEMP, 'non_monotonic_revocation_timestamp', sub)
   }
-  if (!isOk(rev.status)) return deny(F_TEMP, 'revocation_event_not_confirmed', sub)
+  const acked = isOk(rev.status) || isRedirect(rev.status) // 2xx or a PRG 3xx acknowledgement
+  if (!acked) return deny(F_TEMP, 'revocation_event_not_confirmed', sub)
   if (
     rev.id === prim.id ||
     rev.id === sec.id ||
     prim.id === sec.id ||
     (base && [rev.id, prim.id, sec.id].includes(base.id))
-  ) {
+  )
     return deny(F_TEMP, 'temporal_reuses_exchange_id', sub)
-  }
   if (!isDenied(prim.status)) return deny(F_TEMP, 'primary_surface_not_revoked', sub)
   if (rev.method && isReadVerb(rev.method))
     return deny(F_TEMP, 'revocation_event_not_mutating', sub)

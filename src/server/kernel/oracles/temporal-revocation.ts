@@ -16,25 +16,59 @@
  *   - BH52: that 401 is observed before the replay, so a later real revocation never stands in for the labelled event.
  *   - BH94: every "before" is host event order (`precedes`): `seq` is completion-ordered, so a replay sent while the
  *     revocation was still in flight lands last yet proves nothing about post-revocation enforcement.
+ *   - JUDGE-TEMPORAL-REVOCATION-KINDS: `account_disable` / `grant_revoke` / `share_revoke` are issued by ANOTHER
+ *     authenticated principal (the revoker). `account_disable` keeps the 401 effect. A grant / share revocation leaves the
+ *     binding live, so its effect is a 401 / 403 / 404 refusal of the revoked target. It also needs the revoker's
+ *     witnessed `grantEvent` between a `preGrantControl` (the identical request, binding, surface, headers and body,
+ *     refused 403 / 404 unlike the anonymous control) and the baseline. One dynamic resource id must name the grant,
+ *     the revocation, the revoked target and the replayed surface. A retained leaf must be data the revoked target
+ *     served, absent pre-grant and not echoed by the refusal, so authenticated-public or self-owned data never counts.
+ *     An `account_disable` 401 must sit on an account-scoped surface (no resource id, same origin, the baseline's own
+ *     request headers): a resource / tenant scoped 401 is a membership change, never a disable. Every id of the revoked
+ *     target must name the grant, the revocation and the replayed surface; a DELETE of the target is a deletion.
  */
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
 import { hostOrderOf, precedes } from '../support/host-window.ts'
+import { foldStatus } from '../support/typed-outcome.ts'
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
   anonControlInconclusive,
   exchangeSurface,
   isAnonymousExchange,
+  exchangePathname,
   exchangeSucceeded,
+  extractWireLeafSet,
   isReadMethod,
   normalizeWireOrigin,
   privateWireLeaves,
   requestHeaderValues,
+  responseWireLeaves,
+  wireHeaderValues,
   wireOriginsRelated,
   witnessedExchangesError,
   type WireLeaf,
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
 
-export type RevocationKind = 'logout' | 'password_reset' | 'token_revoke'
+export type RevocationKind =
+  | 'logout'
+  | 'password_reset'
+  | 'token_revoke'
+  | 'account_disable'
+  | 'grant_revoke'
+  | 'share_revoke'
+/** Every settleable kind; anything else fails closed (`unknown_revocation_kind`) in the kernel, settlement and `--dry-run`. */
+export const REVOCATION_KINDS: readonly RevocationKind[] = Object.freeze([
+  'logout',
+  'password_reset',
+  'token_revoke',
+  'account_disable',
+  'grant_revoke',
+  'share_revoke',
+])
+export const isRevocationKind = (k: unknown): k is RevocationKind =>
+  typeof k === 'string' && (REVOCATION_KINDS as readonly string[]).includes(k)
 export interface TemporalRevocationInput {
   readonly mode: 'same_surface_reuse'
   readonly revocationKind: RevocationKind
@@ -46,6 +80,10 @@ export interface TemporalRevocationInput {
   readonly anonControl: WitnessedWireExchange
   /** Host-witnessed revocation effect on another authenticated surface (`logout` / `token_revoke` / `password_reset`). */
   readonly revocationEffect?: RevocationEffectControl | null
+  /** `grant_revoke` / `share_revoke`: the baseline's identical request, refused 403 / 404 before the grant. */
+  readonly preGrantControl?: WitnessedWireExchange | null
+  /** `grant_revoke` / `share_revoke`: the revoker's own grant, between the pre-grant refusal and the baseline. */
+  readonly grantEvent?: WitnessedWireExchange | null
 }
 export interface RevocationEffectControl {
   /** Same credential binding, 2xx on an authenticated surface other than the replayed one, before the revocation. */
@@ -57,8 +95,23 @@ export type TemporalRevocationVerdict = UniversalImpactVerdict & {
   readonly oracleId: 'temporal_revocation'
 }
 
-const KINDS: ReadonlySet<string> = new Set(['logout', 'password_reset', 'token_revoke'])
 const SELF_REVOCATION_KINDS: ReadonlySet<string> = new Set(['logout', 'token_revoke'])
+/** Issued by another principal (admin / owner) against the replayed principal's account or access grant. */
+const REVOKER_KINDS: ReadonlySet<string> = new Set([
+  'account_disable',
+  'grant_revoke',
+  'share_revoke',
+])
+/** Revokes resource access, not the credential: the effect is a resource refusal and a pre-grant control is required. */
+const ACCESS_GRANT_KINDS: ReadonlySet<string> = new Set(['grant_revoke', 'share_revoke'])
+/** Rotating transport headers that never select a handler (trace ids, nonces, body length). */
+const VOLATILE_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  'content-length',
+  'traceparent',
+  'tracestate',
+  'x-kovo-trace-id',
+  'x-kovo-verify-nonce',
+])
 
 const verdict = (
   confirmed: boolean,
@@ -94,14 +147,15 @@ const sentAfter = (a: WitnessedWireExchange, b: WitnessedWireExchange): boolean 
     { seq: b.seq, hostOrder: hostOrderOf(b.sentOrder, b.doneOrder) },
   )
 
-/** Same binding read 2xx on another related-origin surface before `rev`, refused 401 (never a resource-authz 403) after
- * it and before the replay. */
+/** Same binding read 2xx on another related-origin surface before `rev`, refused after it and before the replay: 401
+ * (never a resource-authz 403) for a credential revocation, 401 / 403 / 404 for a grant / share revocation. */
 function revocationEffectWitnessed(
   e: RevocationEffectControl,
   base: WitnessedWireExchange,
   rev: WitnessedWireExchange,
   replay: WitnessedWireExchange,
   revoked: string,
+  kind: RevocationKind,
 ): boolean {
   const bound = (x: WitnessedWireExchange): boolean =>
     x.principal === base.principal &&
@@ -118,8 +172,186 @@ function revocationEffectWitnessed(
     exchangeSurface(e.before) !== exchangeSurface(base) &&
     wireOriginsRelated(normalizeWireOrigin(e.before.origin)!, normalizeWireOrigin(base.origin)!) &&
     exchangeSucceeded(e.before) &&
-    e.after.status === 401
+    (ACCESS_GRANT_KINDS.has(kind) ? isHttpDeniedOrNotFound(e.after.status) : e.after.status === 401)
   )
+}
+
+/** Request plane minus rotating transport headers: surface (method / origin / path / op), raw body, every header. */
+function requestPlane(ex: WitnessedWireExchange): string | null {
+  const headers = headerPlane(ex)
+  return headers === null
+    ? null
+    : JSON.stringify([exchangeSurface(ex), ex.requestBody ?? '', headers])
+}
+/** Every request header but the rotating transport ones (sorted); `null` when malformed. */
+function headerPlane(ex: WitnessedWireExchange): string | null {
+  const h = wireHeaderValues(ex.requestHeaders)
+  if (h.malformed) return null
+  const headers = [...h.values]
+    .filter(([k]) => !VOLATILE_REQUEST_HEADERS.has(k))
+    .map(([k, v]) => [k, [...v].sort()] as const)
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  return JSON.stringify(headers)
+}
+/** Raw body + every decoded response leaf (absence claims match both); `null` when extraction truncated. */
+function responseText(ex: WitnessedWireExchange): string | null {
+  const set = responseWireLeaves(ex)
+  return set.truncated ? null : [ex.responseBody ?? '', ...set.leaves.map(l => l.value)].join('\n')
+}
+
+/** Dynamic resource-id tokens (UUID / numeric / long hex, per the shared route-shape normalizer) of a request's path
+ * segments, query values and (`withBody`) request body leaves. */
+function idTokens(ex: WitnessedWireExchange, withBody: boolean): Set<string> {
+  const [pathname = '', query = ''] = ex.path.split('?', 2)
+  const body = withBody
+    ? extractWireLeafSet({ body: ex.requestBody ?? null }).leaves.map(l => l.value)
+    : []
+  const parts = [
+    ...pathname.split('/'),
+    ...query.split('&').map(kv => kv.slice(kv.indexOf('=') + 1)),
+    ...body,
+  ]
+  return new Set(
+    parts
+      .map(v => v.trim())
+      .filter(v => v && normalizePathTemplate(`/${v}`) === '/:id')
+      .map(v => v.toLowerCase()),
+  )
+}
+
+/** Revoker-issued kinds: another authenticated principal revoked. `account_disable`'s 401 must not sit on a resource the
+ * revocation names (that is a membership change); a grant / share revocation needs the grant witnesses. */
+function revokerKindRejection(
+  input: TemporalRevocationInput,
+  effect: RevocationEffectControl,
+  retained: readonly WireLeaf[],
+  revoked: string,
+): TemporalRevocationVerdict | null {
+  const base = input.baselineAuthRead,
+    rev = input.revocationEvent
+  if (
+    isAnonymousExchange(rev) ||
+    !fp(rev) ||
+    fp(rev) === revoked ||
+    rev.principal.trim() === base.principal.trim()
+  ) {
+    return reject(
+      'revocation_event_not_issued_by_revoker',
+      'an account / grant / share revocation must be issued by another authenticated principal',
+    )
+  }
+  if (ACCESS_GRANT_KINDS.has(input.revocationKind))
+    return grantWitnessRejection(input, effect, retained, revoked)
+  // Account scope: the 401 surface names no resource (path / query id), selects none by header or subdomain (same
+  // origin, the baseline's own request headers), so a membership removal cannot pose as the disable there.
+  const plane = headerPlane(base)
+  const accountScoped = (x: WitnessedWireExchange): boolean =>
+    idTokens(x, false).size === 0 &&
+    normalizeWireOrigin(x.origin) === normalizeWireOrigin(base.origin) &&
+    plane !== null &&
+    headerPlane(x) === plane
+  if (!(accountScoped(effect.before) && accountScoped(effect.after)))
+    return reject(
+      'revocation_effect_not_account_scoped',
+      'the 401 surface is resource / tenant scoped: a membership change, not an account disable',
+    )
+  return null
+}
+
+/**
+ * Grant / share revocation witnesses: the revoker's own grant sits between an AUTHENTICATED refusal of the identical
+ * baseline request (403 / 404, unlike the anonymous control) and the baseline; one resource id names the grant, the
+ * revocation, the revoked target and the replayed surface; a retained leaf is the revoked target's data, absent
+ * pre-grant and not echoed by the target's refusal.
+ */
+function grantWitnessRejection(
+  input: TemporalRevocationInput,
+  effect: RevocationEffectControl,
+  retained: readonly WireLeaf[],
+  revoked: string,
+): TemporalRevocationVerdict | null {
+  const base = input.baselineAuthRead,
+    rev = input.revocationEvent,
+    pre = input.preGrantControl,
+    grant = input.grantEvent
+  if (!pre || !grant)
+    return reject(
+      'grant_witness_missing',
+      'a grant / share revocation needs a pre-grant refusal and the witnessed grant',
+    )
+  const plane = requestPlane(base)
+  if (
+    plane === null ||
+    requestPlane(pre) !== plane ||
+    pre.principal !== base.principal ||
+    fp(pre) !== revoked ||
+    !sentAfter(pre, grant) ||
+    !sentAfter(grant, base)
+  ) {
+    return reject(
+      'pre_grant_control_not_bound',
+      'the pre-grant control must be the identical baseline request, sent before the grant',
+    )
+  }
+  const preOutcome = foldStatus(pre.status).kind
+  if (
+    !isHttpDeniedOrNotFound(pre.status) ||
+    preOutcome === 'unauthenticated' ||
+    pre.status === input.anonControl.status
+  ) {
+    return reject(
+      'pre_grant_control_not_refused',
+      'the identical request was not refused as an authenticated, ungranted principal before the grant',
+    )
+  }
+  if (
+    grant.principal !== rev.principal ||
+    fp(grant) !== fp(rev) ||
+    isReadMethod(grant.method) ||
+    !acknowledgedStatus(grant) ||
+    !wireOriginsRelated(normalizeWireOrigin(grant.origin)!, normalizeWireOrigin(base.origin)!)
+  ) {
+    return reject(
+      'grant_event_not_bound',
+      "the grant must be the revoker's own acknowledged state-changing request",
+    )
+  }
+  // EVERY id of the revoked target names the grant, the revocation and the replayed surface: one coincidental token
+  // (grantee id, API version, a parent of the revoked child) never binds another resource's access.
+  const grantTokens = idTokens(grant, true),
+    revTokens = idTokens(rev, true),
+    baseTokens = idTokens(base, false),
+    target = [...idTokens(effect.before, false)]
+  if (
+    target.length === 0 ||
+    !target.every(t => grantTokens.has(t) && revTokens.has(t) && baseTokens.has(t))
+  )
+    return reject(
+      'grant_resource_unbound',
+      'the revoked target ids do not all name the grant, the revocation and the replayed surface',
+    )
+  const pathOf = (x: WitnessedWireExchange): string =>
+    exchangePathname(x).replace(/\/+$/, '').toLowerCase()
+  if (rev.method.toUpperCase() === 'DELETE' && pathOf(rev) === pathOf(effect.before))
+    return reject(
+      'revocation_deleted_revoked_target',
+      'the revocation deleted the target itself: a deletion, not a revoked grant',
+    )
+  const absentPre = responseText(pre),
+    absentAfter = responseText(effect.after)
+  if (absentPre === null || absentAfter === null)
+    return reject('grant_witness_leaves_truncated', 'a refusal body could not be fully decoded')
+  const served = new Set(responseWireLeaves(effect.before).leaves.map(l => l.value.trim()))
+  const bound = retained.some(l => {
+    const v = l.value.trim()
+    return served.has(v) && !absentPre.includes(v) && !absentAfter.includes(v)
+  })
+  return bound
+    ? null
+    : reject(
+        'retained_leaf_not_from_revoked_grant',
+        'no retained leaf is data the revoked target served and the pre-grant request lacked',
+      )
 }
 
 /** `same_surface_reuse` verdict for a revoked credential replayed on its original surface. */
@@ -129,13 +361,15 @@ export function evaluateTemporalRevocation(
   if (input === null || typeof input !== 'object') return reject('missing_input', 'no input')
   if (input.mode !== 'same_surface_reuse')
     return reject('unknown_temporal_revocation_mode', 'unknown mode')
-  if (!KINDS.has(input.revocationKind))
+  if (!isRevocationKind(input.revocationKind))
     return reject('unknown_revocation_kind', 'unsupported revocation kind')
   const effectRaw = input.revocationEffect
   const effect =
     effectRaw && typeof effectRaw === 'object'
       ? { before: effectRaw.before, after: effectRaw.after }
       : null
+  const preGrant = input.preGrantControl ?? null,
+    grant = input.grantEvent ?? null
   const exErr = witnessedExchangesError([
     [input.baselineAuthRead, 'baseline_auth_read'],
     [input.revocationEvent, 'revocation_event'],
@@ -147,6 +381,8 @@ export function evaluateTemporalRevocation(
           [effect.after, 'revocation_effect_after'] as const,
         ]
       : []),
+    ...(preGrant ? [[preGrant, 'pre_grant_control'] as const] : []),
+    ...(grant ? [[grant, 'grant_event'] as const] : []),
   ])
   if (exErr) return reject(exErr, 'every role needs its own host-witnessed exchange')
   const base = input.baselineAuthRead,
@@ -237,20 +473,23 @@ export function evaluateTemporalRevocation(
       'replay_lacks_baseline_private_leaf',
       'no baseline victim-private leaf survived revocation',
     )
-  if (
-    !SELF_REVOCATION_KINDS.has(input.revocationKind) &&
-    rev.principal.trim() !== base.principal.trim()
-  ) {
+  if (input.revocationKind === 'password_reset' && rev.principal.trim() !== base.principal.trim()) {
     return reject(
       'revocation_event_not_bound_to_principal',
       'the revocation must be issued by the replayed principal',
     )
   }
-  if (!(effect && revocationEffectWitnessed(effect, base, rev, replay, revoked))) {
+  if (
+    !(effect && revocationEffectWitnessed(effect, base, rev, replay, revoked, input.revocationKind))
+  ) {
     return reject(
       'revocation_effect_unwitnessed',
-      'a caller-labelled logout / token revoke / password reset needs a witnessed effect',
+      'a caller-labelled revocation needs a witnessed effect',
     )
+  }
+  if (REVOKER_KINDS.has(input.revocationKind)) {
+    const rejection = revokerKindRejection(input, effect, retained, revoked)
+    if (rejection) return rejection
   }
   return verdict(
     true,
@@ -263,6 +502,8 @@ export function evaluateTemporalRevocation(
       revocationId: rev.hostWitness.signedExchangeId,
       replayId: replay.hostWitness.signedExchangeId,
       anonControlId: anon.hostWitness.signedExchangeId,
+      ...(preGrant ? { preGrantControlId: preGrant.hostWitness.signedExchangeId } : {}),
+      ...(grant ? { grantEventId: grant.hostWitness.signedExchangeId } : {}),
       seq: [base.seq, rev.seq, replay.seq],
     },
   )
