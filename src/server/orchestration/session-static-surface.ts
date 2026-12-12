@@ -14,7 +14,9 @@
  * session's bounded walks actually reached (route IR, policy walk, or obligation walk), so an OpenAPI-less repo whose
  * source the walkers indexed still counts as indexed.
  */
+import { runtimeConfigEnv } from '../core/config/index.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
+import { ensureRunScratchRoot } from '../core/scratch/run-scratch-root.ts'
 import {
   attempt as attemptStage,
   degradeTo,
@@ -25,6 +27,7 @@ import {
   buildRepoSourceIndex,
   collectDataAccessObligations,
   type GraphqlSdlOperation,
+  type RepoSourceFile,
 } from '../discovery/audit/data-access-obligations.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../discovery/audit/orm-adapters/python-django-sqla.ts'
@@ -39,7 +42,14 @@ import {
 } from '../discovery/audit/policy-source-walk.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
+import {
+  buildEntrypointSinkIndex,
+  ENTRYPOINT_SINK_INDEX_MAX_BYTES,
+  writeEntrypointSinkIndex,
+  type EntrypointSinkIndex,
+} from '../discovery/surface-entrypoint-sink-index.ts'
 import { createPolyglotSyntaxIndex } from '../discovery/syntax/index.ts'
+import type { ParsedSyntaxFile } from '../discovery/syntax/polyglot-ir.ts'
 import {
   closePolyglotParseClient,
   createPolyglotLowerFn,
@@ -58,6 +68,7 @@ import {
   readLabProvisioning,
   type LabProvisioningMetadata,
 } from '../runtime/lab/lab-persona-provisioner.ts'
+import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
 import type { Run } from '../store.ts'
 import {
   buildHostRolePremisesFromPolicy,
@@ -150,6 +161,9 @@ export function buildSessionStaticSurface(
   const routeIr = routeIrStage.value?.records ?? []
   // Repo-relative files each bounded walk reached (repo topology for `reposIndexed`; never emitted as telemetry).
   const walkedRels: string[] = []
+  // The policy walk's files + the run's lowered polyglot IR, kept past `host.dispose()` for the Track d index stage.
+  let indexFiles: readonly RepoSourceFile[] = []
+  let syntaxFiles: readonly ParsedSyntaxFile[] = []
   const policyStage = degradeTo(
     attempt('session.policy_model', () => {
       const { env } = defaultRuntimeEnv() // the extractor's own budget source (operator `KOVO_POLICY_*` pins)
@@ -163,7 +177,10 @@ export function buildSessionStaticSurface(
       const before = polyglotParseClientStats()
       try {
         const syntax = { kind: 'syntax_index', host, repoRoot: repoDir } as const
-        return extractPolicyModel({ repoRoot: repoDir, index, syntax, ...actionInput })
+        const model = extractPolicyModel({ repoRoot: repoDir, index, syntax, ...actionInput })
+        indexFiles = index.files
+        syntaxFiles = host.parsedFiles()
+        return model
       } finally {
         host.dispose()
         // Phase end: retire the grammar worker before a stale pool attach timer can fire and reset the phase breaker.
@@ -180,6 +197,26 @@ export function buildSessionStaticSurface(
     null,
   )
   const policyModel = policyStage.value
+  // Track d `$0` advisory entrypoint -> guard -> id -> sink index over the SAME walk + IR (zero extra grammar parses).
+  // A projection of the policy walk: a degraded policy stage (its own event says why) leaves nothing to index.
+  const sinkIndexStage = policyModel
+    ? degradeTo(
+        attempt('session.entrypoint_sink_index', () =>
+          buildEntrypointSinkIndex({
+            files: indexFiles,
+            syntaxFiles,
+            policy: policyModel,
+            maxBytes: ENTRYPOINT_SINK_INDEX_MAX_BYTES,
+            shouldStop: () => graph.signal.aborted || Date.now() >= input.deadlineMs,
+          }),
+        ),
+        null,
+      )
+    : null
+  indexFiles = []
+  syntaxFiles = []
+  const sinkIndex = sinkIndexStage?.value ?? null
+  if (sinkIndex) stageEntrypointSinkIndex(graph, run, sinkIndex, event)
   // The obligation stage's own walker (one bounded walk of the mounted repo).
   const budgets = resolveDataAccessObligationScanBudgets({})
   const dataStage = degradeTo(
@@ -197,7 +234,8 @@ export function buildSessionStaticSurface(
     null,
   )
   const diskSdlOperations = dataStage.value?.sdlOperations ?? []
-  reportDegradedStages([routeIrStage, policyStage, dataStage], (message, detail) =>
+  const stages = [routeIrStage, policyStage, ...(sinkIndexStage ? [sinkIndexStage] : []), dataStage]
+  reportDegradedStages(stages, (message, detail) =>
     event('session.advisory_stage.degraded', message, detail),
   )
   // Lab provisioning provenance, read ONCE (counts only; `undefined` off-lab or once the lab stopped).
@@ -225,6 +263,8 @@ export function buildSessionStaticSurface(
     policyLeads: surface.policyLeads.length,
     // Counts-only syntax coverage of the policy walk (`parsed` / `unparsed.<reason>` per file); null when degraded.
     policySyntaxCoverage: policyModel?.syntaxCoverage ?? null,
+    // Counts-only Track d index coverage (rows per kind, clipped rows, deadline-skipped files); null when degraded.
+    entrypointSinkIndex: sinkIndex?.counts ?? null,
     ...labProvisioningCounts(lab),
   })
   if (lab)
@@ -235,6 +275,34 @@ export function buildSessionStaticSurface(
       intraTenantRolePairs: lab.intraTenantRolePairs,
     })
   return surface
+}
+
+/**
+ * Stage the Track d index in the run scratch root (`resolveRunScratchRoot`, the same root the live seam's sandbox gets),
+ * from where `seam-workspace.ts` publishes it onto `/kovo-shared` when the plane is prepared. Counts-only events: a run
+ * id that is no custody token or a failed write is one `session.entrypoint_sink_index.unstaged` event (never silent).
+ */
+function stageEntrypointSinkIndex(
+  graph: LiveRunGraph,
+  run: Run,
+  index: EntrypointSinkIndex,
+  event: (kind: string, message: string, detail: Record<string, unknown>) => void,
+): void {
+  const unstaged = (reason: string, code: string | null): void =>
+    event('session.entrypoint_sink_index.unstaged', 'Entrypoint sink index not staged', {
+      reason,
+      code,
+    })
+  try {
+    const root = resolveRunScratchRoot(graph.storage.directory, run.id, runtimeConfigEnv())
+    if (root === null) return unstaged('run_id_not_custody_token', null)
+    writeEntrypointSinkIndex(index, ensureRunScratchRoot(root))
+    event('session.entrypoint_sink_index.staged', 'Entrypoint sink index staged', index.counts)
+  } catch (err) {
+    const code =
+      (err as NodeJS.ErrnoException).code ?? (err instanceof Error ? err.name : 'unknown')
+    unstaged('write_failed', code)
+  }
 }
 
 /** `AbortError`-named stop so `attempt` classifies the skipped stage as `aborted` (never a generic exception). */
