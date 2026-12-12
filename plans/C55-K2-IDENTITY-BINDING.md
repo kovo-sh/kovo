@@ -3,8 +3,8 @@
 C55 move `K2` (`C55-ORACLE-COVERAGE-CORE: a`). This is a confirmation-kernel change, so the R3-05 independent review
 lane applies.
 
-| ID                         | Fix |
-| -------------------------- | --- |
+| ID                        | Fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `C55-K2-IDENTITY-BINDING` | Deletes the lexical regex stems (`CONSENT_RE`, `CONSENT2_RE`, `ACTION_RE`, `BINDING_RE`) and the `isConsentShaped` / `isRecon` exports that coupled `identity-binding.ts` and `auth-state-machine.ts` to English wordlists. It also drops the share/grant path-segment scan from the consent check. The retired identifiers are tombstoned in `scripts/semantic-regex-ratchet.json`, and the `identity-binding.ts` ratchet entry is removed (0 hits). `evaluateIdentityBindingOracle` is wired into coding-prove under the `auth_state_machine` settlement kind. |
 
 ## Kernel change (pure, fail-closed, no new reason codes)
@@ -30,6 +30,7 @@ lane applies.
   A redirect, an argument-carrying read, or a write submitting an out-of-band code or address vetoes as
   `victim_consent_present` / `third_party_consent_present`. The structural `granted` veto (writes on the binding
   target) and the hand-off guard are unchanged.
+
 - **`auth_state_machine`.**
   - Confounder: a non-denied attacker exchange in the B..R window is a confounder unless it is an inert read.
   - Foreign consent before R: an inert read consents only on T's own operation. Any other read consents. A write
