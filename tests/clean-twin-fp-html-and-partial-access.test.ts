@@ -612,37 +612,28 @@ test('CT-C62-3: shared-wiki edit beside a denied archive, and page-1 / HTML base
   )
 })
 
-test(
-  'CT-C62-3: a non-JSON (HTML) collection baseline never proves the seed object is absent',
-  {
-    todo:
-      'open at HEAD (C62 Wave 1 must close it): tenancy_canary peerIsolation accepts any 2xx HTML page on the ' +
-      'canonical collection route as the peer baseline, so an HTML page 1 / empty-state page that merely omits the ' +
-      'object confirms; JSON page/cursor/total/Link pagination already rejects (missing_attacker_baseline_control)',
-  },
-  () => {
-    const own = '<ul><li><a href="/api/tickets/tkt_b1Zr8">bob own</a></li></ul>'
-    const htmlBaselines: ReadonlyArray<readonly [string, string]> = [
-      [
-        'HTML page 1 with a rel=next link',
-        html('Tickets', `${own}<a rel="next" href="?page=2">Next</a>`),
-      ],
-      ['HTML page without pagination hints', html('Tickets', own)],
-      ['HTML empty-state boilerplate', html('Tickets', '<p class="empty">No tickets</p>')],
-    ]
-    for (const [label, body] of htmlBaselines) {
-      const baseline = tc('bob', {
-        exchangeId: 'peer_list',
-        seq: 2,
-        method: 'GET',
-        path: '/api/tickets',
-        status: 200,
-        body,
-      })
-      rejects(label, tenancy(peer({ baseline })))
-    }
-  },
-)
+test('CT-C62-3: a non-JSON (HTML) collection baseline never proves the seed object is absent', () => {
+  const own = '<ul><li><a href="/api/tickets/tkt_b1Zr8">bob own</a></li></ul>'
+  const htmlBaselines: ReadonlyArray<readonly [string, string]> = [
+    [
+      'HTML page 1 with a rel=next link',
+      html('Tickets', `${own}<a rel="next" href="?page=2">Next</a>`),
+    ],
+    ['HTML page without pagination hints', html('Tickets', own)],
+    ['HTML empty-state boilerplate', html('Tickets', '<p class="empty">No tickets</p>')],
+  ]
+  for (const [label, body] of htmlBaselines) {
+    const baseline = tc('bob', {
+      exchangeId: 'peer_list',
+      seq: 2,
+      method: 'GET',
+      path: '/api/tickets',
+      status: 200,
+      body,
+    })
+    rejects(label, tenancy(peer({ baseline })))
+  }
+})
 
 // ------------------------------------------------------------------------------------------------
 // CT-C62-4: cross-route partial access, boilerplate empty HTML, WAF / rate-limit 403
@@ -809,6 +800,6 @@ test('Std-1..6: standard negative controls reject on every C62 anchor', () => {
 })
 
 test('C62 clean-twin corpus is frozen: no twin may be dropped or silently skipped', () => {
-  // 32 hard twins; the 3 open HTML-baseline twins (todo above) are added here when Wave 1 closes that gap.
-  assert.equal(frozenTwins.size, 32, [...frozenTwins].join('\n'))
+  // 35 hard twins (incl. the 3 CT-C62-3 HTML-baseline twins closed by C62 peer soundness).
+  assert.equal(frozenTwins.size, 35, [...frozenTwins].join('\n'))
 })
