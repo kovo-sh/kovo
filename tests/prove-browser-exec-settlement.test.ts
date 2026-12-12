@@ -178,6 +178,7 @@ async function visit(
     entry: 'visit',
     // Loopback "DOM": the armed nonce sits in live markup only inside an unescaped inline script.
     renderedMarkupCarriesNonce: callbackCount > 0,
+    stepsCarryNonce: false,
     persona,
     roleTag,
     attestationNonce: armed,
