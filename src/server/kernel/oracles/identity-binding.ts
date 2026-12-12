@@ -3,8 +3,8 @@
  * only if: attacker-owned C (never outside the attacker, never issued naming the victim, no unseen cross-principal
  * artifact); F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no attacker write
  * but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted c; no echo /
- * anon / third-party view; zero consent. C55-K2, no wordlists: F mints C', or submits an untraced binding artifact after
- * which R's root identity is displaced from the attacker's to the victim's (`identityDisplaced`), and
+ * anon / third-party view; zero consent. C55-K2, no wordlists: F mints C' or submits an untraced binding artifact, and
+ * after it R's root identity is displaced from the attacker's to the victim's (`identityDisplaced`), and
  * every non-attacker act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
  * (`untracedArtifact`), and none may follow an attacker write / argument-carrying read (`answersAttacker`). BH94: every window and chronology step compares host event order (`host-window.ts`), never
  * completion-ordered `seq` alone.
@@ -552,12 +552,13 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       'non-attacker consent',
       ctx,
     )
+  // R3-05 c55-k2 review #6: the canary mint waives only the read / redirect shape, never the untraced-artifact scan (the
+  // minted c is no untraced value), so an out-of-band address / code riding the mint body still consents.
   const foreignAct = graph.exchanges.find(
     ex =>
       ex.canonicalActor !== attacker &&
-      !hostMinted(graph, ex) &&
       (ex.isReadOperation || is3xx(ex.status)
-        ? !isInertRead(graph, ex)
+        ? !hostMinted(graph, ex) && !isInertRead(graph, ex)
         : untracedArtifact(graph, ex)),
   )
   if (foreignAct) return consent(foreignAct)
@@ -613,10 +614,12 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   // out-of-band artifact its actor was never issued on the wire (`untracedArtifact`) AND R's identity is displaced from
   // the attacker's own to the victim's (`identityDisplaced`). An argument-free F binds nothing; an untraced value alone
   // (client nonce / tag, a followed principal's known address) cannot tell a grant from a follow, whose R only gains the
-  // victim's content (R3-05 c55-k2 reviews #1, #2). Last, so every consent / hand-off veto keeps its code.
+  // victim's content (R3-05 c55-k2 reviews #1, #2). R3-05 c55-k2 review #6: a rotated C' stands in for the untraced
+  // argument only, never for the displacement witness; a rolling session re-issued on a follow / refresh mints C' too.
+  // Last, so every consent / hand-off veto keeps its code.
   if (
-    !rotated &&
-    !(untracedArtifact(graph, f) && identityDisplaced(graph, ctl, r, idents, c, attacker))
+    !(rotated || untracedArtifact(graph, f)) ||
+    !identityDisplaced(graph, ctl, r, idents, c, attacker)
   )
     return reject(
       'binding_not_identity_flow',

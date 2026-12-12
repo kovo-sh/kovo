@@ -164,3 +164,25 @@ envelope, so it fails closed (`binding_not_identity_flow`). Its ledger entry ret
 blocking (`kernelReady` 25 -> 24), and its clean twin still rejects at `binding_not_successful`. It can be promoted again
 once a host-attested witness exists that the attacker credential's own scope changed (for example a host re-attested
 tenant on R).
+
+## R3-05 review #6: rotation is no binding witness; the canary mint carries no consent
+
+The independent reviewer found two `identity_binding` accept paths that main rejected through the retired wordlists.
+
+- **Rotated F skipped every binding witness.** A rotated C' that F minted and R used confirmed with no untraced argument
+  and no identity displacement. A rolling session re-issued on any write mints C' too, so a follow carrying a client
+  mutation id or an argument-free session refresh confirmed over a self-read that only gained the victim's content. That
+  content was a feed item, or a root field next to the attacker's own unchanged identity. Fix: C' stands in only for the
+  untraced F argument. R's root identity must still be displaced (`identityDisplaced`) on both paths.
+- **The canary mint skipped the consent scan.** The `hostMinted` exemption also waived `untracedArtifact` for the
+  victim's mint write. An out-of-band principal address riding the mint body (a delegation grant) therefore confirmed.
+  Fix: the mint is exempt only from the read / redirect shape and from `answersAttacker`. Its write body is still
+  scanned; the minted c itself is never untraced.
+
+Pin: `r305-c55k2-rolling-session-follow-fp` has 4 rejecting variants plus a root TP twin. The twin is an argument-free
+rotating step after which `/me` swaps the attacker's identity for the victim's. Each rejecting variant confirms on the
+pre-fix branch. No existing TP flips.
+
+Advisory (not changed): `auth_state_machine` now treats an argument-free attacker GET in the B..R window as inert,
+whatever its route wording. main confounded on action-verb GETs. This relies on RFC 9110 GET safety, so a server that
+changes authorization state on an argument-free GET is outside the oracle's model.
