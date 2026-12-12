@@ -11,8 +11,13 @@
  * last segment) once as the PROBER: when the prober's own listing already serves the victim's canary, the object is
  * shared with the prober (a catalog card), and the kernel's E2 boundary witness (`attacker_already_entitled`) refuses
  * the cross-tenant claim. A private object never appears in another tenant's own listing, so real leaks still confirm.
+ * The parent is the prober's OWN listing only when it carries no path param: a nested item's parent keeps the victim's
+ * scope (`/orgs/<victimOrg>/docs`), and a listing the same missing check leaks is no prior entitlement. A parent segment
+ * that is a dynamic id (the shared route-shape normalizer) or a scalar value victim-side custody served or sent is a
+ * victim-side param; the host then dispatches no listing, so the kernel never sees a victim-scoped E2 witness.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
 import type { TenancyCanaryMode } from '../../kernel/index.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
@@ -22,8 +27,14 @@ import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { pathSegmentsOf, requestStringLeaves } from './prove-request-targets.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+  tryParseJson,
+} from './support/json-leaves.ts'
 
 /** The settlement facts the readback is planned from: the tenancy mode and the victim anchor (owner) exchange. */
 export interface OwnerReadbackPlan {
@@ -36,6 +47,7 @@ type OwnerReadbackOutcome =
   | 'not_applicable'
   | 'present'
   | 'replayed'
+  | 'skipped.victim_scope'
   | 'failed.transport'
   | 'failed.error'
 
@@ -79,6 +91,50 @@ function parentCollectionOf(pathAndQuery: string): string | null {
   return segs.length > 2 && segs.at(-1) !== '' ? segs.slice(0, -1).join('/') : null
 }
 
+const isProberExchange = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
+  e.actorPersona === probe.actorPersona && e.actorTenant === probe.actorTenant
+
+/**
+ * Scalar values victim-side custody holds: every value a non-prober principal sent (JSON body) or was served, plus the
+ * probe's served victim object. Throws `NonAuthzLeafDepthExceededError` past the registered leaf-depth ceiling.
+ */
+function victimSideValues(
+  exchanges: readonly RecordedRoundExchange[],
+  probe: RecordedRoundExchange,
+): Set<string> {
+  const out = new Set<string>()
+  for (const e of exchanges) {
+    if (
+      e.exchangeId !== probe.exchangeId &&
+      (isProberExchange(e, probe) || e.actorPersona === ANONYMOUS_PERSONA)
+    )
+      continue
+    for (const v of requestStringLeaves(e)) out.add(v)
+    for (const [, v] of scalarLeaves(e.responseJson ?? tryParseJson(e.responseBody)))
+      out.add(String(v))
+  }
+  return out
+}
+
+/** The parent keeps a victim-side path param: a dynamic id segment or a value victim-side custody holds. */
+function isVictimScopedCollection(
+  parent: string,
+  exchanges: readonly RecordedRoundExchange[],
+  probe: RecordedRoundExchange,
+): boolean {
+  if (parent.split('/').some(s => s !== '' && normalizePathTemplate(`/${s}`) === '/:id'))
+    return true
+  const segments = pathSegmentsOf(parent).filter(Boolean)
+  try {
+    const victim = victimSideValues(exchanges, probe)
+    return segments.some(s => victim.has(s))
+  } catch (err) {
+    // An unwalkable victim body is no proof the parent is the prober's own: fail closed (no witness).
+    if (err instanceof NonAuthzLeafDepthExceededError) return true
+    throw err
+  }
+}
+
 async function proberListingOf(
   core: ProveHostCore,
   state: RoundState,
@@ -105,6 +161,7 @@ async function proberListingOf(
       e.pathAndQuery === parent,
   )
   if (existing) return 'present'
+  if (isVictimScopedCollection(parent, state.exchanges, probe)) return 'skipped.victim_scope'
   // The prober's own credentials are injected by the broker for the prober persona.
   try {
     await dispatchExchange(core, state, probe.actorPersona, {
