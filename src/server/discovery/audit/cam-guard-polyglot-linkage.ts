@@ -210,7 +210,10 @@ function inlineGuardDenies(lines: readonly string[], r: PolicyRule): boolean {
     // else: abort(403)`); a bare `return` there may be the success path of an inverted check.
     const arm =
       /^(?:\}\s*)?else\b(?!\s+if\b)/.test(text(next).trim()) && !/!|\bnot\b|\bunless\b/.test(bare)
+    // A single-line arm (`if c: abort(403)`, `if c { return }`) keeps its statement on the header line.
+    const tail = /(?::|\{)\s*(\S.*)$/.exec(bare.replace(CONDITIONAL_HEAD_RE, ''))?.[1] ?? ''
     denies =
+      isDenyExit(tail) ||
       branch.some(k => isDenyExit(text(k))) ||
       (arm && blockLines(lines, next).some(k => DENY_ONLY_RE.test(text(k))))
   } else if (MODIFIER_RE.test(bare)) denies = isDenyExit(bare.split(MODIFIER_RE)[0] ?? '')
