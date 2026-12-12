@@ -377,7 +377,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   return {
     kind: 'settled',
     result: {
-      confirmed: true,
+      confirmed: verdict.confirmed,
       pathTemplate,
       reasonCode: machineCode('kernel_confirmed', verdict.reason),
       hint: `resource_scoped_rbac premise=${premise.kind} resource=${r2}`,
