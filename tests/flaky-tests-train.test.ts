@@ -404,6 +404,7 @@ test('dispatch dedupe: one fix worker per test; repeat after the fix lands -> on
     n += 1
     const row: FlakyTestRow = {
       kind: 'flaky_test',
+      origin: 'gate_rerun',
       id: `r${n}`,
       test: X,
       cases: ['c1'],

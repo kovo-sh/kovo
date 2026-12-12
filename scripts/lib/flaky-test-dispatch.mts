@@ -77,30 +77,67 @@ export function flakyDispatchArgv(stream: string, promptFile: string): string[] 
 
 /** Worker brief with the ledger evidence. Pure. */
 export function buildFlakyBrief(row: FlakyTestRow, stream: string): string {
+  const byOrigin = flakyBriefByOrigin(row)
   return [
     `# Fix flaky test ${row.test}`,
     '',
-    'Goal: make this test deterministic. It failed a merge-batch gate and then failed ' +
-      `${row.fails}/${row.runs} re-runs on the unchanged base, so merge-batch classified it FLAKY, landed the batch ` +
-      'and auto-quarantined the failing case(s) for 24h (tests/QUARANTINE.json). Expired quarantine entries fail ' +
-      'the gate and any quarantine entry blocks releases.',
+    byOrigin.goal,
     '',
     '## Evidence (flaky ledger)',
     `- test: ${row.test}`,
     `- failing case(s): ${row.cases.length ? row.cases.join(' | ') : '(not named by the gate log)'}`,
     `- base sha: ${row.baseSha}`,
-    `- base re-runs failed: ${row.fails}/${row.runs}`,
-    `- gate log: ${row.log || '-'}`,
+    byOrigin.tally,
+    `- ${byOrigin.logLabel}: ${row.log || '-'}`,
     `- ledger row: ${row.id}`,
     '',
     '## Required',
     '- Find the nondeterminism class (timing, ordering, shared state, port/clock races) and fix it at the source;',
     '  never add retries or sleeps that hide it.',
-    `- Remove the auto-quarantine entries for ${row.test} from tests/QUARANTINE.json in the same change.`,
+    ...byOrigin.required,
     '- Prove it: run the test file in a loop (>= 20 runs) and report the pass count in the commit message.',
     `- Stay on branch agents/${stream}; one narrow change.`,
     '',
   ].join('\n')
+}
+
+function flakyBriefByOrigin(row: FlakyTestRow): {
+  goal: string
+  tally: string
+  logLabel: string
+  required: string[]
+} {
+  switch (row.origin) {
+    case 'gate_rerun':
+      return {
+        goal:
+          'Goal: make this test deterministic. It failed a merge-batch gate and then failed ' +
+          `${row.fails}/${row.runs} re-runs on the unchanged base, so merge-batch classified it FLAKY, landed the ` +
+          'batch and auto-quarantined the failing case(s) for 24h (tests/QUARANTINE.json). Expired quarantine ' +
+          'entries fail the gate and any quarantine entry blocks releases.',
+        tally: `- base re-runs failed: ${row.fails}/${row.runs}`,
+        logLabel: 'gate log',
+        required: [
+          `- Remove the auto-quarantine entries for ${row.test} from tests/QUARANTINE.json in the same change.`,
+        ],
+      }
+    case 'flake_ledger':
+      return {
+        goal:
+          'Goal: make this test deterministic. It keeps failing under gate concurrency and passing its isolated ' +
+          'retry (FLAKY_PASS in flake-ledger.jsonl) on more than one base commit, so the gate stays green while ' +
+          'the flake recurs; it is not quarantined.',
+        tally: `- FLAKY_PASS rows on this base: ${row.fails} (each: 1 concurrent fail + 1 isolated pass)`,
+        logLabel: 'flake ledger',
+        required: [],
+      }
+    default:
+      return assertNeverOrigin(row.origin)
+  }
+}
+
+function assertNeverOrigin(x: never): never {
+  throw new Error(`unhandled flaky_test origin: ${JSON.stringify(x)}`)
 }
 
 export interface FlakyDispatchDeps {

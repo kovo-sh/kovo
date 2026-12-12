@@ -8,7 +8,8 @@
  *   confirmLanded(tip)  the landing of `tip` was published: its entries are quarantined at that sha. A landing that
  *                       never publishes leaves its hits pending for the next landing of this run.
  *   finish(landed)      after the run: ledger `flaky_fix_landed` for landed fix-flaky owner streams, then one
- *                       `flaky_test` row per hit (quarantine outcome) and the rule-b action per test
+ *                       `flaky_test` row per hit (quarantine outcome) plus the recurring flake-ledger rows
+ *                       (scripts/lib/flaky-flake-recurrence.mts) and the rule-b action per test
  *                       (scripts/lib/flaky-test-dispatch.mts). Dry-runs only report.
  */
 import { type FlakyHit } from './merge-batch-main-red.mts'
@@ -25,6 +26,7 @@ import {
   flakyStream,
   recordFlakyFixLandings,
 } from './flaky-test-ledger.mts'
+import { sweepFlakeRecurrence } from './flaky-flake-recurrence.mts'
 import {
   type FlakyDispatchDeps,
   type FlakyDispatchOutcome,
@@ -117,6 +119,7 @@ export function createFlakyTracker(opts: {
     }
     const rows: FlakyTestRow[] = [...tracked.values()].map(t => ({
       kind: 'flaky_test',
+      origin: 'gate_rerun',
       id: t.id,
       test: t.hit.test,
       cases: t.hit.cases,
@@ -128,8 +131,14 @@ export function createFlakyTracker(opts: {
       ts,
     }))
     appendFlakyRows(opts.stateDir, rows)
-    return rows.length
-      ? handleFlakyRows({ repo: opts.repo, stateDir: opts.stateDir }, rows, opts.dispatch)
+    // Chronic retry-pass flakes (FLAKY_PASS on >= 2 base SHAs) join the same one-owner / structural path.
+    const recurring = sweepFlakeRecurrence(opts.stateDir, {
+      now: new Date(opts.now()),
+      say: opts.say,
+    })
+    const fresh = [...rows, ...recurring]
+    return fresh.length
+      ? handleFlakyRows({ repo: opts.repo, stateDir: opts.stateDir }, fresh, opts.dispatch)
       : []
   }
 
