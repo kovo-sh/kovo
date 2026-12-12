@@ -1,5 +1,5 @@
 /**
- * scripts/blueprint-to-dag.mjs: council blueprint -> worker briefs + `kovo-dispatch.mjs --dag` manifest.
+ * scripts/blueprint-to-dag.mts: council blueprint -> worker briefs + `kovo-dispatch.mjs --dag` manifest.
  * Pure compile cases plus real-process CLI runs (a temp git repo + KOVO_STATE_DIR registry; zero LLM, < 5s).
  */
 import { after, before, describe, it } from 'node:test'
@@ -17,13 +17,16 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-// @ts-expect-error -- untyped ESM script
-import * as b2d from '../scripts/blueprint-to-dag.mjs'
-
-const { BRIEF_MAX_BYTES, BlueprintDagError, compileBlueprintToDag, extractDagBlock } = b2d
+import {
+  BRIEF_MAX_BYTES,
+  BlueprintDagError,
+  type CompileInput,
+  compileBlueprintToDag,
+  extractDagBlock,
+} from '../scripts/blueprint-to-dag.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SCRIPT = join(REPO_ROOT, 'scripts', 'blueprint-to-dag.mjs')
+const SCRIPT = join(REPO_ROOT, 'scripts', 'blueprint-to-dag.mts')
 const KOVO_DISPATCH = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
 
 const roots: string[] = []
@@ -63,12 +66,12 @@ const base = {
   kernelFiles: ['src/server/verify/kernel-gate.ts'],
 }
 
-function compileErrors(args: Record<string, unknown>): string[] {
+function compileErrors(args: CompileInput): string[] {
   try {
     compileBlueprintToDag(args)
   } catch (err) {
     assert.ok(err instanceof BlueprintDagError, String(err))
-    return (err as { errors: string[] }).errors
+    return err.errors
   }
   assert.fail('expected BlueprintDagError')
 }

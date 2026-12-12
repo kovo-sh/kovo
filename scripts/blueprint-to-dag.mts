@@ -3,7 +3,7 @@
  * blueprint-to-dag: compile an approved council blueprint into worker briefs + a runnable
  * `kovo-dispatch.mjs --dag` manifest, deterministically and with zero LLM calls (FLEET-LEVERAGE-AUTOMATIONS: a).
  *
- *   node scripts/blueprint-to-dag.mjs <blueprint.md> --out <dir> [--target-branch <ref>] [--priority p1] [--check]
+ *   node scripts/blueprint-to-dag.mts <blueprint.md> --out <dir> [--target-branch <ref>] [--priority p1] [--check]
  *
  * Input: exactly one fenced ```json kovo-dag block holding a JSON array of streams
  *   { stream, wave, title, why, goal, verification, lease[], dependsOn[], kernel?, allowRawSecurityTerms? }.
@@ -28,24 +28,81 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BRANCH_PREFIX, normalizeJob } from './kovo-dispatch.mjs'
-import { formatDagPlan, parseDagManifest } from './lib/kovo-dispatch-dag.mjs'
-import { fileInLease, leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
-import { targetBranchProblem } from './lib/kovo-dispatch-helpers.mjs'
-import {
-  KERNEL_DIR_PREFIX,
-  KERNEL_MANIFEST_REL,
-  loadKernelManifest,
-} from './lib/kovo-dispatch-kernel-review.mjs'
-import { KovoDispatchUsageError } from './lib/kovo-dispatch-results.mjs'
-import { formatBriefLintFailure, lintDispatchJobs } from './check-worker-brief.mjs'
-import { reconcileRegistry } from './sync-priorities.mjs'
-import { workerRegistryPath } from './lib/worker-registry.mjs'
+
+// --- the dispatcher's own (untyped .mjs) primitives, typed at this seam ------------------------------
+
+type Lease = readonly string[]
+interface DispatchJob {
+  stream: string
+  promptFile: string
+  allowRawSecurityTerms?: boolean
+}
+interface DagNode {
+  id: string
+  job?: DispatchJob
+}
+interface BriefLintRow {
+  stream: string
+  promptFile: string
+  status: 'pass' | 'allowed' | 'fail' | 'unreadable'
+  findings?: unknown[]
+}
+type UsageErrorCtor = new (message: string) => Error
+type RegistryRow = { stream?: string; branch?: string; status?: string; lease?: unknown }
+
+const load = async <T,>(rel: string): Promise<T> =>
+  (await import(new URL(rel, import.meta.url).href)) as T
+const dispatch = await load<{
+  BRANCH_PREFIX: string
+  normalizeJob: (raw: unknown, at: { baseDir: string; where: string }) => DispatchJob
+}>('./kovo-dispatch.mjs')
+const dag = await load<{
+  parseDagManifest: (
+    list: unknown[],
+    o: { baseDir: string; normalizeJob: unknown; UsageError: UsageErrorCtor },
+  ) => DagNode[]
+  formatDagPlan: (nodes: DagNode[], o: { autoMerge: boolean; waveTitle: string }) => string
+}>('./lib/kovo-dispatch-dag.mjs')
+const greening = await load<{
+  fileInLease: (file: string, lease: Lease) => boolean
+  leaseGlobsOverlap: (a: string, b: string) => boolean
+}>('./lib/kovo-dispatch-greening.mjs')
+const helpers = await load<{ targetBranchProblem: (ref: string) => string | null }>(
+  './lib/kovo-dispatch-helpers.mjs',
+)
+const kernelLane = await load<{
+  KERNEL_DIR_PREFIX: string
+  KERNEL_MANIFEST_REL: string
+  loadKernelManifest: (root: string) => Set<string>
+}>('./lib/kovo-dispatch-kernel-review.mjs')
+const results = await load<{ KovoDispatchUsageError: UsageErrorCtor }>(
+  './lib/kovo-dispatch-results.mjs',
+)
+const briefLint = await load<{
+  lintDispatchJobs: (
+    jobs: DispatchJob[],
+    o: { readFile: (path: string) => string | undefined },
+  ) => { ok: boolean; jobs: BriefLintRow[] }
+  formatBriefLintFailure: (row: BriefLintRow, o: { prefix: string }) => string
+}>('./check-worker-brief.mjs')
+const priorities = await load<{
+  reconcileRegistry: (raw: unknown) => { workers: Record<string, RegistryRow> }
+}>('./sync-priorities.mjs')
+const registry = await load<{ workerRegistryPath: (env: NodeJS.ProcessEnv) => string }>(
+  './lib/worker-registry.mjs',
+)
+
+const { BRANCH_PREFIX } = dispatch
+const { fileInLease, leaseGlobsOverlap } = greening
+const { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL } = kernelLane
+const { KovoDispatchUsageError } = results
+
+// --- compiler ----------------------------------------------------------------------------------------
 
 const TAG = '[blueprint-to-dag]'
 /** Brief size budget from the FLEET-LEVERAGE-AUTOMATIONS council spec (human-set): briefs stay terse. */
 export const BRIEF_MAX_BYTES = 1536
-export const DAG_FILE = 'dag.json'
+const DAG_FILE = 'dag.json'
 const FENCE_RE = /^```json[ \t]+kovo-dag[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm
 const STREAM_KEYS = new Set([
   'stream',
@@ -62,16 +119,61 @@ const STREAM_KEYS = new Set([
 const GLOB_META_RE = /[*?{]/
 const KERNEL_LANE_GLOBS = Object.freeze([`${KERNEL_DIR_PREFIX}**`, KERNEL_MANIFEST_REL])
 
+/** One blueprint stream after shape validation. */
+export interface BlueprintStream {
+  stream: string
+  wave: number
+  title: string
+  why: string
+  goal: string
+  verification: string | string[]
+  lease: string[]
+  dependsOn?: string[]
+  kernel?: boolean
+  allowRawSecurityTerms?: boolean
+}
+
+/** A running registry worker: `lease` is null when the registry row records none. */
+export interface ActiveLease {
+  stream: string
+  branch: string | null
+  lease: string[] | null
+}
+
+export interface CompileInput {
+  blueprintMarkdown: string
+  repoFiles: readonly string[]
+  activeLeases: readonly ActiveLease[]
+  kernelFiles: readonly string[]
+  outDir: string
+  targetBranch?: string | null
+  priority?: string | null
+  check?: boolean
+}
+
+export interface CompileResult {
+  manifest: { title?: string; jobs: Record<string, unknown>[] }
+  briefs: { stream: string; path: string; bytes: number }[]
+  dagPath: string
+  plan: string
+  command: string
+  warnings: string[]
+}
+
 export class BlueprintDagError extends Error {
-  constructor(errors, warnings = []) {
+  readonly errors: string[]
+  readonly warnings: string[]
+  constructor(errors: string[], warnings: string[] = []) {
     super(`${errors.length} blueprint error(s):\n${errors.map(e => `  - ${e}`).join('\n')}`)
     this.errors = errors
     this.warnings = warnings
   }
 }
 
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
 /** The single ```json kovo-dag block, JSON-decoded (fail closed on none / several / bad JSON). */
-export function extractDagBlock(markdown) {
+export function extractDagBlock(markdown: string): unknown {
   const blocks = [...String(markdown ?? '').matchAll(FENCE_RE)]
   if (blocks.length === 0)
     throw new BlueprintDagError(['no ```json kovo-dag fenced block found in the blueprint'])
@@ -80,44 +182,64 @@ export function extractDagBlock(markdown) {
   try {
     return JSON.parse(blocks[0][1])
   } catch (err) {
-    throw new BlueprintDagError([`kovo-dag block is not valid JSON: ${err.message}`])
+    throw new BlueprintDagError([`kovo-dag block is not valid JSON: ${messageOf(err)}`])
   }
 }
 
-const isText = v => typeof v === 'string' && v.trim() !== ''
-const isTextList = v => Array.isArray(v) && v.length > 0 && v.every(isText)
+const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+const isTextList = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.length > 0 && v.every(isText)
 
-function checkStreamShape(raw, i, errors) {
-  const where = `streams[${i}]${raw && isText(raw.stream) ? ` (${raw.stream})` : ''}`
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    return void errors.push(`${where} must be an object`)
-  const unknown = Object.keys(raw).filter(k => !STREAM_KEYS.has(k))
+/** Shape-check one raw stream; returns it typed only when it produced no errors. */
+function checkStreamShape(raw: unknown, i: number, errors: string[]): BlueprintStream | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    errors.push(`streams[${i}] must be an object`)
+    return null
+  }
+  const r = raw as Record<string, unknown>
+  const where = `streams[${i}]${isText(r.stream) ? ` (${r.stream})` : ''}`
+  const before = errors.length
+  const unknown = Object.keys(r).filter(k => !STREAM_KEYS.has(k))
   if (unknown.length)
     errors.push(
       `${where}: unknown key(s) ${unknown.join(', ')} (allowed: ${[...STREAM_KEYS].join(', ')})`,
     )
   for (const k of ['stream', 'title', 'why', 'goal'])
-    if (!isText(raw[k])) errors.push(`${where}: ${k} must be a non-empty string`)
-  if (!Number.isInteger(raw.wave) || raw.wave < 1)
+    if (!isText(r[k])) errors.push(`${where}: ${k} must be a non-empty string`)
+  if (!Number.isInteger(r.wave) || Number(r.wave) < 1)
     errors.push(`${where}: wave must be a positive integer`)
-  if (!isText(raw.verification) && !isTextList(raw.verification))
+  if (!isText(r.verification) && !isTextList(r.verification))
     errors.push(`${where}: verification must be a non-empty string or string array`)
-  if (!isTextList(raw.lease))
+  if (!isTextList(r.lease))
     errors.push(`${where}: lease must be a non-empty array of repo-relative globs`)
-  if (raw.dependsOn !== undefined && !(Array.isArray(raw.dependsOn) && raw.dependsOn.every(isText)))
+  if (r.dependsOn !== undefined && !(Array.isArray(r.dependsOn) && r.dependsOn.every(isText)))
     errors.push(`${where}: dependsOn must be an array of stream names`)
   for (const k of ['kernel', 'allowRawSecurityTerms'])
-    if (raw[k] !== undefined && typeof raw[k] !== 'boolean')
+    if (r[k] !== undefined && typeof r[k] !== 'boolean')
       errors.push(`${where}: ${k} must be a boolean`)
+  if (errors.length !== before) return null
+  return {
+    stream: String(r.stream),
+    wave: Number(r.wave),
+    title: String(r.title),
+    why: String(r.why),
+    goal: String(r.goal),
+    verification: isText(r.verification) ? r.verification : (r.verification as string[]),
+    lease: r.lease as string[],
+    ...(r.dependsOn !== undefined ? { dependsOn: r.dependsOn as string[] } : {}),
+    ...(r.kernel === true ? { kernel: true } : {}),
+    ...(r.allowRawSecurityTerms === true ? { allowRawSecurityTerms: true } : {}),
+  }
 }
 
-function checkWaveOrder(streams, errors, warnings) {
+function checkWaveOrder(streams: BlueprintStream[], errors: string[], warnings: string[]) {
   const waveOf = new Map(streams.map(s => [s.stream, s.wave]))
   for (const s of streams) {
     for (const d of s.dependsOn ?? []) {
-      if (waveOf.has(d) && waveOf.get(d) >= s.wave)
+      const upstream = waveOf.get(d)
+      if (upstream !== undefined && upstream >= s.wave)
         errors.push(
-          `${s.stream} (wave ${s.wave}) dependsOn ${d} (wave ${waveOf.get(d)}): an upstream must be in an earlier wave`,
+          `${s.stream} (wave ${s.wave}) dependsOn ${d} (wave ${upstream}): an upstream must be in an earlier wave`,
         )
     }
     if (s.wave > 1 && !(s.dependsOn ?? []).length)
@@ -128,15 +250,19 @@ function checkWaveOrder(streams, errors, warnings) {
 }
 
 /** Literal lease paths vs the repo tree: directory leases and basename-matched typos. */
-function checkLeasePaths(streams, repoFiles, errors, warnings) {
+function checkLeasePaths(
+  streams: BlueprintStream[],
+  repoFiles: readonly string[],
+  errors: string[],
+  warnings: string[],
+) {
   const files = new Set(repoFiles)
-  const dirs = new Set()
-  const byBase = new Map()
+  const dirs = new Set<string>()
+  const byBase = new Map<string, string[]>()
   for (const f of repoFiles) {
     for (let d = posix.dirname(f); d !== '.'; d = posix.dirname(d)) dirs.add(d)
     const b = posix.basename(f)
-    if (!byBase.has(b)) byBase.set(b, [])
-    byBase.get(b).push(f)
+    byBase.set(b, [...(byBase.get(b) ?? []), f])
   }
   for (const s of streams) {
     for (const g of s.lease) {
@@ -166,7 +292,11 @@ function checkLeasePaths(streams, repoFiles, errors, warnings) {
   }
 }
 
-function checkKernelLane(streams, kernelFiles, errors) {
+function checkKernelLane(
+  streams: BlueprintStream[],
+  kernelFiles: readonly string[],
+  errors: string[],
+) {
   for (const s of streams) {
     if (s.kernel) continue
     const hits = kernelFiles.filter(f => fileInLease(f, s.lease))
@@ -179,11 +309,15 @@ function checkKernelLane(streams, kernelFiles, errors) {
   }
 }
 
-/** `activeLeases`: running registry workers `{ stream, branch?, lease? }`. */
-function checkActiveLeases(streams, activeLeases, errors, warnings) {
+function checkActiveLeases(
+  streams: BlueprintStream[],
+  activeLeases: readonly ActiveLease[],
+  errors: string[],
+  warnings: string[],
+) {
   let unleased = 0
   for (const a of activeLeases) {
-    const lease = Array.isArray(a.lease) ? a.lease.filter(isText) : []
+    const lease = a.lease ?? []
     if (!lease.length) unleased++
     for (const s of streams) {
       if (a.stream === s.stream || a.branch === `${BRANCH_PREFIX}${s.stream}`) {
@@ -207,7 +341,7 @@ function checkActiveLeases(streams, activeLeases, errors, warnings) {
     )
 }
 
-export function renderBrief(s) {
+function renderBrief(s: BlueprintStream): string {
   const verification = Array.isArray(s.verification) ? s.verification : [s.verification]
   const lines = [
     `# Stream \`${s.stream}\` — ${s.title.trim()}`,
@@ -229,7 +363,7 @@ export function renderBrief(s) {
   return `${lines.join('\n')}\n`
 }
 
-function toJob(s, priority) {
+function toJob(s: BlueprintStream, priority: string | null): Record<string, unknown> {
   return {
     stream: s.stream,
     promptFile: `./${s.stream}.md`,
@@ -244,11 +378,15 @@ function toJob(s, priority) {
 }
 
 /** Run kovo-dispatch's own manifest parser over the compiled jobs; returns the parsed nodes or null. */
-function dispatchParse(jobs, outDir, errors) {
+function dispatchParse(
+  jobs: Record<string, unknown>[],
+  outDir: string,
+  errors: string[],
+): DagNode[] | null {
   try {
-    return parseDagManifest(jobs, {
+    return dag.parseDagManifest(jobs, {
       baseDir: resolve(outDir),
-      normalizeJob,
+      normalizeJob: dispatch.normalizeJob,
       UsageError: KovoDispatchUsageError,
     })
   } catch (err) {
@@ -258,7 +396,7 @@ function dispatchParse(jobs, outDir, errors) {
   }
 }
 
-function dispatchCommand(dagPath, targetBranch) {
+function dispatchCommand(dagPath: string, targetBranch: string | null): string {
   const rel = relative(process.cwd(), resolve(dagPath))
   const shown = rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : resolve(dagPath)
   return `node scripts/kovo-dispatch.mjs --dag ${shown}${targetBranch ? ` --target-branch ${targetBranch}` : ''}`
@@ -277,18 +415,20 @@ export function compileBlueprintToDag({
   targetBranch = null,
   priority = null,
   check = false,
-}) {
+}: CompileInput): CompileResult {
   const parsed = extractDagBlock(blueprintMarkdown)
   if (!Array.isArray(parsed) || parsed.length === 0)
     throw new BlueprintDagError(['kovo-dag block must be a non-empty JSON array of streams'])
-  const errors = []
-  const warnings = []
-  parsed.forEach((raw, i) => checkStreamShape(raw, i, errors))
+  const errors: string[] = []
+  const warnings: string[] = []
+  const shaped = parsed.map((raw, i) => checkStreamShape(raw, i, errors))
   if (errors.length) throw new BlueprintDagError(errors, warnings)
-  const streams = [...parsed].sort((a, b) => a.wave - b.wave)
+  const streams = shaped
+    .filter((s): s is BlueprintStream => s !== null)
+    .sort((a, b) => a.wave - b.wave)
   const waveTitle = /^#[ \t]+(.+)$/m.exec(blueprintMarkdown)?.[1].trim() ?? ''
   if (targetBranch !== null) {
-    const problem = targetBranchProblem(targetBranch)
+    const problem = helpers.targetBranchProblem(targetBranch)
     if (problem) errors.push(`--target-branch: ${problem}`)
     const clash = streams.find(s => `${BRANCH_PREFIX}${s.stream}` === targetBranch)
     if (clash)
@@ -312,14 +452,13 @@ export function compileBlueprintToDag({
   })
   if (nodes) {
     const textByPath = new Map(briefs.map(b => [b.path, b.text]))
-    const lint = lintDispatchJobs(
-      nodes.map(n => n.job),
-      { readFile: p => textByPath.get(p) },
-    )
+    const leased = nodes.flatMap(n => (n.job ? [n.job] : []))
+    const lint = briefLint.lintDispatchJobs(leased, { readFile: p => textByPath.get(p) })
     for (const r of lint.jobs)
-      if (r.status === 'fail') errors.push(formatBriefLintFailure(r, { prefix: TAG }).trimEnd())
+      if (r.status === 'fail')
+        errors.push(briefLint.formatBriefLintFailure(r, { prefix: TAG }).trimEnd())
   }
-  if (errors.length) throw new BlueprintDagError(errors, warnings)
+  if (errors.length || !nodes) throw new BlueprintDagError(errors, warnings)
   const dagPath = join(outDir, DAG_FILE)
   const manifest = { ...(waveTitle ? { title: waveTitle } : {}), jobs }
   if (!check) {
@@ -331,7 +470,7 @@ export function compileBlueprintToDag({
     manifest,
     briefs: briefs.map(({ stream, path, bytes }) => ({ stream, path, bytes })),
     dagPath,
-    plan: formatDagPlan(nodes, { autoMerge: true, waveTitle }),
+    plan: dag.formatDagPlan(nodes, { autoMerge: true, waveTitle }),
     command: dispatchCommand(dagPath, targetBranch),
     warnings,
   }
@@ -339,17 +478,36 @@ export function compileBlueprintToDag({
 
 // --- CLI ---------------------------------------------------------------------------------------------
 
-const USAGE = `usage: node scripts/blueprint-to-dag.mjs <blueprint.md> --out <dir> [--target-branch <ref>] [--priority <p>] [--check]`
+const USAGE =
+  'usage: node scripts/blueprint-to-dag.mts <blueprint.md> --out <dir> [--target-branch <ref>] [--priority <p>] [--check]'
 
 class UsageError extends Error {}
 
-export function parseArgs(argv) {
-  const opts = { blueprint: null, out: null, targetBranch: null, priority: null, check: false }
+interface CliOpts {
+  blueprint: string | null
+  out: string | null
+  targetBranch: string | null
+  priority: string | null
+  check: boolean
+  help: boolean
+}
+
+function parseArgs(argv: readonly string[]): CliOpts {
+  const opts: CliOpts = {
+    blueprint: null,
+    out: null,
+    targetBranch: null,
+    priority: null,
+    check: false,
+    help: false,
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const take = () => {
-      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new UsageError(`${a} needs a value`)
-      return argv[++i]
+      const v = argv[i + 1]
+      if (!v || v.startsWith('--')) throw new UsageError(`${a} needs a value`)
+      i++
+      return v
     }
     if (a === '--out') opts.out = take()
     else if (a === '--target-branch') opts.targetBranch = take()
@@ -365,7 +523,7 @@ export function parseArgs(argv) {
   return opts
 }
 
-function git(cwd, args) {
+function git(cwd: string, args: string[]): string {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 256 << 20 })
   if (r.status !== 0)
     throw new UsageError(
@@ -375,49 +533,51 @@ function git(cwd, args) {
 }
 
 /** Running workers from the registry (dead PIDs reconciled away). Missing file = none; unreadable = fail closed. */
-export function readActiveLeases(env = process.env) {
-  const path = workerRegistryPath(env)
+function readActiveLeases(env: NodeJS.ProcessEnv): ActiveLease[] {
+  const path = registry.workerRegistryPath(env)
   if (!existsSync(path)) return []
-  let raw
+  let raw: unknown
   try {
     raw = JSON.parse(readFileSync(path, 'utf8'))
   } catch (err) {
-    throw new UsageError(`worker registry ${path} is unreadable: ${err.message}`)
+    throw new UsageError(`worker registry ${path} is unreadable: ${messageOf(err)}`)
   }
-  return Object.entries(reconcileRegistry(raw).workers)
+  return Object.entries(priorities.reconcileRegistry(raw).workers)
     .filter(([, w]) => w.status === 'running')
     .map(([key, w]) => ({
       stream: w.stream ?? key,
       branch: w.branch ?? null,
-      lease: w.lease ?? null,
+      lease: isTextList(w.lease) ? w.lease : null,
     }))
 }
 
-function readKernelFiles(root, warnings) {
+function readKernelFiles(root: string, warnings: string[]): string[] {
   if (!existsSync(join(root, KERNEL_MANIFEST_REL))) {
     warnings.push(
       `${KERNEL_MANIFEST_REL} not found in ${root}: only ${KERNEL_DIR_PREFIX}** is treated as kernel lane`,
     )
     return []
   }
-  return [...loadKernelManifest(root)]
+  return [...kernelLane.loadKernelManifest(root)]
 }
 
-export function main(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
-) {
-  let opts
+interface CliIo {
+  stdout: NodeJS.WritableStream
+  stderr: NodeJS.WritableStream
+  env: NodeJS.ProcessEnv
+}
+
+function main(argv: readonly string[], { stdout, stderr, env }: CliIo): number {
   try {
-    opts = parseArgs(argv)
-    if (opts.help) {
+    const opts = parseArgs(argv)
+    if (opts.help || !opts.blueprint || !opts.out) {
       stdout.write(`${USAGE}\n`)
       return 0
     }
     const markdown = readFileSync(resolve(opts.blueprint), 'utf8')
     const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim()
     const repoFiles = git(root, ['ls-files', '-z']).split('\0').filter(Boolean)
-    const preWarnings = []
+    const preWarnings: string[] = []
     const result = compileBlueprintToDag({
       blueprintMarkdown: markdown,
       repoFiles,
@@ -445,8 +605,9 @@ export function main(
       for (const e of err.errors) stderr.write(`${TAG} ERROR ${e}\n`)
       return 1
     }
-    if (err instanceof UsageError || err?.code === 'ENOENT') {
-      stderr.write(`${TAG} ${err.message}\n${USAGE}\n`)
+    const enoent = err instanceof Error && 'code' in err && err.code === 'ENOENT'
+    if (err instanceof UsageError || enoent) {
+      stderr.write(`${TAG} ${messageOf(err)}\n${USAGE}\n`)
       return 2
     }
     throw err
@@ -455,9 +616,13 @@ export function main(
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    process.exitCode = main()
+    process.exitCode = main(process.argv.slice(2), {
+      stdout: process.stdout,
+      stderr: process.stderr,
+      env: process.env,
+    })
   } catch (err) {
-    process.stderr.write(`${TAG} fatal: ${err?.stack ?? err}\n`)
+    process.stderr.write(`${TAG} fatal: ${err instanceof Error ? err.stack : String(err)}\n`)
     process.exitCode = 1
   }
 }
