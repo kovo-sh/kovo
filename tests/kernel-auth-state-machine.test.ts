@@ -376,6 +376,8 @@ const REVIEW3_PIN = 'r305-auth-sm-bh83-review3-foreign-write-straddles-readback-
 /** BH83 R3-05 review 4: the attacker's issuing read is answered only after R was sent; hand-off issuance needs host order. */
 const REVIEW4_PIN = 'r305-auth-sm-bh83-review4-handoff-issuer-straddles-readback-fp'
 const REVIEW5_PIN = 'r305-auth-sm-bh83-review5-readback-sent-during-transition-fp'
+/** BH83 R3-05 review 6: an attacker-side state change landing while B is in flight opens the confounding window. */
+const REVIEW6_PIN = 'r305-auth-sm-bh83-review6-attacker-confounder-straddles-baseline-fp'
 for (const pin of [
   'r3-05-auth-state-machine-fp',
   OPUS_PIN,
@@ -392,6 +394,7 @@ for (const pin of [
   REVIEW3_PIN,
   REVIEW4_PIN,
   REVIEW5_PIN,
+  REVIEW6_PIN,
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {
