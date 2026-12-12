@@ -421,6 +421,8 @@ export async function runIsolatedVisit(
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   deadline.throwIfAborted()
 
+  // The visit's redaction collector: the wire tap folds every page-served exchange's broker redaction set into it
+  // (jar secrets retired or only transient mid-visit included), so DOM egress below covers what Chromium received.
   const secrets = [
     ...host.helpers.collectSecrets(req, grant),
     ...host.broker.getRegisteredSecrets(),

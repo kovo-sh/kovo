@@ -137,8 +137,16 @@ export interface BrokerHttpRequest {
   secrets?: readonly NamedSecret[]
   maxBodyBytes?: number
   timeoutMs?: number
-  /** Host-only in-process hook delivering pre-redaction response body & headers strictly for host capability sealing. Never exposed on BrokerExchangeResult. */
-  onRawResponse?: (raw: { body: string; headers: Record<string, string> }) => void
+  /**
+   * Host-only in-process hook delivering pre-redaction response body & headers strictly for host capability sealing.
+   * Never exposed on BrokerExchangeResult. `redactionSecrets` is the exact set this exchange's projection was redacted
+   * with (incl. jar values retired or only transient in it): a host that hands the raw bytes on re-redacts with it.
+   */
+  onRawResponse?: (raw: {
+    body: string
+    headers: Record<string, string>
+    redactionSecrets: readonly NamedSecret[]
+  }) => void
 }
 
 /** Caller bounds for one persona re-auth (stale-generation dedup is the persona auth custody's generation check). */
