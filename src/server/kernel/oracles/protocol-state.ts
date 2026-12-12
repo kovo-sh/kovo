@@ -216,7 +216,10 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (probe.credentialCarrier !== 'cookie') return fail('credential_not_ambient', ev)
   const all = [valid, unauth, probe, before, after]
   const mid = H.windowMutation(input.transcript, all, before, after, true)
-  if (mid) return H.midFail(fail, mid)
+  // R3-05: an uncited request carrying the canary may write it, whatever its method (GET setter).
+  const asWrite = (x: H.Arm) => (x && H.requestCarries(x, canary) ? [{ ...x, method: 'POST' }] : [])
+  const hit = mid ?? H.windowMutation(input.transcript.flatMap(asWrite), all, before, after, true)
+  if (hit) return H.midFail(fail, hit)
   return H.confirmVerdict(
     'csrf_bypass',
     'Cross-origin token-less mutation persisted the canary into victim state; controls prove auth + token path.',
