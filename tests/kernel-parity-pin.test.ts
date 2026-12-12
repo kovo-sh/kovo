@@ -807,6 +807,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-review7-tenancy-write-negated-private-string-open-editing-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
   },
+  // R3-05 review 8: a bare `published` key (no time token) on an epoch-scale integer stays a public flag on write probes.
+  'r305-review8-tenancy-write-bare-published-epoch-open-edit-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
   'fp-visibility-ui-hidden-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-ui-hidden-routed-noun-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c26-fp-team-visibility-same-tenant-or-anon-ok': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
