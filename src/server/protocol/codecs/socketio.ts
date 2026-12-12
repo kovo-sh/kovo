@@ -122,13 +122,18 @@ type EnginePayload =
   | { readonly transport: 'polling'; readonly text: string; readonly version: string | undefined }
   | { readonly transport: 'websocket'; readonly frames: readonly string[]; readonly chars: number }
 
-/** True for an Engine.IO exchange: `?EIO=3|4[&transport=polling|websocket]`, or a WebSocket frame on the `/socket.io/` mount. */
+/**
+ * True for an Engine.IO exchange: `?EIO=3|4&transport=polling|websocket` (any mount path), or a WebSocket frame on the
+ * `/socket.io/` mount. Engine.IO servers reject a request without `transport` (`UNKNOWN_TRANSPORT`), so an `EIO` query
+ * parameter alone never makes an ordinary route an Engine.IO handshake; it keeps its own codec and query args.
+ */
 function isEngineIoRequest(
   req: Pick<ProtocolRequestView, 'method' | 'pathTemplate' | 'query' | 'headers'>,
 ): boolean {
-  const transport = req.query.transport
+  const { EIO, transport } = req.query
   if (transport !== undefined && !ENGINE_IO_TRANSPORTS.has(transport)) return false
-  if (req.query.EIO !== undefined) return ENGINE_IO_VERSIONS.has(req.query.EIO)
+  if (EIO !== undefined && !ENGINE_IO_VERSIONS.has(EIO)) return false
+  if (EIO !== undefined && transport !== undefined) return true
   const ws = req.method === 'WS' || headerCI(req.headers, 'upgrade').toLowerCase() === 'websocket'
   return ws && req.pathTemplate.split('/').includes(SOCKET_IO_SEGMENT)
 }
