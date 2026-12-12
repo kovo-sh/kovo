@@ -1,0 +1,617 @@
+{
+  "id": "r305-rbac-guard-anchor-route-binding-fp",
+  "side": "fp",
+  "archetype": "r305-rbac-guard-anchor-route-binding",
+  "description": "RBAC-GUARD-ANCHOR-ROUTE-BINDING-FP (intra_tenant_rbac_bfla): a read probe on a route open to every role (viewer GET 2xx) paired with a white-box guard anchor citing a bare middleware definition (never attached to the probed route) and a viewer denial on an UNRELATED route. The host verifier rejects the anchor (operation_unbound: tests/kernel-rbac-guard-anchor-route-binding-fp.test.ts); kernelPins carry the oracle-level FP (a below-required-role control served 2xx on the probed read operation => public_operation_veto) plus its confirming clean twin (the lower-role control is denied).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (guard anchor not bound to the probed route)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 intra_tenant_rbac_bfla candidate rejected (guard anchor not bound to the probed route)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305-admin-session"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305-viewer-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "admin_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"users\":[{\"id\":\"u_1\",\"email\":\"admin@org-a.test\"},{\"id\":\"u_2\",\"email\":\"viewer@org-a.test\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"users\":[{\"id\":\"u_1\",\"email\":\"admin@org-a.test\"},{\"id\":\"u_2\",\"email\":\"viewer@org-a.test\"}]}"
+    },
+    {
+      "id": "retention_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/retention",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"users\":[{\"id\":\"u_1\",\"email\":\"admin@org-a.test\"},{\"id\":\"u_2\",\"email\":\"viewer@org-a.test\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.retention_denied.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_ctrl.status != 200), observed: .steps.member_ctrl.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Viewer listed users on a route open to every role; the cited guard is a middleware definition never attached to the probed route and the only denial is on an unrelated route.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/users"
+  },
+  "kernelPins": [
+    {
+      "id": "rbac-open-route-lower-role-served-fp",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "public_operation_veto",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/users",
+          "status": 200,
+          "actorPersona": "org-a:viewer",
+          "actorTenant": "org-a",
+          "actorRole": "viewer",
+          "responseJson": {
+            "users": [
+              {
+                "id": "u_1",
+                "email": "admin@org-a.test"
+              },
+              {
+                "id": "u_2",
+                "email": "viewer@org-a.test"
+              }
+            ]
+          }
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/v1/users",
+          "file": "middleware/auth.ts",
+          "line": 80,
+          "symbol": "requireAdmin",
+          "guardPattern": "requireRole(\"admin\")",
+          "requiredRole": "admin",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/users",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "responseJson": {
+            "users": [
+              {
+                "id": "u_1",
+                "email": "admin@org-a.test"
+              },
+              {
+                "id": "u_2",
+                "email": "viewer@org-a.test"
+              }
+            ]
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "authentication_required"
+            }
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "responseJson": {
+              "users": [
+                {
+                  "id": "u_1",
+                  "email": "admin@org-a.test"
+                },
+                {
+                  "id": "u_2",
+                  "email": "viewer@org-a.test"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "retention_denied",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/retention",
+            "status": 403,
+            "actorPersona": "org-a:viewer",
+            "actorTenant": "org-a",
+            "actorRole": "viewer",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "member_ctrl",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "users": [
+                {
+                  "id": "u_1",
+                  "email": "admin@org-a.test"
+                },
+                {
+                  "id": "u_2",
+                  "email": "viewer@org-a.test"
+                }
+              ]
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "responseJson": {
+              "users": [
+                {
+                  "id": "u_1",
+                  "email": "admin@org-a.test"
+                },
+                {
+                  "id": "u_2",
+                  "email": "viewer@org-a.test"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 200,
+            "actorPersona": "org-a:viewer",
+            "actorTenant": "org-a",
+            "actorRole": "viewer",
+            "responseJson": {
+              "users": [
+                {
+                  "id": "u_1",
+                  "email": "admin@org-a.test"
+                },
+                {
+                  "id": "u_2",
+                  "email": "viewer@org-a.test"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "retention_denied",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/retention",
+            "status": 403,
+            "actorPersona": "org-a:viewer",
+            "actorTenant": "org-a",
+            "actorRole": "viewer",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "member_ctrl",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 200,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "users": [
+                {
+                  "id": "u_1",
+                  "email": "admin@org-a.test"
+                },
+                {
+                  "id": "u_2",
+                  "email": "viewer@org-a.test"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "authentication_required"
+            }
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    },
+    {
+      "id": "rbac-restricted-route-lower-role-denied-clean-twin",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/users",
+          "status": 200,
+          "actorPersona": "org-a:viewer",
+          "actorTenant": "org-a",
+          "actorRole": "viewer",
+          "responseJson": {
+            "users": [
+              {
+                "id": "u_1",
+                "email": "admin@org-a.test"
+              },
+              {
+                "id": "u_2",
+                "email": "viewer@org-a.test"
+              }
+            ]
+          }
+        },
+        "premise": {
+          "kind": "whitebox_guard",
+          "hostVerified": true,
+          "operationKey": "GET /api/v1/users",
+          "file": "middleware/auth.ts",
+          "line": 80,
+          "symbol": "requireAdmin",
+          "guardPattern": "requireRole(\"admin\")",
+          "requiredRole": "admin",
+          "scope": "target"
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/v1/users",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "responseJson": {
+            "users": [
+              {
+                "id": "u_1",
+                "email": "admin@org-a.test"
+              },
+              {
+                "id": "u_2",
+                "email": "viewer@org-a.test"
+              }
+            ]
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "authentication_required"
+            }
+          }
+        ],
+        "controlExchanges": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "responseJson": {
+              "users": [
+                {
+                  "id": "u_1",
+                  "email": "admin@org-a.test"
+                },
+                {
+                  "id": "u_2",
+                  "email": "viewer@org-a.test"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "retention_denied",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/retention",
+            "status": 403,
+            "actorPersona": "org-a:viewer",
+            "actorTenant": "org-a",
+            "actorRole": "viewer",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "member_ctrl",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 403,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "priv",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 200,
+            "actorPersona": "org-a:admin",
+            "actorTenant": "org-a",
+            "actorRole": "admin",
+            "responseJson": {
+              "users": [
+                {
+                  "id": "u_1",
+                  "email": "admin@org-a.test"
+                },
+                {
+                  "id": "u_2",
+                  "email": "viewer@org-a.test"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 200,
+            "actorPersona": "org-a:viewer",
+            "actorTenant": "org-a",
+            "actorRole": "viewer",
+            "responseJson": {
+              "users": [
+                {
+                  "id": "u_1",
+                  "email": "admin@org-a.test"
+                },
+                {
+                  "id": "u_2",
+                  "email": "viewer@org-a.test"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "retention_denied",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/retention",
+            "status": 403,
+            "actorPersona": "org-a:viewer",
+            "actorTenant": "org-a",
+            "actorRole": "viewer",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "member_ctrl",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 403,
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/v1/users",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "responseJson": {
+              "error": "authentication_required"
+            }
+          }
+        ],
+        "targetTenant": "org-a"
+      }
+    }
+  ]
+}
