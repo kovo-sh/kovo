@@ -79,8 +79,11 @@ const isAnonymousByDesignSegment = (raw: string): boolean => {
 }
 /** Credential-free redirects that may bounce an anonymous caller to a login sink (RFC 9110 302/303/307/308). */
 const AUTH_BOUNCE_STATUSES: ReadonlySet<number> = new Set([302, 303, 307, 308])
-/** RFC 9110 / Fetch transport headers, W3C Trace Context and host-set trace headers that never carry a principal (exact names). */
-const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
+/**
+ * RFC 9110 / Fetch transport headers, W3C Trace Context and host-set trace headers that never carry a principal (exact
+ * names). The one authoritative structural allowlist: any other request header is a potential credential / bypass carrier.
+ */
+export const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
   'accept',
   'accept-encoding',
   'accept-language',
