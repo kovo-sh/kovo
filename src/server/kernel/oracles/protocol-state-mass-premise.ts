@@ -6,8 +6,6 @@
  * proof is structural: a host-minted canary under a prototype segment).
  */
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import { foldStatus } from '../support/typed-outcome.ts'
-import type { IntraTenantRolePremise } from './intra-tenant-rbac.ts'
 import type { HostCanaryMintRecord } from './tenancy-canary.ts'
 import { isValidBaselineObjectId } from './tenancy-secondary-fk.ts'
 import { isNamedTenant, normStr } from './tenancy-visibility.ts'
@@ -38,7 +36,11 @@ type PremiseBase = {
 }
 type Site = { readonly file: string; readonly line: number }
 
-/** Host-attested evidence that a field is restricted (role-independent kinds first). */
+/**
+ * Host-attested evidence that a field is restricted (role-independent kinds first). `capability_unlock` is RETIRED:
+ * a denied-then-granted capability bracket proves the writer gained a capability, never that the written field was
+ * restricted (a PIM / JIT self-activation is a legitimate grant), so the gate rejects it as a missing premise.
+ */
 export type RestrictedFieldPremise = PremiseBase &
   (
     | {
@@ -61,7 +63,6 @@ export type RestrictedFieldPremise = PremiseBase &
         readonly line: number
         readonly restriction: string
       }
-    | { readonly kind: 'privileged_sibling_writer'; readonly rolePremise: IntraTenantRolePremise }
     | {
         readonly kind: 'capability_unlock'
         readonly deniedBefore: H.ProtocolExchange
@@ -78,11 +79,8 @@ export interface MassPremiseFields {
 }
 
 /** Premise kinds that only prove a restriction against a low-privilege writer (permit lists may branch on role). */
-const ROLE_DEPENDENT: ReadonlySet<string> = new Set([
-  'whitebox_declared_restriction',
-  'privileged_sibling_writer',
-  'capability_unlock',
-])
+const ROLE_DEPENDENT: ReadonlySet<string> = new Set(['whitebox_declared_restriction'])
+/** Sufficient restriction proofs; the retired `capability_unlock` kind is deliberately absent (fails closed). */
 const PREMISE_KINDS: ReadonlySet<string> = new Set([
   'schema_read_only',
   'whitebox_server_managed',
@@ -111,10 +109,6 @@ export const MASS_PREMISE_REJECTS = {
   cross_tenant_unproven: [
     'foreign_tenant_host_mint',
     'Reference value is not a host-minted foreign-tenant id.',
-  ],
-  capability_unlock_unproven: [
-    'denied_before_granted_after_unlock',
-    'Capability unlock arms are not a denied-then-granted bracket.',
   ],
   twin_operation_mismatch: [
     'same_decoded_operation_twin',
@@ -190,32 +184,10 @@ function crossTenantProven(
   return H.finite(m.mintedSeq) && m.mintedSeq < probe.seq
 }
 
-function capabilityUnlockProven(
-  p: Extract<RestrictedFieldPremise, { kind: 'capability_unlock' }>,
-  writer: string,
-  ctx: MassPremiseContext,
-): boolean {
-  const [, , twin, probe, after] = ctx.arms
-  const [denied, granted] = [p.deniedBefore, p.grantedAfter]
-  const [dt, gt, pt] = [H.targetOf(denied), H.targetOf(granted), H.targetOf(probe)]
-  if (!dt || !gt || !pt || !H.sameTarget(dt, gt) || H.sameTarget(dt, pt)) return false
-  if (!H.armsDistinct([...ctx.arms, denied, granted])) return false
-  if (H.principal(denied) !== writer || H.principal(granted) !== writer) return false
-  // One credential throughout (a stale / foreign credential 401 is not a capability denial).
-  const fp = H.fingerprint(probe!)
-  if (!fp || H.fingerprint(denied) !== fp || H.fingerprint(granted) !== fp) return false
-  const [dd, gd] = [decodeOp(denied), decodeOp(granted)]
-  if (dd.operationKey !== gd.operationKey || H.canonicalJson(dd.args) !== H.canonicalJson(gd.args))
-    return false
-  const order = [twin!.seq, denied.seq, probe!.seq, after!.seq, granted.seq]
-  if (order.some((s, i) => i > 0 && s <= order[i - 1]!)) return false
-  return foldStatus(denied.status).kind === 'forbidden' && H.isAccepted(granted)
-}
-
 /**
  * Restricted-field premise gate (run LAST, after the persistence twin passed): host-verified writer authority bound
  * to the writing principal, a host-verified premise bound to the probe operation and exact DTO path, writer
- * privilege compatible with the premise kind, and self-proving checks for cross-tenant / capability-unlock kinds.
+ * privilege compatible with the premise kind, and a self-proving check for the cross-tenant kind.
  */
 export function assessMassPremise(
   input: MassPremiseFields,
@@ -255,15 +227,5 @@ export function assessMassPremise(
   }
   if (p.kind === 'cross_tenant_reference' && !crossTenantProven(p, auth, ctx))
     return 'cross_tenant_unproven'
-  if (p.kind === 'capability_unlock' && !capabilityUnlockProven(p, writer, ctx)) {
-    return 'capability_unlock_unproven'
-  }
-  if (p.kind === 'privileged_sibling_writer') {
-    const rp = p.rolePremise
-    if (!rp || rp.hostVerified !== true) return 'restricted_premise_unbound'
-    if (rp.kind !== 'role_defining_mutation' || rp.changedField !== fp.at(-1)) {
-      return 'restricted_premise_unbound'
-    }
-  }
   return null
 }
