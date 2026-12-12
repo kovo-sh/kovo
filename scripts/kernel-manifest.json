@@ -88,6 +88,7 @@
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
     "src/server/kernel/oracles/tenancy-probe-window.ts",
     "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
+    "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
     "src/server/kernel/oracles/tenancy-secondary-fk.ts",
     "src/server/kernel/oracles/tenancy-server-defaults.ts",
     "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
@@ -1563,6 +1564,16 @@
     },
     {
       "file": "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
       "reasons": [
         "call_graph_reachable"
       ],
