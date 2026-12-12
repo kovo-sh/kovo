@@ -544,9 +544,11 @@ export interface PersonaAuthNotesBinding {
 }
 
 /**
- * Post ONE host system alert (delivered to every worker's scoped view) per (persona, generation) from the broker's
+ * Post ONE host system alert (delivered to every worker's scoped view) per persona health TRANSITION from the broker's
  * run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`) and track each persona's latest
- * health state. A runtime without a run id has no feed.
+ * health state. A transition is a newer generation or a kind flip at the same generation (an isolated heal keeps the
+ * generation, so degrade -> heal -> degrade repeats one generation); a re-published duplicate or an older generation
+ * never posts. A runtime without a run id has no feed.
  */
 export function bindPersonaAuthNotes(
   srt: MinimalSwarmRuntime,
@@ -557,25 +559,26 @@ export function bindPersonaAuthNotes(
     counter('persona_auth.feed_unbound')
     return { unbind: () => undefined, degradedActive: () => 0 }
   }
-  const posted = new Set<string>()
   const latest = new Map<string, { generation: number; kind: PersonaAuthHealthEvent['kind'] }>()
   const unbind = personaAuthHealthFeed.subscribe(srt.runId, event => {
-    const key = `${event.kind}\0${event.persona}\0${event.generation}`
-    if (posted.has(key)) return
-    posted.add(key)
     const prior = latest.get(event.persona)
-    if (prior === undefined || event.generation >= prior.generation)
-      latest.set(event.persona, { generation: event.generation, kind: event.kind })
+    if (prior !== undefined && !personaHealthTransition(prior, event)) return
+    latest.set(event.persona, { generation: event.generation, kind: event.kind })
     counter(`persona_auth.${event.kind}`)
     board.postSystemAlert(HOST_ID, renderPersonaAuthNote(event))
   })
   return {
-    unbind: () => {
-      unbind()
-      posted.clear()
-    },
+    unbind,
     degradedActive: () => [...latest.values()].filter(s => s.kind === 'degraded').length,
   }
+}
+
+function personaHealthTransition(
+  prior: { readonly generation: number; readonly kind: PersonaAuthHealthEvent['kind'] },
+  event: PersonaAuthHealthEvent,
+): boolean {
+  if (event.generation !== prior.generation) return event.generation > prior.generation
+  return event.kind !== prior.kind
 }
 
 /** The engine's terminal facts for the host summary (a frontier read failure propagates to the summary's guard). */

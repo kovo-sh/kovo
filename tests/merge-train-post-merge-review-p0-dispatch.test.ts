@@ -11,6 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { type spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import {
   existsSync,
@@ -46,6 +47,8 @@ const GIT_ENV = {
 }
 const ON_ENV = { ...process.env, [p0.AUTODISPATCH_ENV]: '1' }
 const KERNEL_FILE = 'src/server/kernel/k.ts'
+/** sha256 of buildP0Brief's text for the fixed non-chained finding below, captured before chain briefs existed. */
+const PRE_CHAIN_BRIEF_SHA256 = '76cfb8f9378f567f09c2df893b09ea7e8ceaca5195d3ca5b553e38f261f0d614'
 
 function setup(t: TestContext) {
   const repo = mkdtempSync(join(tmpdir(), 'kovo-p0-repo-'))
@@ -115,13 +118,14 @@ async function review(
   env: Env,
   findings: Array<Record<string, unknown>>,
   dispatch: p0.P0DispatchDeps,
+  branch = 'agents/feat',
 ) {
   return pmr.runPostMergeReview(
     {
       repo: env.repo,
       baseSha: env.base,
       headSha: env.head,
-      branches: [{ name: 'agents/feat', sha: env.head }],
+      branches: [{ name: branch, sha: env.head }],
       stateDir: env.stateDir,
       queueFile: join(env.stateDir, 'q.json'),
     },
@@ -188,7 +192,10 @@ describe('post-merge P0 auto-dispatch', () => {
     const branch = `agents/c53-w2-w2-${'sq'}li-stepup-wiring`
     const file = `src/server/${'sq'}li-probe.ts`
     const finding = { ...P0, id: 'pmr-0123456789ab', file, branch, blame: 'merge-batch' as const }
-    const brief = p0.buildP0Brief({ ...finding, base: 'a1', head: 'b2' }, { kernel: true })
+    const brief = p0.buildP0Brief(
+      { ...finding, base: 'a1', head: 'b2' },
+      { kernel: true, chain: null },
+    )
     assert.ok(brief.evidence.includes(branch), 'evidence carries the verbatim branch')
     assert.ok(brief.evidence.includes(`${file}:1`), 'evidence carries the verbatim file:line')
     assert.ok(!brief.template.includes(branch) && !brief.template.includes(file))
@@ -748,5 +755,176 @@ describe('P0 dispatch + status (real processes)', () => {
       text.stdout,
       new RegExp(`post_merge_p0: +${id} src/feature.ts:1 age=\\d+m owner=fix-p0-${id} claim=dead`),
     )
+  })
+})
+
+describe('chained P0 fix-forward (second patch in one subsystem)', () => {
+  const PRED = 'pmr-aaaaaaaaaaaa'
+  const PRED_FINDING = {
+    kind: 'finding' as const,
+    id: PRED,
+    reviewId: 'rv-pred',
+    severity: 'P0' as const,
+    ruleId: 'R8',
+    file: 'src/custody.ts',
+    line: 42,
+    edge: 'heal -> publish',
+    proof: 'heal keeps the generation\nso a later degrade republishes it',
+    branch: 'agents/feat-old',
+    blame: 'merge-batch',
+    landed: ['agents/feat-old'],
+    base: 'a0',
+    head: 'b0',
+    status: 'open' as const,
+    ts: new Date().toISOString(),
+  }
+
+  async function chained(t: TestContext, { predInLedger }: { predInLedger: boolean }) {
+    const env = setup(t)
+    if (predInLedger) {
+      ledger.appendLedger(ledger.ledgerPath(env.stateDir), [PRED_FINDING])
+      ledger.closeFinding(ledger.ledgerPath(env.stateDir), PRED, 'c0ffee')
+    }
+    const sp = fakeSpawn({ marker: true })
+    const said: string[] = []
+    const deps = {
+      env: ON_ENV,
+      spawn: sp.fn,
+      isAlive: () => true,
+      pollMs: 5,
+      say: (m: string) => said.push(m),
+    }
+    const out = await pmr.runPostMergeReview(
+      {
+        repo: env.repo,
+        baseSha: env.base,
+        headSha: env.head,
+        branches: [{ name: `agents/fix-p0-${PRED}`, sha: env.head }],
+        stateDir: env.stateDir,
+        queueFile: join(env.stateDir, 'q.json'),
+      },
+      { review: async () => ({ verdict: 'BLOCK', findings: [P0] }), say: () => {}, dispatch: deps },
+    )
+    assert.ok(out, 'review ran')
+    const id = ledger
+      .foldLedger(records(env))
+      .findings.find(f => ledger.isOpenP0(f) && f.id !== PRED)!.id
+    const prompt = readFileSync(join(env.stateDir, 'post-merge-p0', `${id}.prompt.md`), 'utf8')
+    return { env, sp, said, id, prompt }
+  }
+
+  test('a P0 blamed on a predecessor fix-forward branch gets the chain section, quoted predecessor evidence, a p0_chain row and a status line', async t => {
+    const { env, sp, said, id, prompt } = await chained(t, { predInLedger: true })
+    assert.equal(sp.calls.length, 1, 'still auto-owned and dispatched')
+    const [template, evidence] = prompt.split('## Quoted reviewer evidence')
+    assert.ok(template!.includes('## Second fix-forward in this subsystem'))
+    assert.ok(template!.includes('rule 6') && template!.includes('rule 8'))
+    assert.ok(template!.includes(`\`${PRED}\``))
+    for (const raw of ['src/custody.ts', 'heal -> publish', 'heal keeps the generation'])
+      assert.ok(
+        !template!.includes(raw) && evidence!.includes(raw),
+        `${raw} only in quoted evidence`,
+      )
+    assert.ok(evidence!.includes(`predecessor ${PRED} file:\n    src/custody.ts:42`))
+    assert.ok(evidence!.includes('    so a later degrade republishes it'))
+    assert.ok(lintWorkerBrief(template!).ok, 'chain template lints clean on its own')
+    const chains = records(env).filter(r => r.kind === 'p0_chain')
+    assert.deepEqual(
+      chains.map(r => [r.id, r.predecessor, r.predecessorInLedger]),
+      [[id, PRED, true]],
+    )
+    const line = `POST_MERGE_P0_CHAIN id=${id} predecessor=${PRED} file=src/feature.ts`
+    assert.ok(said.includes(line), 'printed to stdout')
+    assert.ok(readFileSync(ledger.p0LogPath(env.stateDir), 'utf8').includes(line), 'logged')
+    const rows = p0.collectP0Status(env.stateDir, { isAlive: () => true })
+    assert.deepEqual(rows.find(r => r.id === id)!.chain, {
+      predecessor: PRED,
+      predecessorInLedger: true,
+    })
+    assert.match(
+      p0.p0StatusLines(rows).join('\n'),
+      new RegExp(`${id} .* claim=live chain=${PRED}$`, 'm'),
+    )
+  })
+
+  test('a predecessor missing from the ledger still dispatches and is flagged (not in ledger)', async t => {
+    const { env, sp, said, id, prompt } = await chained(t, { predInLedger: false })
+    assert.equal(sp.calls.length, 1)
+    assert.ok(
+      said.includes(
+        `POST_MERGE_P0_CHAIN id=${id} predecessor=${PRED} (not in ledger) file=src/feature.ts`,
+      ),
+    )
+    assert.ok(prompt.includes(`Predecessor \`${PRED}\` is not in the ledger`))
+    assert.ok(!prompt.includes(`predecessor ${PRED} file:`))
+    assert.deepEqual(
+      records(env)
+        .filter(r => r.kind === 'p0_chain')
+        .map(r => r.predecessorInLedger),
+      [false],
+    )
+    const lines = p0.p0StatusLines(p0.collectP0Status(env.stateDir, { isAlive: () => true }))
+    assert.match(lines.join('\n'), new RegExp(`chain=${PRED}\\(not-in-ledger\\)`))
+  })
+
+  test('real process: merge-queue-daemon --status reports the chain (text + JSON)', t => {
+    const env = setup(t)
+    const id = 'pmr-cccccccccccc'
+    ledger.appendLedger(ledger.ledgerPath(env.stateDir), [
+      { ...PRED_FINDING, id, file: 'src/feature.ts', line: 1, branch: `agents/fix-p0-${PRED}` },
+      {
+        kind: 'p0_chain',
+        id,
+        predecessor: PRED,
+        predecessorInLedger: false,
+        ts: new Date().toISOString(),
+      },
+    ])
+    const hermetic = Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^KOVO_(?:GATE_)?STATE_DIR$/.test(k)),
+    )
+    const status = (extra: string[]) =>
+      spawnSync(process.execPath, [DAEMON, '--status', '--repo', env.repo, ...extra], {
+        cwd: env.repo,
+        encoding: 'utf8',
+        env: { ...hermetic, KOVO_GATE_STATE_DIR: env.stateDir, KOVO_STATE_DIR: env.stateDir },
+        timeout: 10_000,
+      })
+    const text = status([])
+    assert.equal(text.status, 0, text.stderr)
+    assert.match(
+      text.stdout,
+      new RegExp(`post_merge_p0: +${id} .* chain=${PRED}\\(not-in-ledger\\)`),
+    )
+    const json = status(['--json'])
+    assert.equal(json.status, 0, json.stderr)
+    assert.deepEqual(JSON.parse(json.stdout).postMergeP0[0].chain, {
+      predecessor: PRED,
+      predecessorInLedger: false,
+    })
+  })
+
+  test('a non-chained finding briefs byte-identically to the pre-chain brief', () => {
+    const f = {
+      ...P0,
+      id: 'pmr-0123456789ab',
+      proof: 'catch {} drops the probe error\nsecond line',
+      branch: 'agents/feat',
+      blame: 'merge-batch',
+      base: 'a1',
+      head: 'b2',
+    }
+    assert.equal(p0.p0ChainOf(f, [{ ...PRED_FINDING }]), null)
+    const text = p0.buildP0Brief(f, { kernel: false, chain: null }).text
+    assert.equal(createHash('sha256').update(text).digest('hex'), PRE_CHAIN_BRIEF_SHA256)
+  })
+
+  test('the first owner branch in a comma-joined blame is the predecessor', () => {
+    const chain = p0.p0ChainOf(
+      { branch: `agents/x, agents/fix-p0-${PRED},agents/fix-p0-pmr-bbbbbbbbbbbb` },
+      [],
+    )
+    assert.deepEqual(chain, { predecessorId: PRED, predecessor: null })
+    assert.equal(p0.p0ChainOf({ branch: `agents/fix-p0-${PRED}-v2` }, []), null)
   })
 })

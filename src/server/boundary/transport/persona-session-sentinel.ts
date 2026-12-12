@@ -74,9 +74,10 @@ export async function runPersonaSessionSentinel(
     else custody.observe(exchange, x.response, host)
     return null
   }
-  custody.rearmDegradedFence(exchange, host)
   const trigger = x.autoReauth ? sessionExpiryTrigger(signal.reason, x.pathname) : null
+  // An expected 401 (auth mutation, `disableAutoReauth`, post-reauth retry) is no session evidence: no re-fence.
   if (trigger === null) return null
+  custody.rearmDegradedFence(exchange, host)
   // One custody generation for every shared-session recovery path (broker-wide re-auth included).
   const stale = x.isolated ? null : custody.retryStaleGeneration(exchange, x.personaHeaders, host)
   if (stale) return stale
@@ -101,7 +102,7 @@ export async function runPersonaSessionSentinel(
     if (result.ok && !x.isolated) custody.noteRefreshed(exchange, host)
     if (result.ok && x.isolated && !joined)
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
-    if (x.isolated && result.ok) custody.fence.lift(exchange)
+    if (x.isolated && result.ok) custody.isolatedReloginSucceeded(exchange, host)
     if (x.isolated && !result.ok) custody.isolatedReloginFailed(exchange, host)
     if (result.ok || x.isolated) return result
     if (result.unconfigured) runReauth = NO_REFRESH_HANDLER

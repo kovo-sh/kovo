@@ -779,14 +779,19 @@ function victimIssuedHandle(
   )
   return hit ? hit.f.exchangeId : null
 }
-/** BH4-03: canonical unfiltered collection read binding the seed canary to the victim object. */
+/**
+ * BH4-03: canonical unfiltered collection read binding the seed canary to the victim object, or an HTML PRG tenant-selector /
+ * query-carried id listing (`made.collection`, `tenancy-created-id.ts`); both face the B10a collection audience witness.
+ */
 function isSeedCollectionProbe(
   probe: TenancyCanaryExchange,
   pf: FactExchange,
   victimId: string,
   canary: string,
   gqlPartial: unknown,
+  made: { readonly collection: boolean } | null,
 ): boolean {
+  if (made?.collection) return true
   const last = pf.pathTemplate.split(/[?#]/, 1)[0]!.split('/').filter(Boolean).pop() ?? ''
   if (/[:{[*]/.test(last[0] ?? '') || /[;#%]/.test(probe.path) || ambiguousTarget(probe.path))
     return false
@@ -1252,7 +1257,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     !peer &&
     !unauth &&
     (!isBaseline || swap === 'ok') &&
-    isSeedCollectionProbe(probe, probeFact, victimId, input.victimCanary, gqlPartial)
+    isSeedCollectionProbe(probe, probeFact, victimId, input.victimCanary, gqlPartial, made)
   const parentFk = deleteParentFk(input, graph, pending, anchor, victimId, victimTenant)
   const targetIds = parentFk ? [victimId, parentFk] : [victimId]
   if (!seedCollection && !targetsExactObject(probe, victimId, probeFact, true) && !parentFk) {
