@@ -106,11 +106,20 @@ test('conserved_balance rejects every BH82 rejecting pin, including R3-05 review
     'r305-bh82-deep-sibling-leaf-object-swap-fp',
     'r305-bh82-dotted-literal-key-path-collision-fp',
     'r305b-bh82-backslash-key-escape-collision-fp',
+    'r305c-bh82-serial-case-variant-field-fp',
   ]) {
     const v = verdict(exchangesOf(`tests/parity/corpus/${id}.json`))
     assert.equal(v.confirmed, false, `${id}: ${v.reason}`)
     assert.equal(v.rule, 'conserved_balance')
   }
+  // The serial control reads the selected field by exact path: a case-variant member never stands in for it.
+  const caseVariant = verdict(
+    exchangesOf('tests/parity/corpus/r305c-bh82-serial-case-variant-field-fp.json'),
+  )
+  assert.match(
+    caseVariant.reason,
+    /Serial control readback is missing numeric field "wallet\.balance"/,
+  )
 })
 
 test('a literal dotted key never spells the same field path as nested members, within one read or across reads', () => {

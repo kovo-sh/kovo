@@ -49,3 +49,14 @@ Pins (the rejecting pin confirms on main and rejects after the fix, next to a co
   literal dotted key; rejects on main and after the fix).
 - Display note: `balanceField` / `capField` evidence and reason strings show the escaped path (`wallet\.balance`) only
   when a key itself contains `.` or `\`. No consumer parses them back into segments.
+
+## R3-05 review (round 3: APPROVE)
+
+- Independent re-audit of the full `proof-receipt.ts` hunk: removing the bare-key aliases and the case-insensitive serial
+  fallback only drops candidates or lookups (every alias value was already some full-path value), and leaf
+  classification (`split('.').pop()`) is unchanged under escaping. No new accept path, reject code, or optional seam
+  member.
+- Pin: corpus `r305c-bh82-serial-case-variant-field-fp` (the selected field is static across the burst, and the serial
+  readbacks carry only a case-variant member that the serial debit moves). On the base kernel the case-insensitive
+  serial lookup measured that other member and confirmed `under_debit`. After the fix it rejects with
+  `Serial control readback is missing numeric field`.
