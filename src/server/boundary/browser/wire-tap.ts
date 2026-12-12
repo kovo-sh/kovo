@@ -275,6 +275,33 @@ function captureXhrJsonBody(
   return { mediaType: exchange.mediaType, bodyPreview, ...(bodyPreview.length < redacted.length ? { bodyPreviewTruncated: true } : {}) }
 }
 
+/** The broker's host-only, in-process pre-redaction capture of one exchange (`BrokerHttpRequest.onRawResponse`). */
+interface RawUpstreamResponse {
+  readonly body: string
+  readonly headers: Record<string, string>
+}
+
+/** What Chromium executes for one exchange: upstream headers (fulfill-filtered later) and exact upstream body. */
+interface PageResponse {
+  readonly headers: Record<string, string>
+  readonly body: string | Buffer
+}
+
+/**
+ * C-REDACT-DOM: redaction is a persistence / LLM projection, and rewriting JS/HTML/CSS bytes with `[redacted]` breaks
+ * page syntax (`password: /re/` -> `password: [redacted]`), so the page is fulfilled from the broker's pre-redaction
+ * capture and clean binary from its exact custody bytes. The page response is never recorded: every LLM-facing browser
+ * output (records, frames, chunks, XHR previews) reads the redacted `exchange`, and DOM reads re-redact at egress.
+ * A broker that delivers no capture (`onRawResponse` is optional on the port) is served its redacted projection.
+ */
+function pageResponseOf(exchange: BrokerExchangeResult, raw: RawUpstreamResponse | null): PageResponse {
+  const headers = raw?.headers ?? exchange.respHeaders
+  if (exchange.rawResponseBodyBase64 !== undefined) {
+    return { headers, body: Buffer.from(exchange.rawResponseBodyBase64, 'base64') }
+  }
+  return { headers, body: raw?.body ?? exchange.body }
+}
+
 /**
  * Fulfill headers: hop-by-hop / jar headers dropped. For a document 3xx passthrough (`redirect` given) `location` is
  * replaced by the scope-validated absolute target, or dropped (`null`); other responses keep theirs (e.g. 201).
@@ -304,9 +331,9 @@ function rotatesJar(exchange: BrokerExchangeResult): boolean {
  * router hydrate at the real post-redirect URL). Out-of-grant targets are reported as blocked and never passed on
  * (`null`); `undefined` when the response is not a document redirect.
  */
-function documentRedirectTarget(site: WireTapSite, req: TappedRequest, exchange: BrokerExchangeResult): URL | null | undefined {
-  if (req.resourceType !== 'document' || exchange.status < 300 || exchange.status >= 400) return undefined
-  const raw = headerValue(exchange.respHeaders, 'location')
+function documentRedirectTarget(site: WireTapSite, req: TappedRequest, status: number, page: PageResponse): URL | null | undefined {
+  if (req.resourceType !== 'document' || status < 300 || status >= 400) return undefined
+  const raw = headerValue(page.headers, 'location')
   if (!raw) return null
   let target: URL
   try { target = new URL(raw, req.url) } catch { return null }
@@ -435,12 +462,16 @@ function emitJsChunk(site: WireTapSite, req: TappedRequest, exchange: Pick<Broke
   }
 }
 
-/** One immutable same-origin script response, replayed to later visits of the same run without a broker round trip. */
+/**
+ * One immutable same-origin script response, replayed to later visits of the same run without a broker round trip:
+ * `body` is the broker-redacted projection (chunk sink), `pageBody` the exact upstream bytes (fulfill only).
+ */
 interface CachedStaticChunk {
   readonly status: number
   readonly mediaType: string
   readonly headers: Record<string, string>
   readonly body: string
+  readonly pageBody: string | Buffer
 }
 
 interface StaticChunkCache {
@@ -491,16 +522,19 @@ function staticChunkKey(
   return { runId, entry: JSON.stringify([persona ?? null, req.url.origin, req.url.href]) }
 }
 
-function rememberStaticChunk(grant: Grant, key: StaticChunkKey, exchange: BrokerExchangeResult): void {
+function rememberStaticChunk(grant: Grant, key: StaticChunkKey, exchange: BrokerExchangeResult, page: PageResponse): void {
   if (exchange.status < 200 || exchange.status >= 300 || !exchange.body || rotatesJar(exchange)) return
   if (!isImmutableCacheControl(headerValue(exchange.respHeaders, 'cache-control'))) return
   if (variesOnCredentials(headerValue(exchange.respHeaders, 'vary'))) return
   const cache = staticChunkCacheFor(grant, key.runId, true)!
   if (cache.entries.has(key.entry) || cache.entries.size >= STATIC_CHUNK_CACHE_ENTRIES) return
-  if (cache.chars + exchange.body.length > STATIC_CHUNK_CACHE_CHARS) return
-  cache.chars += exchange.body.length
-  const headers = safeFulfillHeaders(exchange.respHeaders)
-  cache.entries.set(key.entry, { status: exchange.status, mediaType: exchange.mediaType, headers, body: exchange.body })
+  const chars = exchange.body.length + page.body.length
+  if (cache.chars + chars > STATIC_CHUNK_CACHE_CHARS) return
+  cache.chars += chars
+  const headers = safeFulfillHeaders(page.headers)
+  cache.entries.set(key.entry, {
+    status: exchange.status, mediaType: exchange.mediaType, headers, body: exchange.body, pageBody: page.body,
+  })
 }
 
 /** Serve a cached immutable chunk locally (chunk sink still sees it, stamped with this visit's page URL). */
@@ -510,7 +544,7 @@ async function serveCachedStaticChunk(
   const hit = key ? staticChunkCacheFor(site.grant, key.runId, false)?.entries.get(key.entry) : undefined
   if (!hit) return false
   emitJsChunk(site, req, hit)
-  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.mediaType, body: hit.body }).catch(() => undefined)
+  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.mediaType, body: hit.pageBody }).catch(() => undefined)
   return true
 }
 
@@ -619,6 +653,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const base = { method, url: '', origin: url.origin, resourceType }
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
+  const capture: { raw: RawUpstreamResponse | null } = { raw: null }
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
     const lease = brokerLeaseOf(await site.quiesceOf(url.origin))
@@ -637,13 +672,15 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
       secrets: site.secrets,
       timeoutMs: site.timeoutMs,
+      onRawResponse: raw => { capture.raw = raw },
     }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
     if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange)
     if (exchange.bodyTruncated) failTruncatedResponse(req, exchange)
     tap?.('sent', persona)
-    if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange)
-    const redirectTarget = documentRedirectTarget(site, req, exchange)
+    const page = pageResponseOf(exchange, capture.raw)
+    if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange, page)
+    const redirectTarget = documentRedirectTarget(site, req, exchange.status, page)
     const previewEligible = url.origin === site.pageOrigin || (!assetHydration && site.grant.canRead(url.origin))
     let frame: WireTapCapturedFrame | undefined
     if (!assetHydration && previewEligible) {
@@ -661,9 +698,9 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     }, { url, exchange, assetHydration, ...(frame ? { frame } : {}) })
     await route.fulfill({
       status: exchange.status,
-      headers: safeFulfillHeaders(exchange.respHeaders, redirectTarget),
+      headers: safeFulfillHeaders(page.headers, redirectTarget),
       contentType: exchange.mediaType === 'unknown' ? 'application/octet-stream' : exchange.mediaType,
-      body: exchange.body,
+      body: page.body,
     }).catch(() => undefined)
   } catch (err) {
     const failure = failureDisposition(err)
