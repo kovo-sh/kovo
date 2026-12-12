@@ -229,12 +229,12 @@ function freshOperandArms(falseBody: unknown = EMPTY, falseStatus = 200) {
   return {
     baseline: qx('b', {}, ROWS, 200, q('alpha')),
     trueArms: [
-      qx('t1', {}, ROWS, 200, q('alpha pred-t-1')),
-      qx('t2', {}, ROWS, 200, q('alpha pred-t-2')),
+      qx('t1', {}, ROWS, 200, q('alpha pred-t1-f1')),
+      qx('t2', {}, ROWS, 200, q('alpha pred-t2-f2')),
     ],
     falseArms: [
-      qx('f1', {}, falseBody, falseStatus, q('alpha pred-f-1')),
-      qx('f2', {}, falseBody, falseStatus, q('alpha pred-f-2')),
+      qx('f1', {}, falseBody, falseStatus, q('alpha pred-f1-t1')),
+      qx('f2', {}, falseBody, falseStatus, q('alpha pred-f2-t2')),
     ],
   }
 }

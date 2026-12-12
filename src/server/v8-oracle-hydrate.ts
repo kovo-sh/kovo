@@ -20,7 +20,7 @@ import {
 import { ctlBound, ctlRead, rbPair, refundOn, sumBalance } from './kernel/support/econ-binding.ts'
 import { sameEntryOperation } from './kernel/support/observed-operation.ts'
 import { shannonEntropy } from './kernel/support/signed-url-parse.ts'
-import { OWNER_TENANT_KEYS } from './kernel/support/tenant-nouns.ts'
+import { OWNER_TENANT_KEYS, ownerTenantFp, soleOwnerTenant } from './kernel/support/tenant-nouns.ts'
 import {
   canonicalDiffHeaders,
   custodyHeadersAgree,
@@ -28,6 +28,7 @@ import {
   hasDuplicateJsonKeyInRaw,
   completeBalanceMap,
   isClippedSnapshot,
+  isLedgerPage,
   isInternalTransferRequest,
   ledgerRows,
   ledgerRowsRetained,
@@ -943,7 +944,7 @@ const parseRecJson = (rec: HRec | undefined): unknown =>
 function findBfsField<T>(
   root: unknown,
   keys: readonly string[],
-  pick: (v: unknown) => T | undefined,
+  pick: (v: unknown, node: StrRec) => T | undefined,
   skipMatched: boolean,
 ): T | undefined {
   if (root == null || typeof root !== 'object') return undefined
@@ -960,7 +961,7 @@ function findBfsField<T>(
     for (const k of keys)
       for (const [ek, ev] of entries)
         if (ek.toLowerCase() === k) {
-          const hit = pick(ev)
+          const hit = pick(ev, node as StrRec)
           if (hit !== undefined) return hit
         }
     for (const [ek, ev] of entries) {
@@ -972,13 +973,11 @@ function findBfsField<T>(
 }
 const findNumericField = (root: unknown, keys: readonly string[]): number | undefined =>
   findBfsField(root, keys, v => (typeof v === 'number' && Number.isFinite(v) ? v : undefined), true)
+const strOk = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
 const findStringField = (root: unknown, keys: readonly string[]): string | undefined =>
-  findBfsField(
-    root,
-    keys,
-    v => (typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined),
-    false,
-  )
+  findBfsField(root, keys, v => (strOk(v) ? v.trim() : undefined), false)
+const ownerNode = (root: unknown): StrRec | undefined =>
+  findBfsField(root, OWNER_TENANT_KEYS, (v, n) => (strOk(v) ? n : undefined), false)
 function chargedAndSettled(root: unknown): SettledOrderOperands | undefined {
   return settledOrderOperands(root, ECON_KEYS.charged, ECON_KEYS.fulfilled, ECON_KEYS.state)
 }
@@ -1678,24 +1677,24 @@ function hydrateDualTenant(h: HCtx): void {
       xfer = entryOf(h, 'transferRecord'),
       ctrl = entryOf(h, 'sourceControlDenied'),
       src = tenantOf(ctrl)
-    const owner = normLow(findStringField(parseRecJson(rb), OWNER_TENANT_KEYS)),
-      eid = typeof out.entityId === 'string' ? out.entityId : ''
+    // BH56: owner delta vs the bound (BH38) pre-transfer read; BH107: owners read EVERY same-read baseline (a veto).
+    // BH92: one owner reader for both reads; the baseline's owner fields must name the readback owner.
+    const rbE = entryOf(h, 'postTransferReadback'),
+      eid = typeof out.entityId === 'string' ? out.entityId : '',
+      ownerFp = (e: HEntry) => ownerTenantFp(ownerNode(parseJsonPayload(e.step.json, e.step.body))),
+      { keys: rbKeys, owner } = soleOwnerTenant(rbE && ownerFp(rbE), null)
     if (src) out.sourceTenantId = src
     if (owner) {
       out.destTenantId = owner
       out.observedOwnerTenantId = owner
     }
-    // BH56: the owner change is a delta only against the bound (BH38) pre-transfer baseline read of the same object.
-    const rbE = entryOf(h, 'postTransferReadback'),
-      ownerFp = (e: HEntry) =>
-        normLow(findStringField(parseJsonPayload(e.step.json, e.step.body), OWNER_TENANT_KEYS)) ||
-        null
     const pre =
       rbE && isBoundReadbackDelta(rbE, xfer, idx.entriesById, ownerFp)
         ? preProbeBaselineFingerprints(rbE, xfer, idx.entriesById, ownerFp)
         : null
-    const bOwners = new Set(pre?.baselines)
-    if (bOwners.size === 1 && !bOwners.has(null)) out.baselineOwnerTenantId = [...bOwners][0]
+    const bOwners = new Set(pre?.baselines),
+      base = bOwners.size === 1 ? soleOwnerTenant([...bOwners][0], rbKeys).owner : ''
+    if (owner && base) out.baselineOwnerTenantId = base
     const okEid = Boolean(
       eid &&
       rb &&
@@ -2253,6 +2252,7 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
   const items = ledgerRows(json, LEDGER_ARRAY_KEYS)
   if (items.length === 0) return undefined
   if (isClippedSnapshot(items) || mixedUnitRows(items, LEDGER_CURRENCY_KEYS)) return undefined // BH87: one unit
+  if (isLedgerPage(json, items)) return undefined // BH92: a page of the history sums no balance
   const totals = new Map<string, number>()
   for (const item of items) {
     if (!isPlainRec(item)) return undefined // BH87: an unread row makes the ledger no read

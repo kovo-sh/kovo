@@ -71,6 +71,7 @@ import { buildSessionStaticSurface, type SessionStaticSurface } from './session-
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
+import { hardStopCappedDeadlineMs } from '../engine/coding-swarm/seam-contracts.ts'
 import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
 import { labFsSentinelPortOf } from '../verify/coding-prove/prove-host-ports.ts'
 
@@ -182,7 +183,21 @@ export function openRunSession(
   const { storage, trace } = graph
   const startedAt = Date.now()
   const maxDurationMs = graph.config.maxDurationMs
-  const deadlineMs = computeV9DeadlineMs(startedAt, maxDurationMs)
+  // Opened after Phase-0 setup (`prepareRunForV9`), so a slow setup would push the duration-derived deadline past the
+  // CLI's wake-armed hard stop: the session deadline is capped inside it (the horizon caps every stall credit too).
+  const uncappedDeadlineMs = computeV9DeadlineMs(startedAt, maxDurationMs)
+  const deadlineMs = hardStopCappedDeadlineMs(uncappedDeadlineMs, graph.config.hardStop)
+  if (deadlineMs < uncappedDeadlineMs)
+    storage.event(
+      run.id,
+      'v9.run_deadline.hard_stop_capped',
+      'Run deadline capped inside the CLI hard stop.',
+      {
+        uncappedDeadlineMs,
+        deadlineMs,
+        hardStopMs: graph.config.hardStop?.hardStopMs ?? null,
+      },
+    )
   const metrics: V9LiveMetrics = {
     probesSent: 0,
     costUsd: 0,

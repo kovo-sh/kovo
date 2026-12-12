@@ -11,6 +11,11 @@ export const LAB_OWNER_PID_LABEL = 'dev.kovo.owner-pid'
 export const LAB_OWNER_PID_NS_LABEL = 'dev.kovo.owner-pid-ns'
 export const LAB_OWNER_START_TIME_LABEL = 'dev.kovo.owner-start-time'
 export const LAB_OWNER_SESSION_LABEL = 'dev.kovo.owner-session'
+/**
+ * Marks a shared build-cache image (GC'd separately under `LAB_CACHE_MAX_BYTES`). Run teardown and
+ * crash recovery drain every ephemeral `dev.kovo.run` image but never remove one carrying `=1`.
+ */
+export const LAB_CACHE_LABEL = 'dev.kovo.cache'
 
 export type LabContainerStatus = 'running' | 'orphaned' | 'reclaimed'
 
@@ -61,6 +66,11 @@ export interface LabRunRecord {
   containerIds: string[]
   proxyContainerName?: string
   volumes: string[]
+  /**
+   * Ephemeral images built for the run (never `dev.kovo.cache=1`). Absent in records written before
+   * c58 M4; readers default it to `[]` so older records stay loadable (no version bump).
+   */
+  images?: string[]
   sanitizedRepoDir?: string
   proxyDir?: string
   /** c57 `kovo-ext` sidecar (container, socket dir, network ownership) still owned by the run. */
@@ -83,14 +93,29 @@ export interface LabRecoveryResult {
   /** Docker verbs (e.g. `network rm`) a socket proxy refused with HTTP 403; resources may remain. */
   proxyDenied?: string[]
   /** Present when some owned resources could not be removed; the run record was retained with exactly these. */
-  residual?: { containers: number; networks: number; volumes: number }
+  residual?: LabResidualCounts
 }
+
+/** Counts of owned resources still held by the engine after a cleanup pass (record retained). */
+export interface LabResidualCounts {
+  status: 'cleanup_pending'
+  containers: number
+  networks: number
+  volumes: number
+  images: number
+}
+
+/** Outcome of `cleanupDockerArtifacts`: `cleanup_pending` lists exactly what the engine still holds. */
+export type LabArtifactCleanup =
+  | { status: 'complete'; volumes: []; images: []; networkName: '' }
+  | { status: 'cleanup_pending'; volumes: string[]; images: string[]; networkName: string }
 
 /** Owned resources a recovery/stop pass could not confirm removed; persisted so a later sweep resumes. */
 export interface LabRunResidual {
   containerNames: string[]
   networkName: string
   volumes: string[]
+  images: string[]
   /** A label listing / registry read failed, so completion is unprovable: the record is retained even if empty. */
   listingIncomplete: boolean
 }

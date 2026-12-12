@@ -1,0 +1,206 @@
+/**
+ * JSON persona login must carry a `User-Agent` on every credential request: some JSON auth endpoints answer
+ * 400 when it is absent. A loopback server enforces that, and an operator-configured `User-Agent` (any case)
+ * must ride through unchanged and un-duplicated across the CSRF pre-fetch, login, replay probe and refresh.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { request, createServer } from 'node:http'
+import type { IncomingHttpHeaders, Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { jsonLoginStrategy } from '../src/server/boundary/auth/persona-auth-json.ts'
+import type {
+  PersonaAuthStrategyDeps,
+  ValidatedCredentialTarget,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import type { PersonaLoginConfig } from '../src/domain.ts'
+import { globalKillSwitch } from '../src/server/kill-switch.ts'
+
+interface SeenRequest {
+  readonly path: string
+  readonly rawHeaders: readonly string[]
+  readonly headers: IncomingHttpHeaders
+}
+
+const seen: SeenRequest[] = []
+let server: Server
+let origin = ''
+
+function jwt(payload: Record<string, unknown>): string {
+  const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+  return `${enc({ alg: 'none' })}.${enc(payload)}.sig`
+}
+
+before(async () => {
+  server = createServer((req, res) => {
+    seen.push({ path: req.url ?? '', rawHeaders: req.rawHeaders, headers: req.headers })
+    req.resume()
+    req.on('end', () => {
+      if (!req.headers['user-agent']) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: 'User-Agent header required' }))
+        return
+      }
+      if (req.url === '/api/csrf') {
+        res.writeHead(200, { 'content-type': 'application/json', 'x-csrf-token': 'csrf-1' })
+        res.end('{}')
+        return
+      }
+      if (req.url === '/api/me') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end('{"id":"u"}')
+        return
+      }
+      const exp = Math.floor(Date.now() / 1000) + 3_600
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ access_token: jwt({ sub: 'u', exp }), refresh_token: 'r-1' }))
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+
+after(async () => {
+  server.closeAllConnections()
+  await new Promise<void>(resolve => server.close(() => resolve()))
+})
+
+/** Raw `node:http` transport: unlike `fetch`, it adds no implicit `User-Agent`, so the strategy must send one. */
+function loopbackFetch(url: string, init: RequestInit): Promise<Response> {
+  const headers = { ...(init.headers as Record<string, string> | undefined) }
+  const body = typeof init.body === 'string' ? init.body : undefined
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method: init.method ?? 'GET', headers }, res => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer) => chunks.push(chunk))
+      res.on('end', () =>
+        resolve(
+          new Response(Buffer.concat(chunks), {
+            status: res.statusCode ?? 500,
+            headers: Object.entries(res.headers).flatMap(([name, value]) =>
+              value === undefined ? [] : [[name, String(value)] as [string, string]],
+            ),
+          }),
+        ),
+      )
+      res.on('error', reject)
+    })
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+function loopbackDeps(): PersonaAuthStrategyDeps {
+  return {
+    killSwitch: globalKillSwitch,
+    timeoutMs: 4_000,
+    resolveHost: async () => ['127.0.0.1'],
+    launchBrowser: async () => {
+      throw new Error('browser not used')
+    },
+    launchBrowserSession: undefined,
+    mfaAbortMessage: email => `mfa:${email}`,
+    assertCredentialTarget: async rawUrl =>
+      ({
+        url: new URL(rawUrl),
+        addresses: ['127.0.0.1'],
+        exactAllowlisted: true,
+      }) as ValidatedCredentialTarget,
+    credentialFetch: async (url, init) => await loopbackFetch(url, init),
+    finishSession: (_sessionPath, session) => session,
+    browserHostSafety: async () => ({ safe: true, addresses: [] }),
+    createFormLoopbackProxy: async () => {
+      throw new Error('proxy not used')
+    },
+    resolveBrowserRefresherHostInputs: () => {
+      throw new Error('refresher inputs not used')
+    },
+  }
+}
+
+function persona(): ResolvedPersona {
+  return {
+    id: 'p-ua',
+    handle: 'ua',
+    originAllowlist: [origin],
+  } as unknown as ResolvedPersona
+}
+
+function userAgentValues(req: SeenRequest): string[] {
+  const values: string[] = []
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    if (req.rawHeaders[i]!.toLowerCase() === 'user-agent') values.push(req.rawHeaders[i + 1]!)
+  }
+  return values
+}
+
+async function login(config: Record<string, unknown>) {
+  return await jsonLoginStrategy(
+    loopbackDeps(),
+    persona(),
+    { adapter: 'json', ...config } as unknown as PersonaLoginConfig,
+    'u@ua.example',
+    'pw-ua',
+    origin,
+    undefined,
+    null,
+    false,
+  )
+}
+
+test('loopback server rejects a credential request that carries no User-Agent', async () => {
+  seen.length = 0
+  const res = await loopbackFetch(`${origin}/api/auth/login`, { method: 'POST', body: '{}' })
+  assert.equal(res.status, 400)
+  assert.deepEqual(userAgentValues(seen[0]!), [])
+})
+
+test('JSON login sends a default User-Agent on the CSRF pre-fetch, login and replay probe', async () => {
+  seen.length = 0
+  const result = await login({ csrfPrefetchUrl: `${origin}/api/csrf`, verifyPath: '/api/me' })
+  assert.equal(result.adapterUsed, 'json')
+  assert.equal(result.headerType, 'bearer')
+  const paths = seen.map(req => req.path)
+  assert.ok(paths.includes('/api/csrf'), `paths: ${paths.join(',')}`)
+  assert.ok(paths.includes('/api/auth/login'), `paths: ${paths.join(',')}`)
+  for (const req of seen) {
+    const values = userAgentValues(req)
+    assert.equal(values.length, 1, `${req.path} User-Agent count`)
+    assert.ok(values[0]!.trim().length > 0, `${req.path} User-Agent is empty`)
+  }
+})
+
+test('a configured User-Agent (any case) is preserved once on login and refresh', async () => {
+  seen.length = 0
+  const custom = 'Operator-QA/7.2'
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-ua-'))
+  try {
+    const result = await jsonLoginStrategy(
+      loopbackDeps(),
+      { ...persona(), sessionPath: join(dir, 'session.json') } as unknown as ResolvedPersona,
+      {
+        adapter: 'json',
+        refreshUrl: `${origin}/api/auth/refresh`,
+        headers: { 'USER-AGENT': custom },
+      } as unknown as PersonaLoginConfig,
+      'u@ua.example',
+      'pw-ua',
+      origin,
+      undefined,
+      null,
+      true,
+      'run-ua',
+    )
+    assert.equal(typeof result.refresh, 'function')
+    await result.refresh!()
+    const refresh = seen.find(req => req.path === '/api/auth/refresh')
+    assert.ok(refresh, 'refresh request reached the loopback server')
+    for (const req of seen) assert.deepEqual(userAgentValues(req), [custom], req.path)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

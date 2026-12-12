@@ -811,6 +811,12 @@ export const ledgerRows = (json: unknown, keys: readonly string[]): readonly unk
       ? keys.map(k => (Object.hasOwn(json, k) ? json[k] : null)).find(Array.isArray)
       : null) ?? []
 /**
+ * BH92: a ledger read that sets any field beside its rows (a cursor, a more-flag, a count) may list one page of its
+ * history; a page sums no balance. Only an unset field (null, false, empty string) leaves the rows the whole history.
+ */
+export const isLedgerPage = (json: unknown, rows: readonly unknown[]): boolean =>
+  isObj(json) && Object.values(json).some(v => v !== rows && v != null && v !== false && v !== '')
+/**
  * R3-05 (BH87): a mutable row's identity: every `id` string by value, every other leaf by type (its value may change),
  * past the registered depth the exact subtree. A row whose balance key appears or vanishes (the balance moved) differs.
  */

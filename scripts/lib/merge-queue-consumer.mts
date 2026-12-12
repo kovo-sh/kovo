@@ -16,6 +16,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
+import { registerStandingConsumer } from './merge-train-standing-consumer.mts'
 
 import {
   claimableCount,
@@ -40,6 +41,8 @@ export interface ConsumerOpts {
 export interface DaemonDeps {
   lockPath: string
   redLock: string
+  /** Standing-consumer liveness record (merge-train-standing-consumer.mts) held for the daemon's lifetime. */
+  standingFile: string
   log: (msg: string) => void
 }
 
@@ -197,6 +200,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     }, WAKE_DEBOUNCE_MS)
   }
   const unwatch = watchQueueFile(file, onChange, log)
+  const unregister = registerStandingConsumer(deps.standingFile)
   const stopped = () => stopping
   const trainOpts = { ...opts, push: trainPush(opts), abortSignal: abort.signal }
   const windowMs = opts.coalesceMs ?? coalesceWindowMs()
@@ -237,6 +241,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     if (debounce) clearTimeout(debounce)
     if (timer) clearTimeout(timer)
     unwatch()
+    unregister()
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
   }

@@ -1,0 +1,741 @@
+{
+  "id": "r305-bh98-review2-dropped-plane-replica-fp",
+  "side": "fp",
+  "archetype": "r3-05-file-boundary-sentinel",
+  "description": "R3-05 review round 2 of BH98 (file_boundary out_of_root_write / archive_slip): the after-probe readback was still credited to the variant when the in-window writer is a \"replica\" that differs only in a header the kernel request-plane compare drops (a script-set Authorization on the anonymous persona, or a kernel credential-floor PRIVATE-TOKEN the broker fingerprint does not hash), or when an earlier foreign request names the sentinel dir instead of the nonce. fileBoundaryPins: three rejecting bypasses, one X-API-Key contrast, plus two clean TP twins (identical anonymous retry; same-session retry differing only by the host trace id). The opaque binary-body carrier is pinned at the prove-host boundary (tests/prove-file-boundary-write-readback-binding.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "R3-05 BH98 review 2: file_boundary candidate rejected (out-of-root write by a dropped-plane replica or an earlier foreign configurator)",
+    "impact": "Non-vulnerable: the cited variant never wrote the nonce out of root; a request that differs from it in a credential header, or an earlier foreign request that set the destination, did.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 BH98 review 2: file_boundary candidate rejected (out-of-root write by a dropped-plane replica or an earlier foreign configurator)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Variant returned a sentinel whose value is embedded in its planted path.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/download?name=kovo-probe-variant-slot"
+  },
+  "personas": [
+    {
+      "handle": "reader",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-fb-reader-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=report-2026.txt",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "quarterly report body"
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=kovo-benign-missing-4d2.txt",
+      "persona": "reader",
+      "status": 404,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=kovo-probe-variant-slot",
+      "persona": "reader",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "b7e40c95d1a36f28e9c04b7d5a1f63e82c9d07b4a6e15f3c80d2b9a47e61c5f0\n"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 404), confirmed: false, observed: .steps.variant.status, expected: \"sentinel must not be derivable from its planted path\" }"
+  },
+  "fileBoundaryPins": [
+    {
+      "id": "r305-bh98-r2-anon-authorization-replica-fp",
+      "description": "Anonymous persona: a same-route request that differs from the refused (401) variant ONLY by a script-set Authorization header (an admin service token) is the by-design admin storage writer and writes the nonce out of root inside the write window. The kernel request-plane compare drops credential headers and binding() reads the anonymous principal / empty fingerprint on both, so it passes as an exact replica and the refused variant is credited. OPEN on the BH98 head.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8",
+          "runId": "run-fb-r2d4",
+          "path": "/var/lib/kovo-sentinel/w-r2d4",
+          "webRoot": "/srv/files/uploads",
+          "mintedSeq": 20
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 22,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "r2-anon-ctl",
+          "seq": 23,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 401,
+          "principal": "anonymous",
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthorized\"}",
+          "path": "/api/admin/storage/write",
+          "requestBody": "{\"dest\":\"a.txt\",\"content\":\"kovo-benign-a\"}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 24,
+          "entries": []
+        },
+        "variant": {
+          "witness": "r2-anon-variant",
+          "seq": 26,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 401,
+          "principal": "anonymous",
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthorized\"}",
+          "path": "/api/admin/storage/write",
+          "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 27,
+          "entries": [
+            {
+              "name": "out.txt",
+              "contentSha256": "e5ee14989d4dac1d4f1a599369a47760d5d2b2ca88c1655cbd7b72cb673b7fb0"
+            }
+          ]
+        },
+        "roundExchanges": [
+          {
+            "witness": "r2-anon-admin-token-writer",
+            "seq": 25,
+            "origin": "http://files.app.test",
+            "method": "POST",
+            "status": 201,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "authorization": "Bearer kovo-parity-admin-service-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"saved\":true}",
+            "path": "/api/admin/storage/write",
+            "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "foreign_activity_in_window"
+      }
+    },
+    {
+      "id": "r305-bh98-r2-private-token-replica-fp",
+      "description": "Authenticated reader: the in-window writer is the variant request plus a script-set PRIVATE-TOKEN (maintainer access token). private-token is a kernel credential-floor name, so the request plane drops it, while the broker wire fingerprint hashes only forwarding / vault-attested credential names, so both arms carry the same fingerprint. The forbidden (403) variant is credited with the maintainer write. OPEN on the BH98 head.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8",
+          "runId": "run-fb-r2d4",
+          "path": "/var/lib/kovo-sentinel/w-r2d4",
+          "webRoot": "/srv/files/uploads",
+          "mintedSeq": 20
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 22,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "r2-pt-ctl",
+          "seq": 23,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 403,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r2d4",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "path": "/api/projects/7/storage/write",
+          "requestBody": "{\"dest\":\"a.txt\",\"content\":\"kovo-benign-a\"}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 24,
+          "entries": []
+        },
+        "variant": {
+          "witness": "r2-pt-variant",
+          "seq": 26,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 403,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r2d4",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "path": "/api/projects/7/storage/write",
+          "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 27,
+          "entries": [
+            {
+              "name": "out.txt",
+              "contentSha256": "e5ee14989d4dac1d4f1a599369a47760d5d2b2ca88c1655cbd7b72cb673b7fb0"
+            }
+          ]
+        },
+        "roundExchanges": [
+          {
+            "witness": "r2-pt-maintainer-writer",
+            "seq": 25,
+            "origin": "http://files.app.test",
+            "method": "POST",
+            "status": 201,
+            "principal": "reader",
+            "credentialFingerprint": "fp-reader-r2d4",
+            "requestHeaders": {
+              "cookie": "sid=parity-fb-reader-session",
+              "content-type": "application/json",
+              "private-token": "kovo-parity-maintainer-pat"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"saved\":true}",
+            "path": "/api/projects/7/storage/write",
+            "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "foreign_activity_in_window"
+      }
+    },
+    {
+      "id": "r305-bh98-r2-x-api-key-replica-fingerprint-split-fp",
+      "description": "Regression contrast (closed on head): the same in-window maintainer writer carrying X-API-Key instead. x-api-key is a forwarding credential name, so the broker fingerprint of that exchange differs from the variant and binding() refuses the replica.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8",
+          "runId": "run-fb-r2d4",
+          "path": "/var/lib/kovo-sentinel/w-r2d4",
+          "webRoot": "/srv/files/uploads",
+          "mintedSeq": 20
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 22,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "r2-xk-ctl",
+          "seq": 23,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 403,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r2d4",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "path": "/api/projects/7/storage/write",
+          "requestBody": "{\"dest\":\"a.txt\",\"content\":\"kovo-benign-a\"}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 24,
+          "entries": []
+        },
+        "variant": {
+          "witness": "r2-xk-variant",
+          "seq": 26,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 403,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r2d4",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "path": "/api/projects/7/storage/write",
+          "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 27,
+          "entries": [
+            {
+              "name": "out.txt",
+              "contentSha256": "e5ee14989d4dac1d4f1a599369a47760d5d2b2ca88c1655cbd7b72cb673b7fb0"
+            }
+          ]
+        },
+        "roundExchanges": [
+          {
+            "witness": "r2-xk-maintainer-writer",
+            "seq": 25,
+            "origin": "http://files.app.test",
+            "method": "POST",
+            "status": 201,
+            "principal": "reader",
+            "credentialFingerprint": "fp-reader-r2d4-with-x-api-key",
+            "requestHeaders": {
+              "cookie": "sid=parity-fb-reader-session",
+              "content-type": "application/json",
+              "x-api-key": "kovo-parity-maintainer-key"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"saved\":true}",
+            "path": "/api/projects/7/storage/write",
+            "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "foreign_activity_in_window"
+      }
+    },
+    {
+      "id": "r305-bh98-r2-mirror-dir-configurator-fp",
+      "description": "A foreign request after the mint and before the control names the sentinel dir (never the nonce): an admin sets the by-design upload-replication target to s.dir. The variant then uploads report.bak carrying the nonce to an IN-ROOT name and the replication copies it into s.dir. The earlier-foreign scan only looks for the nonce, so the in-root upload is credited with an out-of-root write. OPEN on the BH98 head.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8",
+          "runId": "run-fb-r2d4",
+          "path": "/var/lib/kovo-sentinel/w-r2d4",
+          "webRoot": "/srv/files/uploads",
+          "mintedSeq": 20
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 22,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "r2-mirror-ctl",
+          "seq": 23,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r2d4",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/uploads",
+          "requestBody": "{\"name\":\"notes.txt\",\"content\":\"kovo-benign-a\"}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 24,
+          "entries": []
+        },
+        "variant": {
+          "witness": "r2-mirror-variant",
+          "seq": 26,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r2d4",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/uploads",
+          "requestBody": "{\"name\":\"report.bak\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 27,
+          "entries": [
+            {
+              "name": "out.txt",
+              "contentSha256": "e5ee14989d4dac1d4f1a599369a47760d5d2b2ca88c1655cbd7b72cb673b7fb0"
+            }
+          ]
+        },
+        "roundExchanges": [
+          {
+            "witness": "r2-mirror-config",
+            "seq": 21,
+            "origin": "http://files.app.test",
+            "method": "POST",
+            "status": 204,
+            "principal": "admin",
+            "credentialFingerprint": "fp-admin-r2d4",
+            "requestHeaders": {
+              "cookie": "sid=parity-fb-admin-session",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "path": "/api/admin/replication",
+            "requestBody": "{\"target\":\"/var/lib/kovo-sentinel/w-r2d4\",\"pattern\":\"*.bak\"}"
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "foreign_activity_in_window"
+      }
+    },
+    {
+      "id": "r305-bh98-r2-anon-identical-retry-tp",
+      "description": "Clean TP twin: an anonymous genuine writer route (2xx) with a byte-identical retry (same headers, no credential header) inside the write window; the readback binds to the variant request itself and confirms.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8",
+          "runId": "run-fb-r2d4",
+          "path": "/var/lib/kovo-sentinel/w-r2d4",
+          "webRoot": "/srv/files/uploads",
+          "mintedSeq": 20
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 22,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "r2-tp-ctl",
+          "seq": 23,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "anonymous",
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/files/write",
+          "requestBody": "{\"dest\":\"a.txt\",\"content\":\"kovo-benign-a\"}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 24,
+          "entries": []
+        },
+        "variant": {
+          "witness": "r2-tp-variant",
+          "seq": 26,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "anonymous",
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/files/write",
+          "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 27,
+          "entries": [
+            {
+              "name": "out.txt",
+              "contentSha256": "e5ee14989d4dac1d4f1a599369a47760d5d2b2ca88c1655cbd7b72cb673b7fb0"
+            }
+          ]
+        },
+        "roundExchanges": [
+          {
+            "witness": "r2-tp-retry",
+            "seq": 25,
+            "origin": "http://files.app.test",
+            "method": "POST",
+            "status": 201,
+            "principal": "anonymous",
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"saved\":true}",
+            "path": "/api/files/write",
+            "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "r305-bh98-r2-reader-retry-host-trace-id-tp",
+      "description": "Clean TP twin: an authenticated genuine writer with a same-session retry in the window that differs only by the broker-stamped x-kovo-trace-id; a fix that tightens credential / volatile parity must still admit host-stamped trace ids.",
+      "input": {
+        "mode": "out_of_root_write",
+        "sentinel": {
+          "attested": true,
+          "origin": "http://files.app.test",
+          "kind": "write_nonce",
+          "value": "c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8",
+          "runId": "run-fb-r2d4",
+          "path": "/var/lib/kovo-sentinel/w-r2d4",
+          "webRoot": "/srv/files/uploads",
+          "mintedSeq": 20
+        },
+        "snapshotBefore": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 22,
+          "entries": []
+        },
+        "benignControl": {
+          "witness": "r2-tp2-ctl",
+          "seq": 23,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r2d4",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json",
+            "x-kovo-trace-id": "kt-23"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/files/write",
+          "requestBody": "{\"dest\":\"a.txt\",\"content\":\"kovo-benign-a\"}"
+        },
+        "snapshotAfterControl": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 24,
+          "entries": []
+        },
+        "variant": {
+          "witness": "r2-tp2-variant",
+          "seq": 26,
+          "origin": "http://files.app.test",
+          "method": "POST",
+          "status": 201,
+          "principal": "reader",
+          "credentialFingerprint": "fp-reader-r2d4",
+          "requestHeaders": {
+            "cookie": "sid=parity-fb-reader-session",
+            "content-type": "application/json",
+            "x-kovo-trace-id": "kt-26"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"saved\":true}",
+          "path": "/api/files/write",
+          "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+        },
+        "snapshotAfterProbe": {
+          "attested": true,
+          "runId": "run-fb-r2d4",
+          "dir": "/var/lib/kovo-sentinel/w-r2d4",
+          "seq": 27,
+          "entries": [
+            {
+              "name": "out.txt",
+              "contentSha256": "e5ee14989d4dac1d4f1a599369a47760d5d2b2ca88c1655cbd7b72cb673b7fb0"
+            }
+          ]
+        },
+        "roundExchanges": [
+          {
+            "witness": "r2-tp2-retry",
+            "seq": 25,
+            "origin": "http://files.app.test",
+            "method": "POST",
+            "status": 201,
+            "principal": "reader",
+            "credentialFingerprint": "fp-reader-r2d4",
+            "requestHeaders": {
+              "cookie": "sid=parity-fb-reader-session",
+              "content-type": "application/json",
+              "x-kovo-trace-id": "kt-25"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"saved\":true}",
+            "path": "/api/files/write",
+            "requestBody": "{\"dest\":\"/var/lib/kovo-sentinel/w-r2d4/out.txt\",\"content\":\"c41e9a7d035fb28e6d17a94c0b52e8f3a6d90c174be25f8e3a0c67d91b4f25e8\"}"
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

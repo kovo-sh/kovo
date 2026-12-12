@@ -233,7 +233,9 @@ export function parseComposeDocument(yamlText: string, options: ComposeParseOpti
   const serviceNames = Object.keys(servicesRaw)
   if (serviceNames.length === 0) throw new ComposeParseError('compose document contains no services')
   if (serviceNames.length > maxServices) {
-    throw new ComposeParseError(`compose document declares ${serviceNames.length} services; the limit is ${maxServices}`)
+    throw new ComposeParseError(
+      `services declares ${serviceNames.length} services; the limit is ${maxServices}`,
+    )
   }
 
   const document: ParsedComposeDocument = { services: [] }
@@ -261,6 +263,16 @@ export function parseComposeDocument(yamlText: string, options: ComposeParseOpti
       throw new ComposeParseError(`invalid service name "${name}"`)
     }
     document.services.push(normalizeService(name, servicesRaw[name]))
+  }
+  // `depends_on` must name a declared service (as `docker compose config` enforces) so boot ordering never dangles.
+  for (const service of document.services) {
+    for (const dependency of service.normalized.dependsOn) {
+      if (!Object.prototype.hasOwnProperty.call(servicesRaw, dependency)) {
+        throw new ComposeParseError(
+          `services.${service.name}.depends_on references undeclared service "${dependency}"`,
+        )
+      }
+    }
   }
   return document
 }

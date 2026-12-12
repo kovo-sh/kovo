@@ -149,7 +149,7 @@ it('readWorkerSession badges kovo-run --prove confirmations as findings and summ
 it('readWorkerSession badges a kernel-confirmed prove inside a builtin && chain as a finding', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-chain-reader-'))
   dirs.push(dataDir)
-  // `runBuiltinChain` joins every executed step's output in order: the pretty verdict is not at the body start.
+  // A compound call prints every executed step's output in order: the pretty verdict is not at the body start.
   const verdict = JSON.stringify(
     { confirmed: true, receiptId: 'rc_1', oracle: 'tenancy_canary' },
     null,

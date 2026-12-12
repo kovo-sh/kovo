@@ -236,6 +236,11 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   assert.equal(artifact.oracle, 'query_differential')
   assert.equal(artifact.mode, 'sqli_boolean')
   assert.equal(artifact.scriptSource, PROOF_SCRIPT)
+  assert.equal(
+    artifact.replay,
+    'sealed',
+    'a credential-free script persists verbatim and replayable',
+  )
   assert.equal(artifact.targetOrigin, target.origin)
   assert.ok(artifact.mintSpecs.length > 0)
   assert.ok(artifact.mintSpecs.every(s => s.mintKinds.includes('booleanPair')))

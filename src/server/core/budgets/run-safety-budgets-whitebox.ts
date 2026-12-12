@@ -72,6 +72,32 @@ export const POLICY_MODEL_SCAN_ENV_KEYS = {
   maxGuardLevelLeads: 'KOVO_POLICY_MAX_GUARD_LEVEL_LEADS',
 } as const
 
+// ---- C61: Polyglot tree-sitter (WebAssembly) parse ceilings (per worker call / per isolate; OOM / wall-clock) ----
+
+/**
+ * Physical ceilings of the `wasm-parse` untrusted-compute lane (`core/ports/runtime-discovery.ts`). The runtime pool
+ * sizes that lane from this table: `callTimeoutMs` is the lane's default wall-clock deadline per worker call (overrun
+ * terminates the isolate) and `maxBatchBytes` its payload ceiling. `maxFileBytes` bounds one source file handed to a
+ * grammar; a file over it lowers to `UnparsedSyntaxFile { reason: 'budget_exceeded' }` with
+ * `budgetId: 'POLYGLOT_PARSE_BUDGETS.maxFileBytes'` (every budget id is `POLYGLOT_PARSE_BUDGETS.<key>`).
+ * WebAssembly linear memory only grows and sits outside V8 `resourceLimits`, so `wasmRecycleBytes` is the ceiling at
+ * which the caller tears the lane's isolates down (`ComputeWorkerTeardownReason.kind === 'wasm_memory_recycle'`,
+ * carrying `limitBytes` + `observedBytes` telemetry); the next call respawns a fresh isolate.
+ */
+export const POLYGLOT_PARSE_BUDGETS = Object.freeze({
+  // kovo-cap: physical:POLYGLOT_PARSE_CALL_DEADLINE — one worker call (a parse batch); overrun terminates the isolate.
+  callTimeoutMs: 10_000,
+  // kovo-cap: physical:POLYGLOT_PARSE_WASM_OOM_GUARD — WebAssembly linear memory per isolate before teardown.
+  wasmRecycleBytes: 256 * 1024 * 1024,
+  // kovo-cap: physical:POLYGLOT_PARSE_PAYLOAD_OOM_GUARD — structured-clone payload of one worker call.
+  maxBatchBytes: 8 * 1024 * 1024,
+  // kovo-cap: physical:POLYGLOT_PARSE_FILE_OOM_GUARD — one source file handed to a grammar.
+  maxFileBytes: 1024 * 1024,
+} as const)
+
+/** Registered budget identifier carried by `budget_exceeded` syntax files and wasm recycle telemetry. */
+export type PolyglotParseBudgetId = `POLYGLOT_PARSE_BUDGETS.${keyof typeof POLYGLOT_PARSE_BUDGETS}`
+
 type BudgetEnv = Readonly<Record<string, string | undefined>>
 
 export type DataAccessObligationScanInput = {

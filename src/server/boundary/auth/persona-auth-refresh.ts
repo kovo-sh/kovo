@@ -9,6 +9,7 @@ import type {
   PersonaAuthStore,
   PersonaSessionRegistration,
   RunRefresherControllerEntry,
+  RunRefresherStopScope,
 } from './persona-auth-types.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -37,8 +38,13 @@ export interface PersonaRunRefresherHost {
     runId?: string,
   ): Promise<AuthenticateResult>
   registerSession(handle: string, registration: PersonaSessionRegistration, runId?: string): void
-  stopRunRefreshers(runId: string): void
+  stopRunRefreshers(runId: string, scope: RunRefresherStopScope): void
 }
+
+const abortError = (signal: AbortSignal): Error =>
+  signal.reason instanceof Error
+    ? signal.reason
+    : new PersonaAuthError('AUTH_FAILED', 'Run authentication aborted.')
 
 export async function startPersonaRunRefreshers(
   host: PersonaRunRefresherHost,
@@ -48,16 +54,14 @@ export async function startPersonaRunRefreshers(
   approvedPersonaIds: readonly string[],
   signal?: AbortSignal,
 ): Promise<AuthenticateResult[]> {
-  host.stopRunRefreshers(runId)
+  host.stopRunRefreshers(runId, 'run') // a new start supersedes any predecessor's refreshers
   if (!approvedPersonaIds.length) return []
 
   const project = storage.project(projectId)
   const tenantId = project.tenantId ?? null
   host.killSwitch.assertAllowed(tenantId)
   if (signal?.aborted) {
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new PersonaAuthError('AUTH_FAILED', 'Run authentication aborted.')
+    throw abortError(signal)
   }
 
   const resolved = resolveRunPersonas(storage, projectId, approvedPersonaIds)
@@ -65,29 +69,29 @@ export async function startPersonaRunRefreshers(
   if (!loginPersonas.length) return []
 
   const runController = new AbortController()
+  // Every stop below is owner-scoped: once superseded, this call must never tear down its successor's refreshers.
+  const owner = signal ?? runController.signal
+  const stopOwn = () => host.stopRunRefreshers(runId, owner)
   const releaseKillSwitch = host.killSwitch.registerAbortController(runController, tenantId)
   let releaseOuterSignal: (() => void) | undefined
   if (signal) {
     if (signal.aborted) {
       releaseKillSwitch()
       runController.abort(signal.reason)
-      throw signal.reason instanceof Error
-        ? signal.reason
-        : new PersonaAuthError('AUTH_FAILED', 'Run authentication aborted.')
+      throw abortError(signal)
     }
     const onOuterAbort = () => {
       runController.abort(signal.reason)
-      host.stopRunRefreshers(runId)
+      stopOwn()
     }
     signal.addEventListener('abort', onOuterAbort, { once: true })
     releaseOuterSignal = () => signal.removeEventListener('abort', onOuterAbort)
   }
-  const onRunAbort = () => {
-    host.stopRunRefreshers(runId)
-  }
+  const onRunAbort = stopOwn
   runController.signal.addEventListener('abort', onRunAbort, { once: true })
   host.runControllers.set(runId, {
     controller: runController,
+    owner,
     releaseKillSwitch,
     releaseOuterSignal: () => {
       releaseOuterSignal?.()
@@ -109,9 +113,7 @@ export async function startPersonaRunRefreshers(
           async persona => {
             host.killSwitch.assertAllowed(tenantId)
             if (runController.signal.aborted) {
-              throw runController.signal.reason instanceof Error
-                ? runController.signal.reason
-                : new PersonaAuthError('AUTH_FAILED', 'Run authentication aborted.')
+              throw abortError(runController.signal)
             }
             const result = await host.authenticatePersona(
               storage,
@@ -120,6 +122,8 @@ export async function startPersonaRunRefreshers(
               runController.signal,
               runId,
             )
+            // A login that ignored abort and resolved after supersession must not register over the successor.
+            if (runController.signal.aborted) throw abortError(runController.signal)
             const reauthRefresh = result.refresh
             // Post-refresh reloads surface unexpected errors so PersonaSessionPool reports them through
             // `onRefreshError` (persona.refresh_failed) instead of a silent `null` failure.
@@ -209,7 +213,7 @@ export async function startPersonaRunRefreshers(
               const intervalMs = result.refreshIntervalSec * 1000
               const timer = setInterval(() => {
                 if (runController.signal.aborted || host.killSwitch.isActive(tenantId)) {
-                  host.stopRunRefreshers(runId)
+                  stopOwn()
                   return
                 }
                 // Route periodic refresh through PersonaSessionPool single-flight so a concurrent
@@ -221,7 +225,7 @@ export async function startPersonaRunRefreshers(
                   })
                   .catch(err => {
                     if (err instanceof KillSwitchTrippedError) {
-                      host.stopRunRefreshers(runId)
+                      stopOwn()
                       return
                     }
                     onRefreshError(err)
@@ -237,14 +241,14 @@ export async function startPersonaRunRefreshers(
     )
   } catch (err) {
     for (const t of timers) clearInterval(t)
-    host.stopRunRefreshers(runId)
+    stopOwn()
     throw err
   }
 
   if (timers.length > 0) {
     if (runController.signal.aborted || host.killSwitch.isActive(tenantId)) {
       for (const t of timers) clearInterval(t)
-      host.stopRunRefreshers(runId)
+      stopOwn()
     } else {
       host.runTimers.set(runId, timers)
     }

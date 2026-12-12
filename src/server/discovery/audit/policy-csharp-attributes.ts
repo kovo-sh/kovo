@@ -21,7 +21,7 @@ import { identifiersIn, type RepoSourceFile } from './data-access-obligations.ts
 import { lineGuardContext } from './policy-role-sets.ts'
 import { joinPath } from './policy-surface-cohorts.ts'
 import type { Guard, ParsedFile, Unit } from './policy-model-types.ts'
-import type { PolicyUnitParseHost } from './policy-unit-parse.ts'
+import { bodyMutatesRole, type PolicyUnitParseHost } from './policy-unit-parse.ts'
 
 interface CsAttr {
   readonly name: string
@@ -66,7 +66,6 @@ const AUTHZ_FILTER_IFACE_RE = /^I(?:Async)?AuthorizationFilter$/
 const CS_DENY_RE = /\b(?:Forbid|Challenge)\s*\(/
 const ACCESS_EXCEPTION = 'UnauthorizedAccessException'
 const ASSIGNED_ARG_RE = /\b([A-Z][a-z]+)\s*=(?!=)/g
-const MEMBER_ROLE_WRITE_RE = /(?:\.|->)\w*role\s*=(?!=)/i
 const ROUTE_PARAM_RE = /\{\*{0,2}([A-Za-z_]\w*)[^}]*\}/g
 
 /** Length-preserving mask: comments always, string / char literals unless `keepStrings` (newlines survive). */
@@ -589,8 +588,9 @@ export function parseCsharpFiles(
           .flatMap((l, k) =>
             host.detectGuards(l, 'csharp', m.line + k, ...lineGuardContext(lines, m.line - 1 + k)),
           )
+        const bodyLines = lines.slice(m.line, m.end)
         const span = lines.slice(m.deco - 1, m.end).join('\n'),
-          body = lines.slice(m.line, m.end).join('\n')
+          body = bodyLines.join('\n')
         const routeHint = routeHintOf(cls, chain ?? cls.attrs, m)
         const isPrivate = !m.isPublic || m.attrs.some(a => a.name === 'NonAction')
         units.push({
@@ -606,7 +606,7 @@ export function parseCsharpFiles(
           policyClass,
           handlerLike: !policyClass && (!!routeHint || host.HANDLER_CLASS_RE.test(cls.name)),
           isServerAction: false,
-          mutatesRole: MEMBER_ROLE_WRITE_RE.test(body) && host.WRITE_VERB_RE.test(body),
+          mutatesRole: bodyMutatesRole(host, bodyLines),
           denySignal:
             host.opaqueDeny(body, 'csharp') ||
             CS_DENY_RE.test(body) ||

@@ -22,17 +22,26 @@
  * reason=admission_bound_lease at landing, and the post-run audit never honors a ledger entry for it.
  * Per-ID sidecars the branch ADDS (absent at the plan base: `addedSidecars`) collide only with an exact sibling
  * claim, so a passing branch's new parity pins / plan docs / tests land despite a sibling's directory glob.
+ * Companion artifacts (`classifyCompanionAdmission`: plan docs, parity corpus / pins, added tests, unwired baseline,
+ * the kernel manifest under a kernel opt-in) land at any landing site that knows its DAG, PRE_ENQUEUE_CHECK or not,
+ * when no sibling node and no other active registry worker (`activeRegistryHolds`) holds them:
+ * COMPANION_LEASE_AUTO_ADMITTED. `src/**` and every other file keep the strict rule.
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { BranchChangesError, branchOwnChanges } from './dispatch-branch-changes.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { kernelLaneFilesTouched, loadKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import {
   LEASE_OVERRUN_REASON,
+  classifyCompanionAdmission,
   classifyLeaseOverrun,
+  isCompanionPath,
   isPerIdSidecarPath,
 } from './dispatch-lease-overrun.mts'
+import { SHARED_CHECKOUT_MODES, workerRegistryPath } from './worker-registry.mjs'
+import { reconcileRegistry } from '../sync-priorities.mjs'
 import { leaseBoundAdmission } from './dispatch-agy.mts'
 import {
   SUPERSEDED_STATUS,
@@ -154,35 +163,165 @@ function addedSidecars(repoRoot, baseSha, files, spawnSync = nodeSpawnSync) {
   return new Set(candidates.filter(f => !atBase.has(f)))
 }
 
+/** Kernel-lane files among `files`, or null when the kernel manifest is unreadable (callers fail closed). */
+function kernelLaneFilesOf(repoRoot, files) {
+  try {
+    return kernelLaneFilesTouched(files, loadKernelManifest(repoRoot))
+  } catch {
+    return null // unreadable manifest: both classifiers fail closed (kernel_manifest_unreadable)
+  }
+}
+
+/** Leased sibling nodes of the landing's DAG, or null when the landing site was not handed its DAG. */
+function dagSiblings(overrun) {
+  if (!Array.isArray(overrun?.dag)) return null
+  return overrun.dag
+    .filter(n => n.job && Array.isArray(n.lease))
+    .map(n => ({ stream: n.job.stream, lease: n.lease }))
+}
+
 /**
- * Overrun check for a pre-landing verdict (see dispatch-lease-overrun.mts). A lease-bound admission is refused
- * first, at EVERY landing site (main train, `--target-branch`), as `admission_bound_lease`. Otherwise `overrun`:
- * `{ dag, ledger }` from a `--dag` run whose PRE_ENQUEUE_CHECK passed; absent -> no overrun is accepted.
+ * Overrun check for a pre-landing verdict (see dispatch-lease-overrun.mts) over `files` (the out-of-lease files no
+ * companion admission took). `overrun`: `{ dag, ledger, preEnqueueChecked }` from a `--dag` run; without a passed
+ * PRE_ENQUEUE_CHECK no overrun is accepted. `facts`: `{ kernelFiles, added }` over the whole out-of-lease set.
  */
-function overrunClass(row, planJob, plan, verdict, overrun) {
+function overrunClass(row, planJob, files, overrun, facts) {
+  if (!overrun?.preEnqueueChecked || !overrun.ledger || !Array.isArray(overrun.dag)) return null
+  const kernel = facts.kernelFiles && facts.kernelFiles.filter(f => files.includes(f))
+  return classifyLeaseOverrun({
+    stream: row.stream,
+    outOfLease: files,
+    siblings: dagSiblings(overrun),
+    ledger: overrun.ledger,
+    kernelFiles: kernel,
+    kernelCleared: Boolean(planJob.allowKernel && planJob.kernelReview),
+    added: facts.added,
+    inLease: fileInLease,
+  })
+}
+
+/** `git -C cwd ...` stdout, or null on failure. */
+function gitStdout(cwd, args, spawnSync) {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 })
+  return r.status === 0 ? String(r.stdout ?? '') : null
+}
+
+/** Changed + untracked paths of a worktree against its merge-base with `targetRef`; null when git cannot answer. */
+function worktreeHeldFiles(worktree, targetRef, spawnSync) {
+  const base = gitStdout(worktree, ['merge-base', targetRef, 'HEAD'], spawnSync)?.trim()
+  if (!base) return null
+  const changed = gitStdout(worktree, ['diff', '--name-only', '-z', base], spawnSync)
+  const untracked = gitStdout(
+    worktree,
+    ['ls-files', '-z', '--others', '--exclude-standard'],
+    spawnSync,
+  )
+  if (changed === null || untracked === null) return null
+  return `${changed}${untracked}`.split('\0').filter(Boolean)
+}
+
+const commonDir = (cwd, spawnSync) =>
+  gitStdout(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], spawnSync)?.trim() ||
+  null
+
+/**
+ * Files OTHER active writer workers of `${KOVO_STATE_DIR}/worker-registry.json` hold: `file -> [registry key]`, read
+ * from each running worker's worktree (committed + uncommitted + untracked changes since its merge-base with
+ * `targetRef`). Rows of `self` (stream / branch), read-only shared-checkout modes and other repositories are skipped.
+ * A missing registry holds nothing; an unparseable registry, or a running worker whose worktree cannot be read,
+ * returns null (fail closed: no companion is admitted). Hermetic under the test runner without KOVO_STATE_DIR.
+ */
+export function activeRegistryHolds(
+  { repoRoot, env = process.env, self, targetRef },
+  { spawnSync = nodeSpawnSync, now = Date.now(), isAlive } = {},
+) {
+  if (env.NODE_TEST_CONTEXT && !env.KOVO_STATE_DIR) return new Map()
+  const path = workerRegistryPath(env)
+  if (!existsSync(path)) return new Map()
+  let raw
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+  const reg = reconcileRegistry(raw, { now, ...(isAlive ? { isAlive } : {}) })
+  const isSelf = (key, w) =>
+    [key, w.stream].includes(self.stream) ||
+    (self.branch != null && [w.branch, `agents/${key}`].includes(self.branch))
+  const ours = commonDir(repoRoot, spawnSync)
+  if (!ours) return null
+  const holds = new Map()
+  for (const [key, w] of Object.entries(reg.workers)) {
+    if (w.status !== 'running' || SHARED_CHECKOUT_MODES.includes(w.mode) || isSelf(key, w)) continue
+    if (!w.worktree || !existsSync(w.worktree)) return null
+    const theirs = commonDir(w.worktree, spawnSync)
+    if (!theirs) return null
+    if (theirs !== ours) continue // another repository's worker cannot hold this repository's files
+    const files = worktreeHeldFiles(w.worktree, targetRef, spawnSync)
+    if (!files) return null
+    for (const f of files) holds.set(f, [...(holds.get(f) ?? []), key])
+  }
+  return holds
+}
+
+/**
+ * Companion admission (dispatch-lease-overrun.mts `classifyCompanionAdmission`) for one out-of-lease verdict: unheld
+ * companion artifacts land at every landing site; held ones, non-companions and blocked admissions keep the strict /
+ * overrun rule. Reads the registry only when a companion candidate exists. Logs COMPANION_LEASE_* telemetry.
+ */
+function companionAdmission(row, planJob, plan, files, { env, overrun, say, facts, targetRef }) {
+  const kernelOptIn = Boolean(planJob.allowKernel || planJob.kernelReview)
+  if (!files.some(f => isCompanionPath(f, { added: facts.added, kernelOptIn }))) return null
+  const self = { stream: row.stream, branch: row.branch ?? null }
+  const activeHolds = activeRegistryHolds({ repoRoot: plan.repoRoot, env, self, targetRef })
+  const r = classifyCompanionAdmission({
+    stream: row.stream,
+    outOfLease: files,
+    siblings: dagSiblings(overrun),
+    observedByOthers: overrun?.ledger?.observedByOthers(row.stream) ?? new Set(),
+    activeHolds,
+    kernelFiles: facts.kernelFiles,
+    kernelOptIn,
+    added: facts.added,
+    inLease: fileInLease,
+  })
+  const tag = `[kovo-dispatch] COMPANION_LEASE`
+  if (r.blocked) say(`${tag}_ADMISSION_BLOCKED job=${row.stream} reason=${r.blocked}`)
+  if (r.held.length) {
+    const held = r.held.map(h => `${h.file}:${h.holders.join('+')}`).join(',')
+    say(`${tag}_HELD job=${row.stream} held=${held}`)
+  }
+  return r
+}
+
+/**
+ * Class of a failed pre-landing verdict: `{ ok: true, admitted, files }` (unheld companions, accepted overrun files)
+ * when the branch may land, `{ ok: false, reasons }` for a named refusal, null for a plain violation. A lease-bound
+ * admission is refused first, at EVERY landing site, as `admission_bound_lease` (no companion, no overrun); a companion
+ * another active job holds is a `sibling_collision`. An overrun accepted over the whole set keeps its legacy line
+ * (`files` = every out-of-lease file); otherwise the files no companion admission took must pass the overrun rule.
+ */
+function outOfLeaseClass(row, planJob, plan, verdict, { env, overrun, say }) {
   if (verdict.outOfLease.length === 0) return null // unreadable history: the verdict note already fails closed
   if (leaseBoundAdmission(planJob, planJob.lease))
     return { ok: false, reasons: [LEASE_OVERRUN_REASON.admissionBound] }
-  if (!overrun?.ledger || !Array.isArray(overrun.dag)) return null
-  let kernelFiles
-  try {
-    kernelFiles = kernelLaneFilesTouched(verdict.outOfLease, loadKernelManifest(plan.repoRoot))
-  } catch {
-    kernelFiles = null // unreadable manifest: classifyLeaseOverrun fails closed (kernel_manifest_unreadable)
+  const targetRef = plan?.targetBranch?.ref ?? DAG_LEASE_DEFAULT_TARGET
+  const files = verdict.outOfLease
+  const facts = {
+    kernelFiles: kernelLaneFilesOf(plan.repoRoot, files),
+    added: addedSidecars(plan.repoRoot, plan.baseSha, files),
   }
-  const siblings = overrun.dag
-    .filter(n => n.job && Array.isArray(n.lease))
-    .map(n => ({ stream: n.job.stream, lease: n.lease }))
-  return classifyLeaseOverrun({
-    stream: row.stream,
-    outOfLease: verdict.outOfLease,
-    siblings,
-    ledger: overrun.ledger,
-    kernelFiles,
-    kernelCleared: Boolean(planJob.allowKernel && planJob.kernelReview),
-    added: addedSidecars(plan.repoRoot, plan.baseSha, verdict.outOfLease),
-    inLease: fileInLease,
-  })
+  const ctx = { env, overrun, say, facts, targetRef }
+  const companions = companionAdmission(row, planJob, plan, files, ctx)
+  // A companion another active job holds never lands, whichever rule would otherwise take it.
+  if (companions?.held.length) return { ok: false, reasons: [LEASE_OVERRUN_REASON.sibling] }
+  const admitted = companions?.admitted ?? []
+  const whole = overrunClass(row, planJob, files, overrun, facts)
+  if (whole?.ok) return { ok: true, admitted, files: whole.files } // legacy overrun line names every file
+  const rest = companions?.rest ?? files
+  if (rest.length === 0) return { ok: true, admitted, files: [] }
+  const cls = rest.length < files.length ? overrunClass(row, planJob, rest, overrun, facts) : whole
+  return cls?.ok ? { ok: true, admitted, files: cls.files } : cls
 }
 
 /**
@@ -195,7 +334,7 @@ function refuseOutOfLeaseLanding(
   row,
   planJob,
   plan,
-  { say, touchedFiles = branchTouchedFiles, overrun = null },
+  { say, env = process.env, touchedFiles = branchTouchedFiles, overrun = null },
 ) {
   let touched = null
   const capture = q => (touched = touchedFiles(q))
@@ -203,13 +342,18 @@ function refuseOutOfLeaseLanding(
   if (!verdict) return null
   if (touched) overrun?.ledger?.observe(row.stream, touched)
   if (verdict.ok) return null
-  const cls = overrunClass(row, planJob, plan, verdict, overrun)
+  const cls = outOfLeaseClass(row, planJob, plan, verdict, { env, overrun, say })
   if (cls?.ok) {
-    overrun.ledger.accept(row.stream, cls.files)
-    const files = cls.files.join(',')
-    say(
-      `[kovo-dispatch] DAG_LEASE_OVERRUN_AUTO_ENQUEUED job=${row.stream} extra=${cls.files.length} files=${files}`,
-    )
+    const { admitted, files: extra } = cls
+    overrun?.ledger?.accept(row.stream, [...admitted, ...extra])
+    if (admitted.length)
+      say(
+        `[kovo-dispatch] COMPANION_LEASE_AUTO_ADMITTED job=${row.stream} count=${admitted.length} files=${admitted.join(',')}`,
+      )
+    if (extra.length)
+      say(
+        `[kovo-dispatch] DAG_LEASE_OVERRUN_AUTO_ENQUEUED job=${row.stream} extra=${extra.length} files=${extra.join(',')}`,
+      )
     return null
   }
   const reason = cls ? ` reason=${cls.reasons.join(',')}` : ''
@@ -226,9 +370,12 @@ function refuseOutOfLeaseLanding(
   return { ...row, exit: 1, detail: cls ? `${verdict.note}${reason}` : verdict.note }
 }
 
-/** `overrun` context for a landing gate: a `--dag` run's DAG + ledger, none when PRE_ENQUEUE_CHECK was skipped. */
+/**
+ * `overrun` context for a landing gate: a `--dag` run's DAG + ledger (companion admission + sibling checks). The
+ * general zero-kernel overrun is accepted only when PRE_ENQUEUE_CHECK ran (`preEnqueueChecked`).
+ */
 export function landingOverrun(opts, ledger) {
-  return opts.noPreEnqueueCheck ? null : { dag: opts.dag, ledger }
+  return { dag: opts.dag, ledger, preEnqueueChecked: !opts.noPreEnqueueCheck }
 }
 
 /**
@@ -258,7 +405,7 @@ export async function landWithLeaseGate(row, planJob, plan, gate, land) {
   const { say, env, touchedFiles = branchTouchedFiles, overrun = null } = gate
   return (
     supersededP0Row(row, { say, env }) ??
-    refuseOutOfLeaseLanding(row, planJob, plan, { say, touchedFiles, overrun }) ??
+    refuseOutOfLeaseLanding(row, planJob, plan, { say, env, touchedFiles, overrun }) ??
     land()
   )
 }

@@ -299,7 +299,24 @@ export class LabRunner extends LabRunnerBase {
     },
   }
 
+  /** Per-run in-flight `startLabTarget` boot: its cancel handle and a never-rejecting settle signal. */
+  private readonly inflightBoots = new Map<string, { cancel: AbortController; settled: Promise<void> }>()
+
+  /**
+   * Stop the run's lab. A boot still in flight is cancelled and awaited first: it aborts before registering the run
+   * active and its own failure path tears down everything it launched, so the stop resolves only once that teardown
+   * (and the run record removal) has finished — never while the boot is still launching containers.
+   */
   override async stopLabTarget(runId: string): Promise<void> {
+    const boot = this.inflightBoots.get(runId)
+    if (boot) {
+      boot.cancel.abort(new Error(`Lab run ${runId} boot was cancelled by a stop request.`))
+      await boot.settled
+    }
+    await this.stopActiveStack(runId)
+  }
+
+  private async stopActiveStack(runId: string): Promise<void> {
     try {
       await super.stopLabTarget(runId)
     } finally {
@@ -309,6 +326,9 @@ export class LabRunner extends LabRunnerBase {
   }
 
   override async stopAll(): Promise<void> {
+    const boots = [...this.inflightBoots]
+    for (const [runId, boot] of boots) boot.cancel.abort(new Error(`Lab run ${runId} boot was cancelled by stopAll.`))
+    await Promise.all(boots.map(([, boot]) => boot.settled))
     const runIds = [...this.launchProfiles.keys()]
     try {
       await super.stopAll()
@@ -363,7 +383,7 @@ export class LabRunner extends LabRunnerBase {
       ])
       // Builds are air-gapped (`--network none`); the scan runtime is always the per-run `--internal` bridge.
       await this.docker(
-        buildLabImageBuildArgs({ dockerfile: dockerfileFull, imageName, contextDir: sanitizedRepoDir }),
+        buildLabImageBuildArgs({ dockerfile: dockerfileFull, imageName, contextDir: sanitizedRepoDir, runId }),
         buildSignal,
       )
       builtImage = true
@@ -494,12 +514,15 @@ export class LabRunner extends LabRunnerBase {
     } catch (err) {
       this.supervisor.markContainerOrphaned(storage, runId, containerName)
       await this.supervisor.removeContainerAndRow(storage, runId, containerName)
-      await this.supervisor.cleanupDockerArtifacts({ volumes, images: builtImage ? [imageName] : [] })
+      await this.supervisor.cleanupDockerArtifacts({ runId, volumes, images: builtImage ? [imageName] : [] })
       throw err
     }
   }
 
-  async startLabTarget(params: StartLabTargetParams): Promise<LabTargetHandle> {
+  async startLabTarget(input: StartLabTargetParams): Promise<LabTargetHandle> {
+    const bootCancel = new AbortController()
+    const signal = input.signal ? AbortSignal.any([input.signal, bootCancel.signal]) : bootCancel.signal
+    const params: StartLabTargetParams = { ...input, signal }
     assertLabRunnerAllowed(params.environment)
     validateLabRunId(params.runId)
     params.signal?.throwIfAborted()
@@ -513,6 +536,8 @@ export class LabRunner extends LabRunnerBase {
       throw new Error(`Lab run ${params.runId} is already booting; a concurrent startLabTarget is refused.`)
     }
     this.supervisor.markBooting(params.runId)
+    const bootSettled = Promise.withResolvers<void>()
+    this.inflightBoots.set(params.runId, { cancel: bootCancel, settled: bootSettled.promise })
     const labConfig: LabConfig = params.labConfig ?? {}
     const containerUser = resolveLabContainerUser(this.env)
     // Run-scoped cleanup only once any previous stack for this runId is stopped (never reap a live run's resources).
@@ -535,7 +560,7 @@ export class LabRunner extends LabRunnerBase {
       const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
       const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
       if (this.supervisor.hasActiveRun(params.runId)) {
-        await this.stopLabTarget(params.runId)
+        await this.stopActiveStack(params.runId)
       }
       stackStarted = true
       // The implicit single-service stack pre-fills `:8080` + `/health`; only real configuration counts as explicit.
@@ -685,6 +710,8 @@ export class LabRunner extends LabRunnerBase {
         stop: () => this.stopLabTarget(params.runId),
       }
 
+      // Last synchronous gate before the run goes live: a stop issued mid-boot fails it into the teardown below.
+      signal.throwIfAborted()
       this.supervisor.registerActiveRun(params.runId, {
         handle,
         labConfig,
@@ -712,19 +739,27 @@ export class LabRunner extends LabRunnerBase {
         await this.supervisor.removeContainerAndRow(params.storage, params.runId, cname)
       }))
       await this.supervisor.sweepOrphanContainersForRun(params.runId)
+      // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; `clearBooting` disowns it.
       await this.supervisor.cleanupDockerArtifacts({
+        runId: params.runId,
         volumes,
         images: builtImages,
         networkName: networkCreated ? networkName : undefined,
       })
       safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
-      removeLabRunRecord(this.stateDir, params.runId)
       this.launchProfiles.delete(params.runId)
       forgetLabProvisioning(params.runId)
       throw err
     } finally {
+      this.inflightBoots.delete(params.runId)
+      if (bootCancel.signal.aborted) {
+        // A cancelled boot owes the stop its launch-profile drop, even when it aborted before the stack started.
+        this.launchProfiles.delete(params.runId)
+        forgetLabProvisioning(params.runId)
+      }
       this.supervisor.clearBooting(params.runId)
+      bootSettled.resolve()
     }
   }
 }

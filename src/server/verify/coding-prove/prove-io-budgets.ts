@@ -17,6 +17,8 @@ export const PROVE_SCRIPT_IO_BUDGETS = Object.freeze({
   consoleLineBytes: 2 * 1024,
   /** UTF-8 bytes of one explore exchange's response preview. */
   previewBytes: 1024,
+  /** UTF-8 bytes of scrubbed context kept on EACH side of a full-body foreign-canary hit (`foreign-canary-hit`). */
+  canaryHitContextBytes: 48,
   /** UTF-8 bytes of one exact-scrubbed explore response body archived to `<scratch>/exchanges/*.body`. */
   archiveBodyBytes: 4 * 1024 * 1024,
   /** UTF-8 bytes of the explore-only `kovo.state` file (`<scratch>/state.json`). */
@@ -43,4 +45,18 @@ export function clipUtf8(
     end += ch.length
   }
   return { text: text.substring(0, end), clippedBytes: total - kept }
+}
+
+/** Keep at most the LAST `maxBytes` UTF-8 bytes of `text`, cut on a code-point boundary. */
+export function clipUtf8Tail(text: string, maxBytes: number): string {
+  const chars = [...text]
+  let kept = 0
+  let start = chars.length
+  while (start > 0) {
+    const size = Buffer.byteLength(chars[start - 1]!, 'utf8')
+    if (kept + size > maxBytes) break
+    kept += size
+    start -= 1
+  }
+  return chars.slice(start).join('')
 }

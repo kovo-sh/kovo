@@ -11,6 +11,8 @@
  * evidence of a designed shared view), and every victim-persona view of that request agrees. Structural only: no field-name or route vocabulary.
  * Collection reads: when the matched object is an element of an array in a plain REST `GET` (empty query and body), a
  * victim-persona plain `GET <probe path>/<matched id>` on the same origin and request plane also counts as a view.
+ * Derived objects (a clone / generate response that is not the victim object): the owner view is the victim's own
+ * setup request body, compared recursively; see `derivedSanitizedView`.
  */
 import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
@@ -23,6 +25,7 @@ import {
 import {
   findObjectById,
   hasEmptyQuery,
+  ID_KEY_RE,
   hasEmptyReqBody,
   hasRangeHdr,
   stripErrorSubtrees,
@@ -35,6 +38,7 @@ import {
   stableJson,
 } from './tenancy-visibility.ts'
 import { isStaleGenerationEvidence } from './tenancy-window-soundness.ts'
+import { foldStatus, outcomeHttpStatus } from '../support/typed-outcome.ts'
 
 type Rec = Record<string, unknown>
 const factOf = (ex: TenancyCanaryExchange): FactExchange =>
@@ -154,6 +158,133 @@ function sanitizedOwnerView(input: TenancyCanaryInput): string | null {
   if (same.length > 0 && agreeing(same)) return same[0]![0].exchangeId
   return items.length > 0 && agreeing(items) && agreeing(same) ? items[0]![0].exchangeId : null
 }
+type Path = readonly string[]
+const isNode = (v: unknown): v is Rec => !!v && typeof v === 'object'
+const at = (node: unknown, p: Path): unknown =>
+  p.reduce<unknown>((n, k) => (isNode(n) ? n[k] : undefined), node)
+/** Key path of the ONE string leaf holding `canary`; null when absent, repeated, or past the walk bound (unseen). */
+function canaryLeafPath(node: unknown, canary: string): Path | null {
+  const hits: Path[] = []
+  let unseen = false
+  const walk = (v: unknown, p: string[], d: number): void => {
+    if (typeof v === 'string') {
+      if (v.includes(canary)) hits.push(p)
+    } else if (isNode(v)) {
+      if (d > 8) unseen = true
+      else for (const [k, x] of Object.entries(v)) walk(x, [...p, k], d + 1)
+    }
+  }
+  walk(node, [], 0)
+  return !unseen && hits.length === 1 ? hits[0]! : null
+}
+/** The record whose own string leaf holds the (unique) canary, or null (absent, repeated, array-held). */
+function canaryRecord(node: unknown, canary: string): Rec | null {
+  const p = canaryLeafPath(node, canary)
+  const r = p === null ? null : at(node, p.slice(0, -1))
+  return isNode(r) && !Array.isArray(r) ? r : null
+}
+/** Scalar id values a record holds under its own id keys (the kernel's `ID_KEY_RE` key grammar). */
+const ownIds = (rec: Rec | null): string[] =>
+  Object.entries(rec ?? {}).flatMap(([k, v]) =>
+    ID_KEY_RE.test(k.toLowerCase().replace(/[_-]/g, '')) &&
+    (typeof v === 'string' || typeof v === 'number') &&
+    String(v).trim() !== ''
+      ? [String(v).trim()]
+      : [],
+  )
+/** Lenient id equality (case-folded; numerals by value), so a re-spelled victim id never reads as a new object. */
+function sameId(a: string, b: string): boolean {
+  if (a.toLowerCase() === b.toLowerCase()) return true
+  const na = Number(a),
+    nb = Number(b)
+  return Number.isFinite(na) && Number.isFinite(nb) && na === nb
+}
+/** Roots of `a` and `b` above the longest common suffix of their canary paths (the same record shape on both sides). */
+function alignedRoots(a: unknown, b: unknown, canary: string): readonly [Rec, Rec] | null {
+  const pa = canaryLeafPath(a, canary),
+    pb = canaryLeafPath(b, canary)
+  if (!pa || !pb) return null
+  let n = 0
+  while (n < pa.length && n < pb.length && pa[pa.length - 1 - n] === pb[pb.length - 1 - n]) n++
+  const ra = at(a, pa.slice(0, pa.length - n)),
+    rb = at(b, pb.slice(0, pb.length - n))
+  return n > 0 && isNode(ra) && isNode(rb) ? [ra, rb] : null
+}
+/**
+ * An owner-supplied canary-free string (or container of one) the derived view blanked to exactly `""` / `null` while no
+ * owner response view carries that same blank (a serializer blanking it for every caller is no projection), or removed
+ * outright where an owner response view served that very field (so a create field the server never echoes, e.g. a
+ * confirmation input, never counts). Recursive over nested objects and arrays; canary-bearing containers are descended
+ * (only the canary leaf itself is exempt), so a shared wrapper or array record above the alignment root is still compared.
+ */
+function strippedOwnerField(
+  owner: Rec,
+  derived: Rec,
+  echoes: readonly unknown[],
+  canary: string,
+  d = 0,
+): boolean {
+  if (d > 8) return false
+  return Object.entries(owner).some(([k, ov]) => {
+    if (typeof ov === 'string' ? ov.includes(canary) : !isNode(ov)) return false
+    const carrier = subtreeContainsCanary(ov, canary)
+    if (!carrier && !substantive(ov)) return false
+    const sub = echoes.map(e => (isNode(e) ? e[k] : undefined))
+    const dv = derived[k]
+    if (!carrier && !Object.hasOwn(derived, k)) return sub.some(e => substantive(e))
+    if (!carrier && (dv === '' || dv === null)) return !sub.some(e => e === '' || e === null)
+    return isNode(ov) && isNode(dv) && strippedOwnerField(ov, dv, sub, canary, d + 1)
+  })
+}
+/**
+ * Derived objects: when a mutating probe CREATED a new object (`201 Created`; a clone / generate response whose
+ * canary-holding record carries its own ids, none of them the victim's), the owner view is the victim's own setup request body (aligned on
+ * the canary path), with the owner's response views (setup echo, owner reads of the victim object) as served-field
+ * evidence. Returns the setup exchange id when the derived view stripped an owner-supplied field, else null.
+ */
+function derivedSanitizedView(input: TenancyCanaryInput): string | null {
+  const anchor = input.victimSetupExchange,
+    canary = input.victimCanary
+  if (!anchor || isAnonExchange(anchor)) return null
+  const af = factOf(anchor),
+    pf = factOf(input.probeExchange)
+  const probeData = stripErrorSubtrees(responseLeaf(pf)),
+    anchorData = stripErrorSubtrees(responseLeaf(af))
+  const vid = innermostCanaryObjectId(anchorData, canary)
+  // Positive creation witness only: a mutating probe answered `201 Created` (wire fold; this veto only sees confirmed
+  // verdicts, whose probe already folded `ok` with no typed denial, envelope included) with the record holding the
+  // canary leaf ITSELF carrying id values, none of them the victim's (any id key, case-folded, numerals by value).
+  // Reads, including POST-borne RPC reads that decode as non-read operations, never answer 201, and an id-less record
+  // or an envelope id above it never counts.
+  const created = foldStatus(pf.status)
+  const derivedIds = ownIds(canaryRecord(probeData, canary)),
+    victimIds = [...ownIds(canaryRecord(anchorData, canary)), ...(vid === null ? [] : [vid])]
+  if (pf.isReadOperation || created.kind !== 'ok' || outcomeHttpStatus(created) !== 201) return null
+  if (derivedIds.length === 0 || victimIds.length === 0) return null
+  if (derivedIds.some(d => victimIds.some(v => sameId(d, v)))) return null
+  const roots = alignedRoots(af.requestJson, probeData, canary)
+  if (!roots) return null
+  const persona = normStr(anchor.actorPersona),
+    tenant = normStr(anchor.actorTenant)
+  const reads = [...(input.transcript ?? []), ...(input.controlExchanges ?? [])]
+    .filter(
+      ex =>
+        ex.exchangeId !== anchor.exchangeId &&
+        !isAnonExchange(ex) &&
+        normStr(ex.actorPersona) === persona &&
+        normStr(ex.actorTenant) === tenant &&
+        !isStaleGenerationEvidence(ex),
+    )
+    .map(factOf)
+    .filter(f => f.isReadOperation && f.isSubstantive && !f.hasTypedDenialError)
+    .map(f => (vid === null ? null : findObjectById(stripErrorSubtrees(responseLeaf(f)), vid)))
+  // Each owner response view is aligned to the setup body; a view whose alignment names another body root is ignored.
+  const echoes = [anchorData, ...reads].flatMap(v => {
+    const r = alignedRoots(af.requestJson, v, canary)
+    return r && r[0] === roots[0] ? [r[1]] : []
+  })
+  return strippedOwnerField(roots[0], roots[1], echoes, canary) ? anchor.exchangeId : null
+}
 /** Post-verdict veto on a confirmed seeded read (baseline-id reads and write / delete modes pass through unchanged). */
 export function sanitizedSubsetVeto<V extends { confirmed: boolean; mode: string; reason: string }>(
   input: TenancyCanaryInput,
@@ -164,12 +295,14 @@ export function sanitizedSubsetVeto<V extends { confirmed: boolean; mode: string
     m => m.canary === input.victimCanary && m.purpose === 'victim_seed',
   )
   const hit = seeded ? sanitizedOwnerView(input) : null
-  return hit
-    ? {
-        ...v,
-        confirmed: false,
-        rejectedBy: 'cross_tenant_read_sanitized_subset',
-        reason: `cross_tenant_read_sanitized_subset: owner readback ${hit} of the same object returned a strict superset`,
-      }
-    : v
+  const derived = seeded && !hit ? derivedSanitizedView(input) : null
+  if (!hit && !derived) return v
+  return {
+    ...v,
+    confirmed: false,
+    rejectedBy: 'cross_tenant_read_sanitized_subset',
+    reason: hit
+      ? `cross_tenant_read_sanitized_subset: owner readback ${hit} of the same object returned a strict superset`
+      : `cross_tenant_read_sanitized_subset: derived object blanked fields the owner supplied in setup ${derived}`,
+  }
 }

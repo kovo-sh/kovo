@@ -1,6 +1,11 @@
-/** Compose service normalization (structural only; security decisions stay in `lab-runner.ts`). */
+/**
+ * Compose service normalization (structural only; security decisions stay in `lab-proxy-compose.ts`). Every error
+ * names the offending field path (`services.<svc>.<key>[i].<sub>`), and every collection is bounded by the single
+ * `assertComposeCollectionWithinCeiling` gate (no per-field micro-caps).
+ */
 import { isPlainMapping } from './compose-parse-yaml.ts'
 import { validateOciImageReference } from './compose-parse-oci.ts'
+import { assertComposeCollectionWithinCeiling } from './compose-parse-limits.ts'
 import { ComposeParseError } from './compose-parse-types.ts'
 import type {
   ComposeBuildSpec,
@@ -16,16 +21,23 @@ import type {
 
 export const TOP_LEVEL_KEYS = new Set(['version', 'name', 'services', 'networks', 'volumes'])
 
+/**
+ * Compose-spec service keys accepted by the parser. Intent-bearing keys the lab may not honour (`env_file`, `tmpfs`,
+ * `deploy`, `profiles`, `secrets`, `configs`) are shape-validated here and stay on the raw `config`, so
+ * `lab-proxy-compose.ts` lowers or rejects them with an explicit reason instead of a parse-time "unsupported key".
+ */
 const SERVICE_KEYS = new Set([
   'image',
   'build',
   'command',
   'entrypoint',
   'environment',
+  'env_file',
   'expose',
   'ports',
   'depends_on',
   'volumes',
+  'tmpfs',
   'healthcheck',
   'networks',
   'network_mode',
@@ -52,6 +64,10 @@ const SERVICE_KEYS = new Set([
   'pids_limit',
   'mem_limit',
   'cpus',
+  'deploy',
+  'profiles',
+  'secrets',
+  'configs',
   'platform',
   'tty',
   'stdin_open',
@@ -66,130 +82,203 @@ const SERVICE_KEYS = new Set([
   'mac_address',
 ])
 
+const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+const DEPENDS_ON_CONDITIONS = new Set([
+  'service_started',
+  'service_healthy',
+  'service_completed_successfully',
+])
+
+function fail(path: string, message: string): never {
+  throw new ComposeParseError(`${path} ${message}`)
+}
+
 export function ensureStringScalar(value: unknown, label: string): string {
   if (typeof value === 'string') return value.trim()
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  throw new ComposeParseError(`${label} must be a scalar`)
+  return fail(label, 'must be a scalar')
 }
 
-function normalizeStringOrArray(value: unknown, label: string): string | string[] {
+function ensureNonEmptyScalar(value: unknown, path: string): string {
+  const text = ensureStringScalar(value, path)
+  if (!text) fail(path, 'must not be empty')
+  return text
+}
+
+function ensureBoolean(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') fail(path, 'must be a boolean')
+  return value
+}
+
+function ensureMapping(value: unknown, path: string): Record<string, unknown> {
+  if (!isPlainMapping(value)) fail(path, 'must be a mapping')
+  assertComposeCollectionWithinCeiling(path, Object.keys(value).length)
+  return value
+}
+
+function assertKnownKeys(
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+  path: string,
+  what: string,
+): void {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) fail(path, `has unsupported ${what} key "${key}"`)
+  }
+}
+
+/** A scalar-or-list field as `[entry, entryPath]` pairs, bounded by the shared collection ceiling. */
+function listEntries(value: unknown, path: string): Array<[unknown, string]> {
+  if (!Array.isArray(value)) return [[value, path]]
+  assertComposeCollectionWithinCeiling(path, value.length)
+  return value.map((entry, index): [unknown, string] => [entry, `${path}[${index}]`])
+}
+
+function normalizeStringOrArray(value: unknown, path: string): string | string[] {
   if (typeof value === 'string') {
     const trimmed = value.trim()
-    if (!trimmed) throw new ComposeParseError(`${label} must not be empty`)
+    if (!trimmed) fail(path, 'must not be empty')
     return trimmed
   }
   if (Array.isArray(value)) {
-    const out = value.map((entry, index) => {
-      if (typeof entry !== 'string' && typeof entry !== 'number') {
-        throw new ComposeParseError(`${label}[${index}] must be a scalar`)
-      }
+    if (value.length === 0) fail(path, 'must not be an empty list')
+    return listEntries(value, path).map(([entry, at]) => {
+      if (typeof entry !== 'string' && typeof entry !== 'number') fail(at, 'must be a scalar')
       return String(entry)
     })
-    if (out.length === 0) throw new ComposeParseError(`${label} must not be an empty list`)
-    if (out.length > 64) throw new ComposeParseError(`${label} exceeds 64 entries`)
-    return out
   }
-  throw new ComposeParseError(`${label} must be a string or a list of strings`)
+  return fail(path, 'must be a string or a list of strings')
 }
 
-function normalizeEnvironment(value: unknown): Record<string, string> | undefined {
+function normalizeEnvironment(value: unknown, path: string): Record<string, string> | undefined {
   if (value === undefined || value === null) return undefined
   const out: Record<string, string> = {}
-  const assign = (key: unknown, val: unknown): void => {
-    const name = ensureStringScalar(key, 'environment key')
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name)) {
-      throw new ComposeParseError(`invalid environment variable name "${name}"`)
-    }
+  const assign = (key: unknown, val: unknown, at: string): void => {
+    const name = ensureStringScalar(key, `${at} key`)
+    if (!ENV_NAME_PATTERN.test(name)) fail(at, `has invalid environment variable name "${name}"`)
     if (val === null || val === undefined) return
-    if (typeof val !== 'string' && typeof val !== 'number' && typeof val !== 'boolean') {
-      throw new ComposeParseError(`environment variable "${name}" must be a scalar`)
-    }
-    if (Object.keys(out).length >= 64) throw new ComposeParseError('environment exceeds 64 entries')
+    if (typeof val !== 'string' && typeof val !== 'number' && typeof val !== 'boolean')
+      fail(at, 'must be a scalar')
     out[name] = String(val)
   }
   if (Array.isArray(value)) {
-    for (const entry of value) {
-      if (typeof entry !== 'string')
-        throw new ComposeParseError('environment list entries must be strings')
+    for (const [entry, at] of listEntries(value, path)) {
+      if (typeof entry !== 'string') fail(at, 'must be a KEY=VALUE string')
       const eq = entry.indexOf('=')
-      if (eq <= 0) {
-        assign(entry, undefined)
-      } else {
-        assign(entry.slice(0, eq), entry.slice(eq + 1))
-      }
+      if (eq <= 0) assign(entry, undefined, at)
+      else assign(entry.slice(0, eq), entry.slice(eq + 1), at)
     }
     return out
   }
-  if (isPlainMapping(value)) {
-    for (const [key, val] of Object.entries(value)) assign(key, val)
-    return out
-  }
-  throw new ComposeParseError('environment must be a mapping or a list of KEY=VALUE strings')
+  if (!isPlainMapping(value)) fail(path, 'must be a mapping or a list of KEY=VALUE strings')
+  assertComposeCollectionWithinCeiling(path, Object.keys(value).length)
+  for (const [key, val] of Object.entries(value)) assign(key, val, `${path}.${key}`)
+  return out
 }
 
-function normalizeExpose(value: unknown): number[] {
+function normalizeExpose(value: unknown, path: string): number[] {
   if (value === undefined) return []
-  const list = Array.isArray(value) ? value : [value]
   const out: number[] = []
-  for (const entry of list) {
-    const text = ensureStringScalar(entry, 'expose entry').split('/')[0].trim()
+  for (const [entry, at] of listEntries(value, path)) {
+    const text = ensureStringScalar(entry, at).split('/')[0].trim()
     const port = Number(text)
-    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-      throw new ComposeParseError(`invalid expose port "${text}"`)
-    }
+    if (!Number.isInteger(port) || port < 1 || port > 65_535)
+      fail(at, `has invalid expose port "${text}"`)
     out.push(port)
   }
   return [...new Set(out)]
 }
 
-function normalizePorts(value: unknown): string[] {
-  if (value === undefined) return []
-  const list = Array.isArray(value) ? value : [value]
-  if (list.length > 32) throw new ComposeParseError('ports exceeds 32 entries')
-  return list.map(entry => {
-    if (isPlainMapping(entry)) {
-      const target = entry.target
-      if (target === undefined) throw new ComposeParseError('ports mapping requires "target"')
-      return `${ensureStringScalar(entry.published ?? '', 'ports.published')}:${ensureStringScalar(target, 'ports.target')}`
-    }
-    return ensureStringScalar(entry, 'ports entry')
+const PORT_MAPPING_KEYS = [
+  'target',
+  'published',
+  'host_ip',
+  'protocol',
+  'mode',
+  'name',
+  'app_protocol',
+]
+
+/** Ports in Compose short syntax; the long form is folded to `[host_ip:][published:]target[/protocol]`. */
+function normalizePorts(value: unknown, path: string): string[] {
+  if (value === undefined || value === null) return []
+  return listEntries(value, path).map(([entry, at]) => {
+    if (!isPlainMapping(entry)) return ensureNonEmptyScalar(entry, at)
+    assertKnownKeys(entry, PORT_MAPPING_KEYS, at, 'ports')
+    if (entry.target === undefined) fail(at, 'mapping requires "target"')
+    const target = ensureNonEmptyScalar(entry.target, `${at}.target`)
+    const published =
+      entry.published === undefined ? '' : ensureStringScalar(entry.published, `${at}.published`)
+    const hostIp =
+      entry.host_ip === undefined ? '' : ensureNonEmptyScalar(entry.host_ip, `${at}.host_ip`)
+    const protocol =
+      entry.protocol === undefined
+        ? ''
+        : `/${ensureNonEmptyScalar(entry.protocol, `${at}.protocol`)}`
+    const prefix = hostIp ? `${hostIp}:${published}:` : published ? `${published}:` : ''
+    return `${prefix}${target}${protocol}`
   })
 }
 
-function normalizeDependsOn(value: unknown): string[] {
+const DEPENDS_ON_KEYS = ['condition', 'required', 'restart']
+
+function normalizeDependsOn(value: unknown, path: string): string[] {
   if (value === undefined || value === null) return []
-  const names = Array.isArray(value)
-    ? value.map(entry => ensureStringScalar(entry, 'depends_on entry'))
-    : isPlainMapping(value)
-      ? Object.keys(value)
-      : [ensureStringScalar(value, 'depends_on')]
-  for (const name of names) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(name)) {
-      throw new ComposeParseError(`invalid depends_on service name "${name}"`)
+  const names: Array<[string, string]> = []
+  if (isPlainMapping(value)) {
+    for (const [name, settings] of Object.entries(ensureMapping(value, path))) {
+      const at = `${path}.${name}`
+      names.push([name, at])
+      if (settings === null || settings === undefined) continue
+      const spec = ensureMapping(settings, at)
+      assertKnownKeys(spec, DEPENDS_ON_KEYS, at, 'depends_on')
+      if (spec.condition !== undefined) {
+        const condition = ensureStringScalar(spec.condition, `${at}.condition`)
+        if (!DEPENDS_ON_CONDITIONS.has(condition))
+          fail(`${at}.condition`, `has unsupported value "${condition}"`)
+      }
+      if (spec.required !== undefined) ensureBoolean(spec.required, `${at}.required`)
+      if (spec.restart !== undefined) ensureBoolean(spec.restart, `${at}.restart`)
     }
+  } else {
+    for (const [entry, at] of listEntries(value, path))
+      names.push([ensureStringScalar(entry, at), at])
   }
-  return [...new Set(names)]
+  for (const [name, at] of names) {
+    if (!NAME_PATTERN.test(name)) fail(at, `has invalid depends_on service name "${name}"`)
+  }
+  return [...new Set(names.map(([name]) => name))]
 }
 
-function normalizeVolumes(value: unknown): ComposeVolumeSpec[] {
+const VOLUME_MAPPING_KEYS = [
+  'type',
+  'source',
+  'target',
+  'read_only',
+  'bind',
+  'volume',
+  'tmpfs',
+  'consistency',
+]
+
+function normalizeVolumes(value: unknown, path: string): ComposeVolumeSpec[] {
   if (value === undefined || value === null) return []
-  if (!Array.isArray(value)) throw new ComposeParseError('volumes must be a list')
-  if (value.length > 32) throw new ComposeParseError('volumes exceeds 32 entries')
+  if (!Array.isArray(value)) fail(path, 'must be a list')
   const out: ComposeVolumeSpec[] = []
-  for (const entry of value) {
+  for (const [entry, at] of listEntries(value, path)) {
     if (typeof entry === 'string') {
       const parts = entry.split(':')
       const source = parts.length > 1 ? parts[0].trim() : undefined
       const target = parts.length > 1 ? parts[1].trim() : parts[0].trim()
-      const readOnly = parts.slice(2).some(flag => flag.trim() === 'ro')
-      const type: ComposeVolumeSpec['type'] =
-        source === undefined
-          ? 'volume'
-          : source.startsWith('/') || source.startsWith('.') || source.startsWith('~')
-            ? 'bind'
-            : 'volume'
+      const readOnly = parts
+        .slice(2)
+        .some(modes => modes.split(',').some(flag => flag.trim() === 'ro'))
+      const isHostPath =
+        source !== undefined &&
+        (source.startsWith('/') || source.startsWith('.') || source.startsWith('~'))
       out.push({
-        type,
+        type: isHostPath ? 'bind' : 'volume',
         ...(source ? { source } : {}),
         ...(target ? { target } : {}),
         readOnly,
@@ -197,162 +286,244 @@ function normalizeVolumes(value: unknown): ComposeVolumeSpec[] {
       })
       continue
     }
-    if (isPlainMapping(entry)) {
-      const type = ensureStringScalar(
-        entry.type ?? 'volume',
-        'volumes.type',
-      ) as ComposeVolumeSpec['type']
-      if (type !== 'bind' && type !== 'volume' && type !== 'tmpfs') {
-        throw new ComposeParseError(`unsupported volume type "${type}"`)
-      }
-      out.push({
-        type,
-        ...(entry.source !== undefined
-          ? { source: ensureStringScalar(entry.source, 'volumes.source') }
-          : {}),
-        ...(entry.target !== undefined
-          ? { target: ensureStringScalar(entry.target, 'volumes.target') }
-          : {}),
-        ...(entry.read_only === true ? { readOnly: true } : {}),
-        raw: JSON.stringify(entry),
-      })
-      continue
-    }
-    throw new ComposeParseError('volumes entries must be strings or mappings')
+    if (!isPlainMapping(entry)) fail(at, 'must be a string or a mapping')
+    assertKnownKeys(entry, VOLUME_MAPPING_KEYS, at, 'volumes')
+    const type = ensureStringScalar(entry.type ?? 'volume', `${at}.type`)
+    if (type !== 'bind' && type !== 'volume' && type !== 'tmpfs')
+      fail(`${at}.type`, `has unsupported volume type "${type}"`)
+    if (entry.read_only !== undefined) ensureBoolean(entry.read_only, `${at}.read_only`)
+    out.push({
+      type,
+      ...(entry.source !== undefined
+        ? { source: ensureStringScalar(entry.source, `${at}.source`) }
+        : {}),
+      ...(entry.target !== undefined
+        ? { target: ensureStringScalar(entry.target, `${at}.target`) }
+        : {}),
+      ...(entry.read_only === true ? { readOnly: true } : {}),
+      raw: JSON.stringify(entry),
+    })
   }
   return out
 }
 
 function parseDurationMs(value: unknown, label: string): number {
   if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value <= 0)
-      throw new ComposeParseError(`${label} must be positive`)
+    if (!Number.isFinite(value) || value <= 0) fail(label, 'must be positive')
     return Math.round(value)
   }
-  if (typeof value !== 'string') throw new ComposeParseError(`${label} must be a duration string`)
+  if (typeof value !== 'string') fail(label, 'must be a duration string')
   const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(value.trim())
-  if (!match) throw new ComposeParseError(`${label} must be a duration like "10s" or "500ms"`)
+  if (!match) fail(label, 'must be a duration like "10s" or "500ms"')
   const amount = Number(match[1])
   const multiplier =
     match[2] === 'ms' ? 1 : match[2] === 's' ? 1_000 : match[2] === 'm' ? 60_000 : 3_600_000
   const ms = Math.round(amount * multiplier)
-  if (!Number.isFinite(ms) || ms <= 0 || ms > 3_600_000)
-    throw new ComposeParseError(`${label} is out of range`)
+  if (!Number.isFinite(ms) || ms <= 0 || ms > 3_600_000) fail(label, 'is out of range')
   return ms
 }
 
-function normalizeHealthcheck(value: unknown): ComposeHealthcheckSpec | undefined {
+const HEALTHCHECK_KEYS = ['test', 'interval', 'timeout', 'retries', 'start_period', 'disable']
+
+function normalizeHealthcheck(value: unknown, path: string): ComposeHealthcheckSpec | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value === 'string') return { test: value }
-  if (!isPlainMapping(value)) throw new ComposeParseError('healthcheck must be a mapping')
-  const allowed = new Set(['test', 'interval', 'timeout', 'retries', 'start_period', 'disable'])
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw new ComposeParseError(`unsupported healthcheck key "${key}"`)
-  }
-  const spec: ComposeHealthcheckSpec = {}
-  if (value.test !== undefined) {
-    spec.test = normalizeStringOrArray(value.test, 'healthcheck.test')
-    if (Array.isArray(spec.test)) {
-      if (spec.test.length > 16) throw new ComposeParseError('healthcheck.test exceeds 16 entries')
-      if (spec.test.some(entry => entry.length > 1_024)) {
-        throw new ComposeParseError('healthcheck.test entry exceeds 1024 characters')
-      }
-    } else if (spec.test.length > 4_096) {
-      throw new ComposeParseError('healthcheck.test exceeds 4096 characters')
-    }
-  }
-  if (value.interval !== undefined)
-    spec.intervalMs = parseDurationMs(value.interval, 'healthcheck.interval')
-  if (value.timeout !== undefined)
-    spec.timeoutMs = parseDurationMs(value.timeout, 'healthcheck.timeout')
-  if (value.start_period !== undefined)
-    spec.startPeriodMs = parseDurationMs(value.start_period, 'healthcheck.start_period')
-  if (value.retries !== undefined) {
-    const retries = Number(value.retries)
+  const spec = ensureMapping(value, path)
+  assertKnownKeys(spec, HEALTHCHECK_KEYS, path, 'healthcheck')
+  const out: ComposeHealthcheckSpec = {}
+  // Each test entry is already bounded by MAX_SCALAR_LENGTH (interpolation) and the list by the collection ceiling.
+  if (spec.test !== undefined) out.test = normalizeStringOrArray(spec.test, `${path}.test`)
+  if (spec.interval !== undefined)
+    out.intervalMs = parseDurationMs(spec.interval, `${path}.interval`)
+  if (spec.timeout !== undefined) out.timeoutMs = parseDurationMs(spec.timeout, `${path}.timeout`)
+  if (spec.start_period !== undefined)
+    out.startPeriodMs = parseDurationMs(spec.start_period, `${path}.start_period`)
+  if (spec.retries !== undefined) {
+    const retries = Number(spec.retries)
     if (!Number.isInteger(retries) || retries < 0 || retries > 100) {
-      throw new ComposeParseError('healthcheck.retries must be an integer between 0 and 100')
+      fail(`${path}.retries`, 'must be an integer between 0 and 100')
     }
-    spec.retries = retries
+    out.retries = retries
   }
-  if (value.disable !== undefined) {
-    if (typeof value.disable !== 'boolean')
-      throw new ComposeParseError('healthcheck.disable must be a boolean')
-    spec.disabled = value.disable
-  }
-  return spec
+  if (spec.disable !== undefined) out.disabled = ensureBoolean(spec.disable, `${path}.disable`)
+  return out
 }
 
-function normalizeNetworks(value: unknown): { networks: string[]; aliases: string[] } {
+function normalizeNetworks(
+  value: unknown,
+  path: string,
+): { networks: string[]; aliases: string[] } {
   if (value === undefined || value === null) return { networks: [], aliases: [] }
-  const namePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
-  const aliasPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
   const networks: string[] = []
   const aliases: string[] = []
-
-  const addAlias = (alias: unknown): void => {
-    const text = ensureStringScalar(alias, 'network alias')
-    if (!aliasPattern.test(text)) throw new ComposeParseError(`invalid network alias "${text}"`)
-    if (aliases.length >= 8) throw new ComposeParseError('network aliases exceed 8 entries')
-    if (!aliases.includes(text)) aliases.push(text)
+  const addNetwork = (name: string, at: string): void => {
+    if (!NAME_PATTERN.test(name)) fail(at, `has invalid network name "${name}"`)
+    networks.push(name)
   }
-
   if (Array.isArray(value)) {
-    for (const entry of value) {
-      const name = ensureStringScalar(entry, 'networks entry')
-      if (!namePattern.test(name)) throw new ComposeParseError(`invalid network name "${name}"`)
-      networks.push(name)
-    }
+    for (const [entry, at] of listEntries(value, path))
+      addNetwork(ensureStringScalar(entry, at), at)
     return { networks, aliases }
   }
-  if (isPlainMapping(value)) {
-    for (const [name, settings] of Object.entries(value)) {
-      if (!namePattern.test(name)) throw new ComposeParseError(`invalid network name "${name}"`)
-      networks.push(name)
-      if (settings === null || settings === undefined) continue
-      if (!isPlainMapping(settings))
-        throw new ComposeParseError(`network "${name}" settings must be a mapping`)
-      if (settings.aliases !== undefined) {
-        const list = Array.isArray(settings.aliases) ? settings.aliases : [settings.aliases]
-        for (const alias of list) addAlias(alias)
-      }
+  if (!isPlainMapping(value)) fail(path, 'must be a list or a mapping')
+  for (const [name, settings] of Object.entries(ensureMapping(value, path))) {
+    const at = `${path}.${name}`
+    addNetwork(name, at)
+    if (settings === null || settings === undefined) continue
+    const spec = ensureMapping(settings, at)
+    if (spec.aliases === undefined) continue
+    for (const [alias, aliasAt] of listEntries(spec.aliases, `${at}.aliases`)) {
+      const text = ensureStringScalar(alias, aliasAt)
+      if (!NAME_PATTERN.test(text)) fail(aliasAt, `has invalid network alias "${text}"`)
+      if (!aliases.includes(text)) aliases.push(text)
     }
-    return { networks, aliases }
   }
-  throw new ComposeParseError('networks must be a list or a mapping')
+  assertComposeCollectionWithinCeiling(`${path} aliases`, aliases.length)
+  return { networks, aliases }
 }
 
-function normalizeBuild(value: unknown): ComposeBuildSpec {
-  if (typeof value === 'string') {
-    const context = value.trim()
-    if (!context) throw new ComposeParseError('build context must not be empty')
-    return { context }
+const BUILD_KEYS = ['context', 'dockerfile', 'target', 'args']
+
+function normalizeBuild(value: unknown, path: string): ComposeBuildSpec {
+  if (typeof value === 'string') return { context: ensureNonEmptyScalar(value, `${path} context`) }
+  if (!isPlainMapping(value)) fail(path, 'must be a string or a mapping')
+  assertKnownKeys(value, BUILD_KEYS, path, 'build')
+  const spec: ComposeBuildSpec = {
+    context:
+      value.context === undefined ? '.' : ensureNonEmptyScalar(value.context, `${path}.context`),
   }
-  if (!isPlainMapping(value)) throw new ComposeParseError('build must be a string or a mapping')
-  const allowed = new Set(['context', 'dockerfile', 'target', 'args'])
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw new ComposeParseError(`unsupported build key "${key}"`)
-  }
-  const context =
-    value.context === undefined ? '.' : ensureStringScalar(value.context, 'build.context')
-  const spec: ComposeBuildSpec = { context }
   if (value.dockerfile !== undefined)
-    spec.dockerfile = ensureStringScalar(value.dockerfile, 'build.dockerfile')
-  if (value.target !== undefined) spec.target = ensureStringScalar(value.target, 'build.target')
-  if (value.args !== undefined) {
-    const args = normalizeEnvironment(value.args)
-    if (args) spec.args = args
-  }
+    spec.dockerfile = ensureNonEmptyScalar(value.dockerfile, `${path}.dockerfile`)
+  if (value.target !== undefined) spec.target = ensureNonEmptyScalar(value.target, `${path}.target`)
+  const args = normalizeEnvironment(value.args, `${path}.args`)
+  if (args) spec.args = args
   return spec
+}
+
+// ---------------------------------------------------------------------------
+// Intent-bearing keys kept on the raw `config` for `lab-proxy-compose.ts` (shape-validated only)
+// ---------------------------------------------------------------------------
+
+const ENV_FILE_KEYS = ['path', 'required', 'format']
+
+function validateEnvFile(value: unknown, path: string): void {
+  for (const [entry, at] of listEntries(value, path)) {
+    if (!isPlainMapping(entry)) {
+      ensureNonEmptyScalar(entry, at)
+      continue
+    }
+    assertKnownKeys(entry, ENV_FILE_KEYS, at, 'env_file')
+    ensureNonEmptyScalar(entry.path, `${at}.path`)
+    if (entry.required !== undefined) ensureBoolean(entry.required, `${at}.required`)
+    if (entry.format !== undefined) ensureNonEmptyScalar(entry.format, `${at}.format`)
+  }
+}
+
+function validateTmpfs(value: unknown, path: string): void {
+  for (const [entry, at] of listEntries(value, path)) {
+    const mount = ensureNonEmptyScalar(entry, at)
+    if (!mount.startsWith('/')) fail(at, `must be an absolute container path, got "${mount}"`)
+  }
+}
+
+const DEPLOY_KEYS = [
+  'mode',
+  'replicas',
+  'labels',
+  'resources',
+  'restart_policy',
+  'rollback_config',
+  'update_config',
+  'placement',
+  'endpoint_mode',
+]
+const DEPLOY_RESOURCE_KEYS = ['limits', 'reservations']
+const DEPLOY_LIMIT_KEYS = ['cpus', 'memory', 'pids']
+const DEPLOY_RESERVATION_KEYS = ['cpus', 'memory', 'devices', 'generic_resources']
+const BYTE_SIZE_PATTERN = /^\d+(?:\.\d+)?\s*(?:b|k|kb|m|mb|g|gb)?$/i
+
+function validateResourceSpec(value: unknown, allowed: readonly string[], path: string): void {
+  const spec = ensureMapping(value, path)
+  assertKnownKeys(spec, allowed, path, 'deploy resources')
+  if (spec.cpus !== undefined) {
+    const cpus = Number(ensureNonEmptyScalar(spec.cpus, `${path}.cpus`))
+    if (!Number.isFinite(cpus) || cpus <= 0) fail(`${path}.cpus`, 'must be a positive number')
+  }
+  if (spec.memory !== undefined) {
+    const memory = ensureNonEmptyScalar(spec.memory, `${path}.memory`)
+    if (!BYTE_SIZE_PATTERN.test(memory))
+      fail(`${path}.memory`, `must be a byte size like "512m", got "${memory}"`)
+  }
+  if (spec.pids !== undefined && (!Number.isInteger(spec.pids) || Number(spec.pids) < -1)) {
+    fail(`${path}.pids`, 'must be an integer >= -1')
+  }
+  for (const key of ['devices', 'generic_resources']) {
+    const list = spec[key]
+    if (list === undefined) continue
+    if (!Array.isArray(list)) fail(`${path}.${key}`, 'must be a list')
+    assertComposeCollectionWithinCeiling(`${path}.${key}`, list.length)
+  }
+}
+
+function validateDeploy(value: unknown, path: string): void {
+  const deploy = ensureMapping(value, path)
+  assertKnownKeys(deploy, DEPLOY_KEYS, path, 'deploy')
+  if (
+    deploy.replicas !== undefined &&
+    (!Number.isInteger(deploy.replicas) || Number(deploy.replicas) < 0)
+  ) {
+    fail(`${path}.replicas`, 'must be a non-negative integer')
+  }
+  if (deploy.resources === undefined) return
+  const resources = ensureMapping(deploy.resources, `${path}.resources`)
+  assertKnownKeys(resources, DEPLOY_RESOURCE_KEYS, `${path}.resources`, 'deploy resources')
+  if (resources.limits !== undefined)
+    validateResourceSpec(resources.limits, DEPLOY_LIMIT_KEYS, `${path}.resources.limits`)
+  if (resources.reservations !== undefined) {
+    validateResourceSpec(
+      resources.reservations,
+      DEPLOY_RESERVATION_KEYS,
+      `${path}.resources.reservations`,
+    )
+  }
+}
+
+function validateProfiles(value: unknown, path: string): void {
+  if (!Array.isArray(value)) fail(path, 'must be a list')
+  for (const [entry, at] of listEntries(value, path)) {
+    const profile = ensureStringScalar(entry, at)
+    if (!NAME_PATTERN.test(profile)) fail(at, `has invalid profile name "${profile}"`)
+  }
+}
+
+const GRANT_KEYS = ['source', 'target', 'uid', 'gid', 'mode']
+
+/** Service-level `secrets` / `configs` grants: short `name` or long `{ source, target, uid, gid, mode }`. */
+function validateGrants(value: unknown, path: string): void {
+  if (!Array.isArray(value)) fail(path, 'must be a list')
+  for (const [entry, at] of listEntries(value, path)) {
+    const source = isPlainMapping(entry) ? entry.source : entry
+    const sourcePath = isPlainMapping(entry) ? `${at}.source` : at
+    if (isPlainMapping(entry)) {
+      assertKnownKeys(entry, GRANT_KEYS, at, 'grant')
+      for (const key of ['target', 'uid', 'gid', 'mode']) {
+        if (entry[key] !== undefined) ensureNonEmptyScalar(entry[key], `${at}.${key}`)
+      }
+    }
+    const name = ensureNonEmptyScalar(source, sourcePath)
+    if (!NAME_PATTERN.test(name)) fail(sourcePath, `has invalid name "${name}"`)
+  }
 }
 
 export function normalizeService(name: string, config: unknown): ComposeServiceSource {
-  if (!isPlainMapping(config)) {
-    throw new ComposeParseError(`service "${name}" must be a mapping`)
-  }
+  const path = `services.${name}`
+  if (!isPlainMapping(config)) throw new ComposeParseError(`service "${name}" must be a mapping`)
   for (const key of Object.keys(config)) {
     if (key.startsWith('x-')) continue
     if (!SERVICE_KEYS.has(key)) {
-      throw new ComposeParseError(`unsupported compose service key "${key}" on service "${name}"`)
+      throw new ComposeParseError(
+        `unsupported compose service key "${key}" on service "${name}" (${path}.${key})`,
+      )
     }
   }
 
@@ -367,46 +538,42 @@ export function normalizeService(name: string, config: unknown): ComposeServiceS
   }
 
   if (config.image !== undefined && config.image !== null) {
-    if (typeof config.image !== 'string') {
-      throw new ComposeParseError(`service "${name}" image must be a string`)
-    }
+    if (typeof config.image !== 'string') fail(`${path}.image`, 'must be a string')
     const imageCheck = validateOciImageReference(config.image)
-    if (!imageCheck.ok) {
-      throw new ComposeParseError(
-        `service "${name}" has invalid image reference: ${imageCheck.reason}`,
-      )
-    }
+    if (!imageCheck.ok) fail(`${path}.image`, `has invalid image reference: ${imageCheck.reason}`)
     normalized.image = imageCheck.image
   }
-  if (config.build !== undefined) normalized.build = normalizeBuild(config.build)
+  if (config.build !== undefined) normalized.build = normalizeBuild(config.build, `${path}.build`)
   if (config.command !== undefined)
-    normalized.command = normalizeStringOrArray(config.command, `service "${name}" command`)
+    normalized.command = normalizeStringOrArray(config.command, `${path}.command`)
   if (config.entrypoint !== undefined) {
-    normalized.entrypoint = normalizeStringOrArray(
-      config.entrypoint,
-      `service "${name}" entrypoint`,
-    )
+    normalized.entrypoint = normalizeStringOrArray(config.entrypoint, `${path}.entrypoint`)
   }
-  const environment = normalizeEnvironment(config.environment)
+  const environment = normalizeEnvironment(config.environment, `${path}.environment`)
   if (environment) normalized.environment = environment
-  normalized.expose = normalizeExpose(config.expose)
-  normalized.ports = normalizePorts(config.ports)
-  normalized.dependsOn = normalizeDependsOn(config.depends_on)
-  normalized.volumes = normalizeVolumes(config.volumes)
-  const healthcheck = normalizeHealthcheck(config.healthcheck)
+  normalized.expose = normalizeExpose(config.expose, `${path}.expose`)
+  normalized.ports = normalizePorts(config.ports, `${path}.ports`)
+  normalized.dependsOn = normalizeDependsOn(config.depends_on, `${path}.depends_on`)
+  normalized.volumes = normalizeVolumes(config.volumes, `${path}.volumes`)
+  const healthcheck = normalizeHealthcheck(config.healthcheck, `${path}.healthcheck`)
   if (healthcheck) normalized.healthcheck = healthcheck
-  const networkSettings = normalizeNetworks(config.networks)
+  const networkSettings = normalizeNetworks(config.networks, `${path}.networks`)
   normalized.networks = networkSettings.networks
   normalized.networkAliases = networkSettings.aliases
   if (config.user !== undefined && config.user !== null) {
-    normalized.user = ensureStringScalar(config.user, `service "${name}" user`)
+    normalized.user = ensureStringScalar(config.user, `${path}.user`)
   }
-  if (config.working_dir !== undefined) {
-    normalized.workingDir = ensureStringScalar(config.working_dir, `service "${name}" working_dir`)
-  }
-  if (config.restart !== undefined) {
-    normalized.restart = ensureStringScalar(config.restart, `service "${name}" restart`)
-  }
+  if (config.working_dir !== undefined)
+    normalized.workingDir = ensureNonEmptyScalar(config.working_dir, `${path}.working_dir`)
+  if (config.restart !== undefined)
+    normalized.restart = ensureStringScalar(config.restart, `${path}.restart`)
+
+  if (config.env_file !== undefined) validateEnvFile(config.env_file, `${path}.env_file`)
+  if (config.tmpfs !== undefined) validateTmpfs(config.tmpfs, `${path}.tmpfs`)
+  if (config.deploy !== undefined) validateDeploy(config.deploy, `${path}.deploy`)
+  if (config.profiles !== undefined) validateProfiles(config.profiles, `${path}.profiles`)
+  if (config.secrets !== undefined) validateGrants(config.secrets, `${path}.secrets`)
+  if (config.configs !== undefined) validateGrants(config.configs, `${path}.configs`)
 
   return { name, config, normalized }
 }

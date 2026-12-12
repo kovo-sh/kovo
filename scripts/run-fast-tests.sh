@@ -363,8 +363,10 @@ if (!process.env.KOVO_SUITE_STATE_ROOT) process.on('exit', () => rmSync(suiteSta
 const freshSuiteState = () => mkdtempSync(join(suiteStateRoot, 's-'))
 
 const {
+  autoQuarantineErrors,
   DEFAULT_STREAM_BACKLOG_REL,
   isCoreGateInvariantTestFile,
+  isAutoQuarantineEntry,
   isExplicitVerdictQuarantineEntry,
   isGenericTriageOwner,
   isKernelOrCriticalTestFile,
@@ -695,11 +697,21 @@ if (quarantinePath) {
           errors.push(`${quarantinePath}: entries must be an array`)
         } else {
           totalQuarantinedCases = parsed.entries.length
-          if (maxQuarantinedCases !== null && parsed.entries.length > maxQuarantinedCases) {
+          // FLAKY-TESTS rule c: merge-batch auto (flaky, <=24h) entries skip the manual cap; expired ones fail the gate.
+          const manualCases = parsed.entries.filter(e => !isAutoQuarantineEntry(e)).length
+          if (maxQuarantinedCases !== null && manualCases > maxQuarantinedCases) {
             errors.push(
-              `${quarantinePath}: quarantine cap exceeded (${parsed.entries.length} entries > maxQuarantinedCases=${maxQuarantinedCases}); fix or remove existing quarantined tests instead of growing the cap`,
+              `${quarantinePath}: quarantine cap exceeded (${manualCases} entries > maxQuarantinedCases=${maxQuarantinedCases}); fix or remove existing quarantined tests instead of growing the cap`,
             )
           }
+          const nowEnv = (process.env.FAST_TEST_NOW || '').trim()
+          const absTestOf = f => (isDefaultTestsDir ? resolve(repoRoot, f) : join(testsDirAbs, f.replace(/^tests\//, '')))
+          const autoCtx = {
+            label: quarantinePath,
+            nowMs: nowEnv && Number.isFinite(Date.parse(nowEnv)) ? Date.parse(nowEnv) : Date.now(),
+            isKernelTest: f => isKernelOrCriticalTestFile(f) || (existsSync(absTestOf(f)) && readTestFileTags(absTestOf(f)).kernel),
+          }
+          for (const e of parsed.entries) if (isAutoQuarantineEntry(e)) errors.push(...autoQuarantineErrors(e, autoCtx))
           if (!isValidIsoDate(todayStr)) {
             errors.push(`Invalid --now date '${todayStr}' (expected YYYY-MM-DD)`)
           }
@@ -848,6 +860,7 @@ if (quarantinePath) {
                     expires,
                     triageClass: triageClass || undefined,
                     assertionKind: assertionKind || undefined,
+                    auto: isAutoQuarantineEntry(e),
                   })
                 }
               }
@@ -2008,7 +2021,8 @@ if (filesWithNowPassing.length > 0) {
       const firstRun = filesWithNowPassing[sIdx++]
       const secondRun = await runOne(firstRun.file)
       for (const entry of firstRun.nowPassingQuarantined) {
-        if (secondRun.passingSet.has(entry.testName)) {
+        // A flaky auto entry passing 2/2 is expected (it fails sometimes); it retires by its <=24h expiry instead.
+        if (secondRun.passingSet.has(entry.testName) && !entry.auto) {
           staleEntries.push({
             file: entry.file,
             testName: entry.testName,

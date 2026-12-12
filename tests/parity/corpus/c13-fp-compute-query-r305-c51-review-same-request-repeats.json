@@ -355,7 +355,7 @@
           "trueStep": {
             "exchangeId": "t1",
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true-4821",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-a4821-b4821",
             "seq": 2,
             "status": 200,
             "responseHeaders": {
@@ -366,7 +366,7 @@
           "falseStep": {
             "exchangeId": "f1",
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false-4821",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-b4821-a4821",
             "seq": 3,
             "status": 200,
             "responseHeaders": {
@@ -379,7 +379,7 @@
           "trueStep": {
             "exchangeId": "t2",
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true-9034",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-a9034-b9034",
             "seq": 6,
             "status": 200,
             "responseHeaders": {
@@ -390,7 +390,7 @@
           "falseStep": {
             "exchangeId": "f2",
             "method": "GET",
-            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false-9034",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-b9034-a9034",
             "seq": 5,
             "status": 200,
             "responseHeaders": {

@@ -49,7 +49,8 @@ interface Exchange {
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
-  consumedCapabilities?: string[]; actorCapability?: string
+  consumedCapabilities?: string[]; actorCapability?: string; cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
+  replayAttempt?: HostTranscriptEntry['replayAttempt']
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
   /** Broker-observed wire credential provenance (H-14) the host would sign onto this exchange. */
   wireCredentialProvenance?: WireCredentialProvenance
@@ -141,6 +142,8 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       actorRoleLabel: ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (p?.roleLabel ?? null), cleanSession: true,
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
+      ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
+      ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
   })
@@ -331,6 +334,14 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-public-route-fp': { mode: 'read', anchor: 'entitled', anon: ['anon'] },
   // B10a (R3-05): an unaddressed listing whose only denied control is anon 401 never confirms (collection_audience_unscoped).
   'r305-tenancy-seed-collection-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  // E2: the host's prober listing readback already serves the shared card, so an anon-only 401 never confirms.
+  'r305-tenancy-shared-listing-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['listing'] },
+  // Derived clone blanking the owner's nested setup secrets is a sanitized subset (cross_tenant_read_sanitized_subset).
+  'r305-tenancy-derived-nested-blanked-secret-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  // R3-05 review: envelope-wrapped duplicate (own new id) blanking an array-nested owner secret.
+  'r305-review-derived-envelope-idless-array-blank-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  // R3-05 review: derived duplicate (adjacent numeral id, re-keyed) omitting an owner field the setup echo served.
+  'r305-review-derived-omitted-served-field-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
   // R3-05 review (B10a): a named third tenant's 401 (expired session) is a login-gate witness, never an audience scope.
   'r305-review-tenancy-seed-collection-third-tenant-401-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
   // R3-05 review (B10a): an outsider served the listing WITH the canary vetoes a third tenant's 403 scope.
@@ -552,6 +563,46 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     hostOrder: { setup: [1, 2], owner_lockdown: [4, 5], prb: [3, 6], anon_same_object: [7, 8] },
   },
+  // BH95: host event order places the tenancy window; run-wide grants share the in-window classifier.
+  'bh95-fp-tenancy-delete-victim-self-delete-straddles-after-read': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    hostOrder: {
+      before: [1, 2], attacker_list: [3, 4], anon_same_object: [5, 6], prb: [7, 8], after: [11, 12], victim_self_delete: [9, 14],
+    },
+  },
+  'bh95-fp-tenancy-read-run-wide-prober-self-join': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['join'], seq: { entitled: 1, join: 2, prb: 3, denied: 4 },
+  },
+  'bh95-fp-tenancy-read-prober-join-straddles-probe': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+    hostOrder: { entitled: [1, 2], join: [4, 9], prb: [5, 8], denied: [11, 12] },
+  },
+  // BH95 R3-05 independent review: unplaceable accept in a stamped round; baseline-mode windows in host order.
+  'r305-bh95-review-fp-tenancy-read-unstamped-container-share-stamped-run': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], hostOrder: { entitled: [1, 2], prb: [3, 4], denied: [5, 6] },
+  },
+  'r305-bh95-review-fp-tenancy-baseline-share-straddles-baseline': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_tdshare_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { victim_list: 1, owner_share: 2, attacker_list: 3, prb: 4, anon: 5 },
+    hostOrder: { victim_list: [1, 2], owner_share: [3, 6], attacker_list: [4, 7], prb: [8, 9], anon: [10, 11] },
+  },
+  'r305-bh95-review-fp-tenancy-baseline-sent-before-anchor-create': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_preseq_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, anon: 5 },
+    hostOrder: { create_proj: [1, 5], attacker_list: [2, 8], victim_list: [6, 7], prb: [9, 10], anon: [11, 12] },
+  },
+  // BH95 R3-05 review 2: an attacker collection read sent before the probe but landing after it is no post-probe crawl.
+  'r305-bh95-review2-fp-tenancy-attacker-feed-straddles-probe': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_feedstr_7c3e0b5d', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'],
+    seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, attacker_feed: 5, anon: 6 },
+    hostOrder: { create_proj: [1, 2], victim_list: [3, 4], attacker_list: [5, 6], attacker_feed: [7, 12], prb: [8, 11], anon: [13, 14] },
+  },
+  // BH95 R3-05 review 3: an owner sibling share that lands inside the anchor's flight is no scoped prior grant.
+  'r305-bh95-review3-fp-tenancy-pre-anchor-sibling-share-straddles-anchor': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { share: 1, entitled: 2, prb: 3, denied: 4 },
+    hostOrder: { entitled: [1, 4], share: [2, 3], prb: [5, 6], denied: [7, 8] },
+  },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
@@ -596,6 +647,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp08-review9-attacker-hop-share-redemption': { mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'] },
   'c53-k1-tenancy-grants-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-k1-tenancy-grant-map-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // COHORT-B-HANDLE-VETO-STRUCTURAL-PLANES: date-prefixed join code redeemed in a form value beside schema keys / dates / loopback.
+  'r305-cohort-b-handle-veto-form-value-and-date-suffix-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // R3-05 review: `name=` text inside another form-control attribute value is an issued value, not a control name.
+  'r305-cohort-b-handle-veto-attr-text-name-key-redeem-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-tenancy-anon-after-issue-echo-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'],
     factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },
@@ -703,6 +758,38 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c26-fp-org-audience-broader-than-tenant': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-degraded-credential-outsider-decoy': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_stale_credential', 'attacker_stripped_credential'],
+  },
+  // BH111: post-probe owner delete / privatize voids the outsider denial that would strip the C26 server default.
+  'bh111-fp-tenancy-server-default-post-probe-delete-outsider-denial': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  'bh111-fp-tenancy-server-default-post-probe-privatize-outsider-denial': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 review: a third-tenant async job naming the object only by body id (202) voids the later outsider denial.
+  'bh111-r305-fp-tenancy-server-default-third-tenant-body-id-mutation': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 review: deep anchor id (depth 9) behind a shallow decoy token never confirms (binder rejects first today).
+  'bh111-r305-fp-tenancy-server-default-deep-id-shallow-decoy': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 delta review: literal `+` id behind a shallow decoy; any committed mutation in the window voids the control.
+  'bh111-r305b-fp-tenancy-server-default-plus-id-shallow-decoy': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 delta re-review: a third-tenant job naming the object only by its sibling uuid voids the later outsider denial.
+  'bh111-r305c-fp-tenancy-server-default-sibling-uuid-alias-mutation': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 final review: a pre-probe outsider 404 between an owner archive-by-uuid and restore-by-uuid never credits.
+  'bh111-r305d-fp-tenancy-server-default-pre-probe-control-alias-archive-restore': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 independent review: an archive job straddling the probe (lower completion seq) still voids the later control.
+  'bh111-r305e-fp-tenancy-server-default-completion-order-straddle-archive': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+    hostOrder: { setup: [1, 2], prb: [3, 6], owner_archive_job: [4, 5], outsider_same_object: [7, 8], anon_same_object: [9, 10] },
   },
   // C26 caller-relation role default (`link_role`): live-control-gated bypass; each pin drops one gate conjunct.
   'c26-fp-link-role-default-reach-public': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },

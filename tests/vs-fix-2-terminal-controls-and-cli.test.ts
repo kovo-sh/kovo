@@ -196,7 +196,6 @@ function recordingHandlers(): { h: CodingSwarmToolHandlers; shells: string[][] }
       shells.push(argv)
       return { exitCode: 0, text: 'ran' }
     },
-    pipeBuiltin: async () => unexpected(),
     counter: () => {},
   }
   return { h, shells }

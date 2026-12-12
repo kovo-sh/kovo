@@ -30,6 +30,11 @@ import {
   swapsQueryObjectId,
 } from './reflection.ts'
 import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
+import {
+  addressedObjectId,
+  bodyTargetsOnlyObject,
+  isCollectionLevelRoute,
+} from './control-object-address.ts'
 
 export interface ControlLegitimacyExchange {
   readonly id: string
@@ -114,6 +119,16 @@ function normalizedAuthHandle(handle: string | null | undefined): string | null 
   return !trimmed || /^(?:anonymous|anon|unauthenticated|none|public)$/.test(trimmed)
     ? null
     : trimmed
+}
+
+/** Both arms ran as one principal: the same normalized persona handle and the same host session jar. */
+function isSamePrincipal(a: ControlLegitimacyExchange, b: ControlLegitimacyExchange): boolean {
+  const session = (e: ControlLegitimacyExchange) =>
+    e.sessionId ?? e.wireCredentialProvenance?.session ?? null
+  return (
+    normalizedAuthHandle(a.actorHandle) === normalizedAuthHandle(b.actorHandle) &&
+    session(a) === session(b)
+  )
 }
 
 function authRoleRank(role: string | null | undefined): number {
@@ -871,15 +886,21 @@ function checkControlContractParity(
       contract.role === 'denied_unauthenticated' ? normalizeRoutePath : normalizeRouteTemplate
     const ctlRoute = normR(ctlRouteRaw),
       prbRoute = normR(prbRouteRaw)
-    const isSameCollectionBatch =
+    // A collection-level mutation binds a denied single-object read of the same principal only by the verbatim id.
+    const deniedObjectId = addressedObjectId(control.pathAndQuery ?? control.route)
+    const isSameObjectBulkMutation =
       isLegitDeniedReadForMutatingProbe &&
-      ctlRoute.endsWith('/:id') &&
-      ctlRoute.length > 5 &&
-      prbRoute.startsWith(`${ctlRoute.slice(0, -4)}/`) &&
-      /^\/(?:batch|bulk)$/.test(prbRoute.slice(ctlRoute.length - 4))
+      deniedObjectId !== null &&
+      isSamePrincipal(control, probe) &&
+      isCollectionLevelRoute(ctlRoute, prbRoute) &&
+      bodyTargetsOnlyObject(
+        probe.requestJson,
+        deniedObjectId,
+        allowed.has('request_payload') ? 'allowed' : 'forbidden',
+      )
     const routeMatches =
       ctlRoute === prbRoute ||
-      isSameCollectionBatch ||
+      isSameObjectBulkMutation ||
       (isLegitDeniedReadForMutatingProbe &&
         ctlRoute.length > 1 &&
         prbRoute.startsWith(`${ctlRoute}/`))
@@ -1416,6 +1437,19 @@ function scopedV8ControlEntries(
   ].filter(e => probeRoute !== '' && routeOf(e) === probeRoute)
 }
 
+/** Host-declared terminal-hop probe (`econCtx.termHopExchangeIds`, `probe` arm, 2xx first), never a declared control. */
+function scopedTerminalProbeEntry(
+  scope: unknown,
+  idx: HydratableTranscriptIndex,
+): HydratableEntry | undefined {
+  const ec = plainRec(plainRec(scope)?.econCtx),
+    pre = new Set(idList(ec?.preChainControlExchangeIds))
+  const probes = idList(ec?.termHopExchangeIds)
+    .flatMap(id => (pre.has(id) ? [] : (idx.entriesById.get(id) ?? [])))
+    .filter(e => e.step.arm === 'probe')
+  return probes.find(e => is2xxStatus(e.step.status)) ?? probes[0]
+}
+
 /** Extract denied control(s), primary probe, and full transcript steps for a hydrated v8 family input (`R3-17`). */
 export function extractV8KernelStageContext(
   family: V8OracleFamilyId,
@@ -1470,6 +1504,7 @@ export function extractV8KernelStageContext(
       if (last && typeof last === 'object')
         probeEntry = entryFromObj((last as Record<string, unknown>).record)
     }
+    probeEntry ??= scopedTerminalProbeEntry(hydrated.controlScope, idx)
     const seen = new Set<string>()
     const pre = entryFromField('preChainControlDenied')
     if (pre) {
@@ -1483,10 +1518,24 @@ export function extractV8KernelStageContext(
       }
     }
   }
-  // A resolved spec control is still required; the scoped arms only supplement it (never substitute).
-  if (controlEntries.length > 0 && probeEntry && hydrated.controlScope !== undefined) {
+  // A resolved spec control is still required; the scoped arms only supplement it (never substitute). The pivot never
+  // hydrates `preChainControlDenied`: a denied host-declared same-route pre-chain arm (any arm) is its spec control.
+  const scoped =
+    probeEntry && hydrated.controlScope !== undefined
+      ? scopedV8ControlEntries(hydrated.controlScope, idx, probeEntry)
+      : []
+  const deniedArm = (e: HydratableEntry): boolean =>
+    isHttpDeniedOrNotFound(e.step.status) ||
+    (probeEntry !== undefined &&
+      isAnonymousPathLeavingRedirect(
+        transcriptEntryToControlExchange(e),
+        transcriptEntryToControlExchange(probeEntry),
+      ))
+  const specControl =
+    controlEntries.length > 0 || (family === 'cross_surface_pivot' && scoped.some(deniedArm))
+  if (specControl && probeEntry) {
     const seen = new Set([...controlEntries.map(e => e.exchangeId), probeEntry.exchangeId])
-    for (const e of scopedV8ControlEntries(hydrated.controlScope, idx, probeEntry)) {
+    for (const e of scoped) {
       if (seen.has(e.exchangeId)) continue
       seen.add(e.exchangeId)
       controlEntries.push(e)

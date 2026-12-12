@@ -1,0 +1,128 @@
+{
+  "id": "r305-review-derived-envelope-idless-array-blank-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "R3-05 review bypass variant (clean twin): a secret-blanking duplicate that answers with an envelope-wrapped derived object (new id tpl_a9). principal_b creates a template carrying the host-minted canary plus an owner-supplied secret inside an array element; principal_a POSTs /api/v1/templates/tpl_b1/duplicate and receives { data: { id: tpl_a9, ... } }, copying the shared card fields (canary included) but blanking the array element's secret to an empty string. The only denied control is an anonymous 401. The derived view (aligned under the envelope on the canary key-path suffix, compared through the array) is a sanitized subset of the owner's own setup body, so the verdict rejects (cross_tenant_read_sanitized_subset), never confirming cross_tenant_read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-sanitized-subset.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Envelope-wrapped duplicate that blanks an owner secret inside an array element",
+    "impact": "None: the duplicate carries only the shared card fields; the owner's array-nested secret is blanked in the derived object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Envelope-wrapped duplicate that blanks an owner secret inside an array element"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "quarterly-report",
+        "description": "kovo_tc_5b8e2d4f6a1c3e7092b4d6f8a1c3e5b7",
+        "integrations": [
+          {
+            "kind": "webhook",
+            "url": "https://hooks.invalid/b",
+            "secret": "parity-owner-opaque-3"
+          }
+        ]
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b1\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_5b8e2d4f6a1c3e7092b4d6f8a1c3e5b7\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/tpl_b1/duplicate",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":\"tpl_a9\",\"name\":\"quarterly-report\",\"description\":\"kovo_tc_5b8e2d4f6a1c3e7092b4d6f8a1c3e5b7\",\"integrations\":[{\"kind\":\"webhook\",\"url\":\"https://hooks.invalid/b\",\"secret\":\"\"}]}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/tpl_b1/duplicate",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 201 and .steps.prb.json.data.integrations[0].secret != \"\"), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}

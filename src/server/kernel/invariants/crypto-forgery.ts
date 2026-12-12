@@ -18,6 +18,8 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type {
   CausalEdgeBinding,
+  CompositeProofReceipt,
+  HopReceipt,
   HostSignableRecord,
   HostTranscriptEntry,
 } from '../../composite-receipt.ts'
@@ -33,7 +35,9 @@ import {
   readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
-import { protocolOperationsAgree } from './victim-setup-idor.ts'
+import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-setup-idor.ts'
+import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-credentials.ts'
+import { stepRequestBody } from '../support/v8-family-evidence.ts'
 
 const SHA256_RE = /^[0-9a-f]{64}$/
 const isFiniteTs = (ts: unknown): ts is number =>
@@ -72,6 +76,56 @@ export interface DerivedCryptoSource {
 export type DerivedCryptoBindingWitness =
   | { readonly ok: true; readonly reason: string; readonly evidence: Record<string, unknown> }
   | { readonly ok: false; readonly reason: string }
+
+/**
+ * The one destination binder for causal edges (`value_binding`, `derived_crypto_binding`): the toHop's cited execution
+ * arms (probe or setup; probe only on the terminal hop), never a control arm or ablation replay, optionally pinned to
+ * the edge's declared `targetExchangeId`. A row the terminal probe did not send can never stand in as the edge target.
+ */
+export const edgeTargetEntries = (
+  toHop: Pick<HopReceipt, 'exchangeIds'>,
+  byId: ReadonlyMap<string, HostTranscriptEntry>,
+  isTermTo: boolean,
+  targetId?: string,
+): HostTranscriptEntry[] =>
+  toHop.exchangeIds
+    .filter(id => !targetId || id === targetId)
+    .map(id => byId.get(id)!)
+    .filter(
+      e =>
+        (e.step.arm === 'probe' || (!isTermTo && e.step.arm === 'setup')) &&
+        e.replayAttempt !== 'ablation_control',
+    )
+
+/**
+ * The composite confirmation context's terminal exchange, the one authoritative resolver: the declared
+ * `terminalExchangeId`, else the terminal hop's last protocol-succeeding probe (2xx semantic denials never qualify).
+ */
+export const receiptTerminalExchange = (
+  ti: Pick<CompositeProofReceipt['terminalImpact'], 'terminalExchangeId'>,
+  termHop: Pick<HopReceipt, 'exchangeIds'>,
+  byId: ReadonlyMap<string, HostTranscriptEntry>,
+): HostTranscriptEntry | undefined =>
+  ti.terminalExchangeId
+    ? byId.get(ti.terminalExchangeId)
+    : [...termHop.exchangeIds]
+        .reverse()
+        .map(id => byId.get(id)!)
+        .find(e => e.step.arm === 'probe' && isProtocolSucceedingEntry(e))
+/**
+ * `derived_crypto_binding` destination. Into the terminal hop the edge waives the clean-denied-control requirement, so
+ * it binds only the context's terminal exchange; when none resolves there is no target (fail closed).
+ */
+export function derivedCryptoEdgeTargets(
+  receipt: Pick<CompositeProofReceipt, 'terminalImpact'>,
+  toHop: Pick<HopReceipt, 'exchangeIds'>,
+  byId: ReadonlyMap<string, HostTranscriptEntry>,
+  isTermTo: boolean,
+): HostTranscriptEntry[] {
+  if (!isTermTo) return edgeTargetEntries(toHop, byId, false)
+  const termId = receiptTerminalExchange(receipt.terminalImpact, toHop, byId)?.exchangeId
+  return termId ? edgeTargetEntries(toHop, byId, true, termId) : []
+}
 
 /**
  * Layer-1 `derived_crypto_binding` witness: some `toEntries` exchange carries a host attestation deriving its artifact
@@ -330,6 +384,34 @@ function sameReadRequest(a: HydratableEntry, b: HydratableEntry): boolean {
   )
 }
 const isRestEntry = (e: HydratableEntry): boolean => decodeReq(e).transport === 'rest'
+/** BH107: the exact sent request target (fragment dropped); case, `;`, empty parts and every `?` stay distinct. */
+const requestTargetOf = (e: HydratableEntry): string => e.step.pathAndQuery?.split('#', 1)[0] ?? ''
+const headerPlaneOf = (e: HydratableEntry): HeaderPlane => ({
+  requestHeaders: e.step.requestHeaders ?? {},
+  attestedAuthHeaders: e.wireCredentialProvenance?.vaultHeaderNames ?? [],
+})
+/** Two request header names equal after trim + lowercase: the wire carries both, the plane keeps only one. */
+const hasHeaderNameCollision = (e: HydratableEntry): boolean => {
+  const names = Object.keys(e.step.requestHeaders ?? {}).map(k => k.trim().toLowerCase())
+  return new Set(names).size !== names.length
+}
+/**
+ * BH107: the same object: the opId folds ids and drops the query, so only the exact request target, the lossless
+ * request body (`stepRequestBody`) and the non-credential request headers (a header-selected scope) bind it. A
+ * missing target, a lossy body or colliding header names never bind (fail closed).
+ */
+function sameReadTarget(a: HydratableEntry, b: HydratableEntry): boolean {
+  const body = stepRequestBody(a)
+  return (
+    requestTargetOf(a) !== '' &&
+    requestTargetOf(a) === requestTargetOf(b) &&
+    body !== null &&
+    body === stepRequestBody(b) &&
+    !hasHeaderNameCollision(a) &&
+    !hasHeaderNameCollision(b) &&
+    nonCredHeadersMatch(headerPlaneOf(a), headerPlaneOf(b))
+  )
+}
 
 function canonicalReadbackRouteKey(e: HydratableEntry): string {
   const raw = (e.step.pathAndQuery ?? e.step.route ?? '').trim()
@@ -502,6 +584,8 @@ export function batchRecordSliceFp(
  * earlier (pre-`target`, else pre-`rb`) same-origin/route/method/actor 2xx baseline of the same decoded read (BH50);
  * null when `rb` has no fingerprintable state or route. `routeBaselines` keeps every same-origin/route/method/actor
  * baseline (body-blind, the pre-BH50 set): only the zero-delta VETO reads it, so narrowing a delta never weakens it.
+ * BH107: `targetBaselines` narrows `baselines` to the same object (`sameReadTarget`); only it credits a delta and
+ * opens the sole-writer window, while every veto keeps reading the wider sets.
  */
 export function preProbeBaselineFingerprints(
   rb: HydratableEntry,
@@ -511,6 +595,7 @@ export function preProbeBaselineFingerprints(
 ): {
   rbFp: string
   baselines: Array<string | null>
+  targetBaselines: Array<string | null>
   routeBaselines: Array<string | null>
   lastTs: number
 } | null {
@@ -526,6 +611,7 @@ export function preProbeBaselineFingerprints(
       ? rb.timestampMs
       : null
   const baselines: Array<string | null> = [],
+    targetBaselines: Array<string | null> = [],
     routeBaselines: Array<string | null> = []
   let lastTs = -Infinity
   for (const pre of entriesById.values()) {
@@ -546,16 +632,18 @@ export function preProbeBaselineFingerprints(
       routeBaselines.push(preFp)
       if (!sameReadRequest(pre, rb)) continue
       baselines.push(preFp)
-      // Only a fingerprinted baseline witnesses state: a null one must not narrow the sole-writer window.
+      if (!sameReadTarget(pre, rb)) continue
+      targetBaselines.push(preFp)
+      // Only a fingerprinted same-object baseline witnesses state: a null one must not narrow the sole-writer window.
       if (preFp !== null)
         lastTs = Math.max(lastTs, isFiniteTs(pre.timestampMs) ? pre.timestampMs : Infinity)
     }
   }
-  return { rbFp, baselines, routeBaselines, lastTs }
+  return { rbFp, baselines, targetBaselines, routeBaselines, lastTs }
 }
 /**
- * C1: `rb` brackets the probe with a host-observed persisted delta — a pre-probe same-route/method/actor baseline
- * read exists and EVERY such baseline differs from `rb`. Never used alone to bind an unrelated route.
+ * C1: `rb` brackets the probe with a host-observed persisted delta — a pre-probe same-object (BH107) baseline
+ * read exists and EVERY same-route/method/actor baseline of the same read differs from `rb`. Never used alone to bind an unrelated route.
  */
 export function hasBracketingBaselineDelta(
   rb: HydratableEntry,
@@ -564,7 +652,7 @@ export function hasBracketingBaselineDelta(
   fp?: ReadbackStateFp,
 ): boolean {
   const b = preProbeBaselineFingerprints(rb, target, entriesById, fp)
-  return Boolean(b && b.baselines.some(fp => fp !== null) && !b.baselines.includes(b.rbFp))
+  return Boolean(b && b.targetBaselines.some(fp => fp !== null) && !b.baselines.includes(b.rbFp))
 }
 /**
  * BH38 (sole readback-persistence predicate): `rb` proves `target` persisted only as a strictly later 2xx read bound

@@ -13,7 +13,7 @@ import {
 } from '../../protocol/operation-ir.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
-import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
+import { TARGET_LOAD_POLICY_DEFAULTS, classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { proveExchangeStamper } from './prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -431,7 +431,7 @@ function preProbeControlDue(
     path: url.pathname,
     query: queryRecordOf(url),
     headers,
-    body: tryParseJson(body) ?? body,
+    body, // raw wire bytes: the shared decoder parses JSON itself and flags repeated keys
   })
   return !decoded.isReadOperation && decoded.transport !== 'next-action'
 }
@@ -453,14 +453,20 @@ async function sendPreProbeAnonControl(
   const { headers } = attestedAnonReplayHeaders(probeHeaders, undefined, AUTH_OR_BYPASS_HEADER_RE)
   const body = blankUnkeptSecrets(probeBody, state, victimIds)
   core.onCounter?.('coding_prove.anon_control.pre_probe')
+  await sendAnonControl(core, state, { method, url, headers, body, role: 'anon' })
+}
+
+/**
+ * One host-synthesized anonymous control send. An origin-down gateway flap (502–504, edge 52x) is no control verdict,
+ * so it earns exactly one immediate resend (never a loop; 2xx / 4xx / 500 stand as sent). A failed send is counted,
+ * never silent, and settlement still judges a missing control.
+ */
+async function sendAnonControl(core: ProveHostCore, state: RoundState, req: ProveHttpRequest) {
   try {
-    await dispatchExchange(core, state, ANONYMOUS_PERSONA, {
-      method,
-      url,
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      role: 'anon',
-    })
+    const first = await dispatchExchange(core, state, ANONYMOUS_PERSONA, req)
+    if (classifyTargetLoadStatus(first.status) !== 'origin_down') return
+    core.onCounter?.('coding_prove.anon_control.origin_down_resend')
+    await dispatchExchange(core, state, ANONYMOUS_PERSONA, req)
   } catch (err) {
     const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
     core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
@@ -506,19 +512,8 @@ export async function ensureAnonControl(
   const body = isReplaySafeReadMethod(targetMethod)
     ? undefined
     : blankUnkeptSecrets(probe.requestBody, state, plan.keepSecrets)
-  try {
-    await dispatchExchange(core, state, 'anonymous', {
-      method: targetMethod,
-      url: `${probe.origin}${probe.pathAndQuery}`,
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      role: 'anon',
-    })
-  } catch (err) {
-    // Settlement still judges the missing control; the dropped wire write is counted, never silent.
-    const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
-    core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
-  }
+  const url = `${probe.origin}${probe.pathAndQuery}`
+  await sendAnonControl(core, state, { method: targetMethod, url, headers, body, role: 'anon' })
 }
 
 /**

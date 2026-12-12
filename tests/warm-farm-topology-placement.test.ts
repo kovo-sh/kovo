@@ -52,7 +52,7 @@ const readLedger = (path: string) => JSON.parse(readFileSync(path, 'utf8')).leas
 
 describe('warm-farm topology resolution', () => {
   test('missing file -> deterministic 4 + 4 + 0 fallback over all 3 headless workers; apps map home', t => {
-    const env = { KOVO_WARM_FARM_TOPOLOGY: join(tempDir(t), 'absent.json') }
+    const env = { HOME: tempDir(t), KOVO_WARM_FARM_TOPOLOGY: join(tempDir(t), 'absent.json') }
     const tp = topo.loadWarmFarmTopology({ env })
     assert.equal(tp.source, 'fallback')
     assert.deepEqual(topo.headlessNodes(tp), ['kovo-worker-1', 'kovo-worker-2', 'kovo-worker-3'])

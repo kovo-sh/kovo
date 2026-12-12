@@ -386,8 +386,8 @@ test('stopRunRefreshers mid-refresh is an idempotent clean cancellation: zero pe
   const reauth = mgr.requestReauth('user-a', undefined, runId)
   await fake.waitForGoto()
 
-  mgr.stopRunRefreshers(runId)
-  mgr.stopRunRefreshers(runId) // idempotent: second stop is a no-op
+  mgr.stopRunRefreshers(runId, 'run')
+  mgr.stopRunRefreshers(runId, 'run') // idempotent: second stop is a no-op
   assert.equal(await reauth, false)
   await tick(20)
 

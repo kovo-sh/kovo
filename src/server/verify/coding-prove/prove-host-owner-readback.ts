@@ -6,6 +6,11 @@
  * nothing to compare. After the probe, the host replays the probe's exact safe read (`GET` / `HEAD`) once as the victim
  * anchor's persona — credentials stripped from the probe headers so only the owner's broker-injected auth rides the
  * wire — and records it on the round transcript. Mutating probes are never replayed (owner state is never touched).
+ *
+ * Alongside it, for a query-less REST `GET` item probe, the host reads the probe's parent collection (the path minus its
+ * last segment) once as the PROBER: when the prober's own listing already serves the victim's canary, the object is
+ * shared with the prober (a catalog card), and the kernel's E2 boundary witness (`attacker_already_entitled`) refuses
+ * the cross-tenant claim. A private object never appears in another tenant's own listing, so real leaks still confirm.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
@@ -54,6 +59,65 @@ export async function ensureOwnerReadback(
 ): Promise<void> {
   const outcome = await ownerReadbackOf(core, state, probe, plan)
   if (outcome !== 'not_applicable') core.onCounter?.(`coding_prove.owner_readback.${outcome}`)
+  const listing = await proberListingOf(core, state, probe, plan)
+  if (listing !== 'not_applicable') core.onCounter?.(`coding_prove.prober_listing.${listing}`)
+}
+
+/** The probe's headers minus credentials (static auth / bypass names, broker-attested injected names and values). */
+function credentialFreeHeaders(
+  core: ProveHostCore,
+  probe: RecordedRoundExchange,
+): Record<string, string> {
+  const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
+  return attestedAnonReplayHeaders(probe.requestHeaders, fact, AUTH_OR_BYPASS_HEADER_RE).headers
+}
+
+/** `<collection>` of a query-less REST item path `<collection>/<item>`, or null (root / single-segment / query). */
+function parentCollectionOf(pathAndQuery: string): string | null {
+  if (/[?#]/.test(pathAndQuery)) return null
+  const segs = pathAndQuery.replace(/\/+$/, '').split('/')
+  return segs.length > 2 && segs.at(-1) !== '' ? segs.slice(0, -1).join('/') : null
+}
+
+async function proberListingOf(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedRoundExchange,
+  { mode, owner }: OwnerReadbackPlan,
+): Promise<OwnerReadbackOutcome> {
+  const parent = parentCollectionOf(probe.pathAndQuery)
+  if (
+    mode !== 'read' ||
+    parent === null ||
+    !owner ||
+    probe.actorPersona === ANONYMOUS_PERSONA ||
+    probe.actorPersona === owner.actorPersona ||
+    probe.method.toUpperCase() !== 'GET'
+  )
+    return 'not_applicable'
+  const existing = state.exchanges.some(
+    e =>
+      e.exchangeId !== probe.exchangeId &&
+      e.actorPersona === probe.actorPersona &&
+      e.actorTenant === probe.actorTenant &&
+      e.method.toUpperCase() === 'GET' &&
+      e.origin === probe.origin &&
+      e.pathAndQuery === parent,
+  )
+  if (existing) return 'present'
+  // The prober's own credentials are injected by the broker for the prober persona.
+  try {
+    await dispatchExchange(core, state, probe.actorPersona, {
+      method: 'GET',
+      url: `${probe.origin}${parent}`,
+      headers: credentialFreeHeaders(core, probe),
+      role: 'control',
+    })
+    return 'replayed'
+  } catch (err) {
+    // E2 simply sees no prober listing; the dropped readback is counted, never silent.
+    return err instanceof ProveHttpTransportError ? 'failed.transport' : 'failed.error'
+  }
 }
 
 async function ownerReadbackOf(
@@ -78,19 +142,12 @@ async function ownerReadbackOf(
       sameProbeRequest(e, probe),
   )
   if (existing) return 'present'
-  // The probe's headers minus credentials (static auth / bypass names, broker-attested injected names and values):
-  // the owner persona's own credentials are injected by the broker, never the attacker's.
-  const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
-  const { headers } = attestedAnonReplayHeaders(
-    probe.requestHeaders,
-    fact,
-    AUTH_OR_BYPASS_HEADER_RE,
-  )
+  // The owner persona's own credentials are injected by the broker, never the attacker's.
   try {
     await dispatchExchange(core, state, owner.actorPersona, {
       method,
       url: `${probe.origin}${probe.pathAndQuery}`,
-      headers,
+      headers: credentialFreeHeaders(core, probe),
       role: 'control',
     })
     return 'replayed'

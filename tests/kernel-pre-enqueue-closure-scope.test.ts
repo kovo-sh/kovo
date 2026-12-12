@@ -26,13 +26,16 @@ const UNRELATED = ['tests/kovo-seed-cli.test.ts', 'tests/telemetry-ui-model.test
 describe('kernel pre-enqueue closure scope', () => {
   it('pre-enqueue selects the kernel/parity suite + import closure and skips unrelated UI/seed-CLI suites', () => {
     const { universe } = listFastTests(ROOT)
-    const sel = selectPreEnqueueTests(ROOT, [KERNEL_FILE], {})
+    // Pin the FULL-fallback ratio: this case checks closure composition, and the live repo's kernel closure share
+    // drifts across the 40% default as tests are added (that fallback has its own fixture coverage).
+    const sel = selectPreEnqueueTests(ROOT, [KERNEL_FILE], {}, { maxClosureRatio: 1 })
     assert.match(sel.selection, /^scoped: pre-enqueue kernel-closure \(1 kernel file\(s\)\)/)
     const picked = new Set([...sel.tests, ...sel.deferred])
     for (const t of KERNEL_SUITE) assert.ok(picked.has(t), `kernel suite test ${t} selected`)
     const suiteRe = /^tests\/(?:kernel-[^/]+|kernel-prop\/[^/]+|[^/]*parity[^/]*)\.test\.ts$/
     for (const t of universe.filter(t => suiteRe.test(t))) assert.ok(picked.has(t), `${t} selected`)
     const impact = computeImpactedTests(ROOT, [KERNEL_FILE], {
+      maxClosureRatio: 1,
       env: {},
       kernelScope: 'pre-enqueue-closure',
     })

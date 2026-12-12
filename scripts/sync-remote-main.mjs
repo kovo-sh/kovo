@@ -41,6 +41,8 @@ import {
 } from './pool-scheduler.mjs'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { findRemoteNode, remoteLayoutDir, remoteTmpExpr, resolveLocalPath } from './lib/kovo-paths.mts'
+// One installer per tree: the coordinator's root-deps repair runs the same command under the same lock.
+import { NPM_INSTALL_LOCK, NPM_INSTALL_LOCK_STALE_MIN, REMOTE_NPM_CI_SH, ROOT_DEPS_STAMP } from './lib/pool-sync-deps.mts'
 
 export const USAGE_EXIT_CODE = 2
 export const DEFAULT_CONNECT_TIMEOUT_SEC = 4
@@ -58,13 +60,8 @@ export const UI_BUILD_INPUT_RE_SRC =
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 /** Remote `$GIT_DIR` from the query: absolute, shell/scp-safe charset (it names the remote bundle path). */
 const REMOTE_GIT_DIR_RE = /^\/[A-Za-z0-9._/+-]+$/
-/** Same installer as pool-join.sh: sandbox-dev when present, else lifecycle scripts disabled. */
-const REMOTE_NPM_CI_SH =
-  'if command -v sandbox-dev >/dev/null 2>&1; then sandbox-dev npm ci --no-audit --no-fund; ' +
-  'else npm ci --ignore-scripts --no-audit --no-fund; fi'
 /** pool-join.sh's root-lockfile stamp (sha256 of package-lock.json), refreshed after a root install. */
-const POOL_JOIN_NPM_STAMP_SH =
-  'mkdir -p node_modules && sha256sum package-lock.json | cut -d" " -f1 > node_modules/.kovo-pool-join-lock.sha256'
+const POOL_JOIN_NPM_STAMP_SH = `mkdir -p node_modules && sha256sum package-lock.json | cut -d" " -f1 > ${ROOT_DEPS_STAMP}`
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const USAGE = `usage: node scripts/sync-remote-main.mjs [--sha <sha>] [--branch main] [--host <host>] [--remote-repo <path>] [--async] [--dry-run] [--force] [--json]\n`
 
@@ -304,9 +301,10 @@ export function buildApplyScript({ repoDir, branch, remoteBundle, bundleRef, old
     const dir = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '.'
     return `(cd ${shellQuote(dir)} && ${REMOTE_NPM_CI_SH}${dir === '.' ? ` && ${POOL_JOIN_NPM_STAMP_SH}` : ''})`
   }).filter(Boolean)
-  // Remote mkdir-lock: overlapping syncs never run two `npm ci` in one tree (stale after 30 min).
-  const L = '"$G/kovo-sync-npm.lock"'
-  const bg = `find ${L} -maxdepth 0 -mmin +30 -exec rmdir {} + 2>/dev/null; mkdir ${L} 2>/dev/null || exit 0; trap 'rmdir ${L}' EXIT; ${ci.join(' && ')} && ${stampCmd}`
+  // Shared mkdir install lock (pool-sync-deps repair waits on it): never two `npm ci` in one tree; held -> skip.
+  const L = `"$G/${NPM_INSTALL_LOCK}"`
+  const reapStale = `find ${L} -maxdepth 0 -mmin +${NPM_INSTALL_LOCK_STALE_MIN} -exec rmdir {} + 2>/dev/null`
+  const bg = `${reapStale}; mkdir ${L} 2>/dev/null || exit 0; trap 'rmdir ${L}' EXIT; ${ci.join(' && ')} && ${stampCmd}`
   const nohup = `$LP nohup sh -c ${shellQuote(`G="$1"; ${bg}`)} sh "$G" </dev/null >"$G/kovo-sync-npm.log" 2>&1 &`
   return [...lines, nohup, 'echo NPM=triggered'].join('\n')
 }
