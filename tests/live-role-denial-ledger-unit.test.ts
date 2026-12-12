@@ -10,14 +10,18 @@ import {
   LIVE_DENIAL_LEDGER_PAIRS_RECORDED,
   LiveRoleDenialLedger,
   personaCustodyIdentifiers,
-  type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
+import {
+  type SequentialDenialExchange,
+  pairSequential,
+  recordSequential,
+} from './helpers/live-denial-sequential.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
 let n = 0
-const ex = (over: Partial<LiveRoleDenialExchange>): LiveRoleDenialExchange => ({
+const ex = (over: Partial<SequentialDenialExchange>): SequentialDenialExchange => ({
   exchangeId: `ex_${(n += 1)}`,
   origin: ORIGIN,
   method: 'GET',
@@ -30,7 +34,7 @@ const ex = (over: Partial<LiveRoleDenialExchange>): LiveRoleDenialExchange => ({
   responseBody: JSON.stringify({ reports: [{ id: 1, title: 'q1' }] }),
   ...over,
 })
-const member = (over: Partial<LiveRoleDenialExchange> = {}): LiveRoleDenialExchange =>
+const member = (over: Partial<SequentialDenialExchange> = {}): SequentialDenialExchange =>
   ex({
     credKey: 'member',
     status: 403,
@@ -53,11 +57,11 @@ test('same-tenant owner 200 vs member 403 pairs and fires the counter (credentia
   const o = ex({
     requestHeaders: { Accept: 'application/json', Cookie: 'sid=a', 'X-CSRF-Token': 'a' },
   })
-  ledger.recordExchange(o)
+  recordSequential(ledger, o)
   const m = member({
     requestHeaders: { accept: 'application/json', cookie: 'sid=b', 'x-csrf-token': 'b' },
   })
-  ledger.recordExchange(m)
+  recordSequential(ledger, m)
   assert.equal(ledger.pairsRecorded, 1)
   const [p] = ledger.pairs()
   assert.equal(p!.ownerExchangeId, o.exchangeId)
@@ -67,35 +71,35 @@ test('same-tenant owner 200 vs member 403 pairs and fires the counter (credentia
   assert.equal(p!.memberAliveExchangeId, null)
   assert.equal(counts.get(LIVE_DENIAL_LEDGER_PAIRS_RECORDED), 1)
   // Re-feeding the same differential never duplicates the pair.
-  ledger.recordExchange(member())
+  recordSequential(ledger, member())
   assert.equal(ledger.pairsRecorded, 1)
 })
 
 test('non-GET 403 records an operation_denial', () => {
   const { ledger } = withCounter()
   const body = JSON.stringify({ name: 'x' })
-  ledger.recordExchange(ex({ method: 'POST', requestBody: body }))
-  ledger.recordExchange(member({ method: 'POST', requestBody: body }))
+  recordSequential(ledger, ex({ method: 'POST', requestBody: body }))
+  recordSequential(ledger, member({ method: 'POST', requestBody: body }))
   assert.equal(ledger.pairs()[0]?.kind, 'operation_denial')
 })
 
 test('anonymous exchanges never pair', () => {
   const { ledger } = withCounter()
-  ledger.recordExchange(ex({}))
-  ledger.recordExchange(member({ credKey: null }))
-  ledger.recordExchange(member({ credKey: 'anon' }))
-  assert.equal(ledger.recordPair(ex({}), member({ credKey: null })), false)
+  recordSequential(ledger, ex({}))
+  recordSequential(ledger, member({ credKey: null }))
+  recordSequential(ledger, member({ credKey: 'anon' }))
+  assert.equal(pairSequential(ledger, ex({}), member({ credKey: null })), false)
   assert.equal(ledger.pairsRecorded, 0)
 })
 
 test('cross-tenant or tenantless exchanges never pair', () => {
   const { ledger } = withCounter()
-  ledger.recordExchange(ex({}))
-  ledger.recordExchange(member({ tenant: 'globex' }))
-  ledger.recordExchange(member({ credKey: 'm2', tenant: '' }))
-  ledger.recordExchange(member({ credKey: 'm3', tenant: null }))
+  recordSequential(ledger, ex({}))
+  recordSequential(ledger, member({ tenant: 'globex' }))
+  recordSequential(ledger, member({ credKey: 'm2', tenant: '' }))
+  recordSequential(ledger, member({ credKey: 'm3', tenant: null }))
   assert.equal(
-    ledger.recordPair(ex({ tenant: null }), member({ credKey: 'm4', tenant: null })),
+    pairSequential(ledger, ex({ tenant: null }), member({ credKey: 'm4', tenant: null })),
     false,
   )
   assert.equal(ledger.pairsRecorded, 0)
@@ -103,8 +107,12 @@ test('cross-tenant or tenantless exchanges never pair', () => {
 
 test('non-credential request-header mismatch never pairs', () => {
   const { ledger } = withCounter()
-  ledger.recordExchange(ex({ requestHeaders: { accept: 'application/json', 'x-tenant-id': 't1' } }))
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
+    ex({ requestHeaders: { accept: 'application/json', 'x-tenant-id': 't1' } }),
+  )
+  recordSequential(
+    ledger,
     member({ requestHeaders: { accept: 'application/json', 'x-tenant-id': 't2' } }),
   )
   assert.equal(ledger.pairsRecorded, 0)
@@ -112,10 +120,10 @@ test('non-credential request-header mismatch never pairs', () => {
 
 test('different canonical request bodies never pair; key-order-only differences do', () => {
   const { ledger } = withCounter()
-  ledger.recordExchange(ex({ method: 'POST', requestBody: '{"a":1,"b":2}' }))
-  ledger.recordExchange(member({ method: 'POST', requestBody: '{"a":1,"b":3}' }))
+  recordSequential(ledger, ex({ method: 'POST', requestBody: '{"a":1,"b":2}' }))
+  recordSequential(ledger, member({ method: 'POST', requestBody: '{"a":1,"b":3}' }))
   assert.equal(ledger.pairsRecorded, 0)
-  ledger.recordExchange(member({ method: 'POST', requestBody: '{"b":2,"a":1}' }))
+  recordSequential(ledger, member({ method: 'POST', requestBody: '{"b":2,"a":1}' }))
   assert.equal(ledger.pairsRecorded, 1)
 })
 
@@ -137,19 +145,23 @@ test('typed-denied 2xx GraphQL envelope pairs as an operation_denial via recordP
       errors: [{ message: 'no', extensions: { code: 'FORBIDDEN' } }],
     }),
   })
-  assert.equal(ledger.recordPair(owner, denied), true)
+  assert.equal(pairSequential(ledger, owner, denied), true)
   assert.equal(ledger.pairs()[0]?.kind, 'operation_denial')
   assert.equal(ledger.pairs()[0]?.memberStatus, 200)
   assert.equal(counts.get(LIVE_DENIAL_LEDGER_PAIRS_RECORDED), 1)
   // An owner whose own envelope is denied is never an owner control.
-  assert.equal(ledger.recordPair(denied, member({ ...base, credKey: 'm2', status: 403 })), false)
+  assert.equal(
+    pairSequential(ledger, denied, member({ ...base, credKey: 'm2', status: 403 })),
+    false,
+  )
 })
 
 test('page denial: GET owner 200 vs member 302 to a different path; self-redirect never pairs', () => {
   const { ledger } = withCounter()
   const page = { pathAndQuery: '/admin/settings', responseHeaders: { 'content-type': 'text/html' } }
-  ledger.recordExchange(ex({ ...page, responseBody: '<html><body>settings</body></html>' }))
-  ledger.recordExchange(
+  recordSequential(ledger, ex({ ...page, responseBody: '<html><body>settings</body></html>' }))
+  recordSequential(
+    ledger,
     member({
       ...page,
       credKey: 'self',
@@ -158,7 +170,8 @@ test('page denial: GET owner 200 vs member 302 to a different path; self-redirec
     }),
   )
   assert.equal(ledger.pairsRecorded, 0)
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     member({ ...page, status: 302, responseHeaders: { Location: '/dashboard' } }),
   )
   assert.equal(ledger.pairsRecorded, 1)
@@ -168,11 +181,12 @@ test('page denial: GET owner 200 vs member 302 to a different path; self-redirec
 
 test('memberAlive: the first custody-anchored GET 2xx by the member after its denial back-fills its pairs', () => {
   const ledger = new LiveRoleDenialLedger({ custodyOf: k => (k === 'member' ? ['m@x.test'] : []) })
-  ledger.recordExchange(ex({}))
-  ledger.recordExchange(member())
+  recordSequential(ledger, ex({}))
+  recordSequential(ledger, member())
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, null)
   // C50: no custody anchor in the body (any key names): ignored.
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     ex({
       credKey: 'member',
       pathAndQuery: '/api/me',
@@ -185,11 +199,12 @@ test('memberAlive: the first custody-anchored GET 2xx by the member after its de
     pathAndQuery: '/api/me',
     responseBody: JSON.stringify({ user: { id: 7, contact: 'm@x.test' } }),
   })
-  ledger.recordExchange(alive)
+  recordSequential(ledger, alive)
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, alive.exchangeId)
   assert.deepEqual(ledger.witnesses()[0]?.memberCustody, ['m@x.test'])
   // A later anchored read never overwrites the first one.
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     ex({
       credKey: 'member',
       pathAndQuery: '/api/me',
@@ -201,9 +216,9 @@ test('memberAlive: the first custody-anchored GET 2xx by the member after its de
 
 test('pair ceiling drops further pairs and emits truncation telemetry; dispose clears state', () => {
   const { ledger, counts } = withCounter(1)
-  ledger.recordExchange(ex({}))
-  ledger.recordExchange(member())
-  ledger.recordExchange(member({ credKey: 'member2' }))
+  recordSequential(ledger, ex({}))
+  recordSequential(ledger, member())
+  recordSequential(ledger, member({ credKey: 'member2' }))
   assert.equal(ledger.pairsRecorded, 1)
   assert.equal(counts.get('rbac.live_denial_ledger.truncated'), 1)
   ledger.dispose()

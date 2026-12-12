@@ -1008,6 +1008,7 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
       actor: req.principalId ?? null,
     })
     opts.ledger?.recordExchange({
+      dispatchedAfter: opts.ledger?.dispatchOrder() ?? 0,
       exchangeId,
       origin: req.origin,
       method: req.method,
