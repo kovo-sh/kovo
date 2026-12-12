@@ -45,3 +45,27 @@ baselines still use the strict unfiltered check.
 - Parity pins (side `fp`):
   - `r305-tenancy-search-query-reflected-canary-fp` gives `tenancy_canary/canary_reflected_from_request`.
   - `r305-tenancy-search-query-canary-fragment-guess-fp` gives `tenancy_canary/probe_target_object_mismatch`.
+
+## Retired (post-merge P0 `pmr-3e06adebfc3c`)
+
+### PMR-3E06ADEBFC3C-SEARCH-KEY-WORDLIST
+
+- Date: 2026-12-12
+- Stream: `fix-p0-pmr-3e06adebfc3c` (seam rule R2)
+
+The post-merge seam review found that `isCanaryFreeSearchRead` decided from the query key name alone
+(`SEARCH_TEXT_KEY_RE`: `q`, `query`, `search`, `term`, `keyword(s)`, ...) that a param cannot narrow tenancy scope. It
+then removed that key before `hasNarrowingArgs` ran. That is an English wordlist that fails open. A `term` / `query` key
+carrying a tenant, period, or saved-filter selector was admitted as an unfiltered seed collection probe, while search
+keys with other names (`s`, `text`, `filter[name]`) were silently missed. The kernel input has no wire evidence that a
+query param leaves the listing unscoped.
+
+**Fix.** `SEARCH_TEXT_KEY_RE`, `sharesCanaryGram`, and `isCanaryFreeSearchRead` are deleted. `isSeedCollectionProbe` again
+admits only `isCanonicalUnfilteredReadSingle` listings (the kernel file is byte-identical to its pre-C-SEARCH-READ
+state). Every query-carrying REST listing, whatever its key is called, rejects as `probe_target_object_mismatch`. The
+agent recovers recall by issuing the canonical unfiltered listing, which faces the B10a third-tenant witness.
+
+**Tests.** `tests/kernel-tenancy-canary-search-read.test.ts` pins selector values under search-named keys
+(`?term=tenant-b`, `?query=fy2026-q4`, `?q=team-shared-view`) and differently named search keys (`?s=`, `?text=`,
+`?filter[name]=`) as rejects, with an unfiltered-listing control that still confirms. The three
+`r305-tenancy-search-query-*-fp` parity pins keep their signatures.

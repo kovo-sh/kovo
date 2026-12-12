@@ -1,0 +1,135 @@
+{
+  "id": "r305-tenancy-search-key-scope-selector-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "R3-05 review bypass variant (PMR-3E06ADEBFC3C search-key wordlist): principal_a sends a listing read carrying ONE search-named query key whose value is a scope selector (a saved team-folder filter principal_a legitimately holds), not free text. The value is canary-free and victim-id-free, so a key-name search admission would strip it before the narrowing-args check and treat the scoped listing as an unfiltered seed collection read; the clean app serves the folder-shared record only through that selector (no share marker in the body), while the unfiltered listing and a third tenant are denied. With no wire evidence that the param leaves the listing unscoped, the probe never becomes a seed collection read (probe_target_object_mismatch).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Search-named key carries a scope selector, not free text",
+    "impact": "None: the record is served only through a folder-scope selector principal_a was granted; no unscoped cross-tenant listing occurs.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Search-named key carries a scope selector, not free text"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    },
+    {
+      "handle": "principal_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "team reel",
+        "notes": "kovo_tc_3e9d0b7a51c84f26b0e1d9a7c3f52b18"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"med_b7\",\"title\":\"team reel\",\"notes\":\"kovo_tc_3e9d0b7a51c84f26b0e1d9a7c3f52b18\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media?q=folder:fld_team",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"med_b7\",\"title\":\"team reel\",\"notes\":\"kovo_tc_3e9d0b7a51c84f26b0e1d9a7c3f52b18\"}]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media?q=folder:fld_team",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media?q=folder:fld_team",
+      "persona": "principal_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json.results[]? | select(.id == \"med_b7\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}
