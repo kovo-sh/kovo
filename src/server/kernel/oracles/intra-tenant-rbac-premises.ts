@@ -11,6 +11,7 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   foldOutcome,
@@ -704,6 +705,16 @@ function scopeACoversProbe(sib: FactExchange, pf: FactExchange, eid: string): bo
     sc.every((s, i) => s === pc[i])
   )
 }
+/**
+ * BH86: a server page gate is a path-addressed page (a REST read) whose exact path and query the probe itself targets
+ * (a form or Next action posted to that page), in the probe's origin. On a multiplexed endpoint (GraphQL, JSON-RPC,
+ * tRPC, Socket.IO, WebSocket) the path names no page, so a denial there never gates another operation.
+ */
+const pageAddressesProbe = (page: FactExchange, pf: FactExchange): boolean =>
+  page.transport === 'rest' &&
+  (pf.transport === 'rest' || pf.transport === 'next-action') &&
+  samePathAndQuery(page, pf) &&
+  bindEvidence([{ dimension: 'origin', claim: pf.origin, citation: page.origin }]).bound
 function validateServerPageGate(
   p: ServerPageGatePremise,
   ctx: DynamicPremiseContext,
@@ -722,7 +733,7 @@ function validateServerPageGate(
   if (
     !own ||
     !own.fact.isReadOperation ||
-    !samePathAndQuery(own.fact, ctx.pf) ||
+    !pageAddressesProbe(own.fact, ctx.pf) ||
     isAnonExchange(own.ex) ||
     own.fact.tenant !== ctx.tenant ||
     !ctx.atLeast(own.ex.actorRole) ||
@@ -741,7 +752,10 @@ function validateServerPageGate(
     !mem ||
     mem.ex.exchangeId === own.ex.exchangeId ||
     !mem.fact.isReadOperation ||
-    !samePathAndQuery(mem.fact, ctx.pf) ||
+    !(
+      pageAddressesProbe(mem.fact, ctx.pf) &&
+      bindEvidence([operationRequirement(own.fact, mem.fact)]).bound
+    ) ||
     !nonCredHeadersMatch(own.fact, mem.fact) ||
     isAnonExchange(mem.ex) ||
     mem.fact.tenant !== ctx.tenant ||

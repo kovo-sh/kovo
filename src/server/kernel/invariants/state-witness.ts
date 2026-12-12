@@ -39,6 +39,7 @@ import {
 } from './crypto-forgery.ts'
 import { decodeEntryRequest, protocolOperationsAgree } from './victim-setup-idor.ts'
 import { sameImpactTarget } from './impact-step-binding.ts'
+import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
@@ -395,10 +396,17 @@ export function isZeroDeltaPostMutationReadback(
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)
+/** Both requests decode as REST: the path names the resource (a single endpoint's path names every operation). */
+const restPair = (a: HydratableEntry, b: HydratableEntry): boolean =>
+  [a, b].every(e => {
+    const d = decodedRequest(e)
+    return d.transport === 'rest' && d.opId !== OVERSIZED_OP_ID // an over-budget body is unobserved
+  })
 /**
  * R3-05 #34 decoy-anchor guard: a refused (non-2xx) probe mutation on the readback's exact resource at or before the readback means the
- * direct mutation path was denied. Unless the 2xx terminal anchor is itself a mutation of that exact resource, the readback is not
- * attributable to the anchor (a decoy 2xx probe elsewhere) and must be bracketed by a host-observed pre-probe baseline delta.
+ * direct mutation path was denied. Unless the 2xx terminal anchor is itself a mutation of that exact resource through each refused
+ * operation (BH86: off REST, the same request by `sameImpactTarget`, since every mutation of a single GraphQL / JSON-RPC endpoint shares its path), the
+ * readback is not attributable to the anchor (a decoy 2xx probe elsewhere) and must be bracketed by a host-observed pre-probe baseline delta.
  */
 export function isRefusedMutationReadbackUnattributed(
   rb: HydratableEntry,
@@ -406,13 +414,13 @@ export function isRefusedMutationReadbackUnattributed(
   entriesById: ReadonlyMap<string, HydratableEntry>,
 ): boolean {
   const rbPath = resourcePathOf(rb)
-  if (
-    !rbPath ||
-    !isFiniteTs(rb.timestampMs) ||
-    (resourcePathOf(termEx) === rbPath && !stepReadsState(termEx.step) && originsAgree(termEx, rb))
-  )
-    return false
-  const refused = [...entriesById.values()].some(
+  if (!rbPath || !isFiniteTs(rb.timestampMs)) return false
+  const anchoredBy = (m: HydratableEntry): boolean =>
+    resourcePathOf(termEx) === rbPath &&
+    !stepReadsState(termEx.step) &&
+    originsAgree(termEx, rb) &&
+    (restPair(termEx, m) || sameImpactTarget(bindingStep(termEx), bindingStep(m)))
+  const unanchored = [...entriesById.values()].some(
     m =>
       m.exchangeId !== rb.exchangeId &&
       m.exchangeId !== termEx.exchangeId &&
@@ -422,9 +430,10 @@ export function isRefusedMutationReadbackUnattributed(
       isFiniteTs(m.timestampMs) &&
       m.timestampMs <= rb.timestampMs! &&
       originsAgree(m, rb) &&
-      resourcePathOf(m) === rbPath,
+      resourcePathOf(m) === rbPath &&
+      !anchoredBy(m),
   )
-  return refused && !hasBracketingBaselineDelta(rb, termEx, entriesById)
+  return unanchored && !hasBracketingBaselineDelta(rb, termEx, entriesById)
 }
 /**
  * Records of a JSON value (objects with >= `min` scalar entries) as `[key, value]` entry sets; `null` when the walk ran

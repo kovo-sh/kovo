@@ -37,6 +37,7 @@ import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { isCredentiallessEntry } from '../invariants/credential-provenance.ts'
 import { isCredentialIssuanceSegments } from './conversion-guards.ts'
 import { prgPersistenceWitness, prgRedirectPair } from './missing-authentication-prg.ts'
+import { bindEvidence, entryOperationRequirement } from './evidence-binding.ts'
 import { foldTranscriptEntryOutcome } from './typed-outcome.ts'
 
 /** Exact taxonomy label (`finding-narrative.ts` `UNAUTHENTICATED_PROOF_VULN_CLASS`); no CWE-token sniffing. */
@@ -549,16 +550,23 @@ export function assessMissingAuthenticationDifferential(
     )
   }
   const target = input.target
-  if (
-    control.step.method.toUpperCase() !== method ||
-    routeOf(control.step) !== route ||
-    !sameOrigin(control, probe) ||
-    (target?.method && target.method.toUpperCase() !== method) ||
-    (target?.pathAndQuery && pathOf(target.pathAndQuery) !== route)
-  ) {
+  // BH86: one route never stands in for another decoded operation (single-endpoint GraphQL / JSON-RPC / tRPC).
+  const sameOperation =
+    control.step.method.toUpperCase() === method &&
+    routeOf(control.step) === route &&
+    sameOrigin(control, probe) &&
+    (!target?.method || target.method.toUpperCase() === method) &&
+    (!target?.pathAndQuery || pathOf(target.pathAndQuery) === route) &&
+    bindEvidence([
+      entryOperationRequirement(
+        { origin: control.origin ?? control.step.origin ?? null, step: control.step },
+        { origin: probe.origin ?? probe.step.origin ?? null, step: probe.step },
+      ),
+    ]).bound
+  if (!sameOperation) {
     return reject(
       'operation_mismatch',
-      'control, probe and receipt target must share origin, method and exact route.',
+      'control, probe and receipt target must share origin, method, exact route and decoded operation.',
       base,
     )
   }
