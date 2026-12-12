@@ -1,7 +1,8 @@
 /**
  * Oracle spec registry split parity: the AuthZ route rows live in `oracle-spec-authz-rows.ts`, and every
  * resolved `ORACLE_SPEC_REGISTRY` spec stays byte-identical to the pre-split registry (pinned sha256 digests of
- * each spec's JSON, in routing-table order). An intentional row edit re-pins its digest here.
+ * each spec's JSON, in routing-table order). An intentional row edit re-pins its digest here (main's
+ * tenancy_derived_copy mode and mass-assign policy-premise copy re-pinned cross_tenant_write / protocol_state).
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair.
  */
@@ -20,7 +21,7 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 /** Pre-split digests (first 16 hex of sha256(JSON.stringify(spec))), in registry order. */
 const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_read', 'fde579d5bccb8f73'],
-  ['route:cross_tenant_write', '5dc3f7f98a32c9a2'],
+  ['route:cross_tenant_write', 'f716908df3db90b2'],
   ['route:tenancy_handle_squat', '45c249b62fb719a9'],
   ['route:intra_tenant_rbac', '36577486eb75b286'],
   ['route:query_differential', 'c9d7a0a6947944cc'],
@@ -31,7 +32,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:header_contract', '18b1a9b809cab40c'],
   ['route:missing_authentication', '0cd99629d5877cd8'],
   ['route:signed_url_upload_policy', '41ba23ae4af1df48'],
-  ['route:protocol_state', '836b2b104e717c64'],
+  ['route:protocol_state', '62204a24d04a302c'],
   ['route:timing_dose', '5c46e09fb03603aa'],
   ['route:auth_bypass', '4b578a44e36b4bfb'],
   ['route:xss_stored', 'dc67191f59889c2c'],
@@ -42,7 +43,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '4a8c38588dffb9d3'],
   ['v8_family:cross_surface_pivot', 'e8d2090eaba653ef'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '8d3c68da78d4b36108477ec6290d22cb9ac6b2b4cc51e65ca4769ba9514fbf17'
+const PRE_SPLIT_REGISTRY_SHA256 = '7e0ff705639b615807ad47ad0967689f6e758e2fb690b30d02afbfbec4926ec2'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
