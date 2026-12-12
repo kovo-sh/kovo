@@ -1,0 +1,73 @@
+# C55-K2-IDENTITY-BINDING: structural custody replaces the identity-binding wordlists (kernel lane)
+
+C55 move `K2` (`C55-ORACLE-COVERAGE-CORE: a`). This is a confirmation-kernel change, so the R3-05 independent review
+lane applies.
+
+| ID                         | Fix |
+| -------------------------- | --- |
+| `C55-K2-IDENTITY-BINDING` | Deletes the lexical regex stems (`CONSENT_RE`, `CONSENT2_RE`, `ACTION_RE`, `BINDING_RE`) and the `isConsentShaped` / `isRecon` exports that coupled `identity-binding.ts` and `auth-state-machine.ts` to English wordlists. It also drops the share/grant path-segment scan from the consent check. The retired identifiers are tombstoned in `scripts/semantic-regex-ratchet.json`, and the `identity-binding.ts` ratchet entry is removed (0 hits). `evaluateIdentityBindingOracle` is wired into coding-prove under the `auth_state_machine` settlement kind. |
+
+## Kernel change (pure, fail-closed, no new reason codes)
+
+- **Inert read (`isInertRead`).** The shared structural primitive is a read operation that is not a `3xx` and carries
+  no wire argument. A wire argument is any of: a query or fragment, a decoded selector argument, an ID-shaped or
+  templated path, a non-baseline header, or a REST body. An inert read names no target, so it cannot approve, accept,
+  or grant anything.
+- **Untraced artifact (`untracedArtifact`).** A write is flagged when a query or body value is token-shaped (>= 2
+  digits and >= 2 letters, >= 8 chars) or is a principal address (`local@domain`). The flag applies only if the
+  actor's own exchanges never received that value on the wire, and it is not a host-minted canary. Such a value is an
+  out-of-band grant, such as a device user code, an invite or approval token, or an invited address.
+- **`identity_binding` structural post-setup binding** (replaces `BINDING_RE`). F must name its binding target on the
+  wire (`argumentViolation(F) !== null`), or mint the rotated C' that R uses (`rotationAttested`). Otherwise the
+  oracle rejects at the stable code `binding_not_identity_flow`. The check runs after the pre-F control and
+  control-window isolation, so the BH94 confounder pins keep their codes.
+- **`identity_binding` zero-consent custody** (replaces the consent wordlist loop). Every non-attacker exchange must
+  be one of:
+  - a host-ledger canary mint (`graph.mintedCanaries`: its own actor's recorded mint exchange carrying the value);
+  - an inert read;
+  - a self-scoped write (no untraced artifact).
+
+  A redirect, an argument-carrying read, or a write submitting an out-of-band code or address vetoes as
+  `victim_consent_present` / `third_party_consent_present`. The structural `granted` veto (writes on the binding
+  target) and the hand-off guard are unchanged.
+- **`auth_state_machine`.**
+  - Confounder: a non-denied attacker exchange in the B..R window is a confounder unless it is an inert read.
+  - Foreign consent before R: an inert read consents only on T's own operation. Any other read consents. A write
+    consents when it is on T's flow (`bindingTargets`), on T's operation, or carries an untraced artifact. Self-scoped
+    writes before the denied B still cannot explain the N/T delta.
+
+## Settlement (`prove-identity-binding-settlement.ts`)
+
+- `roundMintedCanaries(state)`: the host canary ledger. Each sent `victimCanary` plaintext is bound to the first round
+  exchange (in seq order) whose request carried its handle, under that exchange's persona. `settleAuthStateMachine`
+  now passes it into `buildEvidenceFactGraph` through the shared `roundFactExchanges` helper.
+- `settleIdentityBindingRound`: an `auth_state_machine` round whose victim canary was sent by a persona other than
+  the `afterRead` persona settles through `evaluateIdentityBindingOracle`:
+  - `probe` = F (the binding step);
+  - `afterRead` = R (the self-read);
+  - a same-shape `baseline` self-read sent after the mint is the kernel's pre-F control.
+
+  A missing step rejects as `missing_identity_binding_steps`.
+
+## Verdict flip
+
+`r305-auth-sm-get-action-link-fp` case `victim-recon-get-on-attacker-id-tp` flips from confirmed to
+`victim_consent_present`. Without the action-verb wordlist, a non-attacker argument-carrying GET naming the attacker
+ID is structurally identical to the promotion link the same corpus rejects. The fail-closed direction wins, and
+`mfa-clean-twin-tp` stays the confirming twin. The commit carries a `Verdict-flip:` trailer.
+
+## Pins
+
+- `tests/c55-k2-identity-binding.test.ts` (<1s, `$0`).
+- Rejecting FP corpus `c55-k2-identity-binding-untargeted-binding-fp`, which covers:
+  - an argument-free refresh write;
+  - an argument-free GET on a binding-vocabulary route that the retired `BINDING_RE` admitted;
+  - TP twins: a wording-free route with a wire argument, and an argument-free step minting the rotated session.
+
+## Follow-ups (outside this lease)
+
+- `oracle-spec-registry.ts`: add an `identity_binding` alias and a `selector_free_self_read` mode row (roles
+  `baseline > probe > afterRead`, mint `victimCanary`) to the `auth_state_machine` route. Until then, identity-binding
+  rounds are selected structurally from the host canary ledger under the existing modes.
+- `tests/kernel-m6a-k4-identity-binding.test.ts` `FP(f3)`: the reason text changed (the code is stable). Rename the
+  test title from "non-identity op" to "argument-free binding step".

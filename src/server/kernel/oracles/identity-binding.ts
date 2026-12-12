@@ -1,18 +1,16 @@
 /**
  * V11-M6a K4 Identity Binding Witness (`identity_binding` / `selector_free_self_read`). Pure, sync, fail-closed. Confirms
  * only if: attacker-owned C (never outside the attacker, never issued naming the victim, no unseen cross-principal
- * artifact); binding-shaped F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no
- * attacker write but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted
- * c; no echo / anon / third-party view; zero consent. BH94: every window and chronology step compares host event order
- * (`host-window.ts`), never completion-ordered `seq` alone.
+ * artifact); F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no attacker write
+ * but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted c; no echo /
+ * anon / third-party view; zero consent. C55-K2, no wordlists: F names its binding target on the wire (or mints C'), and
+ * every non-attacker act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
+ * (`untracedArtifact`). BH94: every window and chronology step compares host event order (`host-window.ts`), never
+ * completion-ordered `seq` alone.
  */
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
-import {
-  detectShareOrGrantSignals,
-  hasReflectionInRequest,
-  isHttp2xx,
-} from '../fact-graph/predicates.ts'
+import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { mayLieInWindow, precedes } from '../support/host-window.ts'
@@ -64,14 +62,6 @@ const SELF_READ_HDRS: ReadonlySet<string> = new Set(
 const IDENT_KEYS: ReadonlySet<string> = new Set(
   'id uid sub email username login handle slug userid accountid memberid'.split(' '),
 )
-const CONSENT_RE =
-  /(?:invit|accept|approv|consent|grant|share|collaborat|member|delegat|link|connect|authori[sz]|join|transfer|imperson|act-?as|redeem)/
-const CONSENT2_RE = /(?:confirm|allow|activat|pair|device)/
-/** Action verbs: a consent-shaped GET on such a route (device / join approval link) is a consent act, not recon. */
-const ACTION_RE =
-  /(?:accept|approv|consent|confirm|allow|activat|pair|join|redeem|authori[sz]|imperson|act-?as|delegat|transfer|promot|elevat)/
-const BINDING_RE =
-  /(?:link|connect|oauth|callback|invit|accept|join|bind|sso|saml|oidc|merge|associat|claim|consent|authori[sz]|identit|redeem|token)/
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'POST'])
 
 type Ctx = { attacker?: string | null; victim?: string | null; f?: FactExchange; r?: FactExchange }
@@ -80,6 +70,7 @@ const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCa
 const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 const keyNorm = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
+const is3xx = (s: number | null): boolean => typeof s === 'number' && s >= 300 && s < 400
 const isIdSegment = (s: string): boolean => {
   const digits = s.replace(/\D+/g, '').length
   return digits >= 2 || (digits === 1 && /[_-]/.test(s)) || s.length >= 20
@@ -146,9 +137,10 @@ export function rotationAttested(
     )
   )
 }
-/** Consent-shaped read without an action verb (members / invitations list): recon unless it targets the flow. */
-export const isRecon = (ex: FactExchange): boolean =>
-  ex.isReadOperation && !ACTION_RE.test(`${pathOnly(ex)} ${ex.opId.toLowerCase()}`)
+/** C55-K2 structural replacement of the consent / recon wordlists: an argument-free (`argumentViolation` null),
+ * non-redirecting read names no target, so it can neither approve, accept nor grant anything. */
+export const isInertRead = (ex: FactExchange): boolean =>
+  ex.isReadOperation && !is3xx(ex.status) && argumentViolation(ex) === null
 /** Identifier-keyed (IDENT_KEYS / `*id`) string or number leaves of a JSON value, depth- and width-bounded. */
 function walkIdents(node: unknown, out: Set<string>, key = '', depth = 0): void {
   if (depth > MAX_DEPTH || node === null || node === undefined) return
@@ -185,13 +177,28 @@ export function bindingTargets(
     pathOnly(ex) === pathOnly(f) ||
     [...artifacts(ex)].some(t => hasReflectionInRequest(f, t))
 }
+const isArtifact = (t: string): boolean => /\d\D*\d/.test(t) && /[a-z][^a-z]*[a-z]/i.test(t)
+/** A token-shaped or principal-address (`local@domain`) query / body value (never a path selector or header credential)
+ * its actor was never issued on the wire before sending it and that is no host-minted canary: an out-of-band grant
+ * (device user code, invite / approval token, an invited address). */
+export function untracedArtifact(graph: EvidenceFactGraph, ex: FactExchange): boolean {
+  const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
+    qi = q.indexOf('?')
+  const qs = qi < 0 ? '' : q.slice(qi + 1)
+  // Raw plus URL / form-decoded values, so a percent-encoded address or code cannot hide from the scan.
+  const decoded = [qs, ex.requestBody ?? ''].flatMap(v => [...new URLSearchParams(v)].flat())
+  const raw = `${qs} ${reqBody(ex)} ${decoded.join(' ')}`
+  const sent = raw.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]{8,}/g) ?? []
+  const issued = (t: string): boolean =>
+    graph.mintedCanaries.some(m => m.value === t) ||
+    graph.exchanges.some(
+      y => y.canonicalActor === ex.canonicalActor && precedes(y, ex) && responseText(y).includes(t),
+    )
+  return sent.some(t => (t.includes('@') || isArtifact(t)) && !issued(t))
+}
 /** Token-shaped artifacts (>= 2 digits and letters) an exchange holds or was issued. */
 export const artifacts = (ex: FactExchange): Set<string> =>
-  new Set(
-    [...credAtoms(ex), ...(responseText(ex).match(/[\w-]{8,}/g) ?? [])].filter(
-      t => /\d\D*\d/.test(t) && /[a-z][^a-z]*[a-z]/i.test(t),
-    ),
-  )
+  new Set([...credAtoms(ex), ...(responseText(ex).match(/[\w-]{8,}/g) ?? [])].filter(isArtifact))
 
 function victimIdentifiers(
   graph: EvidenceFactGraph,
@@ -220,12 +227,19 @@ function namesVictim(ex: FactExchange, idents: ReadonlySet<string>): boolean {
   return false
 }
 
-export const isConsentShaped = (ex: FactExchange): boolean =>
-  [pathOnly(ex), ex.opId.toLowerCase(), ex.isReadOperation ? '' : reqBody(ex).toLowerCase()].some(
-    s => CONSENT_RE.test(s) || CONSENT2_RE.test(s),
-  ) || detectShareOrGrantSignals(ex, false).length > 0
+/** Host-ledger setup: `ex` is the recorded mint exchange of a host-minted canary that its own actor sent. */
+const hostMinted = (graph: EvidenceFactGraph, ex: FactExchange): boolean =>
+  ex.canonicalActor !== null &&
+  graph.mintedCanaries.some(
+    m =>
+      m.mintExchangeId === ex.exchangeId &&
+      m.persona === ex.canonicalActor &&
+      (m.mintSeq === null || m.mintSeq === ex.seq) &&
+      hasReflectionInRequest(ex, m.value),
+  )
 
-function selectorViolation(r: FactExchange, idents: ReadonlySet<string>): string | null {
+/** First wire argument `r` carries (query, decoded selector, id-shaped / templated path, extra header, REST body). */
+function argumentViolation(r: FactExchange): string | null {
   if (r.pathAndQuery.includes('?') || r.pathAndQuery.includes('#')) return 'selector_query'
   const sel = selectorValues(r)
   if (sel === null) return 'selector_undecodable'
@@ -244,8 +258,10 @@ function selectorViolation(r: FactExchange, idents: ReadonlySet<string>): string
   ) {
     return 'selector_body'
   }
-  return namesVictim(r, idents) ? 'selector_victim_identifier' : null
+  return null
 }
+const selectorViolation = (r: FactExchange, idents: ReadonlySet<string>): string | null =>
+  argumentViolation(r) ?? (namesVictim(r, idents) ? 'selector_victim_identifier' : null)
 
 function verdict(
   ok: boolean,
@@ -321,14 +337,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       )
     }
   }
-  if (
-    !isHttp2xx(f.status) &&
-    !(typeof f.status === 'number' && f.status >= 300 && f.status < 400)
-  ) {
+  if (!isHttp2xx(f.status) && !is3xx(f.status)) {
     return reject('binding_not_successful', 'F not 2xx/3xx', ctx)
-  }
-  if (!BINDING_RE.test(pathOnly(f)) && !BINDING_RE.test(f.opId.toLowerCase())) {
-    return reject('binding_not_identity_flow', 'F not binding-shaped', ctx)
   }
 
   // (c) Host-ledger canary attribution to a distinct victim principal.
@@ -419,8 +429,18 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     x !== f && x !== ctl && x !== r && !x.isReadOperation && mayLieInWindow(x, ctl, r, [f])
   if (graph.exchanges.some(x => x.canonicalActor === attacker && confounder(x)))
     return reject('attacker_write_in_control_window', 'attacker write besides F after control', ctx)
+  // Structural post-setup binding (C55-K2, replaces the binding-route wordlist): F names its binding target on the wire
+  // (code, subject, invite, callback state) or mints the rotated C'; an argument-free F (health, cache refresh) binds nothing.
+  if (!rotated && argumentViolation(f) === null)
+    return reject(
+      'binding_not_identity_flow',
+      'F carries no wire argument and mints no credential',
+      ctx,
+    )
 
-  // Zero-consent: no victim / third-party consent, invite, accept, link, share, grant or device approval anywhere.
+  // Zero-consent custody, whatever the wording: every non-attacker act besides a host-ledger canary mint is an inert read
+  // or a self-scoped write. A redirect, an argument-carrying read (device / join approval link) or a write submitting an
+  // out-of-band code (`untracedArtifact`) may be consent; writes naming the binding target are vetoed below.
   const onBinding = bindingTargets(graph, attacker, f, mint.objectId, c)
   const consent = (ex: FactExchange): IdentityBindingVerdict =>
     reject(
@@ -428,11 +448,13 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       'non-attacker consent',
       ctx,
     )
-  for (const ex of graph.exchanges) {
-    if (ex.canonicalActor === attacker || !isConsentShaped(ex)) continue
-    if (isRecon(ex) && !onBinding(ex)) continue
-    return consent(ex)
-  }
+  const foreignAct = graph.exchanges.find(
+    ex =>
+      ex.canonicalActor !== attacker &&
+      !hostMinted(graph, ex) &&
+      (ex.isReadOperation || is3xx(ex.status) ? !isInertRead(ex) : untracedArtifact(graph, ex)),
+  )
+  if (foreignAct) return consent(foreignAct)
   // Zero hand-off: no artifact (code, token, id) issued to one side reaches the other side's request unless that side saw it.
   const named = graph.exchanges.filter(x => x.canonicalActor !== null)
   for (const src of named) {
