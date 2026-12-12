@@ -7,6 +7,7 @@
  *   (c) 429s across distinct routes (`POST /api/auth/login` AND `GET /api/files`) with no admitted answer between
  *       them still escalate to the origin-wide backoff;
  *   (d) clean twin: gateway 503s still trip the origin-wide hard breaker;
+ *   (c3) the same route recovering after its own cooldown does not discount its 429 (only ANOTHER route's admission does);
  *   (e) once escalated, the origin-wide verdict holds for the circuit window despite a later admitted answer.
  */
 import assert from 'node:assert/strict'
@@ -132,6 +133,20 @@ test('(c2) an admitted answer only discounts 429s before it; later multi-route t
   advance(20)
   broker.status(FILES, 429, RETRY_300) // the whole origin now rejects: refresh + files with nothing admitted between
   assert.ok((broker.getCircuitState(ORIGIN).retryAfterUntil ?? 0) > 0)
+})
+
+test('(c3) the same route recovering after its own cooldown does not discount its 429 from escalation', () => {
+  const { broker, advance } = endpointBroker()
+  broker.status(LOGIN, 429)
+  advance(1_000)
+  broker.status(LOGIN, 200) // LOGIN recovers on its own route: says nothing about the limiter's scope
+  advance(20)
+  broker.status(FILES, 429) // a second template throttled with no OTHER route admitted since LOGIN's 429
+  assert.equal(
+    broker.getCircuitState(ORIGIN).adaptiveRps,
+    5,
+    'origin RPS halved: escalated origin-wide',
+  )
 })
 
 test('(d) clean twin: gateway 503s still trip the origin-wide hard breaker', () => {
