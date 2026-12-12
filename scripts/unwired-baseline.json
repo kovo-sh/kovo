@@ -56,20 +56,12 @@
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
-    "src/server/kernel/evidence-view/seal.ts::EXACT_WIRE_SCALAR",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForVeto",
-    "src/server/kernel/evidence-view/seal.ts::sealLiveEvidenceView",
     "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
     "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
-    "src/server/kernel/evidence-view/seal.ts::wrapClaim",
-    "src/server/kernel/evidence-view/types.ts::EvidenceViewForeignRefError",
-    "src/server/kernel/evidence-view/types.ts::assessDecodedValue",
-    "src/server/kernel/evidence-view/wire-completeness.ts::isUnnarrowedArgs",
-    "src/server/kernel/evidence-view/wire-completeness.ts::parseQueryMultiMap",
-    "src/server/kernel/evidence-view/wire-completeness.ts::walkPayload",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
     "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
@@ -437,12 +429,6 @@
       "expires": "2026-12-26"
     },
     {
-      "key": "src/server/kernel/evidence-view/seal.ts::EXACT_WIRE_SCALAR",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
       "key": "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
       "owner": "c60-s1a-evidence-view-core",
       "ticket": "C60-W1-S1B-WIRING",
@@ -455,12 +441,6 @@
       "expires": "2026-12-26"
     },
     {
-      "key": "src/server/kernel/evidence-view/seal.ts::sealLiveEvidenceView",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
       "key": "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
       "owner": "c60-s1a-evidence-view-core",
       "ticket": "C60-W1-S1B-WIRING",
@@ -468,42 +448,6 @@
     },
     {
       "key": "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/seal.ts::wrapClaim",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/types.ts::assessDecodedValue",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/types.ts::EvidenceViewForeignRefError",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/wire-completeness.ts::isUnnarrowedArgs",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/wire-completeness.ts::parseQueryMultiMap",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/wire-completeness.ts::walkPayload",
       "owner": "c60-s1a-evidence-view-core",
       "ticket": "C60-W1-S1B-WIRING",
       "expires": "2026-12-26"
