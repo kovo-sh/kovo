@@ -9,10 +9,13 @@
  *      recording each pick's probed free capacity (effective free ratio x usable cores). K < 2 of >= 2 online
  *      headless nodes records the merge-gate `gateDemand` (pool-gate-demand, GATE-CAPACITY=a) in the SAME locked
  *      placement transaction (pool-leases `transactPlacement`), so non-gate heavy admissions pause; the gate then
- *      re-probes every merge-gate placement poll for the merge-gate placement wait capped by GATE_DEMAND_TTL_MS
- *      (no new constant) and logs `SHARD_GATE_DEMAND nodes= waited_ms= outcome=sharded|single` in the gate
- *      header and GATE_TIMING. Still K < 2 => `null`: the caller's single-node gate runs unchanged (a ledger
- *      throw while placing releases what it picked and never waits);
+ *      re-probes every merge-gate placement poll only while the wait can still pay for itself: elapsed < the
+ *      predicted fast-suite savings of K=2 over one node (`predictFastSuiteMs` over the selection and the same
+ *      gate timings the balancer packs by, best pick's capacity), capped by the merge-gate placement wait and
+ *      GATE_DEMAND_TTL_MS (no new constant). It logs `SHARD_GATE_DEMAND nodes= waited_ms= outcome=sharded|single
+ *      predicted_single_ms= predicted_sharded_ms= bound_ms=` in the gate header and GATE_TIMING. Still K < 2 =>
+ *      `null`: the caller's single-node gate runs unchanged (a ledger throw while placing releases what it
+ *      picked and never waits);
  *   2. resolves the authoritative gate scope (`worker-gate.sh --print-plan`) in a temp tip worktree and
  *      shards every scope whose fast suites run (full, or a scoped graph / scripts selection; a docs-only
  *      scope runs no fast suites and stays on one node). That is the gate's ONE lane decision: shards get no
@@ -39,7 +42,11 @@ import {
   rmSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { balanceShardsByCapacity, readGateTimings } from './gate-shard-balance.mts'
+import {
+  balanceShardsByCapacity,
+  predictFastSuiteMs,
+  readGateTimings,
+} from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
@@ -79,6 +86,20 @@ export interface Shard {
 /** The merged tree's ONE lane decision (`worker-gate.sh --print-plan`) for every lane whose fast suites run. */
 export type ShardLane = 'full' | 'graph' | 'scripts-only'
 const SHARD_LANES: ReadonlySet<string> = new Set<ShardLane>(['full', 'graph', 'scripts-only'])
+/** The merged tree's authoritative fast-test selection, resolved once per gate (`worker-gate.sh --print-plan`). */
+export type GateSelection =
+  | {
+      readonly kind: 'selected'
+      readonly lane: ShardLane
+      /** The lane classifier's reason (why full, or what the graph / scripts selection covered). */
+      readonly reason: string
+      /** Selected runnable fast-test files (a subset of the runnable inventory). */
+      readonly files: readonly string[]
+      /** Size of the runnable fast-test inventory. */
+      readonly total: number
+    }
+  | { readonly kind: 'fallback'; readonly reason: string }
+type SelectedFiles = Extract<GateSelection, { kind: 'selected' }>
 export type ShardPlan =
   | {
       readonly kind: 'planned'
@@ -102,7 +123,7 @@ export interface ShardPlacement {
    */
   readonly demand: boolean
 }
-/** Gate-demand re-probe bounds: re-place every `pollMs` while `elapsed + pollMs <= maxMs`. */
+/** Gate-demand re-probe ceilings: re-place every `pollMs` while elapsed < min(maxMs, predicted savings). */
 export interface ShardDemandWait {
   readonly maxMs: number
   readonly pollMs: number
@@ -121,8 +142,14 @@ export interface ShardedGateDeps {
   now(): number
   release(node: ShardNode): void
   heartbeat(node: ShardNode): () => void
-  /** Plan K = capacities.length shards; shard i's predicted ms is weighted by capacities[i]. */
-  planShards(req: ShardedGateRequest, capacities: readonly number[]): Promise<ShardPlan>
+  /** Resolve the merged tip's fast-test selection (called at most once per gate, only when it is needed). */
+  selectFiles(req: ShardedGateRequest): Promise<GateSelection>
+  /** Plan K = capacities.length shards of `selection`; shard i's predicted ms is weighted by capacities[i]. */
+  planShards(
+    req: ShardedGateRequest,
+    capacities: readonly number[],
+    selection: SelectedFiles,
+  ): Promise<ShardPlan>
   shardArgv(req: ShardedGateRequest, shard: Shard): readonly string[]
   spawnShard(argv: readonly string[], logPath: string): ShardHandle
   log(message: string): void
@@ -312,34 +339,71 @@ function placeInto(
   return false
 }
 
+/** Fast-suite ms of the selection on one node of `capacity` vs K=SHARD_MIN_NODES such nodes (0/0: unshardable). */
+function predictSavings(
+  deps: ShardedGateDeps,
+  selection: GateSelection,
+  timings: ReadonlyMap<string, number>,
+  capacity: number,
+): { singleMs: number; shardedMs: number } {
+  if (selection.kind !== 'selected' || selection.files.length < SHARD_MIN_NODES)
+    return { singleMs: 0, shardedMs: 0 }
+  try {
+    return predictFastSuiteMs(selection.files, capacity, SHARD_MIN_NODES, timings)
+  } catch (err) {
+    deps.log(`merge-batch: sharded gate savings unpredictable (${errLine(err)}); no demand wait`)
+    return { singleMs: 0, shardedMs: 0 }
+  }
+}
+
 /**
- * Place shard nodes; a round that recorded a gate demand releases its picks and re-places every `pollMs` while
- * `elapsed + pollMs <= maxMs` (the paused admissions let headroom drain back). `demand` is the
- * `SHARD_GATE_DEMAND` line when a demand was recorded, else null.
+ * Place shard nodes; a round that recorded a gate demand releases its picks and re-places while
+ * elapsed < bound, sleeping min(`pollMs`, bound - elapsed) (the paused admissions let headroom drain back).
+ * The bound is re-derived every probe: min(`maxMs`, predicted single-node minus K=2 fast-suite ms), using the
+ * latest round's best pick capacity (a round without picks keeps the last one; none yet => `maxMs`). Selection
+ * time counts as waited. `demand` is the `SHARD_GATE_DEMAND` line when a demand was recorded, else null.
  */
 async function placeWithDemandWait(
   deps: ShardedGateDeps,
+  req: ShardedGateRequest,
+  select: () => Promise<GateSelection>,
 ): Promise<{ nodes: ShardNode[]; demand: string | null }> {
   const first = await deps.placeNodes()
   if (!first.demand || first.nodes.length >= SHARD_MIN_NODES)
     return { nodes: first.nodes, demand: null }
   const { maxMs, pollMs } = await deps.demandWait()
   const t0 = deps.now()
+  const selection = await select()
+  const timings = selection.kind === 'selected' ? readGateTimings(req.timingsPath) : new Map()
   let round = first
-  while (
-    round.demand &&
-    round.nodes.length < SHARD_MIN_NODES &&
-    deps.now() - t0 + pollMs <= maxMs
-  ) {
+  let capacity: number | null = null
+  let predicted: { singleMs: number; shardedMs: number } | null =
+    selection.kind === 'selected' ? null : { singleMs: 0, shardedMs: 0 }
+  let bound = maxMs
+  for (;;) {
+    const best: number | null = round.nodes[0]?.capacity ?? capacity
+    if (best !== null && best !== capacity) {
+      capacity = best
+      predicted = predictSavings(deps, selection, timings, best)
+    }
+    bound = predicted
+      ? Math.max(0, Math.min(maxMs, predicted.singleMs - predicted.shardedMs))
+      : maxMs
+    const elapsed = deps.now() - t0
+    if (!round.demand || round.nodes.length >= SHARD_MIN_NODES || elapsed >= bound) break
     for (const n of round.nodes) deps.release(n)
-    await deps.sleep(pollMs)
+    await deps.sleep(Math.min(pollMs, bound - elapsed))
     round = await deps.placeNodes()
   }
   const outcome = round.nodes.length >= SHARD_MIN_NODES ? 'sharded' : 'single'
   const waited = Math.max(0, Math.round(deps.now() - t0))
+  const ms = (v: number | undefined) => (v === undefined ? '-' : String(Math.round(v)))
+  const prediction =
+    `predicted_single_ms=${ms(predicted?.singleMs)} predicted_sharded_ms=${ms(predicted?.shardedMs)} ` +
+    `bound_ms=${Math.round(bound)}`
   return {
     nodes: round.nodes,
-    demand: `SHARD_GATE_DEMAND nodes=${first.nodes.length} waited_ms=${waited} outcome=${outcome}`,
+    demand: `SHARD_GATE_DEMAND nodes=${first.nodes.length} waited_ms=${waited} outcome=${outcome} ${prediction}`,
   }
 }
 
@@ -365,12 +429,8 @@ function git(repo: string, args: string[]): { ok: boolean; err: string } {
   return { ok: r.status === 0, err: String(r.stderr ?? r.error ?? '').trim() }
 }
 
-/** Authoritative scope + exact-cover shard plan, resolved in a throwaway worktree of the merged tip. */
-async function planInTipWorktree(
-  req: ShardedGateRequest,
-  capacities: readonly number[],
-): Promise<ShardPlan> {
-  const total = capacities.length
+/** Authoritative scope -> selected runnable fast-test files, resolved in a throwaway worktree of the merged tip. */
+async function selectInTipWorktree(req: ShardedGateRequest): Promise<GateSelection> {
   const lib = await poolLibs()
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-sharded-gate-plan-'))
   rmSync(wt, { recursive: true, force: true })
@@ -417,40 +477,56 @@ async function planInTipWorktree(
     const inv = lib.planGateShards({ root: wt, total: 1, env })
     if (!inv.ok) return { kind: 'fallback', reason: inv.reason }
     const scoped = new Set(scopedList ? (scope.scopedTestFiles as unknown[]).map(String) : inv.all)
-    const selection = inv.all.filter(f => scoped.has(f))
-    if (selection.length < total)
-      return {
-        kind: 'fallback',
-        reason: `${selection.length} selected fast-test file(s) < ${total} shards`,
-      }
-    let lists: string[][]
-    try {
-      const timings = readGateTimings(req.timingsPath)
-      lists = balanceShardsByCapacity(selection, capacities, timings).map(s => s.files)
-    } catch (err) {
-      return { kind: 'invalid', reason: `shard balancing failed: ${(err as Error).message}` }
-    }
-    const c = lib.verifyExactCover(selection, lists)
-    if (!c.ok || lists.length !== total) {
-      const why = `missing=${c.missing.length}, duplicated=${c.duplicated.length}`
-      return {
-        kind: 'invalid',
-        reason: `shard plan is not an exact disjoint cover (${why}, extraneous=${c.extraneous.length})`,
-      }
-    }
-    const spec = (i: number) => `${i + 1}/${total}`
     return {
-      kind: 'planned',
+      kind: 'selected',
       lane,
       reason: String(scope.reason ?? ''),
-      files: selection.length,
+      files: inv.all.filter(f => scoped.has(f)),
       total: inv.all.length,
-      expected: Object.fromEntries(lists.map((f, i) => [spec(i), f.length])),
-      lists: Object.fromEntries(lists.map((f, i) => [spec(i), f])),
     }
   } finally {
     git(req.repo, ['worktree', 'remove', '--force', wt])
     rmSync(wt, { recursive: true, force: true })
+  }
+}
+
+/** Exact-cover shard plan of `selection`: LPT-packed by gate timings weighted by each node's capacity. */
+async function planSelection(
+  req: ShardedGateRequest,
+  capacities: readonly number[],
+  selection: SelectedFiles,
+): Promise<ShardPlan> {
+  const total = capacities.length
+  const files = selection.files
+  if (files.length < total)
+    return {
+      kind: 'fallback',
+      reason: `${files.length} selected fast-test file(s) < ${total} shards`,
+    }
+  let lists: string[][]
+  try {
+    const timings = readGateTimings(req.timingsPath)
+    lists = balanceShardsByCapacity(files, capacities, timings).map(s => s.files)
+  } catch (err) {
+    return { kind: 'invalid', reason: `shard balancing failed: ${(err as Error).message}` }
+  }
+  const c = (await poolLibs()).verifyExactCover(files, lists)
+  if (!c.ok || lists.length !== total) {
+    const why = `missing=${c.missing.length}, duplicated=${c.duplicated.length}`
+    return {
+      kind: 'invalid',
+      reason: `shard plan is not an exact disjoint cover (${why}, extraneous=${c.extraneous.length})`,
+    }
+  }
+  const spec = (i: number) => `${i + 1}/${total}`
+  return {
+    kind: 'planned',
+    lane: selection.lane,
+    reason: selection.reason,
+    files: files.length,
+    total: selection.total,
+    expected: Object.fromEntries(lists.map((f, i) => [spec(i), f.length])),
+    lists: Object.fromEntries(lists.map((f, i) => [spec(i), f])),
   }
 }
 
@@ -461,7 +537,7 @@ export function shardGateCmd(gateCmd: string, spec: string, files: readonly stri
 
 /**
  * argv for one shard: `pool-scheduler.mjs remote-gate` (bundle ship, tsc seeds, build/ reuse, seed pull-back).
- * No `--full`: the lane was decided once on the merged tree (`planInTipWorktree`); a shard runs its explicit list.
+ * No `--full`: the lane was decided once on the merged tree (`selectInTipWorktree`); a shard runs its explicit list.
  */
 export function remoteShardArgv(req: ShardedGateRequest, shard: Shard): string[] {
   const sched = new URL('../pool-scheduler.mjs', import.meta.url).pathname
@@ -562,7 +638,8 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
         stop()
       }
     },
-    planShards: planInTipWorktree,
+    selectFiles: selectInTipWorktree,
+    planShards: planSelection,
     shardArgv: remoteShardArgv,
     spawnShard: spawnShardProcess,
     log: say,
@@ -584,7 +661,9 @@ export async function runShardedRemoteGate(
   deps: ShardedGateDeps = defaultShardedGateDeps(),
 ): Promise<ShardedGateResult | null> {
   if (req.gateCmd !== DEFAULT_GATE_CMD) return null
-  const { nodes, demand } = await placeWithDemandWait(deps)
+  let selected: Promise<GateSelection> | null = null
+  const select = () => (selected ??= deps.selectFiles(req))
+  const { nodes, demand } = await placeWithDemandWait(deps, req, select)
   if (demand) {
     deps.log(`merge-batch: ${demand} for ${req.label}`)
     appendFileSync(req.logPath, `[sharded-gate] ${demand}\n`)
@@ -600,9 +679,12 @@ export async function runShardedRemoteGate(
   const stops = nodes.map(n => deps.heartbeat(n))
   try {
     const total = nodes.length
+    const selection = await select()
+    if (selection.kind === 'fallback') return fallback(selection.reason)
     const plan = await deps.planShards(
       req,
       nodes.map(n => n.capacity),
+      selection,
     )
     if (plan.kind === 'fallback') return fallback(plan.reason)
     if (plan.kind === 'invalid') {
