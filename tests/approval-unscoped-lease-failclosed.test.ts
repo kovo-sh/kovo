@@ -86,7 +86,13 @@ describe('unscoped approval lease gate', () => {
       card('PUT', '/api/admin/roles/2', 'high'),
       card('POST', '/api/items/7', 'medium'),
     ]
-    assert.equal(storage.approveAllPending(storage.run(runId)), 3)
+    assert.equal(
+      storage.approveAllPending(
+        storage.run(runId),
+        cards.map(c => c.id),
+      ),
+      3,
+    )
     for (const c of cards) assert.equal(storage.getApprovalRequest(runId, c.id).status, 'approved')
     const leases = storage.listApprovalLeases(runId, 'active')
     assert.deepEqual(

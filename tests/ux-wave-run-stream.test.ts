@@ -425,7 +425,7 @@ test('B5: RunBanners replaces duplicate budget form with Raise budget CTA and su
   // Queue Decide header has Approve all pending + client-side Expired handling
   const queueSrc = readRepoFile('src', 'components', 'run', 'views', 'queue.tsx')
   assert.equal(queueSrc.includes('Approve all pending'), true)
-  assert.equal(queueSrc.includes("action: 'approve_all_pending'"), true)
+  assert.equal(queueSrc.includes('q.approveAllPending()'), true)
   assert.equal(queueSrc.includes('isApprovalExpired'), true)
   const queueReadSrc = readRepoFile('src', 'components', 'run', 'views', 'queue-read.tsx')
   assert.equal(queueReadSrc.includes('isApprovalExpired'), true)

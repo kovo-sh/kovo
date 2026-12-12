@@ -198,7 +198,8 @@ export interface DecisionsApi {
   canAct: (key: string, act: DecisionAct) => boolean
   decide: (key: string, act: DecisionAct, opts?: { command?: Command; message?: ReactNode; sub?: string; silent?: boolean; alsoKeys?: readonly string[] }) => boolean
   approvingAll: boolean
-  approveAllPending: (command?: Command) => Promise<boolean>
+  /** Approves exactly the client-visible `activePendingApprovals` (their ids ride on the command). */
+  approveAllPending: () => Promise<boolean>
 }
 
 const DecisionsContext = createContext<DecisionsApi | null>(null)
@@ -287,10 +288,12 @@ export function DecisionsProvider({ children }: { children: ReactNode }) {
     return true
   }, [canAct, reconciledAll, toast, send])
 
-  const approveAllPending = useCallback<DecisionsApi['approveAllPending']>(async (command = { action: 'approve_all_pending' }) => {
+  const approveAllPending = useCallback<DecisionsApi['approveAllPending']>(async () => {
     const count = activePendingApprovals.length
     if (count === 0 || approvingAll || pending > 0) return false
-    const keys = activePendingApprovals.map(a => 'ap:' + a.id)
+    const approvalIds = activePendingApprovals.map(a => a.id)
+    const command: Command = { action: 'approve_all_pending', approvalIds }
+    const keys = approvalIds.map(id => 'ap:' + id)
     const at = Date.now()
     setApprovingAll(true)
     setAll(prev => {
