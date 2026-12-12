@@ -384,6 +384,7 @@ export abstract class LabRunnerBase {
             this.supervisor.markContainerOrphaned(state.storage, runId, next.containerName)
             await this.supervisor.removeContainerAndRow(state.storage, runId, next.containerName)
             await this.supervisor.cleanupDockerArtifacts({
+              runId,
               volumes: next.volumes,
               images: next.builtImage ? [next.imageName] : [],
             })

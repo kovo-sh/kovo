@@ -1,0 +1,227 @@
+/**
+ * `cleanupDockerArtifacts` retains its own `cleanup_pending` residual (pmr-22ca8ca5bf8e): a caller that drops
+ * the returned residual (boot failure, launch failure, patch-swap failure) can no longer leak an unlabelled
+ * built image, volume, or network. A booting run keeps it (plus carried-forward resources) in its write-ahead
+ * record, which `clearBooting` disowns for `recoverAll`; an active run tracks it in state for teardown.
+ */
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { Server } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import type { TestContext } from 'node:test'
+import {
+  ContainerSupervisor,
+  readLabRunRecord,
+  writeLabRunRecord,
+} from '../src/server/runtime/sandbox/container-supervisor.ts'
+import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { LabRunner } from '../src/server/lab-runner.ts'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const OWNER_PID = 5_001
+const IMAGE = 'kovo-lab-img-app-1:local'
+
+interface Daemon {
+  images: Set<string>
+  volumes: Set<string>
+  busy: boolean
+  docker: (args: string[]) => Promise<string>
+}
+
+function daemon(): Daemon {
+  const d: Daemon = {
+    images: new Set(),
+    volumes: new Set(),
+    busy: true,
+    docker: async args => {
+      const [verb, sub] = args
+      if (verb === 'image' && sub === 'inspect') {
+        if (!d.images.has(args.at(-1) ?? '')) throw new Error('Error: No such image')
+        return '<no value>\n'
+      }
+      const engineBusy = (): never => {
+        throw new Error('Error response from daemon: conflict (engine busy)')
+      }
+      if (verb === 'image' && sub === 'rm') {
+        if (d.busy) engineBusy()
+        d.images.delete(args.at(-1) ?? '')
+      }
+      if (verb === 'volume' && sub === 'rm') {
+        if (d.busy) engineBusy()
+        for (const v of args.slice(3)) d.volumes.delete(v)
+      }
+      return ''
+    },
+  }
+  return d
+}
+
+function setup(t: TestContext): { d: Daemon; stateDir: string; sup: ContainerSupervisor } {
+  t.mock.method(console, 'warn', () => undefined)
+  const stateDir = mkdtempSync(join(tmpdir(), 'kovo-artifact-residual-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const d = daemon()
+  const sup = new ContainerSupervisor({
+    docker: d.docker,
+    stateDir,
+    env: {},
+    ownerPid: OWNER_PID,
+    ownerPidNs: null,
+    ownerStartTime: null,
+    isPidAlive: pid => pid === OWNER_PID,
+    readPidStartTime: () => null,
+  })
+  return { d, stateDir, sup }
+}
+
+function activeState(runId: string): SupervisedTargetState {
+  const forwarder = new EventEmitter() as unknown as Server
+  Object.assign(forwarder, { close: (cb: () => void) => cb() })
+  return {
+    handle: {
+      targetId: `${runId}:app`,
+      runId,
+      networkName: '',
+      containerName: '',
+      containerNames: [],
+      containerIp: '10.0.0.2',
+      imageName: '',
+      origin: 'http://127.0.0.1:1',
+      baseUrls: {},
+      hostPort: 1,
+      internalPort: 8080,
+      healthPath: '/health',
+      sanitizedRepoDir: '',
+      seededPersonas: [],
+      startedAt: Date.now(),
+      stop: async () => undefined,
+    },
+    labConfig: {},
+    primaryService: { name: 'app' },
+    builtImages: [],
+    containerNames: [],
+    containerIds: [],
+    volumes: [],
+    forwarder,
+    proxyContainerName: '',
+    proxyDir: '',
+  }
+}
+
+describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', () => {
+  test('a failed boot keeps the residual and carried-forward resources, disowned for recoverAll', async t => {
+    const { d, stateDir, sup } = setup(t)
+    const runId = 'run-boot-fail-1'
+    writeLabRunRecord(stateDir, {
+      version: 1,
+      runId,
+      networkName: '',
+      containerNames: [],
+      containerIds: [],
+      volumes: ['kovo-lab-data-prior'],
+      startedAt: 1,
+      updatedAt: 1,
+      pid: 0,
+    })
+    d.volumes.add('kovo-lab-data-prior')
+    d.images.add(IMAGE)
+    sup.markBooting(runId)
+    // The boot-failure path: the caller ignores the returned residual.
+    await sup.cleanupDockerArtifacts({ runId, images: [IMAGE] })
+    const booting = readLabRunRecord(stateDir, runId)
+    assert.deepEqual(booting?.images, [IMAGE], 'the unlabelled built image is recorded')
+    assert.deepEqual(booting?.volumes, ['kovo-lab-data-prior'], 'carried-forward resources survive')
+    assert.equal(booting?.pid, OWNER_PID, 'the write-ahead record stays owned while booting')
+
+    sup.clearBooting(runId)
+    assert.equal(
+      readLabRunRecord(stateDir, runId)?.pid,
+      0,
+      'a non-empty failed-boot record is disowned',
+    )
+
+    d.busy = false
+    const [result] = await sup.recoverAll()
+    assert.equal(result?.runId, runId)
+    assert.equal(d.images.size, 0)
+    assert.equal(d.volumes.size, 0)
+    assert.equal(readLabRunRecord(stateDir, runId), null)
+  })
+
+  test('an active run tracks a launch/swap residual in state so teardown reaps it', async t => {
+    const { d, stateDir, sup } = setup(t)
+    const runId = 'run-swap-fail-1'
+    sup.registerActiveRun(runId, activeState(runId))
+    d.images.add(IMAGE)
+    d.volumes.add('kovo-lab-data-next')
+    await sup.cleanupDockerArtifacts({ runId, volumes: ['kovo-lab-data-next'], images: [IMAGE] })
+    assert.deepEqual(sup.getActiveRun(runId)?.builtImages, [IMAGE])
+    assert.deepEqual(sup.getActiveRun(runId)?.volumes, ['kovo-lab-data-next'])
+    assert.deepEqual(readLabRunRecord(stateDir, runId)?.images, [IMAGE])
+
+    d.busy = false
+    await sup.stopRun(runId)
+    assert.equal(d.images.size, 0)
+    assert.equal(d.volumes.size, 0)
+    assert.equal(readLabRunRecord(stateDir, runId), null)
+  })
+
+  test('a failed LabRunner boot keeps a retained network and carried-forward volume on record', async t => {
+    t.mock.method(console, 'warn', () => undefined)
+    const workspace = mkdtempSync(join(tmpdir(), 'kovo-artifact-residual-boot-'))
+    const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', TMPDIR: workspace })
+    t.after(() => {
+      env[Symbol.dispose]()
+      rmSync(workspace, { recursive: true, force: true })
+    })
+    const repoDir = join(workspace, 'repo')
+    mkdirSync(repoDir)
+    writeFileSync(join(repoDir, 'server.js'), 'module.exports = {}\n')
+    const stateDir = join(workspace, 'state')
+    const runId = 'run-boot-net-left-1'
+    let createdNetwork = ''
+    const docker: DockerRunner = async args => {
+      if (args[0] === 'network' && args[1] === 'create') createdNetwork = args.at(-1) ?? ''
+      if (args[0] === 'run') throw new Error('fake container run failure')
+      if (args[0] === 'network' && args[1] === 'rm')
+        throw new Error('Error: network has active endpoints')
+      return ''
+    }
+    const runner = new LabRunner({ docker, stateDir })
+    writeLabRunRecord(stateDir, {
+      version: 1,
+      runId,
+      networkName: '',
+      containerNames: [],
+      containerIds: [],
+      volumes: ['kovo-lab-data-prior'],
+      startedAt: 1,
+      updatedAt: 1,
+      pid: 0,
+    })
+    await assert.rejects(
+      runner.startLabTarget({
+        runId,
+        environment: 'local-lab',
+        repoDir,
+        labConfig: {
+          enabled: true,
+          image: 'node:24-bookworm-slim',
+          startCommand: 'node /app/server.js',
+          internalPort: 8080,
+          healthPath: '/health',
+        },
+      }),
+      /fake container run failure/,
+    )
+    const record = readLabRunRecord(stateDir, runId)
+    assert.ok(createdNetwork.startsWith('kovo-lab-'), 'the boot created its bridge network')
+    assert.equal(record?.networkName, createdNetwork, 'the retained network stays on record')
+    assert.deepEqual(record?.volumes, ['kovo-lab-data-prior'], 'carried-forward resources survive')
+    assert.equal(record?.pid, 0, 'disowned so recoverAll reclaims it')
+  })
+})
