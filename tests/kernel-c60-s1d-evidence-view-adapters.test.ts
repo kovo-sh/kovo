@@ -145,7 +145,7 @@ describe('witnessed-exchange adapter', () => {
       ['a=1', 'b=2'],
     )
     const raw = view.rawBodyText(a, 'response')
-    assert.ok(raw !== null)
+    assert.ok(!('kind' in raw))
     assert.equal(view.read(raw), '{"id":"item-1","tags":["x"]}')
   })
 
@@ -170,7 +170,10 @@ describe('witnessed-exchange adapter', () => {
     assert.deepEqual(view.ref('w-missing'), { kind: 'unobserved', suffix: 'exchange_not_in_view' })
     const bin = refOf(view, 'w-bin')
     assert.deepEqual(view.envelope(bin), { kind: 'pre_parsed_lossy' })
-    assert.equal(view.rawBodyText(bin, 'response'), null)
+    assert.deepEqual(view.rawBodyText(bin, 'response'), {
+      kind: 'unobserved',
+      suffix: 'pre_parsed_lossy',
+    })
   })
 
   it('a declared length that disagrees with the body is a truncated envelope', () => {
@@ -220,7 +223,10 @@ describe('fact-graph adapter', () => {
       source: 'pre_parsed_lossy',
       reason: 'pre_parsed_lossy',
     })
-    assert.equal(view.rawBodyText(b, 'request'), null)
+    assert.deepEqual(view.rawBodyText(b, 'request'), {
+      kind: 'unobserved',
+      suffix: 'pre_parsed_lossy',
+    })
     assert.equal(view.walkPayload(b, 'request', 'x').kind, 'unwalked')
     assert.equal(view.isUnnarrowedArgs(b), true)
     const op = view.decodedOperation(a)
@@ -400,7 +406,10 @@ describe('request-plane accessors', () => {
       kind: 'unwalked',
       fact: { kind: 'unobserved', suffix: 'envelope_absent' },
     })
-    assert.equal(view.rawBodyText(r('dup-query'), 'request'), null)
+    assert.deepEqual(view.rawBodyText(r('dup-query'), 'request'), {
+      kind: 'unobserved',
+      suffix: 'envelope_absent',
+    })
   })
 
   it('reads the request header record of a plain exchange; its response plane is unrecorded', () => {
@@ -543,7 +552,10 @@ describe('R3-05 review: minted walks, header planes, malformed stamps, truncatio
     })
     const cut = refOf(view, 'w-cut')
     assert.deepEqual(view.envelope(cut), { kind: 'truncated', cause: 'capture_flagged' })
-    assert.equal(view.rawBodyText(cut, 'response'), null)
+    assert.deepEqual(view.rawBodyText(cut, 'response'), {
+      kind: 'unobserved',
+      suffix: 'envelope_truncated',
+    })
   })
 
   it('delta never decodes a claim transport from an unrecorded header plane', () => {
@@ -611,5 +623,72 @@ describe('R3-05 review: minted walks, header planes, malformed stamps, truncatio
         assert.ok('kind' in miss && miss.kind === 'miss', `${claim} ${dimension}`)
       }
     }
+  })
+})
+
+describe('R3-05 third review: decoded args gate, explicit raw-body facts', () => {
+  it('decodes request args only where the fact-graph decodeSucceeded gate holds (clean twin decodes)', () => {
+    const post = (
+      id: string,
+      seq: number,
+      path: string,
+      body: string,
+      ct: Record<string, string>,
+    ) => witnessed(id, seq, { method: 'POST', path, requestBody: body, requestHeaders: ct })
+    const json = { 'content-type': 'application/json' }
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    const view = sealLiveEvidenceView({
+      kind: 'witnessed_exchanges',
+      epoch,
+      custody: 'live_custody',
+      exchanges: [
+        post('clean', 1, '/api/notes', '{"owner":"alice"}', json),
+        post('coded', 2, '/api/notes', '{"owner":"alice"}', {
+          ...json,
+          'content-encoding': 'gzip',
+        }),
+        post('array', 3, '/api/notes', '[{"owner":"alice"}]', json),
+        post('opaque', 4, '/api/notes', '<owner>alice</owner>', { 'content-type': 'text/xml' }),
+        post('form-dup', 5, '/api/notes', 'owner=alice&owner=bob', form),
+        post('form-shadow', 6, '/api/notes?owner=alice', 'owner=bob', form),
+      ],
+    })
+    const clean = view.decodedOperation(refOf(view, 'clean'))
+    assert.ok(clean.ok)
+    assert.deepEqual(clean.value.args, { owner: 'alice' })
+    assert.equal(view.isUnnarrowedArgs(refOf(view, 'clean')), false)
+    for (const id of ['coded', 'array', 'opaque', 'form-dup', 'form-shadow']) {
+      assert.deepEqual(
+        view.decodedOperation(refOf(view, id)),
+        { ok: false, source: 'raw_wire', reason: 'operation_undecodable' },
+        id,
+      )
+      assert.equal(view.isUnnarrowedArgs(refOf(view, id)), true, id)
+    }
+  })
+
+  it('rawBodyText never reads an unshowable body as an empty one', () => {
+    const view = sealLiveEvidenceView({
+      kind: 'fact_exchanges',
+      epoch,
+      custody: 'live_custody',
+      exchanges: buildEvidenceFactGraph({
+        exchanges: [
+          fact('none', 1, { responseBody: undefined, responseJson: undefined }),
+          fact('ok', 2),
+        ],
+      }).exchanges,
+    })
+    assert.deepEqual(view.rawBodyText(refOf(view, 'none'), 'response'), {
+      kind: 'unobserved',
+      suffix: 'envelope_absent',
+    })
+    assert.deepEqual(view.rawBodyText(refOf(view, 'ok'), 'request'), {
+      kind: 'unobserved',
+      suffix: 'envelope_absent',
+    })
+    const ok = view.rawBodyText(refOf(view, 'ok'), 'response')
+    assert.ok(!('kind' in ok))
+    assert.equal(view.read(ok), '{"id":"item-1"}')
   })
 })

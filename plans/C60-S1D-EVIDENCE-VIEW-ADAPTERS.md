@@ -110,3 +110,16 @@ Both fixes are pinned with a clean twin, and each pin fails with its fix removed
 
 The reviewer's bypass pin is `r305-c60-s1d-review-walk-proof-reuse-public-control-fp`
 (`proof_receipt/impact:oracle_disagreement`).
+
+Third independent pass (fresh session, `claude-opus-5-5`): R1–R8 hold. Two seam gaps were found and fixed:
+
+- **C60-S1D-R9:** `decodedOperation` / `isUnnarrowedArgs` returned decoded, narrowed args where the fact-graph
+  `decodeSucceeded` gate (`decodeRequestArgsMeta`) is false: a content-coded request body, a REST JSON-array body, an
+  opaque media type, or a repeated / query-shadowing form key. A Wave 2 oracle migrating off `decodeSucceeded` would
+  have lost those rejections. Fix: such a request is `operation_undecodable` (and so unnarrowed).
+- **C60-S1D-R10:** `rawBodyText` returned `null` for a lossy, truncated or absent body alike, so a caller could read a
+  truncated control as "no marker". Fix: it returns an explicit `UnobservedFact` (`request_absent`,
+  `pre_parsed_lossy`, `envelope_absent`, `envelope_truncated`).
+
+Both are pinned with a clean twin in the `R3-05 third review` suite. The reviewer's bypass pin is
+`r305-c60-s1d-review3-content-coded-args-decode-fp` (`proof_receipt/impact:oracle_disagreement:terminal_impact_unproven`).

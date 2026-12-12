@@ -323,8 +323,11 @@ export interface EvidenceView extends EvidenceViewSeal {
     walk: WalkPresence<T>,
     vetoOn: 'present' | 'absent',
   ): boolean
-  /** Raw body text exactly as the wire carried it (response: complete envelope only); `null` = no raw text. */
-  rawBodyText(x: AttestedExchangeRef, plane: WirePlane): Attested<string> | null
+  /**
+   * Raw body text exactly as the wire carried it (response: complete envelope only). No body, a lossy or truncated
+   * body and a response-only exchange's request are explicit `UnobservedFact`s (never a falsely empty reading).
+   */
+  rawBodyText(x: AttestedExchangeRef, plane: WirePlane): Attested<string> | UnobservedFact
   /** The request's operation args are not all wire scalars, or never decoded (fail closed: unnarrowed). */
   isUnnarrowedArgs(x: AttestedExchangeRef): boolean
   /**

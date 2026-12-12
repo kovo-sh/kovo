@@ -23,6 +23,7 @@ import type {
   ExhaustiveWalkProof,
   RegisteredWireCheck,
 } from '../../../shared/brands.ts'
+import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -265,9 +266,19 @@ function decodeRequestOperation(p: Placed): DecodedRequestValue<DecodedRequest> 
   // `requestOperation` is also `null` when a multipart part or query value repeats a JSON key.
   const op = codecOperation(p.x, p.req)
   if (op === null) return decodeFailure('operation_undecodable')
-  return isObservedOperation(op)
-    ? { ok: true, source: 'raw_wire', value: op }
-    : decodeFailure('operation_opaque')
+  if (!isObservedOperation(op)) return decodeFailure('operation_opaque')
+  // R3-05: the args must decode as the fact-graph `decodeSucceeded` gate reads them. A content-coded, unframed
+  // (non-record JSON, opaque media type) or ambiguous (repeated / query-shadowing form key) body is never narrowed.
+  const argsIn = {
+    origin: p.req.origin,
+    method: p.req.method,
+    path: p.x.target,
+    headers: p.req.headers,
+    body: wireText(p.req.body),
+  }
+  if (!decodeRequestArgsMeta(argsIn, op).decodeSucceeded)
+    return decodeFailure('operation_undecodable')
+  return { ok: true, source: 'raw_wire', value: op }
 }
 
 /** One plane's raw-wire JSON; a body that repeats a key decodes to a last-wins fold, so it is contradicted. */
@@ -531,13 +542,23 @@ function sealView(
       const { settled } = mintedWalk(walk, 'foldWalkForVeto')
       return settled === null || settled === vetoOn
     },
-    rawBodyText: (handle: AttestedExchangeRef, plane: WirePlane): Attested<string> | null => {
+    // R3-05: a body the view cannot show whole is an explicit fact, never a `null` a caller could read as "no marker".
+    rawBodyText: (
+      handle: AttestedExchangeRef,
+      plane: WirePlane,
+    ): Attested<string> | UnobservedFact => {
       const p = placed(handle, 'rawBodyText')
-      if (plane === 'request') return typeof p.req?.body === 'string' ? attest(p.req.body) : null
+      if (plane === 'request') {
+        if (p.req === null) return unobserved('request_absent')
+        if (isLossy(p.req.body)) return unobserved('pre_parsed_lossy')
+        return p.req.body === null ? unobserved('envelope_absent') : attest(p.req.body)
+      }
       const body = p.x.responseBody
-      return body.kind === 'raw_wire' && assessEnvelopeCompleteness(body).kind === 'complete'
+      if (body.kind !== 'raw_wire')
+        return unobserved(body.kind === 'absent' ? 'envelope_absent' : 'pre_parsed_lossy')
+      return assessEnvelopeCompleteness(body).kind === 'complete'
         ? attest(body.text)
-        : null
+        : unobserved('envelope_truncated')
     },
     isUnnarrowedArgs: (handle: AttestedExchangeRef): boolean => {
       const decoded = decodeRequestOperation(placed(handle, 'isUnnarrowedArgs'))
