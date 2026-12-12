@@ -75,6 +75,7 @@
     "src/server/kernel/oracles/tenancy-context-swap.ts",
     "src/server/kernel/oracles/tenancy-control-audience.ts",
     "src/server/kernel/oracles/tenancy-created-id.ts",
+    "src/server/kernel/oracles/tenancy-derived-copy.ts",
     "src/server/kernel/oracles/tenancy-handle-squat.ts",
     "src/server/kernel/oracles/tenancy-handle-veto.ts",
     "src/server/kernel/oracles/tenancy-location-id.ts",
@@ -1409,6 +1410,19 @@
         "call_graph_reachable"
       ],
       "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-derived-copy.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessDerivedCopy"
+      ],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]

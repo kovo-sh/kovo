@@ -24,6 +24,13 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     missing_same_operation_denied_control: 'flash_suppliable',
     // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control.
     collection_audience_unscoped: 'flash_suppliable',
+    // C56-M7B derived_copy: an unbound derivation / O_a readback or a missing principal_a direct O_b control is a
+    // script-suppliable hop; an O_a the victim side already names is no attacker-derived copy (premise never tested).
+    derivation_source_unbound: 'flash_suppliable',
+    missing_derived_readback: 'flash_suppliable',
+    derived_object_binding_missing: 'flash_suppliable',
+    missing_direct_read_denied_control: 'flash_suppliable',
+    derived_object_victim_side: 'premise_gap',
     missing_attacker_baseline_control: 'flash_suppliable',
     missing_before_readback: 'flash_suppliable',
     missing_publicness_control: 'flash_suppliable',
