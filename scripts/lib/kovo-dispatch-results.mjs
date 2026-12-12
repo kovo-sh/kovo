@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path'
 import { HANDOFF_EXIT_CODE, HANDOFF_FILENAME } from '../dispatch-worker.mjs'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
+import { rootCauseField } from './kovo-dispatch-compact-output.mts'
 import { POOL_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import { KERNEL_REVIEW_FAILED, runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
 import {
@@ -765,8 +766,12 @@ export function formatSummary(rows, exitCode) {
   ]
   lines.push('STREAM | MODE | MODEL | NODE | EXIT | STATUS | LOG')
   for (const r of rows) {
+    const tail = String(r.tail ?? '')
+      .split('\n')
+      .filter(l => l.trim() && !l.startsWith(RESULT_MARKER) && !l.startsWith(RESCUE_MARKER))
     const status = [
       r.detail ?? statusForExit(r.exit),
+      rootCauseField({ ...r, tail: tail.join('\n') }, l => extractMergeErrorSummary(l, 1)), // 1st: clip-safe
       ...outcomeFields(r), // compact facts: merge=landed|queued|failed checks=ok|fail branch=<b> sha=<sha8>
       r.repaired ? `repaired=${r.repaired}` : '',
       r.out ? `out=${r.out}` : '',
@@ -777,13 +782,7 @@ export function formatSummary(rows, exitCode) {
     lines.push(
       `${r.stream} | ${r.mode} | ${r.model} | ${r.node ?? '-'} | ${r.exit} | ${clip(status, 320)} | ${r.log ?? '-'}`,
     )
-    if (r.exit !== 0 && r.tail) {
-      const tail = r.tail
-        .split('\n')
-        .filter(l => l.trim() && !l.startsWith(RESULT_MARKER) && !l.startsWith(RESCUE_MARKER))
-        .slice(-8)
-      for (const t of tail) lines.push(`    ${clip(t, 300)}`)
-    }
+    if (r.exit !== 0) for (const t of tail.slice(-8)) lines.push(`    ${clip(t, 300)}`)
   }
   return `${lines.join('\n')}\n`
 }
