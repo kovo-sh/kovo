@@ -118,6 +118,7 @@ function openRound() {
       exchanges,
       consoleSnapshot: () => [],
       redirectCanaryOrigins: () => new Set<string>(),
+      personaCanaries: () => [],
       scrub: (t: string) => t,
     }
   }

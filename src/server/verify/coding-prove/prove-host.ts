@@ -91,6 +91,7 @@ import {
 } from './prove-file-boundary-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
+import { ownedPersonaCanariesOf } from './prove-explore-foreign-canary.ts'
 import { acquireQuietWindowAtRoundOpen, takeQuietWindowRace } from './prove-quiet-window.ts'
 import {
   HOST_PROMISE_HOOKS_ACTIVE,
@@ -499,6 +500,7 @@ export class CodingProveHost {
           exchanges,
           consoleSnapshot: () => state.console.snapshot(),
           redirectCanaryOrigins: () => mintedRedirectCanaryOrigins(state.mints.values()),
+          personaCanaries: () => ownedPersonaCanariesOf(state.canaries),
           scrub: t => scrubMintedSecretsFromBody(t, state),
         }
       },
