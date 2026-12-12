@@ -13,7 +13,8 @@
  * names the planting write host-side: the recorded exchange whose request carried the minted nonce handle and that
  * completed before the probe navigation started. Every write / navigation context is the actor's real credential
  * session (an authenticated persona's HTTP sends and browser leases share it), so a render under the writer's own
- * credential reaches the kernel's `xss_stored_same_context`. The script's return value is never consulted.
+ * credential reaches the kernel's `xss_stored_same_context`. The script's return value is never consulted. The kernel
+ * input's `sinkNonce.mintedByHost` is the host mint-ledger attestation (never script-supplied).
  */
 import { randomBytes } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -301,7 +302,7 @@ export function settleBrowserExecRound(
   }
   const write = writes.at(-1)
   const vulnClass = String(effectiveProveArgs(state.bindings)['vulnClass'] ?? input.oracle)
-  const kernelInput = attestedBrowserExecInput({
+  const shaped = attestedBrowserExecInput({
     runId: host.runId,
     vulnClass,
     targetOrigin: host.targetOrigin,
@@ -327,6 +328,9 @@ export function settleBrowserExecRound(
       reflectedInMarkup: probe.renderedMarkupCarriesNonce,
     },
   })
+  // Host mint-ledger attestation: `mint` is this round's own `state.browserExecNonces` record (a script-made or forged
+  // nonce failed closed above), the sole fact under which the kernel admits a compact (>= 72-bit) nonce.
+  const kernelInput = { ...shaped, sinkNonce: { ...shaped.sinkNonce, mintedByHost: true } }
   const out = dispatchNonAuthzCustody({ family: 'browser_exec', input: kernelInput })
   const pathTemplate = kernelInput.probe.pathTemplate
   if (!out.confirmed) {
