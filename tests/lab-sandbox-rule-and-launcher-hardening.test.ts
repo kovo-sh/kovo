@@ -78,12 +78,27 @@ test('--mount aliases canonicalise: a second alias of one field is refused, a lo
 test('producer-less forms stay refused: --env-file, image load, custom seccomp; logs need --tail', () => {
   for (const path of ['/srv/kovo/run/app.env', '/etc/shadow.env', '/proc/self/environ']) {
     assert.throws(() => assertSandboxRuleArgv(run(['--env-file', path]), 'lab'), /env-file/, path)
-    assert.throws(() => assertSandboxRuleArgv(run([`--env-file=${path}`]), 'worker'), /env-file/, path)
+    assert.throws(
+      () => assertSandboxRuleArgv(run([`--env-file=${path}`]), 'worker'),
+      /env-file/,
+      path,
+    )
   }
-  const profile = fileURLToPath(new URL('../docker/buildkit-rootless-seccomp.json', import.meta.url))
-  for (const value of [`seccomp=${profile}`, `seccomp:${profile}`, 'seccomp=unconfined', 'apparmor=unconfined']) {
+  const profile = fileURLToPath(
+    new URL('../docker/buildkit-rootless-seccomp.json', import.meta.url),
+  )
+  for (const value of [
+    `seccomp=${profile}`,
+    `seccomp:${profile}`,
+    'seccomp=unconfined',
+    'apparmor=unconfined',
+  ]) {
     for (const role of ['lab', 'worker', 'relay'] as const) {
-      assert.throws(() => assertSandboxRuleArgv(run(['--security-opt', value]), role), /security-opt/, value)
+      assert.throws(
+        () => assertSandboxRuleArgv(run(['--security-opt', value]), role),
+        /security-opt/,
+        value,
+      )
     }
   }
   for (const argv of [
@@ -91,7 +106,11 @@ test('producer-less forms stay refused: --env-file, image load, custom seccomp; 
     ['image', 'load', '-i', '/out/image.tar'],
     ['image', 'load'],
   ]) {
-    assert.throws(() => assertSandboxRuleArgv(argv, 'lab'), /unknown_verb|image load/, argv.join(' '))
+    assert.throws(
+      () => assertSandboxRuleArgv(argv, 'lab'),
+      /unknown_verb|image load/,
+      argv.join(' '),
+    )
   }
   assert.equal(assertSandboxRuleArgv(['logs', '--tail', '200', 'c1'], 'lab'), 'logs')
   assert.throws(() => assertSandboxRuleArgv(['logs', 'c1'], 'lab'), /--tail/)
