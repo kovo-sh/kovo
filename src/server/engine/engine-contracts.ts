@@ -75,7 +75,7 @@ export interface EngineHttpResponse {
   readonly bodyText?: string
   /** True when the broker cut the body at its response-size cap (live broker transport). */
   readonly bodyTruncated?: boolean
-  /** Broker binary custody (`BrokerExchangeResult.rawResponseBodyBase64` + `bodyTruncated`); absent = none captured. */
+  /** Broker binary custody (`responseBinaryCustodyOf`); absent = none captured. */
   readonly binaryCustody?: RuntimeResponseBinaryCustody
   /** Reader-attested raw header custody (`responseHeaderCustodyOf`); absent = unattested. */
   readonly headerCustody?: RuntimeResponseHeaderCustody

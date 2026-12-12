@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import {
+  responseBinaryCustodyOf,
   responseCredentialAttestationOf,
   responseHeaderCustodyOf,
   responseWireRequestAttestationOf,
@@ -98,6 +99,7 @@ function brokerProveSend(
     })
     const headers = { ...res.respHeaders, 'x-kovo-exchange-id': exchangeId }
     const custody = {
+      ...responseBinaryCustodyOf(res),
       ...responseHeaderCustodyOf(res),
       ...responseCredentialAttestationOf(res),
       ...responseWireRequestAttestationOf(req.headers, brokerReq, res),

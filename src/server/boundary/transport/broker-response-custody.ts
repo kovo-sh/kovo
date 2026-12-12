@@ -7,6 +7,7 @@ import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import type {
+  RuntimeResponseBinaryCustody,
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -42,6 +43,19 @@ export function responseHeaderCustodyOf(res: {
       headerTruncated: res.headerTruncated === true,
     },
   }
+}
+
+/**
+ * The ONE projection of an exchange's broker binary custody onto engine / prove responses (live seam, replay retest,
+ * Gate-6 retest): spreads `binaryCustody` only when the broker preserved the raw non-UTF-8 bytes, carrying its
+ * response-ceiling cut (`truncated`). Absent stays uncaptured, so a byte-exact consumer fails closed, never reads `body`.
+ */
+export function responseBinaryCustodyOf(res: {
+  readonly rawResponseBodyBase64?: string | undefined
+  readonly bodyTruncated: boolean
+}): { readonly binaryCustody?: RuntimeResponseBinaryCustody } {
+  if (res.rawResponseBodyBase64 === undefined) return {}
+  return { binaryCustody: { bodyBase64: res.rawResponseBodyBase64, truncated: res.bodyTruncated } }
 }
 
 /**

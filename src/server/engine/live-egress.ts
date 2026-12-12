@@ -21,6 +21,7 @@ import {
   type OriginBudgetBreaker,
 } from '../boundary/transport/origin-budget-breaker.ts'
 import {
+  responseBinaryCustodyOf,
   responseCredentialAttestationOf,
   responseHeaderCustodyOf,
   responseWireRequestAttestationOf,
@@ -724,14 +725,7 @@ function recordV9Exchange(
         headers: res.respHeaders,
         bodyText: stripNamedSecrets(res.body, secrets),
         bodyTruncated: res.bodyTruncated,
-        ...(res.rawResponseBodyBase64 !== undefined
-          ? {
-              binaryCustody: {
-                bodyBase64: res.rawResponseBodyBase64,
-                truncated: res.bodyTruncated,
-              },
-            }
-          : {}),
+        ...responseBinaryCustodyOf(res),
         ...responseHeaderCustodyOf(res),
         ...responseCredentialAttestationOf(res),
         ...responseWireRequestAttestationOf(req.headers, sent, res),

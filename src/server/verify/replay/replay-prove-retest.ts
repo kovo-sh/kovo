@@ -10,6 +10,7 @@ import { httpMethods, type HttpMethod } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import {
+  responseBinaryCustodyOf,
   responseCredentialAttestationOf,
   responseHeaderCustodyOf,
   responseWireRequestAttestationOf,
@@ -147,6 +148,7 @@ function brokerProveSend(
         status: res.status,
         headers: { ...res.respHeaders, [EXCHANGE_ID_HEADER]: exchangeId },
         body: res.body,
+        ...responseBinaryCustodyOf(res),
         ...responseHeaderCustodyOf(res),
         ...responseCredentialAttestationOf(res),
         ...responseWireRequestAttestationOf(req.headers, brokerReq, res),
