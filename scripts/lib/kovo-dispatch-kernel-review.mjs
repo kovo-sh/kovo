@@ -15,7 +15,9 @@
  *   3. `check-kernel-review.ts --base main` (range) AND `--fail-on-pending` (backlog) must both pass.
  *   4. Train parity (BEFORE `KERNEL_REVIEW_PASS` and before the caller's pre-enqueue-check): this module's own
  *      `train-parity` child CLI runs the merge train's `trainKernelReview()` (merge-train-kernel-review.mts)
- *      on the exact train `special` list. A gap logs `KERNEL_REVIEW_COVERAGE_GAP job=<id> missing=<files>`,
+ *      on the exact train `special` list, re-derived from the reviewed head's NET `main...HEAD` diff (a path a
+ *      review round reverted to merge-base bytes logs `KERNEL_REVIEW_NET_ZERO` and needs no coverage). A gap
+ *      logs `KERNEL_REVIEW_COVERAGE_GAP job=<id> missing=<files>`,
  *      runs ONE focused follow-up review naming those files, re-runs the gates + parity, then fails closed.
  *   The kernel lane is every changed `scripts/kernel-manifest.json` entry ∪ `src/server/kernel/**` ∪ the
  *   manifest itself; the reviewer prompt numbers every one of them (no truncation).
@@ -386,9 +388,23 @@ function parityVerdictNote(stdout) {
 /**
  * Merge-train parity for the reviewed head: null when `trainKernelReview()` passes on the exact train `special`
  * list, else `{ missing, note }` (`missing` = lane paths the verdict names; every lane path when it names none).
+ * The lane is re-derived from the reviewed head's NET diff (`main...HEAD` in the branch worktree, the same
+ * merge-base range the checker reads): a path a review / revision round reverted to its merge-base bytes is not
+ * in that diff and needs no coverage, while any path with a non-zero net diff (including one a round added)
+ * stays required. An unreadable diff fails closed with the pre-review lane as `missing`.
  */
-function trainParityGap(job, kernelFiles, { spawnSync, opts }) {
-  const special = kernelFiles.filter(isTrainSpecialPath)
+function trainParityGap(job, kernelFiles, kernel, { say, spawnSync, opts }) {
+  const changed = branchChangedFiles(job.localWorktree, 'HEAD', { spawnSync })
+  if (!changed)
+    return {
+      missing: kernelFiles,
+      note: `cannot diff ${KERNEL_REVIEW_BASE}...HEAD for train parity`,
+    }
+  const lane = kernelLaneFilesTouched(changed, kernel)
+  const netZero = kernelFiles.filter(f => !lane.includes(f))
+  if (netZero.length)
+    say(`[kovo-dispatch] KERNEL_REVIEW_NET_ZERO job=${job.stream} dropped=${netZero.join(',')}`)
+  const special = lane.filter(isTrainSpecialPath)
   const argv = buildTrainParityArgv({ worktree: job.localWorktree, special })
   const r = spawnSync(process.execPath, argv, opts)
   if (r.status === 0) return null
@@ -399,8 +415,8 @@ function trainParityGap(job, kernelFiles, { spawnSync, opts }) {
     note = `unparseable verdict (${err?.message ?? err})`
   }
   note ??= `${TRAIN_PARITY_CMD} exit=${r.status ?? 'signal'}: ${tail(r)}`
-  const named = kernelFiles.filter(f => note.includes(f))
-  return { missing: named.length ? named : kernelFiles, note }
+  const named = lane.filter(f => note.includes(f))
+  return { missing: named.length ? named : lane.length ? lane : kernelFiles, note }
 }
 
 /** One dispatch-worker session on the branch worktree, placed like a coding worker (POST-JOB-PLACEMENT). */
@@ -629,13 +645,13 @@ export function runKernelReviewChain(job, deps) {
     if (failure) return fail(failure)
   }
   // Train parity BEFORE KERNEL_REVIEW_PASS (and so before the caller's pre-enqueue-check).
-  const gap = trainParityGap(job, kernelFiles, { spawnSync, opts })
+  const gap = trainParityGap(job, kernelFiles, kernel, { say, spawnSync, opts })
   if (gap) {
     const missing = gap.missing.join(',')
     say(`[kovo-dispatch] ${KERNEL_REVIEW_COVERAGE_GAP} job=${job.stream} missing=${missing}`)
     const failure = review(gap)
     if (failure) return fail(`${KERNEL_REVIEW_COVERAGE_GAP} follow-up review: ${failure}`)
-    const still = trainParityGap(job, kernelFiles, { spawnSync, opts })
+    const still = trainParityGap(job, kernelFiles, kernel, { say, spawnSync, opts })
     if (still)
       return fail(
         `${KERNEL_REVIEW_COVERAGE_GAP} missing=${still.missing.join(',')} after the follow-up review: ${still.note}`,

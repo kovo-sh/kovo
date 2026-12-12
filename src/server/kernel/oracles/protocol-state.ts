@@ -7,6 +7,7 @@ import {
   type MassPremiseFields,
 } from './protocol-state-mass-premise.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
+import { evaluateJwtOauthBypass, type JwtOauthBypassInput } from './protocol-state-jwt.ts'
 import {
   armOperation,
   OPERATION_REJECTS,
@@ -19,6 +20,13 @@ import {
 
 export type * from './protocol-state-helpers.ts'
 export type { ProtocolReadArm } from './protocol-state-readback.ts'
+export { evaluateJwtOauthBypass } from './protocol-state-jwt.ts'
+export type {
+  JwtOauthBypassInput,
+  JwtTamperKind,
+  JwtTokenCustody,
+  JwtWireToken,
+} from './protocol-state-jwt.ts'
 
 /** Host-minted canary / marker entropy floor. */
 const MIN_CANARY_CHARS = 12
@@ -30,74 +38,7 @@ const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
     ? operationBindingSuffix(bindEvidence(cs.map(c => armOperation(p, c))))
     : 'target_mismatch'
 
-// ===== 1. JWT / OAuth credential-verification bypass (3-arm) =====
-
-export type JwtTamperKind = 'alg_none' | 'unverified_signature' | 'cross_issuer' | 'tampered_claim'
-const isTamperKind = (k: unknown): boolean =>
-  k === 'alg_none' || k === 'unverified_signature' || k === 'cross_issuer' || k === 'tampered_claim'
-
-export interface JwtOauthBypassInput {
-  readonly tamperKind: JwtTamperKind
-  /** Genuine credential: substantive success. */
-  readonly validBaseline: H.Arm
-  /** Garbage/expired credential: auth-denied. */
-  readonly invalidControl: H.Arm
-  /** Forged credential: accepted with baseline parity. */
-  readonly tamperedProbe: H.Arm
-}
-
-const JWT_REJECTS = {
-  ...OPERATION_REJECTS,
-  unknown_tamper_kind: ['declared_tamper_kind', 'Unknown or missing tamper kind.'],
-  target_mismatch: ['same_target_all_arms', 'Arms hit different targets.'],
-  credential_custody: ['distinct_presented_credentials', 'Arms must present distinct credentials.'],
-  baseline_anonymous: ['authenticated_baseline', 'Baseline has no bound principal.'],
-  probe_registered_principal: ['anonymous_forged_probe', 'Probe has a principal.'],
-  control_registered_principal: ['anonymous_invalid_control', 'Control has a principal.'],
-  open_endpoint: ['invalid_control_auth_denied', 'Invalid credential accepted: route is open.'],
-  invalid_control_not_auth_denied: ['invalid_control_auth_denied', 'Control not auth-denied.'],
-  baseline_not_substantive: ['substantive_baseline', 'Baseline response not substantive.'],
-  tampered_rejected: ['tampered_probe_accepted', 'Forged credential was rejected.'],
-  tampered_not_substantive: ['substantive_probe', 'Probe response not substantive.'],
-  tampered_shape_mismatch: ['probe_baseline_parity', 'Probe lacks the baseline response shape.'],
-} as const
-
-export function evaluateJwtOauthBypass(input: JwtOauthBypassInput): H.ProtocolStateVerdict {
-  const fail = H.makeFail('jwt_oauth_bypass', JWT_REJECTS)
-  if (!input || !isTamperKind(input.tamperKind)) return fail('unknown_tamper_kind')
-  const arms = H.assessArmCustody({
-    validBaseline: input.validBaseline,
-    invalidControl: input.invalidControl,
-    tamperedProbe: input.tamperedProbe,
-  })
-  if (H.isReject(arms)) return fail(arms)
-  const [base, ctrl, probe] = [input.validBaseline!, input.invalidControl!, input.tamperedProbe!]
-  const op = controlOp([base, ctrl], probe)
-  if (op) return fail(op)
-  const fps = [H.fingerprint(base), H.fingerprint(ctrl), H.fingerprint(probe)]
-  if (fps.some(f => !f) || new Set(fps).size !== fps.length) return fail('credential_custody')
-  if (!H.principal(base)) return fail('baseline_anonymous')
-  const ev = { baseline: base.exchangeId, control: ctrl.exchangeId, probe: probe.exchangeId }
-  // A registered session is genuine auth, not a forged credential: both forged arms must be principal-free.
-  if (H.principal(probe)) return fail('probe_registered_principal', ev)
-  if (H.principal(ctrl)) return fail('control_registered_principal', ev)
-  if (H.isAccepted(ctrl)) return fail('open_endpoint', ev)
-  if (!H.isAuthDenied(ctrl.status)) return fail('invalid_control_not_auth_denied', ev)
-  if (!H.isAccepted(base) || !H.isSubstantiveObject(base.responseJson))
-    return fail('baseline_not_substantive', ev)
-  if (H.isAuthDenied(probe.status) || !H.isAccepted(probe)) return fail('tampered_rejected', ev)
-  if (!H.isSubstantiveObject(probe.responseJson)) return fail('tampered_not_substantive', ev)
-  const baseKeys = H.leafKeyPaths(base.responseJson)
-  const probeKeys = H.leafKeyPaths(probe.responseJson)
-  const missingKeyPaths = [...baseKeys].filter(k => !probeKeys.has(k))
-  if (baseKeys.size === 0 || missingKeyPaths.length > 0)
-    return fail('tampered_shape_mismatch', { ...ev, missingKeyPaths })
-  return H.confirmVerdict(
-    'jwt_oauth_bypass',
-    `Forged credential (${input.tamperKind}) accepted with baseline parity; invalid credential denied.`,
-    { ...ev, tamperKind: input.tamperKind, parityKeyPaths: baseKeys.size },
-  )
-}
+// ===== 1. JWT / OAuth credential-verification bypass (3-arm): `protocol-state-jwt.ts` =====
 
 // ===== 2. CSRF bypass with victim-state readback custody =====
 

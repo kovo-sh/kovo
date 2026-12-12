@@ -93,6 +93,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
+import { ensureOwnerReadback } from './prove-host-owner-readback.ts'
 import {
   originQuiesceInputOf,
   proveOriginQuiesceWindow,
@@ -279,6 +280,8 @@ async function settleTenancy(
   if (beforeReadBasis === 'canary') core.onCounter?.('coding_prove.before_read.canary_matched')
   if (beforeReadBasis === 'create_reanchored')
     core.onCounter?.('coding_prove.tenancy.before_read_anchored')
+  // Owner view of the probe's exact safe read for the sanitized-subset veto (picked after the readbacks: never afterRead).
+  await ensureOwnerReadback(core, state, probe, { mode, owner: victimSetup })
   const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
   const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = state.exchanges.filter(
