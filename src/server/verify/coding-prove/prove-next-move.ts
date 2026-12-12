@@ -21,10 +21,7 @@
  */
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../run-status.ts'
-import {
-  VERIFY_PAYLOAD_MAX_LEAF_DEPTH,
-  WITNESS_RESPONSE_MAX_JSON_LEAVES,
-} from '../../run-safety-budgets.ts'
+import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../../run-safety-budgets.ts'
 import { classifyKernelRejectCode, isKernelRefutation } from '../leads/reject-lattice.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { PUBLIC_ANCHOR_PIVOT, type VisibilityLeaf, wrongOraclePivotOf } from './prove-wire-diff.ts'
@@ -311,14 +308,13 @@ const renderStatePath = (path: readonly string[]): string =>
 
 /**
  * Numeric leaf paths of the readbacks' parsed JSON (paths only, never values), walked to the registered payload leaf
- * depth and leaf-count ceilings; `truncated` reports a walk the ceilings cut short.
+ * depth (the parsed body is already bounded by the broker's response body ceiling); `truncated` reports a subtree the
+ * depth ceiling cut short.
  */
 function numericLeafPathsOf(docs: readonly unknown[]): { paths: string[]; truncated: boolean } {
   const paths = new Set<string>()
-  let visited = 0
   let truncated = false
   const walk = (v: unknown, path: readonly string[]): void => {
-    if (truncated) return
     if (typeof v === 'number') {
       if (Number.isFinite(v) && path.length > 0) paths.add(renderStatePath(path))
       return
@@ -328,13 +324,7 @@ function numericLeafPathsOf(docs: readonly unknown[]): { paths: string[]; trunca
       truncated = true
       return
     }
-    for (const [k, child] of Object.entries(v)) {
-      if (++visited > WITNESS_RESPONSE_MAX_JSON_LEAVES) {
-        truncated = true
-        return
-      }
-      walk(child, [...path, k])
-    }
+    for (const [k, child] of Object.entries(v)) walk(child, [...path, k])
   }
   for (const doc of docs) walk(doc, [])
   return { paths: [...paths], truncated }
@@ -355,7 +345,7 @@ function stateReadbackMoveOf(code: string, round: ProveNextMoveRound | undefined
         'value as a JSON GET tagged beforeRead before and afterRead after each burst, then re-run',
     )
   const { paths, truncated } = numericLeafPathsOf(readbacks.map(e => e.responseJson))
-  const cut = truncated ? ' (leaf walk truncated at its registered ceiling)' : ''
+  const cut = truncated ? ' (subtrees past the registered leaf depth were not walked)' : ''
   if (paths.length === 0)
     return move(
       'evidence_gap',
