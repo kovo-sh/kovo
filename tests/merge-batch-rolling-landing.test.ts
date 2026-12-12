@@ -144,7 +144,7 @@ async function run(
           kernelReview: () => ({ ok: true }),
           landingChecks: async () => ({ ok: true }),
           skipSync: true,
-          rerunOnBase: async () => ({ ok: true, failedCases: {}, error: '' }),
+          rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
           pickSoloFanoutHosts: async () => ['w1', 'w2', 'w3'],
           pickBisectHosts: async () => ['w1', 'w2'],
           ...deps,

@@ -13,7 +13,6 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { createHostVerifiedExchangeWitness } from '../../kernel/index.ts'
 import { evaluateAuthStateMachineOracle } from '../../kernel/oracles/auth-state-machine.ts'
 import type {
@@ -48,6 +47,11 @@ import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
+import {
+  roundFactExchanges,
+  roundMintedCanaries,
+  settleIdentityBindingRound,
+} from './prove-identity-binding-settlement.ts'
 
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -191,6 +195,10 @@ export function settleAuthStateMachine(
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const control = roleArmOf(state, input, 'control')
   const transition = roleArmOf(state, input, 'probe')
+  // C55-K2: a victim canary sent by another persona than the readback's makes this an identity-binding round.
+  const arms = { probe: transition, afterRead: readback }
+  const identityBinding = settleIdentityBindingRound(core, state, arms, pathTemplate)
+  if (identityBinding !== null) return identityBinding
   if (
     !baseline ||
     !control ||
@@ -219,26 +227,11 @@ export function settleAuthStateMachine(
       'auth_state_machine',
     )
   }
-  const factLog = evidenceFactLog(core.evidence)
-  const rawExchanges: RawFactExchangeInput[] = state.exchanges.map(ex => {
-    const fact = factLog?.getExchange(ex.exchangeId)
-    return {
-      exchangeId: ex.exchangeId,
-      seq: ex.seq,
-      origin: ex.origin,
-      method: ex.method,
-      pathAndQuery: ex.pathAndQuery,
-      actorPersona: ex.actorPersona,
-      status: ex.status,
-      requestHeaders: fact ? { ...fact.requestHeaders } : ex.requestHeaders,
-      requestBody: fact?.rawRequestBody ?? ex.requestBody ?? null,
-      responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
-      responseBody: fact?.rawResponseBody ?? ex.responseBody,
-      ...roundHostOrder(state, ex.exchangeId),
-    }
-  })
   const verdict = evaluateAuthStateMachineOracle({
-    graph: buildEvidenceFactGraph({ exchanges: rawExchanges }),
+    graph: buildEvidenceFactGraph({
+      exchanges: roundFactExchanges(core, state),
+      mintedCanaries: roundMintedCanaries(state),
+    }),
     claim: {
       attackerPrincipal: baseline.actorPersona,
       baselineExchangeId: baseline.exchangeId,

@@ -5,8 +5,9 @@
  * need a low-privilege writer). Sync, zero-I/O, no clock/randomness/regex. Prototype pollution is exempt (its
  * proof is structural: a host-minted canary under a prototype segment).
  */
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
 import type { HostCanaryMintRecord } from './tenancy-canary.ts'
 import { isValidBaselineObjectId } from './tenancy-secondary-fk.ts'
 import { isNamedTenant, normStr } from './tenancy-visibility.ts'
@@ -151,7 +152,7 @@ export function templateMatches(template: string, path: string): boolean {
 }
 
 type WireArm = H.ProtocolExchange & { readonly requestHeaders?: Readonly<Record<string, string>> }
-/** Decoded logical operation of an arm (multiplexed transports carry `#<opId>`); shared with the readback views. */
+/** Codec decode of an arm (route / batch parity and the settlement opId hint); identity reads `observedOp`. */
 export const decodeOp = (ex: WireArm) =>
   decodeProtocolRequest({
     origin: ex.origin,
@@ -160,6 +161,21 @@ export const decodeOp = (ex: WireArm) =>
     headers: ex.requestHeaders ?? {},
     body: ex.requestJson,
   })
+/**
+ * C60-S5: the observed decoded operation of an arm, shared with the readback views (multiplexed transports carry
+ * `#<opId>`). `null` = unobserved, fail closed: a JSON carrier repeats a decoded key (the codec folds last-wins while a
+ * first-wins server may act on the shadowed operation or field) or the codec returned a sentinel opId.
+ */
+export function observedOp(ex: WireArm): DecodedRequest | null {
+  const d = requestOperation({
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    requestHeaders: ex.requestHeaders ?? null,
+    requestBody: ex.requestJson,
+  })
+  return isObservedOperation(d) ? d : null
+}
 /** Path-addressed transports bind by template; every other transport shares a path and needs the exact `opId`. */
 const PATH_BOUND: ReadonlySet<string> = new Set(['rest', 'trpc'])
 
@@ -224,7 +240,8 @@ export function assessMassPremise(
   const req = (a: WireArm) => ({ ...a, requestBody: a.requestJson })
   if (!bindEvidence([operationRequirement(req(probe), req(ctx.arms[1]!))]).bound)
     return 'twin_operation_mismatch'
-  const op = decodeOp(probe)
+  const [op, twinOp] = [observedOp(probe), observedOp(ctx.arms[1]!)]
+  if (!op || !twinOp || op.operationKey !== twinOp.operationKey) return 'twin_operation_mismatch'
   if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId)
     return 'restricted_premise_unbound'
   // R3-05 review: only an explicit schema `readOnly` is role-independent; a closed-DTO omission documents the input

@@ -4,10 +4,12 @@
  * host holds concrete `fix:` lines; every other rejection names what the facts say about the target or environment.
  *
  *   - `fix_script`            the host derived concrete script corrections (the `fix:` lines, or a host-derived
- *                             correction: the numeric leaf paths a missed `statePath` could name, or an entitlement
- *                             witness the round recorded AFTER its probe)
+ *                             correction: the numeric leaf paths a missed `statePath` could name, an entitlement
+ *                             witness the round recorded AFTER its probe, or the closed per-code step a
+ *                             `flash_suppliable` missing-control reject names)
  *   - `wrong_oracle_pivot`    the kernel's publicness veto fired, or no oracle covers the attempt's class
- *   - `retry_unchanged`       transient / host-resuppliable window (throttling, tainted window, rebindable control)
+ *   - `retry_unchanged`       transient window only (throttling, a tainted / unquiesced window, interleaved timing);
+ *                             any other `flash_suppliable` reject is a script gap an unchanged re-run repeats
  *   - `environment_blocked`   host glue or the safety gate held the round (no kernel verdict on the target), or a
  *                             run-wide grant already seats the shared persona pair (a re-anchor repeats the veto)
  *   - `target_enforced_pivot` the probe was denied (401 / 403 / 404): the target enforces this operation
@@ -25,6 +27,7 @@ import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../../run-safety-budgets.ts'
 import { classifyKernelRejectCode, isKernelRefutation } from '../leads/reject-lattice.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import type { ProveSettlementKind } from './oracle-spec-registry.ts'
+import { objectBindingRepairOf } from './prove-object-binding-facts.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { PUBLIC_ANCHOR_PIVOT, type VisibilityLeaf, wrongOraclePivotOf } from './prove-wire-diff.ts'
 
@@ -86,6 +89,26 @@ const TRANSIENT_GLUE_CODES: ReadonlySet<string> = new Set(['throttled_429', 'thr
  * anchor. A plain unchanged re-run would trip the same grant again, so these coach a re-anchor instead.
  */
 const REANCHORABLE_SETUP_CODES: ReadonlySet<string> = new Set(['intervening_share_or_grant'])
+
+/**
+ * Lattice `flash_suppliable` rejects that are scheduling artifacts of the proof WINDOW (a sibling worker's mutations, an
+ * unquiesced origin / uncertain epoch, an inconclusive anonymous window, a burst that did not overlap): the same script
+ * may settle in a fresh window. Every other `flash_suppliable` code names a control / step the SCRIPT did not supply,
+ * which an unchanged re-run repeats identically.
+ */
+const WINDOW_SCHEDULING_CODES: ReadonlySet<string> = new Set([
+  'anon_window_tainted',
+  'anon_control_inconclusive',
+  'origin_unquiesced',
+  'origin_quiesce_uncertain_epoch',
+  'foreign_mutations_in_window',
+  'foreign_activity_in_window',
+  'stale_generation_evidence',
+  'intervening_mutation',
+  'intervening_mutations_not_excluded',
+  'burst_not_concurrent',
+  'twin_windows_interleave',
+])
 
 /**
  * Kernel rejects where the host OBSERVED partial positive evidence the kernel could not bind into a proof: outbound
@@ -363,10 +386,7 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
           ),
         )
       }
-      return move(
-        'retry_unchanged',
-        `${code} is host-resuppliable; re-run the same script unchanged`,
-      )
+      return flashSuppliableMoveOf(code, c, facts)
     case 'glue':
       return TRANSIENT_GLUE_CODES.has(c)
         ? move('retry_unchanged', `${code} is transient; re-run the same script unchanged`)
@@ -386,10 +406,18 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
         facts,
         isKernelRefutation(code) ? refutationMoveOf(code, facts) : evidenceGap(code, cls),
       )
+    case 'unseedable_custody': {
+      const repair = objectBindingRepairOf(c)
+      return deniedOr(
+        facts,
+        repair === undefined
+          ? evidenceGap(code, cls)
+          : move('evidence_gap', `${code}: ${repair}, then re-run`),
+      )
+    }
     case 'inconclusive':
     case 'integrity':
     case 'premise_gap':
-    case 'unseedable_custody':
       return deniedOr(facts, evidenceGap(code, cls))
     default:
       return assertNever(cls, 'LeadRejectClass')
@@ -458,6 +486,61 @@ const DENIAL_WITNESS_COUNT_RE = /\bdenialWitnessCount=(\d+)/
 const ADD_PRIVILEGED_CONTROL =
   "add a role:'privilegedControl' step: the probe's exact request sent by a strictly outranking same-tenant " +
   `persona and answered 2xx, in the order ${PRIVILEGED_CONTROL_ORDER}`
+/** `temporal_revocation` order of the bracketing effect reads around the revocation (kernel `sentAfter` chain). */
+const REVOCATION_EFFECT_ORDER =
+  'baselineAuthRead -> effectBefore -> revocationEvent -> effectAfter -> postRevokeReplay'
+
+/**
+ * Closed per-code script steps of `flash_suppliable` missing-control rejects (code-keyed, never reason text): the
+ * kernel names the exact control it lacks, so the verdict is `fix_script` with that step, never an unchanged re-run.
+ */
+const FLASH_SUPPLIABLE_STEPS: Readonly<Record<string, string>> = Object.freeze({
+  revocation_effect_unwitnessed:
+    'the revocation has no witnessed effect; add two identical reads of ONE surface other than the baseline ' +
+    "(same origin, a read method, the revoked credential and identical credential headers): role:'effectBefore' " +
+    "answered 2xx before the role:'revocationEvent' and role:'effectAfter' after it, answered 401 (403 / 404 for " +
+    `grant_revoke / share_revoke), in the order ${REVOCATION_EFFECT_ORDER}`,
+  grant_witness_missing:
+    "a grant / share revocation needs its grant witnesses; add role:'preGrantControl' (the baseline request, same " +
+    "credential, refused 403 / 404 before the grant) and role:'grantEvent' (the revoker's own grant of that " +
+    'resource), in the order preGrantControl -> grantEvent -> baselineAuthRead',
+  anon_control_invalid:
+    "the role:'anonControl' must be an anonymous (no credential) read of the exact baseline surface; resend it " +
+    'without credentials on the same method, origin and path as the baseline read',
+  missing_before_readback:
+    "add a role:'beforeRead' read of the exact object the probe targets (the same request the role:'afterRead' " +
+    'readback sends), sent after the victim setup and before the probe',
+  missing_privileged_control: ADD_PRIVILEGED_CONTROL,
+})
+
+/** `flash_suppliable` next move: a window artifact retries; a named step is a fix; any other code is a script gap. */
+function flashSuppliableMoveOf(code: string, c: string, facts: ProveNextMoveFacts): ProveNextMove {
+  if (WINDOW_SCHEDULING_CODES.has(c))
+    return move(
+      'retry_unchanged',
+      `${code} is a proof-window scheduling artifact; re-run the same script unchanged`,
+    )
+  const step = Object.hasOwn(FLASH_SUPPLIABLE_STEPS, c)
+    ? FLASH_SUPPLIABLE_STEPS[c]
+    : objectBindingRepairOf(c)
+  if (step !== undefined)
+    return deniedOr(
+      facts,
+      move(
+        'fix_script',
+        `${code}: ${step}, then re-run (an unchanged re-run is refused identically)`,
+      ),
+    )
+  return deniedOr(
+    facts,
+    move(
+      'evidence_gap',
+      `${code}: the kernel lacks a control / step the script did not supply, so an unchanged re-run is refused ` +
+        'identically; read the kernel hint above for the missing control, add that exact step, then re-run',
+    ),
+  )
+}
+
 /** The live-denial witness the host ledger records (the dynamic premise source). */
 const ADD_DENIAL_WITNESS =
   'record a live denial witness: send a request the target denies (401 / 403) to the probe persona while an ' +

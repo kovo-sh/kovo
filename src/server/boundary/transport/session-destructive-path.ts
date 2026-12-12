@@ -29,6 +29,11 @@ import {
  * stay denied for every session. Admission sees only the DECLARED isolation (no minted custody yet) and judges the path
  * shape; the exchange stage re-judges every wire hop with the EFFECTIVE minted custody (a failed isolated mint falls
  * back to the shared persona headers, which stays denied).
+ *
+ * Credential rotation changes the ACCOUNT credential, not one session: an isolated session shares its persona's
+ * password / factor, so rotating from it still bricks the shared persona. The C56 M10a `credential_rotation` step-up
+ * effect is admissible only on a dedicated rotatable persona; until the host carries that persona attribute, every
+ * scan persona (shared or isolated session) stays denied here.
  */
 export { isLogoutPath } from './session-destructive-vocabulary.ts'
 

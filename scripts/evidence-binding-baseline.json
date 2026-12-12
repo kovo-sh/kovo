@@ -13,6 +13,7 @@
     "src/server/kernel/oracles/flow-canary.ts::verifySignedOobCustodyToken": "Token integrity only: HMAC over run, probe and origin plus time window and replay set; selects nothing.",
     "src/server/kernel/oracles/header-contract.ts::evaluateCorsCredentialedRead": "Caller-named anon control bound by exchangeSurface equality (origin, operation, path, body); cycle file, C-BIND-2-LEAF-PRIMITIVE.",
     "src/server/kernel/oracles/header-contract.ts::evaluateOpenRedirect": "Caller-named control bound to the variant request (origin, method, path, query, body leaves, headers) up to the canary slot; round transcript write/carrier scan (BH71). (1 raw selection exempt)",
+    "src/server/kernel/oracles/identity-binding.ts::identityDisplaced": "Victim-self witness, not a citation: the mint (PUT / PATCH) and R address one selector-free REST target; methods differ by design. (1 raw selection exempt)",
     "src/server/kernel/oracles/intra-tenant-rbac-premises.ts::validateServerPageGate": "Page witnesses bind via pageAddressesProbe (REST page, origin) + bindEvidence operation (BH86); the contradicting-success scan only vetoes. (1 raw selection exempt)",
     "src/server/kernel/oracles/signed-url-upload-policy.ts::evaluateSignedUrlUploadPolicy": "Checks one mint exchange against handler facts; everything scanned is inside that exchange; nothing is cited.",
     "src/server/kernel/oracles/temporal-revocation.ts::evaluateTemporalRevocation": "Arms bound by exchangeSurface, credential fingerprint, origin and seq bracketing; cycle file, C-BIND-2-LEAF-PRIMITIVE.",

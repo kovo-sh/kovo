@@ -17,9 +17,15 @@
  *     identical variant copies an edge turned away (anything else could have stored the target). An unsafe-method variant
  *     must also be what a cross-site HTML form submits: a credential-free POST with a form body, a cross-site (or
  *     `null`) `Origin` and no anti-forgery or other non-form header (otherwise it is only a self-redirect).
+ *     Stored shape (variant never carried the canary): the round is the GET trigger as control, ONE canary-carrying write,
+ *     then the identical trigger as variant, by a principal sharing no session (cookie / credential) with the writer.
+ *     Writer privilege is not host-declared here, so only a wire-attested credential-free anonymous write counts.
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
-import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
+import {
+  ANTI_FORGERY_HEADER_NAMES,
+  isNonCredentialShapingHeader,
+} from '../../core/http/credential-headers.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import {
   anonControlInconclusive,
@@ -598,27 +604,149 @@ const sameRecord = (a: WitnessedWireExchange, b: WitnessedWireExchange): boolean
   requestKey(a) !== null &&
   requestKey(a) === requestKey(b)
 
-/** The round transcript is the two arms (matched by id and request content) plus earlier byte-identical variant copies an
- * edge turned away: any other exchange may have stored the target in some encoding, so no decoder is trusted for it. */
-function transcriptError(input: OpenRedirectInput): string | null {
-  const t: unknown = input.transcript
+/** The round transcript is the two arms (matched by id and request content), the returned other exchanges, and earlier
+ * byte-identical copies of the variant or of a lone other exchange an edge turned away. Any other exchange may have stored
+ * the target in some encoding, so no decoder is trusted for it: the reflected shape admits none, the stored shape one. */
+function roundExtras(input: OpenRedirectInput): WitnessedWireExchange[] | string {
+  const t: unknown = input.transcript,
+    v = input.variantProbe,
+    extras: WitnessedWireExchange[] = [],
+    retries: WitnessedWireExchange[] = []
   let arms = 0
   if (!Array.isArray(t)) return 'redirect_transcript_missing_arms'
   for (const e of t as WitnessedWireExchange[]) {
-    if (sameRecord(e, input.variantProbe)) arms |= 1
+    if (sameRecord(e, v)) arms |= 1
     else if (sameRecord(e, input.benignControl)) arms |= 2
     // Arm-equal entries add nothing to the validated arms; anything else must itself be host-witnessed.
     else if (witnessedExchangeError(e, 'redirect_transcript'))
       return 'redirect_transcript_unwitnessed'
-    // An earlier byte-identical variant copy turned away for retry (throttled / 5xx with Retry-After, no cookie set).
-    else if (
-      e.seq >= input.variantProbe.seq ||
-      requestKey(e) !== requestKey(input.variantProbe) ||
-      !turnedAway(e)
-    )
-      return 'redirect_round_exchange_outside_arms'
+    // A throttled / 5xx with Retry-After, no cookie set: only ever an earlier copy turned away for retry.
+    else (turnedAway(e) ? retries : extras).push(e)
   }
-  return arms === 3 ? null : 'redirect_transcript_missing_arms'
+  const copyOf = (e: WitnessedWireExchange, a: WitnessedWireExchange | undefined) =>
+    !!a && e.seq < a.seq && requestKey(e) !== null && requestKey(e) === requestKey(a)
+  if (extras.length > 1 || !retries.every(e => copyOf(e, v) || copyOf(e, extras[0])))
+    return 'redirect_round_exchange_outside_arms'
+  return arms === 3 ? extras : 'redirect_transcript_missing_arms'
+}
+
+const who = (e: WitnessedWireExchange): string => (isAnonymousExchange(e) ? '' : e.principal.trim())
+const fingerprint = (e: WitnessedWireExchange): string =>
+  String(e.credentialFingerprint ?? '').trim()
+/** Trigger request identity minus volatile transport headers; `null` when the header set is unreadable. */
+const triggerKey = (e: WitnessedWireExchange): string | null => {
+  const h = headerSlots(e)
+  return (
+    h &&
+    JSON.stringify([
+      e.origin,
+      e.method,
+      e.path,
+      who(e),
+      fingerprint(e),
+      e.requestBody ?? '',
+      [...h].sort(),
+    ])
+  )
+}
+
+/** Values a request may bind a session with, in any slot (apps read a session id from a cookie, a header, a query or
+ * `;jsessionid=` path parameter or the body alike): cookie values, non-shaping header words past a leading auth scheme
+ * (anti-forgery tokens are session-bound), query / path-parameter values, body leaves, and with `jar` the response's
+ * `Set-Cookie` values. Case-folded; `null` when the header set or body is unreadable. */
+function sessionValues(e: WitnessedWireExchange, jar: boolean): Set<string> | null {
+  const slots = headerSlots(e),
+    body = bodyPairs(e),
+    out = new Set<string>()
+  if (!slots || !body) return null
+  const shaping = (h: string) =>
+    isNonCredentialShapingHeader(h) && !ANTI_FORGERY_HEADER_NAMES.includes(h)
+  for (const [k, l] of slots)
+    if (!(k.startsWith('hdr:') && shaping(k.slice(4))))
+      for (const x of l) {
+        const words = x.split(/[\s,]+/).filter(Boolean)
+        for (const y of words.length > 1 ? words.slice(1) : words) out.add(y)
+      }
+  const pathParams = e.path
+    .split('?')[0]!
+    .split('/')
+    .flatMap(s => s.split(';').slice(1))
+    .map(p => p.slice(p.indexOf('=') + 1))
+  for (const x of pathParams) out.add(decodeLoose(x, () => {}) ?? x)
+  for (const [, x] of [...queryPairs(e), ...body]) out.add(x!)
+  if (jar)
+    for (const l of extractWireLeafSet({ headers: e.responseHeaders ?? null }).leaves)
+      if (l.format === 'cookie') out.add(l.value)
+  return new Set([...out].map(x => x.trim().toLowerCase()).filter(Boolean))
+}
+
+/** The write and the trigger may share client state: one principal (or both anonymous), one credential binding, or a
+ * non-empty session value (`sessionValues`, the write's `Set-Cookie` included) both requests carry in any slots. An
+ * unreadable header set or body counts as shared. */
+function sharesSession(w: WitnessedWireExchange, v: WitnessedWireExchange): boolean {
+  const ws = sessionValues(w, true),
+    vs = sessionValues(v, false)
+  return (
+    !ws ||
+    !vs ||
+    who(w) === who(v) ||
+    (fingerprint(w) !== '' && fingerprint(w) === fingerprint(v)) ||
+    [...vs].some(x => ws.has(x))
+  )
+}
+
+/**
+ * Stored shape: the round is the GET trigger as control, ONE canary-carrying write, then the identical trigger as variant.
+ * The trigger never carried the canary and the control saw no redirect to it before the write, so the write alone steered
+ * a navigation by a principal sharing no session with the writer. Writer privilege is not carried on this input, so the
+ * write must be credential-free anonymous (`credentialFreeWrite`). Returns the write or a reject code.
+ */
+function storedRedirectWrite(
+  input: OpenRedirectInput,
+  names: CanaryMatcher,
+): WitnessedWireExchange | string {
+  const v = input.variantProbe,
+    c = input.benignControl
+  if (canonicalMethod(v.method) !== 'GET') return 'redirect_stored_trigger_not_navigation'
+  if (triggerKey(c) === null || triggerKey(c) !== triggerKey(v))
+    return 'redirect_stored_control_not_trigger_twin'
+  const extras = roundExtras(input)
+  if (typeof extras === 'string') return extras
+  const w = extras[0]
+  if (!w) return 'redirect_canary_not_supplied_by_variant'
+  const idErr = witnessedExchangesError([
+    [c, 'redirect_control'],
+    [w, 'redirect_store'],
+    [v, 'redirect_variant'],
+  ])
+  if (idErr) return idErr
+  if (!(c.seq < w.seq && w.seq < v.seq)) return 'redirect_stored_write_out_of_order'
+  const hdrs = [...wireHeaderValues(w.requestHeaders).values]
+  if (
+    !requestCarries(w, names, false) &&
+    !hdrs.some(([k, l]) => [k, ...l].some(x => names(x) === true))
+  )
+    return 'redirect_stored_write_missing_canary'
+  if (sharesSession(w, v)) return 'redirect_stored_same_session'
+  return credentialFreeWrite(w) ? w : 'redirect_stored_writer_undeclared'
+}
+
+/** Writer privilege is not host-declared on this input, so (like a stored `browser-exec` writer that is not declared
+ * `low`) only a wire-attested credential-free anonymous write plants the target: an admin configuring a site-wide
+ * external redirect is the same wire shape. Every request header must be request-shaping (no cookie or other value
+ * that may carry a principal); an unreadable header set fails closed. */
+function credentialFreeWrite(w: WitnessedWireExchange): boolean {
+  const slots = headerSlots(w)
+  return (
+    !!slots &&
+    isAnonymousExchange(w) &&
+    [...slots.keys()].every(
+      k =>
+        k.startsWith('hdr:') &&
+        isNonCredentialShapingHeader(k.slice(4)) &&
+        !ANTI_FORGERY_HEADER_NAMES.includes(k.slice(4)),
+    )
+  )
 }
 
 function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
@@ -659,13 +787,15 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
     )
   }
   const names = canaryMatcher(new URL(canary).host)
-  if (!requestCarries(v, names, false))
+  // A variant that never supplied the canary is only a stored-redirect trigger, which must not carry it anywhere.
+  const stored = !requestCarries(v, names, false)
+  if (stored && (requestCarries(v, names, true) || selfReferentialCanary(v, names)))
     return reject(
       sub,
       'redirect_canary_not_supplied_by_variant',
       'the variant probe never supplied the canary',
     )
-  if (selfReferentialCanary(v, names))
+  if (!stored && selfReferentialCanary(v, names))
     return reject(
       sub,
       'redirect_canary_in_self_referential_header',
@@ -683,17 +813,43 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
       'redirect_control_also_reaches_canary',
       'the benign control redirects to the canary too',
     )
+  const ids = {
+    canaryOrigin: canary,
+    targetOrigin: normalizeWireOrigin(v.origin),
+    status: v.status,
+    variantProbeId: v.hostWitness.signedExchangeId,
+    benignControlId: c.hostWitness.signedExchangeId,
+  }
+  if (stored) {
+    const w = storedRedirectWrite(input, names)
+    return typeof w === 'string'
+      ? reject(
+          sub,
+          w,
+          'a stored round is the GET trigger as control, ONE canary write, then the same trigger as variant',
+        )
+      : verdict(
+          true,
+          sub,
+          null,
+          'Stored redirect to the host-minted external canary origin confirmed.',
+          {
+            ...ids,
+            storeWriteId: w.hostWitness.signedExchangeId,
+          },
+        )
+  }
   if (!controlBindsRequest(input, names))
     return reject(
       sub,
       'redirect_control_object_mismatch',
       'the control is not the variant request with only the canary slot changed (query, body leaves or headers)',
     )
-  const tErr = transcriptError(input)
-  if (tErr)
+  const extras = roundExtras(input)
+  if (typeof extras === 'string' || extras.length)
     return reject(
       sub,
-      tErr,
+      typeof extras === 'string' ? extras : 'redirect_round_exchange_outside_arms',
       'the round transcript must be exactly the control and variant (any other exchange may store the target); ' +
         'retry in a fresh round with a fresh redirectCanary and only those two requests',
     )
@@ -717,13 +873,7 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
     sub,
     null,
     'Input-controlled redirect to the host-minted external canary origin confirmed.',
-    {
-      canaryOrigin: canary,
-      targetOrigin: normalizeWireOrigin(v.origin),
-      status: v.status,
-      variantProbeId: v.hostWitness.signedExchangeId,
-      benignControlId: c.hostWitness.signedExchangeId,
-    },
+    ids,
   )
 }
 

@@ -163,7 +163,7 @@ const commonDeps = (clock: ReturnType<typeof virtualClock>) => ({
   now: clock.now,
   kernelReview: () => ({ ok: true }),
   landingChecks: async () => ({ ok: true }),
-  rerunOnBase: async () => ({ ok: true, failedCases: {}, error: '' }),
+  rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
   pickSoloFanoutHosts: async () => ['w1', 'w2', 'w3'],
   pickBisectHosts: async () => ['w1', 'w2'],
 })

@@ -36,10 +36,15 @@ import {
   parseCodexAttempts,
 } from './dispatch-agy.mts'
 import type { CodexAttempt } from './dispatch-agy.mts'
-import { parseHandoffRecord } from './dispatch-outcome.mts'
+import {
+  classifySyntheticHandoff,
+  parseHandoffRecord,
+  readFreshHandoff,
+} from './dispatch-outcome.mts'
 import {
   CYBER_ENV_MISSING_REASON,
   cyberBaseModel,
+  cyberHopTier,
   cyberTierFor,
   isCyberModel,
 } from './dispatch-cyber-env.mts'
@@ -84,17 +89,12 @@ type ResultsLib = {
   finalExitCode(exits: number[]): number
   readOr(path: string | null | undefined, fallback: string): string
 }
-type HelpersLib = {
-  classifySyntheticHandoff(record: unknown): { retry: boolean; verdict: string }
-  readFreshHandoff(path: string | null): unknown
-}
 // The .mjs siblings ship no typings (no allowJs): typed dynamic imports, dereferenced only at call time (import cycle).
 const lib = (rel: string) => import(new URL(rel, import.meta.url).href)
 const codex = (await lib('./dispatch-codex.mjs')) as CodexLib
 const runBatch = (await lib('../run-batch.mjs')) as RunBatchLib
 const scheduler = (await lib('../pool-scheduler.mjs')) as SchedulerLib
 const results = (await lib('./kovo-dispatch-results.mjs')) as ResultsLib
-const helpers = (await lib('./kovo-dispatch-helpers.mjs')) as HelpersLib
 
 /** Tier 5: OpenCode via dispatch-worker (never spawns claude). */
 export const OPENCODE_TIER = 'opencode'
@@ -122,8 +122,6 @@ const PROVIDER_TURN_CODES = Object.freeze([
   'agy-no-result',
 ])
 const CAPABILITY_CODE_PREFIX = 'requires_'
-/** Tier 1.5 (dispatch-worker `--model opus-cyber|fable-cyber`) stays off AUTO_ESCALATE_LADDER: safety-stop hop only. */
-const CYBER_HOP_REASON = 'genuine-safety-stop'
 
 export type EscalationTrigger =
   | { readonly kind: 'none' }
@@ -154,8 +152,9 @@ export function nextEscalationModel(
   reason: string,
   { mode, cyberReady }: { mode: string; cyberReady(): boolean },
 ): string | null {
-  const cyber = cyberTierFor(model)
-  if (cyber && reason === CYBER_HOP_REASON && cyberReady()) return cyber
+  // Tier 1.5 (`--model opus-cyber|fable-cyber`) stays off AUTO_ESCALATE_LADDER: the shared safety-stop hop only.
+  const cyber = cyberHopTier(model, reason, cyberReady)
+  if (cyber) return cyber
   if (mode !== 'implement') return null
   return nextLadderModel(cyberBaseModel(model) ?? model)
 }
@@ -179,7 +178,7 @@ export function localCliFailureCode(logText: string): string | null {
 }
 
 /**
- * Classify one settled row. `handoffVerdict(row)` names an exit-42 handoff (kovo-dispatch-helpers
+ * Classify one settled row. `handoffVerdict(row)` names an exit-42 handoff (dispatch-outcome.mts
  * classifySyntheticHandoff verdict); `logText(row)` is the job log (the local-CLI DONE line lives there).
  */
 export function classifyEscalationTrigger(
@@ -319,8 +318,8 @@ export function createAutoEscalation(host: EscalationHost): Execute {
 
   const verdictOf = (plan: Plan) => (row: Row) => {
     const pj = plan.jobs.find(j => j.stream === row.stream)
-    const record = pj ? helpers.readFreshHandoff(host.handoffPath(pj, row)) : null
-    return helpers.classifySyntheticHandoff(record).verdict
+    const record = pj ? readFreshHandoff(host.handoffPath(pj, row)) : null
+    return classifySyntheticHandoff(record).verdict
   }
 
   /** Same-tier AUTH_MISSING retry on healthy siblings; null when no sibling could run the job. */

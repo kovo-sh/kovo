@@ -283,6 +283,11 @@ static_checks_declare() {
     static_check "kernel raw HTTP status-literal ratchet (TypedOutcome migration)" \
       node scripts/check-status-literals.ts --baseline scripts/status-literals-baseline.json
   fi
+  # C60-S1b kernel EvidenceView firewall (~1.5s, one TypeChecker program over kernel-manifest files): migrated files
+  # never read raw exchange custody fields / seq-helper order / brand spreads; pending list is shrink-only.
+  if fixture_ships scripts/check-kernel-evidence-firewall.ts scripts/kernel-manifest.json scripts/evidence-view-pending.json; then
+    static_check "kernel EvidenceView TypeChecker firewall (shrink-only pending)" node scripts/check-kernel-evidence-firewall.ts
+  fi
   doc_hygiene_checks_declare
   # C8-S6 (<100ms): matrix-sweep actors resolve only through the N-tenant x M-role PrincipalTopologyGraph — no
   # tenant-label literals/preferences, no role-literal actor picks, no local victim resolvers. Exports main().

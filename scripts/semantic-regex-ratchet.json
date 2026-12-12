@@ -3,6 +3,30 @@
   "description": "Per-file semantic-regex / semantic-wordlist counts for src/server (scripts/check-no-semantic-regex.ts). Counts only move down: lower with --update-baseline; new files must be 0. Tombstones are retired identifiers that may never return.",
   "tombstones": [
     {
+      "identifier": "CONSENT_RE",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "CONSENT2_RE",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "ACTION_RE",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "BINDING_RE",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "isConsentShaped",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
+      "identifier": "isRecon",
+      "reason": "identity_binding / auth_state_machine consent, recon-verb and binding-route wordlists retired (C55-K2-IDENTITY-BINDING): consent and binding are proven structurally (host-ledger canary mints, inert-read / untraced-artifact custody, wire-argument-carrying binding step, pre-F control); do not resurrect"
+    },
+    {
       "identifier": "PROSE_FAMILY_RE",
       "reason": "verify-claims injection-family prose fallback retired (BL-VERIFY-CLAIMS-ORPHANS-AND-PROSE): inferInjectionFamily reads typed signals only (explicit family, CWE, claim vulnClass, category); worker-authored title/description prose never selects a family; do not resurrect"
     },
@@ -174,7 +198,6 @@
     "kernel/invariants/state-witness.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/invariants/victim-setup-idor.ts": {"NO-SEMANTIC-REGEX": 8},
     "kernel/oracles/effect-typing.ts": {"NO-SEMANTIC-REGEX": 8},
-    "kernel/oracles/identity-binding.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/oracles/intra-tenant-rbac-helpers.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/oracles/intra-tenant-rbac.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/oracles/tenancy-canary.ts": {"NO-SEMANTIC-REGEX": 1},

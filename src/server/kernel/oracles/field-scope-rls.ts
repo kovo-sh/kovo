@@ -31,6 +31,8 @@ import {
 import { canonicalizeReflectionText, threeAlignmentBase64Cores } from '../fact-graph/text-codecs.ts'
 import type { EvidenceFactGraph, FactExchange, MintedCanaryFact } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { precedes } from '../support/host-window.ts'
+import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { credPair } from './intra-tenant-rbac-helpers.ts'
 import {
   ambiguousTarget,
@@ -120,8 +122,10 @@ const isPublicObserver = (ex: FactExchange): boolean =>
   ANON_ROLES.has(ex.role ?? '') ||
   !ex.tenant ||
   !isNamedTenant(ex.tenant)
-/** Number of (escape-canonicalized) `c` occurrences across the request target, headers and body. */
-function requestCanaryCount(ex: FactExchange, c: string): number {
+/** Number of (escape-canonicalized) `c` occurrences across the request target, headers and body; `null` (unobserved) when
+ * the wire body repeats a JSON key: the last-wins fold hides the slot a first-wins server writes (C60-S4B). */
+function requestCanaryCount(ex: FactExchange, c: string): number | null {
+  if (repeatsJsonKey(ex.requestBody)) return null
   const body = ex.requestJson !== undefined ? safeSerialize(ex.requestJson) : (ex.requestBody ?? '')
   let n = 0
   for (const part of [
@@ -384,8 +388,12 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput): FieldScopeRlsV
     return reject('tenant_mismatch', 'principals must share the canary tenant', ctx)
   if (mint.persona === lowActor || mintEx.canonicalActor === lowActor)
     return reject('canary_owned_by_low', 'canary minted by p_low', ctx)
-  if (priv.seq <= mintEx.seq || low.seq <= mintEx.seq)
+  // Host event order: an observation in flight while the mint ran may read the pre-mint state.
+  if (!precedes(mintEx, priv) || !precedes(mintEx, low))
     return reject('order_before_mint', 'observations must follow the mint', ctx)
+  // C60-S4B: a response that repeats a JSON key names no single object representation (first-wins clients read the other).
+  if (repeatsJsonKey(priv.responseBody) || repeatsJsonKey(low.responseBody))
+    return reject('object_type_ambiguous', 'a cited response repeats a JSON key', ctx)
   if (
     !isHttp2xx(priv.status) ||
     priv.semanticOutcome !== 'ok' ||
@@ -437,19 +445,23 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput): FieldScopeRlsV
   const masks = graph.exchanges.filter(
     ex => ex !== priv && ex.canonicalActor === lowActor && sameConcreteTarget(ex, priv),
   )
-  const after = masks.filter(ex => ex.seq > mintEx.seq)
+  // Veto set: every mask that may lie after the mint; credit (bracket) set: masks the host ordered after the mint completed.
+  const vetoMasks = masks.filter(ex => ex !== mintEx && !precedes(ex, mintEx))
+  const after = vetoMasks.filter(ex => precedes(mintEx, ex))
   if (masks.some(m => sawCanary(m, c)))
     return reject('mask_unstable', 'p_low observed c on the canonical read (no stable mask)', {
       ...ctx,
       masks,
     })
-  for (const m of after) {
+  for (const m of vetoMasks) {
     if (m.tenant !== tenant)
       return reject('tenant_mismatch', 'mask replay ran under a different tenant', {
         ...ctx,
         masks: after,
       })
-    const kind = classifyMask(m, c, objectId, segments)
+    const kind = repeatsJsonKey(m.responseBody)
+      ? 'not_policy'
+      : classifyMask(m, c, objectId, segments)
     if (kind !== 'denied' && kind !== 'masked') {
       return reject(
         'mask_not_policy',
@@ -458,31 +470,34 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput): FieldScopeRlsV
       )
     }
   }
-  if (!after.some(m => m.seq < low.seq) || !after.some(m => m.seq > low.seq)) {
+  if (!vetoMasks.some(m => m.seq < low.seq) || !vetoMasks.some(m => m.seq > low.seq)) {
     return reject('mask_not_replayed', 'mask must be observed both before and after the bypass', {
       ...ctx,
       masks: after,
     })
   }
+  // C60-S4B: a bracket side holds only masks host-placed against the bypass (sent after it completed / completed before it
+  // was sent). A side whose masks all straddle the bypass, or are unordered against it, is missing evidence (unobserved).
+  const sides = [after.filter(m => precedes(m, low)), after.filter(m => precedes(low, m))]
   // C-BIND-2D: a bracketing mask replays priv's exact request (operation, origin, object, headers) under the bypass principal.
   // An unbracketed side refutes only when every mask on it contradicts; missing evidence on it is unobserved, which
   // rejects only after every later refuting check passed (never confirms, never hides a refutation).
-  const unbracketed = [true, false]
-    .map(pre =>
-      after
-        .filter(m => (pre ? m.seq < low.seq : m.seq > low.seq))
-        .map(m => {
-          const b = bindEvidence([
-            operationRequirement(priv, m),
-            { dimension: 'object', via: 'impact_step', claim: step(priv), citation: step(m) },
-            { dimension: 'principal', claim: low, citation: m },
-            { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
-          ])
-          // A reshaped replay is missing mask evidence, never proof the bypass closed (no false retest `fixed`).
-          return !b.bound && 'dimension' in b && b.dimension === 'requestPlane'
-            ? { ...b, kind: 'missing' as const }
-            : b
-        }),
+  const unbracketed = sides
+    .map(side =>
+      side.length === 0
+        ? [{ bound: false as const, kind: 'missing' as const }]
+        : side.map(m => {
+            const b = bindEvidence([
+              operationRequirement(priv, m),
+              { dimension: 'object', via: 'impact_step', claim: step(priv), citation: step(m) },
+              { dimension: 'principal', claim: low, citation: m },
+              { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
+            ])
+            // A reshaped replay is missing mask evidence, never proof the bypass closed (no false retest `fixed`).
+            return !b.bound && 'dimension' in b && b.dimension === 'requestPlane'
+              ? { ...b, kind: 'missing' as const }
+              : b
+          }),
     )
     .filter(side => !side.some(b => b.bound))
   const unobserved =

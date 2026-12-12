@@ -81,7 +81,7 @@ export function victimObjectBindingNote(
   const shadow =
     shadowedAdopts > 0
       ? ` adoptShadowedByMint=true (${shadowedAdopts} kovo.adopt call(s) ignored: kovo.adopt binds a baseline-id ` +
-        'read only without kovo.mint("victimCanary"))'
+        `read only without kovo.mint("victimCanary")); fix: ${ADOPT_SHADOWED_FIX}`
       : ' adoptShadowedByMint=false'
   const route = normalizePathTemplate(probe.path)
   const anon = exchanges.find(
@@ -96,4 +96,33 @@ export function victimObjectBindingNote(
       'without auth — stop retrying cross_tenant_read on this route)'
     : ''
   return `\nvictim_object_binding_facts: ${anchorFacts}${shadow}${publicNote}`
+}
+
+/** The two ways out of a minted `victimCanary` shadowing recorded `kovo.adopt` calls (either binds the victim id). */
+const ADOPT_SHADOWED_FIX =
+  'either drop kovo.mint("victimCanary") so kovo.adopt(<victimSetup response>, \'/<id key>\') binds the ' +
+  "baseline id, or keep the mint and make the role:'victimSetup' 2xx response return the created object " +
+  'carrying the canary next to its id'
+
+/**
+ * Closed per-code repair of a tenancy object-binding / attacker-baseline reject: the concrete step the kernel's binding
+ * needs (`prove-next-move` renders it as the round's verdict). Code-keyed (never reason text); `undefined` = not one.
+ */
+const OBJECT_BINDING_REPAIRS: Readonly<Record<string, string>> = Object.freeze({
+  victim_object_binding_missing:
+    "the kernel binds the victim object id from the role:'victimSetup' 2xx JSON response: the innermost object " +
+    'carrying the minted victimCanary must also carry its id; make that response return (or follow the create ' +
+    "with the owner's read returning) the created object with the canary and its id, and address that exact id " +
+    'in the probe path (victim_object_binding_facts above names the anchor root ids and what the probe addressed)',
+  missing_attacker_baseline_control:
+    "add one role:'attackerBaseline' step: the attacker persona's own unfiltered 2xx read of the probe's parent " +
+    'collection (the probe path without the victim object id, same headers / query shape as the probe), sent ' +
+    "after the role:'victimSetup' and before the probe; it must answer one complete page that lists neither the " +
+    "victim's object id nor its canary",
+})
+
+/** The concrete binding repair of a tenancy reject code, `undefined` when the code is not a binding gap. */
+export function objectBindingRepairOf(code: string): string | undefined {
+  const c = code.trim().toLowerCase()
+  return Object.hasOwn(OBJECT_BINDING_REPAIRS, c) ? OBJECT_BINDING_REPAIRS[c] : undefined
 }

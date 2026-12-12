@@ -1,19 +1,20 @@
 /**
  * V11-M6a K4 Identity Binding Witness (`identity_binding` / `selector_free_self_read`). Pure, sync, fail-closed. Confirms
  * only if: attacker-owned C (never outside the attacker, never issued naming the victim, no unseen cross-principal
- * artifact); binding-shaped F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no
- * attacker write but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted
- * c; no echo / anon / third-party view; zero consent. BH94: every window and chronology step compares host event order
- * (`host-window.ts`), never completion-ordered `seq` alone.
+ * artifact); F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no attacker write
+ * but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted c; no echo /
+ * anon / third-party view; zero consent. C55-K2, no wordlists: F mints C' or submits an untraced binding artifact, and
+ * after it R's root identity is displaced from the attacker's to the victim's host-attested one (`identityDisplaced`), and
+ * every non-attacker act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
+ * (`untracedArtifact`), and none may follow an attacker write / argument-carrying read (`answersAttacker`). BH94: every window and chronology step compares host event order (`host-window.ts`), never
+ * completion-ordered `seq` alone.
  */
+import { attestPrincipalValue } from '../../core/http/auth-custody-facts.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
-import {
-  detectShareOrGrantSignals,
-  hasReflectionInRequest,
-  isHttp2xx,
-} from '../fact-graph/predicates.ts'
+import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { mayLieInWindow, precedes } from '../support/host-window.ts'
 
@@ -24,7 +25,10 @@ export interface IdentityBindingClaim {
   readonly credentialOwner: string
   readonly bindingExchangeId: string
   readonly selfReadExchangeId: string
+  /** Host custody of the victim principal (vault login identifier, JWT `sub`; never wire-walked). */
   readonly victimIdentifiers?: readonly string[]
+  /** Host auth-custody principal digests (`attestPrincipalValue` of vault login identifiers / observed JWT `sub`). */
+  readonly attestedPrincipalDigests?: readonly string[]
 }
 export interface IdentityBindingInput {
   readonly graph: EvidenceFactGraph
@@ -50,9 +54,7 @@ const MIN_CANARY_LEN = 12,
   MIN_ATOM_LEN = 8,
   STRONG_ATOM_LEN = 12,
   MIN_IDENT_LEN = 4,
-  MAX_IDENT_LEN = 128,
-  MAX_DEPTH = 6,
-  MAX_ITEMS = 64
+  MAX_IDENT_LEN = 128
 export const CRED_HDRS: readonly string[] = ['authorization', 'cookie', 'x-api-key', 'x-auth-token']
 const TOKEN_HDRS: readonly string[] = [...CRED_HDRS, 'origin', 'referer']
 const SELF_READ_HDRS: ReadonlySet<string> = new Set(
@@ -64,14 +66,6 @@ const SELF_READ_HDRS: ReadonlySet<string> = new Set(
 const IDENT_KEYS: ReadonlySet<string> = new Set(
   'id uid sub email username login handle slug userid accountid memberid'.split(' '),
 )
-const CONSENT_RE =
-  /(?:invit|accept|approv|consent|grant|share|collaborat|member|delegat|link|connect|authori[sz]|join|transfer|imperson|act-?as|redeem)/
-const CONSENT2_RE = /(?:confirm|allow|activat|pair|device)/
-/** Action verbs: a consent-shaped GET on such a route (device / join approval link) is a consent act, not recon. */
-const ACTION_RE =
-  /(?:accept|approv|consent|confirm|allow|activat|pair|join|redeem|authori[sz]|imperson|act-?as|delegat|transfer|promot|elevat)/
-const BINDING_RE =
-  /(?:link|connect|oauth|callback|invit|accept|join|bind|sso|saml|oidc|merge|associat|claim|consent|authori[sz]|identit|redeem|token)/
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'POST'])
 
 type Ctx = { attacker?: string | null; victim?: string | null; f?: FactExchange; r?: FactExchange }
@@ -80,6 +74,7 @@ const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCa
 const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 const keyNorm = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
+const is3xx = (s: number | null): boolean => typeof s === 'number' && s >= 300 && s < 400
 const isIdSegment = (s: string): boolean => {
   const digits = s.replace(/\D+/g, '').length
   return digits >= 2 || (digits === 1 && /[_-]/.test(s)) || s.length >= 20
@@ -146,24 +141,63 @@ export function rotationAttested(
     )
   )
 }
-/** Consent-shaped read without an action verb (members / invitations list): recon unless it targets the flow. */
-export const isRecon = (ex: FactExchange): boolean =>
-  ex.isReadOperation && !ACTION_RE.test(`${pathOnly(ex)} ${ex.opId.toLowerCase()}`)
-/** Identifier-keyed (IDENT_KEYS / `*id`) string or number leaves of a JSON value, depth- and width-bounded. */
-function walkIdents(node: unknown, out: Set<string>, key = '', depth = 0): void {
-  if (depth > MAX_DEPTH || node === null || node === undefined) return
-  if (typeof node === 'string' || typeof node === 'number') {
-    const k = keyNorm(key)
-    if (IDENT_KEYS.has(k) || k.endsWith('id')) out.add(String(node).trim())
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const x of node.slice(0, MAX_ITEMS)) walkIdents(x, out, key, depth + 1)
-    return
-  }
-  if (isRec(node)) for (const [k, v] of Object.entries(node)) walkIdents(v, out, k, depth + 1)
+/** C55-K2 structural replacement of the consent / recon wordlists: an argument-free (`argumentViolation` null),
+ * non-redirecting read names no target, so it can neither approve, accept nor grant anything. A correlation header
+ * (`correlationHeader`) is no argument. */
+export const isInertRead = (graph: EvidenceFactGraph, ex: FactExchange): boolean =>
+  ex.isReadOperation &&
+  !is3xx(ex.status) &&
+  argumentViolation(ex, h => !SELF_READ_HDRS.has(h) && !correlationHeader(graph, ex, h)) === null
+/** R3-05 c55-k2 review #4: a non-attacker act is self-scoped only if it surely completed before every attacker act that is
+ * not an inert read. Once the attacker wrote or sent an argument (opened a link / join / device request), an
+ * argument-free accept of the pending request carries no target on the wire, whatever its wording, so it may consent. */
+export const answersAttacker = (
+  graph: EvidenceFactGraph,
+  ex: FactExchange,
+  attacker: string,
+): boolean =>
+  graph.exchanges.some(
+    y => y !== ex && y.canonicalActor === attacker && !precedes(ex, y) && !isInertRead(graph, y),
+  )
+/** Correlation header (request / trace id, client tag): its actor sends `h` on every one of its >= 2 exchanges, and the
+ * value is never returned by an exchange that did not send it nor sent by another actor, so it names no target. A
+ * one-off header (approval code) or a value issued on the wire (tenant / object id) never is. */
+function correlationHeader(graph: EvidenceFactGraph, ex: FactExchange, h: string): boolean {
+  const own = graph.exchanges.filter(y => y.canonicalActor === ex.canonicalActor)
+  const v = (ex.requestHeaders[h] ?? '').trim()
+  if (v === '' || own.length < 2 || own.some(y => (y.requestHeaders[h] ?? '').trim() === ''))
+    return false
+  return graph.exchanges.every(y =>
+    y.canonicalActor === ex.canonicalActor
+      ? (y.requestHeaders[h] ?? '').trim() === v || !responseText(y).includes(v)
+      : !`${y.pathAndQuery}\n${reqBody(y)}\n${serialize(y.requestHeaders)}\n${responseText(y)}`.includes(
+          v,
+        ),
+  )
 }
-/** Consent exchanges on F's target: name the attacker or victim object, hit F's operation, or hand F an artifact. */
+/** String / number leaves of a JSON value with their nearest object key, over the registered kernel walk budget
+ * (`walkJsonBounded`); `null` when the budget ran out, so callers fail closed (the unseen rest is never proven absent). */
+function jsonLeaves(node: unknown): Array<readonly [key: string, value: string]> | null {
+  const out: Array<readonly [string, string]> = []
+  const walk = walkJsonBounded(
+    node,
+    leafVisitor((v, k) => {
+      if (typeof v !== 'boolean') out.push([k, String(v).trim()])
+    }),
+  )
+  return walk.kind === 'complete' ? out : null
+}
+/** Identifier-keyed (IDENT_KEYS / `*id`) string or number leaves of a JSON value; `false` when the walk budget ran out. */
+function walkIdents(node: unknown, out: Set<string>): boolean {
+  const leaves = jsonLeaves(node)
+  for (const [key, v] of leaves ?? []) {
+    const k = keyNorm(key)
+    if (IDENT_KEYS.has(k) || k.endsWith('id')) out.add(v)
+  }
+  return leaves !== null
+}
+/** Consent exchanges on F's target: name the attacker or victim object, hit F's operation, or hand F an artifact. Fails
+ * closed (every exchange is on target) when an attacker response exceeds the kernel walk budget. */
 export function bindingTargets(
   graph: EvidenceFactGraph,
   attacker: string,
@@ -176,7 +210,7 @@ export function bindingTargets(
     if (ex.canonicalActor !== attacker || ex.seq >= f.seq) continue
     for (const oid of ex.objectIds) idents.add(oid)
     // Nested too: an attacker email / id under {data:{user:{email}}} is as much a binding target as a top-level one.
-    walkIdents(ex.responseJson, idents)
+    if (!walkIdents(ex.responseJson, idents)) return (): boolean => true
   }
   const ids = new Set([...idents].filter(t => t.length > 0 && t.length <= MAX_IDENT_LEN))
   return (ex: FactExchange): boolean =>
@@ -185,28 +219,84 @@ export function bindingTargets(
     pathOnly(ex) === pathOnly(f) ||
     [...artifacts(ex)].some(t => hasReflectionInRequest(f, t))
 }
+const isArtifact = (t: string): boolean => /\d\D*\d/.test(t) && /[a-z][^a-z]*[a-z]/i.test(t)
+/** DNS-name principal address (`label.label`, alphabetic top label): a claimed / verified domain names a tenant. */
+const DNS_NAME_RE = /(?<![\w.@-])(?:[a-z\d](?:[\w-]*[a-z\d])?\.)+[a-z]{2,}(?![\w.@-])/gi
+/** A token-shaped or principal-address (`local@domain`, DNS name) query / body value (never a path selector or header credential)
+ * its actor was never issued on the wire before sending it and that is no host-minted canary: an out-of-band grant
+ * (device user code, invite / approval token, an invited address). */
+export function untracedArtifact(graph: EvidenceFactGraph, ex: FactExchange): boolean {
+  const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
+    qi = q.indexOf('?')
+  const qs = qi < 0 ? '' : q.slice(qi + 1)
+  // Raw plus URL / form-decoded values, so a percent-encoded address or code cannot hide from the scan.
+  const decoded = [qs, ex.requestBody ?? ''].flatMap(v => [...new URLSearchParams(v)].flat())
+  const raw = `${qs} ${reqBody(ex)} ${decoded.join(' ')}`
+  const sent = raw.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]{8,}/g) ?? []
+  const issued = (t: string): boolean =>
+    graph.mintedCanaries.some(m => m.value === t) ||
+    graph.exchanges.some(
+      y => y.canonicalActor === ex.canonicalActor && precedes(y, ex) && responseText(y).includes(t),
+    )
+  return (
+    sent.some(t => (t.includes('@') || isArtifact(t)) && !issued(t)) ||
+    (raw.match(DNS_NAME_RE) ?? []).some(d => !issued(d))
+  )
+}
+/** Code-shaped (`[\w-]{6,128}`) scalar leaves an exchange submits in its JSON body, query or form body; `null` when the
+ * request JSON exceeds the registered kernel walk budget (pmr-0824aeea0bf1: never a silent prefix). */
+function submittedCodes(ex: FactExchange): string[] | null {
+  const leaves = jsonLeaves(ex.requestJson)
+  if (leaves === null) return null
+  const out = leaves.map(([, v]) => v)
+  const q = ex.pathAndQuery.split('#', 1)[0] ?? ''
+  const qs = q.includes('?') ? q.slice(q.indexOf('?') + 1) : ''
+  for (const v of [qs, ex.requestBody ?? ''])
+    for (const [, x] of new URLSearchParams(v)) out.push(x.trim())
+  return out.filter(v => /^[\w-]{6,128}$/.test(v))
+}
+/** `ex`'s request JSON exceeds the kernel walk budget, so `handedCode` cannot judge it (callers reject
+ * `json_walk_budget_exhausted`, a host gap, before the `cross_principal_handoff` refutation). */
+export const codesUnwalkable = (ex: FactExchange): boolean => submittedCodes(ex) === null
+const responseTokens = (ex: FactExchange): Set<string> => new Set(responseText(ex).split(/[^\w-]+/))
+/** R3-05 c55-k2 review #3: hand-off of a code too short or digit-free to be one of `artifacts` (an RFC 8628 device user
+ * code is letters only; a pairing / join code may be 6 characters). `ex` submits a code-shaped leaf that an exchange on
+ * the other side of `attacker` was issued (not after `ex`) and that `ex`'s own actor never was. */
+export function handedCode(graph: EvidenceFactGraph, ex: FactExchange, attacker: string): boolean {
+  const side = (y: FactExchange): boolean => y.canonicalActor === attacker
+  const codes = submittedCodes(ex)
+  // Fail closed: a request too large to walk whole may hand over a code the walk never reached.
+  if (codes === null) return true
+  return codes.some(
+    t =>
+      !graph.mintedCanaries.some(m => m.value === t) &&
+      !graph.exchanges.some(
+        y => y.canonicalActor === ex.canonicalActor && precedes(y, ex) && responseTokens(y).has(t),
+      ) &&
+      graph.exchanges.some(
+        y => side(y) !== side(ex) && !precedes(ex, y) && y !== ex && responseTokens(y).has(t),
+      ),
+  )
+}
 /** Token-shaped artifacts (>= 2 digits and letters) an exchange holds or was issued. */
 export const artifacts = (ex: FactExchange): Set<string> =>
-  new Set(
-    [...credAtoms(ex), ...(responseText(ex).match(/[\w-]{8,}/g) ?? [])].filter(
-      t => /\d\D*\d/.test(t) && /[a-z][^a-z]*[a-z]/i.test(t),
-    ),
-  )
+  new Set([...credAtoms(ex), ...(responseText(ex).match(/[\w-]{8,}/g) ?? [])].filter(isArtifact))
 
+/** Victim identifiers (claim custody, host-ledger ids, identifier-keyed victim JSON leaves); `null` when a victim JSON
+ * body exceeds the kernel walk budget (the caller fails closed). */
 function victimIdentifiers(
   graph: EvidenceFactGraph,
   victim: string,
   c: string,
   extra: readonly string[],
   objectId: string | null,
-): Set<string> {
+): Set<string> | null {
   const out = new Set<string>([c, victim, ...(objectId ? [objectId] : [])])
   for (const x of extra) if (typeof x === 'string') out.add(x.trim())
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor !== victim) continue
     for (const oid of ex.objectIds) out.add(oid)
-    walkIdents(ex.responseJson, out)
-    walkIdents(ex.requestJson, out)
+    if (!walkIdents(ex.responseJson, out) || !walkIdents(ex.requestJson, out)) return null
   }
   return new Set([...out].filter(t => t.length > 0 && t.length <= MAX_IDENT_LEN))
 }
@@ -220,12 +310,81 @@ function namesVictim(ex: FactExchange, idents: ReadonlySet<string>): boolean {
   return false
 }
 
-export const isConsentShaped = (ex: FactExchange): boolean =>
-  [pathOnly(ex), ex.opId.toLowerCase(), ex.isReadOperation ? '' : reqBody(ex).toLowerCase()].some(
-    s => CONSENT_RE.test(s) || CONSENT2_RE.test(s),
-  ) || detectShareOrGrantSignals(ex, false).length > 0
+/** Identity displacement (R3-05 c55-k2 review #2): an untraced F argument alone cannot tell an out-of-band grant from a
+ * client nonce, tag or out-of-band-known address of a followed principal, and a visibility grant (follow, subscribe,
+ * join) only adds the victim's content to R. A binding swaps the self: R's root object holds c and, at an identifier key
+ * (IDENT_KEYS / `*id`), a victim identifier where the pre-F control's root held a different non-empty value that is no
+ * victim identifier, is gone from R, and appears on no non-attacker exchange. R3-05 c55-k2 review #5: root only. A nested
+ * object (`{workspace: {...}}` envelope or a `{latest: {...}}` feed item) is wire-identical to a tenant-labelled item a
+ * follow or a victim-opened join surfaces, even with an attested tenant swap, so it never displaces the self.
+ * R3-05 c55-k2 review #7: a root-shaped single-item read (latest post / top notification) swaps its root identifier after a
+ * follow too, so the victim's identity is host-attested: the ledger mint of c is an in-place update (PUT / PATCH) of R's
+ * own selector-free REST route, the caller's self, whose root holds c and `now` at the displaced key. Other transports fail
+ * closed (one endpoint serves every operation).
+ * R3-05 c55-k2 review #8: a selector-free route may return a session-scoped shared context (current org / workspace), whose
+ * root id a member's context switch swaps to the victim's context id, wire-identical to a self-read. So `now` must be a
+ * host-attested principal identity (`attested`: claim custody or auth-custody digest), never a wire-walked context id. */
+function identityDisplaced(
+  graph: EvidenceFactGraph,
+  ctl: FactExchange,
+  r: FactExchange,
+  mintEx: FactExchange,
+  idents: ReadonlySet<string>,
+  attested: (v: string) => boolean,
+  c: string,
+  attacker: string,
+): boolean {
+  const leaf = (v: unknown): string =>
+    typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''
+  const rText = responseText(r)
+  const foreign = graph.exchanges.filter(x => x.canonicalActor !== attacker)
+  const b = ctl.responseJson,
+    a = r.responseJson,
+    m = mintEx.responseJson
+  const holdsC = (o: unknown): o is Readonly<Record<string, unknown>> =>
+    isRec(o) && Object.values(o).some(v => v === c)
+  if (!isRec(b) || !holdsC(a) || !holdsC(m)) return false
+  if (mintEx.transport !== 'rest' || r.transport !== 'rest') return false
+  if (!['PUT', 'PATCH'].includes(mintEx.method) || mintEx.pathAndQuery !== r.pathAndQuery)
+    return false
+  // R3-05 c55-k2 review #9: a shared context's root holds attested principals at reference keys (`ownerId`, `updatedById`
+  // after the victim's own write), so only a principal key (IDENT_KEYS, never a `*id` reference) displaces.
+  return Object.entries(a).some(([k, v]) => {
+    const kn = keyNorm(k),
+      now = leaf(v),
+      was = leaf(b[k])
+    return (
+      IDENT_KEYS.has(kn) &&
+      now.length >= MIN_IDENT_LEN &&
+      now !== c &&
+      idents.has(now) &&
+      attested(now) &&
+      leaf(m[k]) === now &&
+      was.length >= MIN_IDENT_LEN &&
+      was !== now &&
+      !idents.has(was) &&
+      !rText.includes(was) &&
+      !foreign.some(x =>
+        `${x.pathAndQuery}\n${reqBody(x)}\n${serialize(x.requestHeaders)}\n${responseText(x)}`.includes(
+          was,
+        ),
+      )
+    )
+  })
+}
+/** Host-ledger setup: `ex` is the recorded mint exchange of a host-minted canary that its own actor sent. */
+const hostMinted = (graph: EvidenceFactGraph, ex: FactExchange): boolean =>
+  ex.canonicalActor !== null &&
+  graph.mintedCanaries.some(
+    m =>
+      m.mintExchangeId === ex.exchangeId &&
+      m.persona === ex.canonicalActor &&
+      (m.mintSeq === null || m.mintSeq === ex.seq) &&
+      hasReflectionInRequest(ex, m.value),
+  )
 
-function selectorViolation(r: FactExchange, idents: ReadonlySet<string>): string | null {
+/** First wire argument `r` carries (query, decoded selector, id-shaped / templated path, extra header, REST body). */
+function argumentViolation(r: FactExchange, argHeader: (h: string) => boolean): string | null {
   if (r.pathAndQuery.includes('?') || r.pathAndQuery.includes('#')) return 'selector_query'
   const sel = selectorValues(r)
   if (sel === null) return 'selector_undecodable'
@@ -237,15 +396,18 @@ function selectorViolation(r: FactExchange, idents: ReadonlySet<string>): string
     literal.split('/').some(isIdSegment)
   )
     return 'selector_path_param'
-  if (Object.keys(r.requestHeaders).some(h => !SELF_READ_HDRS.has(h))) return 'selector_header'
+  if (Object.keys(r.requestHeaders).some(argHeader)) return 'selector_header'
   if (
     r.transport === 'rest' &&
     ((r.requestBody ?? '').trim() !== '' || (r.requestJson !== undefined && r.requestJson !== null))
   ) {
     return 'selector_body'
   }
-  return namesVictim(r, idents) ? 'selector_victim_identifier' : null
+  return null
 }
+const selectorViolation = (r: FactExchange, idents: ReadonlySet<string>): string | null =>
+  argumentViolation(r, h => !SELF_READ_HDRS.has(h)) ??
+  (namesVictim(r, idents) ? 'selector_victim_identifier' : null)
 
 function verdict(
   ok: boolean,
@@ -286,6 +448,13 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     return reject('principal_not_distinct', 'principals not distinct')
   let ctx: Ctx = { attacker, victim }
   const extra = Array.isArray(claim.victimIdentifiers) ? claim.victimIdentifiers : []
+  // Host-attested principal identities: the claim's victim custody, or an auth-custody digest (never a wire value).
+  const custody = new Set(extra.filter(x => typeof x === 'string').map(x => x.trim()))
+  const digests = new Set(
+    Array.isArray(claim.attestedPrincipalDigests) ? claim.attestedPrincipalDigests : [],
+  )
+  const attested = (v: string): boolean =>
+    v !== '' && (custody.has(v) || digests.has(attestPrincipalValue(v)))
 
   // (a) Explicit attacker provenance of credential C.
   const owner = norm(claim.credentialOwner)
@@ -321,14 +490,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       )
     }
   }
-  if (
-    !isHttp2xx(f.status) &&
-    !(typeof f.status === 'number' && f.status >= 300 && f.status < 400)
-  ) {
+  if (!isHttp2xx(f.status) && !is3xx(f.status)) {
     return reject('binding_not_successful', 'F not 2xx/3xx', ctx)
-  }
-  if (!BINDING_RE.test(pathOnly(f)) && !BINDING_RE.test(f.opId.toLowerCase())) {
-    return reject('binding_not_identity_flow', 'F not binding-shaped', ctx)
   }
 
   // (c) Host-ledger canary attribution to a distinct victim principal.
@@ -357,6 +520,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
 
   // (b) Selector-free self-read returning c; C never issued to a request naming the victim (e.g. login as the victim).
   const idents = victimIdentifiers(graph, victim, c, extra, mint.objectId)
+  if (!idents)
+    return reject('json_walk_budget_exhausted', 'victim JSON exceeds the walk budget', ctx)
   const sel = selectorViolation(r, idents)
   if (sel) return reject(sel, 'R carries a selector', ctx)
   if (!READ_METHODS.has(r.method) || !r.isReadOperation)
@@ -419,8 +584,9 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     x !== f && x !== ctl && x !== r && !x.isReadOperation && mayLieInWindow(x, ctl, r, [f])
   if (graph.exchanges.some(x => x.canonicalActor === attacker && confounder(x)))
     return reject('attacker_write_in_control_window', 'attacker write besides F after control', ctx)
-
-  // Zero-consent: no victim / third-party consent, invite, accept, link, share, grant or device approval anywhere.
+  // Zero-consent custody, whatever the wording: every non-attacker act besides a host-ledger canary mint is an inert read
+  // or a self-scoped write. A redirect, an argument-carrying read (device / join approval link) or a write submitting an
+  // out-of-band code (`untracedArtifact`) may be consent; writes naming the binding target are vetoed below.
   const onBinding = bindingTargets(graph, attacker, f, mint.objectId, c)
   const consent = (ex: FactExchange): IdentityBindingVerdict =>
     reject(
@@ -428,11 +594,16 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       'non-attacker consent',
       ctx,
     )
-  for (const ex of graph.exchanges) {
-    if (ex.canonicalActor === attacker || !isConsentShaped(ex)) continue
-    if (isRecon(ex) && !onBinding(ex)) continue
-    return consent(ex)
-  }
+  // R3-05 c55-k2 review #6: the canary mint waives only the read / redirect shape, never the untraced-artifact scan (the
+  // minted c is no untraced value), so an out-of-band address / code riding the mint body still consents.
+  const foreignAct = graph.exchanges.find(
+    ex =>
+      ex.canonicalActor !== attacker &&
+      (ex.isReadOperation || is3xx(ex.status)
+        ? !hostMinted(graph, ex) && !isInertRead(graph, ex)
+        : untracedArtifact(graph, ex)),
+  )
+  if (foreignAct) return consent(foreignAct)
   // Zero hand-off: no artifact (code, token, id) issued to one side reaches the other side's request unless that side saw it.
   const named = graph.exchanges.filter(x => x.canonicalActor !== null)
   for (const src of named) {
@@ -452,6 +623,24 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       if (hit) return reject('cross_principal_handoff', 'artifact handed across principals', ctx)
     }
   }
+  if (graph.exchanges.some(codesUnwalkable))
+    return reject('json_walk_budget_exhausted', 'request JSON exceeds the walk budget', ctx)
+  if (graph.exchanges.some(d => handedCode(graph, d, attacker)))
+    return reject(
+      'cross_principal_handoff',
+      'short / digit-free code handed across principals',
+      ctx,
+    )
+  // R3-05 c55-k2 review #4: a non-attacker act after an attacker write / argument-carrying read may answer the request it
+  // opened with no wire target (argument-free accept of the pending link / join / device request); only the canary mint
+  // is exempt. After the hand-off guards, so their pins keep their codes.
+  const answering = graph.exchanges.find(
+    ex =>
+      ex.canonicalActor !== attacker &&
+      !hostMinted(graph, ex) &&
+      answersAttacker(graph, ex, attacker),
+  )
+  if (answering) return consent(answering)
   // Structural pre-control consent, whatever its wording (every survivor precedes the control): a non-attacker write on
   // F's target (bindingTargets: names an attacker / victim-object id, hits F's operation, hands F an artifact) or any
   // act on F's operation. The victim's canary mint necessarily names c, so it is held to the attacker-only targets.
@@ -465,5 +654,21 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       (!ex.isReadOperation || onFlow(ex)),
   )
   if (granted) return consent(granted)
+  // Structural post-setup binding (C55-K2, replaces the binding-route wordlist): F mints the rotated C', or submits an
+  // out-of-band artifact its actor was never issued on the wire (`untracedArtifact`) AND R's identity is displaced from
+  // the attacker's own to the victim's (`identityDisplaced`). An argument-free F binds nothing; an untraced value alone
+  // (client nonce / tag, a followed principal's known address) cannot tell a grant from a follow, whose R only gains the
+  // victim's content (R3-05 c55-k2 reviews #1, #2). R3-05 c55-k2 review #6: a rotated C' stands in for the untraced
+  // argument only, never for the displacement witness; a rolling session re-issued on a follow / refresh mints C' too.
+  // Last, so every consent / hand-off veto keeps its code.
+  if (
+    !(rotated || untracedArtifact(graph, f)) ||
+    !identityDisplaced(graph, ctl, r, mintEx, idents, attested, c, attacker)
+  )
+    return reject(
+      'binding_not_identity_flow',
+      'F mints no credential, or submits no untraced artifact that displaces the self-read identity',
+      ctx,
+    )
   return verdict(true, null, 'attacker C bound by F self-reads victim c', ctx)
 }

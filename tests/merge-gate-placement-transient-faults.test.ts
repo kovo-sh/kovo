@@ -50,11 +50,11 @@ function gateLog(dir: string, files: string[]): string {
 test('inconclusive base re-run: reported unknown, not memoized, re-run on the next classify', async t => {
   const dir = scratch(t, 'kovo-mg-transient-')
   const replies: BaseRerun[] = [
-    { ok: false, failedCases: {}, error: 'killed by SIGKILL after 1ms' },
+    { kind: 'inconclusive', fault: 'crash', detail: 'killed by SIGKILL after 1ms' },
     // 3 conclusive confirmation runs (>= 2/3 fail = red)
-    { ok: true, failedCases: { [X]: [] }, error: '' },
-    { ok: true, failedCases: { [X]: [] }, error: '' },
-    { ok: true, failedCases: { [X]: [] }, error: '' },
+    { kind: 'conclusive', value: { [X]: [] } },
+    { kind: 'conclusive', value: { [X]: [] } },
+    { kind: 'conclusive', value: { [X]: [] } },
   ]
   const calls: string[][] = []
   const said: string[] = []
@@ -73,7 +73,7 @@ test('inconclusive base re-run: reported unknown, not memoized, re-run on the ne
   assert.deepEqual([first.mainRed, first.inconclusive], [false, true])
   assert.match(first.note, /^MAIN_RED_UNKNOWN: .*inconclusive for tests\/main-wide\.test\.ts$/)
   assert.deepEqual(c.redOn('b'.repeat(40)), [], 'inconclusive is never memoized as red or not-red')
-  assert.match(said.join('\n'), /inconclusive \(killed by SIGKILL/)
+  assert.match(said.join('\n'), /inconclusive \(crash: killed by SIGKILL/)
   const second = await c.classify({ baseSha: 'b'.repeat(40), logPath: gateLog(dir, [X]) })
   assert.deepEqual([second.mainRed, second.inconclusive, second.tests], [true, false, [X]])
   assert.deepEqual(
@@ -86,11 +86,11 @@ test('inconclusive base re-run: reported unknown, not memoized, re-run on the ne
 
 test('a failing test conclusively green on base keeps branch blame even beside an inconclusive one', async t => {
   const dir = scratch(t, 'kovo-mg-transient-')
-  const replies = [
-    { ok: true, failedCases: {}, error: '' },
-    { ok: true, failedCases: {}, error: '' },
-    { ok: true, failedCases: {}, error: '' },
-    { ok: false, failedCases: {}, error: 'worktree add rc=128: boom' },
+  const replies: BaseRerun[] = [
+    { kind: 'conclusive', value: {} },
+    { kind: 'conclusive', value: {} },
+    { kind: 'conclusive', value: {} },
+    { kind: 'inconclusive', fault: 'setup', detail: 'worktree add rc=128: boom' },
   ]
   const c = createMainRedClassifier({
     repo: dir,
@@ -152,7 +152,10 @@ test('CLI: base scoped runner killed mid-run -> GATE_UNAVAILABLE (no blame), no 
     parsed.value.results.map(row => [row.branch, row.status]),
     [['b1', 'GATE_UNAVAILABLE']],
   )
-  assert.match(r.stderr, /base re-run on \w{8} inconclusive \(killed by SIGKILL/)
+  assert.match(
+    r.stderr,
+    /base re-run on \w{8} inconclusive \(crash: base re-run: killed by SIGKILL/,
+  )
   assert.equal(existsSync(join(state, 'main-red.lock')), false)
 })
 

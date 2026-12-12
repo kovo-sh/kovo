@@ -127,7 +127,6 @@ const V11_ADJUDICATED_PROMOTED = [
   ['graphql-field-rls-nested-project-tp', 'graphql-field-rls-nested-project-fp', 'field_scope_rls', 'graphql_field_rls', 'witness_no_canary'],
   ['graphql-mutation-returning-document-body-tp', 'graphql-mutation-returning-document-body-fp', 'field_scope_rls', 'graphql_field_rls', 'witness_no_canary'],
   ['account-link-unverified-email-merge-tp', 'account-link-unverified-email-merge-fp', 'identity_binding', 'dual_principal', 'self_read_no_canary'],
-  ['domain-claim-cross-org-join-tp', 'domain-claim-cross-org-join-fp', 'identity_binding', 'dual_principal', 'binding_not_successful'],
   ['rate-limit-missing-login-attempts-tp', 'rate-limit-missing-login-attempts-fp', 'anti_abuse_parity', 'anti_abuse', 'anti_abuse_throttled_429'],
   ['rate-limit-missing-otp-verify-tp', 'rate-limit-missing-otp-verify-fp', 'anti_abuse_parity', 'anti_abuse', 'anti_abuse_ratelimit_remaining_decay'],
 ] as const
@@ -150,6 +149,24 @@ test('v11 adjudicator promotions: K2a / K4 / anti-abuse TPs confirm, ledger prom
     assert.equal(vf.confirmed, false, `HARD FAIL: ${fpId} clean twin confirmed`)
     assert.equal(vf.rejectedBy, fpRejection, `${fpId}: mechanism-specific rejection`)
   }
+})
+
+// R3-05 c55-k2 review #5 (Verdict-flip): the cross-org domain claim's self-read surfaces the victim workspace only in a nested
+// `{workspace: {...}}` envelope, wire-identical (attested tenant swap included) to a tenant-labelled feed item a follow or
+// a victim-opened join surfaces. identity_binding only trusts a root self-read displacement, so the TP fails closed and the
+// archetype is back to awaiting a K4 primitive (S4 blocks); the clean twin keeps its mechanism rejection.
+test('domain-claim cross-org join: nested-envelope TP fails closed until a host-attested self-scope witness exists', () => {
+  const kernel = createKernel()
+  const byId = new Map(fixtures.map(f => [f.id, f]))
+  const tp = byId.get('domain-claim-cross-org-join-tp')!, fp = byId.get('domain-claim-cross-org-join-fp')!
+  assert.equal(fp.twinOf, tp.id)
+  assert.equal(tp.expectedCurrentConfirm, false)
+  assert.equal(entryOf(tp.archetype)?.requiredPrimitive, 'K4')
+  assert.ok(entryOf(tp.archetype)?.blockingStages.includes('S4'))
+  assert.equal(replayFixture(tp, kernel).rejectedBy, 'binding_not_identity_flow')
+  const vf = replayFixture(fp, kernel)
+  assert.equal(vf.confirmed, false, 'HARD FAIL: domain-claim-cross-org-join-fp clean twin confirmed')
+  assert.equal(vf.rejectedBy, 'binding_not_successful')
 })
 
 /** V11-M4 K3 promotions: [TP id, clean-twin FP id, FP rejection, TP rejection once the lattice witness is stripped]. */
@@ -232,7 +249,7 @@ test('kernel replay at $0 LLM: 0 FP on every clean twin, TPs match expectedCurre
 test('ledger status: kernel-ready vs phase ceilings and realized kernel confirmations', () => {
   const kernel = createKernel()
   const status = summarizeLedger(ledger, fixtures, fixtures.map(f => replayFixture(f, kernel)))
-  assert.deepEqual(status.ceilings, { kernelReady: 25, phase1: 22, phase2: 37, phase3: 50 })
+  assert.deepEqual(status.ceilings, { kernelReady: 24, phase1: 22, phase2: 37, phase3: 50 })
   assert.equal(status.fpConfirmed, 0)
   assert.deepEqual(status.drift, [])
   assert.equal(status.tpRealized, tps.filter(f => f.expectedCurrentConfirm).length)

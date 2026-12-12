@@ -25,11 +25,14 @@
  *   sibling id of the proof object gets the path-bound sibling scope (never the proof id, unlinked, no prober seat).
  * - W4-01 a proof-pool grant surely before the anchor (host order) is a prior grant (`windowGrantVetoes`).
  * - BH95 run-wide and pre-anchor grants share one classifier: prober / anonymous / third-tenant grants always veto.
+ * - C56-M2B a path-id-free grant on a decoded operation (tRPC / GraphQL / JSON-RPC / body-id REST) gets the same sibling
+ *   scope via `nonRestSiblingGrant` (same-opId / same-slot attested peer in the probe's own namespace, never redeemed).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { hostOrderOf, precedes, type WindowArm } from '../support/host-window.ts'
+import { nonRestSiblingGrant, type NonRestGrantCtx } from './tenancy-prior-grant-nonrest.ts'
 import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import {
   boundedContains,
@@ -154,6 +157,7 @@ function relation(
 }
 
 interface ScopeCtx {
+  readonly probe: OracleExchangeLike
   readonly probeSegs: readonly string[]
   readonly proofSide: Side
   readonly proberSide: Side
@@ -223,6 +227,18 @@ function bodyBoundSibling(
 
 const factOf = (x: OracleExchangeLike): FactExchange =>
   buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
+const nonRest = (ctx: ScopeCtx): NonRestGrantCtx => ({
+  probe: factOf(ctx.probe),
+  probePathAddressed: ctx.probeSegs.some(idSeg),
+  prober: ctx.prober,
+  run: ctx.run,
+  factOf,
+  idValue,
+  proofLinked: v => linked(ctx.proofSide, v),
+  proberLinked: v => linked(ctx.proberSide, v),
+  exchangeLinked: (x, v) => linked(sideOf([x]), v),
+  pathCoLinked: (a, b) => coLinked(ctx.run, a, b),
+})
 /**
  * Gate-2 #3a: did the prober side use grant `g`? A prober-like non-DELETE hop that landed (2xx / 3xx / status-less, not
  * denied / not found; any method: an emailed accept link is a plain GET answered by a redirect), or effective grant, whose
@@ -263,8 +279,16 @@ function grantRedeemed(
       xs = segsOf(x.path)
     if (grant && (req === null || containers.some(c => xs.includes(c)))) return true
     const text = typeof x.requestBody === 'string' ? x.requestBody.toLowerCase() : ''
+    // C56-M2B: decoded operation arguments too (a tRPC GET `input` query carries the handle JSON-encoded).
+    const args: Leaves = { vals: new Set(), truncated: false }
+    addLeaves(f.args, args)
     return handles.some(
-      h => xs.includes(h) || (req !== null && req.has(h)) || boundedContains(text, h),
+      h =>
+        xs.includes(h) ||
+        (req !== null && req.has(h)) ||
+        boundedContains(text, h) ||
+        args.truncated ||
+        args.vals.has(h),
     )
   })
 }
@@ -331,6 +355,15 @@ export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: S
     return reaches && (openGrant || ids.length === 0 || recipientUnattested())
   }
   if (j < 0 && r !== null && !publicIntent && bodyBoundSibling(segs, r, ids, ctx)) return false
+  // C56-M2B: decoded-operation twin of the REST sibling scope (a non-REST path segment is a procedure, never an id).
+  if (
+    (j < 0 || f.transport !== 'rest') &&
+    r !== null &&
+    !openGrant &&
+    !proberSeat &&
+    nonRestSiblingGrant(g, f, r, ids, nonRest(ctx))
+  )
+    return grantRedeemed(g, segs, r, ctx)
   if (openGrant || !ctx.proberForeign || r === null) return true
   if (j === segs.length - 1 && j >= 0) {
     return (
@@ -372,6 +405,7 @@ function scopeCtx(
   const proberLike = [...proof, ...run].filter(isProberLike)
   let seen: boolean | undefined
   return {
+    probe,
     probeSegs: segsOf(probe.path),
     proofSide: sideOf(proof),
     // The proof exchanges plus every run-wide prober-side (non-owner-tenant / prober-principal) exchange.

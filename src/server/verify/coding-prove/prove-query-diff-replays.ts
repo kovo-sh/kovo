@@ -9,6 +9,7 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   booleanPairBaseValueRejection,
   type BooleanPairStyle,
+  type SqlBooleanBreakout,
 } from '../../kernel/support/boolean-pair.ts'
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import { ALLOWED_BOOLEAN_STYLES } from './prove-dialects-catalog.ts'
@@ -18,6 +19,12 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { BooleanMintRecord, RoundState } from './prove-round-state.ts'
 
 type HandleSwaps = readonly (readonly [string, string])[]
+
+/** One host `booleanPair` frame a replay mints: the style plus its `sqlBreakout` (absent = the style's default frame). */
+interface PairFrame {
+  readonly style: BooleanPairStyle
+  readonly sqlBreakout: SqlBooleanBreakout | undefined
+}
 
 export interface QueryDiffReplayContext {
   readonly core: ProveHostCore
@@ -33,6 +40,12 @@ export interface QueryDiffReplayContext {
   ) => Promise<RecordedRoundExchange>
 }
 
+/** The frame `rec` was minted with. */
+const recordedFrame = (rec: BooleanMintRecord): PairFrame => ({
+  style: rec.pair.style,
+  sqlBreakout: rec.pair.sqlBreakout,
+})
+
 /** The host `booleanPair` record whose true / false handles the recorded arms carry. */
 function recordedBooleanPair(ctx: QueryDiffReplayContext): BooleanMintRecord | undefined {
   return ctx.state.booleanPairs.find(
@@ -42,14 +55,14 @@ function recordedBooleanPair(ctx: QueryDiffReplayContext): BooleanMintRecord | u
   )
 }
 
-/** Mint a fresh host pair (`rec`'s baseValue / param / sqlBreakout, `style`) and map `rec`'s arm handles onto it. */
+/** Mint a fresh host pair (`rec`'s baseValue / param, `frame`) and map `rec`'s arm handles onto it. */
 function freshPairSwaps(
   ctx: QueryDiffReplayContext,
   mint: ReturnType<typeof roundMintApi>,
   rec: BooleanMintRecord,
-  style: BooleanPairStyle,
+  { style, sqlBreakout }: PairFrame,
 ): HandleSwaps {
-  const { baseValue, param, sqlBreakout } = rec.pair
+  const { baseValue, param } = rec.pair
   mint('booleanPair', {
     baseValue,
     style,
@@ -83,7 +96,7 @@ export async function replayFreshSecondPair(
     ;[swapsT, swapsF] = [map('bEqualHandle'), map('bUnequalHandle')]
   } else if (rec) {
     const mint = roundMintApi(ctx.core, state, usedPlaintexts, ctx.input.mode)
-    swapsT = swapsF = freshPairSwaps(ctx, mint, rec, rec.pair.style)
+    swapsT = swapsF = freshPairSwaps(ctx, mint, rec, recordedFrame(rec))
   }
   const t = () => ctx.replay(trueEx, swapsT)
   const f = () => ctx.replay(falseEx, swapsF)
@@ -96,11 +109,40 @@ export async function replayFreshSecondPair(
 }
 
 /**
- * `identical_error_envelopes` on a 2xx baseline: the minted boolean style broke the statement for both arms (a
- * quote style on a numeric slot). For each `ALLOWED_BOOLEAN_STYLES` style the round never sent and the pair's
- * `baseValue` admits, mint TWO fresh host pairs (same baseValue / param / sqlBreakout, one per replayed pair) and
- * replay both recorded arms nested (`tA fA fB tB`) with only the arm handles swapped; the caller settles each style
- * through the same untouched kernel. `booleanOperands` arms (no style) yield nothing.
+ * `rec`'s `sqlBreakout` re-aimed at an untried `style`. A quoted style cannot carry a comment-free `closeParens` frame
+ * (the kernel mint refuses it: the query's trailing quote can never rebalance a closed paren), so a numeric round's
+ * explicit empty tail is dropped there and the quoted style's default `--` tail applies; every other frame is kept.
+ */
+function untriedStyleFrame(
+  style: BooleanPairStyle,
+  sqlBreakout: SqlBooleanBreakout | undefined,
+): PairFrame {
+  if (style === 'numeric' || sqlBreakout?.commentTail !== '' || !sqlBreakout.closeParens)
+    return { style, sqlBreakout }
+  const { commentTail: _emptyTail, ...commented } = sqlBreakout
+  return { style, sqlBreakout: commented }
+}
+
+/**
+ * The comment-free quote-balanced twin of a comment-tailed quoted frame (`sqlBreakout.commentTail: ''`, castType
+ * kept): the query's own trailing quote closes the last operand, so a comment never swallows trailing SQL (e.g. a
+ * bound `LIMIT ?` placeholder after the quoted filter). `null` for numeric styles, frames that are already
+ * comment-free, and `closeParens` frames (a comment-free quoted frame cannot rebalance a closed paren).
+ */
+function quoteBalancedFrame({ style, sqlBreakout }: PairFrame): PairFrame | null {
+  if (style === 'numeric' || sqlBreakout?.commentTail === '' || sqlBreakout?.closeParens)
+    return null
+  const castType = sqlBreakout?.castType
+  return { style, sqlBreakout: { ...(castType ? { castType } : {}), commentTail: '' } }
+}
+
+/**
+ * `identical_error_envelopes` on a 2xx baseline: the minted boolean frame broke the statement for both arms (a
+ * quote style on a numeric slot, or a `--` tail swallowing trailing SQL). For each `ALLOWED_BOOLEAN_STYLES` style the
+ * round never sent and the pair's `baseValue` admits (`untriedStyleFrame`), then the recorded comment-tailed quoted
+ * style's quote-balanced frame (`quoteBalancedFrame`), mint TWO fresh host pairs (same baseValue / param, one per
+ * replayed pair) and replay both recorded arms nested (`tA fA fB tB`) with only the arm handles swapped; the caller
+ * settles each frame through the same untouched kernel. `booleanOperands` arms (no style) yield nothing.
  */
 export async function* untriedBooleanStyleReplays(
   ctx: QueryDiffReplayContext,
@@ -109,15 +151,24 @@ export async function* untriedBooleanStyleReplays(
   const sent = (h: string): boolean => state.exchanges.some(e => e.usedHandles.includes(h))
   const rec = recordedBooleanPair(ctx)
   if (rec === undefined) return
-  const tried = new Set(
-    state.booleanPairs.filter(bp => sent(bp.trueHandle)).map(bp => bp.pair.style),
-  )
-  const mint = roundMintApi(ctx.core, state, ctx.usedPlaintexts, ctx.input.mode)
+  const sentPairs = state.booleanPairs.filter(bp => sent(bp.trueHandle)).map(bp => bp.pair)
+  const tried = new Set(sentPairs.map(p => p.style))
+  const frames: { readonly label: string; readonly frame: PairFrame }[] = []
   for (const style of ALLOWED_BOOLEAN_STYLES as ReadonlySet<BooleanPairStyle>) {
     if (tried.has(style) || booleanPairBaseValueRejection(rec.pair.baseValue, style) !== null)
       continue
+    frames.push({ label: style, frame: untriedStyleFrame(style, rec.pair.sqlBreakout) })
+  }
+  const balanced = quoteBalancedFrame(recordedFrame(rec))
+  if (
+    balanced &&
+    !sentPairs.some(p => p.style === balanced.style && p.sqlBreakout?.commentTail === '')
+  )
+    frames.push({ label: `${balanced.style} quote_balanced`, frame: balanced })
+  const mint = roundMintApi(ctx.core, state, ctx.usedPlaintexts, ctx.input.mode)
+  for (const { label: style, frame } of frames) {
     ctx.core.onCounter?.('coding_prove.query_diff.style_replay')
-    const [a, b] = [freshPairSwaps(ctx, mint, rec, style), freshPairSwaps(ctx, mint, rec, style)]
+    const [a, b] = [freshPairSwaps(ctx, mint, rec, frame), freshPairSwaps(ctx, mint, rec, frame)]
     const tA = await ctx.replay(trueEx, a)
     const fA = await ctx.replay(falseEx, a)
     const fB = await ctx.replay(falseEx, b)

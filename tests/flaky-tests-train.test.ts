@@ -112,7 +112,8 @@ function rerunFailingOn(file: string, failRuns: number[], cases = [CASE]) {
   return Object.assign(
     async () => {
       run += 1
-      return { ok: true, failedCases: failRuns.includes(run) ? { [file]: cases } : {}, error: '' }
+      const value = failRuns.includes(run) ? { [file]: cases } : {}
+      return { kind: 'conclusive' as const, value }
     },
     { runs: () => run },
   )
@@ -359,7 +360,7 @@ test('remote base re-run: sentinel parse, killed run inconclusive, unreachable -
     say: () => {},
     local: async () => {
       local += 1
-      return { ok: true, failedCases: {}, error: 'local' }
+      return { kind: 'conclusive', value: {} }
     },
     runRemoteJob: async req => {
       assert.equal(req.host, 'worker-1')
@@ -369,9 +370,9 @@ test('remote base re-run: sentinel parse, killed run inconclusive, unreachable -
     },
   })
   const req = { repo: '/r', baseSha: 'b'.repeat(40), files: [X] }
-  assert.deepEqual(await rerun(req), { ok: true, failedCases: { [X]: [CASE] }, error: '' })
-  assert.equal((await rerun(req)).ok, false)
-  assert.deepEqual(await rerun(req), { ok: true, failedCases: {}, error: 'local' })
+  assert.deepEqual(await rerun(req), { kind: 'conclusive', value: { [X]: [CASE] } })
+  assert.equal((await rerun(req)).kind, 'inconclusive')
+  assert.deepEqual(await rerun(req), { kind: 'conclusive', value: {} })
   assert.equal(local, 1)
 })
 
@@ -403,6 +404,7 @@ test('dispatch dedupe: one fix worker per test; repeat after the fix lands -> on
     n += 1
     const row: FlakyTestRow = {
       kind: 'flaky_test',
+      origin: 'gate_rerun',
       id: `r${n}`,
       test: X,
       cases: ['c1'],
