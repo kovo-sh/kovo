@@ -32,6 +32,7 @@
   "baselinedExports": [
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+    "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -385,6 +386,12 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
+      "owner": "c58-w0-broker-origin-remap",
+      "ticket": "C58-M6-RETEST-ORIGIN-REMAP-CONSUMER",
+      "expires": "2027-01-11"
     }
   ]
 }
