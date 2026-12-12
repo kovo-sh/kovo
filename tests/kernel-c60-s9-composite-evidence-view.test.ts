@@ -202,6 +202,33 @@ test('object binding FP: a denied control on another object id never witnesses t
   assert.match(res.reason, /mixed_dual_tenant_mutation_requires_readback/)
 })
 
+// R3-05 review: host `timestampMs` is the START clock and `seq` the completion rank, so a concurrent readback can start
+// after the mutating probe yet complete before it. A route-only (or response-less) exchange the strict view leaves out
+// must still order by `seq`: the wall-clock-only fallback would credit that readback as fresh.
+const routeOnlyRb = (seq: number) => {
+  const { hostSignature: _sig, ...b } = gqlRb
+  const { pathAndQuery: _pq, ...step } = b.step
+  const base: HostTranscriptEntry = { ...b, step: step as ImpactStep, seq }
+  return { ...base, hostSignature: signHostRecord(base, GQL_KEY) }
+}
+const routeOnlyVerify = (seq: number) =>
+  verifyCompositeReceipt(
+    gqlReceipt,
+    { entries: [rbCtl(VICTIM), gqlCtl, gqlPrb, routeOnlyRb(seq)] },
+    { signingKey: GQL_KEY, personaRoleLabels: { [DUAL.handle]: DUAL.label } },
+  )
+
+test('host order (review): a route-only readback completed after the probe confirms (clean twin)', () => {
+  const res = routeOnlyVerify(30)
+  assert.equal(res.confirmed, true, res.reason)
+})
+
+test('host order FP (review): a route-only readback completed before the probe never reads as fresh', () => {
+  const res = routeOnlyVerify(15)
+  assert.equal(res.confirmed, false, res.reason)
+  assert.match(res.reason, /mixed_dual_tenant_mutation_requires_readback/)
+})
+
 // --- 3. Mode-A replay target --------------------------------------------------------------------------------------
 
 const MB_ORIGIN = 'https://api.c60s9-mb.example.test'

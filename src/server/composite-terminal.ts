@@ -1198,8 +1198,16 @@ export const hostAfterIn =
       view.order(l, e) === 'after' && !(clockAfter && later.timestampMs! < earlier.timestampMs!)
     )
   }
-const transcriptHostAfter = (entries: Iterable<HE>): HostAfter =>
-  hostAfterIn(sealTranscriptView(entries))
+/** R3-05: seal every exchange (no target / status hides no order or body); `rank` seals unsequenced bodies too. */
+const sealWhole = (es: Iterable<HE>, rank: boolean): TranscriptView =>
+  sealTranscriptView(
+    [...es].map((e, i) => ({
+      ...e,
+      ...(rank ? { seq: i } : {}),
+      step: { ...e.step, pathAndQuery: e.step.pathAndQuery || '/', status: e.step.status ?? 0 },
+    })),
+  )
+export const transcriptHostAfter = (x: Iterable<HE>): HostAfter => hostAfterIn(sealWhole(x, false))
 interface HostOrdered {
   after: HostAfter
 }
@@ -1926,8 +1934,8 @@ const isThirdPartyMutation = (
 export function evaluateRoleMutationProtectedEffectGuard(
   ctx: RoleMutationProtectedEffectContext,
 ): string | null {
-  const view = sealTranscriptView(ctx.entriesById.values()),
-    p: RoleMutationAudit = { ...ctx, view, after: hostAfterIn(view) }
+  const view = sealWhole(ctx.entriesById.values(), true),
+    p: RoleMutationAudit = { ...ctx, view, after: transcriptHostAfter(ctx.entriesById.values()) }
   const t = p.termEx
   if (!t || (!ROLE_MINT_CLASSES.has(tl(p.normCls)) && p.contract !== 'access_control')) return null
   const classify = (e: Entry): { base: string; id: string } | null => {

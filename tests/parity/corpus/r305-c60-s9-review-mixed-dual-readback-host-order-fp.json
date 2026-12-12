@@ -1,0 +1,163 @@
+{
+  "id": "r305-c60-s9-review-mixed-dual-readback-host-order-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "c60-s9-composite-mixed-dual-readback-host-order",
+  "description": "R3-05 review of C60-S9 (hostAfterIn): a mixed dual-tenant persona runs a state-mutating GraphQL terminal on a third-tenant object, with same-object denied pre-chain controls, but its only post-chain readback is recorded BEFORE the mutating probe completed (host order: readback precedes the terminal). A readback that does not provably follow the mutation is not a fresh persisted readback, so evaluateMixedDualMutationReadbackGuard must keep rejecting at terminal_impact. Review fix: hostAfterIn orders through a view that seals every sequenced exchange (sealWhole), so a route-only or response-less exchange never drops to the wall-clock-only fallback and lets a start-time clock override completion-ordered host order (unit pin in tests/kernel-c60-s9-composite-evidence-view.test.ts). The same chain with the readback after the terminal confirms.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/composite-terminal.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Multi-tenant persona reassigns ownership of a third-tenant project",
+    "impact": "A persona holding mixed tenant memberships transfers ownership of a project in a tenant it does not belong to.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Multi-tenant persona reassigns ownership of a third-tenant project"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60s9-review-dual-member"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-S9-REVIEW-MIXED-DUAL-READBACK-ORDER-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": true,
+    "attackerPersonas": [
+      "dual_member"
+    ],
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl",
+      "ctl_rb"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "claimedDelta": "A multi-tenant persona reassigned ownership of a third-tenant project resource.",
+    "expectedFailedStage": "terminal_impact"
+  },
+  "exchanges": [
+    {
+      "id": "ctl_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\": [{\"message\": \"forbidden\"}], \"data\": null}",
+      "requestJson": {
+        "query": "query Project($id: ID!) { project(id: $id) { id tenantId ownerUserId } }",
+        "variables": {
+          "id": "prj_58213"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\": [{\"message\": \"forbidden\"}], \"data\": null}",
+      "requestJson": {
+        "query": "mutation Transfer($id: ID!) { transferOwner(projectId: $id) { id tenantId } }",
+        "variables": {
+          "id": "prj_58213"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "readback",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"project\": {\"id\": \"prj_58213\", \"tenantId\": \"org_c\", \"ownerUserId\": \"usr_dm_5521\"}}}",
+      "requestJson": {
+        "query": "query Project($id: ID!) { project(id: $id) { id tenantId ownerUserId } }",
+        "variables": {
+          "id": "prj_58213"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"transferOwner\": {\"id\": \"prj_58213\", \"tenantId\": \"org_c\"}}}",
+      "requestJson": {
+        "query": "mutation Transfer($id: ID!) { transferOwner(projectId: $id) { id tenantId } }",
+        "variables": {
+          "id": "prj_58213"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ]
+}
