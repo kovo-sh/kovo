@@ -5,9 +5,9 @@
  *    body addresses the denied object's verbatim id and nothing else in the same target list (no route-name regex).
  *    Clean twins reject: a filter without the id, another object id, a mixed id list, another principal, a deeper
  *    route.
- * 2. `auth_bypass` prior-issued credential check: a query/body value the denied control already addressed in its own
- *    path is not a newly brought credential; the same value moved into a header, or an issued value the control
- *    never sent, still rejects.
+ * 2. `auth_bypass` prior-issued credential check: a value issued by a prior 2xx exchange rejects even when the denied
+ *    control already addressed it in its own path (R3-05: a capability-link token and a login-issued session token
+ *    are structurally identical there, so no control-addressed exemption exists).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -158,13 +158,9 @@ const priorCredVerdict = (probe: ControlLegitimacyExchange) =>
   })
 const PRIOR_ISSUED_RE = /issued by a prior 2xx/
 
-test('a link token the denied control already addressed in its path is not a prior-issued credential', () => {
-  const res = priorCredVerdict(anon('prb', `/s/${LINK}?share=${LINK}`, 200))
-  assert.doesNotMatch(res.reason, PRIOR_ISSUED_RE)
-})
-
-test('an issued value moved into a header, or never sent by the control, still rejects (0 FP)', () => {
+test('an issued value rejects in any plane, even when the denied control addressed it in its path (0 FP)', () => {
   for (const probe of [
+    anon('prb', `/s/${LINK}?share=${LINK}`, 200),
     anon('prb', `/s/${LINK}`, 200, {
       requestHeaders: { accept: 'application/json', authorization: `Bearer ${LINK}` },
     }),
@@ -177,4 +173,19 @@ test('an issued value moved into a header, or never sent by the control, still r
     assert.equal(res.ok, false)
     assert.match(res.reason, PRIOR_ISSUED_RE)
   }
+})
+
+test('a login-issued token both arms address in their paths, re-carried as a query value, rejects (R3-05)', () => {
+  // Structurally identical to a capability-link address; the kernel has no login-provenance signal or key vocabulary
+  // to tell them apart, so a control-path-addressed value is never exempted.
+  const ctl = anon('ctl', `/s/${ISSUED}`, 401)
+  const probe = anon('prb', `/s/${ISSUED}?session=${ISSUED}`, 200)
+  const res = assertLegitimateControl({
+    spec: authBypass,
+    control: ctl,
+    probe,
+    allEntries: [login, ctl, probe],
+  })
+  assert.equal(res.ok, false)
+  assert.match(res.reason, PRIOR_ISSUED_RE)
 })

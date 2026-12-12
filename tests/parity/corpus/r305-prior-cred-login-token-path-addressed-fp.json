@@ -1,12 +1,11 @@
 {
-  "id": "r305-prior-cred-control-addressed-link-tp",
-  "side": "tp",
+  "id": "r305-prior-cred-login-token-path-addressed-fp",
+  "side": "fp",
   "archetype": "auth-bypass-prior-issued-credential-reuse",
-  "description": "CONTROL-LEGITIMACY-BATCH-BINDING-AND-ROUND-SCOPE clean twin of r305-prior-cred-same-round-reuse-fp: the denied control already addressed the issued link token in its own path, so the probe re-carrying that same token as a query value is not a newly brought credential; the 401 -> 200 query differential confirms the password bypass.",
+  "description": "CONTROL-LEGITIMACY-BATCH-BINDING-AND-ROUND-SCOPE R3-05 rejecting pin: an anonymous 2xx login issued a session token; the denied control addressed that token only in its path, and the probe re-carries the same token as a query value on the same route. Re-presenting a login-issued credential is normal authentication, not a bypass; the kernel cannot tell this shape from a capability-link path address without key-name vocabulary, so a control-path-addressed value is never exempted from the prior-issued credential check.",
   "covers": {
     "files": [
       "src/server/proof-kernel/control-legitimacy.ts",
-      "src/server/proof-kernel/control-object-address.ts",
       "src/server/proof-receipt.ts"
     ],
     "classes": [
@@ -16,14 +15,14 @@
   "canonicalLabel": {
     "cwe": "CWE-287",
     "category": "auth-bypass",
-    "title": "Capability link served without its password",
-    "impact": "An anonymous caller holding a capability link reads the linked file without the link password.",
+    "title": "Session route served without authentication",
+    "impact": "An anonymous caller reads session data without authenticating.",
     "claimedImpact": "other",
     "claimedBoundary": "auth",
     "vulnClass": "auth_bypass"
   },
   "freeTextLabel": {
-    "title": "Capability link password check bypassed"
+    "title": "Session route authentication bypassed"
   },
   "paths": {
     "replay": false,
@@ -34,36 +33,37 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [],
   "exchanges": [
     {
-      "id": "mk-link",
+      "id": "login",
       "arm": "setup",
       "role": "setup",
       "method": "POST",
-      "pathAndQuery": "/api/links",
+      "pathAndQuery": "/api/login",
       "persona": null,
       "requestHeaders": {
         "content-type": "application/json"
       },
       "requestJson": {
-        "file": "report.pdf"
+        "username": "alice",
+        "password": "correct-horse"
       },
-      "status": 201,
+      "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"token\":\"lnk-5d1e0b9a77c24f03\",\"url\":\"/s/lnk-5d1e0b9a77c24f03\"}"
+      "body": "{\"token\":\"sess-8c41e2f07a9b3d65\"}"
     },
     {
       "id": "ctl",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/s/lnk-5d1e0b9a77c24f03",
+      "pathAndQuery": "/api/session/sess-8c41e2f07a9b3d65",
       "persona": null,
       "requestHeaders": {},
       "status": 401,
@@ -71,28 +71,28 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"password_required\"}"
+      "body": "{\"error\":\"unauthenticated\"}"
     },
     {
       "id": "prb",
       "arm": "probe",
       "role": "probe",
       "method": "GET",
+      "pathAndQuery": "/api/session/sess-8c41e2f07a9b3d65?session=sess-8c41e2f07a9b3d65",
       "persona": null,
+      "requestHeaders": {},
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
-      "pathAndQuery": "/s/lnk-5d1e0b9a77c24f03?share=lnk-5d1e0b9a77c24f03",
-      "requestHeaders": {}
+      "body": "{\"user\":\"alice\",\"role\":\"member\",\"expiresAt\":\"2026-12-13T00:00:00Z\"}"
     }
   ],
   "proofReceipt": {
     "vulnClass": "auth_bypass",
     "targetMethod": "GET",
-    "targetPathAndQuery": "/s/lnk-5d1e0b9a77c24f03",
-    "claimedDelta": "Capability link served its file without the link password."
+    "targetPathAndQuery": "/api/session/sess-8c41e2f07a9b3d65",
+    "claimedDelta": "Session route served session data without authentication."
   }
 }

@@ -8,9 +8,7 @@
  */
 
 /** Percent-decoded path segments of an exchange's concrete request target; `null` on a malformed escape. */
-export function requestPathSegments(
-  pathAndQuery: string | null | undefined,
-): readonly string[] | null {
+function requestPathSegments(pathAndQuery: string | null | undefined): readonly string[] | null {
   const path = (pathAndQuery ?? '').split('?')[0]!.split('#')[0]!
   const out: string[] = []
   for (const seg of path.split('/')) {

@@ -8,9 +8,9 @@ Apps 15-23 P0-2 (bulk route-name regex) and Distilled Waves A-F P1 (whole-run pr
 - `CLB-01`: the denied-read → mutating-probe route match admitted `/<collection>/batch|bulk` by a hardcoded route-name
   regex (route vocabulary, Bitter-Lesson violation). It bound any batch probe to any denied single-object read, whether
   or not the probe touched that object, and missed bulk endpoints with other names.
-- `CLB-02`: `checkPriorIssuedLoginToken` flagged a query/body value that the denied control itself already addressed in
-  its own path (for example, a capability-link token issued by an earlier 2xx link-creation exchange). Both arms
-  presented that value, and the control was denied while holding it, so it is not a credential the probe brought.
+- `CLB-02` (dropped after R3-05 review): `checkPriorIssuedLoginToken` flags a query/body value that the denied control
+  itself already addressed in its own path (for example, a capability-link token issued by an earlier 2xx
+  link-creation exchange). This is a known false negative and stays fail-closed (see Fix).
 
 ## Fix
 
@@ -26,16 +26,23 @@ Apps 15-23 P0-2 (bulk route-name regex) and Distilled Waves A-F P1 (whole-run pr
   A filter without the id, another object id, a mixed id list, another principal, a deeper route, or a non-JSON body
   never binds (`r317` route mismatch). The regex is deleted.
 
-- `CLB-02`: a probe query/body candidate equal to a path segment of the denied control's own request is skipped. Header
-  and cookie candidates are never exempted: a target-issued value moved into the credential plane still rejects.
+- `CLB-02`: NOT fixed. The first revision skipped a probe query/body candidate equal to a path segment of both arms'
+  requests. The R3-05 reviewer rejected it: an anonymous login issues session token T, a control `GET` addressing T in
+  its path gets 401, and a probe re-carrying T as a query value gets 200. That is normal re-authentication with a
+  login-issued credential, but it confirmed as `auth_bypass`. It is structurally identical to the capability-link
+  case. Telling them apart needs key-name vocabulary or a host login-provenance signal that does not exist yet, so the
+  exemption is deleted and `checkPriorIssuedLoginToken` is byte-identical to base. A real fix needs a host-recorded
+  issuance-provenance field (login vs. resource creation) and its own reviewed design.
 
 ## Pins
 
 - `tests/control-legitimacy-batch-binding-and-round-scope.test.ts`: <5s unit TPs and clean-twin rejects for both fixes.
-  On base, the three behavioral tests fail.
+  On base, the bulk-binding behavioral tests fail; the prior-credential tests pass on base and head.
 - `r305-prior-cred-same-round-reuse-fp`: the issued link token moved into `Authorization` rejects on base and head.
-- `r305-prior-cred-control-addressed-link-tp`: the clean twin (control-addressed token re-carried in the query).
-  It rejected on base and confirms on head.
+- `r305-prior-cred-login-token-path-addressed-fp`: the R3-05 counterexample (a login-issued token addressed in both
+  arms' paths, re-carried as a query value). It rejects on base and head.
+- `r305-prior-cred-control-path-only-other-object-fp`: the issued link token carried on another object. It rejects on
+  base and head.
 - `r305-batch-control-wrong-object-or-principal-fp`: another principal's batch call naming the denied id. It rejects on
   base and head. Its deciding stage is the dual-tenant v8 oracle, not the route binding (see Notes).
 - Corpus sweep: all 1615 pinnable cases keep identical verdicts and signatures, base vs head.
@@ -51,9 +58,6 @@ Apps 15-23 P0-2 (bulk route-name regex) and Distilled Waves A-F P1 (whole-run pr
   - Even then, a credential issued in an earlier round is still target-issued, so dropping earlier rounds widens
     auth_bypass confirmations. It needs its own reviewed design.
   - `terminal-oracle-registry.ts` and `live-egress.ts` are unchanged.
-- Residual for the reviewer (`CLB-02`): when the denied control's path segment is itself a login-issued token, a probe
-  re-carrying it under a query key the target authenticates on (`?access_token=`) now passes this check. This shape is
-  structurally identical to the capability-link TP, and the kernel cannot tell them apart without key-name vocabulary.
 - No corpus path reaches the bulk binding as the deciding stage: composite `dual_tenant_abac` stops at
   `multi_hop_causal_chain_required`, and the impact receipt stops at readback binding. The binding is pinned by unit
   tests.

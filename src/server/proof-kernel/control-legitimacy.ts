@@ -34,7 +34,6 @@ import {
   addressedObjectId,
   bodyTargetsOnlyObject,
   isCollectionLevelRoute,
-  requestPathSegments,
 } from './control-object-address.ts'
 
 export interface ControlLegitimacyExchange {
@@ -647,21 +646,12 @@ function checkPriorIssuedLoginToken(
     if (k !== 'cookie' && isNonTransportRequestHeader(k) && v !== ctlHeaders[k]) addCandidate(v)
   }
   for (const [, v] of differentialCookiePairs(ctlHeaders.cookie, prbHeaders.cookie)) addCandidate(v)
-  // A query/body value the denied control itself already addressed in its own path is the shared object address
-  // both arms presented (the control was denied holding it), never a credential the probe newly brought; a value
-  // the probe moves into a header or cookie stays a candidate. Both arms must address it in their own paths: a
-  // control-path-only value the probe carries on another object stays a candidate (R3-05 review).
-  const ctlPathSegs = new Set(requestPathSegments(control.pathAndQuery ?? control.route) ?? [])
-  const prbPathSegs = new Set(requestPathSegments(probe.pathAndQuery ?? probe.route) ?? [])
-  const addRequestPlaneCandidate = (v: string) => {
-    if (!ctlPathSegs.has(v) || !prbPathSegs.has(v)) addCandidate(v)
-  }
   const ctlQuery = parseQueryMap(control.pathAndQuery)
   for (const [k, v] of Object.entries(parseQueryMap(probe.pathAndQuery)))
-    if (v !== ctlQuery[k]) addRequestPlaneCandidate(v)
+    if (v !== ctlQuery[k]) addCandidate(v)
   const ctlBody = collectBodyEntries(control.requestJson)
   for (const [k, v] of Object.entries(collectBodyEntries(probe.requestJson)))
-    if (v !== ctlBody[k]) addRequestPlaneCandidate(v)
+    if (v !== ctlBody[k]) addCandidate(v)
   if (candidateTokens.size === 0) return null
   for (const prior of allEntries) {
     if (prior.id === probe.id || prior.id === control.id || !is2xxStatus(prior.status)) continue
