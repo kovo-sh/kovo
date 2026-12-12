@@ -199,7 +199,8 @@ export function geminiRemainingPct(doc: unknown, now = Date.now()): number | nul
 export type AgyProbe = Readonly<{
   agyVersion: string | null
   signedIn: boolean
-  accountLabel: string | null
+  /** Display-only masked email; the opaque grouping / pin label (`account`) is operator-owned (agy-node-registry). */
+  accountMasked: string | null
   geminiRemainingPct: number | null
 }>
 
@@ -228,7 +229,7 @@ export function parseAgyProbe(stdout: string, now = Date.now()): AgyProbe | null
   return {
     agyVersion: installed ? kv.get('version') || 'unknown' : null,
     signedIn: installed && kv.get('auth_rc') === '0',
-    accountLabel: maskAccountLabel(kv.get('account')),
+    accountMasked: maskAccountLabel(kv.get('account')),
     geminiRemainingPct: quota,
   }
 }
