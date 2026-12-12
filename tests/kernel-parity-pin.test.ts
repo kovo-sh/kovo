@@ -429,6 +429,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
     seq: { before: 1, anon_same_object: 2, prb: 3, attacker_trash: 4, after: 5 },
   },
+  // TENANCY-CANARY-SEEDS-WRITE-PUB: a victim-issued share code is no grant seed; a victim-referenced collateral delete still vetoes.
+  'r305-tenancy-canary-seed-skip-real-share-fp': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'r305-tenancy-canary-seed-collateral-delete-referenced-id-fp': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },
