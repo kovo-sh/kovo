@@ -580,6 +580,13 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     attackerBaseline: 'attacker_list', anon: ['anon'], seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, anon: 5 },
     hostOrder: { create_proj: [1, 5], attacker_list: [2, 8], victim_list: [6, 7], prb: [9, 10], anon: [11, 12] },
   },
+  // BH95 R3-05 review 2: an attacker collection read sent before the probe but landing after it is no post-probe crawl.
+  'r305-bh95-review2-fp-tenancy-attacker-feed-straddles-probe': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_feedstr_7c3e0b5d', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'],
+    seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, attacker_feed: 5, anon: 6 },
+    hostOrder: { create_proj: [1, 2], victim_list: [3, 4], attacker_list: [5, 6], attacker_feed: [7, 12], prb: [8, 11], anon: [13, 14] },
+  },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
