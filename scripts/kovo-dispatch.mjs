@@ -236,8 +236,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --hold                 opt out of the auto-merge default: green implement branches stay on agents/<stream>
                          unlanded (start line prints hold=1). Not with --auto-merge or --promote-main.
   --auto-merge           accepted no-op (auto-merge is the default for implement jobs).
-  --merge-priority <p>   critical|normal (default normal): merge-train ticket lane for landing implement jobs
-                         (DAG job field "mergePriority"). critical = fix-forwards of main (P0 / ci-auto-heal).
+  --merge-priority <p>   critical|high|normal|low (default normal): merge-train ticket lane for landing implement
+                         jobs (DAG job field "mergePriority"). critical = fix-forwards of main (P0 / ci-auto-heal),
+                         high = council cutover streams, low = background recall / bug-hunt streams.
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
                          a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM), then a
                          PRE_ENQUEUE_CHECK (tsc + graph-selected tests on the branch merged with main; a failure
