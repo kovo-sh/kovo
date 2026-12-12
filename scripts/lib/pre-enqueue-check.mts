@@ -10,6 +10,7 @@
  *      incremental `tsc --noEmit`, then the fail-closed reverse-import-graph selector (`test-impact.ts`, the
  *      selector behind `worker-gate.sh --scope=graph`) over `changed` picks every fast test that can observe
  *      the change, including untouched tests that import changed modules and tests main added since the fork;
+ *      a confirmation-kernel diff is graph-traced plus the kernel/parity suite (`kernelScope`), not FULL;
  *   4. the selection runs through the gate's runner (`scripts/run-fast-tests.sh`: affected-first ordering,
  *      isolated contention-flake retry). FULL selector mode runs the whole fast inventory; nothing is sampled.
  *      Build-artifact consumers are deferred to the merge gate (no vite prebuild here), as in gate preflight.
@@ -220,7 +221,11 @@ export function selectPreEnqueueTests(
   changedFiles: readonly string[],
   env: Env = {},
 ): { tests: string[]; deferred: string[]; selection: string } {
-  const impact = computeImpactedTests(worktreeDir, changedFiles, { env })
+  // Kernel diffs run kernel/parity + import-closure suites here; the merge train stays FULL.
+  const impact = computeImpactedTests(worktreeDir, changedFiles, {
+    env,
+    kernelScope: 'pre-enqueue-closure',
+  })
   const picked =
     impact.mode === 'scoped' ? impact.selectedTests : listFastTests(worktreeDir).universe
   const tests: string[] = []
