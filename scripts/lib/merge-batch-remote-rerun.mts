@@ -9,7 +9,12 @@
  * worktree re-run (`rerunTestsOnBase`); every other remote fault is inconclusive (never memoized, never blame).
  */
 import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
-import { type BaseRerun, type RerunOnBase, reproducedFailures } from './merge-batch-main-red.mts'
+import {
+  type BaseRerun,
+  type RerunOnBase,
+  onlyFiles,
+  reproducedFailures,
+} from './merge-batch-main-red.mts'
 import { shellQuote } from './pool-remote-run.mts'
 
 export const BASE_RERUN_SENTINEL = 'KOVO_BASE_RERUN_EXIT='
@@ -46,13 +51,13 @@ export function parseRemoteRerun(out: string, files: readonly string[], host: st
   if (!m)
     return {
       ok: false,
-      failed: [],
+      failedCases: {},
       error: `remote re-run @${host} ended without a completion sentinel`,
     }
   const rc = Number(m[1])
   if (KILLED_RCS.has(rc))
-    return { ok: false, failed: [], error: `remote re-run @${host} killed (rc=${rc})` }
-  return { ok: true, failed: reproducedFailures(out).filter(f => files.includes(f)), error: '' }
+    return { ok: false, failedCases: {}, error: `remote re-run @${host} killed (rc=${rc})` }
+  return { ok: true, failedCases: onlyFiles(reproducedFailures(out), files), error: '' }
 }
 
 export function makeRemoteRerunOnBase(deps: {
@@ -68,7 +73,7 @@ export function makeRemoteRerunOnBase(deps: {
     if (!host) return deps.local(req)
     // A file absent on base (added by the batch) can never reproduce there.
     const present = req.files.filter(f => deps.exists(req.repo, req.baseSha, f))
-    if (!present.length) return { ok: true, failed: [], error: '' }
+    if (!present.length) return { ok: true, failedCases: {}, error: '' }
     const chunks: string[] = []
     const sink = {
       write: (c: string | Uint8Array) =>
@@ -89,7 +94,7 @@ export function makeRemoteRerunOnBase(deps: {
     } catch (err) {
       return {
         ok: false,
-        failed: [],
+        failedCases: {},
         error: `remote re-run @${host}: ${(err as Error)?.message ?? err}`,
       }
     }
@@ -102,7 +107,7 @@ export function makeRemoteRerunOnBase(deps: {
     if (!res.ok)
       return {
         ok: false,
-        failed: [],
+        failedCases: {},
         error: `remote re-run @${host} ${res.reason ?? 'failed'}: ${res.error ?? ''}`,
       }
     return parseRemoteRerun(chunks.join(''), present, host)
