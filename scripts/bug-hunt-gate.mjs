@@ -11,6 +11,8 @@
  *   - `siblingSweeps`: every P0/P1 fixed since the previous audit run (first-hit sibling sweep).
  * Every non-red output also carries `classFlushAlerts` and `structuralEscalations` (recurring P0/P1 classes
  * to escalate to the coordinator for a structural fix: `burst` / `recurred_after_fix` / `consecutive_cycles`).
+ * Consumer: the bug-hunt room reading this `--json` output; the room-doc step listing these fields
+ * (`.agents/room-skills/bug-hunt-factory/`) is owned by the Neon-only agent-docs lane.
  * `rotationCursor` / `--advance-rotation` are kept for ledger + CLI backward compatibility only; they no
  * longer select lenses.
  * State: atomic JSON ledger `~/.config/kovo/bug-hunt-ledger.json` (`--ledger` override).
