@@ -24,6 +24,15 @@ const helpers = await import(lib('lib/kovo-dispatch-helpers.mjs'))
 
 const GB = 1024 * 1024
 type AnyNode = Record<string, unknown>
+/** Fast-pressure node field (pool-psi-probe FastNodePressure) with only a CPU `some` peak. */
+const pressure = (cpu: number) => ({
+  cpu: { avg10: cpu, avg60: cpu, peak: cpu },
+  memory: null,
+  io: null,
+  procsRunning: null,
+  procsBlocked: null,
+  unreadable: [],
+})
 const node = (name: string, o: AnyNode = {}): AnyNode => {
   const local = name === 'local'
   return {
@@ -142,7 +151,7 @@ describe('POOL-HEADROOM-PESSIMISM: settled I/O-bound groups leave steady state t
   const idle = (o: AnyNode = {}) =>
     node('local', {
       load1: 2.28,
-      psiCpuSome60: 0.2,
+      pressure: pressure(0.2),
       memAvailKb: 29 * GB,
       heavyProcs: pool.countHeavyProcesses(IDLE_DESKTOP_PS),
       ...o,
@@ -180,7 +189,7 @@ describe('POOL-HEADROOM-PESSIMISM: settled I/O-bound groups leave steady state t
     assert.equal(pool.heavyGroupCores('gate', 3600), 2)
     assert.equal(pool.heavyGroupCores('docker', 3600), 1)
     assert.ok(pool.computeHeadroom(idle({ load1: 19 })).freeCpuRatio < pool.MIN_HEADROOM)
-    assert.ok(pool.computeHeadroom(idle({ psiCpuSome60: 90 })).freeCpuRatio <= 0.1)
+    assert.ok(pool.computeHeadroom(idle({ pressure: pressure(90) })).freeCpuRatio <= 0.1)
     assert.notEqual(pool.selectNode([idle({ load1: 19 })], 'code-audit').node, 'local')
   })
 })

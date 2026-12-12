@@ -14,7 +14,7 @@
  * probed with BatchMode SSH only. No credentials, no interactive prompts, no remote writes.
  *
  * Telemetry (`probePool`):
- *  - local: os.loadavg(), os.cpus().length, /proc/meminfo (MemTotal, MemAvailable), /proc/pressure/{cpu,memory},
+ *  - local: os.loadavg(), os.cpus().length, /proc/meminfo (MemTotal, MemAvailable), /proc/pressure/{cpu,memory,io} + /proc/stat,
  *    and heavy process groups classified by executable, deduplicated by pgid, weighted per kind with a 45s
  *    launch ramp (scripts/lib/pool-heavy-procs.mjs).
  *  - remote: ONE `ssh -o ConnectTimeout=3 -o BatchMode=yes -- <host> <probe>` call. It prints `load1 load5 nproc
@@ -78,9 +78,9 @@ import { runTagEnv } from './lib/pool-run-tag.mts'
 import { DEFAULT_JOB_KIND, DEFAULT_POOL, JOB_PROFILES, RESERVES, leaseTtlMs } from './lib/pool-profiles.mjs'
 import { REMOTE_DISK_PROBE_FIELDS, REMOTE_DISK_PROBE_SH, parseRemoteDiskFields } from './lib/pool-disk-quota.mjs'
 import { probeLocalContainerActivity, probeLocalDiskAndContainers, readUsageQuota } from './lib/pool-disk-quota.mjs'
-import { REMOTE_PSI_PROBE_FIELDS, REMOTE_PSI_PROBE_SH, computeHeadroom } from './lib/pool-headroom.mjs'
-import { parseRemotePsiFields, probeLocalPsi, inflightWeight } from './lib/pool-headroom.mjs'
-import { GATE_JOB_KINDS, billedProfile, leaseInflight } from './lib/pool-headroom.mjs'
+import { REMOTE_FAST_PSI_PROBE_FIELDS, REMOTE_FAST_PSI_PROBE_SH, computeHeadroom, parseRemotePressureFields } from './lib/pool-headroom.mjs'
+import { GATE_JOB_KINDS, billedProfile, inflightWeight, leaseInflight } from './lib/pool-headroom.mjs'
+import { readFastNodePressure } from './lib/pool-psi-probe.mts'
 import { formatGateDemandStatus, gateDemandHold } from './lib/pool-gate-demand.mts'
 import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mts'
 import { gcPool } from './lib/docker-node-gc.mjs'
@@ -227,7 +227,7 @@ export async function probeLocal(node = DEFAULT_POOL[0], deps = {}) {
     benchmarkProcs: psText == null ? null : countBenchmarkProcesses(psText),
     ...(deps.disk ?? probeLocalDiskAndContainers)({ env }),
     ...(deps.containers ?? probeLocalContainerActivity)(),
-    ...probeLocalPsi(readFile),
+    pressure: readFastNodePressure({ readFile }), // avg10/avg60 PSI + run/IO queues; unreadable -> null (fail-open)
     ...(mem.probeNote ? { probeNote: mem.probeNote } : {}),
   }
 }
@@ -250,12 +250,12 @@ export const REMOTE_PROBE_SCRIPT = [
   `h=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
   `b=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk '${REMOTE_BENCH_PROC_AWK}')`,
   ...REMOTE_DISK_PROBE_SH,
-  ...REMOTE_PSI_PROBE_SH,
-  // Field 15 is a reserved `0`: codex is local-only (CODEX-LOCAL-ONLY), so a remote node never advertises it.
-  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} ${REMOTE_PSI_PROBE_FIELDS} 0 $b"`,
+  REMOTE_FAST_PSI_PROBE_SH,
+  // Fields 13-14: retired avg60 PSI (`-1`); 15: reserved `0` (CODEX-LOCAL-ONLY); fast pressure follows bench.
+  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} -1 -1 0 $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
 ].join('; ')
 
-/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk... [standing [psi... [0 [bench]]]]]]`. */
+/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk.. [-1 -1 [0 [bench [fast-psi..]]]]]]`. */
 export function parseRemoteProbe(stdout) {
   const line = String(stdout).trim().split('\n').at(-1) ?? ''
   const f = line.trim().split(/\s+/)
@@ -272,9 +272,9 @@ export function parseRemoteProbe(stdout) {
     hasKvm: f.length > 7 ? nums[7] === 1 : false,
     heavyProcs: f.length > 8 ? parseHeavyField(f[8]) : null,
     ...(f.length > 9 ? parseRemoteDiskFields(nums.slice(9, 13)) : {}),
-    ...(f.length > 13 ? parseRemotePsiFields(nums.slice(13, 15)) : {}),
     // No `hasCodex`: CODEX-LOCAL-ONLY, a remote node never advertises codex (field 15 is a reserved `0`).
     ...(f.length > 16 ? { benchmarkProcs: parseBenchmarkField(nums[16]) } : {}), // arena-race / experiment-smoke groups
+    ...(f.length > 17 ? parseRemotePressureFields(f.slice(17)) : {}), // pool-psi-probe REMOTE_FAST_PSI_FIELDS
   }
 }
 
@@ -336,14 +336,15 @@ export async function probePool({ nodes = loadPoolConfig(), sshTimeoutMs = DEFAU
   return { probedAt, nodes: states }
 }
 
-/** pool-events `probe` record for one online node: PSI some-avg60 + standing/active container counts. */
+/** pool-events `probe` record for one online node: PSI some max(avg10, avg60), run/IO queues + container counts. */
 function probeEvent(n, ts) {
   const count = (v) => (Number.isInteger(v) && v >= 0 ? v : undefined)
   return {
     type: 'probe',
     ts,
     node: n.name,
-    psi: { cpu: n.psiCpuSome60, mem: n.psiMemSome60 },
+    psi: { cpu: n.pressure?.cpu?.peak, mem: n.pressure?.memory?.peak, io: n.pressure?.io?.peak },
+    queues: { running: n.pressure?.procsRunning, blocked: n.pressure?.procsBlocked },
     containers: { standing: count(n.standingWarmContainers), active: count(n.activeEphemeralContainers) },
   }
 }
@@ -1218,7 +1219,7 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
       `${(n.memAvailKb / KB_PER_GB).toFixed(1)}/${(n.memTotalKb / KB_PER_GB).toFixed(1)}G`,
       `${pct(h.effectiveFreeRatio)} (cpu ${pct(h.freeCpuRatio)} ram ${pct(h.freeRamRatio)})`,
       `${n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-'}${n.benchmarkProcs > 0 ? ` +${n.benchmarkProcs}bench` : ''}`,
-      `cpu ${psi(n.psiCpuSome60)} mem ${psi(n.psiMemSome60)}`,
+      `cpu ${psi(n.pressure?.cpu?.peak)} mem ${psi(n.pressure?.memory?.peak)} io ${psi(n.pressure?.io?.peak)}`,
       Number.isFinite(n.diskAvailGb) ? `${Math.round(n.diskAvailGb)}G` : '-',
       ctrs(n),
       caps,
