@@ -1449,6 +1449,9 @@ const FIELD_SCOPE_PINS: Readonly<Record<string, FieldScopePin>> = {
   'r305-bh64-review-field-scope-credless-masks-share-window-fp': {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
+  'r305-c60-s4b-duplicate-key-witness-object-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
   'bh102-field-scope-rest-mask-other-projection-fp': {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },

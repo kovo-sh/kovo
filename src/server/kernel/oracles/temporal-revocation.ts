@@ -412,6 +412,14 @@ export function evaluateTemporalRevocation(
       'the control must be an anonymous read of the same surface',
     )
   }
+  // C60-S4B: the control is host-placed against the revocation window (strictly before or after the baseline, the
+  // revocation and the replay). One that straddles an arm, or is unordered against it (mixed stamps), may have observed
+  // either side of the revocation, so it binds no state.
+  if (![base, rev, replay].every(x => sentAfter(anon, x) || sentAfter(x, anon)))
+    return reject(
+      'anon_control_invalid',
+      'the anonymous control straddles, or is unordered against, the revocation window',
+    )
   if (anonControlInconclusive(anon))
     return reject(
       'anon_control_inconclusive',

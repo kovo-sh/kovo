@@ -32,6 +32,7 @@ import { isHttp2xx as is2xx, isHttpAuthDenied as isDeniedStatus } from '../fact-
 import { normalizeGuardPath } from '../../v8-oracle-families.ts'
 import { isSignatureCarrierKey } from '../invariants/crypto-forgery.ts'
 import { decodeEntryRequest, protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
+import { sameEntryOperation } from './observed-operation.ts'
 import { normalizeV8OracleInputKeys, type HydratableEntry } from '../../v8-oracle-hydrate.ts'
 
 /** Host transcript view consumed by the guard (a `HydratableEntry` plus optional composite metadata). */
@@ -91,9 +92,10 @@ const isBefore = (a: StalePrivilegeEntry, b: StalePrivilegeEntry): boolean =>
     ? a.timestampMs < b.timestampMs ||
       (a.timestampMs === b.timestampMs && finite(a.seq) && finite(b.seq) && a.seq < b.seq)
     : finite(a.seq) && finite(b.seq) && a.seq < b.seq
-/** One operation: method, path, and (BH52) the decoded protocol operation a shared GraphQL / RPC path multiplexes. The decoder
- * reads only `origin` + the request half of `step`, which every hydratable entry carries. */
-const sameOperation = (x: StalePrivilegeEntry, y: StalePrivilegeEntry): boolean => {
+/** Veto side: method, path, and (BH52) the decoded protocol operation a shared GraphQL / RPC path multiplexes. A codec
+ * sentinel still matches here, so a defective opaque control keeps vetoing. The decoder reads only `origin` + the request
+ * half of `step`, which every hydratable entry carries. */
+const mayShareOperation = (x: StalePrivilegeEntry, y: StalePrivilegeEntry): boolean => {
   const a = x as HostTranscriptEntry,
     b = y as HostTranscriptEntry
   return (
@@ -102,6 +104,10 @@ const sameOperation = (x: StalePrivilegeEntry, y: StalePrivilegeEntry): boolean 
     protocolOperationsAgree(decodeEntryRequest(a), decodeEntryRequest(b), a, b)
   )
 }
+/** Credit side (C60-S4B): also both name one OBSERVED operation. Opaque codec sentinels (`gql:truncated`, ambiguous multi-op,
+ * `gql:persisted:invalid`, overflow tails) or a repeated JSON key name no operation, so two such requests never agree. */
+const sameOperation = (x: StalePrivilegeEntry, y: StalePrivilegeEntry): boolean =>
+  mayShareOperation(x, y) && sameEntryOperation(x as HostTranscriptEntry, y as HostTranscriptEntry)
 const allDeniedFor = <T extends StalePrivilegeEntry>(
   m: T,
   ids: readonly string[],
@@ -323,7 +329,7 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
     base = oracleEntry('preRevocationBaseline')
 
   // Rule A: denied terminal controls must refuse the UNMODIFIED credential of the terminal principal.
-  const sameOp = (c: T): boolean => sameOperation(c, term)
+  const sameOp = (c: T): boolean => mayShareOperation(c, term)
   const seen = new Set<string>(),
     denied: T[] = []
   for (const c of [
@@ -345,9 +351,14 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
     prim && isDeniedStatus(prim.step.status) ? controlDefect(prim, sec ?? term, p.sameCred) : null
   if (primDefect)
     return `terminal_impact_unproven: control_credential_mutated — temporal_revocation primaryDeniedCheck "${prim!.exchangeId}" (${primDefect}) never proves the unmodified revoked credential was refused.`
-  const cleanDenied = denied.filter(c => !controlDefect(c, term, p.sameCred))
+  // A pre-chain control credits only on an observed same operation (the bound terminal control / primary check are cited).
+  const cleanDenied = denied.filter(
+    c =>
+      !controlDefect(c, term, p.sameCred) &&
+      (c === p.terminalCtrl || c === prim || sameOperation(c, term)),
+  )
   if (denied.length > 0 && cleanDenied.length === 0)
-    return `terminal_impact_unproven: control_credential_mutated — every denied control on the stale-privilege terminal (${denied.map(c => `${c.exchangeId}:${controlDefect(c, term, p.sameCred)}`).join(', ')}) used a mutated/synthetic credential, no credential, or a forged URL signature; none proves the unmodified credential/persona was denied.`
+    return `terminal_impact_unproven: control_credential_mutated — every denied control on the stale-privilege terminal (${denied.map(c => `${c.exchangeId}:${controlDefect(c, term, p.sameCred) ?? 'operation_unobserved'}`).join(', ')}) used a mutated/synthetic credential, no credential, a forged URL signature, or names no observed operation; none proves the unmodified credential/persona was denied.`
 
   // Rule B: an accepted post-revocation hop must present the credential the principal held BEFORE revocation, never a silently
   // re-authenticated one. Credentials minted inside the verified DAG after the revocation (e.g. invite redemption) carry their own
