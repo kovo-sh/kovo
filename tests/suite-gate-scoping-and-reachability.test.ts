@@ -182,6 +182,8 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
       'scripts/lib/node-runtime-pin.mts',
       'mise.toml',
       'scripts/test-tiers.ts',
+      'scripts/lib/flaky-auto-quarantine.mts', // test-tiers.ts import closure
+      'scripts/lib/kovo-tmpdir.mjs',
       'scripts/runtime-profile.ts',
       // runtime-profile.ts import closure (canonical kovo-paths scratch layout).
       'scripts/lib/kovo-paths.mts',

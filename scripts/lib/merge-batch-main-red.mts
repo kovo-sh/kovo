@@ -8,10 +8,14 @@
  *     scoped runner (`bash scripts/run-fast-tests.sh --files a,b`, per-file wall cap SCOPED_FILE_TIMEOUT_SEC).
  *     Only a `TEST_FAIL` verdict counts as reproduced; an errored / timed-out / missing re-run reproduces nothing
  *     (fail closed: the branches keep the normal GATE_FAILED blame).
- *   - createMainRedClassifier(): per-run memo (baseSha -> file -> reproduced) so bisect sub-gates on the same base
- *     never re-run a file twice; `redOn(baseSha)` lists the tests observed red on that base. Only a CONCLUSIVE
- *     re-run is memoized: an errored / killed re-run leaves its files unknown (the next classify re-runs them), and
- *     a gate whose failures are all red-or-unknown on base (>= 1 unknown) is `inconclusive`, never branch blame.
+ *   - createMainRedClassifier(): red confirmation (FLAKY-TESTS rule a). Each failing file is re-run on base
+ *     BASE_CONFIRM_RUNS (3) times: >= RED_CONFIRM_MIN_FAILS (2) fails = red (locks main), 1 = FLAKY (the gate
+ *     failure is noise: a flaky-only group lands and every FLAKY hit is ledgered / quarantined by merge-batch),
+ *     0 = branch blame. Kernel / critical suites are never FLAKY: any base reproduction is red (as before).
+ *     Per-run memo (baseSha -> file -> fails/runs) so bisect sub-gates on the same base never re-run a file twice;
+ *     `redOn(baseSha)` lists the tests confirmed red on that base. Only CONCLUSIVE runs are memoized: an errored /
+ *     killed re-run leaves its files unknown (the next classify re-runs them), and a gate whose failures are all
+ *     red/flaky-or-unknown on base (>= 1 unknown) is `inconclusive`, never branch blame.
  *   - writeMainRedLock(): atomic `main-red.lock` (tmp + rename) with `source=merge_batch_main_red`, `sha=<base>`
  *     and the structured `failed_tests=` fields (redLockFields), removed only by a PASS landing (--clear-red-lock).
  */
@@ -119,27 +123,105 @@ export const rerunTestsOnBase: RerunOnBase = async ({ repo, baseSha, files }) =>
   }
 }
 
+/** Base re-runs per failing file before a verdict (FLAKY-TESTS rule a). */
+export const BASE_CONFIRM_RUNS = 3
+/** Fails out of BASE_CONFIRM_RUNS that confirm a file red on base (lock); 1..below = FLAKY; 0 = branch blame. */
+export const RED_CONFIRM_MIN_FAILS = 2
+
+/** A failing file that reproduced on base in fewer than RED_CONFIRM_MIN_FAILS of BASE_CONFIRM_RUNS runs. */
+export interface FlakyHit {
+  readonly test: string
+  /** Failing case names the gate log named for this file (`- [unlisted] <name>`); empty when unknown. */
+  readonly cases: readonly string[]
+  readonly baseSha: string
+  readonly fails: number
+  readonly runs: number
+  readonly logPath: string
+}
+
 export interface MainRedVerdict {
   /** Every failing test of this gate also fails on its base: the group is main-red, not to blame. */
   readonly mainRed: boolean
   readonly tests: readonly string[]
   /** No failing test is known branch-caused, but >= 1 base re-run was inconclusive (errored / killed): blame unknown. */
   readonly inconclusive: boolean
+  /** Every failing test is FLAKY on base (no red, no branch-caused): the gate failure is noise and the group lands. */
+  readonly flakyOnly: boolean
+  /** Failing tests of this gate observed FLAKY on base (ledgered whatever the group's verdict). */
+  readonly flaky: readonly FlakyHit[]
   readonly note: string
+}
+
+const UNLISTED_CASE_RE = /^\s+- \[unlisted\] (.+?)(?: \([^()]*\))?$/
+const FAIL_FILE_RE = /^\s*FAIL (tests\/[\w./-]+\.test\.[cm]?[jt]sx?) \(/
+
+/** file -> failing case names from the gate log's `FAIL <file> (...)` + `- [unlisted] <case>` blocks. Pure. */
+export function failingCasesFromGateLog(text: string): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  let cur = ''
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.replace(ANSI_RE, '')
+    const f = FAIL_FILE_RE.exec(line)
+    if (f) {
+      cur = f[1]
+      continue
+    }
+    const c = cur ? UNLISTED_CASE_RE.exec(line) : null
+    if (c && !c[1].startsWith('<')) out.set(cur, [...new Set([...(out.get(cur) ?? []), c[1]])])
+    else if (!/^\s/.test(line)) cur = ''
+  }
+  return out
+}
+
+/** Per-file base outcome over BASE_CONFIRM_RUNS conclusive runs. */
+interface BaseTally {
+  readonly fails: number
+  readonly runs: number
 }
 
 export function createMainRedClassifier(opts: {
   readonly repo: string
   readonly rerunOnBase: RerunOnBase
   readonly say: (line: string) => void
+  /** Kernel / critical (FP-corpus) suites: never FLAKY, any base reproduction locks red (scripts/test-tiers.ts). */
+  readonly isKernelTest: (file: string) => boolean
 }) {
-  const memo = new Map<string, Map<string, boolean>>() // baseSha -> test file -> fails on base
+  const memo = new Map<string, Map<string, BaseTally>>() // baseSha -> test file -> base fails / runs
   const short = (sha: string) => sha.slice(0, 8)
+  const isRed = (f: string, t: BaseTally) =>
+    t.fails >= RED_CONFIRM_MIN_FAILS || (t.fails > 0 && opts.isKernelTest(f))
+  const isFlaky = (f: string, t: BaseTally) => t.fails > 0 && !isRed(f, t)
+  /** BASE_CONFIRM_RUNS conclusive re-runs of `files`; any errored / killed run leaves every file unknown. */
+  async function confirm(
+    baseSha: string,
+    files: readonly string[],
+  ): Promise<Map<string, BaseTally> | null> {
+    const fails = new Map(files.map(f => [f, 0]))
+    for (let i = 0; i < BASE_CONFIRM_RUNS; i += 1) {
+      const r = await opts.rerunOnBase({ repo: opts.repo, baseSha, files })
+      if (!r.ok) {
+        opts.say(
+          `merge-batch: base re-run on ${short(baseSha)} inconclusive (${r.error}; run ${i + 1}/${BASE_CONFIRM_RUNS}); ` +
+            'retried on the next classify',
+        )
+        return null
+      }
+      for (const f of files) if (r.failed.includes(f)) fails.set(f, (fails.get(f) ?? 0) + 1)
+    }
+    return new Map(files.map(f => [f, { fails: fails.get(f) ?? 0, runs: BASE_CONFIRM_RUNS }]))
+  }
   async function classify(req: {
     readonly baseSha: string
     readonly logPath: string
   }): Promise<MainRedVerdict> {
-    const none = { mainRed: false, tests: [], inconclusive: false, note: '' }
+    const none = {
+      mainRed: false,
+      tests: [],
+      inconclusive: false,
+      flakyOnly: false,
+      flaky: [],
+      note: '',
+    }
     let log = ''
     try {
       log = req.logPath ? readFileSync(req.logPath, 'utf8') : ''
@@ -151,47 +233,62 @@ export function createMainRedClassifier(opts: {
     }
     const files = failingTestFilesFromGateLog(log)
     if (!files.length) return none
-    const known = memo.get(req.baseSha) ?? new Map<string, boolean>()
+    const known = memo.get(req.baseSha) ?? new Map<string, BaseTally>()
     memo.set(req.baseSha, known)
     const unknown = files.filter(f => !known.has(f))
-    if (unknown.length) {
-      const r = await opts.rerunOnBase({ repo: opts.repo, baseSha: req.baseSha, files: unknown })
-      // An errored / killed re-run proves nothing either way: leave its files unknown so a later classify retries.
-      if (r.ok) for (const f of unknown) known.set(f, r.failed.includes(f))
-      else
-        opts.say(
-          `merge-batch: base re-run on ${short(req.baseSha)} inconclusive (${r.error}); retried on the next classify`,
-        )
-    }
-    const red = files.filter(f => known.get(f) === true)
+    // An errored / killed re-run proves nothing either way: leave its files unknown so a later classify retries.
+    const tallies = unknown.length ? await confirm(req.baseSha, unknown) : null
+    for (const [f, t] of tallies ?? []) known.set(f, t)
+    const cases = failingCasesFromGateLog(log)
+    const flaky: FlakyHit[] = files.flatMap(f => {
+      const t = known.get(f)
+      return t && isFlaky(f, t)
+        ? [{ test: f, cases: cases.get(f) ?? [], baseSha: req.baseSha, ...t, logPath: req.logPath }]
+        : []
+    })
+    const red = files.filter(f => known.has(f) && isRed(f, known.get(f) as BaseTally))
+    const clean = files.filter(f => known.get(f)?.fails === 0)
     const undecided = files.filter(f => !known.has(f))
-    if (undecided.length && !files.some(f => known.get(f) === false)) {
+    const base = short(req.baseSha)
+    if (undecided.length && !clean.length) {
       return {
-        mainRed: false,
+        ...none,
         tests: red,
         inconclusive: true,
-        note: `MAIN_RED_UNKNOWN: base re-run on ${short(req.baseSha)} inconclusive for ${undecided.join(',')}`,
+        flaky,
+        note: `MAIN_RED_UNKNOWN: base re-run on ${base} inconclusive for ${undecided.join(',')}`,
       }
     }
-    if (!red.length) return none
-    const mainRed = red.length === files.length
-    if (!mainRed) {
-      opts.say(
-        `merge-batch: ${red.length}/${files.length} failing test(s) also fail on base ${short(req.baseSha)} ` +
-          `(main-red noise: ${red.join(',')}); bisecting the rest`,
-      )
+    const tally = (f: string) => `${f} ${known.get(f)?.fails}/${known.get(f)?.runs}`
+    if (clean.length) {
+      const noise = [...red, ...flaky.map(h => h.test)]
+      if (noise.length)
+        opts.say(
+          `merge-batch: ${noise.length}/${files.length} failing test(s) red/flaky on base ${base} ` +
+            `(noise: ${noise.map(tally).join(',')}); bisecting the rest`,
+        )
+      return { ...none, tests: red, flaky }
+    }
+    if (!red.length) {
+      return {
+        ...none,
+        flakyOnly: true,
+        flaky,
+        note: `FLAKY: ${flaky.map(h => tally(h.test)).join(',')} on base ${base}; gate failure is noise`,
+      }
     }
     return {
-      mainRed,
+      ...none,
+      mainRed: true,
       tests: red,
-      inconclusive: false,
-      note: `MAIN_RED: ${red.join(',')} also fail on base ${short(req.baseSha)}`,
+      flaky,
+      note: `MAIN_RED: ${red.map(tally).join(',')} also fail on base ${base}`,
     }
   }
-  /** Tests observed failing on `baseSha` during this run. */
+  /** Tests confirmed red (>= RED_CONFIRM_MIN_FAILS / BASE_CONFIRM_RUNS, kernel: any) on `baseSha` this run. */
   const redOn = (baseSha: string) =>
-    [...(memo.get(baseSha) ?? new Map<string, boolean>())]
-      .filter(([, red]) => red)
+    [...(memo.get(baseSha) ?? new Map<string, BaseTally>())]
+      .filter(([f, t]) => isRed(f, t))
       .map(([f]) => f)
       .sort()
   return { classify, redOn }
