@@ -45,7 +45,7 @@ test('a critical ticket enqueued after 10 normals is dequeued first and alone', 
   assert.deepEqual(dequeue(), [])
 })
 
-test('criticals + normals round-robin: critical batch, normal batch, critical batch', t => {
+test('a waiting true critical always takes the next batch; normals follow once no critical waits', t => {
   const { enqueue, dequeue } = queueFile(t)
   enqueue('agents/n0', 0)
   enqueue('agents/c0', 1, 'critical')
@@ -53,12 +53,8 @@ test('criticals + normals round-robin: critical batch, normal batch, critical ba
   enqueue('agents/c1', 3, 'critical')
   assert.deepEqual(dequeue(), ['agents/c0', 'agents/c1'])
   enqueue('agents/c2', 4, 'critical')
-  assert.deepEqual(
-    dequeue(),
-    ['agents/n0', 'agents/n1'],
-    'starvation guard: normals follow a critical batch',
-  )
-  assert.deepEqual(dequeue(), ['agents/c2'])
+  assert.deepEqual(dequeue(), ['agents/c2'], 'rotation never hands a waiting true P0 turn to a lower lane')
+  assert.deepEqual(dequeue(), ['agents/n0', 'agents/n1'])
   assert.deepEqual(dequeue(), [])
 })
 
@@ -71,13 +67,13 @@ test('three ready criticals with max=4 land together in one critical batch', t =
   assert.deepEqual(dequeue(4), [])
 })
 
-test('five ready criticals with max=4 claim the oldest four, then the fifth', t => {
+test('five ready criticals with max=4 claim the oldest four, then the fifth, then normals', t => {
   const { enqueue, dequeue } = queueFile(t)
   for (let i = 0; i < 5; i++) enqueue(`agents/c${i}`, i, 'critical')
   enqueue('agents/n0', 9)
   assert.deepEqual(dequeue(4), ['agents/c0', 'agents/c1', 'agents/c2', 'agents/c3'])
-  assert.deepEqual(dequeue(4), ['agents/n0'])
   assert.deepEqual(dequeue(4), ['agents/c4'])
+  assert.deepEqual(dequeue(4), ['agents/n0'])
 })
 
 test('an illegal priority throws and never writes a ticket', t => {
