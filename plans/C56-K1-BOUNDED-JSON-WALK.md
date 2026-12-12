@@ -61,4 +61,5 @@ each reader picks its polarity explicitly. Canary binding walkers (`subtreeConta
 
   Against the base kernel files, the corpus-pin, id-link and carrier tests fail, and the tRPC fact is not
   substantive.
+
 - `tests/parity/corpus/c56-k1-bounded-walk-deep-control-fp.json` plus its `pin-signatures/` entry.
