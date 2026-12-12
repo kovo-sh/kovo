@@ -273,8 +273,17 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     assert.equal(toolCalls(counters), recordedToolCalls, 'the recorded tool calls are replayed')
     assert.equal(synth!.getTelemetry(SESSION).requests, servedBefore)
     assert.equal(cell.spendUsd, 0)
-    const cellMs = Number(cell.elapsedSec) * 1000
-    assert.ok(cellMs < 3000, `playback cell took ${cellMs}ms`)
+    // "Replays in seconds" is pinned by the cell's own wait counters, never by a wall-clock budget: elapsedSec of a
+    // CPU-bound child process scales with host load (the gate runs files concurrently). A slow playback means a
+    // retry ladder, a 429 / Retry-After hold, a profile failover, a stalled call, or a diverged replay wire.
+    for (const k of ['unmatched', 'outOfOrder', 'droppedCalls']) assert.equal(wire[k], 0, k)
+    assert.equal(counters['llm.retries'] ?? 0, 0, 'playback never retried a replayed turn')
+    assert.equal(counters['llm.profile_failovers'] ?? 0, 0, 'playback never failed over')
+    const latency = cell.llmLatency as Record<string, number>
+    assert.equal(latency.llmCalls, recordedCalls)
+    assert.equal(latency.rateLimit429Count, 0)
+    assert.equal(latency.governorWaitMs, 0, 'the retry governor never held a replayed turn')
+    assert.equal(latency.stallsOver10s, 0)
   })
 
   it('fails the cell fast when the playback cassette is missing', async () => {
