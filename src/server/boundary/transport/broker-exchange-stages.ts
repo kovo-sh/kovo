@@ -703,7 +703,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     })
     if (req.onRawResponse) {
       try {
-        req.onRawResponse({ body: rawBody, headers: { ...rawResponseHeaders } })
+        req.onRawResponse({
+          body: rawBody,
+          headers: { ...rawResponseHeaders },
+          redactionSecrets: [...effectiveSecrets],
+        })
       } catch {
         /* host hook must never abort exchange */
       }

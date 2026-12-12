@@ -17,6 +17,7 @@ import { newHardenedBrowserContext } from './launch.ts'
 import { filterCookiesForOrigin, toPlaywrightSeedCookie } from './session-seed.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
 import { createExactOriginLoopbackProxy } from '../egress/exact-origin-proxy.ts'
+import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 
 /** Structural subset of a Playwright `Route` the probe drives (canary document only). */
@@ -147,7 +148,7 @@ export async function runChromiumCrossOriginRead(
   // Domain / path scope only (credentials never reach another host); whether a `Secure` / `SameSite` cookie rides the
   // cross-site read is Chromium's own send-time decision, so the scheme gate is not pre-empted here.
   const seeds = filterCookiesForOrigin(req.cookies, `https://${target.host}`)
-    .map(c => toPlaywrightSeedCookie(c, target.origin))
+    .map(c => toPlaywrightSeedCookie(withChromiumDefaultSameSite(c), target.origin))
     .filter((c): c is BrowserSeedCookie => c !== null)
   const proxy = await createExactOriginLoopbackProxy(target)
   const launched = await launchProbeBrowser(deps)
@@ -195,20 +196,63 @@ export async function runChromiumCrossOriginRead(
 /** The probe request minus the credential seed (the persona-scoped reader supplies that from custody). */
 export type PersonaCorsReadTarget = Omit<CorsCrossOriginReadRequest, 'cookies'>
 
-/** The custody view the persona reader needs: each persona's minted browser session bundle (issued cookie attributes). */
-export type CorsPersonaCustody = ReadonlyMap<string, Pick<ResolvedPersona, 'session'>>
+/**
+ * A cookie whose issuer recorded no `SameSite` is seeded as Chromium's own default (`Lax`), never `None`: a cross-site
+ * read only carries a cookie whose recorded attributes say a real browser would send it.
+ */
+function withChromiumDefaultSameSite(cookie: BrowserSeedCookie): BrowserSeedCookie {
+  return cookie.sameSite ? cookie : { ...cookie, sameSite: 'Lax' }
+}
 
 /**
- * Persona-scoped reader over the run's credential custody: seeds ONLY `persona`'s issued session cookies (domain-scoped
- * to the target by {@link runChromiumCrossOriginRead}). A persona with no issued browser cookies has nothing a browser
- * would replay cross-origin, so it is `unavailable` without launching Chromium.
+ * The custody view the persona reader needs: the minted browser session bundle (issued cookie attributes) and, for a
+ * static cookie-file persona, the operator `Cookie` credential plus the origins custody attaches it to.
+ */
+export type CorsPersonaCustody = ReadonlyMap<
+  string,
+  Pick<ResolvedPersona, 'session' | 'authKind' | 'secret' | 'originAllowlist'>
+>
+type CorsPersonaCredential = CorsPersonaCustody extends ReadonlyMap<string, infer P> ? P : never
+
+/**
+ * The browser cookies `persona` holds for `targetUrl`: its issued session bundle cookies (recorded attributes kept), else,
+ * for a static cookie-file persona whose `originAllowlist` admits the target origin (the broker's own gate), its
+ * operator `Cookie` pairs as host-only cookies on the target host. A `Cookie` header records no attributes, so no
+ * `SameSite` / `Secure` is invented ({@link withChromiumDefaultSameSite} seeds Chromium's `Lax` default).
+ */
+function corsSeedCookiesOf(
+  persona: CorsPersonaCredential | undefined,
+  targetUrl: string,
+): readonly BrowserSeedCookie[] {
+  if (!persona) return []
+  const issued = persona.session?.bundle?.cookies ?? []
+  if (issued.length > 0 || persona.authKind !== 'cookie') return issued
+  let target: URL
+  try {
+    target = new URL(targetUrl)
+  } catch {
+    return []
+  }
+  if (!persona.originAllowlist.includes(target.origin)) return []
+  return [...parseCookieHeaderPairs(persona.secret)].map(([name, value]) => ({
+    name,
+    value,
+    domain: target.hostname,
+    path: '/',
+  }))
+}
+
+/**
+ * Persona-scoped reader over the run's credential custody: seeds ONLY `persona`'s own cookies (issued session bundle or
+ * static `Cookie` credential, domain-scoped to the target by {@link runChromiumCrossOriginRead}). A persona with no
+ * browser cookie for the target has nothing a browser would replay cross-origin: `unavailable`, Chromium never launches.
  */
 export function createPersonaCorsReader(
   personas: CorsPersonaCustody,
   deps: CorsReadProbeDeps = {},
 ): (persona: string, target: PersonaCorsReadTarget) => Promise<CorsCrossOriginReadOutcome> {
   return async (persona, target) => {
-    const cookies = personas.get(persona)?.session?.bundle?.cookies ?? []
+    const cookies = corsSeedCookiesOf(personas.get(persona), target.targetUrl)
     if (cookies.length === 0)
       return { kind: 'unavailable', reason: 'cors_probe_persona_no_browser_cookies' }
     return runChromiumCrossOriginRead({ ...target, cookies }, deps)

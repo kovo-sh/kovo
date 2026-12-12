@@ -12,6 +12,9 @@
  *   - Policies / deny conditions are evaluated as not / and / or expressions: a role is claimed ONLY when every allowing
  *     truth assignment requires it. `true`, member-level predicates, record ownership, or anything uninterpretable
  *     yields none (0-FP direction). Roles come from the caller-supplied `rolesOf` (authn-only filters yield none).
+ *
+ * Residual Heuristic (Debt): this grammar still reads Ruby line text, not the polyglot syntax IR (keyword-arg keys and
+ * class-body calls lower `Opaque`); Rust has no policy grammar at all. Ticket C61-FOLLOWON-RUBY-RUST.
  */
 import type { RepoSourceFile } from './data-access-obligations.ts'
 import { leadingCalls, statementDepths, unprovenHaltingDeny } from './policy-ruby-unproven-deny.ts'

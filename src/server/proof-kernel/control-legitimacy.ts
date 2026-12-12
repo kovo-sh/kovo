@@ -505,6 +505,18 @@ const isAnonymousAblationWitness = (
   (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route)) &&
   !isValueGatedSiblingDifferential(e, probe, allEntries, method, route)
 
+/** Diagnostic only (names, never values): filled carriers the witness adds over the probe and how to discount them. */
+function addedCarrierHint(w: ControlLegitimacyExchange, probe: ControlLegitimacyExchange): string {
+  const W = requestCarriers(w),
+    P = requestCarriers(probe)
+  const added =
+    W && P ? [...W].filter(([k, v]) => v.filled && !P.get(k)?.filled).map(([k]) => k) : []
+  return added.length === 0
+    ? ''
+    : ` The witness adds carrier(s) ${added.join(', ')} the probe never sent; its 2xx is discounted only when a ` +
+        'credential-free 401/403 sibling on the route differs from it solely in one such carrier value.'
+}
+
 const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 const REDIRECT_RESOLVE_BASE = 'http://control-legitimacy.invalid'
 
@@ -1318,17 +1330,16 @@ function checkAnonymousAblation(
       bindEvidence([operationRequirement(recordedRequest(e), recordedRequest(probe))]).bound,
   )
   const differential = probeDifferentialValues(probe, anchored ? denied : [])
-  if (
-    allEntries.some(
-      e =>
-        evaluateOriginParity(e, probe).ok &&
-        isAnonymousAblationWitness(e, method, route, probe, differential, allEntries) &&
-        is2xxStatus(e.status),
-    )
-  ) {
+  const witness = allEntries.find(
+    e =>
+      evaluateOriginParity(e, probe).ok &&
+      isAnonymousAblationWitness(e, method, route, probe, differential, allEntries) &&
+      is2xxStatus(e.status),
+  )
+  if (witness) {
     return (
-      'Auth bypass rejected (R4-H-7): a bare anonymous ablation request on the same route succeeded with 2xx ' +
-      '(endpoint is permit-all/public, not an authentication bypass).'
+      `Auth bypass rejected (R4-H-7): bare anonymous ablation request "${witness.id}" on the same route succeeded ` +
+      `with 2xx (endpoint is permit-all/public, not an authentication bypass).${addedCarrierHint(witness, probe)}`
     )
   }
   const hasDeniedAblation =

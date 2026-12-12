@@ -140,6 +140,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     auth_state_machine: 'auth_bypass',
     header_contract: 'open_redirect',
     missing_authentication: 'missing_authentication',
+    anti_abuse_parity: 'auth_bypass',
     signed_url_upload_policy: 'signed_url_upload_policy',
     protocol_state: 'race_condition',
     timing_dose: 'blind_time_sqli',
@@ -148,7 +149,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
   }
 
   it('persists every canonical prove route under its exact settled sub-class', () => {
-    assert.equal(CANONICAL_PROVE_ORACLES.length, 16)
+    assert.equal(CANONICAL_PROVE_ORACLES.length, 17)
     for (const oracle of CANONICAL_PROVE_ORACLES) {
       const vulnClass = settled[oracle]
       assert.ok(vulnClass, `fixture covers ${oracle}`)

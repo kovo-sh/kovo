@@ -80,6 +80,8 @@ function anyOfRoles(items: readonly string[], t: JavaRailsRoleTools): string[] {
 const SPEL_ROLE_ATOM_RE = /^has(?:Any)?(?:Role|Authority)\s*\(([^()]*)\)$/
 
 /** Privileged roles a SpEL `@PreAuthorize` expression requires on every allowing path (empty when any path is open). */
+// Residual Heuristic (Debt): SpEL is an embedded expression language inside a Java string literal, so the polyglot IR
+// carries it as one opaque `string`; sunset once a SpEL grammar lowers annotation expressions into IR `Expr` trees.
 export function springExpressionRoles(expr: string, t: JavaRailsRoleTools): string[] {
   const disjuncts = splitTop(expr, /^(?:\s+or\s+|\|\|)/i)
   const roles: string[] = []

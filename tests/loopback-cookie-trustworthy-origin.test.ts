@@ -216,7 +216,9 @@ async function settle(
   const app = await startApp(twin, setCookie)
   targets.push(app)
   const session = await loginPersona(app.origin)
-  const custody: CorsPersonaCustody = new Map([[PERSONA, { session }]])
+  const custody: CorsPersonaCustody = new Map([
+    [PERSONA, { authKind: 'login' as const, secret: '', originAllowlist: [], session }],
+  ])
   const arms = {
     canaryOrigin: CANARY,
     victimRead: await recordArm(app.origin, PERSONA, `sid=${SESSION}`),

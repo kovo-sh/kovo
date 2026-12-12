@@ -21,6 +21,8 @@ interface AuthzModeRow {
   readonly ex: string
   readonly aliases?: Readonly<Record<string, readonly string[]>>
   readonly params?: readonly AuthzParamRow[]
+  /** This mode's persona pairing when it differs from its route's (equal-rank / custom-role sub-oracles). */
+  readonly personas?: PersonaPairing
 }
 /** One AuthZ route row: `route` = `'<canonical> <settlement> <kernelVulnClass>'`. */
 export interface AuthzRouteRow {
@@ -198,6 +200,7 @@ for (const [who, role] of [[b, 'victimRead'], [a, 'probe']]) await kovo.get(who.
       },
       {
         spec: 'resource_scoped_rbac resource_scoped_rbac | mutationCanary +anon | privilegedControl > beforeRead > probe > afterRead',
+        personas: 'same_tenant_principals',
         ex: `const r = await kovo.post(a.id, '/fixture-a/projects', { json: { name: 'r2' } })
 const id = kovo.adopt(r, '/id')
 await kovo.patch(b.id, '/fixture-a/projects/' + id, { json: { t: 'x' } })

@@ -29,10 +29,10 @@ import { attestComputeExprActorBoundary } from './prove-compute-expr-actor-bound
 import {
   settleAuthStateMachine,
   settleHeaderContract,
-  settleMissingAuthentication,
   settleSignedUrlUploadPolicy,
 } from './prove-nonauthz-extra-settlement.ts'
 import { settleFileBoundary } from './prove-file-boundary-settlement.ts'
+import { settleAuthenticationRoute } from './prove-anti-abuse-settlement.ts'
 import { settleProtocolState } from './prove-protocol-state-settlement.ts'
 import {
   settlesTemporalSameSurface,
@@ -166,7 +166,7 @@ export async function settleRound(
     case 'header_contract':
       return settleHeaderContract(core, state, input)
     case 'missing_authentication':
-      return settleMissingAuthentication(core, state, input)
+      return settleAuthenticationRoute(core, state, input, route.canonical)
     case 'signed_url_upload_policy':
       return settleSignedUrlUploadPolicy(core, state, input)
     case 'protocol_state':

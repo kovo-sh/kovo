@@ -451,6 +451,7 @@ const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
   timing_dose: 'tests/prove-host-nonauthz-matrix.test.ts',
   header_contract: 'tests/na-t1-file-authsm-header.test.ts',
   missing_authentication: 'tests/na-t1-file-authsm-header.test.ts',
+  anti_abuse_parity: 'tests/prove-anti-abuse-parity-settlement.test.ts',
   signed_url_upload_policy: 'tests/na-t1-file-authsm-header.test.ts',
   xss_stored: 'tests/prove-browser-exec-settlement.test.ts',
 }

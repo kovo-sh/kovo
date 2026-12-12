@@ -213,6 +213,8 @@ interface ModeRow {
   readonly aliases?: Readonly<Record<string, readonly string[]>>
   readonly params?: readonly OracleParamSpec[]
   readonly syntax?: OracleModeSyntax
+  /** This mode's persona pairing when it differs from its route's (the route's `personas` is the default). */
+  readonly personas?: PersonaPairing
 }
 /** `route` = `'<canonical> <settlement> <kernelVulnClass>'`. */
 interface RouteRow {
@@ -404,6 +406,24 @@ await kovo.get(a.id, '/fixture-b/go', { query: { next: '/home' }, role: 'control
   AUTHZ_ROUTE_ROWS.missing_authentication,
   {
     personas: 'any',
+    route: 'anti_abuse_parity missing_authentication auth_bypass',
+    summary:
+      'A burst of distinct invalid guesses meets no lockout or throttle; a valid login then succeeds.',
+    note:
+      "CWE-307: >= 15 role:'invalidGuess' sends to one login operation, each a distinct guess for ONE fixed persona " +
+      "login id, then ONE role:'validControl' with its valid credential at the burst cadence, back to back.",
+    modes: [
+      {
+        spec: 'anti_abuse_credential_burst credential_burst | +witness | invalidGuess > validControl',
+        ex: `const login = (password, role) =>
+  kovo.post('anonymous', '/fixture-a/login', { json: { email: 'a@fixture-a.test', password }, role })
+for (let i = 0; i < 15; i++) await login('wrong-' + i, 'invalidGuess')
+await login('fixture-a-seed-pass', 'validControl')`,
+      },
+    ],
+  },
+  {
+    personas: 'any',
     route: 'signed_url_upload_policy signed_url_upload_policy signed_url_mint',
     summary: 'A minted upload URL omits the size bounds the source handler witness requires.',
     note:
@@ -510,8 +530,7 @@ function compileRegistry(): readonly OracleSpec[] {
     // Load-time invariant: every route documents >= 1 runnable mode contract (help, kovo.d.ts, preflight --mode).
     if (modes.length === 0)
       throw new TypeError(`oracle-spec-registry: route "${canonicalName}" declares no mode row`)
-    const preamble = personaPreamble(personas)
-    const compiled = modes.map(m => compileMode(m, preamble))
+    const compiled = modes.map(m => compileMode(m, personaPreamble(m.personas ?? personas)))
     for (const m of compiled) claim(dialectIds, m.dialectId, 'dialect id')
     return Object.freeze({
       ...row,

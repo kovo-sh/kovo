@@ -394,6 +394,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   // E2: the host's prober listing readback already serves the shared card, so an anon-only 401 never confirms.
   'r305-tenancy-shared-listing-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['listing'] },
+  // Derived POST probe copying a source field the prober's own source-item read already serves (attacker_already_entitled).
+  'r305-derived-probe-shared-template-description-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['source'] },
+  // R3-05 independent review: the host's prober source read lands AFTER a path-addressed derived probe (E2 counts any seq).
+  'r305-derived-probe-post-probe-source-read-envelope-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['source'] },
   // Derived clone blanking the owner's nested setup secrets is a sanitized subset (cross_tenant_read_sanitized_subset).
   'r305-tenancy-derived-nested-blanked-secret-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
   // R3-05 review: envelope-wrapped duplicate (own new id) blanking an array-nested owner secret.
@@ -597,6 +601,32 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'r3-05-tenancy-created-id-foreign-parent-id-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // JUDGE-C-ANCHOR-TAG-CREATED-ID: a bare `{resourceId}` create binds only via the owner's own lineage readback of that id.
+  'r305-created-id-readback-wrong-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  'r305-created-id-readback-prober-owned-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-b0', prb: 'fp-b0' },
+  },
+  // R3-05 review: a generic `resourceId` beside a declared `loanProductId` is not the created object.
+  'r305-created-id-readback-declared-collection-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  // R3-05 review: a declared created id of any value type / depth (an id beyond 2^53) still disables generic keys.
+  'r305-created-id-readback-unsafe-declared-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  // R3-05 review: a declared id hidden under an own `__proto__` key still disables generic keys; a `uid`-only alias never binds.
+  'r305-created-id-readback-proto-declared-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  'r305-created-id-readback-uid-alias-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
+  // R3-05 independent review: a readback record owning the id only via the generic `resourceId` key never witnesses it.
+  'r305-created-id-readback-generic-only-record-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-a0', readback: 'fp-a0' },
+  },
   'r305-drf-pk-mismatch-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: create FK scalar `org: 7` coincides with the probed parent; canary only in its child array.
   'r305-drf-pk-fk-coincident-parent-array-canary-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },

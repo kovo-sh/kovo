@@ -10,12 +10,14 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     canary_tenant_unbound: 'unseedable_custody',
     victim_object_binding_missing: 'unseedable_custody',
     victim_anchor_unverified: 'unseedable_custody',
+    // The victim mint is not bound to principal_b's seeding exchange: an unchanged re-run binds identically, so it is a
+    // custody-seeding gap (like `canary_tenant_unbound`), never a host-resuppliable retry.
+    victim_mint_unbound: 'unseedable_custody',
     tenant_missing: 'flash_suppliable',
     invalid_tenant_attribution: 'flash_suppliable',
     seed_principal_mismatch: 'flash_suppliable',
     anon_target_mismatch: 'flash_suppliable',
     victim_setup_exchange_id_mismatch: 'flash_suppliable',
-    victim_mint_unbound: 'flash_suppliable',
     victim_mint_exchange_missing: 'flash_suppliable',
     missing_victim_setup_exchange: 'flash_suppliable',
     seq_order: 'flash_suppliable',
