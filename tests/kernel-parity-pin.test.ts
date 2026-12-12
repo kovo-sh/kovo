@@ -366,6 +366,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['sibling_read', 'grant'],
     seq: { entitled: 1, sibling_read: 2, grant: 3, prb: 4, denied: 5 },
   },
+  // R3-05 review of pmr-44c5fa9b2861: an in-window closed tRPC grant naming the exact proof object still vetoes.
+  'r305-review-pmr44-inwindow-trpc-exact-object-grant-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+    seq: { entitled: 1, grant: 2, prb: 3, denied: 4 },
+  },
   // BH43: the mutation canary sits only in an embedded child record (own id), never on the victim note itself.
   'bh43-tenancy-write-child-create-subtree-canary-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
