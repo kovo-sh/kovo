@@ -35,7 +35,11 @@ import {
   medianExpectedMs,
   readGateTimings,
 } from '../scripts/lib/gate-shard-balance.mts'
-import { defaultShardedGateDeps, shardGateCmd } from '../scripts/lib/remote-sharded-gate.mts'
+import {
+  defaultShardedGateDeps,
+  shardGateCmd,
+  type ShardedGateRequest,
+} from '../scripts/lib/remote-sharded-gate.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const REPORT = join(ROOT, 'scripts/lib/gate-timing-report.mts')
@@ -446,6 +450,13 @@ test('capacity LPT never leaves a shard empty when files >= shards, however skew
   }
 })
 
+/** The production planner: tip-worktree selection, then the K=2 equal-capacity plan of that selection. */
+async function planOf(req: ShardedGateRequest) {
+  const deps = defaultShardedGateDeps()
+  const selection = await deps.selectFiles(req)
+  return selection.kind === 'selected' ? deps.planShards(req, [1, 1], selection) : selection
+}
+
 test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -> exact cover; protected -> full; docs-only stays 1 node', async t => {
   const { repo, git, put } = graphRepo(t)
   // Runnable-inventory stub (run-fast-tests.sh --check-only --json --shard 1/1): every fast test is runnable.
@@ -477,7 +488,7 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
     gateCmd: 'bash scripts/worker-gate.sh',
     timingsPath,
   }
-  const plan = await defaultShardedGateDeps().planShards(req, [1, 1])
+  const plan = await planOf(req)
   assert.equal(plan.kind, 'planned', JSON.stringify(plan))
   if (plan.kind !== 'planned') return
   assert.deepEqual([plan.files, plan.total], [3, 7])
@@ -497,10 +508,11 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
   put('tsconfig.json', JSON.stringify({ files: ['source.ts'], compilerOptions: {} }))
   git('add', '-A')
   git('commit', '-qm', 'config')
-  const full = await defaultShardedGateDeps().planShards(
-    { ...req, baseSha: git('rev-parse', 'HEAD~1'), tipSha: git('rev-parse', 'HEAD') },
-    [1, 1],
-  )
+  const full = await planOf({
+    ...req,
+    baseSha: git('rev-parse', 'HEAD~1'),
+    tipSha: git('rev-parse', 'HEAD'),
+  })
   assert.equal(full.kind, 'planned', JSON.stringify(full))
   if (full.kind !== 'planned') return
   assert.deepEqual([full.lane, full.files, full.total], ['full', 7, 7])
@@ -510,9 +522,10 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
   put('docs/notes.md', '# notes\n')
   git('add', '-A')
   git('commit', '-qm', 'docs only')
-  const docs = await defaultShardedGateDeps().planShards(
-    { ...req, baseSha: git('rev-parse', 'HEAD~1'), tipSha: git('rev-parse', 'HEAD') },
-    [1, 1],
-  )
+  const docs = await planOf({
+    ...req,
+    baseSha: git('rev-parse', 'HEAD~1'),
+    tipSha: git('rev-parse', 'HEAD'),
+  })
   assert.equal(docs.kind, 'fallback', JSON.stringify(docs))
 })

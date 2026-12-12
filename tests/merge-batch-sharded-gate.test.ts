@@ -104,6 +104,13 @@ function harness(t: TestContext, opts: HarnessOpts) {
       heartbeats.push(n.leaseId)
       return () => void stopped.push(n.leaseId)
     },
+    selectFiles: async () => ({
+      kind: 'selected',
+      lane: 'full',
+      reason: 'touches code/config path: tsconfig.json',
+      files: ['tests/s1a.test.ts', 'tests/s1b.test.ts'],
+      total: 2,
+    }),
     planShards: async (_req, caps) => {
       const total = caps.length
       planned.push(total)
