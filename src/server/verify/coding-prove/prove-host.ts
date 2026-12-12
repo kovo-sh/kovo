@@ -17,6 +17,7 @@ import {
   type ProofScriptInput,
   type ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { isProveSandboxMisuseCode, type ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import {
   closeAndDrainScope,
   isProveTimeoutError,
@@ -332,12 +333,16 @@ export class CodingProveHost {
         }
       }
       if (err instanceof ProveSandboxApiMisuseError) {
+        // An unregistered misuse code fails closed to `sandbox_api_misuse` (a script defect, never `refuted`).
+        const known = isProveSandboxMisuseCode(err.reasonCode)
+        if (!known) this.core.onCounter?.('coding_prove.misuse_code_unregistered')
+        const reasonCode: ProveSandboxMisuseCode = known ? err.reasonCode : 'sandbox_api_misuse'
         return {
           confirmed: false,
           pathTemplate,
           failedStage: 'sandbox_api_misuse',
           // The specific misuse (`browser_unavailable`, ...) stays the code; the coarse bucket is `errorClass`.
-          reasonCode: err.reasonCode,
+          reasonCode,
           errorClass: 'script_error',
           hint: err.reasonCode === 'sandbox_api_misuse' ? msg : `${err.reasonCode}: ${msg}`,
           errorLine: scriptLineOf(err, filename),
