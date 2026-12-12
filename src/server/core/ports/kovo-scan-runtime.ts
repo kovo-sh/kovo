@@ -62,8 +62,8 @@ export type RuntimeCsrfMode = 'auto' | 'omit'
 
 /**
  * Broker-attested wire request facts of one hop (names only, never values). `hostAddedHeaders`: lowercase names of the
- * request headers the broker put on the wire that the caller did not send (cookie jar, persona vault, same-origin
- * `Origin` / `Referer`, an auto-bound anti-forgery header). `csrf`: `host_bound` = the broker was instructed to bind the
+ * request headers the broker put on the wire that the caller did not send (cookie jar, same-origin `Origin` /
+ * `Referer`, an auto-bound anti-forgery header; persona-vault credential header names collapse to `persona-vault`). `csrf`: `host_bound` = the broker was instructed to bind the
  * persona jar's anti-forgery token (a header and/or a form / JSON / multipart field whenever the jar holds one), so the
  * wire may carry a valid token the script never wrote; `not_bound` = no host anti-forgery binding on this hop.
  */
