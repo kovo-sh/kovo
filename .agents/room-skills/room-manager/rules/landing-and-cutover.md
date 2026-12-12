@@ -8,6 +8,7 @@ Partition strictly by hard DAG dependencies (never slow calendar phases), launch
 
 1. **`Landing: main` (default, ~80–90% of streams):** prep/refactors and wired vertical slices (producer + real caller on `main`) auto-merge straight to `main` by default via `kovo-dispatch.mjs` (opt out for staged or held branches with `--hold` / `"hold": true`; `pipelineFlags == []`, zero unwired files; never add default-OFF pipeline feature flags).
 2. **`Landing: cutover` (thin `agents/c<N>-cutover` ONLY):** reserve strictly for final default-path swap + deleting replaced legacy dual paths in the same merge (never accumulate mega-branches). Immediately after the **first** compiling commit on `agents/c<N>-cutover`, run Layer 1+2 `scripts/verify-flip-gates.sh` AND the ~3m 4-lens seam audit in parallel so all fixes land in one batch.
+3. **No Wave-2 runtime stubs:** Wave-2 implementation streams wire real host ports. Never leave a fail-closed `*_UNAVAILABLE` runtime stub behind for a later wave; if a port cannot be wired in Wave 2, gate it explicitly in Wave 0 instead.
 
 ## Cutover acceptance gates (before merging ON to `main`)
 
