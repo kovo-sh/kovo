@@ -33,6 +33,7 @@ import {
   SEED_SYNTH_TOOL_NAMES,
   type SeedSynthDossier,
   type SeedSynthMessage,
+  type SeedSynthToolName,
 } from './seed-synthesizer-prompt.ts'
 import {
   createSeedSymbolicRecorder,
@@ -58,6 +59,10 @@ export interface SeedSynthTurnRequest {
   readonly messages: readonly SeedSynthMessage[]
   readonly toolNames: readonly string[]
   readonly signal: AbortSignal
+  /** Operator USD budget of the whole synthesis (raw host fact; the live driver sizes its run ledger from it). */
+  readonly budgetUsd: number
+  /** Wall-clock (`governance.nowMs`) deadline of the whole synthesis: start + `timeoutSec`. */
+  readonly deadlineMs: number
 }
 
 export type SeedSynthToolCall =
@@ -171,6 +176,63 @@ const declareNeedArgs = z
   })
   .strict()
 const proposeArgs = z.object({ stepIds: z.array(z.string().min(1)) }).strict()
+
+/** Provider-neutral tool schema (structurally the provider `Tool` the engine's live turn driver offers). */
+export interface SeedSynthToolSchema {
+  readonly name: SeedSynthToolName
+  readonly description: string
+  readonly parameters: Readonly<Record<string, unknown>>
+}
+
+const objectSchema = (
+  properties: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> => ({
+  type: 'object',
+  properties,
+  required: Object.keys(properties),
+  additionalProperties: false,
+})
+const nonEmptyString = { type: 'string', minLength: 1 } as const
+
+/** One schema per tool name (a missing / extra key is a type error); mirrors the strict zod argument parsers above. */
+const SEED_SYNTH_TOOL_SPECS: {
+  readonly [N in SeedSynthToolName]: Omit<SeedSynthToolSchema, 'name'>
+} = {
+  set_draft: {
+    description:
+      'Replace the recipe draft: boot ({ env }), personas, and objects per the seed-recipe schema (symbolic $ref slots only).',
+    parameters: objectSchema({
+      boot: { type: 'object' },
+      personas: { type: 'array', items: { type: 'object' } },
+      objects: { type: 'array', items: { type: 'object' } },
+    }),
+  },
+  run_step: {
+    description:
+      'Execute ONE seed-recipe step (fresh unique id) on the exploratory stack; completed steps are recorded by id.',
+    parameters: objectSchema({ step: { type: 'object' } }),
+  },
+  declare_need: {
+    description:
+      'Declare a prerequisite that cannot be automated, with <path>:<line> evidence under the source root.',
+    parameters: objectSchema({
+      reason: nonEmptyString,
+      fileLine: nonEmptyString,
+      category: { type: 'string', enum: [...seedingNeedCategories] },
+      unblockAction: nonEmptyString,
+    }),
+  },
+  propose_recipe: {
+    description:
+      'Compile the draft plus the recorded steps (in this order) and submit it to the clean-room replay.',
+    parameters: objectSchema({ stepIds: { type: 'array', items: nonEmptyString } }),
+  },
+}
+
+/** Provider tool schemas for {@link SEED_SYNTH_TOOL_NAMES}, in the same order (the synthesis turn's tool surface). */
+export const SEED_SYNTH_TOOL_SCHEMAS: readonly SeedSynthToolSchema[] = SEED_SYNTH_TOOL_NAMES.map(
+  name => ({ name, ...SEED_SYNTH_TOOL_SPECS[name] }),
+)
 
 interface VerifiedGate {
   readonly kind: 'verified'
@@ -437,6 +499,8 @@ export async function synthesizeSeedRecipe(
         messages: Object.freeze([...messages]),
         toolNames: SEED_SYNTH_TOOL_NAMES,
         signal,
+        budgetUsd: governance.budgetUsd,
+        deadlineMs: startedMs + governance.timeoutSec * 1000,
       })
     } catch (err) {
       // Only an operator limit firing mid-turn ends the loop quietly; every other driver failure surfaces.
