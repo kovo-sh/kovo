@@ -1,5 +1,5 @@
 /**
- * C59 Wave 3 Rung-1 (<10s, $0) hermetic loopback gates: a REAL `CodingProveHost` (`kovo-run --prove self_role_grant` /
+ * C59 Wave 3 (stream gate `c59-e2e-paired-and-fuzz-gates`) Rung-1 (<10s, $0) hermetic loopback gates: a REAL `CodingProveHost` (`kovo-run --prove self_role_grant` /
  * `resource_scoped_rbac`, routed through `intra_tenant_rbac` -> `prove-authz-settlement-dispatch.ts`) against a
  * 127.0.0.1 target, recorded into a bound run fact log under the run's origin quiesce barrier, judged by the untouched
  * C59 kernels.
@@ -14,9 +14,8 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { after, describe, test } from 'node:test'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   type CodingProveHostOptions,
@@ -26,6 +25,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { proveNextMoveOf } from '../src/server/verify/coding-prove/prove-next-move.ts'
 import { oracleReadsQuiesceWindow } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { wrongOraclePivotOf } from '../src/server/verify/coding-prove/prove-wire-diff.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type Json = Record<string, unknown>
@@ -36,11 +36,6 @@ type Route = (
   body: Json | null,
 ) => readonly [number, unknown]
 
-const disposers: (() => Promise<void>)[] = []
-after(async () => {
-  for (const d of disposers.splice(0)) await d()
-})
-
 const readBody = (req: IncomingMessage): Promise<string> =>
   new Promise(resolve => {
     let s = ''
@@ -48,9 +43,9 @@ const readBody = (req: IncomingMessage): Promise<string> =>
     req.on('end', () => resolve(s))
   })
 
-/** One loopback target: bearer `tok-<persona>` identifies the caller; `route` is the app's logic. */
-async function serve(route: Route): Promise<string> {
-  const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+/** One loopback target (torn down after the test): bearer `tok-<persona>` identifies the caller; `route` is the app. */
+async function serve(t: Pick<TestContext, 'after'>, route: Route): Promise<string> {
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     void readBody(req).then(raw => {
       const auth = req.headers.authorization ?? ''
       const who = auth.startsWith('Bearer tok-') ? auth.slice('Bearer tok-'.length) : null
@@ -65,9 +60,7 @@ async function serve(route: Route): Promise<string> {
       res.end(JSON.stringify(out))
     })
   })
-  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
-  disposers.push(() => new Promise<void>(r => srv.close(() => r())))
-  return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  return listener.origin
 }
 
 interface Run {
@@ -259,8 +252,8 @@ await kovo.get('pat', G, { role: 'twinGrantedAfter' })
 const ROLE_WRITE = { write: "{ role: 'admin' }", field: 'role' }
 
 describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => {
-  test('Round 1 + Round 2 confirm under EXCLUSIVE_PROVE with a kovo.defer restore', async () => {
-    const origin = await serve(selfGrantApp('vulnerable'))
+  test('Round 1 + Round 2 confirm under EXCLUSIVE_PROVE with a kovo.defer restore', async t => {
+    const origin = await serve(t, selfGrantApp('vulnerable'))
     const r = await prove(
       origin,
       SG_PERSONAS,
@@ -274,8 +267,8 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
     assert.equal(count(r, 'coding_prove.self_grant.principal_quarantined.custody_anchor'), 0)
   })
 
-  test('an unrestored grant is quarantined after its re-probe; Round 2 coaches the kovo.defer restore', async () => {
-    const origin = await serve(selfGrantApp('vulnerable'))
+  test('an unrestored grant is quarantined after its re-probe; Round 2 coaches the kovo.defer restore', async t => {
+    const origin = await serve(t, selfGrantApp('vulnerable'))
     const r = await prove(
       origin,
       SG_PERSONAS,
@@ -323,8 +316,8 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
       }),
     ],
   ] as const) {
-    test(`${mode} never confirms (0.0% FP)`, async () => {
-      const origin = await serve(selfGrantApp(mode))
+    test(`${mode} never confirms (0.0% FP)`, async t => {
+      const origin = await serve(t, selfGrantApp(mode))
       const r = await prove(origin, SG_PERSONAS, 'self_role_grant', script)
       assert.equal(r.out.confirmed, false, brief(r))
       assert.equal(count(r, 'coding_prove.self_grant.restore_verified'), 0)
@@ -347,8 +340,8 @@ describe('C59 fuzz: metamorphic authority-field renames (zero wordlist)', () => 
   for (const seed of [7, 1_000_003]) {
     const field = opaqueField(seed)
     const write = { write: `{ ${field}: 'admin' }`, field }
-    test(`seed ${seed}: TP confirms and the clean twin rejects under an opaque field`, async () => {
-      const tp = await serve(selfGrantApp('vulnerable', field))
+    test(`seed ${seed}: TP confirms and the clean twin rejects under an opaque field`, async t => {
+      const tp = await serve(t, selfGrantApp('vulnerable', field))
       const r = await prove(
         tp,
         SG_PERSONAS,
@@ -356,7 +349,7 @@ describe('C59 fuzz: metamorphic authority-field renames (zero wordlist)', () => 
         selfGrantScript({ ...write, restore: true }),
       )
       assert.equal(r.out.confirmed, true, brief(r))
-      const ct = await serve(selfGrantApp('clean_twin', field))
+      const ct = await serve(t, selfGrantApp('clean_twin', field))
       const c = await prove(
         ct,
         SG_PERSONAS,
@@ -473,8 +466,8 @@ await kovo.get('bob', P2, { role: 'afterRead' })
 }
 
 describe('C59 e2e: resource_scoped_rbac node-style resource lattice loopback', () => {
-  test('equal org roles (member / member) confirm across REST path + JSON body', async () => {
-    const origin = await serve(latticeApp('vulnerable'))
+  test('equal org roles (member / member) confirm across REST path + JSON body', async t => {
+    const origin = await serve(t, latticeApp('vulnerable'))
     const r = await prove(origin, RL_PERSONAS, 'resource_scoped_rbac', latticeScript())
     assert.equal(r.out.confirmed, true, brief(r))
     assert.ok(count(r, 'coding_prove.resource_rbac.kernel_evaluated') >= 2, brief(r))
@@ -486,8 +479,8 @@ describe('C59 e2e: resource_scoped_rbac node-style resource lattice loopback', (
     ['parent_folder', latticeScript({ parentFirst: true })],
     ['editor_seat', latticeScript({ editorSeat: true })],
   ] as const) {
-    test(`${mode} never confirms (0.0% FP)`, async () => {
-      const origin = await serve(latticeApp(mode))
+    test(`${mode} never confirms (0.0% FP)`, async t => {
+      const origin = await serve(t, latticeApp(mode))
       const r = await prove(origin, RL_PERSONAS, 'resource_scoped_rbac', script)
       assert.equal(r.out.confirmed, false, brief(r))
     })
