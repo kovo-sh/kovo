@@ -30,7 +30,12 @@ import {
   repoPolicyContextOf,
   type RepoPolicyContext,
 } from './cam-guard-polyglot-linkage.ts'
-import { roleConditionBypassable } from './policy-model-extractor.ts'
+import {
+  phpGuardLineServes,
+  phpStructuralAnchorHits,
+  isPhpSource,
+} from './cam-guard-php-structural.ts'
+import { phpPredicateRoles, roleConditionBypassable } from './policy-model-extractor.ts'
 import {
   hasAnyDenyExit,
   isFalsy,
@@ -595,11 +600,20 @@ export function verifyCamGuardAnchor(
     symbol = handler.symbol
   } else {
     const policy = opts.policyContext?.() ?? repoPolicyContextOf(realRoot)
-    const poly = polyglotGuardHits({ policy, relPath, source, line, operationKey: opKey })
+    const php = isPhpSource(relPath)
+    const anchor = { policy, relPath, source, line, operationKey: opKey }
+    const structural = php
+      ? phpStructuralAnchorHits({ ...anchor, rolesOf: phpPredicateRoles })
+      : null
+    if (structural?.kind === 'rejected') return fail(structural.reason)
+    const poly = structural?.kind === 'hits' ? structural : polyglotGuardHits(anchor)
     if (poly.kind === 'none') return fail(poly.reason)
+    // A PHP guard inside a request-parameter dispatch branch binds only the operation selecting that branch.
+    const served = poly.hits.filter(h => !php || phpGuardLineServes(source, h.line, opKey))
+    if (served.length === 0) return fail('operation_unbound')
     // An entity / ownership operand beside the role check (`owner == u or u.access_role == ADMIN`) admits any role.
     const srcLines = source.split('\n')
-    const sound = poly.hits.filter(h => !roleConditionBypassable(relPath, srcLines, h.line))
+    const sound = served.filter(h => !roleConditionBypassable(relPath, srcLines, h.line))
     if (sound.length === 0) return fail('entity_binding_guard')
     hits = sound
     symbol = sound[0]!.symbol
