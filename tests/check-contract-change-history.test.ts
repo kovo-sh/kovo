@@ -58,9 +58,11 @@ interface NodeCliResult {
  * stdout / stderr capture, but lets the multi-second ts.Program CLI run on another core while this
  * process does its own in-process ts.Program work (the suite's wall-clock was the serial sum).
  */
-function spawnNodeCli(args: readonly string[]): Promise<NodeCliResult> {
-  // Shares the 2-slot heavy-walk cap with the workers: the CLI builds its own ~1 GB ts.Program.
-  const result = withHeavyWalkSlot(() => new Promise<NodeCliResult>((resolvePromise, reject) => {
+function spawnNodeCli(args: readonly string[], heavy: 'live-repo' | 'synthetic'): Promise<NodeCliResult> {
+  // A live-repo run shares the 2-slot heavy-walk cap with the workers (it builds its own ~1 GB ts.Program);
+  // a synthetic run over a two-file fixture repo is light and starts at once instead of queueing behind
+  // the live-repo scans.
+  const run = () => new Promise<NodeCliResult>((resolvePromise, reject) => {
     const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
@@ -68,7 +70,8 @@ function spawnNodeCli(args: readonly string[]): Promise<NodeCliResult> {
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
     child.once('error', reject)
     child.once('close', (status) => resolvePromise({ status, stdout, stderr }))
-  }))
+  })
+  const result = heavy === 'live-repo' ? withHeavyWalkSlot(run) : run()
   // Pre-handled: a run started at module load is awaited (and its rejection surfaced) by its own test.
   result.catch(() => {})
   return result
@@ -95,7 +98,7 @@ const repoKernelExportScan = memoKernelScan(
 const repoManifestCheckCli = memoKernelScan(
   REPO_ROOT,
   'gen-kernel-manifest-check-cli',
-  () => spawnNodeCli([GEN_MANIFEST_TS, '--check']),
+  () => spawnNodeCli([GEN_MANIFEST_TS, '--check'], 'live-repo'),
   // Exit 0/1 are the CLI's verdicts; anything else (signal, OOM, usage error) is never memoized.
   { cacheIf: res => res.status === 0 || res.status === 1 },
 )
@@ -991,7 +994,7 @@ test('R3-04 manifest freshness: scripts/kernel-manifest.json matches ts.Program 
     'export function assessSyntheticOracle(): boolean { return false }\n',
   )
   // The synthetic-repo CLI run only reads the now-stale tree, so it overlaps the in-process check.
-  const cliFailRun = spawnNodeCli([GEN_MANIFEST_TS, '--check', '--root', dir])
+  const cliFailRun = spawnNodeCli([GEN_MANIFEST_TS, '--check', '--root', dir], 'synthetic')
   const stale = checkKernelManifestFreshness(dir)
   assert.equal(stale.ok, false, 'adding an assess* file without regenerating manifest must fail freshness')
   assert.deepEqual(stale.addedFiles, ['src/server/new-oracle.ts'])
