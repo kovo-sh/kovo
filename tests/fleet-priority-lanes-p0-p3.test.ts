@@ -477,3 +477,17 @@ test('merge-train lane pick: a true P0 goes before age-boosted tickets sharing i
     'own-lane tickets first, then the boosted backlog oldest first',
   )
 })
+
+test('merge-train lane pick: lane rotation never hands a waiting true P0 turn to a lower lane', () => {
+  const now = Date.parse('2026-12-12T10:00:00Z')
+  const at = (minAgo: number) => new Date(now - minAgo * MIN).toISOString()
+  const ready = [
+    { branch: 'agents/fresh-high', priority: 'high', enqueuedAt: at(5) },
+    { branch: 'agents/true-p0', priority: 'critical', enqueuedAt: at(4) },
+  ]
+  const pick = selectPriorityBatch(ready, 'critical', 1, { nowMs: now, boostMs: 20 * MIN })
+  assert.equal(pick.lane, 'critical')
+  assert.deepEqual(pick.picked.map(e => e.branch), ['agents/true-p0'])
+  const noP0 = selectPriorityBatch([ready[0]!], 'critical', 1, { nowMs: now, boostMs: 20 * MIN })
+  assert.equal(noP0.lane, 'high', 'without a true P0 the rotation still serves lower lanes')
+})
