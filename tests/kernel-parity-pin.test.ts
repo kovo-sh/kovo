@@ -357,6 +357,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['me', 'invite', 'redeem'],
     seq: { entitled: 1, me: 2, invite: 3, redeem: 4, prb: 5, denied: 6 },
   },
+  // R3-05 review: the same invite redeemed by a GET accept link presenting the minted numeric id (3xx) still vetoes.
+  'r305-review-tenancy-third-party-invite-get-link-redeem-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['me', 'invite', 'redeem'],
+    seq: { entitled: 1, me: 2, invite: 3, redeem: 4, prb: 5, denied: 6 },
+  },
   'r305-review-run-wide-grant-proof-id-collision-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], priorRunGrantIds: { invite: 'entitled' },
     seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },

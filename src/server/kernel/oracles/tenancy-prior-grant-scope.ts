@@ -28,9 +28,11 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import {
   boundedContains,
   buildOracleFactGraph,
+  isDeniedOrNotFoundFact,
   isEffectiveGrant,
   isMethodOverridden,
   isOpenGrantSegment,
@@ -220,10 +222,11 @@ function bodyBoundSibling(
 const factOf = (x: OracleExchangeLike): FactExchange =>
   buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
 /**
- * Gate-2 #3a: did the prober side use grant `g`? A prober-like 2xx write, or effective grant, whose request (path, query,
- * body, raw text) presents a handle `g`'s response minted (not echoed from `g`'s request / path), or a prober-like
- * effective grant with an opaque request or on `g`'s own container id. Run-wide and seq-free (a race may reorder it); an
- * opaque or too-deep `g` response fails closed (redeemed).
+ * Gate-2 #3a: did the prober side use grant `g`? A prober-like non-DELETE hop that landed (2xx / 3xx / status-less, not
+ * denied / not found; any method: an emailed accept link is a plain GET answered by a redirect), or effective grant, whose
+ * request (path, query, body, raw text) presents a handle `g`'s response minted (not echoed from `g`'s request / path),
+ * or a prober-like effective grant with an opaque request or on `g`'s own container id. Run-wide and seq-free (a race may
+ * reorder it); an opaque or too-deep `g` response fails closed (redeemed).
  */
 function grantRedeemed(
   g: OracleExchangeLike,
@@ -245,9 +248,15 @@ function grantRedeemed(
   return ctx.proberLike.some(x => {
     const f = factOf(x),
       grant = isEffectiveGrant(f, x.isShareOrGrantMutation)
-    const write =
-      isHttp2xx(x.status) && (isMethodOverridden(f) || !isReplaySafeReadMethod(x.method))
-    if (!grant && !write) return false
+    // R3-05 review: same redeemer notion as the canary's handoff scan (a GET / redirect accept still redeems).
+    const landed =
+      (isMethodOverridden(f) || x.method.toUpperCase() !== 'DELETE') &&
+      (x.status == null ||
+        outcomeIsOk(foldStatus(Math.trunc(x.status))) ||
+        outcomeIsRedirect(foldStatus(Math.trunc(x.status)))) &&
+      !f.hasTypedDenialError &&
+      !isDeniedOrNotFoundFact(f)
+    if (!grant && !landed) return false
     const req = requestLeaves(x, f),
       xs = segsOf(x.path)
     if (grant && (req === null || containers.some(c => xs.includes(c)))) return true

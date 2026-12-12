@@ -236,6 +236,14 @@ describe('Gate-2 #3a: an invite addressed to a third party reaches the prober on
     })
   }
 
+  it('FP (c) R3-05 review: a GET accept link presenting the minted numeric id (3xx / 2xx) still vetoes', () => {
+    const numeric = invite({ email: THIRD }, '/api/orgs/1/invites', { id: 31, status: 'pending' })
+    for (const status of [302, 200]) {
+      const link = prober('acc', 3, 'GET', '/i/31', undefined, undefined, status)
+      assertRedeemedVeto(writeInput([proberMe, numeric, link]), `GET link ${status}`)
+    }
+  })
+
   it('FP (c): an open share link the prober redeems (2xx) still vetoes', () => {
     const link = owner('g', 2, 'POST', '/api/orgs/1/share-links', {}, { id: 44, token: TOKEN })
     const redeem = prober('acc', 3, 'POST', `/api/share-links/${TOKEN}/redeem`, {}, { ok: true })
