@@ -76,6 +76,13 @@ export function sealRoundExchange(
     requestBody: fact?.rawRequestBody ?? ex.requestBody ?? '',
     responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
     responseBody: fact?.rawResponseBody ?? ex.responseBody,
+    // Broker binary custody recorded off the send port (never script bytes): byte-exact kernels read it first.
+    ...(ex.binaryCustody
+      ? {
+          responseBodyBase64: ex.binaryCustody.bodyBase64,
+          responseBodyTruncated: ex.binaryCustody.truncated,
+        }
+      : {}),
     // BH94: the round's host event-order stamps (unstamped when this round's host never dispatched it).
     ...roundHostOrder(state, ex.exchangeId),
   })

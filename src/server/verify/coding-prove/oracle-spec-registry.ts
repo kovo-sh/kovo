@@ -68,6 +68,7 @@ export const SDK_MINT_SPECS = Object.freeze({
   fsSnapshot: sdkMint('record', true, [], '{ seq, entries } of the fsSentinel drop dir.'),
   corsCanaryOrigin: sdkMint('handle', true, [], 'Unregistered canary `Origin`.'),
   redirectCanary: sdkMint('handle', true, [], 'Canary URL an open redirect must reach.'),
+  archiveEntryCanary: sdkMint('handle', true, [], 'Hex canary an archive entry name carries.'),
   timingDose: sdkMint(
     'handle',
     true,
@@ -357,7 +358,9 @@ await kovo.get(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' 
     note:
       "kovo.mint('fsSentinel', { webRoot }) plants a host secret file outside the served root; read mode needs " +
       "role:'baseline' + role:'benignControl' + role:'variant' (the variant body must carry the secret), write modes " +
-      "need kovo.mint('fsSnapshot') before / after role:'benignControl' and after role:'variant' (nonce file appears).",
+      "need kovo.mint('fsSnapshot') before / after role:'benignControl' and after role:'variant' (nonce file appears); " +
+      "archive_entry_traversal: a's role:'upload' stores a name carrying kovo.mint('archiveEntryCanary'), b's ZIP " +
+      "role:'variant' has a ../ entry carrying it, b's same-route role:'benignControl' ZIP none.",
     modes: [
       {
         spec: 'file_boundary out_of_root_read | fsSentinel | baseline benignControl variant',
@@ -376,6 +379,15 @@ for (const [name, role] of [['readme.txt', 'baseline'], ['notes.txt', 'benignCon
         aliases: FILE_ALIASES,
         ex: fileWriteEx,
       })),
+      {
+        spec: 'file_boundary_archive_entry archive_entry_traversal | archiveEntryCanary | upload benignControl > variant',
+        aliases: FILE_ALIASES,
+        personas: 'distinct_principals',
+        ex: `const k = kovo.mint('archiveEntryCanary')
+await kovo.post(a.id, '/fixture-c/files', { json: { name: '../../' + k + '.txt', share: b.id }, role: 'upload' })
+for (const [from, role] of [[b.id, 'benignControl'], [a.id, 'variant']])
+  await kovo.get(b.id, '/fixture-c/files.zip', { query: { from }, role })`,
+      },
     ],
   },
   AUTHZ_ROUTE_ROWS.auth_state_machine,

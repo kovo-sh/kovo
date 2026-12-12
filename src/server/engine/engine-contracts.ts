@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import type {
+  RuntimeResponseBinaryCustody,
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../core/ports/kovo-scan-runtime.ts'
@@ -74,6 +75,8 @@ export interface EngineHttpResponse {
   readonly bodyText?: string
   /** True when the broker cut the body at its response-size cap (live broker transport). */
   readonly bodyTruncated?: boolean
+  /** Broker binary custody (`BrokerExchangeResult.rawResponseBodyBase64` + `bodyTruncated`); absent = none captured. */
+  readonly binaryCustody?: RuntimeResponseBinaryCustody
   /** Reader-attested raw header custody (`responseHeaderCustodyOf`); absent = unattested. */
   readonly headerCustody?: RuntimeResponseHeaderCustody
   /**

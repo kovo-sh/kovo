@@ -259,6 +259,7 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     assert.equal(swallowed.reasonCode, 'oracle_capability_unavailable')
     assert.match(swallowed.hint ?? '', /fs_sentinel_unavailable: test_no_lab_mount/)
     assert.equal(hops, 0)
-    assert.ok(!host.listOracles().includes('file_boundary'))
+    // Still listed for its mount-free `archive_entry_traversal` mode; FS modes stay gated per (oracle, mode).
+    assert.ok(host.listOracles().includes('file_boundary'))
   })
 })

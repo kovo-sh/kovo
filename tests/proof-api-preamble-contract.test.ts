@@ -30,9 +30,10 @@ import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-
  * ~590 tokens at 4 bytes per token, including the registry-derived menu and the generated types and recipes pointers.
  * The member line is rendered from `SDK_SURFACE_SPEC`, so each new `kovo.*` member (e.g. `storedCompute`, `settle`,
  * `oob`, `burst`) grows it, each new registry route adds one menu row (e.g. `tenancy_handle_squat`), each route
- * alias one menu token (e.g. `self_role_grant`) and each new catalog dialect mode one menu word (e.g. `derived_copy`).
+ * alias one menu token (e.g. `self_role_grant`) and each new catalog dialect mode one menu word (e.g. `derived_copy`,
+ * `archive_entry_traversal`).
  */
-const CORE_BYTE_BUDGET = 2362
+const CORE_BYTE_BUDGET = 2386
 
 describe('proof API preamble contract: a static pointer into the host catalogs', () => {
   test('the core fits the ~500-token budget and carries no hand-written skeleton scripts', () => {
