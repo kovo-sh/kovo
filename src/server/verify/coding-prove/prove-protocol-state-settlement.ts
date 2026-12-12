@@ -67,7 +67,8 @@ import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { firstRoleArm } from './prove-preflight-linter.ts'
 import { resolveBenignReadPath } from './prove-mass-assign-read-path.ts'
 
-type SubOracle = ProtocolStateOracleRequest['oracle']
+// C56 M8 `mixed_op_race` is kernel-only until its registry mode + host arm shaping land (separate wiring stream).
+type SubOracle = Exclude<ProtocolStateOracleRequest['oracle'], 'mixed_op_race'>
 type JsonPath = readonly string[]
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')

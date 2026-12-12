@@ -9,6 +9,12 @@ import {
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
 import { evaluateJwtOauthBypass, type JwtOauthBypassInput } from './protocol-state-jwt.ts'
 import {
+  evaluateMixedOpRace,
+  evaluateSerialTwinRace,
+  type MixedOpRaceInput,
+  type SerialTwinRaceInput,
+} from './protocol-state-mixed-race.ts'
+import {
   armOperation,
   OPERATION_REJECTS,
   readGroup,
@@ -21,6 +27,8 @@ import {
 export type * from './protocol-state-helpers.ts'
 export type { ProtocolReadArm } from './protocol-state-readback.ts'
 export { evaluateJwtOauthBypass } from './protocol-state-jwt.ts'
+export { evaluateMixedOpRace, evaluateSerialTwinRace } from './protocol-state-mixed-race.ts'
+export type * from './protocol-state-mixed-race.ts'
 export type {
   JwtOauthBypassInput,
   JwtTamperKind,
@@ -30,8 +38,6 @@ export type {
 
 /** Host-minted canary / marker entropy floor. */
 const MIN_CANARY_CHARS = 12
-/** Min concurrent race requests. */
-const MIN_RACE_ARMS = 2
 /** C-BIND-2: controls share the probe's route; their decoded operation is bound through `bindEvidence`. */
 const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
   cs.every(c => sameRoute(c, p))
@@ -168,85 +174,7 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   )
 }
 
-// ===== 3. Serial-twin race (conservation / uniqueness invariant) =====
-
-export interface SerialTwinRaceInput {
-  /** Max successful operations the invariant permits per fresh state. */
-  readonly allowedLimit: number
-  readonly parallelBatch: H.RaceBatch | null | undefined
-  readonly serialControlTwin: H.RaceBatch | null | undefined
-}
-
-const RACE_REJECTS = {
-  invalid_limit: ['declared_invariant_limit', 'Invariant limit must be a positive integer.'],
-  missing_batch: ['parallel_and_serial_batches', 'A race batch is missing or malformed.'],
-  missing_arm: ['well_formed_batch_exchanges', 'A batch exchange is malformed.'],
-  missing_timing: ['host_measured_timing', 'A batch exchange lacks host timing.'],
-  batch_too_small: ['parallel_batch_exceeds_limit', 'Batch is too small to exceed the limit.'],
-  twin_size_mismatch: ['identical_serial_twin', 'Serial twin size differs.'],
-  target_mismatch: ['same_mutating_target', 'Batches span targets or are non-mutating.'],
-  arm_reuse: ['distinct_exchanges_and_batches', 'Exchange id, seq, or batch id reused.'],
-  serial_not_fresh_state: ['fresh_state_per_twin', 'Twins share one state instance.'],
-  twin_request_mismatch: ['identical_serial_twin', 'Twin requests differ.'],
-  parallel_not_overlapping: ['barrier_overlap', 'Parallel requests never overlapped.'],
-  serial_overlapping: ['strictly_sequential_twin', 'Serial twin requests overlapped.'],
-  twins_interleaved: ['disjoint_twin_windows', 'Twin batches interleave in time.'],
-  serial_never_succeeded: ['serial_twin_functional', 'Serial twin never succeeded.'],
-  serial_refusal_not_semantic: ['semantic_serial_refusals', 'Serial twin was throttled/errored.'],
-  serial_also_exceeds_limit: [
-    'serial_twin_enforces_invariant',
-    'Serial twin also exceeds the limit.',
-  ],
-  parallel_within_limit: ['parallel_exceeds_limit', 'Parallel batch held the limit.'],
-  missing_state_readback: ['conserved_state_readbacks', 'Conserved-state readbacks missing.'],
-  twin_baseline_mismatch: ['equal_fresh_state', 'Twins started from unequal state.'],
-  serial_state_unchanged: ['serial_state_effect', 'Serial twin moved no state.'],
-  parallel_delta_not_exceeding: ['parallel_state_delta_exceeds_serial', 'No extra state effect.'],
-} as const
-type RaceCode = keyof typeof RACE_REJECTS
-
-export function evaluateSerialTwinRace(input: SerialTwinRaceInput): H.ProtocolStateVerdict {
-  const fail = H.makeFail('serial_twin_race', RACE_REJECTS)
-  const limit = input?.allowedLimit
-  if (!Number.isSafeInteger(limit) || limit < 1) return fail('invalid_limit')
-  const pt = H.batchTarget(input.parallelBatch)
-  if (typeof pt === 'string') return fail(pt)
-  const st = H.batchTarget(input.serialControlTwin)
-  if (typeof st === 'string') return fail(st)
-  const [par, ser] = [input.parallelBatch!, input.serialControlTwin!]
-  const [pxs, sxs] = [par.exchanges, ser.exchanges]
-  if (pxs.length < MIN_RACE_ARMS || pxs.length <= limit) return fail('batch_too_small')
-  if (sxs.length !== pxs.length) return fail('twin_size_mismatch')
-  if (!H.sameTarget(pt, st) || !H.isMutating(pt)) return fail('target_mismatch')
-  if (!H.armsDistinct([...pxs, ...sxs]) || H.cleanStr(par.batchId) === H.cleanStr(ser.batchId))
-    return fail('arm_reuse')
-  if (H.cleanStr(par.freshStateId) === H.cleanStr(ser.freshStateId))
-    return fail('serial_not_fresh_state')
-  if (H.twinSignature(pxs) !== H.twinSignature(sxs)) return fail('twin_request_mismatch')
-  const timing = H.timingViolation(pxs, sxs)
-  if (timing) return fail(timing)
-  const parallelSuccesses = pxs.filter(H.isAccepted).length
-  const serialSuccesses = sxs.filter(H.isAccepted).length
-  const ev = { parallel: par.batchId, serial: ser.batchId, parallelSuccesses, serialSuccesses }
-  if (serialSuccesses === 0) return fail('serial_never_succeeded', ev)
-  if (!sxs.every(H.isSemanticRefusal)) return fail('serial_refusal_not_semantic', ev)
-  if (serialSuccesses > limit) return fail('serial_also_exceeds_limit', ev)
-  if (parallelSuccesses <= limit) return fail('parallel_within_limit', ev)
-  if (![par.stateBefore, par.stateAfter, ser.stateBefore, ser.stateAfter].every(H.finite)) {
-    return fail('missing_state_readback', ev)
-  }
-  if (par.stateBefore !== ser.stateBefore) return fail('twin_baseline_mismatch', ev)
-  const parallelDelta = Math.abs((par.stateAfter as number) - (par.stateBefore as number))
-  const serialDelta = Math.abs((ser.stateAfter as number) - (ser.stateBefore as number))
-  const stateEv = { ...ev, parallelDelta, serialDelta }
-  if (serialDelta === 0) return fail('serial_state_unchanged', stateEv)
-  if (parallelDelta <= serialDelta) return fail('parallel_delta_not_exceeding', stateEv)
-  return H.confirmVerdict(
-    'serial_twin_race',
-    'Concurrent batch violated an invariant that the identical serial twin on fresh state enforced.',
-    { ...stateEv, allowedLimit: limit, batchSize: pxs.length },
-  )
-}
+// ===== 3. Serial-twin race + M8 mixed-op race: `protocol-state-mixed-race.ts` =====
 
 // ===== 4. Authority-twin mass assignment / prototype pollution =====
 
@@ -750,6 +678,7 @@ export type ProtocolStateOracleRequest =
   | { readonly oracle: 'jwt_oauth_bypass'; readonly input: JwtOauthBypassInput }
   | { readonly oracle: 'csrf_bypass'; readonly input: CsrfBypassInput }
   | { readonly oracle: 'serial_twin_race'; readonly input: SerialTwinRaceInput }
+  | { readonly oracle: 'mixed_op_race'; readonly input: MixedOpRaceInput }
   | { readonly oracle: 'authority_twin_mass_assign'; readonly input: AuthorityTwinMassAssignInput }
   | { readonly oracle: 'step_up_bypass'; readonly input: StepUpFactorBypassInput }
 
@@ -767,6 +696,8 @@ export function evaluateProtocolStateOracle(
       return evaluateCsrfBypass(req.input)
     case 'serial_twin_race':
       return evaluateSerialTwinRace(req.input)
+    case 'mixed_op_race':
+      return evaluateMixedOpRace(req.input)
     case 'authority_twin_mass_assign':
       return evaluateAuthorityTwinMassAssign(req.input)
     case 'step_up_bypass':
