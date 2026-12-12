@@ -384,6 +384,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
     anon: ['anonRead', 'anonDerive'],
   },
+  // QA-C56-M7B-FN-OVERTIGHTENING: `1` inside `/api/v1/graphql` is no URL-carried O_b (whole-token twin swap + gate).
+  'r305-m7b-derived-copy-fn-fix-clean-twin-fp': {
+    mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
+    anon: ['anonRead', 'anonDerive'],
+  },
   'r305-c56-review-derived-copy-secret-blanking-clone-fp': {
     mode: 'derived_copy', anchor: 'setup', attackerBaseline: 'base', after: 'after', controls: ['direct'],
     anon: ['anonRead', 'anonDerive'],
