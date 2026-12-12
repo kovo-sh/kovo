@@ -17,6 +17,13 @@ export const HEADER_CONTRACT_REJECT_CODES: OracleRejectCodes = {
     // form can submit (non-POST, non-form body, custom header), is a self-redirect; resendable as a credential-free form POST.
     redirect_unsafe_method_csrf_protected: 'flash_suppliable',
     redirect_unsafe_method_not_form_deliverable: 'flash_suppliable',
+    // JUDGE-C-REDIRECT-STORED: a stored-redirect round outside control -> one canary write -> identical GET trigger by a
+    // principal sharing no session with the writer is resendable in a fresh round (never evidence the target is safe).
+    redirect_stored_trigger_not_navigation: 'flash_suppliable',
+    redirect_stored_control_not_trigger_twin: 'flash_suppliable',
+    redirect_stored_write_out_of_order: 'flash_suppliable',
+    redirect_stored_write_missing_canary: 'flash_suppliable',
+    redirect_stored_same_session: 'flash_suppliable',
   },
   host: {},
   refuted: {},
