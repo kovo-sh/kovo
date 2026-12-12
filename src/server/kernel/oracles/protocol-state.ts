@@ -109,7 +109,15 @@ export interface CsrfBypassInput {
   readonly crossOriginProbe: H.Arm
   readonly beforeReadback: H.Arm
   readonly afterReadback: H.Arm
+  /** Host-complete round transcript: an uncited mutation inside the readback window vetoes. */
+  readonly transcript: readonly H.Arm[]
 }
+
+/** Shared readback-window transcript veto codes (`H.windowMutation`). */
+const WINDOW_REJECTS = {
+  missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
+  intervening_mutation: ['zero_intervening_mutations', 'Uncited mutation inside the window.'],
+} as const
 
 const CSRF_REJECTS = {
   ...OPERATION_REJECTS,
@@ -141,6 +149,7 @@ const CSRF_REJECTS = {
     'cookie_credential_on_probe',
     'Header credential is not CSRF-reachable.',
   ],
+  ...WINDOW_REJECTS,
 } as const
 
 export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdict {
@@ -205,6 +214,9 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
     return fail('state_not_persisted', ev)
   }
   if (probe.credentialCarrier !== 'cookie') return fail('credential_not_ambient', ev)
+  const all = [valid, unauth, probe, before, after]
+  const mid = H.windowMutation(input.transcript, all, before, after, true)
+  if (mid) return H.midFail(fail, mid)
   return H.confirmVerdict(
     'csrf_bypass',
     'Cross-origin token-less mutation persisted the canary into victim state; controls prove auth + token path.',
@@ -349,8 +361,7 @@ const MASS_REJECTS = {
   server_defaulted: ['restricted_value_absent_in_clean_twin', 'Benign write alone set the value.'],
   restricted_not_persisted: ['restricted_value_in_after_readback', 'Server ignored the field.'],
   after_readback_echo: ['plain_after_readback', 'After-readback request carries the value.'],
-  missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
-  intervening_mutation: ['zero_intervening_mutations', 'Uncited mutation inside the window.'],
+  ...WINDOW_REJECTS,
   ...H.PROBE_BODY_REJECTS,
   ...MASS_PREMISE_REJECTS,
 } as const

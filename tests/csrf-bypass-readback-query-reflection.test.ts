@@ -78,6 +78,7 @@ function csrf(opts: {
       ...opts.both,
       ...opts.after,
     }),
+    transcript: [],
   }
 }
 

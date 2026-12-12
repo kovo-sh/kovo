@@ -258,6 +258,7 @@ const csrf = (anonStatus: number): PS.CsrfBypassInput => ({
   beforeReadback: arm('rb0', 3, 'GET', NL, subs('c@x.test')),
   crossOriginProbe: arm('p', 4, 'POST', NL, { ...VIS, ...XO, ...COOKIE, ...email(NL_C) }),
   afterReadback: arm('rb1', 5, 'GET', NL, subs('c@x.test', NL_C)),
+  transcript: [],
 })
 const csrfProbe = (anonStatus: number): Thunk => k(PS.evaluateCsrfBypass, () => csrf(anonStatus))
 const PUBLIC_ROUTE = fact('the credential-free anonymous write is accepted (public)', () => {
