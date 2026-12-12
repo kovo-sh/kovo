@@ -16,7 +16,12 @@ import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { installProveBinaryRealm, realmBodyCarrierOf, realmGuard } from './prove-sandbox-binary.ts'
 import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
-import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
+import {
+  binaryCarrierBodyOf,
+  proveWireBodyHandleCarrier,
+  proveWireBodyTranscript,
+  type ProveWireBody,
+} from './prove-wire-body.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
 import {
   encodeRequestBody,
@@ -315,6 +320,14 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
   const csrf = raw['csrf']
   if (isSet(raw, 'csrf') && csrf !== 'auto' && csrf !== 'omit')
     throw misuse("\"csrf\" must be 'auto' or 'omit'")
+  assertNoForgedMintHandle(url, 'url')
+  for (const v of Object.values(headers)) assertNoForgedMintHandle(v, 'a header')
+  if (body !== undefined) assertNoForgedMintHandle(body, 'the body')
+  forEachJsonText(raw['json'], t => assertNoForgedMintHandle(t, 'the json body'), new Set())
+  if (wire) {
+    assertNoForgedMintHandle(proveWireBodyTranscript(wire), 'the body')
+    assertNoForgedMintHandle(proveWireBodyHandleCarrier(wire), 'the body')
+  }
   return {
     persona,
     followRedirects: raw['followRedirects'] === true,
@@ -329,6 +342,41 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
       ...(csrf === 'auto' || csrf === 'omit' ? { csrf } : {}),
       ...(role !== undefined ? { role } : {}),
     },
+  }
+}
+
+/** The host's opaque mint-handle grammar (`prove-handle-subst.ts`), anchored at one index. */
+const MINT_HANDLE_PREFIX = '__KOVO_MINT_'
+const MINT_HANDLE_AT_RE = /__KOVO_MINT_[a-f0-9]{16}__/y
+const FORGED_HANDLE_USAGE =
+  'const h = kovo.mint(kind); send h exactly as returned (never type or edit __KOVO_MINT_ text)'
+
+/**
+ * Fail-closed custody guard on script-authored wire text: every `__KOVO_MINT_` occurrence must be a verbatim host
+ * handle. A typed placeholder (`__KOVO_MINT_x__`) or an edited handle is never substituted, so it would otherwise reach
+ * the wire as literal text posing as a mint; it raises `sandbox_api_misuse` before any request is sent.
+ */
+export function assertNoForgedMintHandle(text: string, field: string): void {
+  const p = MINT_HANDLE_PREFIX
+  for (let at = text.indexOf(p); at !== -1; at = text.indexOf(p, at + p.length)) {
+    MINT_HANDLE_AT_RE.lastIndex = at
+    if (!MINT_HANDLE_AT_RE.test(text)) {
+      throw new ProveSandboxApiMisuseError(
+        `${field} carries a ${p}... token kovo.mint never returned (an unminted placeholder or an edited handle)`,
+        FORGED_HANDLE_USAGE,
+      )
+    }
+  }
+}
+
+/** Every string key and leaf of a script `json` body (cycle-safe: the host serializer reports cycles itself). */
+function forEachJsonText(value: unknown, visit: (text: string) => void, seen: Set<object>): void {
+  if (typeof value === 'string') return visit(value)
+  if (value === null || typeof value !== 'object' || seen.has(value)) return
+  seen.add(value)
+  for (const [key, v] of Object.entries(value)) {
+    visit(key)
+    forEachJsonText(v, visit, seen)
   }
 }
 
