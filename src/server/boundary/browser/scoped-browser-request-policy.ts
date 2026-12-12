@@ -16,7 +16,7 @@ import {
   isReadOnlyGraphqlPayload,
 } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import { classifyHostLiteral } from '../egress/gateway.ts'
+import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import {
   decodeProtocolRequest,
   isProtocolReadOperation,
