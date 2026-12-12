@@ -80,7 +80,7 @@ function settleAntiAbuseParity(
     const fact = recordedIds.has(id) ? factLog.getExchange(id) : undefined
     if (!fact)
       return reject(
-        'evidence_not_in_fact_log',
+        'anti_abuse_arm_not_recorded',
         `Every ${BURST_ROLE} / ${CONTROL_ROLE} arm must be host-recorded in the run fact log.`,
       )
     const timing = factLog.getExchangeTiming(id)

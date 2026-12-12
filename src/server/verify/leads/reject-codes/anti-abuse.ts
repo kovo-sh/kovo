@@ -15,7 +15,17 @@ export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
     // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
     anti_abuse_operation_unobserved: 'flash_suppliable',
   },
-  host: {},
+  // Settlement stage codes (`prove-anti-abuse-settlement.ts`), before or around the kernel call: a missing / ambiguous
+  // role-tagged arm or a foreign exchange inside the burst -> control window is a script fix; an arm the host never
+  // recorded or timed, or a kernel rejection without a machine code, never judged the claim. None is a refutation.
+  host: {
+    missing_invalid_burst: 'flash_suppliable',
+    ambiguous_valid_control: 'flash_suppliable',
+    foreign_exchange_in_burst_window: 'flash_suppliable',
+    anti_abuse_arm_not_recorded: 'inconclusive',
+    exchange_timing_unstamped: 'inconclusive',
+    anti_abuse_parity_rejected: 'inconclusive',
+  },
   refuted: {
     // C-BIND-1 (anti_abuse_parity, runtime `anti_abuse_` prefix): burst and control DECODED to different operations, a
     // contradicting observation like `target_mismatch`. An opaque decode is `anti_abuse_operation_unobserved` (lattice F).
