@@ -103,7 +103,7 @@ export function mountLocalReposReadOnlyCopy(
       recursive: true,
       dereference: false,
       verbatimSymlinks: false,
-      filter: composeSafeCpFilter(src => {
+      filter: composeSafeCpFilter(repoReal, src => {
         const base = basename(src)
         if (base === '.git' || base === 'node_modules' || /^\.env(?:\..+)?$/i.test(base))
           return false

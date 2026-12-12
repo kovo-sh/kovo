@@ -143,7 +143,7 @@ export function copyRepoTreeWithoutSymlinks(
     recursive: true,
     dereference: false,
     verbatimSymlinks: false,
-    filter: composeSafeCpFilter(src => {
+    filter: composeSafeCpFilter(repoRoot, src => {
       if (isSymlink(src) || skipRoot.has(src)) return false
       if (!excludeSensitive || src === repoRoot) return true
       const relPosix = relative(repoRoot, src).replace(/\\/g, '/')

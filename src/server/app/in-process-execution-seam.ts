@@ -230,7 +230,7 @@ function mountCellRepo(
           recursive: true,
           verbatimSymlinks: true,
           mode: fsConstants.COPYFILE_FICLONE,
-          filter: composeSafeCpFilter(),
+          filter: composeSafeCpFilter(source),
         })
       } catch (err) {
         rmSync(owner, { recursive: true, force: true })

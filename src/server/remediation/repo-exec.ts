@@ -294,7 +294,7 @@ function copyDepsTree(from: string, to: string): void {
     recursive: true,
     verbatimSymlinks: true,
     mode: fsConstants.COPYFILE_FICLONE,
-    filter: composeSafeCpFilter(),
+    filter: composeSafeCpFilter(from),
   })
 }
 
