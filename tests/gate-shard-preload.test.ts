@@ -20,7 +20,11 @@ import {
 const FAST = 'fast-behavioral-suites-quarantine-orphan-check'
 /** Evidence gate (2026-12-12, bh-fix-persona-liveness-redirect-policy): files and walls per shard. */
 const SHARDS = [
-  { n: 747, wallS: 123, phases: `static-checks-9-9:14.2,strict-scope-typecheck-ratchet:22.2,typecheck:63.7` },
+  {
+    n: 747,
+    wallS: 123,
+    phases: `static-checks-9-9:14.2,strict-scope-typecheck-ratchet:22.2,typecheck:63.7`,
+  },
   { n: 690, wallS: 76, phases: '' },
   { n: 613, wallS: 72, phases: '' },
 ]
@@ -71,17 +75,29 @@ test('recorded 3-shard log: pre-load learned, shard 1 gets fewer files, predicte
     const after = balanceShardsByCapacity(files, [1, 1, 1], readGateTimings(store), preload)
     const afterWalls = after.map(sh => sh.expectedMs / s / 1000)
     const fmt = (w: number[]) => w.map(x => `${x.toFixed(1)}s`).join('/')
-    process.stdout.write(`# predicted shard walls before ${fmt(beforeWalls)} after ${fmt(afterWalls)}\n`)
+    process.stdout.write(
+      `# predicted shard walls before ${fmt(beforeWalls)} after ${fmt(afterWalls)}\n`,
+    )
     assert.ok(after[0].files.length < before[0].files.length, 'shard 1 gets fewer files')
     assert.ok(after[0].files.length < Math.min(after[1].files.length, after[2].files.length))
-    assert.ok(Math.max(...afterWalls) < Math.max(...beforeWalls) - 25, 'predicted max-shard wall drops')
+    assert.ok(
+      Math.max(...afterWalls) < Math.max(...beforeWalls) - 25,
+      'predicted max-shard wall drops',
+    )
     assert.ok(Math.max(...afterWalls) - Math.min(...afterWalls) < 1, 'shards finish together')
-    assert.deepEqual(after.flatMap(sh => sh.files).sort(), [...files].sort(), 'exact disjoint cover')
+    assert.deepEqual(
+      after.flatMap(sh => sh.files).sort(),
+      [...files].sort(),
+      'exact disjoint cover',
+    )
 
     // The gate-demand prediction charges the same pre-load (single node runs static too).
     const pred = predictFastSuiteMs(files, 1, 3, readGateTimings(store), preload)
     assert.equal(pred.shardedMs, Math.max(...after.map(sh => sh.expectedMs)))
-    assert.ok(Math.abs(pred.singleMs - (3 * SHARD_LOAD_MS + preload)) < 1000, 'single node carries it too')
+    assert.ok(
+      Math.abs(pred.singleMs - (3 * SHARD_LOAD_MS + preload)) < 1000,
+      'single node carries it too',
+    )
 
     // EWMA: a second identical gate keeps the estimate; the sample count grows.
     harvestGateLogTimings(logPath, store)
@@ -100,14 +116,24 @@ test('missing store, corrupt history, single-node or failed shard logs => zero p
     assert.equal(readShard1PreloadMs(store), 0, 'missing store')
     writeFileSync(store, '{not json')
     assert.equal(readShard1PreloadMs(store), 0, 'unreadable store')
-    for (const shard1 of [{ preloadMs: -5, samples: 1 }, { preloadMs: 'x', samples: 1 }, { preloadMs: 9, samples: 0 }]) {
+    for (const shard1 of [
+      { preloadMs: -5, samples: 1 },
+      { preloadMs: 'x', samples: 1 },
+      { preloadMs: 9, samples: 0 },
+    ]) {
       writeFileSync(store, JSON.stringify({ version: 1, files: {}, shard1 }))
       assert.equal(readShard1PreloadMs(store), 0, `malformed ${JSON.stringify(shard1)}`)
     }
     const { timings, log } = fixture()
-    assert.equal(shard1PreloadSample('GATE_FILE_MS {"tests/a.test.ts":5}\n', timings, new Map()), null)
+    assert.equal(
+      shard1PreloadSample('GATE_FILE_MS {"tests/a.test.ts":5}\n', timings, new Map()),
+      null,
+    )
     assert.equal(shard1PreloadSample(log.replace('(exit 0)', '(exit 1)'), timings, new Map()), null)
-    assert.equal(shard1PreloadSample(log.replace(/^\[sharded-gate\] FAST_LANE.*$/m, ''), timings, new Map()), null)
+    assert.equal(
+      shard1PreloadSample(log.replace(/^\[sharded-gate\] FAST_LANE.*$/m, ''), timings, new Map()),
+      null,
+    )
     const files = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts', 'tests/d.test.ts']
     assert.deepEqual(
       balanceShardsByCapacity(files, [1, 1], new Map(), 0),

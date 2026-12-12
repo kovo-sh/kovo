@@ -95,7 +95,9 @@ function readStore(path: string): GateTimingStore {
 }
 
 function writeStore(path: string, store: GateTimingStore): void {
-  const files = Object.fromEntries([...store.files.entries()].sort(([a], [b]) => a.localeCompare(b)))
+  const files = Object.fromEntries(
+    [...store.files.entries()].sort(([a], [b]) => a.localeCompare(b)),
+  )
   const shard1 = store.shard1 ? { shard1: store.shard1 } : {}
   mkdirSync(dirname(path), { recursive: true })
   const tmp = `${path}.tmp.${process.pid}`
