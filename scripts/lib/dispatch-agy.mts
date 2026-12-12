@@ -54,7 +54,7 @@ type CodexLib = {
   commitCodexWorktree(
     wt: string,
     o: { subject: string; git: Git; startHead: string | null },
-  ): { committed: boolean; error: string | null }
+  ): { committed: boolean; error: string | null; detail: string | null }
 }
 type WorkerLib = {
   HANDOFF_FILENAME: string
@@ -63,6 +63,10 @@ type WorkerLib = {
 }
 type ResultsLib = { ABORT_EXIT_CODE: number; defaultGit: Git }
 type OpsLib = { OPS_MODE: string }
+type RescueLib = {
+  AGENT_DOCS_AUTHOR_TRAILER: string
+  checkpointCommitMessage(subject: string, authorsAgentDocs: boolean): string
+}
 type RunBatchLib = { MAX_JOB_TIMEOUT_SEC: number }
 
 // The .mjs siblings ship no typings (tsconfig has no allowJs): load them through typed dynamic imports. Keep the
@@ -73,6 +77,9 @@ const codex = (await lib('./dispatch-codex.mjs')) as CodexLib
 const worker = (await lib('../dispatch-worker.mjs')) as WorkerLib
 const results = (await lib('./kovo-dispatch-results.mjs')) as ResultsLib
 const ops = (await lib('./dispatch-ops-mode.mjs')) as OpsLib
+const rescue = (await lib('./kovo-dispatch-timeout-rescue.mjs')) as RescueLib
+/** Shared host checkpoint trailer (kovo-dispatch-timeout-rescue.mjs owns it; re-exported for callers/tests). */
+export const AGENT_DOCS_AUTHOR_TRAILER: string = rescue.AGENT_DOCS_AUTHOR_TRAILER
 const runBatch = (await lib('../run-batch.mjs')) as RunBatchLib
 
 export const AGY_BACKEND = 'agy'
@@ -215,15 +222,12 @@ export function isGeminiAgentDocsAuthor(model: string): boolean {
   return isAgentDocsAuthorModel(resolveAgyModel(model)?.model ?? '')
 }
 
-/** check-agent-docs-author trailer value a Neon host checkpoint commit attests (branch-name independent). */
-export const AGENT_DOCS_AUTHOR_TRAILER = 'Agent-docs-author: gemini-4-neon'
-
 /** Host checkpoint commit message of an agy implement run: Neon agent-docs authors carry the attestation trailer. */
 export function agyCheckpointMessage(model: string, stream: string): string {
   const a = resolveAgyModel(model)
   if (!a) throw new Error(`not an agy model: ${JSON.stringify(model)}`)
   const subject = `chore(${stream}): agy ${a.model} implement`
-  return isGeminiAgentDocsAuthor(model) ? `${subject}\n\n${AGENT_DOCS_AUTHOR_TRAILER}` : subject
+  return rescue.checkpointCommitMessage(subject, isGeminiAgentDocsAuthor(model))
 }
 
 /** Well-formed `codexAttempts` entries of a handoff record (malformed entries are dropped, never trusted). */
@@ -568,7 +572,8 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
   if (exitCode === 0 && o.mode === 'implement') {
     const subject = agyCheckpointMessage(o.model, o.stream ?? basename(o.worktree))
     const ck = codex.commitCodexWorktree(o.worktree, { subject, git, startHead })
-    if (ck.error) ({ exitCode, reason } = { exitCode: 1, reason: `agy-commit:${ck.error}` })
+    if (ck.error)
+      ({ exitCode, reason } = { exitCode: 1, reason: `agy-commit:${ck.error}:${ck.detail}` })
     else committed = ck.committed
   }
   const { text, tokens, error } = r.out

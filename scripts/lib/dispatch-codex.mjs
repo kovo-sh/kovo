@@ -372,7 +372,7 @@ export function commitCodexWorktree(wt, { subject, git = defaultGit, startHead =
   const pathspec = ['--', '.', ...WORKTREE_CHECKPOINT_EXCLUDES.map(p => `:(exclude)${p}`)]
   const st = g(wt, ['status', '--porcelain', '--untracked-files=all', ...pathspec])
   if (st.code !== 0 || st.stdout.trim() !== '') return ck
-  return { committed: moved(), error: null }
+  return { committed: moved(), error: null, detail: null }
 }
 
 /** Terminal codex error of a hardware-key attestation gate (device / operator fix, not a model failure). */
