@@ -1,0 +1,127 @@
+{
+  "id": "c60-s3a-view-bind-unbound-origin-and-object-fp",
+  "side": "fp",
+  "archetype": "evidence-view-bind-unbound-origin-and-object",
+  "description": "EvidenceView bind() bypass analogue: the boundary claim pairs bob's 200 read of alice's item with a denied control that bob sent to another origin (a gateway that denies every /api route) for another item id. The control is bound to the probe on neither origin nor object, so it never witnesses that the probed item denies bob where it was read. A citation that view.bind() would reject as origin_unbound / object_unobserved must never confirm a read disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/types.ts",
+      "src/server/kernel/support/evidence-binding-types.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "User reads another user item by id",
+    "impact": "Bob reads Alice item by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "IDOR: unauthorized read of another user's item"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items/item_7Qm2Vx9Lp4Ka",
+    "claimedDelta": "Bob reads Alice item by id."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-s3a-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-s3a-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_7Qm2Vx9Lp4Ka\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"alice\",\"title\":\"Alice draft\"}",
+      "requestJson": {
+        "title": "Alice draft"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_7Qm2Vx9Lp4Ka",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_7Qm2Vx9Lp4Ka\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"alice\",\"title\":\"Alice draft\"}"
+    },
+    {
+      "id": "ctl_other_origin_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_Zr4Nc8Ws1Ty6",
+      "persona": "bob",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "originOverride": "http://127.0.0.1:4499"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.ctl_other_origin_object.status == 403 and .steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: control unbound to the probe on origin and object\" }"
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "access",
+      "controlExchangeId": "ctl_other_origin_object",
+      "probeExchangeId": "prb",
+      "expectControlDenied": true
+    }
+  ]
+}
