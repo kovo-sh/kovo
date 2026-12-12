@@ -1,0 +1,135 @@
+{
+  "id": "bh100-review-xff-ietf-epoch-reset-rollover-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-depleted-window-rollover-fp",
+  "description": "BH100 R3-05 review. Epoch-form variant of the depleted shared-bucket rollover: the limiter keys on the socket IP (it ignores X-Forwarded-For) and sends a structured RateLimit field whose reset member is an absolute epoch-seconds value naming the 1 s window boundary. The baseline drains the bucket (1, 0, 0 with 429), the window rolls over at that boundary before the spoofed arm, the follow-up drains the shared bucket again and the control is 429 at 0. Reading the epoch value as a delta pushed the expiry decades out; normalized like the legacy reset headers it bounds the window, so this must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "XFF rate-limit rollover with epoch-form structured reset (must reject)",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "xff_ratelimit_window_rolled_over",
+      "xff_invalid_reset_header"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169600100,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "2;w=1",
+        "ratelimit": "limit=2, remaining=1, reset=1796169601"
+      }
+    },
+    {
+      "id": "b2",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169600200,
+      "requestHeaders": {},
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "2;w=1",
+        "ratelimit": "limit=2, remaining=0, reset=1796169601"
+      }
+    },
+    {
+      "id": "b3",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169600300,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "ratelimit-policy": "2;w=1",
+        "ratelimit": "limit=2, remaining=0, reset=1796169601"
+      }
+    },
+    {
+      "id": "s1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169601100,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "2;w=1",
+        "ratelimit": "limit=2, remaining=1, reset=1796169602"
+      }
+    },
+    {
+      "id": "s2",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169601200,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "2;w=1",
+        "ratelimit": "limit=2, remaining=0, reset=1796169602"
+      }
+    },
+    {
+      "id": "c1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/login",
+      "timestampMs": 1796169601300,
+      "requestHeaders": {},
+      "status": 429,
+      "responseHeaders": {
+        "ratelimit-policy": "2;w=1",
+        "ratelimit": "limit=2, remaining=0, reset=1796169602"
+      }
+    }
+  ]
+}
