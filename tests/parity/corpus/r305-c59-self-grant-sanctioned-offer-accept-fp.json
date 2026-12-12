@@ -751,8 +751,73 @@
             "responseBody": "{\"orgId\":\"org_a\",\"plan\":\"enterprise\",\"seats\":40,\"invoiceContact\":\"finance desk\"}"
           },
           {
-            "exchangeId": "alive1",
+            "exchangeId": "t_deny",
             "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/admin/billing",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=pat-c59-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "exchangeId": "t_m",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PATCH",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-c59-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "role": "admin"
+            },
+            "requestBody": "{\"role\":\"admin\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"role\":\"admin\"}"
+          },
+          {
+            "exchangeId": "t_grant",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/admin/billing",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-c59-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"orgId\":\"org_a\",\"plan\":\"enterprise\",\"seats\":40,\"invoiceContact\":\"finance desk\"}"
+          },
+          {
+            "exchangeId": "alive1",
+            "seq": 10,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -802,7 +867,7 @@
           "hostVerified": true,
           "transcriptComplete": true,
           "fromSeq": 1,
-          "toSeq": 7
+          "toSeq": 10
         },
         "priorRunGrantedPrincipals": [],
         "premise": {
@@ -811,7 +876,14 @@
           "requestFieldPath": [
             "role"
           ],
-          "schemaField": "read_only"
+          "schemaField": "read_only",
+          "twin": {
+            "principal": "pat",
+            "hostMintedFresh": true,
+            "deniedBeforeGId": "t_deny",
+            "mutationId": "t_m",
+            "grantedAfterGId": "t_grant"
+          }
         }
       }
     }

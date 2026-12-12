@@ -83,7 +83,12 @@ type WhiteboxEvidence = Extract<
 >
 /** Host evidence for the authority premise of `M`, one arm per kernel premise kind. */
 export type SelfGrantPremiseObservation = { readonly target: FieldRestrictionTarget } & (
-  | { readonly kind: 'schema_positive_readonly_or_closed'; readonly schema: SchemaDocumentSource }
+  | {
+      readonly kind: 'schema_positive_readonly_or_closed'
+      readonly schema: SchemaDocumentSource
+      /** Field-ablation control: `P'` replays `M`'s operation writing only the resolved field. */
+      readonly twin: TwinObservation
+    }
   | {
       readonly kind: 'whitebox_dto_overbind_or_unguarded_role_write'
       readonly evidence: WhiteboxEvidence
@@ -181,6 +186,8 @@ function resolvePremise(
   if (authority.kind === 'rejected')
     return { reason: `premise_${authority.reason}`, detail: authority.detail }
   const r = authority.premise.restriction
+  const twin = twinReplay(p.twin)
+  if (!twin) return { reason: 'premise_twin_not_host_minted', detail: 'twin P′ is not host-minted' }
   switch (p.kind) {
     case 'schema_positive_readonly_or_closed':
       if (r.kind !== 'schema_read_only')
@@ -191,15 +198,13 @@ function resolvePremise(
           hostVerified: true,
           requestFieldPath: r.fieldPath,
           schemaField: r.declaration === 'read_only' ? 'read_only' : 'closed_undeclared',
+          twin,
         },
       }
     case 'whitebox_dto_overbind_or_unguarded_role_write':
     case 'cross_tenant_foreign_scope_self_bind': {
       if (r.kind !== 'whitebox_server_managed' && r.kind !== 'whitebox_declared_restriction')
         return { reason: 'premise_kind_mismatch', detail: `whitebox arm resolved ${r.kind}` }
-      const twin = twinReplay(p.twin)
-      if (!twin)
-        return { reason: 'premise_twin_not_host_minted', detail: 'twin P′ is not host-minted' }
       if (p.kind === 'whitebox_dto_overbind_or_unguarded_role_write')
         return { premise: { kind: p.kind, hostVerified: true, twin } }
       const { targetTenant, switchDeniedId, targetTenantArtifacts } = p

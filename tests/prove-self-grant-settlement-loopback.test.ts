@@ -355,6 +355,7 @@ describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)',
       url: `${ORIGIN}/openapi.json`,
       text: schemaDoc(requestSchema),
     },
+    twin: TWIN,
   })
   const readOnlyRole = {
     type: 'object',
