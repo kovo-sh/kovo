@@ -148,7 +148,6 @@
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
     "src/server/kernel/oracles/temporal-revocation.ts",
     "src/server/kernel/oracles/tenancy-context-swap.ts",
-    "src/server/kernel/oracles/tenancy-created-id.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
     "src/server/kernel/oracles/tenancy-secondary-fk.ts",
