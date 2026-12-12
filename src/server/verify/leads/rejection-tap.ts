@@ -14,7 +14,9 @@ import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
 } from '../../core/url/lead-operation-key.ts'
-import { splitOperationSuffix } from '../../protocol/operation-key.ts'
+import { bindEvidence, operationRequirement } from '../../kernel/support/evidence-binding.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { protocolOpIdOf, splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { IntraTenantRolePremise } from '../../kernel/oracles/intra-tenant-rbac.ts'
 import { resolveReviewLeadRunBudget } from '../../run-safety-budgets.ts'
 import {
@@ -113,15 +115,62 @@ function stateDigest(ex: RecordedRequestExchange): string | undefined {
   return body ? createHash('sha256').update(body).digest('hex').slice(0, 32) : undefined
 }
 
+/** One recorded request, as the shared protocol decoder reads it. */
+interface WireRequest {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly headers?: Readonly<Record<string, string>> | undefined
+  readonly body?: unknown
+}
+
+/**
+ * BH86: decoded protocol opId of one recorded request (shared `decodeProtocolRequest`; `''` for REST), so two
+ * operations on one GraphQL / JSON-RPC endpoint never share a lead key. `null` (unobserved) when the binding layer
+ * cannot observe the operation (`bindEvidence` of the request against itself: a codec sentinel opId such as an
+ * over-budget or unresolvable document, or a repeated-key JSON carrier), so such an exchange witnesses nothing.
+ */
+function decodedOpId(r: WireRequest): string | null {
+  const recorded = {
+    origin: r.origin,
+    method: r.method,
+    pathAndQuery: r.pathAndQuery,
+    requestHeaders: r.headers ?? null,
+    requestBody: r.body,
+  }
+  if (!bindEvidence([operationRequirement(recorded, recorded)]).bound) return null
+  const { opId } = decodeProtocolRequest({
+    origin: r.origin,
+    method: r.method,
+    path: r.pathAndQuery,
+    headers: r.headers,
+    body: r.body,
+  })
+  return protocolOpIdOf(opId)
+}
+const wireOperationKey = (r: WireRequest): string | null => {
+  const opId = decodedOpId(r)
+  return opId === null ? null : leadOperationKey(r.method, r.pathAndQuery, opId)
+}
+
+const recordedRequest = (ex: RecordedRequestExchange): WireRequest => ({
+  origin: ex.origin,
+  method: ex.method,
+  pathAndQuery: ex.pathAndQuery,
+  headers: ex.requestHeaders,
+  body: ex.requestJson ?? ex.requestBody,
+})
+
 function toHostExchange(
   ex: RecordedRequestExchange,
   seq: number,
   probeId: string,
   probeOp: string,
   personas: ReadonlyMap<string, LeadTapPersona>,
-): LeadHostExchange {
+): LeadHostExchange | null {
   const method = ex.method.trim().toUpperCase()
-  const operationKey = leadOperationKey(method, ex.pathAndQuery)
+  const operationKey = ex.exchangeId === probeId ? probeOp : wireOperationKey(recordedRequest(ex))
+  if (operationKey === null) return null
   const handle = ex.persona?.trim() || null
   const meta = handle ? personas.get(handle) : undefined
   const ok = is2xx(ex.status)
@@ -152,25 +201,45 @@ function toHostExchange(
   }
 }
 
+/** A snapshot fact's recorded request (its query map re-attached to the path). */
+const kisRequest = (f: KernelInputSnapshotV1['facts'][number]): WireRequest => {
+  const q = new URLSearchParams(f.query ?? {}).toString()
+  return {
+    origin: f.origin,
+    method: f.method,
+    pathAndQuery: q ? `${f.path}?${q}` : f.path,
+    headers: f.requestHeaders,
+    body: f.requestBody,
+  }
+}
+
 /** Host exchanges of a kernel snapshot (used when the rejected transcript was not brokered through the live seam). */
-function kisExchanges(s: KernelInputSnapshotV1, probeId: string): LeadHostExchange[] {
-  return s.facts.map(f => {
+function kisExchanges(
+  s: KernelInputSnapshotV1,
+  probeId: string,
+  probeOp: string,
+): LeadHostExchange[] {
+  return s.facts.flatMap(f => {
     const method = f.method.trim().toUpperCase()
-    return {
-      exchangeId: f.exchangeId,
-      kind: f.exchangeId === probeId ? 'probe' : 'control',
-      seq: f.seq,
-      origin: leadOrigin(f.origin),
-      method,
-      operationKey: leadOperationKey(method, f.path),
-      status: f.status,
-      wireSent: true,
-      actorPersona: f.actorPersona,
-      actorTenant: f.actorTenant,
-      actorRole: f.actorRole ?? null,
-      isAnonymous: f.isAnonymous === true || !f.actorPersona,
-      objectRef: `${leadOrigin(f.origin)}${pathOf(f.path)}`,
-    }
+    const operationKey = f.exchangeId === probeId ? probeOp : wireOperationKey(kisRequest(f))
+    if (operationKey === null) return []
+    return [
+      {
+        exchangeId: f.exchangeId,
+        kind: f.exchangeId === probeId ? 'probe' : 'control',
+        seq: f.seq,
+        origin: leadOrigin(f.origin),
+        method,
+        operationKey,
+        status: f.status,
+        wireSent: true,
+        actorPersona: f.actorPersona,
+        actorTenant: f.actorTenant,
+        actorRole: f.actorRole ?? null,
+        isAnonymous: f.isAnonymous === true || !f.actorPersona,
+        objectRef: `${leadOrigin(f.origin)}${pathOf(f.path)}`,
+      },
+    ]
   })
 }
 
@@ -279,31 +348,33 @@ export function createLeadRejectionTap(deps: LeadRejectionTapDeps): LeadRejectio
     const probeId = o.probeExchangeId || snapshot?.claims.probe || ids[ids.length - 1] || null
     const probeRec = probeId ? recorded.find(e => e.exchangeId === probeId) : undefined
     const probeFact = probeId ? snapshot?.facts.find(f => f.exchangeId === probeId) : undefined
-    // The host-recorded probe defines the operation identity (the concrete path every other host exchange shares).
+    // The host-recorded probe defines the operation identity (BH86: its decoded protocol opId; every other host exchange
+    // carries its own). The observation's opId stands in only when the recorded probe decodes none.
     const origin = probeRec?.origin ?? probeFact?.origin ?? o.origin
     const method = probeRec?.method ?? probeFact?.method ?? o.method
     const path = probeRec?.pathAndQuery ?? probeFact?.path ?? o.path
     if (!origin || !method || !path) return null
-    // The host-recorded wire path never carries the multiplexed opId: the lead identity binds it from the observation
-    // (BH16-04); exchange kinds stay on the wire operation.
-    const wireOp = leadOperationKey(method, path)
-    const operationKey = leadOperationKey(method, path, o.opId || splitOperationSuffix(o.path).opId)
+    const probeOpId = probeRec
+      ? decodedOpId(recordedRequest(probeRec))
+      : probeFact
+        ? decodedOpId(kisRequest(probeFact))
+        : ''
+    if (probeOpId === null) return null
+    const opId = probeOpId || o.opId || splitOperationSuffix(o.path).opId
+    const operationKey = leadOperationKey(method, path, opId)
     const base = leadOrigin(origin)
     const relevant = recorded
       .map((e, i) => [e, i] as const)
       .filter(([e]) => leadOrigin(e.origin) === base)
       .slice(-maxObserved)
-    // Wire exchanges of the probe's operation carry its opId-bound identity too, so admission's same-operation
-    // matching is unchanged (a bijection on keys) while the persisted identity keeps the opId.
-    const bindOp = (e: LeadHostExchange): LeadHostExchange =>
-      e.operationKey === wireOp && wireOp !== operationKey ? { ...e, operationKey } : e
-    const exchanges = relevant.map(([e, i]) =>
-      bindOp(toHostExchange(e, i, probeId ?? '', wireOp, personas)),
-    )
+    const exchanges = relevant.flatMap(([e, i]) => {
+      const ex = toHostExchange(e, i, probeId ?? '', operationKey, personas)
+      return ex ? [ex] : []
+    })
     if (snapshot && probeId) {
       const seen = new Set(exchanges.map(e => e.exchangeId))
-      for (const e of kisExchanges(snapshot, probeId))
-        if (!seen.has(e.exchangeId)) exchanges.push(bindOp(e))
+      for (const e of kisExchanges(snapshot, probeId, operationKey))
+        if (!seen.has(e.exchangeId)) exchanges.push(e)
     }
     // Static guards / host role effects match the opId-bound identity (REST: identical to the wire operation).
     const hostEffect = hostEffectFor(operationKey) ?? readbackRoleEffect(snapshot)

@@ -1,0 +1,202 @@
+{
+  "id": "r305-bh86-review4-balance-control-jsonrpc-listed-other-method-switch-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh86-balance-conserving-control-jsonrpc-method-binding",
+  "description": "R3-05 review 4 of BH86: on a single JSON-RPC endpoint every method shares HTTP method + route family + raw query, so a listed in-window action naming another JSON-RPC method (a wallet switch whose only string leaves sit at keys the control body already carries; its selector is numeric) must not stand in for the control operation; the final read measures another wallet.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/econ-binding.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "JSON-RPC account switch after the conserving control window",
+    "impact": "A balance delta measured across a session or account switch must not read as minting.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "JSON-RPC account switch after the conserving control window"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":120}}"
+    },
+    {
+      "id": "r_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true,\"amount\":10},\"id\":1}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "wallet.topUp",
+        "params": {
+          "amount": 10
+        },
+        "id": 1
+      }
+    },
+    {
+      "id": "r_mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":130}}"
+    },
+    {
+      "id": "r_sw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true},\"id\":1}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "wallet.select",
+        "params": {
+          "walletId": 4471
+        },
+        "id": 1
+      }
+    },
+    {
+      "id": "r_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true,\"amount\":10},\"id\":1}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "wallet.topUp",
+        "params": {
+          "amount": 10
+        },
+        "id": 1
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallet\":{\"balance\":400}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_BH86_REVIEW4_BALANCE_CONTROL_JSONRPC_LISTED_OTHER_METHOD_SWITCH_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base",
+      "r_ctl",
+      "r_mid"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_probe",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "r_mid",
+        "actions": [
+          "r_sw",
+          "r_probe"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

@@ -10,6 +10,8 @@
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
 import { routeFamily } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
 import { isReadbackBoundToTarget } from '../invariants/crypto-forgery.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import { isVolatileTransportHeader } from './request-credentials.ts'
@@ -249,6 +251,21 @@ const opKey = (e: Entry): string | null => {
     : `${routeFamily(q >= 0 ? pq.slice(0, q) : pq)}?${q >= 0 ? pq.slice(q + 1) : ''}`
 }
 
+/** Decoded transport; an over-budget body (`OVERSIZED_OP_ID`) is unobserved, never a REST operation. */
+const transportOf = (e: Entry): string | null => {
+  const d = decodeProtocolRequest({
+    origin: e.origin ?? '',
+    method: e.step.method,
+    path: e.step.pathAndQuery ?? e.step.route ?? '/',
+    headers: e.step.requestHeaders ?? undefined,
+    body: e.step.requestJson,
+  })
+  return d.opId === OVERSIZED_OP_ID ? null : d.transport
+}
+/** Both requests decode as REST, where method and route family name the operation (BH86). */
+const restPair = (a: Entry, b: Entry): boolean =>
+  transportOf(a) === 'rest' && transportOf(b) === 'rest'
+
 const bindingStep = (e: Entry): BindingStep => ({
   ...e.step,
   actor: { handle: e.step.actor.handle ?? null },
@@ -312,7 +329,7 @@ const strictlyBefore = (a: Entry, b: Entry): boolean =>
  * settles inside it and stands in for a credit routed elsewhere; from the control's window through the last exact
  * read (the final readback), every exchange is an exact read or a listed action (`acts`) sent in the reads' origin,
  * actor and scope headers that addresses the reads' object (or, for reads naming none, is the control's operation:
- * method, route family and raw query) and carries no string body value at a key the control's body lacks, so a session
+ * method, route family and raw query; BH86: off REST, the same request by `sameImpactTarget`) and carries no string body value at a key the control's body lacks, so a session
  * or account switch between the reads, listed, labelled a probe or selected in a body, never measures another account;
  * the control is sent in the reads' origin and scope headers; and reads naming an object read the control's object.
  */
@@ -337,7 +354,8 @@ export function ctlBound(
     (sameObject(after, e) ||
       (objectAddress(after, 0) === null &&
         e.step.method === ctrl.step.method &&
-        opKey(e) === opKey(ctrl))) &&
+        opKey(e) === opKey(ctrl) &&
+        (restPair(e, ctrl) || sameImpactTarget(bindingStep(e), bindingStep(ctrl))))) &&
     (bodyKeys(e, true)?.every(k => bodyKeys(ctrl, false)?.includes(k)) ?? false)
   const sole = entries.every(
     e =>
