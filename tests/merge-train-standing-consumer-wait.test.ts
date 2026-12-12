@@ -57,6 +57,7 @@ function harness(o: {
       sweepDriver: () => o.driver(clock),
       outcome: (_b, status, exit) => ({ status, exit }),
       say: l => lines.push(l),
+      checkCode: () => {},
       now: () => clock,
       sleep: async ms => {
         sleeps.push(ms)

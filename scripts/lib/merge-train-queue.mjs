@@ -51,7 +51,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './kovo-state-dir.mts'
-import { waitForTicket } from './merge-train-dag-wait.mts'
+import { followFreshMergeWait } from './merge-train-fresh-wait.mts'
 import { describeStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'
 import {
   KERNEL_MANIFEST_REL,
@@ -827,20 +827,24 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
   const standingFile = standingConsumerPath(gateDir)
   // No-driver kick backoff is capped by the lone-ticket coalesce window (a sweep may hold it that long anyway).
   const backoffCapMs = coalesceWindowMs(env)
+  // Long-lived waits re-enter on freshly loaded wait code when merge-train code changes (merge-train-fresh-wait.mts).
   const wait = (branch, sha) =>
-    waitForTicket(branch, sha, {
-      readTicket: b => readQueue(file).entries.find(e => e.branch === b),
-      redLock: () => (existsSync(redLockFile) ? describeRedLock(redLockFile) : null),
-      sweepDriver: () => describeStandingConsumer(standingFile),
-      backoffCapMs,
-      kick,
-      outcome,
-      say,
-      now: Date.now,
-      sleep: delay,
-      lockTimeoutMs,
-      lockPollMs,
-    })
+    followFreshMergeWait({ lockTimeoutMs, now: Date.now, say }, step =>
+      step.impl.waitForTicket(branch, sha, {
+        readTicket: b => readQueue(file).entries.find(e => e.branch === b),
+        redLock: () => (existsSync(redLockFile) ? describeRedLock(redLockFile) : null),
+        sweepDriver: () => describeStandingConsumer(standingFile),
+        backoffCapMs,
+        kick,
+        outcome,
+        say,
+        checkCode: step.checkCode,
+        now: Date.now,
+        sleep: delay,
+        lockTimeoutMs: step.lockTimeoutMs,
+        lockPollMs,
+      }),
+    )
   return {
     async enqueue(branch, { stream, preflightVerified, priority, lease, allowLedgers }) {
       const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])

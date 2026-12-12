@@ -164,6 +164,7 @@ describe('merge train consume-time check', () => {
       backoffCapMs: 1,
       outcome: (_b, status, exit) => ({ status, exit }),
       say: () => {},
+      checkCode: () => {},
       now: () => 0,
       sleep: async () => {},
       lockTimeoutMs: 1000,
