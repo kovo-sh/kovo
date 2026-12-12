@@ -625,8 +625,8 @@ describe('3c. Reflex #19: a target restart (BROKER_CIRCUIT_OPEN) never drains ti
         finishOutputs.push(lastResult(view))
       if (view.conversationTurn === 0 || proves >= 3) return finishReply('restart')
       const i = proves++
-      // The multi-line script rides a `"$(cat <<'EOF' ...)"` word: lifted to the builtin's own heredoc.
-      const script = `"$(cat <<'EOF'\nawait kovo.http('alice', { url: '/api/o${i}' })\nEOF\n)"`
+      // The multi-line script rides the builtin's own heredoc: one directly dispatched host builtin.
+      const script = `<<'EOF'\nawait kovo.http('alice', { url: '/api/o${i}' })\nEOF`
       return bashReply(
         `prove ${i}`,
         `kovo-run --prove cross_tenant_read --op "GET /api/o${i}" ${script}`,
@@ -747,7 +747,7 @@ describe('3d. Reflex #19: a mid-flight ECONNRESET during a target restart is tra
         finishOutputs.push(lastResult(view))
       if (view.conversationTurn === 0 || proves >= 3) return finishReply('restart')
       const i = proves++
-      const script = `"$(cat <<'EOF'\nawait kovo.http('alice', { url: '/api/o${i}' })\nEOF\n)"`
+      const script = `<<'EOF'\nawait kovo.http('alice', { url: '/api/o${i}' })\nEOF`
       return bashReply(
         `prove ${i}`,
         `kovo-run --prove cross_tenant_read --op "GET /api/o${i}" ${script}`,
