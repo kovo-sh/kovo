@@ -494,7 +494,11 @@ export function resolveLiveDynamicRolePremise(
     depth: -1,
     reason: null,
   }
-  const livenessMiss = (w: LiveDynamicDenialWitness, depth: 3 | 4, reason: DynamicPremiseUnresolvedReason) => {
+  const livenessMiss = (
+    w: LiveDynamicDenialWitness,
+    depth: 3 | 4,
+    reason: DynamicPremiseUnresolvedReason,
+  ) => {
     if (depth > prefixMiss.depth && isAncestorPrefix(pathSegs(w.pathAndQuery), probeSegs))
       Object.assign(prefixMiss, { depth, reason })
     return failAt(depth, reason)

@@ -15,7 +15,11 @@ import {
 const ORIGIN = 'http://127.0.0.1:4100'
 const PROBE_PATH = '/api/projects/prj_8f3a2c91/archive'
 
-const rec = (id: string, persona: string, over: Partial<RecordedRequestExchange>): RecordedRequestExchange => ({
+const rec = (
+  id: string,
+  persona: string,
+  over: Partial<RecordedRequestExchange>,
+): RecordedRequestExchange => ({
   exchangeId: id,
   origin: ORIGIN,
   method: 'GET',
@@ -48,7 +52,10 @@ const witness = (tag: string, path: string, withAlive: boolean): LiveDynamicDeni
   method: 'GET',
   pathAndQuery: path,
   tenant: 'tenant-a',
-  ownerExchange: rec(`${tag}-owner`, 'owner', { pathAndQuery: path, responseJson: { name: 'settings' } }),
+  ownerExchange: rec(`${tag}-owner`, 'owner', {
+    pathAndQuery: path,
+    responseJson: { name: 'settings' },
+  }),
   memberExchange: rec(`${tag}-member`, 'member', {
     pathAndQuery: path,
     status: 403,
