@@ -578,6 +578,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
     fingerprints: { setup: 'fp-b0', follow: 'fp-b1', readback: 'fp-b2', peer_edit: 'fp-a0', peer_list: 'fp-a0', prb: 'fp-a0' },
   },
+  // CANARY10-READ-MODE-HTML-ANCHOR: an anonymously readable owner show page never anchors the read-mode created id.
+  'r305-created-id-html-read-anon-page-fp': {
+    mode: 'read', anchor: 'setup', attackerBaseline: 'prober_list', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-b0', follow: 'fp-b0', readback: 'fp-b0', prober_list: 'fp-a0', prb: 'fp-a0' },
+  },
+  // CANARY10 R3-05 review: an owner page id already listed to the prober is no owner-exclusive anchor.
+  'r305-created-id-html-read-prober-entitled-fp': {
+    mode: 'read', anchor: 'setup', attackerBaseline: 'prober_list', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-b0', follow: 'fp-b0', readback: 'fp-b0', prober_seen: 'fp-a0', prober_list: 'fp-a0', prb: 'fp-a0' },
+  },
   // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
   'r305-tenancy-html-prg-reissued-id-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
