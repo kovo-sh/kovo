@@ -69,6 +69,7 @@ import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
 import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
+import { landingPushIncidentStatusLine, readLandingPushIncident } from './lib/merge-batch-push-incident.mts'
 import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
 export { acquireQueueLock }
 
@@ -912,6 +913,7 @@ export function collectStatus(opts) {
     superseded: entries.filter((e) => e.state === 'superseded').map((e) => ({ branch: e.branch, status: e.status, reason: e.reason })),
     ...silent,
     stall,
+    landingPushBlocked: readLandingPushIncident(p.dir), // LANDING_PUSH_BLOCKED: origin refuses landings (halted)
     silentFailureCount: silent.silentFailureCount + stall.silentCount,
   }
 }
@@ -936,6 +938,8 @@ function printStatus(s) {
   lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
   const stallLine = trainStallLine(s.stall)
   if (stallLine) lines.push(stallLine)
+  const pushBlocked = landingPushIncidentStatusLine(s.landingPushBlocked)
+  if (pushBlocked) lines.push(pushBlocked)
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 
