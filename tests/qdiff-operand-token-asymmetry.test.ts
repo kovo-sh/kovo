@@ -254,6 +254,25 @@ describe('query_differential operand token asymmetry (@kernel)', () => {
     }
   })
 
+  it('review pin: a whitespace-shifted comparison adjacency (same chars / tokens) rejects; the host twin confirms', () => {
+    const id = 'r305-qdiff-review-whitespace-shifted-adjacency-fp'
+    const review = JSON.parse(
+      readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${id}.json`), 'utf8'),
+    ) as typeof corpus
+    const sig = JSON.parse(
+      readFileSync(join(ROOT, 'tests', 'parity', 'pin-signatures', `${id}.json`), 'utf8'),
+    ) as typeof signature
+    assert.equal(review.id, id)
+    assert.equal(sig.id, id)
+    assert.equal(review.expected.confirmed, false)
+    assert.ok(review.qdiffPins.some(p => p.side === 'tp' && p.expected.confirmed))
+    for (const p of review.qdiffPins) {
+      const v = evaluateQueryDifferentialOracle(p.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
+      assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
+    }
+  })
+
   it('booleanOperands arms `a == bEqual` / `a == bUnequal` carry one word-token multiset', () => {
     for (const format of ['numeric', 'alphanumeric'] as const) {
       let n = 0
