@@ -16,8 +16,7 @@ import {
   isReadOnlyGraphqlPayload,
 } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import { isIpLiteralHost } from '../../public-suffix.ts'
-import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
+import { classifyHostLiteral } from '../egress/gateway.ts'
 import {
   decodeProtocolRequest,
   isProtocolReadOperation,
@@ -209,10 +208,7 @@ export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | u
   const hostOnly = parsed.hostname.toLowerCase()
   // B5: host-only / wildcard patterns name a public HTTPS host: they match port 443 only (never every port) and
   // never grant a loopback/private address (an explicit `scheme://host:port` entry or the allowlist must name it).
-  const bareHost = hostOnly.replace(/^\[|\]$/g, '')
-  const localHost =
-    isLoopbackLiteral(bareHost) ||
-    (isIpLiteralHost(bareHost) && classifyDetailedAddress(bareHost) !== 'public')
+  const localHost = (classifyHostLiteral(hostOnly) ?? 'public') !== 'public'
   const hostPatternEligible = !localHost && effectiveAssetPort(parsed) === 443
   for (const raw of scope.origins ?? []) {
     const pattern = raw.trim().toLowerCase()
@@ -786,14 +782,19 @@ export function passiveSubresourceAssetScope(
 
 /**
  * Whether the document-referenced subresource gate owns a request origin: an origin no target / auth / asset role,
- * `canRead` grant or operator asset scope already admits (those keep their own WireTap rules unchanged).
+ * `canRead` grant or operator asset scope already admits (those keep their own WireTap rules unchanged). Only public
+ * https hosts (plus loopback / private / plaintext under local lab): a page never picks a granted loopback origin.
  */
 export function isUnscopedSubresourceOrigin(
   origin: string,
   grant: Pick<Grant, 'canRead' | 'scopePolicy'>,
   assetScope: AssetOriginScope | undefined,
+  allowLocalLab: boolean,
 ): boolean {
-  if (grant.canRead(origin)) return false
+  const url = URL.canParse(origin) ? new URL(origin) : null
+  const cls = url && (classifyHostLiteral(url.hostname) ?? 'public')
+  const lab = allowLocalLab && (cls === 'public' || cls === 'loopback' || cls === 'private')
+  if (!url || grant.canRead(origin) || !(lab || (cls === 'public' && url.protocol === 'https:'))) return false
   if (grant.scopePolicy) return originRoleFor(grant.scopePolicy, origin) === null
   return !isAssetOriginAllowed(origin, assetScope)
 }

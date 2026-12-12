@@ -453,7 +453,8 @@ export async function runIsolatedVisit(
   const attested = req.attestationNonce !== undefined
   const gate = new PassiveSubresourceGate(
     subresources,
-    origin => attested && isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req)),
+    origin =>
+      attested && isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req), allowLocalLab),
     subresourcePinsFor(grant),
     origin => {
       grant.audit('denied', origin)

@@ -41,6 +41,7 @@ import { constantTimeStringEqual } from '../../safety-primitives.ts'
 import {
   classifyAddress,
   classifyDetailedAddress,
+  classifyHostLiteral,
   createPinnedLookup,
   defaultResolveHost,
   denyWithAudit,
@@ -77,6 +78,7 @@ import type {
 export {
   classifyAddress,
   classifyDetailedAddress,
+  classifyHostLiteral,
   createPinnedLookup,
   defaultResolveHost,
   isLoopbackLiteral,
