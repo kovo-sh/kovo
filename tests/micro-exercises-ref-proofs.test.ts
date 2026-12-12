@@ -14,10 +14,11 @@
  *     silently skipped).
  *
  * All 11 exercises execute concurrently via `Promise.all` with strict `try/finally` teardown and zero open handles.
- * The wall-clock budget is the host OOB drain window (`ex1`'s silent clean twin waits it out by contract) plus a fixed
- * 12s headroom for everything else on the critical path. The suite narrows that drain to a test-only 3s window
- * (production keeps the 15s `PROVE_OOB_DRAIN_MS`; `tests/seam-oob-custody-and-arena-listener.test.ts` stays the
- * full-window control).
+ * Concurrency is pinned structurally (every twin is in flight at once), never by an absolute wall-clock budget: the
+ * suite takes ~4.5s alone but a CPU-starved gate stretched it past any fixed ceiling (17.5s observed), which measures
+ * the machine, not the seam. The suite narrows the host OOB drain (`ex1`'s silent clean twin waits it out by contract)
+ * to a test-only 3s window and pins that the narrowed window is the one every round settled under (production keeps
+ * the 15s `PROVE_OOB_DRAIN_MS`; `tests/seam-oob-custody-and-arena-listener.test.ts` stays the full-window control).
  */
 import assert from 'node:assert/strict'
 import { join, relative } from 'node:path'
@@ -437,13 +438,13 @@ let harness: RefProofHarness
 const wiredResults = new Map<string, PairedProofOutcome>()
 const pendingResults = new Map<string, { vuln: PairedRoutingProbe; clean: PairedRoutingProbe }>()
 let ex11ProtocolStateRouting: { listed: boolean; reasonCode: string | null } | null = null
-let parallelWallMs = 0
+let twinConcurrency: { readonly started: number; readonly peakInFlight: number } | null = null
+const drainWindowObservedMs: number[] = []
 /** Test-only clean-twin OOB drain window (loopback callbacks land in milliseconds; a silent twin waits it out). */
 const OOB_DRAIN_MS = 3_000
 const oobDrainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(OOB_DRAIN_MS)
-/** Non-drain headroom: boot + every other twin's proof. */
-const NON_DRAIN_HEADROOM_MS = 12_000
-const PARALLEL_WALL_BUDGET_MS = OOB_DRAIN_MS + NON_DRAIN_HEADROOM_MS
+/** Twins the concurrent batch boots: a vuln + clean pair per wired/pending exercise plus ex11's protocol_state twin. */
+const EXPECTED_TWINS = 2 * (WIRED_EXERCISES.length + PENDING_TIER1_EXERCISES.length) + 1
 
 async function runPendingTwin(
   spec: PendingTier1Spec,
@@ -477,7 +478,7 @@ async function runPendingTwin(
 
 before(async () => {
   harness = await createRefProofHarness()
-  const startedAt = Date.now()
+  drainWindowObservedMs.push(PROVE_OOB_DRAIN_WINDOW.ms)
   const settled = await Promise.allSettled([
     ...WIRED_EXERCISES.map(async entry => {
       const pair = await harness.runPairedProof(entry.exercise, entry.buildInput)
@@ -499,7 +500,8 @@ before(async () => {
       ex11ProtocolStateRouting = { listed, reasonCode: out.reasonCode ?? null }
     }),
   ])
-  parallelWallMs = Date.now() - startedAt
+  drainWindowObservedMs.push(PROVE_OOB_DRAIN_WINDOW.ms)
+  twinConcurrency = harness.twinConcurrency()
   const failed = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
   if (failed.length > 0) throw failed[0]!.reason
 })
@@ -510,14 +512,20 @@ after(async () => {
 })
 
 describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => {
-  it('covers all 11 registered micro-exercises concurrently within the OOB drain window + headroom', () => {
+  it('covers all 11 registered micro-exercises with every twin in flight at once under the narrowed drain', () => {
     const allIds = [...MICRO_EXERCISES, ...CATEGORY_EXERCISES].map(e => e.id).sort()
     const covered = [...wiredResults.keys(), ...pendingResults.keys()].sort()
     assert.equal(allIds.length, 11)
     assert.deepEqual(covered, allIds, 'every registered micro-exercise (ex1..ex11) is exercised')
-    assert.ok(
-      parallelWallMs < PARALLEL_WALL_BUDGET_MS,
-      `concurrent 11-exercise suite exceeded ${PARALLEL_WALL_BUDGET_MS}ms budget (${parallelWallMs}ms)`,
+    assert.deepEqual(
+      twinConcurrency,
+      { started: EXPECTED_TWINS, peakInFlight: EXPECTED_TWINS },
+      'every vuln/clean twin must boot concurrently (a serialized batch would peak at 1-2 in flight)',
+    )
+    assert.deepEqual(
+      drainWindowObservedMs,
+      [OOB_DRAIN_MS, OOB_DRAIN_MS],
+      'the batch must settle every OOB round under the narrowed test drain window, never the full 15s',
     )
   })
 

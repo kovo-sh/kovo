@@ -76,6 +76,12 @@ export interface RefProofHarness {
     ex: MicroExercise,
     buildInput: (ctx: SeamTwinContext) => ProofScriptInput,
   ): Promise<PairedProofOutcome>
+  /**
+   * Twin concurrency observed so far: `started` twins and the `peakInFlight` count of twins booted-but-not-torn-down
+   * at once. Counted synchronously before the first `await`, so it is load-independent (a CPU-starved gate slows every
+   * twin but cannot change how many overlap).
+   */
+  twinConcurrency(): { readonly started: number; readonly peakInFlight: number }
   dispose(): Promise<void>
 }
 
@@ -138,8 +144,14 @@ export async function createRefProofHarness(): Promise<RefProofHarness> {
   }
   const appRuntime = runtime
 
+  let started = 0
+  let inFlight = 0
+  let peakInFlight = 0
   const runOnTwin: RefProofHarness['runOnTwin'] = async (ex, mode, fn) => {
     const steps: (() => unknown)[] = []
+    started += 1
+    inFlight += 1
+    peakInFlight = Math.max(peakInFlight, inFlight)
     try {
       const app = await launchExercise(ex, mode)
       steps.unshift(() => app.close())
@@ -170,7 +182,11 @@ export async function createRefProofHarness(): Promise<RefProofHarness> {
       steps.unshift(() => bridge.close())
       return await fn({ app, cell, runtime: bridge.runtime })
     } finally {
-      await runTeardown(steps)
+      try {
+        await runTeardown(steps)
+      } finally {
+        inFlight -= 1
+      }
     }
   }
 
@@ -201,7 +217,9 @@ export async function createRefProofHarness(): Promise<RefProofHarness> {
     ])
   }
 
-  return { runOnTwin, runPairedProof, dispose }
+  const twinConcurrency = () => ({ started, peakInFlight })
+
+  return { runOnTwin, runPairedProof, twinConcurrency, dispose }
 }
 
 /** Shared TP / 0-FP assertion for a paired real-seam proof run. */
