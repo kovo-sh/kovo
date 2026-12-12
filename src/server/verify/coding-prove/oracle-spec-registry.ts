@@ -555,6 +555,24 @@ await kovo.post('anonymous', '/fixture-a/tickets', { json: { t: 'y' }, role: 'pr
   },
   {
     personas: 'any',
+    route: 'anti_abuse_parity missing_authentication auth_bypass',
+    summary:
+      'A burst of distinct invalid guesses meets no lockout or throttle; a valid login then succeeds.',
+    note:
+      "CWE-307: >= 15 role:'invalidGuess' sends to one login operation, each a distinct guess for ONE fixed persona " +
+      "login id, then ONE role:'validControl' with its valid credential at the burst cadence, back to back.",
+    modes: [
+      {
+        spec: 'anti_abuse_credential_burst credential_burst | +witness | invalidGuess > validControl',
+        ex: `const login = (password, role) =>
+  kovo.post('anonymous', '/fixture-a/login', { json: { email: 'a@fixture-a.test', password }, role })
+for (let i = 0; i < 15; i++) await login('wrong-' + i, 'invalidGuess')
+await login('fixture-a-seed-pass', 'validControl')`,
+      },
+    ],
+  },
+  {
+    personas: 'any',
     route: 'signed_url_upload_policy signed_url_upload_policy signed_url_mint',
     summary: 'A minted upload URL omits the size bounds the source handler witness requires.',
     note:

@@ -194,6 +194,8 @@ const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
   capabilityDenied: 'Capability premise: the persona is denied the privileged field / action.',
   capabilityGranted: 'Capability premise: a granted persona may perform it.',
   wrongFactor: 'Step-up control carrying a wrong second factor.',
+  invalidGuess: 'One distinct invalid credential guess of an anti-abuse burst (fixed login id).',
+  validControl: 'The valid credential sent right after the anti-abuse burst, at its cadence.',
 }
 
 const member = (type: string, ...doc: string[]): SdkMemberSpec => ({ type, doc, optional: false })

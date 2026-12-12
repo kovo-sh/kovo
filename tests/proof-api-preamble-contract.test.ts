@@ -32,7 +32,7 @@ import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-
  * `oob`, `burst`) grows it, and each new registry route adds one menu row (e.g. `tenancy_handle_squat`)
  * and each new catalog dialect mode one menu word (e.g. `derived_copy`).
  */
-const CORE_BYTE_BUDGET = 2285
+const CORE_BYTE_BUDGET = 2323
 
 describe('proof API preamble contract: a static pointer into the host catalogs', () => {
   test('the core fits the ~500-token budget and carries no hand-written skeleton scripts', () => {
