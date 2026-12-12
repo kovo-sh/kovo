@@ -1,4 +1,5 @@
-// `kovo doctor`: structured PASS/WARN/FAIL diagnostics for the local Kovo stack.
+// `kovo doctor`: structured PASS/WARN/FAIL diagnostics for the local Kovo stack; independent probes run in
+// parallel and every check carries informational `durationMs` plus a remediation `hint` when not PASS.
 import { existsSync, readFileSync } from 'node:fs'
 import { checkHealth, resolveHome } from './rpc.mjs'
 import {
@@ -95,45 +96,17 @@ export function evaluateRuntimeIsolation(kovo, proxy) {
   return problems
 }
 
-export async function runDoctor(ctx, flags) {
-  const home = resolveHome(ctx, flags.dir)
-  const config = resolveStackConfig(ctx, home, flags)
-  const paths = stackPaths(home)
-  const checks = []
+/**
+ * Times one check: `durationMs` is informational telemetry (never a pass/fail threshold). Each check is an
+ * independent promise so `runDoctor` overlaps every Docker / HTTP probe while keeping the report order fixed.
+ */
+async function timed(ctx, build) {
+  const started = ctx.now()
+  const result = await build()
+  return { ...result, durationMs: Math.max(0, ctx.now() - started) }
+}
 
-  // 1. Node.js runtime
-  const nodeOk = compareVersions(ctx.nodeVersion, MIN_NODE_VERSION) >= 0
-  checks.push(check('node', 'Node.js runtime', true, nodeOk ? PASS : FAIL, `v${ctx.nodeVersion} (need >= ${MIN_NODE_VERSION})`,
-    `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org).`))
-
-  // 2. Docker CLI + daemon
-  const info = await ctx.runner('docker', ['info', '--format', '{{.ServerVersion}}'], {})
-  const dockerOk = info.code === 0
-  checks.push(check('docker', 'Docker CLI & daemon', true, dockerOk ? PASS : FAIL,
-    dockerOk ? `server ${firstLine(info.stdout)}` : firstLine(info.stderr) || `docker info exited ${info.code}`,
-    info.code === 127 ? 'Install Docker (https://docs.docker.com/get-docker/).' : 'Start the Docker daemon / Docker Desktop and make sure your user can reach it.'))
-
-  // 2b. Docker Engine 26+ (API >= 1.45) for worker volume-subpath scratch mounts
-  const api = dockerOk ? await checkDockerApiVersion(ctx) : null
-  checks.push(api
-    ? check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, true, api.ok ? PASS : FAIL, api.detail, api.hint)
-    : check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, false, WARN, 'skipped (Docker daemon unavailable)',
-      'Start the Docker daemon, then re-run `kovo doctor`.'))
-
-  // 2c. Host AppArmor userns gate (Ubuntu 23.10+/24.04) for the Chromium sandbox
-  const userns = checkAppArmorUserns(ctx)
-  checks.push(check('apparmor-userns', 'Host AppArmor userns (Chromium sandbox)', true, userns.ok ? PASS : FAIL,
-    userns.detail, userns.hint))
-
-  // 3. docker compose v2
-  const cv = await ctx.runner('docker', ['compose', 'version', '--short'], {})
-  const composeVersion = firstLine(cv.stdout).replace(/^v/, '')
-  const composeOk = cv.code === 0 && compareVersions(composeVersion, '2.0.0') >= 0
-  checks.push(check('compose', 'docker compose v2', true, composeOk ? PASS : FAIL,
-    cv.code === 0 ? `v${composeVersion}` : firstLine(cv.stderr) || 'docker compose unavailable',
-    'Install the Docker Compose v2 plugin (https://docs.docker.com/compose/install/).'))
-
-  // 4. Materialized stack files (compose + seccomp)
+function stackFilesCheck(home, paths) {
   const haveCompose = existsSync(paths.compose)
   const haveSeccomp = existsSync(paths.seccomp)
   let seccompValid = false
@@ -142,61 +115,141 @@ export async function runDoctor(ctx, flags) {
     seccompValid = Boolean(parsed && typeof parsed === 'object' && Array.isArray(parsed.syscalls))
   }
   if (!haveCompose && !haveSeccomp) {
-    checks.push(check('stack-files', 'Stack files', false, WARN, `not materialized in ${home}`, 'Run `kovo up` to materialize and start the stack.'))
-  } else if (!haveCompose || !haveSeccomp || !seccompValid) {
-    const missing = [!haveCompose && 'docker-compose.yml', !haveSeccomp && 'docker/chromium-seccomp.json', haveSeccomp && !seccompValid && 'valid chromium-seccomp.json']
+    return check('stack-files', 'Stack files', false, WARN, `not materialized in ${home}`,
+      'Run `kovo up` to materialize and start the stack.')
+  }
+  if (!haveCompose || !haveSeccomp || !seccompValid) {
+    const missing = [
+      !haveCompose && 'docker-compose.yml',
+      !haveSeccomp && 'docker/chromium-seccomp.json',
+      haveSeccomp && !seccompValid && 'valid chromium-seccomp.json',
+    ]
       .filter(Boolean).join(', ')
-    checks.push(check('stack-files', 'Stack files', true, FAIL, `missing ${missing} in ${home}`, 'Run `kovo up` to restore the bundled stack files.'))
-  } else {
-    const drift = [
-      readFileSync(paths.compose, 'utf8') !== readFileSync(BUNDLED_COMPOSE, 'utf8') && 'docker-compose.yml',
-      readFileSync(paths.seccomp, 'utf8') !== readFileSync(BUNDLED_SECCOMP, 'utf8') && 'chromium-seccomp.json',
-    ].filter(Boolean)
-    checks.push(check('stack-files', 'Stack files', true, drift.length ? WARN : PASS,
-      drift.length ? `${drift.join(', ')} differ from this CLI's bundled copy` : `docker-compose.yml + docker/chromium-seccomp.json in ${home}`,
-      'Run `kovo up` to resync (edited files are backed up first).'))
+    return check('stack-files', 'Stack files', true, FAIL, `missing ${missing} in ${home}`,
+      'Run `kovo up` to restore the bundled stack files.')
   }
+  const drift = [
+    readFileSync(paths.compose, 'utf8') !== readFileSync(BUNDLED_COMPOSE, 'utf8') && 'docker-compose.yml',
+    readFileSync(paths.seccomp, 'utf8') !== readFileSync(BUNDLED_SECCOMP, 'utf8') && 'chromium-seccomp.json',
+  ].filter(Boolean)
+  return check('stack-files', 'Stack files', true, drift.length ? WARN : PASS,
+    drift.length
+      ? `${drift.join(', ')} differ from this CLI's bundled copy`
+      : `docker-compose.yml + docker/chromium-seccomp.json in ${home}`,
+    'Run `kovo up` to resync (edited files are backed up first).')
+}
 
-  // 5 + 6. Running containers: /health and isolation
-  const canCompose = dockerOk && composeOk && haveCompose
-  const kovoId = canCompose ? await containerId(ctx, config, 'kovo') : ''
-  const proxyId = canCompose ? await containerId(ctx, config, 'docker-proxy') : ''
+export async function runDoctor(ctx, flags) {
+  const home = resolveHome(ctx, flags.dir)
+  const config = resolveStackConfig(ctx, home, flags)
+  const paths = stackPaths(home)
+  const haveCompose = existsSync(paths.compose)
+
+  // Independent probes start immediately; dependent checks chain on exactly the facts they need.
+  const dockerInfo = ctx.runner('docker', ['info', '--format', '{{.ServerVersion}}'], {})
+  const dockerOkP = dockerInfo.then(info => info.code === 0)
+  const composeVersion = ctx.runner('docker', ['compose', 'version', '--short'], {})
+  const composeOkP = composeVersion.then(cv => cv.code === 0 && compareVersions(firstLine(cv.stdout).replace(/^v/, ''), '2.0.0') >= 0)
+  const canComposeP = Promise.all([dockerOkP, composeOkP]).then(([d, c]) => d && c && haveCompose)
+  const idsP = canComposeP.then(async can => {
+    if (!can) return { kovoId: '', proxyId: '' }
+    const [kovoId, proxyId] = await Promise.all([containerId(ctx, config, 'kovo'), containerId(ctx, config, 'docker-proxy')])
+    return { kovoId, proxyId }
+  })
   const conn = flags.url ? { url: flags.url, origin: flags.url } : { url: config.url, origin: config.origin }
-  const health = await checkHealth(ctx, conn)
-  const running = Boolean(kovoId)
-  checks.push(check('health', 'Kovo /health', running || Boolean(flags.url), health.ok ? PASS : running || flags.url ? FAIL : WARN,
-    `${conn.origin}/health -> ${health.ok ? '200 ok' : health.status || health.error || 'unreachable'}`,
-    running ? 'Check `kovo logs --service kovo`; the server may still be starting.' : 'Start the stack with `kovo up`.'))
 
-  const problems = []
-  let isolationDetail = ''
-  if (canCompose) {
-    const cfg = await compose(ctx, config, ['config', '--format', 'json'])
-    const model = cfg.code === 0 ? parseJson(cfg.stdout) : undefined
-    if (model) problems.push(...evaluateComposeIsolation(model))
-    else problems.push('`docker compose config` failed')
-    if (running || proxyId) {
-      problems.push(...evaluateRuntimeIsolation(
-        { id: kovoId, inspected: await inspectContainer(ctx, kovoId) },
-        { id: proxyId, inspected: await inspectContainer(ctx, proxyId) },
-      ))
-      isolationDetail = 'compose model + running containers'
-    } else {
-      isolationDetail = 'compose model (stack not running)'
-    }
-  }
-  checks.push(canCompose
-    ? check('isolation', 'Docker isolation (docker-proxy EXEC=0, no docker.sock in kovo)', true, problems.length ? FAIL : PASS,
-      problems.length ? problems.join('; ') : `ok (${isolationDetail})`,
-      'Restore the bundled topology with `kovo up` and never mount /var/run/docker.sock into kovo.')
-    : check('isolation', 'Docker isolation (docker-proxy EXEC=0, no docker.sock in kovo)', false, WARN, 'skipped (no stack or Docker unavailable)',
-      'Run `kovo up`, then re-run `kovo doctor`.'))
+  const checks = await Promise.all([
+    // 1. Node.js runtime
+    timed(ctx, async () => {
+      const nodeOk = compareVersions(ctx.nodeVersion, MIN_NODE_VERSION) >= 0
+      return check('node', 'Node.js runtime', true, nodeOk ? PASS : FAIL, `v${ctx.nodeVersion} (need >= ${MIN_NODE_VERSION})`,
+        `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org).`)
+    }),
 
-  // 7. Pinned worker image present locally
-  const worker = dockerOk ? await ctx.runner('docker', ['image', 'inspect', '--format', '{{.Id}}', config.workerImage], {}) : { code: 1 }
-  checks.push(check('worker-image', 'kovo-worker image', false, worker.code === 0 ? PASS : WARN,
-    `${config.workerImage}${worker.code === 0 ? ' present' : ' not pulled yet'}`,
-    `Run \`kovo up --pull\` (or \`docker pull ${config.workerImage}\`).`))
+    // 2. Docker CLI + daemon
+    timed(ctx, async () => {
+      const info = await dockerInfo
+      const dockerOk = info.code === 0
+      return check('docker', 'Docker CLI & daemon', true, dockerOk ? PASS : FAIL,
+        dockerOk ? `server ${firstLine(info.stdout)}` : firstLine(info.stderr) || `docker info exited ${info.code}`,
+        info.code === 127
+          ? 'Install Docker (https://docs.docker.com/get-docker/).'
+          : 'Start the Docker daemon / Docker Desktop and make sure your user can reach it.')
+    }),
+
+    // 2b. Docker Engine 26+ (API >= 1.45) for worker volume-subpath scratch mounts
+    timed(ctx, async () => {
+      const api = (await dockerOkP) ? await checkDockerApiVersion(ctx) : null
+      return api
+        ? check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, true, api.ok ? PASS : FAIL, api.detail, api.hint)
+        : check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, false, WARN, 'skipped (Docker daemon unavailable)',
+          'Start the Docker daemon, then re-run `kovo doctor`.')
+    }),
+
+    // 2c. Host AppArmor userns gate (Ubuntu 23.10+/24.04) for the Chromium sandbox
+    timed(ctx, async () => {
+      const userns = checkAppArmorUserns(ctx)
+      return check('apparmor-userns', 'Host AppArmor userns (Chromium sandbox)', true, userns.ok ? PASS : FAIL, userns.detail, userns.hint)
+    }),
+
+    // 3. docker compose v2
+    timed(ctx, async () => {
+      const cv = await composeVersion
+      const version = firstLine(cv.stdout).replace(/^v/, '')
+      return check('compose', 'docker compose v2', true, (await composeOkP) ? PASS : FAIL,
+        cv.code === 0 ? `v${version}` : firstLine(cv.stderr) || 'docker compose unavailable',
+        'Install the Docker Compose v2 plugin (https://docs.docker.com/compose/install/).')
+    }),
+
+    // 4. Materialized stack files (compose + seccomp)
+    timed(ctx, async () => stackFilesCheck(home, paths)),
+
+    // 5. Kovo /health (required once the stack runs or an explicit --url is given)
+    timed(ctx, async () => {
+      const [health, { kovoId }] = await Promise.all([checkHealth(ctx, conn), idsP])
+      const running = Boolean(kovoId)
+      return check('health', 'Kovo /health', running || Boolean(flags.url), health.ok ? PASS : running || flags.url ? FAIL : WARN,
+        `${conn.origin}/health -> ${health.ok ? '200 ok' : health.status || health.error || 'unreachable'}`,
+        running ? 'Check `kovo logs --service kovo`; the server may still be starting.' : 'Start the stack with `kovo up`.')
+    }),
+
+    // 6. Isolation: compose model + running containers
+    timed(ctx, async () => {
+      const title = 'Docker isolation (docker-proxy EXEC=0, no docker.sock in kovo)'
+      if (!(await canComposeP)) {
+        return check('isolation', title, false, WARN, 'skipped (no stack or Docker unavailable)',
+          'Run `kovo up`, then re-run `kovo doctor`.')
+      }
+      const { kovoId, proxyId } = await idsP
+      const [cfg, kovoInspected, proxyInspected] = await Promise.all([
+        compose(ctx, config, ['config', '--format', 'json']),
+        inspectContainer(ctx, kovoId),
+        inspectContainer(ctx, proxyId),
+      ])
+      const problems = []
+      const model = cfg.code === 0 ? parseJson(cfg.stdout) : undefined
+      if (model) problems.push(...evaluateComposeIsolation(model))
+      else problems.push('`docker compose config` failed')
+      let isolationDetail = 'compose model (stack not running)'
+      if (kovoId || proxyId) {
+        problems.push(...evaluateRuntimeIsolation({ id: kovoId, inspected: kovoInspected }, { id: proxyId, inspected: proxyInspected }))
+        isolationDetail = 'compose model + running containers'
+      }
+      return check('isolation', title, true, problems.length ? FAIL : PASS,
+        problems.length ? problems.join('; ') : `ok (${isolationDetail})`,
+        'Restore the bundled topology with `kovo up` and never mount /var/run/docker.sock into kovo.')
+    }),
+
+    // 7. Pinned worker image present locally
+    timed(ctx, async () => {
+      const worker = (await dockerOkP)
+        ? await ctx.runner('docker', ['image', 'inspect', '--format', '{{.Id}}', config.workerImage], {})
+        : { code: 1 }
+      return check('worker-image', 'kovo-worker image', false, worker.code === 0 ? PASS : WARN,
+        `${config.workerImage}${worker.code === 0 ? ' present' : ' not pulled yet'}`,
+        `Run \`kovo up --pull\` (or \`docker pull ${config.workerImage}\`).`)
+    }),
+  ])
 
   const ok = checks.every(c => !c.required || c.status !== FAIL)
   if (flags.json) {
