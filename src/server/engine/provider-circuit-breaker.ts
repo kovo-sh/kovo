@@ -4,7 +4,12 @@
  * Pure, dependency-free routing primitive layered over `ModelPool` candidate ordering in
  * `providerPool` (`src/server/runtime/llm/provider.ts`):
  *   - Sticky session affinity: a persistent investigator/session (`investigatorId ?? sessionId`) stays
- *     pinned to the provider that last served it successfully while that provider is routable.
+ *     pinned to the provider that last served it successfully while that provider is routable AND every
+ *     strictly higher-priority candidate is degraded (shed, or `CLOSED` with a trailing failure streak whose
+ *     last observed latency EWMA is no better than the pin's). Once a higher-priority candidate is healthy
+ *     (`CLOSED`, no trailing failure in `windowMs`) or its cooldown elapsed (`HALF_OPEN` probe slot free),
+ *     the session fails back to it deterministically — a slow-but-streaming secondary never starves a run.
+ *     Priority is candidate order (or numeric `priority` when both carry one: equal tiers never flip-flop).
  *   - Per-provider sliding-window circuit breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN` -> `CLOSED`):
  *     trips ONLY on `>= consecutiveFailureThreshold` consecutive provider errors (429 / quota / auth /
  *     5xx / stall / stream drop / other) inside `windowMs`, on a windowed error rate, or on an explicit
@@ -117,6 +122,8 @@ export interface ProviderCircuitOrderResult<T> {
   ordered: T[]
   allOpenFallback: boolean
   probeProviderId: string | null
+  /** Sticky pin this ordering left because a higher-priority candidate recovered (failback), else `null`. */
+  failbackFromProviderId: string | null
   /** Canonical session key used for affinity (pass back to `recordSuccess` / `recordFailure`). */
   sessionKey: string | null
 }
@@ -166,6 +173,17 @@ interface ProviderCircuitRecord {
   lastTripAtMs: number | null
   /** Trailing streak of same-kind failures (reset on success, a different kind, or window expiry). */
   kindStreak: { kind: ProviderCircuitFailureKind; count: number; lastAtMs: number } | null
+  /** Exponentially weighted moving average of observed successful turn latency (`null` = never observed). */
+  latencyEwmaMs: number | null
+}
+
+/** Smoothing weight of the newest latency sample in `latencyEwmaMs` (a statistic, never a cap or a gate). */
+const LATENCY_EWMA_WEIGHT = 0.3
+
+/** Candidate shape the router orders: `priority` (higher wins), when present on both sides, defines equal tiers. */
+export interface ProviderCircuitCandidate {
+  readonly id: string
+  readonly priority?: number
 }
 
 type FailureSeverity = 'neutral' | 'retryable' | 'trip'
@@ -225,6 +243,7 @@ function emptyRecord(): ProviderCircuitRecord {
     lastStallAtMs: null,
     lastTripAtMs: null,
     kindStreak: null,
+    latencyEwmaMs: null,
   }
 }
 
@@ -328,9 +347,9 @@ export class ProviderCircuitBreakerRouter {
    * candidates shed (counted as avoided retries), and a fail-available earliest-cooldown fallback
    * when nothing is routable. Claims the `HALF_OPEN` probe slot if the first candidate needs one.
    */
-  orderCandidates<T extends { id: string }>(candidates: readonly T[], session?: SessionKeyInput): ProviderCircuitOrderResult<T> {
+  orderCandidates<T extends ProviderCircuitCandidate>(candidates: readonly T[], session?: SessionKeyInput): ProviderCircuitOrderResult<T> {
     const sessionKey = this.resolveSessionKey(session)
-    if (!candidates.length) return { ordered: [], allOpenFallback: false, probeProviderId: null, sessionKey }
+    if (!candidates.length) return { ordered: [], allOpenFallback: false, probeProviderId: null, failbackFromProviderId: null, sessionKey }
     const now = this.now()
     const routable: T[] = []
     const shed: T[] = []
@@ -346,29 +365,78 @@ export class ProviderCircuitBreakerRouter {
     if (!routable.length) return this.allOpenFallback(shed, sessionKey)
     this.totals.avoidedRetries += openSkipped
     const pinned = sessionKey ? this.sessionAffinity.get(sessionKey) : undefined
+    let failbackFromProviderId: string | null = null
     if (pinned !== undefined) {
       const pinnedIdx = routable.findIndex(c => c.id === pinned)
-      if (pinnedIdx >= 0) {
-        this.totals.stickyHits++
-        if (pinnedIdx > 0) routable.unshift(...routable.splice(pinnedIdx, 1))
-      } else {
+      if (pinnedIdx < 0) {
         this.totals.stickyFailovers++
+      } else if (pinnedIdx > 0) {
+        const target = this.failbackTarget(routable, pinnedIdx, now)
+        if (target < 0) {
+          this.totals.stickyHits++
+          routable.unshift(...routable.splice(pinnedIdx, 1))
+        } else {
+          // Fail back: the recovered higher-priority candidate leads; the pin (KV-warm) is its first failover hop.
+          failbackFromProviderId = pinned
+          const [pin] = routable.splice(pinnedIdx, 1) // target < pinnedIdx: its index is unchanged
+          const [lead] = routable.splice(target, 1)
+          routable.unshift(lead, pin)
+        }
+      } else {
+        this.totals.stickyHits++
       }
     }
     const first = routable[0]
     const probeProviderId = this.availability(first.id, now) === 'probe' ? this.claimProbe(first.id, now) : null
-    return { ordered: routable, allOpenFallback: false, probeProviderId, sessionKey }
+    return { ordered: routable, allOpenFallback: false, probeProviderId, failbackFromProviderId, sessionKey }
+  }
+
+  /**
+   * Index of the first candidate ahead of the pin that strictly outranks it and is fit to fail back to, else `-1`.
+   * Fit = `HALF_OPEN` with a free probe slot (cooldown elapsed: probe it), `CLOSED` with no trailing failure in
+   * `windowMs`, or `CLOSED` with a trailing failure but a known latency EWMA strictly faster than the pin's (a
+   * slow-but-streaming pin never outranks a faster recovering primary). Otherwise the pin holds (no thrash).
+   */
+  private failbackTarget(routable: readonly ProviderCircuitCandidate[], pinnedIdx: number, now: number): number {
+    const pin = routable[pinnedIdx]
+    const pinLatency = this.providers.get(pin.id)?.latencyEwmaMs ?? null
+    for (let i = 0; i < pinnedIdx; i++) {
+      const candidate = routable[i]
+      if (!outranks(candidate, pin)) continue
+      const rec = this.providers.get(candidate.id)
+      if (!rec) return i
+      this.refresh(rec, now)
+      if (rec.state === 'HALF_OPEN') {
+        if (!rec.halfOpenProbeInFlight) return i
+        continue
+      }
+      if (rec.state !== 'CLOSED') continue
+      this.pruneWindow(rec, now)
+      if (rec.consecutiveFailures === 0) return i
+      if (rec.latencyEwmaMs !== null && pinLatency !== null && rec.latencyEwmaMs < pinLatency) return i
+    }
+    return -1
   }
 
   /**
    * Record a successful turn: closes the circuit (probe or late success) and pins the session. When the
    * caller passes `startedAtMs` and the attempt began BEFORE the provider's latest trip, the success is
    * stale evidence (a sibling observed the provider failing after this call was already in flight): the
-   * session is pinned but the `OPEN` / `HALF_OPEN` state and its probe slot are left untouched.
+   * session is pinned but the `OPEN` / `HALF_OPEN` state and its probe slot are left untouched. `latencyMs` (the
+   * observed turn latency) always folds into the provider's latency EWMA, stale or not: it is a real observation.
    */
-  recordSuccess(providerId: string, session?: SessionKeyInput, opts: { readonly startedAtMs?: number } = {}): void {
+  recordSuccess(
+    providerId: string,
+    session?: SessionKeyInput,
+    opts: { readonly startedAtMs?: number; readonly latencyMs?: number } = {},
+  ): void {
     const now = this.now()
     const rec = this.refresh(this.ensure(providerId), now)
+    if (typeof opts.latencyMs === 'number' && Number.isFinite(opts.latencyMs) && opts.latencyMs >= 0) {
+      rec.latencyEwmaMs = rec.latencyEwmaMs === null
+        ? opts.latencyMs
+        : rec.latencyEwmaMs + LATENCY_EWMA_WEIGHT * (opts.latencyMs - rec.latencyEwmaMs)
+    }
     if (rec.state !== 'CLOSED' && typeof opts.startedAtMs === 'number' && rec.lastTripAtMs !== null && opts.startedAtMs < rec.lastTripAtMs) {
       this.pin(session, providerId)
       return
@@ -440,14 +508,14 @@ export class ProviderCircuitBreakerRouter {
     return { providers, totals: { ...this.totals, activeStickySessions: this.sessionAffinity.size } }
   }
 
-  private allOpenFallback<T extends { id: string }>(shed: T[], sessionKey: string | null): ProviderCircuitOrderResult<T> {
+  private allOpenFallback<T extends ProviderCircuitCandidate>(shed: T[], sessionKey: string | null): ProviderCircuitOrderResult<T> {
     this.totals.allOpenFallbacks++
     const cooldownOf = (id: string): number => this.providers.get(id)?.cooldownUntilMs ?? Number.NEGATIVE_INFINITY
     const ordered = shed
       .map((candidate, idx) => ({ candidate, idx, until: cooldownOf(candidate.id) }))
       .sort((a, b) => (a.until - b.until) || (a.idx - b.idx))
       .map(entry => entry.candidate)
-    return { ordered, allOpenFallback: true, probeProviderId: null, sessionKey }
+    return { ordered, allOpenFallback: true, probeProviderId: null, failbackFromProviderId: null, sessionKey }
   }
 
   private availability(providerId: string, now: number): CandidateAvailability {
@@ -566,4 +634,9 @@ export class ProviderCircuitBreakerRouter {
     }
     this.sessionAffinity.set(key, providerId)
   }
+}
+
+/** `a` strictly outranks `b` (which sits after it in candidate order): numeric `priority` tiers when both carry one. */
+function outranks(a: ProviderCircuitCandidate, b: ProviderCircuitCandidate): boolean {
+  return typeof a.priority === 'number' && typeof b.priority === 'number' ? a.priority > b.priority : true
 }
