@@ -434,6 +434,21 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2', member_submit: 'fp-b0' },
   },
+  // fix-tenancy-html-prg-collection-and-query-id R3-05 FP pins: 1a flash replay, 1c `?page=N` shared listing, J-N1 third-tenant prefix.
+  'r305-tenancy-prg-collection-flash-replay-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-b0', flash: 'fp-b0', again: 'fp-b0' },
+  },
+  'r305-tenancy-query-id-unrelated-page-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], attackerBaseline: 'attacker_baseline', controls: ['control_outsider'],
+    fingerprints: { setup: 'fp-b0', follow: 'fp-b0', readback: 'fp-b0' },
+  },
+  'r305-tenancy-tenant-prefix-third-tenant-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], fingerprints: { setup: 'fp-b0', follow: 'fp-b0', readback: 'fp-b0' },
+  },
+  // R3-05 review (fix-tenancy-html-prg-collection-and-query-id): J-N2 + J-N1 prefix write; mutation canary only in a public feed.
+  'r305-tenancy-html-seed-prefix-write-public-feed-fp': {
+    mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
+  },
   // TENANCY-HANDLE-SQUAT S1: a predicted Location id stays unbound for tenancy_canary (non-interference pin).
   'tenancy-handle-squat-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: the attacker planted the victim canary into its own same-handle object (provenance tainted).
