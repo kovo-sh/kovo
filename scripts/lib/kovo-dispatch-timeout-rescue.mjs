@@ -419,7 +419,7 @@ function commitsSince(repoRoot, branch, since, git) {
 export async function runWithTimeoutAutoResume(nodeOpts, deps) {
   const { planFor, execute, git, isTimeout, rescueOf, enabled, isAborted, say, env } = deps
   const plan = planFor(nodeOpts)
-  const pj = plan.jobs[0]
+  const pj = plan.jobs?.[0]
   const since = branchTip(plan.repoRoot, pj?.branch, git) ?? pj?.baseSha ?? null
   const first = await execute(plan, nodeOpts)
   const row = first.rows[0]
