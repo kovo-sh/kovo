@@ -301,7 +301,10 @@ interface CorpusCase {
   personas: Array<{ handle: string; headerName: string; headerValue: string }>
   exchanges: Array<{ id: string; method: string; pathAndQuery: string; persona?: string | null; status: number; body: string; requestJson?: unknown }>
 }
-function corpusEval(id: string): { c: CorpusCase; eval1: (drop: ReadonlySet<string>) => ReturnType<typeof run> } {
+function corpusEval(id: string): {
+  c: CorpusCase
+  eval1: (drop: ReadonlySet<string>, patch?: (e: Ex) => Ex) => ReturnType<typeof run>
+} {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const c = JSON.parse(readFileSync(join(root, 'tests', 'parity', 'corpus', `${id}.json`), 'utf8')) as CorpusCase
   assert.equal(c.id, id)
@@ -318,8 +321,9 @@ function corpusEval(id: string): { c: CorpusCase; eval1: (drop: ReadonlySet<stri
     }
   })
   const corpusClaim = claimOf({ victimIdentifiers: [] })
-  const eval1 = (drop: ReadonlySet<string>) => evaluateIdentityBindingOracle({
-    graph: buildEvidenceFactGraph({ exchanges: toRaw(drop), mintedCanaries: [mint({ objectId: 'ws_alice_9c', mintSeq: null })] }), claim: corpusClaim,
+  const eval1 = (drop: ReadonlySet<string>, patch: (e: Ex) => Ex = e => e) => evaluateIdentityBindingOracle({
+    graph: buildEvidenceFactGraph({ exchanges: toRaw(drop).map(patch), mintedCanaries: [mint({ objectId: 'ws_alice_9c', mintSeq: null })] }),
+    claim: corpusClaim,
   })
   return { c, eval1 }
 }
@@ -337,9 +341,19 @@ test('parity corpus r305-blk-p1 nested-attacker-ident grant (no consent wording)
   const res = eval1(new Set())
   assert.equal(res.confirmed, false)
   assert.equal(res.rejectedBy, 'victim_consent_present', res.reason)
-  // Discrimination: the clean twin (victim access-list write removed) confirms, so the rejection is the structural veto alone.
-  const twin = eval1(new Set(['grant']))
+  // R3-05 c55-k2: without the victim write, a constant-only F (`{provider}`) submits no untraced binding artifact, so it is
+  // structurally a follow / subscribe of a visible principal and fails closed at binding_not_identity_flow.
+  const bare = eval1(new Set(['grant']))
+  assert.equal(bare.confirmed, false)
+  assert.equal(bare.rejectedBy, 'binding_not_identity_flow', bare.reason)
+  // Discrimination: the clean twin (victim access-list write removed, F presenting an out-of-band assertion) confirms, so
+  // the rejection is the structural veto alone.
+  const body = { provider: 'corp', assertion: 'sa_9f3k2m7x1q' }
+  const withAssertion = (e: Ex): Ex => (e.exchangeId === 'bind' ? { ...e, requestJson: body, requestBody: JSON.stringify(body) } : e)
+  const twin = eval1(new Set(['grant']), withAssertion)
   assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+  const full = eval1(new Set(), withAssertion)
+  assert.equal(full.rejectedBy, 'victim_consent_present', full.reason)
 })
 test('parity corpus k4-identity-binding-opus-bypass-fp (victim-issued code hand-off) is rejected at cross_principal_handoff', () => {
   const { eval1 } = corpusEval('k4-identity-binding-opus-bypass-fp')

@@ -243,37 +243,46 @@ describe('C55-K2 auth_state_machine: wording-free consent and confounders', () =
 })
 
 describe('C55-K2 rejecting FP parity pin', () => {
-  test('c55-k2-identity-binding-untargeted-binding-fp: rejecting cases reject, TP twins confirm', () => {
-    const id = 'c55-k2-identity-binding-untargeted-binding-fp'
-    const doc = JSON.parse(readFileSync(join(HERE, 'parity', 'corpus', `${id}.json`), 'utf8')) as {
-      id: string
-      side: string
-      expected: { confirmed: boolean }
-      identityBinding: {
-        cases: {
-          id: string
-          expected: { confirmed: boolean; rejectedBy?: string }
-          claim: IdentityBindingClaim
-          mintedCanaries: MintedCanaryInput[]
-          exchanges: Ex[]
-        }[]
+  for (const id of [
+    'c55-k2-identity-binding-untargeted-binding-fp',
+    'r305-c55k2-identity-binding-visible-principal-follow-fp',
+  ])
+    test(`${id}: rejecting cases reject, TP twins confirm`, () => {
+      const doc = JSON.parse(
+        readFileSync(join(HERE, 'parity', 'corpus', `${id}.json`), 'utf8'),
+      ) as {
+        id: string
+        side: string
+        expected: { confirmed: boolean }
+        identityBinding: {
+          cases: {
+            id: string
+            expected: { confirmed: boolean; rejectedBy?: string }
+            claim: IdentityBindingClaim
+            mintedCanaries: MintedCanaryInput[]
+            exchanges: Ex[]
+          }[]
+        }
       }
-    }
-    assert.equal(doc.id, id)
-    assert.equal(doc.side, 'fp')
-    assert.equal(doc.expected.confirmed, false)
-    assert.ok(doc.identityBinding.cases.some(c => c.expected.confirmed))
-    assert.ok(doc.identityBinding.cases.some(c => !c.expected.confirmed))
-    for (const c of doc.identityBinding.cases) {
-      const graph = buildEvidenceFactGraph({
-        exchanges: c.exchanges,
-        mintedCanaries: c.mintedCanaries,
-      })
-      const res = evaluateIdentityBindingOracle({ graph, claim: c.claim })
-      assert.equal(res.confirmed, c.expected.confirmed, `${c.id}: ${res.rejectedBy} ${res.reason}`)
-      if (c.expected.rejectedBy) assert.equal(res.rejectedBy, c.expected.rejectedBy, c.id)
-    }
-  })
+      assert.equal(doc.id, id)
+      assert.equal(doc.side, 'fp')
+      assert.equal(doc.expected.confirmed, false)
+      assert.ok(doc.identityBinding.cases.some(c => c.expected.confirmed))
+      assert.ok(doc.identityBinding.cases.some(c => !c.expected.confirmed))
+      for (const c of doc.identityBinding.cases) {
+        const graph = buildEvidenceFactGraph({
+          exchanges: c.exchanges,
+          mintedCanaries: c.mintedCanaries,
+        })
+        const res = evaluateIdentityBindingOracle({ graph, claim: c.claim })
+        assert.equal(
+          res.confirmed,
+          c.expected.confirmed,
+          `${c.id}: ${res.rejectedBy} ${res.reason}`,
+        )
+        if (c.expected.rejectedBy) assert.equal(res.rejectedBy, c.expected.rejectedBy, c.id)
+      }
+    })
 })
 
 // ---------------------------------------------------------------- settlement wiring (host canary ledger)

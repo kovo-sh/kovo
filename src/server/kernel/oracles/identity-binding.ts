@@ -3,7 +3,7 @@
  * only if: attacker-owned C (never outside the attacker, never issued naming the victim, no unseen cross-principal
  * artifact); F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no attacker write
  * but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted c; no echo /
- * anon / third-party view; zero consent. C55-K2, no wordlists: F names its binding target on the wire (or mints C'), and
+ * anon / third-party view; zero consent. C55-K2, no wordlists: F submits an untraced binding artifact (or mints C'), and
  * every non-attacker act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
  * (`untracedArtifact`). BH94: every window and chronology step compares host event order (`host-window.ts`), never
  * completion-ordered `seq` alone.
@@ -429,15 +429,6 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     x !== f && x !== ctl && x !== r && !x.isReadOperation && mayLieInWindow(x, ctl, r, [f])
   if (graph.exchanges.some(x => x.canonicalActor === attacker && confounder(x)))
     return reject('attacker_write_in_control_window', 'attacker write besides F after control', ctx)
-  // Structural post-setup binding (C55-K2, replaces the binding-route wordlist): F names its binding target on the wire
-  // (code, subject, invite, callback state) or mints the rotated C'; an argument-free F (health, cache refresh) binds nothing.
-  if (!rotated && argumentViolation(f) === null)
-    return reject(
-      'binding_not_identity_flow',
-      'F carries no wire argument and mints no credential',
-      ctx,
-    )
-
   // Zero-consent custody, whatever the wording: every non-attacker act besides a host-ledger canary mint is an inert read
   // or a self-scoped write. A redirect, an argument-carrying read (device / join approval link) or a write submitting an
   // out-of-band code (`untracedArtifact`) may be consent; writes naming the binding target are vetoed below.
@@ -487,5 +478,16 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       (!ex.isReadOperation || onFlow(ex)),
   )
   if (granted) return consent(granted)
+  // Structural post-setup binding (C55-K2, replaces the binding-route wordlist): F submits an out-of-band binding artifact
+  // its actor was never issued on the wire (code, subject address, invite, callback state: `untracedArtifact`) or mints
+  // the rotated C'. An argument-free F (health, cache refresh) binds nothing, and an F naming only an identifier the
+  // attacker could already see (follow / subscribe to a public principal by handle or directory id) is ordinary
+  // visibility, never an identity binding (R3-05 c55-k2 review). Last, so every consent / hand-off veto keeps its code.
+  if (!rotated && !untracedArtifact(graph, f))
+    return reject(
+      'binding_not_identity_flow',
+      'F submits no untraced binding artifact and mints no credential',
+      ctx,
+    )
   return verdict(true, null, 'attacker C bound by F self-reads victim c', ctx)
 }
