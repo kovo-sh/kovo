@@ -12,7 +12,6 @@
  */
 export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Object.freeze({
   actor_mismatch: true,
-  actor_not_attacker: true,
   actor_role_not_below_required: true,
   after_read_patch_not_benign: true,
   after_readback_not_ok: true,
@@ -408,7 +407,6 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   same_principal_credential_fingerprint: true,
   same_request_arms: true,
   same_tenant: true,
-  same_tenant_not_cross_tenant: true,
   secondary_fk_not_persisted_in_object: true,
   seed_not_2xx: true,
   self_read_missing: true,

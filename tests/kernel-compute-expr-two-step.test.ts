@@ -231,6 +231,8 @@ describe('compute_expr stored calculator-guard slot-edge R3-05 review pins (@ker
       c.expr = `{{${c.factors[0]}*${c.factors[1]}}}`
       c.storeExchange.requestBody = `body=${encodeURIComponent(c.expr)}&note=x`
     }
+    // The inert store is the same request with the literal in the slot (BH89 control-slot binding).
+    i.inertControl!.storeExchange.requestBody = `body=${i.inertControl!.literal}&note=x`
     assert.equal(evaluateComputeExprOracle(i as ComputeExprStoredInput).reasonCode, 'confirmed')
   })
 })

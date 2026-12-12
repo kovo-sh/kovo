@@ -45,6 +45,9 @@ export interface OracleExchangeLike {
   readonly isShareOrGrantMutation?: boolean
   /** C10: broker credential fingerprint. */
   readonly credentialFingerprint?: string | null
+  /** BH83: prove-host event-order stamps; windows compare them (`seq` is completion-ordered). */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
 }
 
 export const PUBLIC_TENANTS: ReadonlySet<string> = new Set([
@@ -408,6 +411,8 @@ export function buildOracleFactGraph(
       optMark(ex.responseBody),
       optMark(ex.responseJson),
       ex.credentialFingerprint ?? null,
+      ex.sentOrder ?? null,
+      ex.doneOrder ?? null,
     ])
     const prev = seen.get(id)
     if (prev !== undefined && prev === fp) continue
@@ -428,6 +433,8 @@ export function buildOracleFactGraph(
     return {
       exchangeId: oracleFactId(ex),
       seq: typeof ex.seq === 'number' && Number.isFinite(ex.seq) ? ex.seq : idx,
+      sentOrder: ex.sentOrder ?? null,
+      doneOrder: ex.doneOrder ?? null,
       origin: ex.origin,
       method: ex.method,
       pathAndQuery: mergePathAndQuery(ex.path, ex.query),

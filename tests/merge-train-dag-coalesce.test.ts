@@ -64,6 +64,7 @@ function fixture(t: TestContext) {
   const gateTrace = join(root, 'gates')
   const env = {
     ...process.env,
+    KOVO_DISPATCH_VERBOSE: '1', // asserts mid-run markers past the 2 KB compact-output cap
     GIT_AUTHOR_NAME: 'train-test',
     GIT_AUTHOR_EMAIL: 'train@test.local',
     GIT_COMMITTER_NAME: 'train-test',

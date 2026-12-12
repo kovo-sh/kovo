@@ -7,6 +7,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { BrokerDenied } from '../transport/broker.ts'
 import type { Grant } from '../transport/broker.ts'
+import { validateSetInputFilesAction } from './scoped-browser-file-inputs.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
 import type {
   BrowserInteractiveAction,
@@ -118,6 +119,8 @@ export function validateVisitActions(
       validateSafeSelector(action.selector, origin, grant)
     } else if (action.type === 'navigate') {
       validateNavigateTarget(action.url, origin, grant)
+    } else if (action.type === 'set_input_files') {
+      validateSetInputFilesAction(action, origin, grant, hasDestructiveInput)
     }
   }
 }

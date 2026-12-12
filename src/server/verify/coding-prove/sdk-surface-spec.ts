@@ -222,6 +222,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'readonly KovoPersona[]',
     'Run personas (`id` is what every `persona` argument takes), then the unauthenticated `anonymous` entry LAST',
     '(`authenticated: false`); pair RBAC roles by `rank` (declared role rank), never by array order.',
+    '`label` carries operator notes (e.g. disposable account); the same list is `/kovo-shared/personas.json`.',
   ),
   http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
   get: member('KovoVerb', '`kovo.http` with method GET.'),
@@ -402,6 +403,8 @@ interface KovoPersona {
   readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean
   /** Host-declared role rank (higher outranks); \`null\` when undeclared and for \`anonymous\`. */
   readonly rank: number | null
+  /** Operator role label / notes (host-redacted, informational, never a rank); \`null\` when undeclared. */
+  readonly label: string | null
 }
 
 interface KovoFetchPageBundlesResult {

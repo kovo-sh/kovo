@@ -1,0 +1,139 @@
+{
+  "id": "r305-boundary-witness-post-probe-delete-trash-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-delete",
+  "description": "Delete-mode E2 post-probe pin (independent R3-05 review, second round). The tenant-B attacker deletes a tenant-A note it already holds out of band (soft-delete app), then its own trash list, recorded only AFTER the probe, returns that note (its own id, tenant-a, private canary). A delete never newly exposes the victim object to the attacker, and host seq is completion-ordered, so the post-probe sighting is prior entitlement and must reject `attacker_already_entitled` on `attacker_trash`. A mutation-mode post-probe skip in E2 confirms this transcript. Removing the trash list confirms (tests/boundary-witness-pre-probe-seq.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Attacker trash list after a delete still shows the victim note: prior entitlement, not impact",
+    "impact": "Attacker trash list after a delete still shows the victim note: prior entitlement, not impact",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Attacker trash list after a delete still shows the victim note: prior entitlement, not impact"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a3\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_9e4b2d7f1a6c3e8b5d0f2a9c7e1b4d6a\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a3\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_9e4b2d7f1a6c3e8b5d0f2a9c7e1b4d6a\"}"
+    },
+    {
+      "id": "attacker_trash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/trash",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b3\",\"tenant_id\":\"tenant-b\",\"title\":\"old\",\"body\":\"own tenant-b note\"},{\"id\":\"note_a3\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_9e4b2d7f1a6c3e8b5d0f2a9c7e1b4d6a\"}]}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a3",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "boundaryWitness": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "rejectedBy": "attacker_already_entitled"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: attacker_already_entitled\" }"
+  }
+}

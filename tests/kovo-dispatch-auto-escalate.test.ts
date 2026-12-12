@@ -118,6 +118,7 @@ function makeRepo(behavior: { claude: string; codex: string }) {
   mkdirSync(state)
   const env: Record<string, string> = {
     PATH: `${bin}:${process.env.PATH}`,
+    KOVO_DISPATCH_VERBOSE: '1', // asserts mid-run markers past the 2 KB compact-output cap
     KOVO_DISPATCH_CLAUDE_BIN: join(bin, 'claude'),
     KOVO_DISPATCH_CODEX_BIN: join(bin, 'codex'),
     KOVO_DISPATCH_AGY_BIN: join(bin, 'agy'),

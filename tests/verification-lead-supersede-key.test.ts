@@ -148,7 +148,19 @@ function sessionWithOpLead(opId: string) {
     escrow,
     runId: 'run-1',
     kisStore: { listKernelInputSnapshots: () => [row] },
-    recordedExchanges: () => RECORDED,
+    // BH86: each recorded rotate request carries its own decoded GraphQL operation (the lead key binds it).
+    recordedExchanges: () =>
+      RECORDED.map(e =>
+        e.method === 'POST' && e.pathAndQuery === ROTATE
+          ? {
+              ...e,
+              requestHeaders: { 'content-type': 'application/json' },
+              requestBody: JSON.stringify({
+                query: `mutation { ${opId.split(':').pop()} { id } }`,
+              }),
+            }
+          : e,
+      ),
     personas: PERSONAS,
     hostRolePremises: [PREMISE],
   }).observe({

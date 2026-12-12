@@ -14,7 +14,8 @@
  * Layer 2 (`--triage`): `selectTriageModel` picks `sol` (gpt-6.2-sol ultrafast) while the newest Codex rollout's
  * `rate_limits.primary.used_percent` < 95 and `codex` works, else `opus`; one read-only `kovo-dispatch.mjs --mode
  * research` session returns `{ verdict, rootCause, recommendedAction }`, any sol failure falls back to opus.
- * Layer 3 (`recordWalltimeIncident`): one secret-free JSONL record per triaged signal.
+ * Layer 3 (`recordWalltimeIncident`): one secret-free JSONL record per triaged signal (verdict TRIAGE_FAILED when
+ * triage threw; the daemon loop logs LOOP_ERROR and keeps scanning instead of exiting).
  * Without --scan-once the scan repeats every --interval-sec and triages each new signal once.
  * Exit: 0 healthy (or triage HEALTHY_PROGRESS), 3 signals detected, 1 scan/triage error, 2 usage.
  */
@@ -27,17 +28,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MERGE_LOCK_NAME } from './lib/kovo-dispatch-results.mjs'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { defaultPsProbe, scanHungTestProcesses } from './lib/velocity-watchdog-hung.mts'
+import { parseTriageReport, redactFields, triageThrew } from './lib/velocity-watchdog-triage.mts'
 import { CELL_TICK_THRESHOLDS, classifyCellTick, redactLine } from './run-babysitter.mjs'
 import { kovoStateDir, pidAlive, reconcileRegistry } from './sync-priorities.mjs'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const SCAN_SCHEMA = 'kovo.velocity-watchdog/v1'
-export const TRIAGE_VERDICTS = Object.freeze([
-  'HEALTHY_PROGRESS',
-  'ABORT_AND_FIX',
-  'SPLIT_WORKER',
-  'LOCK_BUG',
-])
 /**
  * Signal trip points (overridable via scanClusterVelocity({ thresholds })). They only decide when the $0 scan escalates to triage;
  * nothing is truncated or dropped by them. Cell-tick points come from run-babysitter.mjs (one authoritative table).
@@ -517,10 +513,8 @@ export function selectTriageModel({ codexSessionDir, codexProbe = defaultCodexPr
 }
 
 export function buildTriageBrief(scan) {
-  const signals = scan.signals.map(s => ({
-    ...s,
-    detail: JSON.parse(redactLine(JSON.stringify(s.detail))),
-  }))
+  // Redact the parsed leaves, never the serialized JSON (a `<key>=\S+` mask would eat its quotes and braces).
+  const signals = scan.signals.map(s => ({ ...s, detail: redactFields(s.detail, redactLine) }))
   const payload = JSON.stringify(
     { scannedAt: scan.scannedAt, signals, inputs: scan.inputs },
     null,
@@ -543,33 +537,6 @@ End with exactly ONE JSON object:
 {"verdict":"HEALTHY_PROGRESS|ABORT_AND_FIX|SPLIT_WORKER|LOCK_BUG",
  "rootCause":"<one sentence>","recommendedAction":"<one concrete next step>"}
 `
-}
-
-/** Extract the triage verdict JSON (raw, fenced, or the last inline object) from a report. */
-export function parseTriageReport(text) {
-  const src = String(text ?? '')
-  const fenced = [...src.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].map(m => m[1])
-  const inline = [...src.matchAll(/\{[^{}]*"verdict"[^{}]*\}/g)].map(m => m[0])
-  for (const raw of [src, ...fenced, ...inline].reverse()) {
-    let obj
-    try {
-      obj = JSON.parse(raw.trim())
-    } catch {
-      continue // not this candidate; an earlier one may parse
-    }
-    if (typeof obj?.result === 'string' && obj.verdict === undefined) {
-      const inner = parseTriageReport(obj.result)
-      if (inner) return inner
-    }
-    if (!TRIAGE_VERDICTS.includes(obj?.verdict)) continue
-    const str = v => (typeof v === 'string' ? v : '')
-    return {
-      verdict: obj.verdict,
-      rootCause: str(obj.rootCause),
-      recommendedAction: str(obj.recommendedAction),
-    }
-  }
-  return null
 }
 
 function runTriageAttempt(
@@ -716,14 +683,19 @@ export function runOnce(opts, deps = {}) {
   const fresh = scan.signals.filter(s => !isSeen(deps.seen, s, now))
   if (!opts.triage || fresh.length === 0) return { exitCode: SIGNALS_EXIT_CODE, scan, triage: null }
   const { triageCmd, codexSessionDir } = opts
-  const triage = runTriage(
-    { ...scan, signals: fresh },
-    { ...deps, env, triageCmd, codexSessionDir },
-  )
+  const incidents = opts.incidents ?? join(stateDir, 'walltime-incidents.jsonl')
+  let triage
+  try {
+    triage = runTriage({ ...scan, signals: fresh }, { ...deps, env, triageCmd, codexSessionDir })
+  } catch (err) {
+    // One bad item never kills the daemon: back off, ledger TRIAGE_FAILED, report() logs the error.
+    triage = triageThrew(err, redactLine)
+    const failed = { ...triage, verdict: 'TRIAGE_FAILED', ts: scan.scannedAt }
+    for (const s of fresh) recordWalltimeIncident(incidents, { ...s, ...failed })
+  }
   const until = triage.verdict ? Infinity : now + TRIAGE_RETRY_BACKOFF_MS
   for (const s of fresh) deps.seen?.set(signalKey(s), until)
   if (!triage.verdict) return { exitCode: ERROR_EXIT_CODE, scan, triage }
-  const incidents = opts.incidents ?? join(stateDir, 'walltime-incidents.jsonl')
   for (const s of fresh) recordWalltimeIncident(incidents, { ...s, ...triage, ts: scan.scannedAt })
   return { exitCode: triage.verdict === 'HEALTHY_PROGRESS' ? 0 : SIGNALS_EXIT_CODE, scan, triage }
 }
@@ -771,12 +743,16 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   }
   const seen = new Map()
   for (;;) {
-    const result = runOnce(opts, { ...deps, seen })
-    const fresh = result.scan.signals.some(s => !isSeen(seen, s, Date.now()))
-    if (opts.json || result.triage || fresh || result.scan.verdict === 'SCAN_ERROR') {
-      report(result, io)
+    try {
+      const result = runOnce(opts, { ...deps, seen })
+      const fresh = result.scan.signals.some(s => !isSeen(seen, s, Date.now()))
+      if (opts.json || result.triage || fresh || result.scan.verdict === 'SCAN_ERROR') {
+        report(result, io)
+      }
+      if (!opts.triage) for (const s of result.scan.signals) seen.set(signalKey(s), Infinity)
+    } catch (err) {
+      stderr.write(`[velocity-watchdog] LOOP_ERROR ${redactLine(String(err?.stack ?? err))}\n`)
     }
-    if (!opts.triage) for (const s of result.scan.signals) seen.set(signalKey(s), Infinity)
     await new Promise(r => setTimeout(r, opts.intervalSec * 1000))
   }
 }

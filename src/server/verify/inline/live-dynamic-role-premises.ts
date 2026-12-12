@@ -6,8 +6,18 @@ import {
   canonicalCustodyAnchors,
   differentialSelfIdentity,
 } from '../../kernel/oracles/intra-tenant-rbac-principal.ts'
+import {
+  assessSoftDenial,
+  responseTemplate,
+  type SoftDenialSample,
+} from '../../kernel/oracles/intra-tenant-rbac-soft-denial.ts'
 import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'
-import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  isSemanticSuccess,
+  type DecodedRequest,
+} from '../../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isConcreteIdValue } from './role-premise-coverage.ts'
@@ -43,6 +53,12 @@ export interface LiveDynamicDenialWitness {
   readonly routeModuleId?: string
   readonly routeExclusiveVerified?: boolean
   readonly sharedScopeIds?: readonly string[]
+  /**
+   * P0-1: present only on a rank-free soft-200 candidate (the member's 2xx template differs from the owner's on the
+   * same request): the ledger's other template receipts / owner replays of that member. The resolver proves the soft
+   * denial rank-aware with `assessSoftDenial` before injecting them; the kernel re-derives it from the transcript.
+   */
+  readonly softCorroboration?: readonly RecordedRequestExchange[]
 }
 
 export interface DynamicPremiseResolution {
@@ -176,6 +192,101 @@ export function isCustodyAnchoredRead(
     differentialSelfIdentity({ own: responseJson, peers: [], custody, excluded }).kind ===
     'anchored'
   )
+}
+
+/** P0-1 ledger prefilter: the recorded response's template identity (`null` = undecodable, never a candidate). */
+export const recordedResponseTemplate = (
+  ex: Pick<RecordedRequestExchange, 'responseBody' | 'responseJson'>,
+): string | null => responseTemplate(ex.responseBody ?? '', ex.responseJson)
+
+const REDIRECT_HEADERS: ReadonlySet<string> = new Set([
+  'location',
+  'x-nextjs-redirect',
+  'x-action-redirect',
+])
+function softSample(
+  ex: RecordedRequestExchange,
+  seq: number,
+  outranks: (persona: string) => boolean,
+): SoftDenialSample {
+  const persona = norm(ex.persona),
+    principal = persona === 'anonymous' ? '' : persona,
+    body = ex.responseBody ?? ''
+  const redirect = Object.entries(ex.responseHeaders ?? {}).some(
+    ([k, v]) => REDIRECT_HEADERS.has(k.toLowerCase()) && v.trim() !== '',
+  )
+  const dRes = decodeProtocolResponse(
+    {
+      origin: ex.origin,
+      method: ex.method,
+      path: ex.pathAndQuery,
+      headers: ex.requestHeaders,
+      body: ex.requestBody,
+    },
+    { status: ex.status, headers: ex.responseHeaders, body },
+  )
+  return {
+    id: ex.exchangeId,
+    seq,
+    principal,
+    outranks: principal !== '' && outranks(principal),
+    ok2xx: ex.status >= 200 && ex.status < 300 && !redirect,
+    substantive: isSemanticSuccess(dRes) && dRes.hasSubstantiveData && body.trim().length > 0,
+    request: ex,
+    responseBody: body,
+    responseJson: ex.responseJson ?? parseJsonBody(body),
+  }
+}
+
+/**
+ * P0-1: prove a soft-200 candidate witness over the ledger's corroboration plus the round's own exchanges (the kernel
+ * sees exactly these: ledger hops first, round hops after). Returns the ledger exchanges to inject in recorded order,
+ * or `null` when the differential witness does not hold.
+ */
+function provenSoftDenial(
+  w: LiveDynamicDenialWitness,
+  input: ResolveDynamicPremiseInput,
+  tenant: string,
+): readonly RecordedRequestExchange[] | null {
+  const outranks = (persona: string): boolean => {
+    const info = input.roleOf(persona)
+    return !!info?.role && info.roleRank > input.probeRank && norm(info.tenant) === tenant
+  }
+  const origin = normOrigin(w.origin),
+    roundIds = new Set(input.allExchanges.map(e => e.exchangeId))
+  const ledger = new Map<string, RecordedRequestExchange>()
+  for (const e of [w.ownerExchange, w.memberExchange, ...(w.softCorroboration ?? [])])
+    if (!roundIds.has(e.exchangeId)) ledger.set(e.exchangeId, e)
+  const recorded = [...ledger.values()].sort((a, b) => a.timestampMs - b.timestampMs)
+  const round = [...input.allExchanges]
+    .filter(e => normOrigin(e.origin) === origin)
+    .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+    .map((e): RecordedRequestExchange => ({
+      exchangeId: e.exchangeId,
+      origin: e.origin,
+      method: e.method,
+      pathAndQuery:
+        e.query && Object.keys(e.query).length > 0
+          ? `${e.path}?${new URLSearchParams(e.query).toString()}`
+          : e.path,
+      persona: e.actorPersona ?? 'anonymous',
+      status: e.status,
+      ...(e.requestHeaders ? { requestHeaders: { ...e.requestHeaders } } : {}),
+      ...(typeof e.requestBody === 'string' ? { requestBody: e.requestBody } : {}),
+      ...(e.responseHeaders ? { responseHeaders: { ...e.responseHeaders } } : {}),
+      ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
+      ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
+      timestampMs: e.seq ?? 0,
+    }))
+  const samples = [...recorded, ...round].map((e, i) => softSample(e, i, outranks))
+  const v = assessSoftDenial(w.memberExchange.exchangeId, samples)
+  if (!v.ok) return null
+  const cited = new Set([
+    ...v.corroboratingIds,
+    w.ownerExchange.exchangeId,
+    w.memberExchange.exchangeId,
+  ])
+  return recorded.filter(e => cited.has(e.exchangeId))
 }
 
 /** C49 Move 1: canonical broker-attested custody header names (kernel predicate; shaping / volatile names dropped). */
@@ -444,16 +555,26 @@ export function resolveLiveDynamicRolePremise(
   }
   // Audit #1 P0-2: 403 / typed 2xx denials stand alone; a 401 (Tier 2) or a 401 / redirect page denial (Tier 1) is a
   // role witness only when the same session generation provably survived it (expiry / login redirect never pass).
+  // P0-1: a soft-200 candidate is a denial only once its differential witness holds (proved once per witness).
+  const softMemo = new Map<LiveDynamicDenialWitness, readonly RecordedRequestExchange[] | null>()
+  const softProof = (w: LiveDynamicDenialWitness): readonly RecordedRequestExchange[] | null => {
+    if (!w.softCorroboration) return null
+    if (!softMemo.has(w)) softMemo.set(w, provenSoftDenial(w, input, tenant))
+    return softMemo.get(w) ?? null
+  }
   const strictAuthz = (e: EligibleWitness, tier1: boolean): boolean => {
+    if (e.w.softCorroboration) return softProof(e.w) !== null
     const s = e.w.memberExchange.status
     if (s === 403) return true
     if (tier1) return e.aliveSameGeneration
     return (s >= 200 && s < 300) || (s === 401 && e.aliveSameGeneration)
   }
   const witnessExchanges = (e: EligibleWitness): RecordedRequestExchange[] =>
-    e.aliveSource === 'ledger' && e.w.memberAliveExchange
-      ? [e.w.ownerExchange, e.w.memberExchange, e.w.memberAliveExchange]
-      : [e.w.ownerExchange, e.w.memberExchange]
+    e.w.softCorroboration
+      ? [...(softProof(e.w) ?? [])]
+      : e.aliveSource === 'ledger' && e.w.memberAliveExchange
+        ? [e.w.ownerExchange, e.w.memberExchange, e.w.memberAliveExchange]
+        : [e.w.ownerExchange, e.w.memberExchange]
   const custodyOf = (w: LiveDynamicDenialWitness, actorSubject: string) => ({
     actorSubject,
     actorCustody: [...w.memberCustody],

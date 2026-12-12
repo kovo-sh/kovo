@@ -1,14 +1,14 @@
 /**
  * Rung-1 hermetic guard (in-process broker, fake transport, no network): the shared persona session never mutates its
  * OWN attested principal (whatever the route calls the credential: password, api-key, MFA, non-English), IDOR / BFLA
- * credential mutations of another principal and isolated prove sessions stay admitted, and
+ * credential mutations of another principal stay admitted (isolated sessions are the same account and refused), and
  * a previously-healthy persona whose credential dies without a replayable refresh emits the raw `broker.persona_dead`
  * host fact (typed `no_refresh_handler`, never the erased `refresh_failed`) and nothing gates the run.
  *
  * - A: shared owner session `PUT /api/user/2/password` (2 = its differentially attested own id) is refused pre-wire,
  *   and so is every own-principal route that names no English credential word (`api-key`, `mfa`, `kennwort`, email);
  * - B: the same shared session `PUT /api/user/3/password` (another principal) reaches the app;
- * - C: an isolated prove round session `PUT /api/user/2/password` reaches the app;
+ * - C: an isolated prove round session `PUT /api/user/2/password` is refused pre-wire too (same account);
  * - D: owner 2xx then 401 with a `no_handler` re-auth emits `broker.persona_dead` with the typed recovery.
  */
 import assert from 'node:assert/strict'
@@ -131,7 +131,7 @@ test('A: shared persona session rotating its OWN attested principal credential i
     (e: unknown) => {
       assert.ok(e instanceof BrokerDenied)
       assert.match(e.message, /OWN principal \(principal id 2/)
-      assert.match(e.message, /kovo-run --prove/)
+      assert.match(e.message, /Every session of the persona/)
       return true
     },
   )
@@ -177,21 +177,24 @@ test('B: shared persona session mutating ANOTHER principal credential stays admi
   assert.deepEqual(h.wire, ['PUT /api/user/3/password owner_tok_aaaaaaaaaaaa'])
 })
 
-test('C: an isolated prove session rotating its own principal credential stays admitted', async t => {
+test('C: an isolated prove session rotating its own principal credential is refused pre-wire too', async t => {
   const h = harness()
   t.after(h.dispose)
   await h.readIdentities()
-  const res = await h.send('owner', {
-    method: 'PUT',
-    pathAndQuery: '/api/user/2/password',
-    session: brokerSessionHandle('r1:7'),
-    ...PASSWORD_BODY,
-  })
-  assert.equal(res.status, 200)
-  // (The first isolated mint also runs ONE shared-session concurrency liveness GET.)
+  // The isolated session logs into the SAME account: its own-principal rotation bricks the shared persona too.
+  await assert.rejects(
+    h.send('owner', {
+      method: 'PUT',
+      pathAndQuery: '/api/user/2/password',
+      session: brokerSessionHandle('r1:7'),
+      ...PASSWORD_BODY,
+    }),
+    (e: unknown) => e instanceof BrokerDenied && /OWN principal \(principal id 2/.test(e.message),
+  )
   assert.deepEqual(
     h.wire.filter(w => w.startsWith('PUT ')),
-    ['PUT /api/user/2/password owner_iso_bbbbbbbbbbbb'],
+    [],
+    'the isolated own-account rotation never reached the app',
   )
 })
 

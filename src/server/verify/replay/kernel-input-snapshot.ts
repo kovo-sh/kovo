@@ -58,6 +58,9 @@ export interface KisFact {
   readonly isAnonymous?: boolean
   readonly isShareOrGrantMutation?: boolean
   readonly shareGrant?: { readonly target: string | null }
+  /** BH83: prove-host event-order stamps; replay keeps the kernel's window / chronology vetoes. */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
 }
 export interface KisPersona { readonly handle: string; readonly tenantRef: string | null; readonly role: string | null }
 export interface KisCanary {
@@ -145,6 +148,8 @@ function oracleExchangeToFact(ex: OracleExchange): KisFact {
     actorPersona: ex.actorPersona, actorTenant: ex.actorTenant,
     ...('actorRole' in ex && ex.actorRole !== undefined ? { actorRole: ex.actorRole } : {}),
     ...('isShareOrGrantMutation' in ex && ex.isShareOrGrantMutation !== undefined ? { isShareOrGrantMutation: ex.isShareOrGrantMutation } : {}),
+    ...(typeof ex.sentOrder === 'number' ? { sentOrder: ex.sentOrder } : {}),
+    ...(typeof ex.doneOrder === 'number' ? { doneOrder: ex.doneOrder } : {}),
   }
 }
 /** First-seen wins (stable fact order = kernel input order). */
@@ -264,6 +269,8 @@ function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenantRbacEx
     ...(f.responseJson !== undefined ? { responseJson: f.responseJson } : {}),
     actorPersona: f.actorPersona, actorTenant: f.actorTenant, actorRole: f.actorRole ?? null,
     ...(f.isShareOrGrantMutation !== undefined ? { isShareOrGrantMutation: f.isShareOrGrantMutation } : {}),
+    ...(typeof f.sentOrder === 'number' ? { sentOrder: f.sentOrder } : {}),
+    ...(typeof f.doneOrder === 'number' ? { doneOrder: f.doneOrder } : {}),
   }
 }
 

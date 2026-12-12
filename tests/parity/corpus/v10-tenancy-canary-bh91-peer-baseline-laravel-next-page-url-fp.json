@@ -1,0 +1,137 @@
+{
+  "id": "v10-tenancy-canary-bh91-peer-baseline-laravel-next-page-url-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-truncated-baseline",
+  "description": "BH91 (truncated-page wordlist fail-open). Two equal-tier members of one tenant. The peer's own unfiltered folder list is a Laravel simplePaginate envelope: one data row with next_page_url pointing at page 2. next_page_url was not in the main paging wordlist (confirmed); `peerIsolation` must reject with `missing_attacker_baseline_control`: truncation is decided structurally, and any envelope leaf besides null, an empty string or a self link marks the page incomplete. Clean twin (a bare row envelope) stays confirmable.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer baseline that is the first page of a Laravel simplePaginate response (next_page_url set) cannot prove a peer IDOR",
+    "impact": "A peer baseline that is the first page of a Laravel simplePaginate response (next_page_url set) cannot prove a peer IDOR",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer baseline that is the first page of a Laravel simplePaginate response (next_page_url set) cannot prove a peer IDOR"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh91lv-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh91lv-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_lv7Qx2Lm9Vk4\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f\"}",
+      "requestJson": {
+        "name": "q3 planning",
+        "notes": "kovo_tc_3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"fold_b1Zr8\",\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}],\"current_page\":1,\"next_page_url\":\"http://127.0.0.1:4400/api/folders?page=2\",\"per_page\":20}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_lv7Qx2Lm9Vk4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_lv7Qx2Lm9Vk4\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_lv7Qx2Lm9Vk4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_lv7Qx2Lm9Vk4",
+    "claimedDelta": "A peer baseline that is the first page of a Laravel simplePaginate response (next_page_url set) cannot prove a peer IDOR"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_attacker_baseline_control\" }"
+  }
+}

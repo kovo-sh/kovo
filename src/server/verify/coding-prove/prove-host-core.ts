@@ -55,6 +55,11 @@ export interface CodingProvePersonaInfo {
    * absent => the persona seeded none. Read-mode tenancy settlement binds one as a `victim_seed` mint.
    */
   readonly seedMarkers?: readonly string[]
+  /**
+   * The operator-declared persona `roleLabel`, already sanitized by the host (`personaLabelOf`: persona secrets,
+   * credential shapes and host canary markers redacted); absent / `null` => no label. Informational only.
+   */
+  readonly label?: string | null
 }
 
 /** One host-verified source guard anchor (`kovo-run --prove --guard-anchor <relPath:line> --guard-scope <scope>`). */
@@ -385,6 +390,8 @@ export interface SandboxPersonaView {
   readonly authenticated: boolean
   /** Declared role rank (`declaredPersonaRank`, higher outranks); the RBAC recipes pair personas by it. */
   readonly rank: number | null
+  /** Host-sanitized operator role label (`CodingProvePersonaInfo.label`); `null` when undeclared and for `anonymous`. */
+  readonly label: string | null
 }
 
 /**
@@ -393,19 +400,34 @@ export interface SandboxPersonaView {
  * loops never pick it). A run that configures `anonymous` itself keeps its own entry.
  */
 export function sandboxPersonasOf(core: ProveHostCore): readonly SandboxPersonaView[] {
-  const configured = [...core.personaMap.values()].map(p => {
+  return sandboxPersonaViews(core.personaMap.values())
+}
+
+/** The ONE persona view projection: `kovo.personas` and the run-shared plane's `personas.json` both render it. */
+export function sandboxPersonaViews(
+  personas: Iterable<CodingProvePersonaInfo>,
+): readonly SandboxPersonaView[] {
+  const configured = [...personas].map(p => {
     return {
       id: p.id,
       tenant: p.tenant,
       role: p.role,
       authenticated: p.authenticated,
       rank: declaredPersonaRank(p),
+      label: p.label ?? null,
     }
   })
-  if (core.personaMap.has(ANONYMOUS_PERSONA)) return configured
+  if (configured.some(p => p.id === ANONYMOUS_PERSONA)) return configured
   return [
     ...configured,
-    { id: ANONYMOUS_PERSONA, tenant: null, role: null, authenticated: false, rank: null },
+    {
+      id: ANONYMOUS_PERSONA,
+      tenant: null,
+      role: null,
+      authenticated: false,
+      rank: null,
+      label: null,
+    },
   ]
 }
 

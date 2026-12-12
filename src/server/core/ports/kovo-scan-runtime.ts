@@ -585,6 +585,17 @@ export interface RuntimeBrowserDocumentHop {
 }
 
 /**
+ * Host facts of a visit's document-referenced passive subresource gate: the first brokered document's byte size, every
+ * origin a subrequest was refused to (with its count), and each third-party `<script src>` / stylesheet the gate served
+ * with the SHA-256 of its pinned bytes (identical across a round's probe and control visits).
+ */
+export interface RuntimeBrowserSubresources {
+  readonly documentBytes: number | null
+  readonly denied: readonly { readonly origin: string; readonly count: number }[]
+  readonly pinned: readonly { readonly href: string; readonly sha256: string }[]
+}
+
+/**
  * The visit's top-level document load as the WireTap brokered it: the requested URL, each native 3xx hop Chromium
  * followed (documents keep their redirects), and the final document's URL + status. Secret-scrubbed.
  */
@@ -620,6 +631,8 @@ export interface RuntimeBrowserVisitResult {
   readonly c8Attestation: RuntimeBrowserAttestation | null
   /** WireTap-brokered top-level document load; absent when no brokered exchange matched the requested URL. */
   readonly documentLoad?: RuntimeBrowserDocumentLoad
+  /** Passive subresource gate facts; absent when the port drove no isolated scoped-browser visit. */
+  readonly subresources?: RuntimeBrowserSubresources
   /**
    * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
    * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.

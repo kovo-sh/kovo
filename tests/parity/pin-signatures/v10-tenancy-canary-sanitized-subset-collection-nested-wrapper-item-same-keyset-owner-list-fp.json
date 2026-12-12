@@ -1,4 +1,4 @@
 {
   "id": "v10-tenancy-canary-sanitized-subset-collection-nested-wrapper-item-same-keyset-owner-list-fp",
-  "signature": "tenancy_canary/cross_tenant_read_sanitized_subset"
+  "signature": "tenancy_canary/collection_audience_unscoped"
 }

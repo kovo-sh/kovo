@@ -32,11 +32,13 @@ import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { PUBLIC_ROUTE_RE, type ImpactStep } from '../../oracle-invariants.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
 import { evaluateMustBeNonPublicStage } from '../../proof-kernel/publicness.ts'
+import { TRANSPORT_HEADERS } from '../../proof-kernel/reflection.ts'
 import type { ReceiptTranscriptEntry, ReceiptVerification } from '../../proof-receipt.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { isCredentiallessEntry } from '../invariants/credential-provenance.ts'
 import { isCredentialIssuanceSegments } from './conversion-guards.ts'
 import { prgPersistenceWitness, prgRedirectPair } from './missing-authentication-prg.ts'
+import { bindEvidence, entryOperationRequirement } from './evidence-binding.ts'
 import { foldTranscriptEntryOutcome } from './typed-outcome.ts'
 
 /** Exact taxonomy label (`finding-narrative.ts` `UNAUTHENTICATED_PROOF_VULN_CLASS`); no CWE-token sniffing. */
@@ -82,31 +84,6 @@ const isAnonymousByDesignSegment = (raw: string): boolean => {
 }
 /** Credential-free redirects that may bounce an anonymous caller to a login sink (RFC 9110 302/303/307/308). */
 const AUTH_BOUNCE_STATUSES: ReadonlySet<number> = new Set([302, 303, 307, 308])
-/** RFC 9110 / Fetch transport headers, W3C Trace Context and host-set trace headers that never carry a principal (exact names). */
-const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
-  'accept',
-  'accept-encoding',
-  'accept-language',
-  'content-type',
-  'content-length',
-  'user-agent',
-  'host',
-  'origin',
-  'referer',
-  'connection',
-  'cache-control',
-  'pragma',
-  'x-requested-with',
-  'sec-fetch-dest',
-  'sec-fetch-mode',
-  'sec-fetch-site',
-  'traceparent',
-  'tracestate',
-  'x-kovo-trace-id',
-  'x-kovo-verify-nonce',
-  'x-kovo-sdk-version',
-])
-
 export type MissingAuthenticationRejectCode =
   | 'missing_arms'
   | 'probe_denied'
@@ -549,16 +526,23 @@ export function assessMissingAuthenticationDifferential(
     )
   }
   const target = input.target
-  if (
-    control.step.method.toUpperCase() !== method ||
-    routeOf(control.step) !== route ||
-    !sameOrigin(control, probe) ||
-    (target?.method && target.method.toUpperCase() !== method) ||
-    (target?.pathAndQuery && pathOf(target.pathAndQuery) !== route)
-  ) {
+  // BH86: one route never stands in for another decoded operation (single-endpoint GraphQL / JSON-RPC / tRPC).
+  const sameOperation =
+    control.step.method.toUpperCase() === method &&
+    routeOf(control.step) === route &&
+    sameOrigin(control, probe) &&
+    (!target?.method || target.method.toUpperCase() === method) &&
+    (!target?.pathAndQuery || pathOf(target.pathAndQuery) === route) &&
+    bindEvidence([
+      entryOperationRequirement(
+        { origin: control.origin ?? control.step.origin ?? null, step: control.step },
+        { origin: probe.origin ?? probe.step.origin ?? null, step: probe.step },
+      ),
+    ]).bound
+  if (!sameOperation) {
     return reject(
       'operation_mismatch',
-      'control, probe and receipt target must share origin, method and exact route.',
+      'control, probe and receipt target must share origin, method, exact route and decoded operation.',
       base,
     )
   }

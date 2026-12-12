@@ -22,6 +22,29 @@
 import { isPrivilegedRole } from '../../core/auth/persona-rank.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
+import {
+  blockLines,
+  CLASS_DECL_RE,
+  COMMENT_RE,
+  CONDITIONAL_HEAD_RE,
+  CONNECTIVE_RE,
+  DECL_HEADS,
+  declLineOf,
+  DENY_ONLY_RE,
+  enclosingClass,
+  EXIT_RE,
+  indentOf,
+  isDenyExit,
+  isPositiveConjunctiveGrant,
+  LITERAL_GRANT_RE,
+  LITERAL_SET_RE,
+  live,
+  logicalLine,
+  MODIFIER_RE,
+  stripStrings,
+  TS_EXT_RE,
+  wordsOf,
+} from './cam-guard-polyglot-grammar.ts'
 import { opaqueRole } from './cam-guard-role-operands.ts'
 import type { RepoSourceIndex } from './data-access-obligations.ts'
 import { isPolicyClassName, policyClassStem } from './policy-class-scope.ts'
@@ -115,76 +138,11 @@ export type PolyglotGuardHits =
   | { readonly kind: 'hits'; readonly hits: readonly PolyglotGuardHit[] }
   | { readonly kind: 'none'; readonly reason: 'no_role_guard_ast' | 'cross_file_policy_unverified' }
 
-/** Language definition keywords a polyglot handler declaration line starts with (grammar, not vocabulary). */
-const DECL_HEADS: ReadonlySet<string> = new Set([
-  'def',
-  'func',
-  'fn',
-  'fun',
-  'function',
-  'public',
-  'private',
-  'protected',
-  'internal',
-  'static',
-  'async',
-  'final',
-  'override',
-  'suspend',
-])
-const COMMENT_RE = /^(?:#|\/\/|\/\*|\*|--)/
-const TS_EXT_RE = /^\.[cm]?[jt]sx?$/
 const POLICY_GUARD_KINDS: ReadonlySet<PolicyRule['guardKind']> = new Set([
   'policy_authorize',
   'ability_check',
 ])
-/** Boolean connectives of every supported language (operators / keywords: grammar, never vocabulary). */
-const CONNECTIVE_RE = /\|\||&&|\b(?:or|and)\b/
-/** A literal set of >= 2 string / symbol members (`('admin', 'agent')`, `[:admin, :agent]`, `%w[admin agent]`). */
-const LITERAL_SET_RE =
-  /[[({]\s*(?:(?:'[^']*'|"[^"]*"|:\w+)\s*,\s*)+(?:'[^']*'|"[^"]*"|:\w+)\s*,?\s*[\])}]|%[wiWI][[({]\s*\S+\s+\S+/
-/** A statement that grants unconditionally (`return true`, `True`, a bare `true` predicate value). */
-const LITERAL_GRANT_RE = /^(?:return\s+)?(?:true|True|TRUE)\s*;?\s*(?:$|\b(?:if|unless)\b)/
-/** Exits that only deny: throwing control flow, Go's `http.Error`, or a numeric 401 / 403 status (grammar only). */
-const DENY_ONLY_RE = /\b(?:raise|throw|abort|panic)\b|\bhttp\.Error\b|\b40[13]\b/
-/** Any control-flow exit (a bare `return` after `next(...)` grants, so it alone never proves a denial). */
-const EXIT_RE = /\b(?:return|raise|throw|abort|panic)\b/
-/** A live deny exit of a guard branch / modifier statement: any exit (`return` included) or a deny-only signal. */
-const isDenyExit = (s: string): boolean => EXIT_RE.test(s) || DENY_ONLY_RE.test(s)
-const CONDITIONAL_HEAD_RE = /^(?:\}\s*)?(?:if|unless|elif|elsif|else\s+if)\b/
-const MODIFIER_RE = /\s(?:if|unless)\s/
-const CONTINUES_RE = /(?:\|\||&&|\b(?:or|and)|[(,\\]|\b(?:if|unless))\s*$/
-const CONTINUATION_HEAD_RE = /^(?:\|\||&&|(?:or|and)\b|\.)/
-const CLASS_DECL_RE = /^\s*(?:(?:export|public|final|abstract|open)\s+)*class\s+([A-Za-z_]\w*)/
 
-/** Negation, alternation, ternary / null-coalescing and nested conditionals (grammar): a conjunct that is not positive. */
-const NON_POSITIVE_CONJUNCT_RE = /\|\||!|\?\?|\?:|\s\?\s|\b(?:or|not|if|unless|else)\b/
-const POSITIVE_GRANT_HEAD_RE = /^(?:\}\s*)?(?:return\s+|unless\s+)/
-
-/**
- * De Morgan-safe positive conjunction: the guard line GRANTS only when every conjunct holds, so each conjunct (the role
- * check included) is required. Only the predicate's own returned value (`return a && b`, a bare final `a && b`) or an
- * `unless` deny (`raise X unless a && b`, `unless a && b` block) qualifies; an `if` deny (`if !admin && !owner: 403`,
- * `if !admin && cond: 403`) grants on `admin || owner` / `admin || !cond` and stays disjunctive, as does any negated,
- * alternative, ternary or null-coalescing conjunct. Ruby's `return a and b` is `(return a) and b`, so a returned
- * keyword `and` qualifies only in Python.
- */
-function isPositiveConjunctiveGrant(bare: string, language: PolicyRule['language']): boolean {
-  if (MODIFIER_RE.test(bare) && !/\sunless\s/.test(bare)) return false
-  if (CONDITIONAL_HEAD_RE.test(bare) && !/^(?:\}\s*)?unless\b/.test(bare)) return false
-  const cond = MODIFIER_RE.test(bare)
-    ? bare.slice(bare.lastIndexOf(' unless ') + 8)
-    : bare.replace(POSITIVE_GRANT_HEAD_RE, '').replace(/\s*(?:\bthen|\bdo|[:{;])\s*$/, '')
-  const returned = /^(?:\}\s*)?return\b/.test(bare)
-  const keywordAnd = /\band\b/.test(cond)
-  if (!cond.includes('&&') && !keywordAnd) return false
-  if (keywordAnd && returned && language !== 'python') return false
-  return !NON_POSITIVE_CONJUNCT_RE.test(cond)
-}
-
-const indentOf = (s: string): number => s.length - s.trimStart().length
-const wordsOf = (s: string): string[] => s.split(/[^A-Za-z0-9_$]+/).filter(Boolean)
-const stripStrings = (s: string): string => s.replace(/'[^']*'|"[^"]*"/g, "''")
 const actionOf = (s: string): string => s.toLowerCase().replace(/[?!]$/, '')
 const ROLE_ALIAS: Readonly<Record<string, string>> = {
   superuser: 'superadmin',
@@ -198,57 +156,6 @@ const namesRole = (text: string, role: string): boolean =>
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .some(w => (ROLE_ALIAS[w] ?? w) === role)
-const live = (s: string | undefined): s is string => !!s && !!s.trim() && !COMMENT_RE.test(s.trim())
-
-/** Language-neutral handler declaration line of `symbol` nearest the guard line (comment lines never count). */
-function declLineOf(lines: readonly string[], symbol: string, near: number): number | null {
-  let best: number | null = null
-  lines.forEach((raw, i) => {
-    const t = raw.trim()
-    if (COMMENT_RE.test(t)) return
-    const words = wordsOf(t)
-    if (!words.includes(symbol) || !DECL_HEADS.has(words[0] ?? '')) return
-    const ln = i + 1
-    if (best === null || Math.abs(ln - near) < Math.abs(best - near)) best = ln
-  })
-  return best
-}
-
-/** 1-based body lines of the block a header line opens: every following line indented deeper (blank lines kept). */
-function blockLines(lines: readonly string[], header: number): number[] {
-  const base = indentOf(lines[header - 1] ?? '')
-  const out: number[] = []
-  for (let i = header; i < lines.length; i += 1) {
-    const s = lines[i] ?? ''
-    if (s.trim() && indentOf(s) <= base) break
-    if (live(s)) out.push(i + 1)
-  }
-  return out
-}
-
-/** The logical expression starting at a guard line, joined across operator / open-paren continuation lines. */
-function logicalLine(lines: readonly string[], line: number, last: number): string {
-  let text = (lines[line - 1] ?? '').trim()
-  for (let i = line; i < last; i += 1) {
-    const next = (lines[i] ?? '').trim()
-    if (!CONTINUES_RE.test(stripStrings(text)) && !CONTINUATION_HEAD_RE.test(next)) break
-    text = `${text} ${next}`
-  }
-  return text
-}
-
-/** Name of the class a line sits in (nearest less-indented `class X` above it), else null. */
-function enclosingClass(lines: readonly string[], line: number): string | null {
-  let ind = indentOf(lines[line - 1] ?? '')
-  for (let i = line - 2; i >= 0; i -= 1) {
-    const s = lines[i] ?? ''
-    if (!s.trim() || indentOf(s) >= ind) continue
-    const m = CLASS_DECL_RE.exec(s)
-    if (m) return m[1]!
-    ind = indentOf(s)
-  }
-  return null
-}
 
 /** One definition (file + symbol) whose rules attest roles: a policy method, permission class method, middleware. */
 interface Definition {
@@ -282,7 +189,11 @@ function bypassedBefore(lines: readonly string[], body: readonly number[], guard
 }
 
 /** Structural single-role deny verification of one definition's body (see the module doc). */
-function verifyDefinition(def: DefinitionGuards, lines: readonly string[]): DefinitionVerdict {
+function verifyDefinition(
+  def: DefinitionGuards,
+  lines: readonly string[],
+  admits: (role: string) => boolean = isPrivilegedRole,
+): DefinitionVerdict {
   if (def.rules.length === 0) return { kind: 'rejected', reason: 'name_only' }
   const first = Math.min(...def.rules.map(r => r.line))
   const decl = declLineOf(lines, def.symbol, first)
@@ -290,7 +201,7 @@ function verifyDefinition(def: DefinitionGuards, lines: readonly string[]): Defi
   const body = blockLines(lines, decl)
   const last = body.at(-1) ?? decl
   const guards = def.rules.filter(r => r.line > decl && r.line <= last)
-  const roles = [...new Set(guards.map(r => r.role).filter(isPrivilegedRole))]
+  const roles = [...new Set(guards.map(r => r.role).filter(admits))]
   if (roles.length === 0) return { kind: 'rejected', reason: 'name_only' }
   const guardLines = new Set(guards.map(r => r.line)),
     firstGuard = Math.min(...guardLines)
@@ -499,12 +410,15 @@ function verifyParamBound(
   decl: number,
   call: LiteralRoleCall,
   language: PolicyRule['language'],
+  memberCall = false,
 ): ParamBoundVerdict {
   const head = CALLABLE_HEAD_RE.exec(lines[decl - 1] ?? '')
   if (!head || head[2]!.includes('(') || call.argIndex < 0) return PARAM_REJECTED
-  // A Python method's explicit receiver shifts every positional argument: never bound.
-  if (language === 'python' && enclosingClass(lines, decl) !== null) return PARAM_REJECTED
-  const param = paramNames(head[2]!, language)[call.argIndex]
+  // A Python method's explicit receiver shifts every positional argument: bound only through a member call.
+  const method = language === 'python' && enclosingClass(lines, decl) !== null
+  if (method && (!memberCall || /^\s*@staticmethod\b/.test(lines[decl - 2] ?? '')))
+    return PARAM_REJECTED
+  const param = paramNames(head[2]!, language)[call.argIndex + (method ? 1 : 0)]
   if (!param) return PARAM_REJECTED
   const ref = language === 'php' ? `$${param}` : param
   const checks: { line: number; form: 'asserts' | 'predicate' }[] = []
@@ -519,7 +433,7 @@ function verifyParamBound(
   const form = checks[0]?.form
   if (!form || checks.some(c => c.form !== form)) return PARAM_REJECTED
   const rules = checks.map(c => ({ line: c.line, role: call.role, language }))
-  const v = verifyDefinition({ symbol: bareName(head[1]!), rules }, lines)
+  const v = verifyDefinition({ symbol: bareName(head[1]!), rules }, lines, r => r === call.role)
   return v.kind === 'verified' ? { kind: 'verified', form, line: v.line } : PARAM_REJECTED
 }
 
@@ -612,6 +526,122 @@ function handlerParamBoundHits(
     const g = paramBoundGuard(policy, file, k, null, symbol)
     return g.kind === 'verified' ? [g.hit] : []
   })
+}
+
+/** A bare Python decorator (`@pkg.name`; a factory call `@name(..)` never binds) and a whole-expression sole call. */
+const DECORATOR_RE = /^@(?:\w+\.)*(\w+)\s*(?:#.*)?$/
+const SOLE_CALL_RE = /^((?:[A-Za-z_]\w*(?:\([^()]*\))?\.)+)?([A-Za-z_]\w*)\s*\(([^()]*)\)$/
+type ChainVerdict =
+  | { readonly kind: 'none' | 'rejected' }
+  | { readonly kind: 'verified'; readonly role: string; readonly via: readonly string[] }
+const NONE: ChainVerdict = { kind: 'none' },
+  REJECTED: ChainVerdict = { kind: 'rejected' }
+
+/** The unique in-repo Python callable `name` (`null`: none in repo, out of scope; `undefined`: ambiguous). */
+function pythonCallable(policy: RepoPolicyContext, name: string) {
+  const ds = policy.declarationsOf(name).flatMap(d => {
+    const lines = languageOf(d.file) === 'python' ? policy.linesOf(d.file) : null
+    const head = CALLABLE_HEAD_RE.exec(lines?.[d.line - 1] ?? '')
+    return lines && head && bareName(head[1]!) === name ? [{ ...d, lines, params: head[2]! }] : []
+  })
+  return ds.length > 1 ? undefined : (ds[0] ?? null)
+}
+
+/**
+ * A predicate call's role chain: each hop is a unique in-repo callable whose body is one `return <sole call>`, ending in
+ * a call passing exactly one string literal that binds a parameter the callee compares against a principal value (the
+ * literal is the role; no callee or decorator name is ever read). A boolean connective anywhere (`is_owner(o) or
+ * check_role(c, "admin")`) rejects: an owner-or-role predicate is never a single-role guard. `seen` ends cycles.
+ */
+function predicateChain(policy: RepoPolicyContext, expr: string, seen: Set<string>): ChainVerdict {
+  if (CONNECTIVE_RE.test(stripStrings(expr))) return REJECTED
+  const m = SOLE_CALL_RE.exec(expr.trim())
+  const d = m ? pythonCallable(policy, bareName(m[2]!)) : null
+  if (d === null) return NONE
+  if (d === undefined || seen.has(`${d.file}:${d.line}`)) return REJECTED
+  seen.add(`${d.file}:${d.line}`)
+  const args = m![3]!.match(/(?:'[^']*'|"[^"]*"|[^,'"])+/g) ?? []
+  const lits = args.flatMap((a, i) => (QUOTED_RE.test(a.trim()) ? [i] : []))
+  if (lits.length > 0) {
+    const role =
+      lits.length === 1 ? opaqueRole(QUOTED_RE.exec(args[lits[0]!]!.trim())![2]!) : undefined
+    if (!role) return REJECTED
+    const call = { callee: m![2]!, negated: false, argIndex: lits[0]!, role }
+    const v = verifyParamBound(d.lines, d.line, call, 'python', !!m![1])
+    return v.kind === 'verified' && v.form === 'predicate'
+      ? { kind: 'verified', role, via: [`${d.file}:${v.line}`] }
+      : REJECTED
+  }
+  const body = blockLines(d.lines, d.line)
+  const ret = /^return\s+(.+?)\s*(?:#.*)?$/.exec((d.lines[body[0]! - 1] ?? '').trim())
+  if (body.length !== 1 || !ret) return NONE
+  const next = predicateChain(policy, ret[1]!, seen)
+  return next.kind === 'verified' ? { ...next, via: [`${d.file}:${body[0]}`, ...next.via] } : next
+}
+
+/**
+ * The role a bare in-repo Python decorator enforces: its sole nested wrapper's first top-level `if` is the guard, either
+ * `if not P(..)` whose branch exits without invoking the wrapped callable (the decorator's first parameter) while only
+ * later statements invoke it, or `if P(..)` whose branch alone invokes it and whose remainder denies; `P` resolves
+ * through {@link predicateChain}. Any other wrapper shape is not a guard (`none`).
+ */
+function decoratorRole(policy: RepoPolicyContext, name: string): ChainVerdict {
+  const d = pythonCallable(policy, name)
+  if (d === undefined) return REJECTED
+  const fn = d && paramNames(d.params, 'python')[0]
+  const inner = d
+    ? blockLines(d.lines, d.line).filter(k => CALLABLE_HEAD_RE.test(d.lines[k - 1]!))
+    : []
+  if (!d || !fn || inner.length !== 1) return inner.length > 1 ? REJECTED : NONE
+  const ls = d.lines,
+    body = blockLines(ls, inner[0]!)
+  const top = Math.min(...body.map(k => indentOf(ls[k - 1]!)))
+  const guard = body.find(k => indentOf(ls[k - 1]!) === top && /^if\b/.test(ls[k - 1]!.trim()))
+  if (guard === undefined) return NONE
+  const raw = logicalLine(ls, guard, body.at(-1)!).replace(/^if\s+|:\s*(?:#.*)?$/g, '')
+  const cond = stripStrings(raw).trim()
+  const branch = blockLines(ls, guard),
+    rest = body.filter(k => k > guard && !branch.includes(k))
+  const invokes = (k: number): boolean => wordsOf(stripStrings(ls[k - 1]!)).includes(fn)
+  const denies = (ks: number[]): boolean =>
+    !ks.some(invokes) && ks.some(k => isDenyExit(stripStrings(ls[k - 1]!)))
+  const negated = /^not\s/.test(cond)
+  const sound = negated
+    ? denies(branch) && rest.some(invokes)
+    : branch.some(invokes) && denies(rest)
+  if (!sound || wordsOf(cond).includes(fn) || body.some(k => k < guard && invokes(k))) return NONE
+  const v = predicateChain(policy, raw.replace(/^\s*not\s+/, ''), new Set())
+  return v.kind === 'verified' ? { ...v, via: [`${d.file}:${guard}`, ...v.via] } : v
+}
+
+/** Python decorator guards of the anchored handler (its declaration line: every decorator; a decorator line: itself). */
+function decoratorHits(
+  policy: RepoPolicyContext,
+  file: { readonly rel: string; readonly lines: readonly string[] },
+  anchor: number,
+  claimed: ReadonlySet<number>,
+): PolyglotGuardHit[] | null {
+  const { lines } = file
+  let decl = anchor
+  while (/^\s*@/.test(lines[decl - 1] ?? '')) decl += 1
+  const head = CALLABLE_HEAD_RE.exec(lines[decl - 1] ?? '')
+  if (languageOf(file.rel) !== 'python' || !head) return []
+  const decorators: number[] = []
+  for (let k = decl - 1; k >= 1 && /^\s*@/.test(lines[k - 1] ?? ''); k -= 1)
+    if (indentOf(lines[k - 1]!) === indentOf(lines[decl - 1]!) && !claimed.has(k))
+      decorators.push(k)
+  const hits: PolyglotGuardHit[] = []
+  for (const k of decorators.filter(k => anchor === decl || k === anchor)) {
+    const name = DECORATOR_RE.exec(lines[k - 1]!.trim())?.[1]
+    const v = name ? decoratorRole(policy, name) : NONE
+    if (v.kind === 'rejected') return null
+    if (v.kind === 'verified') {
+      const pattern = [lines[k - 1]!.trim(), ...v.via].join(' -> ')
+      const crossFile = v.via.some(h => !h.startsWith(`${file.rel}:`))
+      hits.push({ roles: [v.role], line: k, pattern, symbol: bareName(head[1]!), crossFile })
+    }
+  }
+  return hits
 }
 
 /**
@@ -708,7 +738,9 @@ export function polyglotGuardHits(ctx: {
   // One failed cross-file chain poisons the anchor: its handler's guard set is not a verified single-role guard.
   if (unverified) return { kind: 'none', reason: 'cross_file_policy_unverified' }
   const claimed = new Set(bound.map(r => r.line))
-  const found = [...hits, ...handlerParamBoundHits(ctx.policy, file, line, claimed)]
+  const decorated = decoratorHits(ctx.policy, file, line, claimed)
+  if (decorated === null) return { kind: 'none', reason: 'cross_file_policy_unverified' }
+  const found = [...hits, ...decorated, ...handlerParamBoundHits(ctx.policy, file, line, claimed)]
   return found.length > 0
     ? { kind: 'hits', hits: found }
     : { kind: 'none', reason: 'no_role_guard_ast' }

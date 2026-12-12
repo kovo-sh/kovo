@@ -11,6 +11,7 @@ import { resolveHostComputePoolConcurrency } from '../../core/budgets/run-safety
 import type {
   RuntimeBrowserDocumentHop,
   RuntimeBrowserDocumentLoad,
+  RuntimeBrowserSubresources,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
   RuntimeBrowserVisitOptions,
@@ -212,6 +213,18 @@ function locationOf(hop: BrokerExchangeResult, hopUrl: URL): URL | null {
   return new URL(raw, hopUrl)
 }
 
+/** Secret-scrubbed passive subresource gate facts (URLs and origins only; counts, sizes and digests are host facts). */
+function scrubSubresources(
+  s: RuntimeBrowserSubresources,
+  scrub: (text: string) => string,
+): RuntimeBrowserSubresources {
+  return {
+    documentBytes: s.documentBytes,
+    denied: s.denied.map(d => ({ origin: scrub(d.origin), count: d.count })),
+    pinned: s.pinned.map(p => ({ href: scrub(p.href), sha256: p.sha256 })),
+  }
+}
+
 /**
  * The visit's top-level document load from its brokered exchanges: the WireTap keeps document 3xx responses so
  * Chromium follows each `Location` as a fresh brokered GET; the chain is walked hop by hop from the requested URL
@@ -337,6 +350,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           }
         : null,
       ...(documentLoad ? { documentLoad } : {}),
+      ...(r.subresources ? { subresources: scrubSubresources(r.subresources, scrub) } : {}),
       ...(scratch ? { har: scratch.close() } : {}),
     }
   }

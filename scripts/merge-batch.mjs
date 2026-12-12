@@ -53,7 +53,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { isTrainSpecialPath } from './lib/kovo-dispatch-kernel-review.mjs'
-import { reviewCandidateRange } from './lib/merge-train-kernel-review.mts'
+import { reviewCandidateRange, reviewLandingTip } from './lib/merge-train-kernel-review.mts'
 import {
   existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync, unlinkSync,
 } from 'node:fs'
@@ -457,7 +457,7 @@ export function consumeMergeHookEnv(env = process.env) {
 /**
  * Programmatic entry. deps (all optional, injectable for hermetic tests):
  *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local' }) => Promise<{ ok, unavailable?, host?, logPath? }>
- *   kernelReview({ repo, worktree, base, branch }) => { ok, note? }
+ *   kernelReview({ repo, worktree, base, branch }) => { ok, note? } (preflight per branch + every landing tip)
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
@@ -619,6 +619,14 @@ async function runBatch(rawOpts, deps, buildCache) {
       return solve(res.group, externalRetries - 1)
     }
     const branches = res.group.map((b) => b.name)
+    // R3-05 bound to the exact landing tip: manifest + kernel range read from res.tip's tree on res.baseSha.
+    const kr = await reviewLandingTip({ repo, base: res.baseSha, tip: res.tip,
+      review: (worktree) => kernelReview({ repo, worktree, base: res.baseSha, branch: branches.join(',') }) })
+    if (!kr.ok) {
+      const note = `landing tip ${short(res.tip)} on ${short(res.baseSha)}: ${kr.note || 'R3-05 review required'}`
+      for (const b of res.group) if (!b.carry) set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, note)
+      return
+    }
     // merge-stream.sh parity: Docker boundary fidelity + `--integration` early Layer-1 on the gated tip, pre-landing.
     const lc = await landingChecks({ repo, baseSha: res.baseSha, tipSha: res.tip, refs: branches,
       integration: opts.integration, stateDir: opts.stateDir })
