@@ -1,6 +1,8 @@
 // `kovo doctor`: structured PASS/WARN/FAIL diagnostics for the local Kovo stack; independent probes run in
 // parallel and every check carries informational `durationMs` plus a remediation `hint` when not PASS.
 import { existsSync, readFileSync } from 'node:fs'
+import { request } from 'node:http'
+import { release } from 'node:os'
 import { checkHealth, resolveHome } from './rpc.mjs'
 import {
   BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION, checkAppArmorUserns, checkDockerApiVersion, compose, maybePrintUpdateHint,
@@ -12,6 +14,7 @@ import { MIN_NODE_VERSION, compareVersions } from './version.mjs'
 const PASS = 'PASS'
 const WARN = 'WARN'
 const FAIL = 'FAIL'
+const ENGINE_PROFILE_TIMEOUT_MS = 3_000
 
 const isDockerSock = path => /(^|\/)docker\.sock$/.test(String(path ?? ''))
 
@@ -106,6 +109,161 @@ async function timed(ctx, build) {
   return { ...result, durationMs: Math.max(0, ctx.now() - started) }
 }
 
+async function dockerEndpoint(ctx) {
+  const host = ctx.env.DOCKER_HOST?.trim()
+  if (!ctx.env.DOCKER_CONTEXT && host) return host
+  const endpoint = await ctx.runner(
+    'docker',
+    ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+    {
+      env: ctx.env,
+      timeoutMs: ENGINE_PROFILE_TIMEOUT_MS,
+    },
+  )
+  if (endpoint.code !== 0 || !endpoint.stdout.trim()) {
+    throw new Error('Could not resolve the active Docker context. Check `docker context inspect`.')
+  }
+  return endpoint.stdout.trim()
+}
+
+function readEngine(socketPath, path, signal) {
+  return new Promise((resolve, reject) => {
+    const fail = error => reject(new Error(`${path}: ${error.message}`, { cause: error }))
+    const req = request(
+      { socketPath, path, signal, agent: false, headers: { host: 'docker' } },
+      res => {
+        res.on('error', fail)
+        if (res.statusCode < 200 || res.statusCode > 299) {
+          res.destroy()
+          fail(new Error(`HTTP ${res.statusCode}`))
+          return
+        }
+        if (path === '/_ping') {
+          res.on('end', () => resolve(res.headers))
+          res.resume()
+          return
+        }
+        let body = ''
+        res.setEncoding('utf8')
+        res.on('data', chunk => {
+          body += chunk
+        })
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body))
+          } catch (error) {
+            fail(error)
+          }
+        })
+      },
+    )
+    req.on('error', fail)
+    req.end()
+  })
+}
+
+function stringFact(value) {
+  return typeof value === 'string' ? value : ''
+}
+
+async function engineProfile(ctx, socketPath, signal) {
+  const [version, info, ping] = await Promise.all([
+    readEngine(socketPath, '/version', signal),
+    readEngine(socketPath, '/info', signal),
+    readEngine(socketPath, '/_ping', signal),
+  ])
+  const components = Array.isArray(version?.Components)
+    ? version.Components.map(component => component?.Name)
+    : []
+  const podman = components.includes('Podman Engine')
+  if (!podman && !components.includes('Engine')) {
+    throw new Error('/version did not report a Docker Engine or Podman Engine component.')
+  }
+  const libpod = podman ? (await readEngine(socketPath, '/libpod/info', signal))?.host : undefined
+  const security = Array.isArray(info?.SecurityOptions) ? info.SecurityOptions : []
+  const hasOption = name =>
+    security.some(
+      option => typeof option === 'string' && option.split(',').includes(`name=${name}`),
+    )
+  const rootless = hasOption('rootless') || libpod?.security?.rootless === true
+  const selinux = hasOption('selinux') || libpod?.security?.selinuxEnabled === true
+  const backend = stringFact(libpod?.networkBackend)
+  const serverKernel = stringFact(info?.KernelVersion) || stringFact(version.KernelVersion)
+  const hostKernel = release()
+  const builder = podman
+    ? { kind: 'buildah', rootless }
+    : ping['builder-version'] === undefined
+      ? { kind: 'unreported' }
+      : ping['builder-version'].trim() === '2'
+        ? { kind: 'buildkit', rootless }
+        : { kind: 'classic' }
+  return {
+    engine: podman ? 'podman' : 'docker',
+    serverVersion: stringFact(version.Version),
+    apiVersion: stringFact(version.ApiVersion),
+    rootless,
+    usernsRemap: hasOption('userns'),
+    vm: {
+      backed: ctx.platform !== 'linux' || serverKernel !== hostKernel,
+      operatingSystem: stringFact(info?.OperatingSystem),
+      serverKernel,
+      hostKernel,
+      hostPlatform: ctx.platform,
+    },
+    selinux: { enabled: selinux, scratchMountLabel: selinux ? 'Z' : 'none' },
+    builder,
+    network: podman ? { kind: 'podman', backend } : { kind: 'docker_bridge' },
+    labBridgeIpv4: podman && backend === 'netavark' ? 'omit_inhibit_ipv4' : 'inhibit_ipv4',
+  }
+}
+
+async function doctorRuntimeProfile(ctx) {
+  const allowLocalLab = ctx.env.KOVO_ALLOW_LOCAL_LAB === '1'
+  const controller = new AbortController()
+  let timer
+  try {
+    const endpoint = await dockerEndpoint(ctx)
+    const socketPath = /^unix:\/\/(\/[^/?#\0\r\n][^?#\0\r\n]*)$/.exec(endpoint)?.[1]
+    if (!socketPath) {
+      const url = URL.canParse(endpoint) ? new URL(endpoint) : null
+      const proxy =
+        url?.hostname.toLowerCase() === 'docker-proxy' && /^(?:tcp|https?):$/.test(url.protocol)
+      const plaintext = /^(?:tcp|http):\/\//i.test(endpoint)
+      return {
+        status: 'refused',
+        allowLocalLab,
+        code: proxy
+          ? 'LAB_REQUIRES_HOST_DOCKER'
+          : plaintext
+            ? 'PLAINTEXT_TCP_ENGINE'
+            : 'UNSUPPORTED_ENGINE_ENDPOINT',
+        detail: proxy
+          ? 'The compose docker-proxy does not allow local-lab network, volume or build operations.'
+          : plaintext
+            ? 'Plaintext TCP engine endpoints are unauthenticated.'
+            : 'This engine endpoint has no local Unix socket.',
+        hint: 'Use a local engine Unix socket to inspect the runtime profile.',
+      }
+    }
+    timer = setTimeout(() => controller.abort(), ENGINE_PROFILE_TIMEOUT_MS)
+    const profile = await engineProfile(ctx, socketPath, controller.signal)
+    return { status: 'profiled', allowLocalLab, socketPath, profile }
+  } catch (error) {
+    const timeout = controller.signal.aborted
+    return {
+      status: timeout ? 'timeout' : 'unavailable',
+      allowLocalLab,
+      detail: timeout
+        ? `The engine socket did not answer within ${ENGINE_PROFILE_TIMEOUT_MS} ms.`
+        : error.message,
+      hint: 'Check that the local engine is running and its socket is reachable.',
+    }
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
+  }
+}
+
 function stackFilesCheck(home, paths) {
   const haveCompose = existsSync(paths.compose)
   const haveSeccomp = existsSync(paths.seccomp)
@@ -158,6 +316,7 @@ export async function runDoctor(ctx, flags) {
   })
   const conn = flags.url ? { url: flags.url, origin: flags.url } : { url: config.url, origin: config.origin }
 
+  const runtimeProfileP = timed(ctx, () => doctorRuntimeProfile(ctx))
   const checks = await Promise.all([
     // 1. Node.js runtime
     timed(ctx, async () => {
@@ -251,11 +410,19 @@ export async function runDoctor(ctx, flags) {
     }),
   ])
 
+  const runtimeProfile = await runtimeProfileP
   const ok = checks.every(c => !c.required || c.status !== FAIL)
   if (flags.json) {
-    ctx.out(JSON.stringify({ ok, dir: home, checks }, null, 2))
+    ctx.out(JSON.stringify({ ok, dir: home, checks, runtimeProfile }, null, 2))
   } else {
     ctx.out(table(checks.map(c => [c.status, c.title, c.detail]), ['STATUS', 'CHECK', 'DETAIL']))
+    if (runtimeProfile.status === 'profiled') {
+      const { engine, serverVersion, rootless, builder, network } = runtimeProfile.profile
+      const networkName = network.kind === 'podman' ? network.backend || 'unreported' : 'bridge'
+      ctx.out(`Container runtime: ${engine} ${serverVersion}, ${rootless ? 'rootless' : 'rootful'}, ${builder.kind}, ${networkName}`)
+    } else {
+      ctx.out(`tip: ${runtimeProfile.detail} ${runtimeProfile.hint}`)
+    }
     const hints = checks.filter(c => c.status !== PASS && c.hint)
     if (hints.length) {
       ctx.out('')
