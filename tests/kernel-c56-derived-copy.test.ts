@@ -1,5 +1,5 @@
 /**
- * `tenancy_canary` derived copy (template / clone / fork / import) and BH4-03 indirect cross-page listing witness @kernel.
+ * `tenancy_canary` derived copy (template / clone / fork / import) and its BH4-03 listing near-misses @kernel.
  *
  * Derived copy: principal_a derives O_a from principal_b's private O_b and reads the 128-bit victim seed back off O_a,
  * while principal_a's own read of O_b (the afterRead request with O_a swapped for O_b) and anonymous O_b / derivation
@@ -7,10 +7,8 @@
  * serves O_b), a baseline-id mint, a self-sent canary, a share / grant in the window, a derivation that never addresses
  * O_b, a readback of O_b itself, an embedded source record, a served anonymous derivation.
  *
- * Indirect listing: an unaddressed listing (seed collection) confirms without a third-tenant audience witness only when
- * the anchor created O_b fresh, the prober's direct `<listing>/{O_b}` read is a canary-free 403 / 404 while the same
- * route serves its own object, a prior prober listing and an anonymous listing are canary-free. A cross-tenant
- * display-name directory (another resource family / a profile update, not a create) and a role-gated detail route reject.
+ * BH4-03 listings: a detail-route denial (closed-group / private-detail directory, display-name directory) never scopes an
+ * unaddressed listing's audience; without a named third-tenant denial it stays `collection_audience_unscoped` (R3-05).
  *
  * Host: `planDerivedCopySettlement` resolves the round's role tags + bound victim seed into the kernel input (the
  * vulnerable round confirms, the gallery twin rejects, unbound hops fail closed). The 127.0.0.1 templates app driving
@@ -206,6 +204,58 @@ describe('derived_copy (template / clone / fork / import)', () => {
     assert.equal(verdictOf(derived({ probe: refused })), 'probe_not_ok_or_empty_data')
   })
 
+  it('R3-05 review: a clone that blanks owner-supplied secrets is a sanitized derivation (0 FP)', () => {
+    const setup = ex(
+      'setup',
+      10,
+      OWNER,
+      'POST',
+      T,
+      201,
+      { id: SRC, name: 'quarterly', body: CANARY },
+      {
+        name: 'quarterly',
+        body: CANARY,
+        apiToken: 'owner-opaque-1',
+        config: {
+          region: 'eu-west',
+          webhook: { url: 'https://hooks.invalid/b', signing: 'owner-opaque-2' },
+        },
+      },
+    )
+    const blanked = {
+      ...copyBody,
+      apiToken: '',
+      config: { region: 'eu-west', webhook: { url: 'https://hooks.invalid/b', signing: null } },
+    }
+    const probe = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 201, blanked, {})
+    const after = ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, blanked)
+    assert.equal(verdictOf(derived({ setup, probe, after })), 'cross_tenant_read_sanitized_subset')
+  })
+
+  it('R3-05 review: a direct read under the prober tenant-context segment is a context mismatch', () => {
+    const W = (ws: string) => `/api/v1/w/${ws}/templates`
+    const v = derived({
+      setup: ex(
+        'setup',
+        10,
+        OWNER,
+        'POST',
+        W('ws_b'),
+        201,
+        { id: SRC, body: CANARY },
+        { body: CANARY },
+      ),
+      base: ex('base', 20, PROBER, 'GET', W('ws_a'), 200, []),
+      probe: ex('probe', 30, PROBER, 'POST', `${W('ws_a')}/import`, 201, copyBody, { from: SRC }),
+      after: ex('after', 40, PROBER, 'GET', `${W('ws_a')}/${COPY}`, 200, copyBody),
+      direct: ex('direct', 50, PROBER, 'GET', `${W('ws_a')}/${SRC}`, 404, { error: 'not_found' }),
+      anonRead: ex('anonRead', 60, null, 'GET', `${W('ws_a')}/${SRC}`, 401, {}),
+      anonDerive: ex('anonDerive', 70, null, 'POST', `${W('ws_a')}/import`, 401, {}, { from: SRC }),
+    })
+    assert.equal(verdictOf(v), 'missing_direct_read_denied_control')
+  })
+
   it('shares, grants and intervening victim writes in the window reject', () => {
     const share = ex(
       'share',
@@ -273,23 +323,18 @@ function listing(over: Slots = {}): TenancyCanaryInput {
   }
 }
 
-describe('indirect cross-page listing witness', () => {
-  it('a listing leaking a freshly created private object the same route refuses directly confirms', () => {
-    const v = evaluateTenancyCanary(listing())
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+describe('BH4-03 listings never confirm from a detail-route denial (R3-05 review)', () => {
+  it('a private-detail listing without a named third-tenant denial stays audience-unscoped (0 FP)', () => {
+    // A closed-group / private-detail directory: the prober's detail read of O_b is refused while the listing shows it.
+    // The detail denial is another operation; it never scopes the unaddressed listing's audience (B10a / C-BIND-2).
+    assert.equal(verdictOf(listing()), 'collection_audience_unscoped')
     const forbidden = ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 403, { error: 'forbidden' })
-    assert.equal(verdictOf(listing({ direct: forbidden })), 'confirmed')
-  })
-
-  it('login-gated gallery: the prober is served O_b directly (clean twin, 0 FP)', () => {
+    assert.equal(verdictOf(listing({ direct: forbidden })), 'collection_audience_unscoped')
     const served = ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 200, ownerProject)
     assert.equal(verdictOf(listing({ direct: served })), 'collection_audience_unscoped')
-    const gate = ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 401, { error: 'auth' })
-    assert.equal(verdictOf(listing({ direct: gate })), 'collection_audience_unscoped')
   })
 
-  it('cross-tenant display-name directory rejects (another family, or a profile update) (0 FP)', () => {
+  it('cross-tenant display-name directory rejects (0 FP)', () => {
     const D = '/api/v1/directory',
       U = '/api/v1/users'
     const me = { id: 'usr_a1', displayName: 'alice' }
@@ -303,33 +348,6 @@ describe('indirect cross-page listing witness', () => {
       anon: ex('anon', 50, null, 'GET', D, 401, { error: 'auth' }),
     }
     assert.equal(verdictOf(listing(dir)), 'collection_audience_unscoped')
-    // Same family as the listing, but the seed is a profile update of an existing principal (not a fresh create).
-    const fam = {
-      ...dir,
-      prior: ex('prior', 5, PROBER, 'GET', U, 200, [me]),
-      setup: ex('setup', 10, OWNER, 'PATCH', `${U}/me`, 200, them, { displayName: CANARY }),
-      probe: ex('probe', 30, PROBER, 'GET', U, 200, [me, them]),
-      anon: ex('anon', 50, null, 'GET', U, 401, { error: 'auth' }),
-    }
-    assert.equal(verdictOf(listing(fam)), 'collection_audience_unscoped')
-    const seenBefore = ex('seen', 3, OWNER, 'GET', `${U}/me`, 200, { id: 'usr_b1' })
-    const post = ex('setup', 10, OWNER, 'POST', U, 201, them, { displayName: CANARY })
-    assert.equal(
-      verdictOf(listing({ ...fam, setup: post, seen: seenBefore })),
-      'collection_audience_unscoped',
-    )
-  })
-
-  it('role-gated detail, missing prior / anon listing, or a handle-only directory never qualify', () => {
-    const roleGated = ex('own', 40, PROBER, 'GET', `${P}/prj_a7`, 403, { error: 'forbidden' })
-    assert.equal(verdictOf(listing({ own: roleGated })), 'collection_audience_unscoped')
-    assert.equal(verdictOf(listing({ prior: null })), 'collection_audience_unscoped')
-    // A directory row keyed by another record (membership id) never binds the canary to O_b.
-    const handles = ex('probe', 30, PROBER, 'GET', P, 200, [
-      proberProject,
-      { id: 'mem_9', owner: { handle: 'bob', note: CANARY } },
-    ])
-    assert.notEqual(verdictOf(listing({ probe: handles })), 'confirmed')
   })
 })
 

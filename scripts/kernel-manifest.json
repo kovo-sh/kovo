@@ -1368,8 +1368,7 @@
         "export_signature"
       ],
       "matchedExports": [
-        "assessDerivedCopy",
-        "assessIndirectPageWitness"
+        "assessDerivedCopy"
       ],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"

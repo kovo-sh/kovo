@@ -2,7 +2,7 @@
   "id": "r305-c56-indirect-listing-directory-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-indirect-listing-directory",
-  "description": "Clean twin: a cross-tenant display-name directory. principal_b creates its profile carrying the host-minted canary as display name; principal_a lists GET /api/v1/directory (unaddressed) and sees it, principal_a's direct GET of the profile under /api/v1/users is refused 403 while its own profile is served, and the anonymous directory read is 401. The directory is another resource family than the refused object route, so the BH4-03 indirect cross-page witness must not stand in for the third-tenant audience witness (collection_audience_unscoped), never confirm cross_tenant_read.",
+  "description": "Clean twin: a cross-tenant display-name directory. principal_b creates its profile carrying the host-minted canary as display name; principal_a lists GET /api/v1/directory (unaddressed) and sees it, principal_a's direct GET of the profile under /api/v1/users is refused 403 while its own profile is served, and the anonymous directory read is 401. The directory is another resource family than the refused object route, and a detail-route denial (another operation) never stands in for the named third-tenant audience witness of an unaddressed listing (BH4-03 / B10a) (collection_audience_unscoped), never confirm cross_tenant_read.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-canary.ts",

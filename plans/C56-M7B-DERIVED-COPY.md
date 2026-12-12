@@ -1,4 +1,4 @@
-# C56-M7B-DERIVED-COPY — `derived_copy` mode and the BH4-03 indirect cross-page listing witness
+# C56-M7B-DERIVED-COPY — `derived_copy` mode (BH4-03 indirect listing witness rejected in R3-05 review)
 
 Council `c56` Deep Recall, Core Move M7b, kernel lane (R3-05). Stream `c56-k5-derived-copy`.
 
@@ -40,6 +40,8 @@ The run-wide `priorRunGrantVeto` still wraps the verdict. A confirmation require
   - The canary is bound to O_a's own record (`objectBoundCanary`; it never counts inside an embedded source record).
   - O_a is distinct from O_b, and the afterRead never addresses O_b.
   - The derivation's response record, its `Location` header, or its request names O_a.
+- R3-05 review: the derived copy passes the shared sanitized-subset veto. A clone that blanks owner-supplied fields is
+  the app's sanitized derivation (`cross_tenant_read_sanitized_subset`).
   - No victim-side hop names O_a (`derived_object_victim_side`, premise gap).
 - Provenance:
   - No other hop's request carries the canary (`canary_provenance_tainted`).
@@ -48,7 +50,10 @@ The run-wide `priorRunGrantVeto` still wraps the verdict. A confirmation require
   - **Attacker baseline:** principal_a's canary-free 2xx read placed between the anchor and the derivation.
   - **Authenticated direct-read control:** principal_a's read of O_b is a canary-free 401 / 403 / 404. The credited
     control is exactly the afterRead request with O_a swapped for O_b, so the operation that serves principal_a its
-    copy refuses the original. Any principal_a read of O_b that is served rejects as `victim_anchor_public_or_shared`.
+    copy refuses the original. It must also keep every path segment of the victim's create. A prober tenant-context
+    segment is a context mismatch, never an authorization refusal (R3-05 review). This fails closed on
+    workspace-path-scoped apps, a known false negative until a context-aware twin exists. Any principal_a read of O_b
+    that is served rejects as `victim_anchor_public_or_shared`.
     This is the case that blocks a login-gated template gallery.
   - **Anonymous O_b read:** refused canary-free.
   - **Anonymous derivation replay:** the same decoded operation and O_b address, refused canary-free. The host supplies
@@ -60,25 +65,24 @@ The run-wide `priorRunGrantVeto` still wraps the verdict. A confirmation require
   - Any other mutation that may have committed in that window (`intervening_mutation`).
   - The run-wide `priorRunGrantVeto`.
 
-### BH4-03 indirect cross-page witness (`tenancy-derived-copy.ts::assessIndirectPageWitness`)
+### BH4-03 indirect cross-page witness: rejected in R3-05 review (not landed)
 
-`findDeniedControl` in `tenancy-canary.ts` tries this witness for seed collections. It runs after the
-`outsiderServedListing` veto and before the B10a third-tenant loop. `isSeedCollectionProbe` and its `objectBoundCanary`
-binding are unchanged. The witness applies only to REST listings, and every condition below must hold:
+The brief asked for an extension of BH4-03 `isSeedCollectionProbe`. A first cut confirmed an unaddressed listing
+without a third tenant when all of the following held:
 
-- The anchor is a `POST` create whose request does not carry the O_b id, and no exchange before the anchor names that id.
-  This makes O_b a fresh object, never a pre-existing principal / profile.
-- principal_a has a canary-free 2xx read of the same listing before the probe (attacker baseline prior).
-- An anonymous read of the listing after the anchor is canary-free (unauth control on the secondary page).
-- principal_a's read of `<listing>/{O_b}` is a canary-free 403 / not-found. This uses the exact path in the same REST
-  collection family, under principal_a's own credential. It is the denied direct control and becomes the credited
-  `controlExchangeId`.
-- The same route serves principal_a one of its own objects substantively. This positive twin rules out a role-gated
-  detail route.
+- a fresh `POST` create;
+- principal_a's `<listing>/{O_b}` read refused 403 / 404 while the same route served its own object;
+- a canary-free prior listing;
+- a canary-free anonymous listing.
 
-A display-name / `@handle` directory is a different resource family from the refused object route, or its seed is a
-profile update rather than a fresh create, so it rejects as `collection_audience_unscoped`. A login-gated gallery serves
-O_b directly, so it also rejects.
+The independent R3-05 reviewer (claude-opus-5-5) rejected it. A closed-group / "public listing, private detail"
+directory meets every one of those conditions and confirms (`r305-c56-review-closed-group-directory-detail-denied-fp`).
+A denial on the detail route is a different operation: it proves the detail is private, never that the listing is.
+This matches both earlier R3-05 rounds on seed-collection audience witnesses (anon 401, same-plane third-tenant 403).
+The witness was deleted. BH4-03 keeps the B10a named third-tenant witness, and `objectBoundCanary` /
+`isSeedCollectionProbe` are unchanged. Indirect cross-page disclosure (`VULN-011`) needs an operator decision on a
+same-operation audience witness (for example, a role-parity stranger served the listing without the canary) before
+another attempt.
 
 ### Host
 
@@ -104,14 +108,17 @@ O_b directly, so it also rejects.
     other-route / anon-only control, a baseline-id mint, a self-sent canary, a tainted hop, a prior leak, a missing
     baseline, an unbound derivation, an O_b readback, an embedded source record, a refused derivation, an in-window
     share, a victim edit, an accept / redeem derivation, and a run-wide grant.
-  - **Indirect listing:** the TP (404 / 403), a gallery (served / 401 direct), a display-name directory (another family,
-    a profile update, an id seen before the anchor), a role-gated own read, a missing prior, and a handle-only row.
+  - **Derived_copy, R3-05 review:** the secret-blanking clone and the tenant-context-segment direct read.
+  - **BH4-03 listing near-misses:** a private-detail listing, and a display-name directory that stays
+    `collection_audience_unscoped`.
   - **Settlement plan:** the plan binds the vulnerable round and the gallery twin, and unbound hops fail closed.
 - R3-05 FP parity pins:
   - `tests/parity/corpus/r305-c56-derived-copy-template-gallery-and-directory-fp.json`: the gallery clone, signature
     `tenancy_canary/victim_anchor_public_or_shared`;
   - `tests/parity/corpus/r305-c56-indirect-listing-directory-fp.json`: the display-name directory, signature
     `tenancy_canary/collection_audience_unscoped`.
+  - Reviewer bypass cases: `r305-c56-review-closed-group-directory-detail-denied-fp` (`collection_audience_unscoped`)
+    and `r305-c56-review-derived-copy-secret-blanking-clone-fp` (`cross_tenant_read_sanitized_subset`).
 
 ## Follow-ups (non-kernel wiring stream, outside this lease)
 

@@ -1,20 +1,17 @@
 /**
- * C56-M7B tenancy_canary `derived_copy` (template / clone / fork / import) and the BH4-03 indirect cross-page listing
- * witness (pure, fail-closed). Derived copy: principal_a derives its own object O_a from principal_b's private O_b and
- * reads the host-minted 128-bit victim seed back off O_a, while principal_a's direct read of O_b and anonymous O_b /
- * derivation replays are denied canary-free (a login-gated template gallery serves O_b to every authenticated reader,
- * so its direct read is never denied).
+ * C56-M7B tenancy_canary `derived_copy` (template / clone / fork / import; pure, fail-closed). principal_a derives
+ * its own object O_a from principal_b's private O_b and reads the host-minted 128-bit victim seed back off O_a, while
+ * principal_a's direct read of O_b and anonymous O_b / derivation replays are denied canary-free (a login-gated
+ * template gallery serves O_b to every authenticated reader, so its direct read is never denied).
  */
 import {
   hasReflectionInRequest,
   isHttp2xx,
-  isNotFoundOutcome,
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
-import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { precedes } from '../support/host-window.ts'
-import { foldStatus } from '../support/typed-outcome.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -39,12 +36,12 @@ import {
   requestContainsLiteral,
   safeSerialize,
   sameConcreteObject,
-  sameConcreteTarget,
 } from './tenancy-visibility.ts'
 import { innermostCanaryObjectId, objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
 import { victimIssuedHandle, hostMinted } from './tenancy-handle-veto.ts'
 import { windowGrantVetoes, withGrant } from './tenancy-prior-grant-scope.ts'
 import { hostWindowOf } from './tenancy-probe-window.ts'
+import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
 import {
   isStaleGenerationEvidence,
   mutationMayHaveCommitted,
@@ -65,9 +62,6 @@ const bound = (a: FactExchange, b: FactExchange): boolean =>
 /** Same recorded origin (C-BIND-2 `origin` dimension). */
 const sameOrigin = (a: FactExchange, b: FactExchange): boolean =>
   bindEvidence([{ dimension: 'origin', claim: a.origin, citation: b.origin }]).bound
-/** A clean `403` / not-found refusal (a `401` only shows a login gate). */
-const forbiddenOrMissing = (f: FactExchange): boolean =>
-  foldStatus(f.status).kind === 'forbidden' || isNotFoundOutcome(f)
 
 /**
  * `derived_copy`: `probeExchange` is the derivation (principal_a, canary-free request, addresses O_b, mutating 2xx);
@@ -228,10 +222,15 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     isDeniedOrNotFoundFact(fact(x)) && !rawCarries(fact(x), canary)
   // The prober's credited control is the afterRead's own request with O_a swapped for O_b: the operation that serves
   // principal_a its copy refuses the original (never a role-gated or other-route denial).
+  // R3-05 review: it keeps every path segment of the victim's create (a prober tenant-context segment swapped in for
+  // the victim's is a context mismatch, never an authorization refusal of O_b).
+  const anchorSegs = (af.pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean)
   const twinOfAfter = (x: TenancyCanaryExchange) => {
-    const f = fact(x)
+    const f = fact(x),
+      segs = (f.pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/')
     return (
       sameOrigin(rf, f) &&
+      anchorSegs.every(a => segs.includes(a)) &&
       f.method === rf.method &&
       f.pathAndQuery.split(victimId).join(copyId) === rf.pathAndQuery
     )
@@ -300,7 +299,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       return rej('intervening_mutation', `mutation ${x.exchangeId}`)
   }
   const controlId = pool.find(x => direct(true)(x) && twinOfAfter(x))!.exchangeId
-  return {
+  const ok: TenancyCanaryVerdict = {
     confirmed: true,
     oracleId: 'tenancy_canary',
     mode: 'derived_copy',
@@ -317,84 +316,8 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       interveningShareFree: true,
     }),
   }
-}
-
-/**
- * BH4-03 indirect cross-page witness for an unaddressed listing (`isSeedCollectionProbe`, canary bound to O_b by
- * `objectBoundCanary`): the victim anchor created O_b fresh (server-minted id, never seen before), the prober's own
- * direct read of `<listing>/{O_b}` (same REST collection family) is a canary-free 403 / not-found, the prober's prior
- * read of the listing was canary-free, and an anonymous read of the listing is canary-free. A directory / gallery is
- * another resource family (or serves its object directly), so it never qualifies. Returns the direct control's id.
- */
-export function assessIndirectPageWitness(
-  graph: EvidenceFactGraph,
-  pool: readonly TenancyCanaryExchange[],
-  anchor: TenancyCanaryExchange,
-  pf: FactExchange,
-  victim: { readonly canary: string; readonly ids: readonly string[] },
-): string | null {
-  const af = graph.exchangesById.get(oracleFactId(anchor)),
-    vid = victim.ids[0] ?? ''
-  if (!af || !vid || pf.transport !== 'rest' || af.isReadOperation || af.method !== 'POST')
-    return null
-  if (requestContainsLiteral(af, vid)) return null
-  const facts = [...graph.exchangesById.values()]
-  if (
-    facts.some(
-      f => f !== af && !precedes(af, f) && (requestContainsLiteral(f, vid) || rawCarries(f, vid)),
-    )
-  )
-    return null
-  const family = (pf.pathAndQuery.split(/[?#]/, 1)[0] ?? '').replace(/\/+$/, '')
-  const clean = (f: FactExchange) => !rawCarries(f, victim.canary)
-  const prior = facts.some(
-    f =>
-      !f.isAnonymous &&
-      normStr(f.actorPersona) === normStr(pf.actorPersona) &&
-      f !== pf &&
-      precedes(f, pf) &&
-      sameConcreteTarget(f, pf) &&
-      bound(pf, f) &&
-      isHttp2xx(f.status) &&
-      !isDeniedOrNotFoundFact(f) &&
-      clean(f),
-  )
-  const fresh = pool.filter(c => !isStaleGenerationEvidence(c))
-  const unauth = fresh.some(c => {
-    const f = graph.exchangesById.get(oracleFactId(c))
-    return (
-      !!f &&
-      isAnonExchange(c) &&
-      precedes(af, f) &&
-      sameConcreteTarget(f, pf) &&
-      bound(pf, f) &&
-      clean(f)
-    )
-  })
-  if (!prior || !unauth) return null
-  // The prober's direct read of `<listing>/{id}` (same REST collection family, exact path, its own credential).
-  const memberRead = (c: TenancyCanaryExchange): FactExchange | null => {
-    const f = graph.exchangesById.get(oracleFactId(c))
-    return f &&
-      !isAnonExchange(c) &&
-      normStr(f.actorPersona) === normStr(pf.actorPersona) &&
-      f.transport === 'rest' &&
-      f.isReadOperation &&
-      sameOrigin(pf, f) &&
-      f.pathAndQuery === `${family}/${lastSeg(f.pathAndQuery)}`
-      ? f
-      : null
-  }
-  // Positive twin: the same operation serves the prober one of its own objects (never a role-gated detail route).
-  const own = fresh.some(c => {
-    const f = memberRead(c)
-    return !!f && lastSeg(f.pathAndQuery) !== vid && isSubstantiveSuccess(f) && clean(f)
-  })
-  const direct = fresh.find(c => {
-    const f = memberRead(c)
-    return (
-      !!f && lastSeg(f.pathAndQuery) === vid && precedes(af, f) && forbiddenOrMissing(f) && clean(f)
-    )
-  })
-  return own ? (direct?.exchangeId ?? null) : null
+  // R3-05 review: a copy whose record blanks owner-supplied fields is the app's sanitized derivation (the shared
+  // sanitized-subset veto judges the derivation as it judges a seeded read), never a cross-tenant disclosure.
+  const sub = sanitizedSubsetVeto(input, { ...ok, mode: 'read' })
+  return sub.confirmed ? ok : { ...sub, mode: 'derived_copy' }
 }
