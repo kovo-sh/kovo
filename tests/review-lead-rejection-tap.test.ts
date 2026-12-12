@@ -161,10 +161,18 @@ test('refuted / glue / no-witness rejections never persist a lead (refuted poiso
     reasonCode: 'missing_role_restriction_premise',
     exchangeIds: ['prb'],
   })
+  // An unregistered code is inconclusive (bh-proof-9499a8723-12): a hard drop that never poisons the key.
   tap.observe({
     family: 'privilege_escalation',
     oracle: 'x',
     reasonCode: 'some_unknown_kernel_code',
+    exchangeIds: ['prb'],
+  })
+  assert.equal(graph.trace.get('seam.lead.refuted'), 0)
+  tap.observe({
+    family: 'privilege_escalation',
+    oracle: 'x',
+    reasonCode: 'public_operation_veto',
     exchangeIds: ['prb'],
   })
   assert.ok(graph.trace.get('seam.lead.refuted') > 0)

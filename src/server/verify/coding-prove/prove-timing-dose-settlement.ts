@@ -11,6 +11,7 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { timingDoseBaselineCarrier, timingDoseTrials } from '../inline/timing-dose-carriers.ts'
+import type { TimingDoseSettlementRejectCode } from '../leads/reject-codes/timing-dose.ts'
 import { mintTimingDoseHandle, nonAuthzMintLedgerOf } from './prove-host-mints.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -49,7 +50,11 @@ export async function settleTimingDose(
   replay: ProveReplayExchange,
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const reject = (reasonCode: string, path = pathTemplate): RoundExecutionResult => ({
+  // Closed union: a pre-kernel reject code not registered in `reject-codes/timing-dose.ts` is a compile error.
+  const reject = (
+    reasonCode: TimingDoseSettlementRejectCode,
+    path = pathTemplate,
+  ): RoundExecutionResult => ({
     confirmed: false,
     pathTemplate: path,
     failedStage: 'timing_dose',

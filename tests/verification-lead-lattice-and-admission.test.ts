@@ -101,7 +101,7 @@ function kernelOracleRejectLiterals(): Map<string, string> {
   return out
 }
 
-test('lattice is total over every kernel oracle reject literal; unknown codes fail closed to refuted', () => {
+test('lattice is total over every kernel oracle reject literal; unknown codes fail safe to inconclusive', () => {
   const literals = kernelOracleRejectLiterals()
   assert.ok(literals.size > 300, `extractor found only ${literals.size} literals`)
   const unclassified = [...literals]
@@ -120,9 +120,12 @@ test('lattice is total over every kernel oracle reject literal; unknown codes fa
     '__proto__',
     'toString',
   ]) {
-    assert.equal(classifyKernelRejectCode(code), 'refuted', JSON.stringify(code))
+    // bh-proof-9499a8723-12: an unregistered code is never judged, so it is never a refutation (a hard drop that cannot
+    // poison the escrow); `'refuted'` needs an explicit refuted-table entry.
+    assert.equal(classifyKernelRejectCode(code), 'inconclusive', JSON.stringify(code))
   }
-  assert.equal(classifyKernelRejectCode(42 as unknown as string), 'refuted')
+  assert.equal(classifyKernelRejectCode(42 as unknown as string), 'inconclusive')
+  assert.equal(classifyKernelRejectCode('public_operation_veto'), 'refuted')
   assert.equal(classifyKernelRejectCode('preflight_anything'), 'glue')
   assert.equal(classifyKernelRejectCode('missing_role_restriction_premise'), 'premise_gap')
   assert.equal(classifyKernelRejectCode('missing_privileged_control'), 'flash_suppliable')
@@ -487,6 +490,8 @@ test('hard drops: flash-suppliable, glue, integrity, refuted, bare shared anchor
     ['transcript_integrity_failed', 'integrity'],
     ['public_operation_veto', 'refuted'],
     ['victim_anchor_public_or_shared', 'refuted'],
+    ['definitely_not_a_kernel_code', 'inconclusive'],
+    ['missing_timing_dose_mint', 'inconclusive'],
   ] as const) {
     const d = admit(
       candidate({
@@ -655,6 +660,15 @@ test('escrow: silent collection, 1-per-key dedup, confirmed suppression, exculpa
     poisonEvents.map(e => e.type),
     ['v9.lead.refuted'],
   )
+
+  // bh-proof-9499a8723-12: a host evidence gap (registered or not) on the same key never poisons the escrow.
+  const gapEvents: ReviewLeadEscrowEvent[] = []
+  const gapped = createReviewLeadEscrow({ onEvent: e => gapEvents.push(e) })
+  gapped.observeRejection({ ...good, reasonCode: 'missing_timing_dose_mint' })
+  gapped.observeRejection({ ...good, reasonCode: 'definitely_not_a_kernel_code' })
+  gapped.observeRejection(good)
+  assert.equal(gapped.flush().length, 1)
+  assert.equal(gapEvents.filter(e => e.type === 'v9.lead.refuted').length, 0)
 
   const capped: ReviewLeadEscrowEvent[] = []
   const ceiling = createReviewLeadEscrow({ maxLeads: 1, onEvent: e => capped.push(e) })

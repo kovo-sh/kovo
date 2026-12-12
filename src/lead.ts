@@ -12,8 +12,17 @@ export type LeadAdmitClass =
   | 'unseedable_custody'
   | 'safety_blocked_destructive'
   | 'taxonomy_unclassified'
-/** Closed classification of every kernel / host reject code (unknown codes fail closed to `refuted`). */
-export type LeadRejectClass = 'refuted' | 'integrity' | 'glue' | 'flash_suppliable' | LeadAdmitClass
+/**
+ * Closed classification of every kernel / host reject code. `inconclusive` is the fail-safe class of an unregistered /
+ * unknown code (and of registered host evidence-gap codes): never a lead, and never a refutation that poisons one.
+ */
+export type LeadRejectClass =
+  | 'refuted'
+  | 'inconclusive'
+  | 'integrity'
+  | 'glue'
+  | 'flash_suppliable'
+  | LeadAdmitClass
 /** Independent host witnesses (P* = premise gap, W* = custody / safety-blocked / CWE-306 unauthenticated exposure). */
 export type LeadWitnessKind =
   | 'P1_lower_role_denied'
