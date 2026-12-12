@@ -13,7 +13,8 @@
  *   3. spawn   detached `node scripts/kovo-dispatch.mjs ... --model opus --pool auto --auto-merge --auto-repair 1`
  *              (+ `--allow-kernel --kernel-review` for a scripts/kernel-manifest.json file; R3-05 stays mandatory),
  *              output to `<state>/merge-logs/post-merge-p0-dispatch-<id>.log`. Started = the dispatcher's
- *              `[kovo-dispatch] start` marker or exit 0; the claim then moves to the dispatcher pid (`p0_dispatched`).
+ *              `[kovo-dispatch] start` marker written by THIS attempt (bytes past the log size at spawn; the log
+ *              is append-only across attempts) or exit 0; the claim then moves to the dispatcher pid (`p0_dispatched`).
  *   4. fail    any brief-lint / kernel-manifest / spawn / non-zero exit / missing start marker failure releases the
  *              claim, ledgers `p0_dispatch_error` and appends `POST_MERGE_P0_UNOWNED id=<id> reason=...` to
  *              `<state>/merge-logs/post-merge-p0.log`.
@@ -31,13 +32,16 @@
  * Deferral (AGENTS.md rule 6: findings folded into a structural ticket): `<state>/post-merge-p0-defer.json`
  * `{ "rules": [{ "ticket", "pathPrefixes": [...], "reason", "until"? }] }`. An open P0 whose repo-relative file starts
  * with a live rule's prefix is never claimed or dispatched: `p0_deferred` is ledgered once per id + ticket and
- * `POST_MERGE_P0_DEFERRED` printed. The finding stays OPEN (still blocks `--fail-on-open`). Absent file = no rules; a
+ * `POST_MERGE_P0_DEFERRED` printed. The finding stays OPEN (still blocks `--fail-on-open`). Once no live rule covers a
+ * deferred P0 (rule expired or removed), `p0_deferral_lifted` is ledgered before ownership is evaluated, so an
+ * already-owned fix-forward stops being superseded even though no new `p0_claimed` follows. Absent file = no rules; a
  * malformed file fails closed to no rules with one warning; a rule past its `until` does not apply.
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   closeSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -291,20 +295,28 @@ function branchProgressed(repo: string, stream: string, head: string): boolean {
   return r.status === 0 && Number(r.stdout.trim()) > 0
 }
 
-function logTail(logFile: string): string {
+/** The per-id dispatch log is append-only across attempts: one attempt owns only the bytes past its spawn offset. */
+interface AttemptLog {
+  file: string
+  offset: number
+}
+const readAttempt = (log: AttemptLog): string =>
+  readFileSync(log.file).subarray(log.offset).toString('utf8')
+
+function logTail(log: AttemptLog): string {
   let text = ''
   try {
-    text = readFileSync(logFile, 'utf8')
+    text = readAttempt(log)
   } catch (err) {
     return `(dispatch log unreadable: ${message(err)})`
   }
   return oneLine(redact(text.slice(-MAX_DISPATCH_LOG_TAIL_CHARS))) || '(empty dispatch log)'
 }
 
-/** Resolve once the dispatcher printed its start marker / exited 0 (ok), or failed / timed out (reason). */
+/** Resolve once THIS attempt's dispatcher printed its start marker / exited 0 (ok), or failed / timed out. */
 function awaitStart(
   child: ChildProcess,
-  logFile: string,
+  attempt: AttemptLog,
   { timeoutMs, pollMs }: { timeoutMs: number; pollMs: number },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   return new Promise(settle => {
@@ -313,7 +325,7 @@ function awaitStart(
     const checkMarker = () => {
       let text: string
       try {
-        text = readFileSync(logFile, 'utf8')
+        text = readAttempt(attempt)
       } catch (err) {
         return finish({ ok: false, reason: `dispatch log unreadable: ${message(err)}` })
       }
@@ -330,7 +342,7 @@ function awaitStart(
     child.once('exit', (code, signal) => {
       if (code === 0) return finish({ ok: true })
       const how = code === null ? `killed by ${signal}` : `exit ${code}`
-      finish({ ok: false, reason: `dispatcher ${how}: ${logTail(logFile)}` })
+      finish({ ok: false, reason: `dispatcher ${how}: ${logTail(attempt)}` })
     })
     const poll = setInterval(checkMarker, pollMs)
     const deadline = setTimeout(() => {
@@ -342,7 +354,7 @@ function awaitStart(
       }
       finish({
         ok: false,
-        reason: `no start marker within ${timeoutMs}ms${killNote}: ${logTail(logFile)}`,
+        reason: `no start marker within ${timeoutMs}ms${killNote}: ${logTail(attempt)}`,
       })
     }, timeoutMs)
   })
@@ -409,10 +421,12 @@ async function dispatchOne(
   }
   const logFile = p0DispatchLogPath(stateDir, f.id)
   let child: ChildProcess
+  let attemptLog: AttemptLog
   try {
     mkdirSync(dirname(logFile), { recursive: true })
     const fd = openSync(logFile, 'a', 0o600)
     try {
+      attemptLog = { file: logFile, offset: fstatSync(fd).size }
       child = deps.spawn(process.execPath, argv, {
         cwd: repo,
         env: ensureKovoTmpEnv(ctx.env),
@@ -425,7 +439,7 @@ async function dispatchOne(
   } catch (err) {
     return fail(`spawn error: ${message(err)}`)
   }
-  const started = await awaitStart(child, logFile, {
+  const started = await awaitStart(child, attemptLog, {
     timeoutMs: deps.startTimeoutMs,
     pollMs: deps.pollMs,
   })
@@ -553,6 +567,20 @@ function deferOne(
   }
 }
 
+/** A deferred P0 no live rule covers any more: end the deferral in the ledger before ownership is evaluated. */
+function liftDeferral(
+  f: P0Finding,
+  prior: FoldedDeferral,
+  { stateDir, say }: { stateDir: string; say: (m: string) => void },
+): void {
+  appendLedger(ledgerPath(stateDir), [
+    { kind: 'p0_deferral_lifted', id: f.id, ticket: prior.ticket, ts: nowIso() },
+  ])
+  const line = `POST_MERGE_P0_DEFERRAL_LIFTED id=${f.id} ticket=${prior.ticket} file=${f.file}`
+  appendP0Log(stateDir, line)
+  say(line)
+}
+
 /** Dispatch one fix-forward worker per still-open P0 in `findings` (sequential; per-finding failures are ledgered). */
 export async function dispatchOpenP0s(
   { repo, stateDir, findings }: { repo: string; stateDir: string; findings: readonly P0Finding[] },
@@ -580,10 +608,12 @@ export async function dispatchOpenP0s(
     const folded = foldLedger(readLedger(ledgerPath(stateDir)).records)
     if (!folded.findings.some(x => x.id === f.id && isOpenP0(x))) continue
     const rule = matchP0DeferRule(rules, f.file, Date.now())
+    const prior = folded.deferrals.get(f.id)
     if (rule) {
-      out.push(deferOne(f, rule, folded.deferrals.get(f.id), { stateDir, say: full.say }))
+      out.push(deferOne(f, rule, prior, { stateDir, say: full.say }))
       continue
     }
+    if (prior) liftDeferral(f, prior, { stateDir, say: full.say })
     const chain = { chain: p0ChainOf(f, folded.findings), recorded: folded.chains.has(f.id) }
     out.push(
       await dispatchOne(f, folded.owners.get(f.id), chain, { repo, stateDir, deps: full, env }),
