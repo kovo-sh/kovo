@@ -20,6 +20,8 @@ export const DEFAULT_ROUTE_LEASE_MAX_USES = 25
 export const DEFAULT_PREFIX_LEASE_MAX_USES = 50
 export const DEFAULT_HOST_LEASE_MAX_USES = 50
 export const MAX_APPROVAL_LEASE_USES = 500
+/** Upper bound on the operator-visible approval ids one `approve_all_pending` command may carry. */
+export const MAX_BULK_APPROVAL_IDS = 500
 
 export function defaultMaxUsesForLeaseScope(scope: ApprovalLeaseScope): number {
   if (scope === 'route') return DEFAULT_ROUTE_LEASE_MAX_USES

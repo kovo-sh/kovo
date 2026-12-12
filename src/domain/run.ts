@@ -5,6 +5,7 @@ import {
   approvalScopes,
   MAX_APPROVAL_LEASE_TTL_MS,
   MAX_APPROVAL_LEASE_USES,
+  MAX_BULK_APPROVAL_IDS,
   MIN_APPROVAL_LEASE_TTL_MS,
 } from './approval.ts'
 import {
@@ -82,7 +83,11 @@ export const runCommand = z.discriminatedUnion('action', [
     approvalPolicy: z.enum(approvalPolicies),
   }),
   commandBase.extend({ action: z.literal('approve_similar_endpoint'), approvalId: id }),
-  commandBase.extend({ action: z.literal('approve_all_pending') }),
+  // Bulk approval carries the exact ids the operator saw; the server never widens it to unseen rows.
+  commandBase.extend({
+    action: z.literal('approve_all_pending'),
+    approvalIds: z.array(id).min(1).max(MAX_BULK_APPROVAL_IDS),
+  }),
   commandBase.extend({ action: z.literal('revoke_approval_lease'), leaseId: id }),
   commandBase.extend({
     action: z.literal('extend_approval_lease'),
