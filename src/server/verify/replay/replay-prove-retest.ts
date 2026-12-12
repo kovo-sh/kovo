@@ -12,6 +12,7 @@ import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broke
 import {
   responseCredentialAttestationOf,
   responseHeaderCustodyOf,
+  responseWireRequestAttestationOf,
 } from '../../boundary/transport/broker-response-custody.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
@@ -138,6 +139,7 @@ function brokerProveSend(
         body: res.body,
         ...responseHeaderCustodyOf(res),
         ...responseCredentialAttestationOf(res),
+        ...responseWireRequestAttestationOf(req.headers, brokerReq, res),
       }
     },
     { byteBodies: true as const },

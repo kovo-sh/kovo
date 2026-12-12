@@ -27,6 +27,7 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
+import { seedHostMintLedgerFromGrant } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
@@ -110,10 +111,22 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
   const ids = new Set<string>([...(grantPersonas?.keys() ?? []), ...principals.keys()])
   for (const id of ids) if (canonicalPersonaId(id) === ANONYMOUS_PERSONA) ids.delete(id)
   const sorted = [...ids].sort()
-  const prove = sorted.map(id => {
+  // Host-attested grant seed markers per persona (grammar drops already surface at seam construction).
+  const seeds = seedHostMintLedgerFromGrant(grantPersonas).mints
+  const prove = sorted.map((id): CodingProvePersonaInfo => {
     const p = principals.get(id)
     const tenant = p && p.tenantId !== 'unresolved' ? p.tenantId : null
-    return { id, tenant, role: p?.role ?? null, authenticated: true }
+    const handle = grantPersonas?.get(id)?.handle
+    const seedMarkers = tenant
+      ? seeds.filter(m => m.ownerPersona === handle).map(m => m.canary)
+      : []
+    return {
+      id,
+      tenant,
+      role: p?.role ?? null,
+      authenticated: true,
+      ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
+    }
   })
   // Summaries keep the prove host's (tenant, role) topology so prompts can attribute every persona.
   const summaries = [
@@ -190,6 +203,7 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     body: view.bodyText ?? '',
     ...(view.headerCustody ? { headerCustody: view.headerCustody } : {}),
     ...(view.credentialFingerprint ? { credentialFingerprint: view.credentialFingerprint } : {}),
+    ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),
   }
 }
 
@@ -267,6 +281,8 @@ export function createSeamSend(
       ...(req.multipartParts !== undefined ? { multipartParts: req.multipartParts } : {}),
       ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
       ...(req.session !== undefined ? { session: req.session } : {}),
+      // `csrf: 'omit'`: no host anti-forgery token / same-origin Origin binding (a differential csrf_bypass probe).
+      ...(req.csrf === 'omit' ? { csrfMode: 'omit' as const } : {}),
       ...(anonymous ? {} : { principalId: persona }),
       ...(proveHop ? { followRedirects: follow } : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),

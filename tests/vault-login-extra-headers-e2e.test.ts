@@ -131,10 +131,11 @@ test('bundle login persona: 24 canaries intact, capture slot resolved, needles r
   const persona = grant.get('org_a_owner')!
   assert.equal(persona.extraHeaders?.['X-CSRF-Token'], CSRF)
   assert.equal(persona.extraHeaders?.Cookie, undefined, 'session Cookie shadows the extra Cookie')
+  assert.equal(persona.extraHeaders?.Authorization, undefined, 'extras never supply Authorization')
   const attached = events.filter(([kind]) => kind === 'vault.login_extra_headers.attached').at(-1)
   assert.deepEqual(
     { attached: attached?.[1].attached, deferred: attached?.[1].deferredCaptureHeaders },
-    { attached: 3, deferred: 0 },
+    { attached: 2, deferred: 0 },
   )
 
   const wire = buildPersonaHeader(persona, ORIGIN)!
@@ -158,8 +159,12 @@ test('bundle login persona: 24 canaries intact, capture slot resolved, needles r
     assert.ok(needles.has(value), 'resolved header is a needle')
 
   const ledger = seedHostMintLedgerFromGrant(grant)
-  assert.equal(ledger.length, CANARIES.length)
-  for (const record of ledger) {
+  // The appended login email is a canary marker but not a host-minted seed: reported as dropped, never seeded.
+  assert.deepEqual(ledger.dropped, [
+    { persona: 'org_a_owner', reason: 'seed_marker_not_host_minted' },
+  ])
+  assert.equal(ledger.mints.length, CANARIES.length)
+  for (const record of ledger.mints) {
     assert.ok(HOST_MARKER_RE.test(record.canary))
     assert.deepEqual([record.ownerPersona, record.ownerTenant], ['org_a_owner', 'org-a'])
   }

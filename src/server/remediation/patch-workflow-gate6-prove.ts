@@ -17,6 +17,7 @@ import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import {
   responseCredentialAttestationOf,
   responseHeaderCustodyOf,
+  responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
@@ -121,7 +122,11 @@ function brokerProveSend(
       startedAt,
     })
     const headers = { ...res.respHeaders, 'x-kovo-exchange-id': exchangeId }
-    const custody = { ...responseHeaderCustodyOf(res), ...responseCredentialAttestationOf(res) }
+    const custody = {
+      ...responseHeaderCustodyOf(res),
+      ...responseCredentialAttestationOf(res),
+      ...responseWireRequestAttestationOf(req.headers, brokerReq, res),
+    }
     return { status: res.status, headers, body: res.body, ...custody }
   }
 }

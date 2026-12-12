@@ -1,6 +1,7 @@
 /**
- * AGY-MULTI-NODE (scripts/lib/agy-node-registry.mts): the real `refresh` CLI over an ssh PATH shim (masked accounts,
- * non-secret probes only), quota-aware placement with a live-headroom tie break, strict session pins (follow-ups stay
+ * AGY-MULTI-NODE (scripts/lib/agy-node-registry.mts): the real `refresh` CLI over an ssh PATH shim (opaque `account`
+ * labels kept across refreshes, display-only masked emails, email-shaped labels refused, non-secret probes only),
+ * quota-aware placement with a live-headroom tie break, strict session pins (follow-ups stay
  * on the pinned node; an unavailable one fails closed with AGY_PINNED_NODE_UNAVAILABLE unless --agy-move-session),
  * the local fallback (a real kovo-dispatch run against a stub agy), Codex staying local, and the Gemini guardrail
  * refusing identically whichever node would run the job. Zero live LLM / ssh / network.
@@ -135,7 +136,7 @@ const writeNodes = (state: string, nodes: Partial<reg.AgyNodeRecord>[]) =>
         online: true,
         agyVersion: 'agy 1.4.2',
         signedIn: true,
-        accountLabel: null,
+        accountMasked: null,
         geminiRemainingPct: null,
         updatedAt: '2026-12-11T00:00:00.000Z',
         ...n,
@@ -143,8 +144,8 @@ const writeNodes = (state: string, nodes: Partial<reg.AgyNodeRecord>[]) =>
     }),
   )
 const READY = [
-  { node: 'kw-1', accountLabel: 'al***@example.com', geminiRemainingPct: 40 },
-  { node: 'kw-2', accountLabel: 'bo***@example.org', geminiRemainingPct: 80 },
+  { node: 'kw-1', accountMasked: 'al***@example.com', geminiRemainingPct: 40 },
+  { node: 'kw-2', accountMasked: 'bo***@example.org', geminiRemainingPct: 80 },
   { node: 'kw-3', signedIn: false },
 ]
 
@@ -186,9 +187,14 @@ describe('agy node registry: refresh probes (real CLI over an ssh shim)', () => 
     const kw1 = byNode.get('kw-1')!
     assert.equal(kw1.agyVersion, 'agy 1.4.2 build 7f3c')
     assert.equal(kw1.signedIn, true)
-    assert.equal(kw1.accountLabel, 'al***@example.com')
+    assert.equal(kw1.account, 'acct-kw-1', 'opaque default label until the operator assigns one')
+    assert.equal(kw1.accountMasked, 'al***@example.com', 'masked email is display-only')
     assert.equal(kw1.geminiRemainingPct, 40, 'tightest Gemini window')
-    assert.equal(byNode.get('kw-2')?.accountLabel, 'bo***@example.org')
+    assert.equal(byNode.get('kw-2')?.accountMasked, 'bo***@example.org')
+    assert.equal(byNode.get('local')?.account, 'acct-local')
+    for (const n of byNode.values())
+      assert.ok(!n.account.includes('@'), `${n.node} account is email-shaped`)
+    assert.ok(!('accountLabel' in kw1), 'legacy accountLabel is never emitted')
     assert.equal(byNode.get('kw-3')?.signedIn, false)
     assert.equal(byNode.get('kw-3')?.agyVersion, 'agy 1.4.2 build 7f3c')
     const disk = readFileSync(join(state, reg.AGY_NODES_FILE), 'utf8')
@@ -205,7 +211,7 @@ describe('agy node registry: refresh probes (real CLI over an ssh shim)', () => 
     const status = run([REGISTRY_CLI, 'status'], REPO_ROOT, env)
     assert.match(
       status.stdout,
-      /^kw-2\tonline=1\tagy=agy 1\.4\.2 build 7f3c\tsigned_in=1\taccount=bo\*\*\*@example\.org\tgemini_pct=80/m,
+      /^kw-2\tonline=1\tagy=agy 1\.4\.2 build 7f3c\tsigned_in=1\taccount=acct-kw-2\tmasked=bo\*\*\*@example\.org\tgemini_pct=80/m,
     )
   })
 
@@ -215,10 +221,128 @@ describe('agy node registry: refresh probes (real CLI over an ssh shim)', () => 
     assert.equal(caps.maskAccountLabel('al***@example.com'), 'al***@example.com')
     assert.equal(caps.maskAccountLabel('ya29.a0AfB_token-looking-blob'), null)
     assert.equal(caps.maskAccountLabel(''), null)
-    // A hand-edited raw email in the registry never leaves the store unmasked.
+    // A legacy (or hand-edited raw-email) accountLabel reads as the masked display field, never as `account`.
+    const [legacy] = reg.parseNodeRecords({ nodes: [{ node: 'X.1', accountLabel: 'carol@ex.io' }] })
+    assert.deepEqual([legacy.account, legacy.accountMasked], ['acct-x-1', 'ca***@ex.io'])
+  })
+
+  it('an email-shaped (or otherwise non-opaque) account label is refused fail-closed everywhere', () => {
+    const { env, state } = pool()
+    assert.equal(run([REGISTRY_CLI, 'refresh'], REPO_ROOT, env).code, 0)
+    const path = join(state, reg.AGY_NODES_FILE)
+    const before = readFileSync(path, 'utf8')
+    for (const bad of ['w@gmail.com', 'w•••@gmail.com', 'Acct-A', '-a']) {
+      const r = run([REGISTRY_CLI, 'account', 'kw-1', bad], REPO_ROOT, env)
+      assert.equal(r.code, 2, bad)
+      assert.match(r.stderr, new RegExp(`${reg.AGY_ACCOUNT_INVALID}: account kw-1`))
+      assert.ok(!r.stderr.includes('gmail'), 'the rejected value is never echoed')
+      assert.throws(() => reg.assertAgyAccount(bad, 't'), /AGY_ACCOUNT_INVALID/)
+    }
+    assert.match(
+      run([REGISTRY_CLI, 'account', 'kw-1', 'w@gmail.com'], REPO_ROOT, env).stderr,
+      /email-shaped labels are refused/,
+    )
+    assert.equal(readFileSync(path, 'utf8'), before, 'a refused label never touches the registry')
+    assert.equal(run([REGISTRY_CLI, 'account', 'kw-9', 'acct-a'], REPO_ROOT, env).code, 2)
+
+    const store = reg.openAgyNodeStore({ env })
+    const pin = { key: 'e-1', node: 'kw-1', account: 'w@gmail.com', pinnedAt: FAR }
+    assert.throws(() => store.writePin(pin, { replace: false }), /AGY_ACCOUNT_INVALID/)
+    assert.equal(store.pin('e-1'), null)
+    mkdirSync(join(state, reg.AGY_PINS_DIR), { recursive: true })
+    writeFileSync(join(state, reg.AGY_PINS_DIR, 'e-2.json'), JSON.stringify({ ...pin, key: 'e-2' }))
+    assert.throws(() => store.pin('e-2'), /AGY_ACCOUNT_INVALID: agy session pin e-2/)
+    // A hand-edited email `account` in agy-nodes.json fails the read (dispatch + refresh), never re-guessed.
+    writeNodes(state, [{ node: 'kw-1', account: 'w•••@gmail.com' }])
+    assert.throws(() => store.nodes(), /AGY_ACCOUNT_INVALID: agy-nodes\.json node=kw-1/)
+    const refresh = run([REGISTRY_CLI, 'refresh'], REPO_ROOT, env)
+    assert.notEqual(refresh.code, 0)
+    assert.ok(!refresh.stderr.includes('gmail'))
+  })
+
+  it('an explicit operator label survives refreshes and drives quota grouping + session pins', async () => {
+    const { env, state } = pool()
+    // A legacy registry (accountLabel, no account) upgrades on refresh.
+    writeNodes(state, [{ node: 'kw-1', accountLabel: 'al***@example.com' } as never])
+    assert.equal(run([REGISTRY_CLI, 'refresh'], REPO_ROOT, env).code, 0)
+    const set = run([REGISTRY_CLI, 'account', 'kw-1', 'acct-a'], REPO_ROOT, env)
+    assert.equal(set.code, 0, set.stderr)
+    assert.match(set.stdout, /AGY_ACCOUNT_SET node=kw-1 account=acct-a/)
+    assert.equal(run([REGISTRY_CLI, 'refresh'], REPO_ROOT, env).code, 0)
+    const disk = JSON.parse(readFileSync(join(state, reg.AGY_NODES_FILE), 'utf8'))
+    const byNode = new Map((disk.nodes as reg.AgyNodeRecord[]).map(n => [n.node, n]))
     assert.equal(
-      reg.parseNodeRecords({ nodes: [{ node: 'x', accountLabel: 'carol@ex.io' }] })[0].accountLabel,
-      'ca***@ex.io',
+      byNode.get('kw-1')?.account,
+      'acct-a',
+      're-probe never overwrites the operator label',
+    )
+    assert.equal(byNode.get('kw-1')?.accountMasked, 'al***@example.com')
+    assert.equal(byNode.get('kw-2')?.account, 'acct-kw-2')
+    assert.ok(!JSON.stringify(disk).includes('accountLabel'))
+
+    // kw-1 + kw-3 share opaque acct-a: its latest snapshot (90%) is the quota of both, beating acct-b's 80%.
+    writeNodes(state, [
+      {
+        node: 'kw-1',
+        account: 'acct-a',
+        geminiRemainingPct: 40,
+        updatedAt: '2026-12-10T00:00:00.000Z',
+      },
+      {
+        node: 'kw-2',
+        account: 'acct-b',
+        accountMasked: 'al***@example.com',
+        geminiRemainingPct: 80,
+      },
+      { node: 'kw-3', account: 'acct-a', geminiRemainingPct: 90 },
+    ])
+    const store = reg.openAgyNodeStore({ env })
+    assert.deepEqual(
+      [...reg.accountQuota(store.nodes())].sort(),
+      [
+        ['acct-a', 90],
+        ['acct-b', 80],
+      ],
+      'grouped by opaque label, never by the (here identical) masked email',
+    )
+    const place = () =>
+      reg.placeAgyJob({
+        key: 'lab-1',
+        pool: 'auto',
+        localPin: null,
+        store,
+        moveSession: false,
+        ErrorClass: Error,
+      })
+    const p = place()
+    assert.deepEqual(p.kind === 'remote' && [p.candidates, p.quotaPct], [
+      [
+        { node: 'kw-1', account: 'acct-a' },
+        { node: 'kw-3', account: 'acct-a' },
+      ],
+      90,
+    ])
+    const lines: string[] = []
+    await reg.prepareAgyBatch([{ stream: 'lab-1', placement: { agy: p } }], {
+      store,
+      headroom: async () => new Map([['kw-3', 0.9]]),
+      say: l => lines.push(l),
+      poolNodes: undefined,
+      registry: () => [{ name: 'kw-1' }, { name: 'kw-3' }],
+    })
+    assert.deepEqual(store.pin('lab-1'), {
+      key: 'lab-1',
+      node: 'kw-3',
+      account: 'acct-a',
+      pinnedAt: store.pin('lab-1')?.pinnedAt,
+    })
+    assert.match(lines.join('\n'), /AGY_SESSION_PIN job=lab-1 node=kw-3 account=acct-a/)
+    assert.equal(place().code, reg.AGY_PINNED_REMOTE)
+    // Relabelling the pinned node is an account change: fail closed, never silently kept.
+    writeNodes(state, [{ node: 'kw-3', account: 'acct-c', geminiRemainingPct: 90 }])
+    assert.throws(
+      place,
+      /AGY_PINNED_NODE_UNAVAILABLE: .*account=acct-a .*\(account-changed:acct-c\)/,
     )
   })
 })
@@ -234,9 +358,7 @@ describe('quota-aware placement', () => {
     assert.equal(j.placement.pool, 'remote')
     assert.equal(j.runBatchJob.remoteBundle, true)
     assert.equal(j.placement.agy.code, reg.AGY_REMOTE)
-    assert.deepEqual(j.placement.agy.candidates, [
-      { node: 'kw-2', accountLabel: 'bo***@example.org' },
-    ])
+    assert.deepEqual(j.placement.agy.candidates, [{ node: 'kw-2', account: 'acct-kw-2' }])
     assert.equal(j.placement.agy.quotaPct, 80)
 
     writeNodes(
@@ -295,7 +417,7 @@ describe('session pins', () => {
     assert.deepEqual(nodes, [{ name: 'kw-2' }])
     const pin = store.pin('pin-s')!
     assert.equal(pin.node, 'kw-2')
-    assert.equal(pin.accountLabel, 'bo***@example.org')
+    assert.equal(pin.account, 'acct-kw-2', 'pins key on the opaque account, not the masked email')
 
     // kw-1's account now has far more quota: the follow-up / resume / repair of the stream still goes to kw-2.
     writeNodes(state, [{ ...READY[0], geminiRemainingPct: 99 }, READY[1], READY[2]])
@@ -331,7 +453,7 @@ describe('session pins', () => {
     assert.equal(down.code, 2)
     assert.match(
       down.stderr,
-      /AGY_PINNED_NODE_UNAVAILABLE: pin-s: agy session pinned to node=kw-2 account=bo\*\*\*@example\.org .*\(offline\)/,
+      /AGY_PINNED_NODE_UNAVAILABLE: pin-s: agy session pinned to node=kw-2 account=acct-kw-2 .*\(offline\)/,
     )
     const place = (pool: string) => () =>
       reg.placeAgyJob({
@@ -445,7 +567,8 @@ describe('local fallback + Codex + guardrail parity', () => {
     )
     assert.equal(readFileSync(out, 'utf8').trim(), 'GEMINI OK')
     assert.equal(existsSync(join(root, 'nodes', 'ssh.log')), false, 'no remote node contacted')
-    assert.equal(reg.openAgyNodeStore({ env }).pin('fb-1')?.node, reg.LOCAL_NODE)
+    const localPin = reg.openAgyNodeStore({ env }).pin('fb-1')
+    assert.deepEqual([localPin?.node, localPin?.account], [reg.LOCAL_NODE, 'acct-local'])
   })
 
   it('Codex (astra / gpt-6.2-astra) stays strictly local even with signed-in remote agy nodes', () => {

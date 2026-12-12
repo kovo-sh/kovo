@@ -195,7 +195,10 @@ export function buildV9LiveSeam(
   const recordedExchanges: RecordedRequestExchange[] = []
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
   const nonProbeArms = new Map<string, NonProbeArm>()
-  const hostMintLedger = seedHostMintLedgerFromGrant(grant.personas)
+  const { mints: hostMintLedger, dropped: droppedSeedMarkers } = seedHostMintLedgerFromGrant(grant.personas)
+  // Grant canary markers failing the host marker grammar are never seeded: surface them (persona + reason, no bytes).
+  if (droppedSeedMarkers.length > 0)
+    onEvent('v9.seed_marker.dropped', 'Grant canary markers failed host-marker attestation.', { droppedSeedMarkers })
   // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
   const factLog = createHostFactLog({ authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()) })
   const breaker = host.originBudgetBreaker

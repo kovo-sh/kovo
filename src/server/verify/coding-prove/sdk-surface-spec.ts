@@ -256,10 +256,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Bind recorded exchanges (exchangeId or response) to kernel slots explicitly.',
   ),
   adopt: member(
-    "(exchangeIdOrResponse: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' }) => string",
+    '(exchangeIdOrResponse: KovoExchangeRef, pointer: string, options?: ' +
+      "{ from?: 'body' | 'location' } | { from: 'text'; until: string }) => string",
     'A scalar from a recorded authenticated 2xx response: RFC 6901 pointer or dotted path.',
     "`from: 'location'` reads a 201 / 302 / 303 created-object Location ('/location/path/<i>', " +
-      "'/location/query/<name>'); the JSON body (default on a 2xx) is never shadowed by it.",
+      "'/location/query/<name>'); the JSON body (default on a 2xx) is never shadowed by it. HTML / text bodies: " +
+      "`kovo.adopt(res, '<p class=\"id\">', { from: 'text', until: '</p>' })` returns the trimmed text between the ONE " +
+      'occurrence of the pointer text and the next `until`.',
   ),
   browser: member(
     'KovoBrowser',
@@ -327,6 +330,14 @@ interface KovoHttpOptions {
   multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
   /** Do not send the target Origin header. */
   skipOrigin?: boolean
+  /**
+   * Host anti-forgery binding. Default \`'auto'\`: on a mutation the host binds the persona jar's CSRF token (header
+   * and/or form / JSON / multipart field) plus same-origin Origin / Referer, so a script that writes no token may still
+   * send a valid one (trace \`host:[...]\` lists the header names the host added). \`'omit'\`: the request goes out
+   * exactly as written; every csrf_bypass \`role:'probe'\` needs it (a host-bound probe settles as carrying a valid
+   * token). Never call account-deletion or other destructive self-service endpoints on seeded personas.
+   */
+  csrf?: 'auto' | 'omit'
   /** Settlement role tag of this exchange (custom tags are recorded verbatim). */
   role?: KovoExchangeRole | (string & {})
   /** Explore-only redirect following (the host decides whether it is allowed). */

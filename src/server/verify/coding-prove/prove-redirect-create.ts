@@ -12,7 +12,9 @@
  *     request never carries it (no reflection);
  *   - it is not the first exchange on that lineage after the setup: a failed create that redirects back to the form
  *     can replay its submitted input from one-shot session flash for exactly one follow-up request;
- *   - no other persona or credential lineage sent the canary before that readback (nobody else could have planted it).
+ *   - no other persona or credential lineage sent the canary before that readback (nobody else could have planted it);
+ *   - the broker never attested a duplicated or clipped `Location` on the setup ({@link locationCustodyBroken}): the kernel
+ *     binds a server-rendered PRG's created id from that header and cannot see a repeat Node's parser folded away.
  * The setup stays the mint exchange (the host never forges one); the untouched kernel judges every anchor and probe.
  * `createdLocationDocument` is the ONE `kovo.adopt` view of a created-object `Location` (`201 Created` or PRG).
  */
@@ -134,7 +136,8 @@ export function redirectCreatedSetupOf<E extends RecordedProveExchange>(
       isTenantAttributedActor(e) &&
       e.roleTag !== 'probe' &&
       e.usedHandles.includes(mint.handle) &&
-      !decodedRequestOf(e).isReadOperation,
+      !decodedRequestOf(e).isReadOperation &&
+      !locationCustodyBroken(e),
   )
   const lineages = credentialLineagesOf(exchanges)
   return setups.findLast(setup => provingReadbackOf(exchanges, setup, mint, lineages) !== undefined)
@@ -157,12 +160,21 @@ export interface CreatedLocationDocument {
  * names a target. `null` = fail closed.
  */
 function custodiedCreatedLocation(ex: RecordedProveExchange): CreatedLocation | null {
+  if (ex.headerCustody === undefined || ex.headerCustody.locationCount !== 1) return null
+  return locationCustodyBroken(ex) ? null : exchangeNamesCreatedLocation(ex)
+}
+
+/**
+ * The broker attested a broken `Location`: a repeated raw line (`locationCount > 1`), a clipped header block
+ * (`headerTruncated`), or a value at the broker header ceiling. An unattested header block is not "broken" here
+ * ({@link custodiedCreatedLocation} still refuses to adopt it).
+ */
+function locationCustodyBroken(ex: RecordedProveExchange): boolean {
   const custody = ex.headerCustody
-  if (custody === undefined || custody.locationCount !== 1 || custody.headerTruncated) return null
-  const clipped = Object.entries(ex.responseHeaders).some(
+  if (custody !== undefined && (custody.locationCount > 1 || custody.headerTruncated)) return true
+  return Object.entries(ex.responseHeaders).some(
     ([k, v]) => k.trim().toLowerCase() === 'location' && v.length >= HEADER_VALUE_CEILING_CHARS,
   )
-  return clipped ? null : exchangeNamesCreatedLocation(ex)
 }
 
 /**
@@ -230,6 +242,11 @@ function echoGapOf<E extends RecordedProveExchange>(
   const later = after.filter(e => sameCredential(lineages, e, setup))
   const echo = later.findLast(e => echoesMint(e, mint))
   if (!echo) return credentialMismatchGapOf(after, setup, mint)
+  if (locationCustodyBroken(setup))
+    return {
+      echo,
+      gap: 'the broker saw a duplicated or clipped Location on the setup, which never names the created object',
+    }
   if (requestCarries(echo, mint))
     return { echo, gap: 'its own request carries the canary (a reflection, not stored state)' }
   if (later.indexOf(echo) === 0)

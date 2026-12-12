@@ -2,8 +2,8 @@
  * Structured rejection diagnostics for `CodingProveHost` proof scripts (`layer: verify`): pure formatters over the
  * host-recorded exchanges of a rejected `--prove` run, so the author can fix the script in one turn:
  *   - `trace`: one line per exchange of ANY status (`#1 persona [roleTag] METHOD path -> status subtype |
- *     sent:[keys] seen:[keys] ct:"…" loc:"…" body:…`), each scrubbed on its own by the round's exact-value mint
- *     scrub (plaintext -> handle) then credential-shape redaction;
+ *     sent:[keys] host:[broker-added header names] seen:[keys] ct:"…" loc:"…" body:…`), each scrubbed on its own by
+ *     the round's exact-value mint scrub (plaintext -> handle) then credential-shape redaction;
  *   - `roundDiff`: Round 2 diverged from a settled Round 1 -> the first step whose status changed;
  *   - `expectedRoles` / `contract:`: the `ORACLE_SPEC_REGISTRY` mode contract (roles + synonyms, mints, params,
  *     anonymous control, arm chronology) checked against the rejecting round;
@@ -22,6 +22,7 @@ import type {
   ProofScriptOutcome,
   ProofScriptRoundDiff,
   RuntimeResponseHeaderCustody,
+  RuntimeWireRequestAttestation,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
@@ -78,6 +79,8 @@ export interface RecordedProveExchange {
   readonly responseJson: unknown
   /** The send port's reader-attested header custody; absent = unattested (a `Location` read fails closed). */
   readonly headerCustody?: RuntimeResponseHeaderCustody
+  /** The send port's broker-attested wire request (host-added header names, CSRF binding); absent = unattested. */
+  readonly wireRequest?: RuntimeWireRequestAttestation
   readonly actorPersona: string
   readonly actorTenant: string | null
   readonly actorRole: string | null
@@ -244,9 +247,10 @@ export function traceOf(
   const wire = (text: string): string => redact(scrub(text))
   return exchanges.map((ex, i) => {
     const sentKeys = sentKeysOf(ex)
+    const host = ex.wireRequest ? `host:[${ex.wireRequest.hostAddedHeaders.join(',')}] ` : ''
     const line =
       `#${i + 1} ${ex.actorPersona} [${ex.roleTag ?? '-'}] ${ex.method} ${scriptPathOf(ex)} -> ` +
-      `${ex.status} ${mediaTypeOf(ex.responseHeaders)} | sent:[${sentKeys.join(',')}] ` +
+      `${ex.status} ${mediaTypeOf(ex.responseHeaders)} | sent:[${sentKeys.join(',')}] ${host}` +
       `seen:${keyShapeOf(ex.responseJson)}${wireTagsOf(ex, wire)}`
     return clip(line)
   })
@@ -747,7 +751,14 @@ function proveDiagnosticV2Of(
     ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
     contractChecklist: checklist,
     wireDiff: renderProveWireDiff(wire, wireInput, ctx.onCounter),
-    nextMove: proveNextMoveOf({ reasonCode: r.reasonCode, fix, visibility, probe, hint: r.hint }),
+    nextMove: proveNextMoveOf({
+      reasonCode: r.reasonCode,
+      fix,
+      visibility,
+      probe,
+      hint: r.hint,
+      round: rejecting,
+    }),
     detail: ctx.detail,
   }
 }

@@ -8,6 +8,7 @@
 import { isNativeError, isPromise, isUint8Array } from 'node:util/types'
 import { type Context, Script } from 'node:vm'
 
+import type { RuntimeCsrfMode } from '../../core/ports/kovo-scan-runtime.ts'
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
@@ -29,7 +30,7 @@ export * from './prove-handle-subst.ts'
 
 const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
-  'multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, role?, followRedirects?'
+  "multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, csrf?: 'omit', role?, followRedirects?"
 const KOVO_HTTP_USAGE =
   `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, { url (or path), ... }) | ` +
   'kovo.http({ persona, url, ... })'
@@ -111,6 +112,8 @@ export interface ProveHttpRequest extends ProveWireBody {
   readonly body?: string | undefined
   readonly json?: unknown
   readonly skipOrigin?: boolean | undefined
+  /** `omit`: no host-bound anti-forgery token / same-origin `Origin` (absent = `auto`). */
+  readonly csrf?: RuntimeCsrfMode | undefined
   readonly role?: string | undefined
 }
 
@@ -134,6 +137,7 @@ export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set([
   'bodyBase64',
   'multipart',
   'skipOrigin',
+  'csrf',
   'role',
   'followRedirects',
 ])
@@ -308,6 +312,9 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
     if (isSet(raw, key) && typeof raw[key] !== 'boolean') throw misuse(`"${key}" must be a boolean`)
   }
   const skipOrigin = raw['skipOrigin']
+  const csrf = raw['csrf']
+  if (isSet(raw, 'csrf') && csrf !== 'auto' && csrf !== 'omit')
+    throw misuse("\"csrf\" must be 'auto' or 'omit'")
   return {
     persona,
     followRedirects: raw['followRedirects'] === true,
@@ -319,6 +326,7 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
       ...wire,
       ...(raw['json'] !== undefined ? { json: raw['json'] } : {}),
       ...(typeof skipOrigin === 'boolean' ? { skipOrigin } : {}),
+      ...(csrf === 'auto' || csrf === 'omit' ? { csrf } : {}),
       ...(role !== undefined ? { role } : {}),
     },
   }

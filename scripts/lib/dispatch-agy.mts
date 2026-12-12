@@ -22,7 +22,7 @@
  *    `--allow-gemini-ops` (DAG `"allowGeminiResearch"` / `"allowGeminiOps"`): GEMINI_RESEARCH_OPT_IN_REQUIRED /
  *    GEMINI_OPS_OPT_IN_REQUIRED otherwise (routine research / ops stay on opus / fable / sol; council seats opt in).
  *  - AGY-MULTI-NODE: unlike CODEX-LOCAL-ONLY, an agy job may run on a remote pool node with agy installed + signed in
- *    (scripts/lib/agy-node-registry.mts: session pin > most Gemini quota per masked account > local fallback). The
+ *    (scripts/lib/agy-node-registry.mts: session pin > most Gemini quota per opaque account > local fallback). The
  *    Gemini guardrail runs before placement, identically for every node. Local agy jobs split off a mixed
  *    `--pool remote` plan into a sibling local batch; each remote agy job runs as its own node-restricted batch.
  * Implement runs commit the worktree diff on the host after a clean exit (the same checkpoint as codex); a Neon

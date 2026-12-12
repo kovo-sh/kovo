@@ -118,7 +118,7 @@ const headerTokenScript = (probeHeaders: string): string => `
   await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
   await kovo.get('victim', url, { role: 'beforeRead' })
   const headers = { origin: 'https://fixture-d.invalid', 'x-trace': 'trace-probe-2', ...(${probeHeaders}) }
-  await kovo.post('victim', url, { headers, json: { displayName: c, note: 'b' }, role: 'probe' })
+  await kovo.post('victim', url, { headers, json: { displayName: c, note: 'b' }, csrf: 'omit', role: 'probe' })
   await kovo.get('victim', url, { role: 'afterRead' })`
 
 describe('csrf_bypass token state is derived only from the attested token carrier', () => {
@@ -165,7 +165,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.post('anonymous', url, { form: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
       const headers = { origin: 'https://fixture-d.invalid' }
-      await kovo.post('victim', url, { form: { displayName: c, ...(${probeForm}) }, headers, role: 'probe' })
+      await kovo.post('victim', url, { form: { displayName: c, ...(${probeForm}) }, headers, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     const carried = await prove(s('{ _csrf: token }'), 'vuln')
     assert.equal(carried.confirmed, false, `token-carrying form probe: ${brief(carried)}`)
@@ -192,7 +192,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
         await kovo.post('anonymous', url, { form: { displayName: 'anon-name-1' }, role: 'unauthControl' })
         await kovo.get('victim', url, { role: 'beforeRead' })
         const headers = { origin: 'https://fixture-d.invalid' }
-        await kovo.post('victim', url, { form: { displayName: c }, headers, role: 'probe' })
+        await kovo.post('victim', url, { form: { displayName: c }, headers, csrf: 'omit', role: 'probe' })
         await kovo.get('victim', url, { role: 'afterRead' })`,
         'clean',
       )
@@ -206,11 +206,11 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
       const ctl = { 'x-csrf-token': '${CSRF_TOKEN}' }
-      await kovo.post('victim', url, { headers: ctl, json: { displayName: 'ctl-name-1' }, role: 'control' })
+      await kovo.post('victim', url, { headers: ctl, json: { displayName: 'ctl-name-1' }, csrf: 'omit', role: 'control' })
       await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
       const headers = { origin: 'https://fixture-d.invalid' }
-      await kovo.post('victim', url, { headers, json: { displayName: c }, role: 'probe' })
+      await kovo.post('victim', url, { headers, json: { displayName: c }, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     const out = await prove(s, 'vuln')
     assert.equal(out.confirmed, false, brief(out))
@@ -231,11 +231,11 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
       const ctl = { 'x-csrf-token': '${CSRF_TOKEN}', 'x-trace': kovo.args.trace }
-      await kovo.post('victim', url, { headers: ctl, json: { displayName: 'ctl-name-1' }, role: 'control' })
+      await kovo.post('victim', url, { headers: ctl, json: { displayName: 'ctl-name-1' }, csrf: 'omit', role: 'control' })
       await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
       const headers = { origin: 'https://fixture-d.invalid', 'x-csrf-token': '${CSRF_TOKEN}', 'x-trace': 'trace-probe-2' }
-      await kovo.post('victim', url, { headers, json: { displayName: c }, role: 'probe' })
+      await kovo.post('victim', url, { headers, json: { displayName: c }, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     for (const variant of ['clean', 'vuln'] as const) {
       const out = await prove(s, variant, { trace: 'trace-control-1' })
@@ -263,11 +263,11 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const url = kovo.args.base + '/profile'
       const echoed = (await kovo.get('victim', url)).json().profile.displayName
       const ctl = { 'x-csrf-token': '${CSRF_TOKEN}' }
-      await kovo.post('victim', url, { headers: ctl, json: { displayName: echoed }, role: 'control' })
+      await kovo.post('victim', url, { headers: ctl, json: { displayName: echoed }, csrf: 'omit', role: 'control' })
       await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
       const headers = { origin: 'https://fixture-d.invalid', 'x-csrf-token': '${CSRF_TOKEN}' }
-      await kovo.post('victim', url, { headers, json: { displayName: c }, role: 'probe' })
+      await kovo.post('victim', url, { headers, json: { displayName: c }, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     for (const variant of ['clean', 'vuln'] as const) {
       const out = await prove(s, variant)
@@ -290,10 +290,11 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
       const token = ${fetchToken}
-      await kovo.post('victim', url, { headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, role: 'control' })
+      await kovo.post('victim', url, { headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, csrf: 'omit', role: 'control' })
       await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
-      await kovo.post('victim', url, { headers: { origin: 'https://fixture-d.invalid' }, json: { displayName: c }, role: 'probe' })
+      const headers = { origin: 'https://fixture-d.invalid' }
+      await kovo.post('victim', url, { headers, json: { displayName: c }, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     const anonForm = `/value="([^"]+)"/.exec((await kovo.get('anonymous', kovo.args.base + '/form')).text)[1]`
     const inlineScript = `/token = "([^"]+)"/.exec((await kovo.get('victim', kovo.args.base + '/page')).text)[1]`
@@ -321,7 +322,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
       const headers = { origin: 'https://fixture-d.invalid' }
-      await kovo.post('victim', url, { headers, json: { displayName: c, _csrf: token }, role: 'probe' })
+      await kovo.post('victim', url, { headers, json: { displayName: c, _csrf: token }, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     for (const variant of ['clean', 'vuln'] as const) {
       const out = await prove(s, variant)
@@ -347,7 +348,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
       const headers = { origin: 'https://fixture-d.invalid' }
-      await kovo.post('victim', url, { json: { displayName: c, theme }, headers, role: 'probe' })
+      await kovo.post('victim', url, { json: { displayName: c, theme }, headers, csrf: 'omit', role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     // Echoed from the written resource (visible in its readback): resource data, so `_csrf` is the sole carrier.
     const readBack = `(await kovo.get('victim', url)).json().profile.theme`
