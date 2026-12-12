@@ -1287,7 +1287,8 @@ function verifyValueBinding(
   toHop: HopReceipt,
   idx: IndexedTranscript,
   ci: CapOriginIndex,
-  dagMintedDigests?: StrSet,
+  dagMintedDigests: StrSet,
+  isTermTo: boolean,
 ): VerifiedEdgeResult {
   const allOut = collectHopOutputs(fromHop, idx, dagMintedDigests)
   const sealRec =
@@ -1307,7 +1308,7 @@ function verifyValueBinding(
   const reqs = toHop.exchangeIds
     .filter(id => !edge.targetExchangeId || id === edge.targetExchangeId)
     .map(id => idx.entriesById.get(id)!)
-    .filter(r => r.step.arm !== 'control')
+    .filter(r => isExecArm(r, isTermTo) && !isCtrlArm(r))
   if (outputs.length === 0)
     return edgeFail(base, `fromHop "${fromHop.hopId}" has no timestamped host outputs.`)
   if (reqs.length === 0)
@@ -1557,8 +1558,9 @@ function verifyCausalEdge(
   alias: AliasResolver,
   signingKey?: string,
 ): VerifiedEdgeResult {
+  const isTermTo = toHop.hopId === termHopId
   if (edge.kind === 'value_binding')
-    return verifyValueBinding(base, edge, fromHop, toHop, idx, capIdx, dagMintedDigests)
+    return verifyValueBinding(base, edge, fromHop, toHop, idx, capIdx, dagMintedDigests, isTermTo)
   if (edge.kind === 'derived_crypto_binding') {
     const w = verifyDerivedCryptoBindingWitness(
       edge,
@@ -1587,15 +1589,7 @@ function verifyCausalEdge(
     })
     return w.ok ? edgeOk(base, w.reason, w.evidence) : edgeFail(base, w.reason)
   }
-  return verifyAsyncPivotBinding(
-    base,
-    edge,
-    fromHop,
-    toHop,
-    idx,
-    signingKey,
-    toHop.hopId === termHopId,
-  )
+  return verifyAsyncPivotBinding(base, edge, fromHop, toHop, idx, signingKey, isTermTo)
 }
 
 function buildReceiptCtx(

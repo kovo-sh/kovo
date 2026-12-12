@@ -5,7 +5,7 @@
   "maxFnLines": 600,
   "filesOver4000Lines": 3,
   "files": {
-    "src/server/composite-receipt.ts": 3913,
+    "src/server/composite-receipt.ts": 3907,
     "src/server/oracle-invariants.ts": 5110,
     "src/server/proof-receipt.ts": 5247,
     "src/server/public-suffix-list.ts": 9049,

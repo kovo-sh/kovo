@@ -23,6 +23,14 @@
   primitive, so every edge consumer inherits it). Pin:
   `tests/parity/corpus/bh99-r305-control-only-value-binding-own-collection-get-fp.json` (confirms on main, rejects at
   `edge_binding`). No corpus TP or composite test changes verdict.
+- Round 2 (independent fresh session): the control-arm filter still let a setup or cleanup arm exchange in the
+  terminal hop be the target. A denied cleanup-arm exchange carrying the value only in a header, plus a denied control
+  without it, verified as a live edge and the own-collection GET confirmed. Guard: `verifyValueBinding` keeps only
+  execution arms (`isExecArm(r, isTermTo) && !isCtrlArm(r)`, probe-only on the terminal hop), the same convention
+  `verifyAsyncPivotBinding` already applies. Pin:
+  `tests/parity/corpus/bh99-r305-cleanup-arm-value-binding-own-collection-get-fp.json` (confirms on main, rejects at
+  `edge_binding`). A setup-only terminal hop (H-11 unit case) now rejects at `edge_binding` instead of
+  `terminal_impact`; no corpus TP changes verdict.
 
 ## Notes
 
