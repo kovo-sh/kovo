@@ -22,6 +22,7 @@ import {
 // C-BIND-2G: this stage selects nothing on its own; the tenancy-canary.ts sites that cite its picks bind them
 // through `bindEvidence`. New kernel oracle files import the binding module (evidence-binding coverage guard).
 import type { RecordedRequest } from '../support/evidence-binding.ts'
+import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 
 /** FP-08: case-folded tokens of raw + percent-decoded text (whole + `.`/`+`/`-` pieces); probe handles need >= 6 chars and a digit
  * or an internal capital (camel / random case, not a Capitalized word). */
@@ -73,11 +74,12 @@ const noCtlNames = (s: string): string =>
   )
 /** Response value + header-value tokens (JSON keys, header names, cookie flags skipped; overflowing bodies count whole). `ctl`
  * also skips HTML form-control names (the issuer plane a key-only redeemer token is matched against). */
-function respToks(f: FactExchange, out: Set<string>, ctl = false): Set<string> {
+function respToks(f: FactExchange, out: Set<string>, ctl = false, issuer = false): Set<string> {
   const body = f.responseJson !== undefined ? f.responseJson : (f.responseBody ?? ''),
     vals: string[] = []
-  for (const v of leafVals(body, vals) ? vals : [safeSerialize(body)])
-    for (const t of toks(ctl ? noCtlNames(unesc(v)) : unesc(v))) out.add(t)
+  if (!(issuer && isFileMediaResponse(f)))
+    for (const v of leafVals(body, vals) ? vals : [safeSerialize(body)])
+      for (const t of toks(ctl ? noCtlNames(unesc(v)) : unesc(v))) out.add(t)
   for (const v of hdrVals(f.responseHeaders)) for (const t of toks(v)) out.add(t)
   return out
 }
@@ -103,14 +105,51 @@ const ISO_DATE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
 const originHost = (origin: string): string =>
   URL.canParse(origin) ? new URL(origin).hostname.toLowerCase() : ''
+const reqCt = (f: FactExchange): [string, string] | undefined =>
+  Object.entries(f.requestHeaders).find(([k]) => k.trim().toLowerCase() === 'content-type')
+const mediaOf = (ct: string): string => ct.split(';', 1)[0]!.trim().toLowerCase()
+/** COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: RFC 7578 §4.2 file content (each `filename=` part of a header-declared
+ * `multipart/form-data` envelope) is opaque client-supplied bytes (a shared fixture upload, PDF xref offsets), and the boundary
+ * delimiter is client framing: neither is a server-issued handle. ISSUER plane only, and only where {@link argText} falls back
+ * to the raw body (undecoded args, e.g. every REST multipart) of an envelope with a file part: the decoded envelope re-joined
+ * without delimiters or file bytes (preamble, part headers incl. names / filenames, non-file part bodies, epilogue stay).
+ * Decoded args, an undecodable envelope or a body-inferred boundary strip nothing. Redeemer planes are unchanged. */
+function issuerArgText(f: FactExchange): readonly string[] {
+  const ct = reqCt(f)?.[1] ?? ''
+  const env =
+    mediaOf(ct) === 'multipart/form-data' && !selectorValues(f)
+      ? decodeMultipartEnvelope(ct, f.requestBody ?? '')
+      : null
+  return env?.boundarySource === 'header' && env.parts.some(p => p.filename !== undefined)
+    ? [
+        env.preamble,
+        ...env.parts.map(p => `${p.rawHeaders}\n${p.filename === undefined ? p.rawBody : ''}`),
+        env.epilogue,
+      ]
+    : argText(f)
+}
+/** COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: a response body of ONE declared binary file media type (`application/pdf`,
+ * `application/octet-stream`, or a non-`+xml` image / audio / video / font type) is stored file bytes (a download of an upload),
+ * not an issued handle. Issuer plane only: its header values (incl. `Content-Disposition` filenames) stay issued, and a body
+ * that parsed as JSON stays issued under any label. */
+function isFileMediaResponse(f: FactExchange): boolean {
+  const ct = respHdr(f, 'content-type')
+  if (f.responseJson !== undefined || ct.length !== 1 || ct[0]!.includes(',')) return false
+  const media = mediaOf(ct[0]!),
+    [top, sub] = media.split('/')
+  return (
+    media === 'application/pdf' ||
+    media === 'application/octet-stream' ||
+    (FILE_MEDIA_TOP.has(top ?? '') && !!sub && !sub.endsWith('+xml'))
+  )
+}
+const FILE_MEDIA_TOP: ReadonlySet<string> = new Set(['image', 'audio', 'video', 'font'])
 /** [values, keys] of a query string / request body: urlencoded pairs (media-typed), multipart `Content-Disposition` part names
  * (blanked from the raw text, which stays a value), JSON object keys of a structured body (bounded walk). Anything else, or an
  * overflowing walk, is all value, so its keys stay matched as values. */
 function bodyPlanes(f: FactExchange): [string[], string[]] {
-  const ct = Object.entries(f.requestHeaders).find(
-    ([k]) => k.trim().toLowerCase() === 'content-type',
-  )
-  const mt = (ct?.[1] ?? '').split(';', 1)[0]!.trim().toLowerCase(),
+  const ct = reqCt(f)
+  const mt = mediaOf(ct?.[1] ?? ''),
     raw = f.requestBody ?? ''
   if (mt === 'application/x-www-form-urlencoded') return formPlanes(raw)
   if (mt === 'multipart/form-data') {
@@ -349,15 +388,24 @@ export function victimIssuedHandle(
       .filter(f => f.isReadOperation === false)
       .flatMap(f => [...toks(f.pathAndQuery.split(/[?#]/, 1)[0]!), ...wholeArgs(f)]),
   ])
+  // COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: a body key principal_b itself sent in a write declared the operation schema (an
+  // export column header echoing it is schema, not a grant). Key plane only: values and keys principal_b never sent still redeem.
+  const schemaKeys = new Set(
+    vs
+      .filter(f => f.isReadOperation === false)
+      .flatMap(f => bodyPlanes(f)[1].flatMap(s => toks(s))),
+  )
   const issued = vs.map(f => {
       const whole = new Set(wholeArgs(f))
       const free = () =>
         new Set(
-          argText(f)
+          issuerArgText(f)
             .flatMap(s => toks(s))
             .filter(t => !whole.has(t)),
         )
-      return { f, at: at.get(f)!, got: respToks(f, free()), data: respToks(f, free(), true) }
+      const got = respToks(f, free(), false, true),
+        data = respToks(f, free(), true, true)
+      return { f, at: at.get(f)!, got, data }
     }),
     isIssued = (t: string) => issued.some(i => i.got.has(t))
   // redeemer side: the whole raw request of the probe AND of every non-victim-side hop (round + run-wide) that may have redeemed a
@@ -396,7 +444,11 @@ export function victimIssuedHandle(
   const want = [
     { run: false, seq: Infinity, fl: undefined, ...redeemPlanes(probe, pf), staticHop: false },
     ...hops,
-  ].map(c => ({ ...c, t: c.t.filter(t => !skip.has(t)), k: c.k.filter(t => !skip.has(t)) }))
+  ].map(c => ({
+    ...c,
+    t: c.t.filter(t => !skip.has(t)),
+    k: c.k.filter(t => !skip.has(t) && !schemaKeys.has(t)),
+  }))
   let pub: ((t: string) => boolean) | undefined
   const isPub = (t: string) =>
     (pub ??= publicBeforeIssue(
