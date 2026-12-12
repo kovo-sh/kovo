@@ -667,10 +667,12 @@ async function runBatch(rawOpts, deps, buildCache) {
       : `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`
     for (const b of res.group) set(b.name, status, b.sha, note, res.logPath)
   }
-  /** A failed (non-unavailable) gate whose failing tests ALL fail on its base too is MAIN_RED; else blame/`split`. */
+  /** Failed gate: all failing tests red on base too -> MAIN_RED; blame unknown (base re-run errored) -> GATE_UNAVAILABLE
+   *  (bounded retry, never branch blame); else blame/`split`. */
   async function settleFail(res, retries, split = soloFanout) {
     const red = res.unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
     if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
+    if (red?.inconclusive) { for (const b of res.group) set(b.name, 'GATE_UNAVAILABLE', b.sha, red.note, res.logPath); return }
     return res.unavailable || res.group.length === 1 ? fail(res) : split(res.group, retries)
   }
   /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
