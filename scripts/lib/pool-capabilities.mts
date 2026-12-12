@@ -12,6 +12,9 @@
  * `kvm` needs `/dev/kvm` readable AND writable by the probing user AND `qemu-system-x86_64` on PATH (a root-only
  * device node or a host without qemu cannot run a VM gauntlet): `localKvmAvailable` / REMOTE_KVM_PROBE_SH.
  *
+ * `agy` is NOT a scheduler capability flag: agy placement is the agy-node-registry (scripts/lib/agy-node-registry.mts),
+ * fed by agyProbeScript / parseAgyProbe below (version + signed-in + masked account, never token files).
+ *
  * Zero dependencies.
  */
 import { accessSync, constants as fsConstants } from 'node:fs'
@@ -115,4 +118,117 @@ export function localCodexAvailable(
     exec(join(home, CODEX_MISE_SHIM_REL)) ||
     onPath('codex')
   )
+}
+
+// ---------------------------------------------------------------------------------------------
+// agy (Gemini) capability: version + signed-in + masked account, through non-secret CLI probes only
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * agy CREDENTIAL CUSTODY: the probe runs `agy --version` and `agy auth status` and nothing else of agy's. It never
+ * reads, copies or prints `~/.gemini/**`, OAuth JSONs or keyrings; the account email is masked on the node
+ * (`ab***@example.com`) before it crosses ssh, and maskAccountLabel re-masks (and refuses anything not email-shaped)
+ * on the coordinator. `usage-quota.json` (the node's usage snapshot, never a token file) is read for the Gemini
+ * remaining % only (geminiRemainingPct); every other field is dropped on parse.
+ */
+export const AGY_PROBE_MARKER = 'KOVO_AGY_PROBE_V1'
+/** The ONE signed-in probe subcommand (exit 0 = signed in); change it here if the agy CLI renames it. */
+export const AGY_AUTH_STATUS_ARGV: readonly string[] = Object.freeze(['auth', 'status'])
+export const AGY_MISE_SHIM_PROBE_REL = '.local/share/mise/shims/agy'
+const EMAIL_GREP = "grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]+' | head -n 1"
+const EMAIL_MASK_SED = "sed -E 's/^([^@*]{1,2})[^@]*@/\\1***@/'"
+
+/**
+ * POSIX sh agy probe (the caller prefixes PATH). `stateDirExpr` is the node's state dir as a shell expression
+ * (kovo-paths remoteDirExpr / a quoted local path). Prints AGY_PROBE_MARKER then `key=value` lines.
+ */
+export function agyProbeScript(stateDirExpr: string): string {
+  return [
+    `b=$(command -v agy 2>/dev/null || true)`,
+    `if [ -z "$b" ] && [ -x "$HOME/${AGY_MISE_SHIM_PROBE_REL}" ]; then b="$HOME/${AGY_MISE_SHIM_PROBE_REL}"; fi`,
+    'v=""; arc=127; acct=""',
+    'if [ -n "$b" ]; then',
+    `  v=$("$b" --version </dev/null 2>/dev/null | head -n 1 | tr -cd 'A-Za-z0-9._+ -')`,
+    `  a=$("$b" ${AGY_AUTH_STATUS_ARGV.join(' ')} </dev/null 2>&1); arc=$?`,
+    `  acct=$(printf '%s\\n' "$a" | ${EMAIL_GREP} | ${EMAIL_MASK_SED})`,
+    '  a=""',
+    'fi',
+    `q=${stateDirExpr}/usage-quota.json`,
+    `echo ${AGY_PROBE_MARKER}`,
+    `printf 'installed=%s\\n' "$([ -n "$b" ] && echo 1 || echo 0)"`,
+    `printf 'version=%s\\n' "$v"`,
+    `printf 'auth_rc=%s\\n' "$arc"`,
+    `printf 'account=%s\\n' "$acct"`,
+    `if [ -r "$q" ]; then printf 'quota=%s\\n' "$(base64 < "$q" | tr -d '\\n')"; fi`,
+  ].join('\n')
+}
+
+const EMAIL_RE = /^([^@\s*]{1,2})[^@\s]*@([A-Za-z0-9.-]+\.[A-Za-z]+)$/
+
+/** `ab***@example.com` for an email (already-masked labels are stable); null for anything not email-shaped. */
+export function maskAccountLabel(raw: unknown): string | null {
+  const m = EMAIL_RE.exec(String(raw ?? '').trim())
+  return m ? `${m[1]}***@${m[2]}` : null
+}
+
+const GEMINI_GROUP_RE = /gemini/i
+type QuotaBucket = { window?: unknown; remainingPct?: unknown; resetAt?: unknown; group?: unknown }
+
+/**
+ * Gemini remaining % of one usage snapshot (pool-disk-quota usage-quota.json schema: `groups[].buckets[]` or flat
+ * `buckets[].group`): the tightest window of the Gemini group; a window whose `resetAt` passed reads 100. Null when
+ * the snapshot carries no Gemini window (absent quota never ranks above a known one).
+ */
+export function geminiRemainingPct(doc: unknown, now = Date.now()): number | null {
+  if (!doc || typeof doc !== 'object') return null
+  const d = doc as { groups?: unknown; buckets?: unknown }
+  const groups = Array.isArray(d.groups)
+    ? (d.groups as { name?: unknown; buckets?: unknown }[])
+    : []
+  const group = groups.find(g => GEMINI_GROUP_RE.test(String(g?.name ?? '')))
+  const flat = Array.isArray(d.buckets)
+    ? (d.buckets as QuotaBucket[]).filter(b => GEMINI_GROUP_RE.test(String(b?.group ?? '')))
+    : []
+  const buckets = Array.isArray(group?.buckets) ? (group.buckets as QuotaBucket[]) : flat
+  const pcts = buckets
+    .filter(b => typeof b?.remainingPct === 'number' && Number.isFinite(b.remainingPct))
+    .map(b => (Date.parse(String(b.resetAt ?? '')) <= now ? 100 : Number(b.remainingPct)))
+  return pcts.length ? Math.min(...pcts) : null
+}
+
+export type AgyProbe = Readonly<{
+  agyVersion: string | null
+  signedIn: boolean
+  accountLabel: string | null
+  geminiRemainingPct: number | null
+}>
+
+/** Parse agyProbeScript output; null when the marker is missing (probe never ran / unparseable). */
+export function parseAgyProbe(stdout: string, now = Date.now()): AgyProbe | null {
+  const lines = String(stdout ?? '').split('\n')
+  const at = lines.findIndex(l => l.trim() === AGY_PROBE_MARKER)
+  if (at < 0) return null
+  const kv = new Map(
+    lines.slice(at + 1).flatMap(l => {
+      const i = l.indexOf('=')
+      return i > 0 ? [[l.slice(0, i).trim(), l.slice(i + 1).trim()] as const] : []
+    }),
+  )
+  const installed = kv.get('installed') === '1'
+  let quota: number | null = null
+  const raw = kv.get('quota')
+  if (raw) {
+    try {
+      quota = geminiRemainingPct(JSON.parse(Buffer.from(raw, 'base64').toString('utf8')), now)
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err
+      quota = null // a torn / non-JSON snapshot carries no quota (ranked like an absent one)
+    }
+  }
+  return {
+    agyVersion: installed ? kv.get('version') || 'unknown' : null,
+    signedIn: installed && kv.get('auth_rc') === '0',
+    accountLabel: maskAccountLabel(kv.get('account')),
+    geminiRemainingPct: quota,
+  }
 }
