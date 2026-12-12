@@ -1,10 +1,10 @@
 /**
- * bisect-flake.mjs: flake-rate measurement + first-bad-commit bisect. Unit cases use injected
+ * bisect-flake.mts: flake-rate measurement + first-bad-commit bisect. Unit cases use injected
  * runner/probe stubs; real-process cases spawn the actual CLI against hermetic temp git repos.
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -17,9 +17,10 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SCRIPT = join(REPO_ROOT, 'scripts', 'bisect-flake.mjs')
+const SCRIPT = join(REPO_ROOT, 'scripts', 'bisect-flake.mts')
 const mod = (await import(pathToFileURL(SCRIPT).href)) as Record<string, any>
 
 const roots: string[] = []
@@ -71,12 +72,24 @@ function stubRun(failAt: Set<number>, message = 'boom') {
           stdout: `TAP version 13\nnot ok 1 - flaky\n  ---\n  error: '${message} #${index}'\n  ...\n`,
           stderr: '',
         }
-      : { exitCode: 0, signal: null, timedOut: false, elapsedMs: 10 + index, stdout: 'ok 1\n' }
+      : {
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          elapsedMs: 10 + index,
+          stdout: 'ok 1\n',
+          stderr: '',
+        }
 }
 
 describe('measureFlakeRate (injected runner)', () => {
   it('(a) 0/N failures reports not_reproduced', async () => {
-    const m = await mod.measureFlakeRate({ testPath: 't.ts', runs: 5, runOnce: stubRun(new Set()) })
+    const m = await mod.measureFlakeRate({
+      testPath: 't.ts',
+      runs: 5,
+      concurrency: 1,
+      runOnce: stubRun(new Set()),
+    })
     assert.equal(m.status, 'not_reproduced')
     assert.equal(m.failures, 0)
     assert.equal(m.passes, 5)
@@ -104,15 +117,23 @@ describe('measureFlakeRate (injected runner)', () => {
     const m = await mod.measureFlakeRate({
       testPath: 't.ts',
       runs: 2,
-      runOnce: async () => ({ exitCode: null, signal: 'SIGTERM', timedOut: true, elapsedMs: 5 }),
+      concurrency: 2,
+      runOnce: async () => ({
+        exitCode: null,
+        signal: 'SIGTERM',
+        timedOut: true,
+        elapsedMs: 5,
+        stdout: '',
+        stderr: '',
+      }),
     })
     assert.equal(m.status, 'always_fails')
-    assert.equal(m.firstErrorLine, 'timed out (killed with SIGTERM)')
+    assert.equal(m.firstErrorLine, 'timed out (process group killed)')
   })
 
   it('rejects non-positive runs/concurrency', async () => {
     await assert.rejects(
-      mod.measureFlakeRate({ testPath: 't', runs: 0, runOnce: stubRun(new Set()) }),
+      mod.measureFlakeRate({ testPath: 't', runs: 0, concurrency: 1, runOnce: stubRun(new Set()) }),
     )
     await assert.rejects(
       mod.measureFlakeRate({ testPath: 't', runs: 1, concurrency: 0, runOnce: stubRun(new Set()) }),
@@ -212,7 +233,7 @@ test('tick', () => {
     assert.match(r.stderr, /--test <path> is required/)
   })
 
-  it('SIGTERM kills in-flight runs and removes the temp worktree', async () => {
+  it('SIGTERM kills in-flight runs and removes the temp worktree', async t => {
     const root = tempRoot()
     const pidFile = join(root, 'pid')
     const hang = `import { test } from 'node:test'\nimport { writeFileSync } from 'node:fs'
@@ -223,14 +244,9 @@ test('hang', async () => {
     const shas = makeRepo(root, 2, () => hang)
     const repo = join(root, 'repo')
     const wtRoot = join(root, 'wts')
-    const child = spawn(
-      process.execPath,
-      [SCRIPT, '--test', 'flake.test.mjs', '--runs', '1', '--good', shas[0]].concat(
-        '--worktree-root',
-        wtRoot,
-      ),
-      { cwd: repo, stdio: 'ignore' },
-    )
+    const args = [SCRIPT, '--test', 'flake.test.mjs', '--runs', '1', '--good', shas[0]]
+    args.push('--worktree-root', wtRoot)
+    const { child } = spawnDisposable(t, process.execPath, args, { cwd: repo, stdio: 'ignore' })
     const exited = new Promise<number | null>(r => child.on('exit', code => r(code)))
     const deadline = Date.now() + 4000
     while (!existsSync(pidFile) && Date.now() < deadline) await new Promise(r => setTimeout(r, 25))
