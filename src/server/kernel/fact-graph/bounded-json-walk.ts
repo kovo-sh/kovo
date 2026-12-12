@@ -1,0 +1,88 @@
+/**
+ * C56-K1 fact-graph JSON walks over the registered kernel walk budget (`support/bounded-json-walk.ts`, pinned to
+ * `VERIFY_PAYLOAD_MAX_LEAF_DEPTH` / `WITNESS_RESPONSE_MAX_JSON_LEAVES`). No per-array prefix, no private depth cliff.
+ *
+ * Substantiveness is three-state so each polarity fails closed on a walk that could not see the whole payload:
+ *  - `'substantive'`: a substantive leaf was seen (the only verdict that may confirm a probe);
+ *  - `'empty'`: the whole payload was walked and carries no substantive leaf;
+ *  - `'truncated'`: a budget ceiling stopped the walk first. Never confirms a probe; always counts as substantive for
+ *    controls, baselines and anonymous arms (an unseen remainder is never proven empty).
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
+ */
+import { walkJsonBounded } from '../support/bounded-json-walk.ts'
+
+export type JsonSubstantiveness = 'substantive' | 'empty' | 'truncated'
+
+/** Consumer side of a verdict: `probe` credit needs `'substantive'`; `control` (anonymous arm, veto, commit window) fails
+ * closed by counting every verdict the walk could not prove `'empty'`. */
+export type SubstancePolarity = 'probe' | 'control'
+
+/** The single polarity rule over a three-state verdict (`'truncated'` never confirms, never clears a control). */
+export const admitsSubstance = (v: JsonSubstantiveness, polarity: SubstancePolarity): boolean =>
+  polarity === 'probe' ? v === 'substantive' : v !== 'empty'
+
+/** Substantiveness vocabulary (owned by `predicates.ts`): metadata keys, leaf content, denial-shaped records. */
+export interface SubstantivenessRules {
+  readonly isMetaKey: (key: string) => boolean
+  readonly isSubstantiveLeaf: (leaf: string | number | boolean) => boolean
+  readonly isDenialRecord: (rec: Record<string, unknown>) => boolean
+}
+
+/** Three-state substantiveness of one JSON value within the registered walk budget. */
+export function walkJsonSubstantiveness(
+  root: unknown,
+  rules: SubstantivenessRules,
+): JsonSubstantiveness {
+  let found = false
+  const walk = walkJsonBounded(root, {
+    onLeaf: leaf => {
+      if (!found && rules.isSubstantiveLeaf(leaf)) found = true
+    },
+    onEntry: key => (found ? 'halt' : rules.isMetaKey(key) ? 'skip' : 'descend'),
+    skipObject: rec => found || rules.isDenialRecord(rec),
+    onObjectEnd: () => undefined,
+  })
+  if (found) return 'substantive'
+  return walk.kind === 'budget_exhausted' ? 'truncated' : 'empty'
+}
+
+/**
+ * Exchange payload verdict: the codec-decoded data payload decides (envelope keys and SuperJSON `meta` never count as data),
+ * but a raw response the walk proves empty (a denial-shaped envelope, e.g. top-level `errors`) stays `empty`.
+ */
+export const payloadSubstantiveness = (
+  raw: JsonSubstantiveness,
+  decoded: JsonSubstantiveness,
+): JsonSubstantiveness => (raw === 'empty' ? 'empty' : decoded)
+
+/** Object ids collected over several JSON roots; `truncated` = a walk ceiling hid part of a root (vetoes treat as linked). */
+export interface BoundedObjectIds {
+  readonly ids: readonly string[]
+  readonly truncated: boolean
+}
+
+/** Scalar values of object-id keys (`isIdKey`) across `roots`, each root walked within the registered budget. */
+export function collectObjectIds(
+  roots: readonly unknown[],
+  isIdKey: (key: string) => boolean,
+): BoundedObjectIds {
+  const ids: string[] = []
+  let truncated = false
+  for (const root of roots) {
+    const walk = walkJsonBounded(root, {
+      onLeaf: () => undefined,
+      onEntry: (k, v) => {
+        if ((typeof v === 'string' || typeof v === 'number') && isIdKey(k)) {
+          ids.push(String(v))
+          return 'skip'
+        }
+        return v !== null && typeof v === 'object' ? 'descend' : 'skip'
+      },
+      skipObject: () => false,
+      onObjectEnd: () => undefined,
+    })
+    if (walk.kind === 'budget_exhausted') truncated = true
+  }
+  return { ids, truncated }
+}

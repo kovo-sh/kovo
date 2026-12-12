@@ -55,6 +55,7 @@ import {
   roleSlotMissing,
   type RoleSlotEvidence,
 } from './prove-rejection-browser-checklist.ts'
+import { sentKeysOf } from './prove-sent-keys.ts'
 
 /** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
 export interface RecordedProveExchange {
@@ -162,13 +163,6 @@ function mediaTypeOf(headers: Readonly<Record<string, string>>): string {
   return sub.split('+').at(-1) ?? sub
 }
 
-/** Request JSON object keys (non-object bodies contribute none). */
-function requestKeysOf(value: unknown): string[] {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? Object.keys(value)
-    : []
-}
-
 const isJsonScalar = (v: unknown): boolean =>
   v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
 
@@ -249,7 +243,7 @@ export function traceOf(
 ): string[] {
   const wire = (text: string): string => redact(scrub(text))
   return exchanges.map((ex, i) => {
-    const sentKeys = [...Object.keys(ex.query), ...requestKeysOf(ex.requestJson)]
+    const sentKeys = sentKeysOf(ex)
     const line =
       `#${i + 1} ${ex.actorPersona} [${ex.roleTag ?? '-'}] ${ex.method} ${scriptPathOf(ex)} -> ` +
       `${ex.status} ${mediaTypeOf(ex.responseHeaders)} | sent:[${sentKeys.join(',')}] ` +

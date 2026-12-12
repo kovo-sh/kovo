@@ -1323,7 +1323,7 @@ if (useSeedForBatching && process.env.FAST_TEST_UPDATE_TIMINGS_SEED !== '1' && r
   if (seeded / runFiles.length < SEED_COVERAGE_WARN_RATIO) {
     console.error(
       `WARN: timing seed covers ${seeded}/${runFiles.length} selected-mode files (${Math.round((100 * seeded) / runFiles.length)}% < ` +
-        `${SEED_COVERAGE_WARN_RATIO * 100}%); refresh it with --update-timings-seed (scheduling only, never pass/fail)`,
+        `${SEED_COVERAGE_WARN_RATIO * 100}%); refresh it with scripts/lib/fast-test-timings-refresh.mts or --update-timings-seed (scheduling only, never pass/fail)`,
     )
   }
 }
@@ -2076,14 +2076,15 @@ if (process.env.FAST_TEST_UPDATE_TIMINGS_SEED === '1') {
   if (!isDefaultTestsDir || shardActive || onlyFilesActive) {
     console.error('WARN: --update-timings-seed ignored (requires a full, unsharded, unscoped run of tests/)')
   } else {
-    const ranFiles = new Set(results.map(r => r.file))
-    const kept = [...readTimingsFile(TIMINGS_SEED_PATH)].filter(([f]) => !ranFiles.has(f) && existsSync(join(repoRoot, f)))
-    const seed = Object.fromEntries(
-      [...kept, ...results.map(r => [r.file, Math.max(100, Math.round(r.ms / 100) * 100)])]
-        .sort(([a], [b]) => a.localeCompare(b)),
+    // One authoritative seed writer (scripts/lib/fast-test-timings-refresh.mts): merge + prune + atomic write.
+    const seedMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-timings-refresh.mts')).href)
+    const merged = seedMod.mergeTimingsSeed(
+      seedMod.readTimingsSeed(TIMINGS_SEED_PATH),
+      new Map(results.map(r => [r.file, r.ms])),
+      f => existsSync(join(repoRoot, f)),
     )
-    writeFileSync(TIMINGS_SEED_PATH, `${JSON.stringify({ version: 1, files: seed }, null, 1)}\n`)
-    console.error(`Updated ${relative(repoRoot, TIMINGS_SEED_PATH)} (${results.length} measured, ${kept.length} kept)`)
+    seedMod.writeTimingsSeedAtomic(TIMINGS_SEED_PATH, merged.files)
+    console.error(`Updated ${relative(repoRoot, TIMINGS_SEED_PATH)} (${merged.measured} measured, ${merged.kept} kept, ${merged.pruned} pruned)`)
   }
 }
 

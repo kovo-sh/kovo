@@ -12,6 +12,12 @@ import {
 } from './text-codecs.ts'
 import type { ByteReading } from './text-codecs.ts'
 import {
+  collectObjectIds,
+  walkJsonSubstantiveness,
+  type JsonSubstantiveness,
+  type SubstantivenessRules,
+} from './bounded-json-walk.ts'
+import {
   foldStatus,
   outcomeIsAuthDenial,
   outcomeIsDeniedOrNotFound,
@@ -113,31 +119,27 @@ const normToken = (v: string | null | undefined): string =>
 const normKey = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
 /** True iff `key` is a non-substantive metadata/envelope key (e.g. `ok`, `status`, `message`, `id`). */
 export const isSubstantiveMetaKey = (key: string): boolean => META_KEYS.has(normKey(key))
-/** Pure recursive check that a JSON payload carries substantive non-denial, non-metadata content. */
-export function hasSubstantiveJson(node: unknown, depth = 0): boolean {
-  if (depth > 5 || node === null || node === undefined) return false
-  if (typeof node === 'string') {
-    const t = node.trim()
+const isDenialRecord = (rec: Record<string, unknown>): boolean =>
+  rec.ok === false ||
+  rec.success === false ||
+  rec.denied === true ||
+  Boolean(rec.error) ||
+  (Array.isArray(rec.errors) && rec.errors.length > 0)
+const SUBSTANTIVENESS_RULES: SubstantivenessRules = Object.freeze({
+  isMetaKey: (key: string): boolean => META_KEYS.has(normKey(key)),
+  isSubstantiveLeaf: (leaf: string | number | boolean): boolean => {
+    if (typeof leaf !== 'string') return true
+    const t = leaf.trim()
     return t.length > 0 && !DENIAL_STRS.has(normKey(t))
-  }
-  if (typeof node === 'number' || typeof node === 'boolean') return true
-  if (Array.isArray(node)) return node.slice(0, 32).some(x => hasSubstantiveJson(x, depth + 1))
-  if (typeof node === 'object') {
-    const rec = node as Record<string, unknown>
-    if (
-      rec.ok === false ||
-      rec.success === false ||
-      rec.denied === true ||
-      rec.error ||
-      (Array.isArray(rec.errors) && rec.errors.length > 0)
-    )
-      return false
-    return Object.entries(rec).some(
-      ([k, v]) => !META_KEYS.has(normKey(k)) && hasSubstantiveJson(v, depth + 1),
-    )
-  }
-  return false
-}
+  },
+  isDenialRecord,
+})
+/** Three-state substantiveness of a JSON payload (non-denial, non-metadata content) within the registered walk budget. */
+export const jsonSubstantiveness = (node: unknown): JsonSubstantiveness =>
+  walkJsonSubstantiveness(node, SUBSTANTIVENESS_RULES)
+/** Probe-polarity check: the payload provably carries substantive content (`truncated` never counts). */
+export const hasSubstantiveJson = (node: unknown): boolean =>
+  jsonSubstantiveness(node) === 'substantive'
 /** True iff `key` names a valid resource/object ID field (excluding user/owner/tenant/org keys). */
 export const isObjectIdKey = (key: string): boolean => {
   const nk = normKey(key)
@@ -498,6 +500,9 @@ const dynSibling = (
   a !== null &&
   b !== null &&
   a !== b // BH4-05: dynamic `:id` public sibling
+/** Veto polarity: a walk ceiling hid part of the request / response JSON, so its unseen object links count as linked. */
+const objectIdsTruncated = (ex: FactExchange): boolean =>
+  collectObjectIds([ex.requestJson, ex.responseJson], isObjectIdKey).truncated
 /** Reject when anonymous 2xx/substantive access overlaps the target object/operation, or anchor declared public visibility. */
 export function hasPublicAccessVeto(
   graph: EvidenceFactGraph,
@@ -523,10 +528,10 @@ export function hasPublicAccessVeto(
     )
       continue
     if (query.afterAnchorOnly && anchor && veto.seq <= anchor.seq) continue
-    if (wantObj && veto.objectIds.includes(wantObj))
+    const vEx = graph.exchangesById.get(veto.exchangeId)
+    if (wantObj && (veto.objectIds.includes(wantObj) || (vEx && objectIdsTruncated(vEx))))
       return fail('public_access_veto', 'public_access_veto')
     if (OVERLAP_TRANSPORTS.has(probe.transport) && veto.transport === probe.transport) {
-      const vEx = graph.exchangesById.get(veto.exchangeId)
       if (
         vEx &&
         protocolOperationsOverlapForPublicVeto(

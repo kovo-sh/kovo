@@ -302,6 +302,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
   },
+  // R3-05 review (pmr-9f548e4275c0): 200 partial-error anon control whose surviving sibling root truncates the walk.
+  'v10-tenancy-canary-pmr-gql-partial-deep-surviving-denied-control-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
   // R3-05 review (C-BIND-2E): JSON-only exchanges; the denied control runs another operation.
   'v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
@@ -352,6 +356,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-tenancy-canary-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-r305-sfk-error-only-canary-wide-data-sibling-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
+  // R3-05 review (c56-w1-k1-fg-walk): depth-9 attacker-tenant-marked carrier (past the old depth-8 C-7 carrier walk).
+  'v10-tenancy-canary-c56-k1-deep-attacker-marked-carrier-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
   },
   'v10-tenancy-canary-transport-header-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
@@ -582,6 +590,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c26-fp-link-role-default-reach-authenticated': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-link-role-sent-by-owner': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-link-role-no-controls': { mode: 'read', anchor: 'setup' },
+  // TENANCY-VISIBILITY-WIRE-CONTROL: anon + attacker-self denials only AFTER the probe never lift the lexical veto.
+  'r305-tenancy-visibility-public-no-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['self_same_object'],
+    seq: { setup: 1, prb: 2, anon_same_object: 3, self_same_object: 4 },
+  },
+  // R3-05 review: a write-verb method-override self-control never refutes an authenticated-wide audience.
+  'r305-tenancy-visibility-wire-method-override-self-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object', 'anon_after_probe'], controls: ['self_same_object'],
+    seq: { setup: 1, anon_same_object: 2, self_same_object: 3, prb: 4, anon_after_probe: 5 },
+  },
   'c26-fp-role-default-shared-container-pair-strip': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   // pmr-6a621b81fdb4 R3-05 pins: key names never pick strippable role/grant defaults behind the live-control gate.
   'c26-fp-access-level-external-default-strip': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },

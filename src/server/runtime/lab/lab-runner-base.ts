@@ -182,6 +182,9 @@ export abstract class LabRunnerBase {
         handle: p.handle,
         roleLabel: p.roleLabel,
         authKind: p.authKind,
+        // Legacy seed stdout attests no tenancy: unattributed until c57-cutover-lab replaces this parser.
+        tenantRef: null,
+        privilege: null,
         ...(p.headerName ? { headerName: p.headerName } : {}),
         ...(personaId ? { personaId } : {}),
       })

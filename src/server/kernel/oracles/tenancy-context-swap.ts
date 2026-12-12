@@ -11,6 +11,7 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { exchangeAuthHeaderPredicate } from '../support/request-credentials.ts'
 import {
   ID_KEY_RE,
@@ -461,17 +462,25 @@ export interface CanaryOwnershipInput {
 }
 const isScalar = (v: unknown): v is string | number =>
   typeof v === 'string' || typeof v === 'number'
-/** A record whose own scalar carries `canary` declares tenant marker `t`. */
-function tenantMarkedCarrier(node: unknown, canary: string, t: string, d = 0): boolean {
-  if (d > 8 || !node || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some(x => tenantMarkedCarrier(x, canary, t, d + 1))
-  const ents = Object.entries(node as Record<string, unknown>)
-  if (
-    ents.some(([, v]) => isScalar(v) && String(v).includes(canary)) &&
-    ents.some(([k, v]) => TENANT_MARKER_RE.test(k) && isScalar(v) && normStr(String(v)) === t)
-  )
-    return true
-  return ents.some(([, v]) => tenantMarkedCarrier(v, canary, t, d + 1))
+/**
+ * A record whose own scalar carries `canary` declares tenant marker `t`. Veto polarity: walked within the registered kernel
+ * budget, and a walk ceiling counts as marked (an unseen record is never proven unmarked).
+ */
+function tenantMarkedCarrier(node: unknown, canary: string, t: string): boolean {
+  let marked = false
+  const walk = walkJsonBounded(node, {
+    onLeaf: () => undefined,
+    onEntry: () => (marked ? 'halt' : 'descend'),
+    skipObject: rec => {
+      const ents = Object.entries(rec)
+      marked ||=
+        ents.some(([, v]) => isScalar(v) && String(v).includes(canary)) &&
+        ents.some(([k, v]) => TENANT_MARKER_RE.test(k) && isScalar(v) && normStr(String(v)) === t)
+      return marked
+    },
+    onObjectEnd: () => undefined,
+  })
+  return marked || walk.kind === 'budget_exhausted'
 }
 /**
  * C-7 victim-exclusive canary custody (fail-closed): a credited victim canary has no host mint owned outside the victim tenant or by

@@ -11,11 +11,9 @@
  * intervals (an O(1) watermark: an interval only contributes the part past the latest credited end), never their sum.
  * A run whose providers never stall credits exactly 0 ms.
  *
- * Clamp-inner (Council #56 M4a): the credited deadline never passes the run's operator wall-clock stop `hardStopMs`
- * (the instant an outer abort timer — e.g. the arena cell's `--timeout-sec` stop — may cut the run): the effective
- * deadline is clamped to `hardStopMs - wrapReserveMs` (the `computeV9DeadlineMs` wrap reserve), so the engine's
- * `RunStopGate` trips `deadline` and drains inside the reserve instead of being cut as `upstream_aborted`.
- * Credit withheld by the clamp is reported (`clampedMs`), never silently dropped.
+ * The ledger never clamps against a wall clock it does not own: the base deadline already sits one wrap reserve inside
+ * `startedAt + maxDurationMs`, so clamping there would withhold every credit. Only the owner of an outer abort timer
+ * (the arena cell's `--timeout-sec` stop, `armedCellConfig`) clamps the ENGINE's deadline inside its `RunHardStop`.
  */
 import { resolveProviderStallCreditCeilingMs } from '../run-safety-budgets.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
@@ -30,7 +28,7 @@ export interface DiscardedProviderAttempt {
   readonly endedAtMs: number
 }
 
-/** The run's operator wall-clock stop and the wrap reserve the engine keeps inside it (both epoch / duration ms). */
+/** An outer abort timer's wall-clock stop and the wrap reserve the engine keeps inside it (epoch / duration ms). */
 export interface RunHardStop {
   readonly hardStopMs: number
   readonly wrapReserveMs: number
@@ -48,14 +46,11 @@ export interface ProviderStallCreditGrant {
   readonly totalCreditedMs: number
   readonly ceilingMs: number
   readonly ceilingReached: boolean
-  /** Milliseconds of this attempt's credit withheld because they would pass `hardStopMs - wrapReserveMs`. */
-  readonly clampedMs: number
-  readonly hardStopMs: number
   readonly effectiveDeadlineMs: number
 }
 
 export interface ProviderStallCreditLedger {
-  /** The run deadline the driver enforces: base + credited provider stalls, clamped inside the hard stop. */
+  /** The run deadline the driver enforces: the base deadline plus every credited provider stall. */
   effectiveDeadlineMs(): number
   /** Credit one discarded attempt; `null` when its failure kind is not a provider outage (auth, quota, overflow, ...). */
   credit(attempt: DiscardedProviderAttempt): ProviderStallCreditGrant | null
@@ -88,16 +83,12 @@ function isProviderOutage(kind: ProviderCircuitFailureKind, status: number | nul
 export function createProviderStallCreditLedger(input: {
   readonly baseDeadlineMs: number
   readonly maxDurationMs: number | undefined
-  readonly hardStop: RunHardStop
 }): ProviderStallCreditLedger {
   const ceilingMs = resolveProviderStallCreditCeilingMs(input.maxDurationMs)
-  const innerCeilingMs = innerDeadlineCeilingMs(input.hardStop)
   let totalCreditedMs = 0
   let coveredUntilMs = Number.NEGATIVE_INFINITY
-  const effectiveDeadlineMs = (): number =>
-    Math.min(input.baseDeadlineMs + totalCreditedMs, innerCeilingMs)
   return {
-    effectiveDeadlineMs,
+    effectiveDeadlineMs: () => input.baseDeadlineMs + totalCreditedMs,
     credit: attempt => {
       if (!isProviderOutage(attempt.failureKind, attempt.status)) return null
       const discardedAttemptMs = Math.max(0, Math.floor(attempt.endedAtMs - attempt.startedAtMs))
@@ -106,9 +97,7 @@ export function createProviderStallCreditLedger(input: {
         Math.floor(attempt.endedAtMs - Math.max(attempt.startedAtMs, coveredUntilMs)),
       )
       coveredUntilMs = Math.max(coveredUntilMs, attempt.endedAtMs)
-      const admissibleMs = Math.min(uncovered, ceilingMs - totalCreditedMs)
-      const headroomMs = Math.max(0, innerCeilingMs - (input.baseDeadlineMs + totalCreditedMs))
-      const creditedMs = Math.min(admissibleMs, headroomMs)
+      const creditedMs = Math.min(uncovered, ceilingMs - totalCreditedMs)
       totalCreditedMs += creditedMs
       return {
         discardedAttemptMs,
@@ -116,9 +105,7 @@ export function createProviderStallCreditLedger(input: {
         totalCreditedMs,
         ceilingMs,
         ceilingReached: totalCreditedMs >= ceilingMs,
-        clampedMs: admissibleMs - creditedMs,
-        hardStopMs: input.hardStop.hardStopMs,
-        effectiveDeadlineMs: effectiveDeadlineMs(),
+        effectiveDeadlineMs: input.baseDeadlineMs + totalCreditedMs,
       }
     },
   }

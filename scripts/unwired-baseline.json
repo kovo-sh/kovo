@@ -31,6 +31,9 @@
   ],
   "baselinedExports": [
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
+    "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+    "src/server/boundary/custody/vault-login-headers.ts::registerLoginHeaderNeedles",
+    "src/server/boundary/custody/vault-login-headers.ts::resolvePostLoginHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -40,7 +43,6 @@
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
-    "src/server/engine/seed-surface.ts::armedRunSeedSurface",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
@@ -71,6 +73,8 @@
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/runtime/disposable-handles.ts::spawnDisposable",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
+    "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
+    "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -144,12 +148,6 @@
       "owner": "coding-swarm",
       "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
       "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/engine/seed-surface.ts::armedRunSeedSurface",
-      "owner": "dlv-w0b-unify-no-llm-turn-source",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
-      "expires": "2027-01-10"
     },
     {
       "key": "src/server/host-fact-log.ts::deriveRecordAuthMeta",
@@ -336,6 +334,36 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/boundary/custody/vault-login-headers.ts::registerLoginHeaderNeedles",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/boundary/custody/vault-login-headers.ts::resolvePostLoginHeaders",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
     }
   ]
 }
