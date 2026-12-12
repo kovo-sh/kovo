@@ -285,7 +285,8 @@ const reject = (stage: string, reason: string, ctx?: Ctx): AuthStateMachineVerdi
  * (b) a pre-state readback M (B's exact request under B's credential, bound to B's operation, distinct from B / R) lies
  * strictly after N and before T on host spans and is still denied (N did not commit; the state held up to T); (c) R
  * (strictly after T) is a clean 2xx (checked by the caller); (d) zero intervening exchange of any actor in the M..R
- * window but T — denied or not (a denied write may commit too) — except attacker inert reads. A 401 / 403 that blocked
+ * window but T — denied or not (a denied write may commit too) — except attacker inert reads, and no pending async job
+ * stub of any actor issued before R. A 401 / 403 that blocked
  * the write leaves R denied (`readback_not_ok`).
  */
 function deniedCommitReject(
@@ -296,6 +297,9 @@ function deniedCommitReject(
   r: FactExchange,
 ): string | null {
   if (credKey(b) !== credKey(r)) return 'denied_commit_credential_rotated'
+  // R3-05: an async job stub of any actor issued before R (even before B) may land its effect inside M..R.
+  if (graph.exchanges.some(x => x !== t && x.isJobStub && !precedes(r, x)))
+    return 'denied_commit_intervening_mutation'
   const sig = requestSig(b, '\u0000', CRED_SET)
   const pre = graph.exchanges.filter(
     m =>

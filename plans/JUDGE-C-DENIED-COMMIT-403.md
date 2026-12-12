@@ -29,6 +29,10 @@ Fix: a **write** transition T (`!isReadOperation`) whose wire status is an auth 
    `foreign_activity_in_window` check still rejects any other principal's exchange in B..R, owner mutations included.
 4. **No rotation.** R must reuse B's credential, because a denial never attests a minted credential. Otherwise:
    `denied_commit_credential_rotated`.
+5. **No pending async job (R3-05 review).** No exchange of any actor issued before R (even before B, outside the
+   window) may be an async job stub (`isJobStub`: `202` accepted / queued). Its effect may land inside M..R whatever M
+   shows. Otherwise: `denied_commit_intervening_mutation`. Pin:
+   `tests/parity/corpus/r305-denied-commit-403-prior-async-job-fp.json`.
 
 Read-mode 401 / 403 transitions are unchanged and still give `transition_not_successful`. 2xx / 3xx transitions take
 the existing path byte for byte.

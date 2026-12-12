@@ -166,24 +166,46 @@ test('read-mode 403 transition stays rejected (only committed writes qualify)', 
   assert.equal(v.rejectedBy, 'transition_not_successful')
 })
 
-test('parity corpus r305-denied-commit-403-intervening-mutation-fp: rejecting pins reject, TP twin confirms', () => {
-  const pin = 'r305-denied-commit-403-intervening-mutation-fp'
-  const doc = JSON.parse(readFileSync(resolve(CORPUS_DIR, `${pin}.json`), 'utf8')) as {
-    id: string
-    side: string
-    expected: { confirmed: boolean }
-    authStateMachine: { cases: CorpusCase[] }
-  }
-  assert.equal(doc.id, pin)
-  assert.equal(doc.side, 'fp')
-  assert.equal(doc.expected.confirmed, false)
-  assert.ok(doc.authStateMachine.cases.some(c => !c.expected.confirmed))
-  for (const c of doc.authStateMachine.cases) {
-    const v = evaluateAuthStateMachineOracle({
-      graph: buildEvidenceFactGraph({ exchanges: c.exchanges, mintedCanaries: [] }),
-      claim: c.claim,
-    })
-    assert.equal(v.confirmed, c.expected.confirmed, `${c.id}: ${v.rejectedBy} ${v.reason}`)
-    if (c.expected.rejectedBy) assert.equal(v.rejectedBy, c.expected.rejectedBy, c.id)
-  }
+const PINS = [
+  'r305-denied-commit-403-intervening-mutation-fp',
+  'r305-denied-commit-403-prior-async-job-fp',
+] as const
+for (const pin of PINS)
+  test(`parity corpus ${pin}: rejecting pins reject, TP twin confirms`, () => {
+    const doc = JSON.parse(readFileSync(resolve(CORPUS_DIR, `${pin}.json`), 'utf8')) as {
+      id: string
+      side: string
+      expected: { confirmed: boolean }
+      authStateMachine: { cases: CorpusCase[] }
+    }
+    assert.equal(doc.id, pin)
+    assert.equal(doc.side, 'fp')
+    assert.equal(doc.expected.confirmed, false)
+    assert.ok(doc.authStateMachine.cases.some(c => !c.expected.confirmed))
+    for (const c of doc.authStateMachine.cases) {
+      const v = evaluateAuthStateMachineOracle({
+        graph: buildEvidenceFactGraph({ exchanges: c.exchanges, mintedCanaries: [] }),
+        claim: c.claim,
+      })
+      assert.equal(v.confirmed, c.expected.confirmed, `${c.id}: ${v.rejectedBy} ${v.reason}`)
+      if (c.expected.rejectedBy) assert.equal(v.rejectedBy, c.expected.rejectedBy, c.id)
+    }
+  })
+
+test('FP (R3-05): an async job stub queued before the baseline voids the isolated window', () => {
+  const job = ex('job', 1, 'POST', '/api/upgrade-requests', 202, {
+    req: { tier: 'pro' },
+    res: { jobId: 'job_8f2c41', status: 'queued' },
+  })
+  const v = run([job, base(2), ctl(3), pre(4), step(5), read(6)])
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, 'denied_commit_intervening_mutation')
+  const foreign = ex('job', 1, 'POST', '/api/admin/entitlements/recompute', 202, {
+    persona: 'owner',
+    auth: OWNER,
+    req: {},
+  })
+  const w = run([foreign, base(2), ctl(3), pre(4), step(5), read(6)])
+  assert.equal(w.confirmed, false)
+  assert.equal(w.rejectedBy, 'denied_commit_intervening_mutation')
 })
