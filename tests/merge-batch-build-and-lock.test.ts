@@ -157,7 +157,7 @@ test('a green gate whose tip never lands promotes nothing and leaves no stage be
   })
   env.branch('srv', 'scripts/a.mjs')
   const s = await run(env, ['srv'], {
-    landingChecks: async () => ({ ok: false, reason: 'boundary' }),
+    landingChecks: async () => ({ ok: false, fault: 'lane', reason: 'boundary', logPath: '' }),
   })
   assert.equal(s.results[0].status, 'GATE_FAILED')
   assert.equal(existsSync(join(env.repo, 'build')), false)
