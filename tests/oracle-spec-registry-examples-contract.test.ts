@@ -60,12 +60,12 @@ describe('registry worked examples carry their contract', () => {
     assert.ok(checked >= 30, `checked ${checked} registry examples`)
   })
 
-  it('serial_twin_race example: two fresh-state twins, equal burst N, Promise.all vs sequential, dry-run ready', () => {
+  it('serial_twin_race example: two fresh-state twins, equal burst N, kovo.burst vs sequential, dry-run ready', () => {
     const m = raceMode()
     const ex = m.exampleScript
     assert.equal(ex.match(/role: 'freshState'/g)?.length, 2, 'one freshState per twin')
     assert.equal(ex.match(/kovo\.mint\('mutationCanary'\)/g)?.length, 2, 'one fresh mint per twin')
-    assert.match(ex, /Promise\.all\(Array\.from\(\{ length: N \}/)
+    assert.match(ex, /await kovo\.burst\(\{[^\n]*role: 'parallel' \}, N\)/)
     assert.match(ex, /for \(let i = 0; i < N; i\+\+\) await kovo\.post\([^\n]*role: 'serial'/)
     const out = proofContractChecklist({ oracle: 'serial_twin_race', script: ex })
     assert.equal(out.ready, true, out.lines.join(' | '))

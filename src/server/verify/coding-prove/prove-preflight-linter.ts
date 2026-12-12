@@ -270,6 +270,17 @@ function noteRequestRole(opts: ts.Expression, facts: ScriptFacts): void {
   }
 }
 
+/** `kovo.burst(specs[])` / `kovo.burst(spec, count)`: every literal spec carries its own `role` (spreads: dynamic). */
+function noteBurstRoles(call: ts.CallExpression, facts: ScriptFacts): void {
+  const first = call.arguments[0] === undefined ? undefined : skipParens(call.arguments[0])
+  if (first === undefined) return
+  if (!ts.isArrayLiteralExpression(first)) return noteRequestRole(first, facts)
+  for (const el of first.elements) {
+    if (ts.isSpreadElement(el)) facts.rolesDynamic = true
+    else noteRequestRole(el, facts)
+  }
+}
+
 /** Slot tags and settlement params one `kovo.bind(...)` call provably sets. */
 function noteBindCall(call: ts.CallExpression, facts: ScriptFacts): void {
   const arg = call.arguments[0] === undefined ? undefined : skipParens(call.arguments[0])
@@ -350,6 +361,8 @@ function scanScript(script: string): ScriptScan {
       const opts = isAsyncKovoCall(node) ? requestOptionsOf(node) : undefined
       if (opts !== undefined) noteRequestRole(opts, facts)
       const callee = node.expression
+      if (isKovoMember(callee) && callee.name.text === 'burst' && isHardUse(callee))
+        noteBurstRoles(node, facts)
       if (isKovoMember(callee) && HTTP_REQUEST_MEMBERS.has(callee.name.text) && isHardUse(callee))
         findings.push(...requestOptionKeyFindings(sf, node, callee.name.text))
     }
