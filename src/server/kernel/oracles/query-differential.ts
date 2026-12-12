@@ -64,6 +64,8 @@ const REASONS = {
   same_request_arms: 'true and false arms sent identical requests',
   same_request_repeats:
     'an operand separating the true and false arms recurs across arms (each round needs freshly minted operands)',
+  operand_token_asymmetry:
+    'true and false arms differ in word-token, character or operator-pattern multisets (a search or input filter splits them)',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
   intentional_query_dsl_slot: 'baseline carrier is absent, ambiguous, or a query-DSL expression',
   baseline_error: 'baseline outcome is error / non-2xx / error envelope',
@@ -299,11 +301,17 @@ type OperandRequest = Pick<
   'method' | 'pathAndQuery' | 'requestHeaders' | 'requestJson' | 'requestBody'
 >
 
+const protocolRequest = (e: OperandRequest) => ({
+  method: e.method,
+  path: e.pathAndQuery,
+  headers: e.requestHeaders ?? undefined,
+  body: e.requestJson ?? e.requestBody ?? undefined,
+})
+
 /** Decoded arg leaves + raw repeated query keys (the decoder keeps the last); null over cap. */
 function wireArgLeaves(e: OperandRequest): readonly WireLeaf[] | null {
-  const { method, pathAndQuery: path, requestHeaders, requestJson, requestBody } = e
-  const body = requestJson ?? requestBody ?? undefined
-  const req = { method, path, headers: requestHeaders ?? undefined, body }
+  const req = protocolRequest(e)
+  const { path } = req
   const q = path.indexOf('?')
   const raw = new Map<string, string[]>()
   for (const [k, v] of new URLSearchParams(q >= 0 ? path.slice(q + 1) : ''))
@@ -405,6 +413,77 @@ function operandsRepeat(
   )
   if (separating.length === 0) return true
   return separating.some(g => new Set(arms.map(a => a.get(g) ?? null)).size !== arms.length)
+}
+
+const WORD_CHAR_RE = /^[\p{L}\p{N}]$/u
+const charClass = (c: string | undefined): string =>
+  c === undefined ? '^' : WORD_CHAR_RE.test(c) ? (/^\p{N}$/u.test(c) ? '0' : 'a') : c
+
+/**
+ * Symmetry sample of one concrete value: its word tokens, its characters and its operator pattern (every non-word
+ * character with its class-abstracted neighbours, so `digit=digit` and `digit>=digit` stay apart).
+ */
+function pushSymmetry(into: string[][], value: string): void {
+  const [tokens, chars, pattern] = into as [string[], string[], string[]]
+  tokens.push(...unicodeTokens(value))
+  const cs = [...value]
+  chars.push(...cs)
+  cs.forEach((c, i) => {
+    if (!WORD_CHAR_RE.test(c)) pattern.push(`${charClass(cs[i - 1])}${c}${charClass(cs[i + 1])}`)
+  })
+}
+
+/**
+ * Group -> sorted word-token, character and operator-pattern multisets of its concrete values. A body the REST
+ * decoder does not turn into arg leaves (opaque text / XML, or a non-REST envelope such as a GraphQL document with
+ * inline literals) is one more group: its whole text. null over cap.
+ */
+function tokenPlane(
+  e: OperandRequest,
+  leaves: readonly ConcreteLeaf[],
+): Map<string, string> | null {
+  const byGroup = new Map<string, string[][]>()
+  const sample = (g: string): string[][] => {
+    const got = byGroup.get(g)
+    if (got) return got
+    const fresh: string[][] = [[], [], []]
+    byGroup.set(g, fresh)
+    return fresh
+  }
+  for (const l of leaves) pushSymmetry(sample(l.group), l.value)
+  const { body } = protocolRequest(e)
+  const text = typeof body === 'string' ? body : body === undefined ? '' : safeJson(body, '')
+  if (text) {
+    const withBody = wireArgLeaves(e)
+    const bare = wireArgLeaves({ ...e, requestBody: null, requestJson: undefined })
+    if (!withBody || !bare) return null
+    const rest = decodeProtocolRequest(protocolRequest(e)).transport === 'rest'
+    if (!rest || withBody.length === bare.length) {
+      byGroup.delete('\u0000body')
+      pushSymmetry(sample('\u0000body'), text)
+    }
+  }
+  return new Map([...byGroup].map(([g, ms]) => [g, JSON.stringify(ms.map(m => [...m].sort()))]))
+}
+
+/**
+ * Run 3 CWE-89 FP: a token / trigram / full-text search ranks `x a a` above `x a b` because the true arm carries fewer
+ * distinct words, and a naive input filter refusing one comparison adjacency (`digit=digit`) refuses only the arm that
+ * carries it, so `true ≈ baseline`, `true ≠ false` holds with no predicate evaluated. Every arg group (absent = empty)
+ * must hold the same word-token, character and operator-pattern multisets on both arms; over cap counts as asymmetric
+ * (fail closed).
+ */
+function operandTokenAsymmetric(
+  t: OperandRequest,
+  f: OperandRequest,
+  ct: readonly ConcreteLeaf[],
+  cf: readonly ConcreteLeaf[],
+): boolean {
+  const [tp, fp] = [tokenPlane(t, ct), tokenPlane(f, cf)]
+  if (!tp || !fp) return true
+  return [...new Set([...tp.keys(), ...fp.keys()])].some(
+    g => (tp.get(g) ?? '[[],[],[]]') !== (fp.get(g) ?? '[[],[],[]]'),
+  )
 }
 
 /** Request plane of one `structural_diff` read (host-recorded request + persona). */
@@ -562,5 +641,9 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   // Confirmation precondition, checked last so every response-plane defect keeps its own reason code.
   if (operandsRepeat([t1, f1, t2, f2], hdrs.length) || operandsRepeat(concreteArms, 0))
     return no('same_request_repeats', p2.trueStep)
+  if (operandTokenAsymmetric(p1.trueStep, p1.falseStep, ct1, cf1))
+    return no('operand_token_asymmetry', p1.falseStep)
+  if (operandTokenAsymmetric(p2.trueStep, p2.falseStep, ct2, cf2))
+    return no('operand_token_asymmetry', p2.falseStep)
   return verdict('confirmed', p2.falseStep.exchangeId, vc)
 }

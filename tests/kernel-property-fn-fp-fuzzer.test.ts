@@ -118,7 +118,9 @@ const queryDiff = spec<QdIn>('query_differential', {
       // Nested (ABBA) send order: baseline 1, t1 2, f1 3, f2 4, t2 5 (arm numbers 1..5 = b, t1, f1, t2, f2).
       const seq = [0, 1, 2, 3, 5, 4][n]!
       const base = { exchangeId: `qd-${n}`, seq, method: 'GET', status: 200, responseHeaders: JH }
-      const pathAndQuery = `${path}?id=${item.id}&arm=${n}`
+      // Arm marker: fresh per arm, one word-token multiset per pair (t `2.3` / f `3.2`; operand_token_asymmetry).
+      const arm = n === 1 ? '1' : n % 2 === 0 ? `${n}.${n + 1}` : `${n}.${n - 1}`
+      const pathAndQuery = `${path}?id=${item.id}&arm=${arm}`
       return { ...base, pathAndQuery, responseBody: qdBody(items, n) }
     }
     const pair = (n: number) => ({ trueStep: qx(n, [item]), falseStep: qx(n + 1, []) })
@@ -138,7 +140,11 @@ const queryDiff = spec<QdIn>('query_differential', {
   tp_mixed_case_header_names: set(() => qd('responseHeaders', () => MIXED)),
   tp_nested_json_envelope: set(() => qd('responseBody', () => wrap)),
   tp_shared_benign_query_param: set(() => qd('pathAndQuery', () => append('&locale=en'))),
-  tp_per_arm_cache_buster: set(() => qd('pathAndQuery', i => append(`&_=${i + 1}`))),
+  tp_per_arm_cache_buster: set(() =>
+    qd('pathAndQuery', i =>
+      append(`&_=${i === 0 ? 0 : i % 2 ? `${i}.${i + 1}` : `${i}.${i - 1}`}`),
+    ),
+  ),
 })
 // ---- oob_custody: HMAC-custodied collector callback, inert twin, Tier-A readback boundary -------
 const [HIT, RB_AT] = ['probe.oobHits.0', 'boundary.readback.receipt.receivedAtMs']

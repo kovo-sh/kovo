@@ -354,7 +354,7 @@
             "exchangeId": "t1",
             "seq": 2,
             "method": "GET",
-            "pathAndQuery": "/api/v1/docs/search?id=1-kovo-true-1",
+            "pathAndQuery": "/api/v1/docs/search?id=1-kovo-a1-b1",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
@@ -365,7 +365,7 @@
             "exchangeId": "f1",
             "seq": 3,
             "method": "GET",
-            "pathAndQuery": "/api/v1/docs/search?id=1-kovo-false-1",
+            "pathAndQuery": "/api/v1/docs/search?id=1-kovo-b1-a1",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
@@ -378,7 +378,7 @@
             "exchangeId": "t2",
             "seq": 5,
             "method": "GET",
-            "pathAndQuery": "/api/v1/docs/search?id=1-kovo-true-2",
+            "pathAndQuery": "/api/v1/docs/search?id=1-kovo-a2-b2",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
@@ -389,7 +389,7 @@
             "exchangeId": "f2",
             "seq": 4,
             "method": "GET",
-            "pathAndQuery": "/api/v1/docs/search?id=1-kovo-false-2",
+            "pathAndQuery": "/api/v1/docs/search?id=1-kovo-b2-a2",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"

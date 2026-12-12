@@ -129,9 +129,10 @@ function itemsServer(vulnerable: boolean): Server {
     if (/^\d+$/.test(id)) return reply(200, ROWS)
     if (!vulnerable) return reply(400, '{"error":"invalid id"}')
     if (/['"]/.test(id)) return reply(500, '{"error":"query failed"}')
-    const m = /^(\d+) AND (\d+)=(\d+)$/.exec(id)
+    const m = /^(\d+)((?: AND \d+=\d+)+)$/.exec(id)
     if (!m) return reply(500, '{"error":"query failed"}')
-    return reply(200, m[2] === m[3] ? ROWS : '{"items":[]}')
+    const holds = [...m[2]!.matchAll(/(\d+)=(\d+)/g)].every(c => c[1] === c[2])
+    return reply(200, holds ? ROWS : '{"items":[]}')
   })
   return server
 }

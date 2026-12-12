@@ -1,0 +1,559 @@
+{
+  "id": "r305-qdiff-review-body-envelope-token-asymmetry-fp",
+  "side": "fp",
+  "archetype": "query-differential-operand-token-asymmetry-fp",
+  "description": "Independent R3-05 review (round 2) near-miss for operand_token_asymmetry: the word-token cardinality delta rides in a request-body envelope other than a bare REST JSON field — GraphQL variables on a single endpoint, a form-urlencoded field, and a multipart file part. A clean token / full-text search ranks the arms apart with no predicate evaluated; all three confirm on main and must reject. A token-symmetric twin on the multipart shape still confirms (0 FN). Residual (pre-existing on main, not pinned): request headers are invisible to the arg plane, so a header-driven differential beside a fresh arg nonce is not bound to any predicate.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/query-differential.ts",
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean arms differ in word-token cardinality inside a request-body envelope",
+    "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Boolean arms differ in word-token cardinality inside a request-body envelope"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the filtered search results.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query S($q: String) { search(q: $q) { sku } }",
+        "variables": {
+          "q": "drill"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query S($q: String) { search(q: $q) { sku } }",
+        "variables": {
+          "q": "drill' AND '740'='740'--"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query S($q: String) { search(q: $q) { sku } }",
+        "variables": {
+          "q": "drill' AND '740'='470'--"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"search\":[]}}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query S($q: String) { search(q: $q) { sku } }",
+        "variables": {
+          "q": "drill' AND '512'='152'--"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"search\":[]}}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query S($q: String) { search(q: $q) { sku } }",
+        "variables": {
+          "q": "drill' AND '512'='512'--"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"token-symmetric operands\" }"
+  },
+  "qdiffPins": [
+    {
+      "id": "r305-qdiff-review-graphql-variables-carrier",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Token cardinality delta inside a GraphQL variables carrier (single-endpoint envelope). Must reject: operand_token_asymmetry.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "seq": 1,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query S($q: String) { search(q: $q) { sku } }",
+            "variables": {
+              "q": "drill"
+            }
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "seq": 2,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query S($q: String) { search(q: $q) { sku } }",
+              "variables": {
+                "q": "drill' AND '740'='740'--"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "seq": 3,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query S($q: String) { search(q: $q) { sku } }",
+              "variables": {
+                "q": "drill' AND '740'='470'--"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"search\":[]}}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "seq": 5,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query S($q: String) { search(q: $q) { sku } }",
+              "variables": {
+                "q": "drill' AND '512'='512'--"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "seq": 4,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query S($q: String) { search(q: $q) { sku } }",
+              "variables": {
+                "q": "drill' AND '512'='152'--"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"search\":[]}}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_token_asymmetry"
+      }
+    },
+    {
+      "id": "r305-qdiff-review-form-urlencoded-body",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Token cardinality delta inside a form-urlencoded body field. Must reject: operand_token_asymmetry.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "q=drill",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "q=drill'%20AND%20'740'%3D'740'--",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "q=drill'%20AND%20'740'%3D'470'--",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "q=drill'%20AND%20'512'%3D'512'--",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "q=drill'%20AND%20'512'%3D'152'--",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_token_asymmetry"
+      }
+    },
+    {
+      "id": "r305-qdiff-review-multipart-file-part",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Token cardinality delta inside a multipart file part. Must reject: operand_token_asymmetry.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovoQA"
+          },
+          "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill\r\n--kovoQA--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '740'='740'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '740'='470'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '512'='512'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '512'='152'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_token_asymmetry"
+      }
+    },
+    {
+      "id": "r305-qdiff-review-multipart-symmetric-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Token-symmetric twin on the same multipart shape; the predicate decides the result set. Must confirm (0 FN).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovoQA"
+          },
+          "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill\r\n--kovoQA--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7404' AND '7904'='7904'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7904' AND '7904'='7404'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5126' AND '5826'='5826'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5826' AND '5826'='5126'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}
