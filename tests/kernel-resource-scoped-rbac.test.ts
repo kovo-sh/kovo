@@ -478,6 +478,7 @@ const CORPUS = [
   'r305-c59-review6-canonical-write-only-seat-fp',
   'r305-c59-review7-priv-control-in-window-grant-fp',
   'r305-c59-temporal-shared-parent-inheritance-fp',
+  'r305-c59-review8-header-scoped-parent-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {

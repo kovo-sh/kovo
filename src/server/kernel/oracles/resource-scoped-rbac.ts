@@ -219,9 +219,14 @@ function sharedContainer(
 ): boolean {
   const issued = idLike(g)
   if (!issued) return true
+  // R3-05 review 8: a container scoped by a request header (`x-folder-id: F`) links like a body / path parent.
   const ids = (f: Fx): string[] => {
     const l = [...(leaves(f.responseJson) ?? []), ...(leaves([f.requestJson, f.args]) ?? [])]
-    const all = [...l, ...f.pathAndQuery.split('?')[0]!.split('/')]
+    const credNames = new Set(credentialHeaderEntries(f).map(([k]) => k))
+    const hdrs = Object.entries(f.requestHeaders).flatMap(([k, v]) =>
+      credNames.has(k.toLowerCase()) ? [] : [v.trim()],
+    )
+    const all = [...l, ...hdrs, ...f.pathAndQuery.split('?')[0]!.split('/')]
     return all.filter(v => v && issued.has(v) && !common.has(v) && v !== r1.id && v !== r2.id)
   }
   const reads = (e: Ent): Fx[] =>
