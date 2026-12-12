@@ -49,6 +49,7 @@ const COVER: Record<Pin['oracle'], string> = {
   compute_expr: 'src/server/kernel/oracles/compute-expr.ts',
   query_differential: 'src/server/kernel/oracles/query-differential.ts',
 }
+const COMPUTE_EXPR_WIRE = 'src/server/kernel/oracles/compute-expr-wire.ts'
 const run = (p: Pin) =>
   p.oracle === 'compute_expr'
     ? evaluateComputeExprOracle(p.input as ComputeExprInput)
@@ -405,9 +406,12 @@ describe('c13 oracle purity (@kernel)', () => {
       [COVER.compute_expr]: [
         '../../core/http/next-flight.ts',
         '../../protocol/operation-ir.ts',
+        './compute-expr-wire.ts',
         '../support/evidence-binding.ts',
         '../support/typed-outcome.ts',
       ],
+      // BH89: wire decode views + the shared operand-provenance check (type-only support imports).
+      [COMPUTE_EXPR_WIRE]: ['../support/evidence-binding.ts', '../support/typed-outcome.ts'],
       [COVER.query_differential]: [
         '../support/typed-outcome.ts',
         '../support/boolean-pair.ts',
@@ -417,7 +421,7 @@ describe('c13 oracle purity (@kernel)', () => {
         '../../core/text/unicode-tokens.ts',
       ],
     }
-    for (const f of Object.values(COVER)) {
+    for (const f of [...Object.values(COVER), COMPUTE_EXPR_WIRE]) {
       const src = readFileSync(join(ROOT, f), 'utf8')
       const imports = [...src.matchAll(/^import [^;]*? from '([^']+)'/gms)].map(m => m[1])
       assert.deepEqual(imports, allowed[f], f)
