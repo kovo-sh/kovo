@@ -11,18 +11,18 @@ import type { TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import type { Browser } from 'playwright-core'
 
-import { MAX_JSON_PARSE_CHARS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
-import { SetInputFilesRejectedError } from '../src/server/boundary/browser/scoped-browser-file-inputs.ts'
-import type { SetInputFilesRejectReason } from '../src/server/boundary/browser/scoped-browser-file-inputs.ts'
-import { runInteractiveActions } from '../src/server/boundary/browser/scoped-browser-interactive.ts'
-import type { InteractiveActionContext } from '../src/server/boundary/browser/scoped-browser-interactive.ts'
+import { MAX_JSON_PARSE_CHARS } from '../../src/server/core/budgets/run-safety-budgets-transport.ts'
+import { SetInputFilesRejectedError } from '../../src/server/boundary/browser/scoped-browser-file-inputs.ts'
+import type { SetInputFilesRejectReason } from '../../src/server/boundary/browser/scoped-browser-file-inputs.ts'
+import { runInteractiveActions } from '../../src/server/boundary/browser/scoped-browser-interactive.ts'
+import type { InteractiveActionContext } from '../../src/server/boundary/browser/scoped-browser-interactive.ts'
 import type {
   BrowserInputFile,
   BrowserInteractiveAction,
   PlaywrightPage,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
-import { validateVisitActions } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+} from '../../src/server/boundary/browser/scoped-browser-types.ts'
+import { validateVisitActions } from '../../src/server/boundary/browser/scoped-browser-visit-validation.ts'
+import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 
 const ORIGIN = 'http://127.0.0.1:13190'
 const MARKER = 'kovo-canary-set-input-files-7f3a'
