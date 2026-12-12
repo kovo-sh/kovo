@@ -64,8 +64,9 @@ export type FollowFreshMergeWait = <O>(
 /** A wait follower over `deps` (tests inject fingerprints / loads; production uses `followFreshMergeWait`). */
 export function createFreshMergeWait(deps: FreshWaitDeps): FollowFreshMergeWait {
   let current = deps.initial
-  const reload = async (to: string, say: (line: string) => void): Promise<void> => {
-    if (current.fingerprint === to) return // another wait already reloaded this generation
+  /** Loads `to` as the current generation; false (logged) when the import fails. */
+  const reload = async (to: string, say: (line: string) => void): Promise<boolean> => {
+    if (current.fingerprint === to) return true // another wait already reloaded this generation
     const from = current.fingerprint
     let impl: DagWaitModule
     try {
@@ -75,16 +76,20 @@ export function createFreshMergeWait(deps: FreshWaitDeps): FollowFreshMergeWait 
         `[kovo-dispatch] merge-train: WAITER_CODE_RELOAD_FAILED ${from.slice(0, SHORT)} ` +
           `${to.slice(0, SHORT)} — ${(err as Error).message}; retrying next poll`,
       )
-      return
+      return false
     }
     current = { fingerprint: to, impl }
     say(
       `[kovo-dispatch] merge-train: WAITER_CODE_RELOADED ${from.slice(0, SHORT)} ${to.slice(0, SHORT)}`,
     )
+    return true
   }
   return async (ctx, run) => {
     const deadline = ctx.now() + ctx.lockTimeoutMs
     let first = true
+    // After a failed reload the re-entered wait skips ONE check of that fingerprint, so it sleeps a full poll (and
+    // re-checks its deadline) before retrying the import instead of re-throwing at once (hot loop).
+    let deferTo: string | null = null
     for (;;) {
       const gen = current
       const checkCode = (): void => {
@@ -98,6 +103,10 @@ export function createFreshMergeWait(deps: FreshWaitDeps): FollowFreshMergeWait 
           )
           return
         }
+        if (now === deferTo) {
+          deferTo = null
+          return
+        }
         if (now !== gen.fingerprint) throw new WaiterCodeReload(gen.fingerprint, now)
       }
       const lockTimeoutMs = first ? ctx.lockTimeoutMs : Math.max(0, deadline - ctx.now())
@@ -106,7 +115,7 @@ export function createFreshMergeWait(deps: FreshWaitDeps): FollowFreshMergeWait 
         return await run({ impl: gen.impl, checkCode, lockTimeoutMs })
       } catch (err) {
         if (!(err instanceof WaiterCodeReload)) throw err
-        await reload(err.to, ctx.say)
+        if (!(await reload(err.to, ctx.say))) deferTo = err.to
       }
     }
   }
