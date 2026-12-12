@@ -338,6 +338,14 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
     seq: { before: 1, attacker_list: 2, prb: 3, after: 4, anon_same_object: 5 },
   },
+  // E2: a pre-probe attacker canary list rejects; so does a post-probe one (in-place writes expose nothing; seq is completion-ordered).
+  'r305-boundary-witness-prior-entitled-fp': { mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'r305-boundary-witness-post-probe-inplace-write-fp': { mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  // R3-05 review 2: delete mode too; a post-probe trash list naming the victim note is prior entitlement.
+  'r305-boundary-witness-post-probe-delete-trash-fp': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    seq: { before: 1, anon_same_object: 2, prb: 3, attacker_trash: 4, after: 5 },
+  },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },
