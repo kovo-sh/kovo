@@ -49,6 +49,8 @@ import type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-ty
 export type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
 import { walkDecl, walkStmts } from '../syntax/flow.ts'
 import type { Expr, ParsedSyntaxFile } from '../syntax/polyglot-ir.ts'
+import { createPolyglotSyntaxIndex } from '../syntax/index.ts'
+import { createPolyglotLowerFn } from '../syntax/polyglot-client.ts'
 import { fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
 import { phpGuardAtLine, phpStructureOf } from './php-structural-guards.ts' // structural PHP principal guards
 import { parseCsharpFiles } from './policy-csharp-attributes.ts' // ASP.NET `[Authorize]` / `[AllowAnonymous]` attribute grammar
@@ -362,16 +364,28 @@ function gateDefinitions(text: string, sf: ParsedSyntaxFile | null): Array<reado
   walkStmts(sf.topLevel, { expr, decl: () => undefined })
   return out
 }
-/** Extract the whole-app policy model (rules, role premises, sibling RBAC divergence leads) from a repo root or a prebuilt index. */
-export function extractPolicyModel(input: {
+interface PolicyModelInput {
   readonly repoRoot?: string; readonly index?: RepoSourceIndex; readonly env?: Readonly<Record<string, string | undefined>>
   /** Explicit caps (clamped to the hard ceilings in `run-safety-budgets.ts`); otherwise `KOVO_POLICY_*` env, then defaults. */
   readonly limits?: PolicyModelScanOverrides
   /** Optional Phase-0 Next.js Server Actions (`pageRoute` + `Next-Action` ID) to bind onto matching `'use server'` leads & premises. */
   readonly runtimeServerActions?: readonly NextServerActionBinding[]
-  /** The run's polyglot IR index; absent = `line_grammar` until every caller attaches it (C61-W2-POLICY-SYNTAX-CALLERS). */
+  /** The run's shared polyglot IR index; absent = an extraction-scoped index over the grammar worker, disposed on return. */
   readonly syntax?: PolicySyntaxSource
-}): PolicyModel {
+}
+/** Extract the whole-app policy model (rules, role premises, sibling RBAC divergence leads) from a repo root or a prebuilt index. */
+export function extractPolicyModel(input: PolicyModelInput): PolicyModel {
+  if (input.syntax) return extractPolicyModelWith(input, input.syntax)
+  // No run deadline reaches this caller: every grammar call stays bounded by `POLYGLOT_PARSE_BUDGETS.callTimeoutMs`.
+  const host = createPolyglotSyntaxIndex(createPolyglotLowerFn({ deadlineAtMs: Number.POSITIVE_INFINITY }))
+  try {
+    // Index-only callers have no repo root; realpaths are then only the index's per-extraction cache keys.
+    return extractPolicyModelWith(input, { kind: 'syntax_index', host, repoRoot: input.repoRoot ?? '/' })
+  } finally {
+    host.dispose()
+  }
+}
+function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSource): PolicyModel {
   const env = input.env ?? process.env, overrides = input.limits ? { overrides: input.limits } : {}
   const lim = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env, ...overrides }), env, input.limits?.maxFiles)
   const index = input.index ?? (input.repoRoot ? buildPolicySourceIndex(input.repoRoot, lim.walk) : undefined)
@@ -379,8 +393,7 @@ export function extractPolicyModel(input: {
     return { rules: [], roleHierarchy: [], resourcePolicies: [], missingGuardLeads: [], rolePremises: [], guardLevelLeads: [],
       truncated: false, filesScanned: 0, syntaxCoverage: NO_SYNTAX_COVERAGE }
   }
-  const syntax = policySyntaxReader(input.syntax ?? { kind: 'line_grammar', reason: 'caller attached no syntax index' }, index.files,
-    ext => LANG_BY_EXT[ext])
+  const syntax = policySyntaxReader(source, index.files, ext => LANG_BY_EXT[ext])
   const parsed: ParsedFile[] = [], routes = new Map<string, RouteEntry<Guard>[]>()
   let truncated = index.truncated
   const trpcKeys = collectTrpcRouterKeys(index.files)

@@ -2,8 +2,8 @@
  * Polyglot syntax IR gaps (hermetic, <5s): PHP `switch` / PHP 8 `match` lower to real if-chains (guards inside arms
  * reach the CFG, never `Opaque`), PHP `require` / `include` (`_once`) operands fold into `imports` (`__DIR__` and
  * `dirname(__FILE__)` concatenations included, nested includes too), and a C# constructor `: base(...)` initializer
- * survives as the leading call of the constructor body. A process that never loaded the runtime pool fails fast with
- * the exact unregistered-port message after the first call instead of stalling a call deadline per file, and exits.
+ * survives as the leading call of the constructor body. A process that never loaded the runtime pool parses through the
+ * client's own bounded standalone isolate (never stalling a call deadline per file), and exits without closing it.
  */
 import assert from 'node:assert/strict'
 import { dirname, join, resolve } from 'node:path'
@@ -192,7 +192,7 @@ test('C# constructor `: base(...)` / `: this(...)` initializers lead the constru
   assert.deepEqual(called(bodyOf(sf, 'Plain')), ['Run'])
 })
 
-test('without the runtime pool: later calls fail fast with the exact unregistered message; process exits', async t => {
+test('without the runtime pool: calls parse through the standalone isolate; process exits', async t => {
   const url = (rel: string) => JSON.stringify(pathToFileURL(join(repoRoot, rel)).href)
   const script = [
     `const { createPolyglotSyntaxIndex } = await import(${url('src/server/discovery/syntax/index.ts')})`,
@@ -217,13 +217,11 @@ test('without the runtime pool: later calls fail fast with the exact unregistere
   assert.equal(child.status, 0, child.stderr)
   assert.ok(Date.now() - started < 4_500, 'exits without closing the client')
   const out = JSON.parse(child.stdout.trim().split('\n').at(-1) ?? '{}') as {
-    first: { reason: string }
-    second: { reason: string; message: string }
+    first: { kind: string }
+    second: { kind: string }
     secondMs: number
   }
-  assert.equal(out.first.reason, 'parse_fault')
-  assert.equal(out.second.reason, 'parse_fault')
-  const unregistered = /never attached: .*untrusted compute pool is not registered/
-  assert.ok(unregistered.test(out.second.message), out.second.message)
-  assert.ok(out.secondMs < 500, `second call failed fast (${out.secondMs} ms)`)
+  assert.equal(out.first.kind, 'parsed', JSON.stringify(out.first))
+  assert.equal(out.second.kind, 'parsed', JSON.stringify(out.second))
+  assert.ok(out.secondMs < 500, `second call reused the attached isolate (${out.secondMs} ms)`)
 })

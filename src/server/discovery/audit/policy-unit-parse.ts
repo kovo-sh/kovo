@@ -162,6 +162,9 @@ interface SyntaxStructure {
   readonly deadLines: ReadonlySet<number>
 }
 const lastSegment = (name: string): string => name.split(/::|[.\\]/).at(-1) ?? name
+/** Ruby predicate / bang method suffix: unit keys stay the bare identifier, as the line grammar and policy keys read it. */
+const unitName = (lang: ParsedSyntaxFile['lang'], name: string): string =>
+  lang === 'ruby' ? name.replace(/[?!]$/, '') : name
 /** Go receiver `*T`, `T[K]`, `pkg.T` -> `T`. */
 const receiverType = (typeText: string | null): string | undefined =>
   typeText === null
@@ -273,7 +276,7 @@ function syntaxStructure(sf: ParsedSyntaxFile, text: string): SyntaxStructure {
       if (d.body === null && (form === 'interface' || d.modifiers.includes('abstract'))) continue // bodiless signature
       sites.push({
         i: d.nameSpan.startLine - 1,
-        name: d.name,
+        name: unitName(sf.lang, d.name),
         end: d.span.endLine - 1,
         cls: cls ?? receiverType(d.receiver?.typeText ?? null),
         isPrivate:
@@ -642,10 +645,13 @@ export function policySyntaxReader(
   const read = (f: RepoSourceFile): ParsedSyntaxFile | null => {
     const lang = langOf(f.ext)
     if (lang === undefined || lang === 'typescript' || lang === 'csharp') return null
+    // Java stays on the line grammar: IR units span Allman bodies the line grammar never reads, and the pinned JAX-RS
+    // body-guard contracts (annotation-only vs. body rights checks) disagree there until review settles one contract.
+    if (source.kind === 'line_grammar' || lang === 'java') {
+      tally.lineGrammar += 1
+      return null
+    }
     switch (source.kind) {
-      case 'line_grammar':
-        tally.lineGrammar += 1
-        return null
       case 'syntax_index': {
         const realpath = resolveRealpath(source.repoRoot, f.rel)
         const sf = source.host.syntaxOf({ rel: f.rel, realpath, text: f.text })

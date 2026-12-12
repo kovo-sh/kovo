@@ -15,17 +15,26 @@
  * writes `done` / `fault` inside `try/finally`, so a faulting parse wakes the wait at once. A fault, timeout, leaked
  * tree, or `arrayBuffers > wasmRecycleBytes` tears the lane down; the next call respawns through the same admission.
  *
- * Unattached lane: discovery may not load the runtime pool itself (layer DAG), so with no pool registered (or any other
- * attach rejection) the worker never attaches. The first call then ends on its wait bound; once the attach rejection
- * lands, every later call of the phase fails fast as `parse_fault` carrying the exact rejection message instead of
- * blocking a full call deadline per file. `closePolyglotParseClient` clears it for the next phase.
+ * Standalone lane: discovery may not load the runtime pool itself (layer DAG), and a blocked thread can never observe
+ * the pool port's async unregistered rejection, so the client probes registration synchronously. With no pool
+ * registered (a standalone CLI or test process) it spawns the same worker entry itself as a `worker_threads` isolate
+ * under the pool lane's V8 heap limits, a stripped `env`, and an immediate `unref()` (an idle worker never pins exit);
+ * the SAB wait bounds, the `arrayBuffers` recycle ceiling, and the fault path are shared with the pool lane.
+ *
+ * Attach faults: any other attach rejection (or an isolate that dies before attaching) lands asynchronously, so the
+ * first call ends on its wait bound; every later call of the phase then fails fast as `parse_fault` carrying the exact
+ * rejection message instead of blocking a full call deadline per file. `closePolyglotParseClient` clears it.
  */
 import { extname } from 'node:path'
 import { deserialize, serialize } from 'node:v8'
+import { Worker } from 'node:worker_threads'
 
 import { POLYGLOT_PARSE_BUDGETS } from '../../core/budgets/run-safety-budgets-whitebox.ts'
 import {
+  isComputePoolRegistered,
   openComputeWorkerLane,
+  type ComputeWorkerTaskRequest,
+  type ComputeWorkerTaskResponse,
   type ComputeWorkerTeardownReason,
   type RoutedComputeTaskRoute,
 } from '../../core/ports/runtime-discovery.ts'
@@ -116,7 +125,24 @@ const ROUTE: RoutedComputeTaskRoute = {
 }
 const lane = openComputeWorkerLane(ROUTE)
 
+/**
+ * V8 heap limits of the standalone isolate: the runtime pool's `wasm-parse` lane values (host-compute heap limits).
+ * WebAssembly linear memory sits outside them and is bounded by `POLYGLOT_PARSE_BUDGETS.wasmRecycleBytes`.
+ */
+// kovo-cap: physical:POLYGLOT_PARSE_HEAP_OOM_GUARD — V8 heap / stack of one standalone grammar isolate.
+const STANDALONE_RESOURCE_LIMITS = Object.freeze({
+  maxOldGenerationSizeMb: 128,
+  maxYoungGenerationSizeMb: 32,
+  stackSizeMb: 4,
+})
+
+/** Who owns the session's isolate: the registered runtime pool, or this client (no pool registered). */
+type SessionLane =
+  | { readonly kind: 'pool' }
+  | { readonly kind: 'standalone'; readonly worker: Worker }
+
 interface Session {
+  readonly lane: SessionLane
   readonly channel: SharedArrayBuffer
   readonly control: Int32Array
   /** Client phase that spawned the session: a rejection after `closePolyglotParseClient` never faults the next phase. */
@@ -154,30 +180,101 @@ export function polyglotParseClientStats(): PolyglotParseClientStats {
   return { ...counters }
 }
 
+const errorText = (err: unknown): string =>
+  err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+
+/**
+ * Spawn the worker entry as this client's own bounded isolate and post the attach task over the shared compute-task
+ * wire (`serveComputeWorkerTasks`). Unref'd at once: requests flow over shared memory, so no listener needs the loop.
+ */
+function spawnStandaloneWorker(channel: SharedArrayBuffer): {
+  readonly worker: Worker
+  readonly attached: Promise<unknown>
+} {
+  const worker = new Worker(new URL('./polyglot-parse-worker-entry.ts', import.meta.url), {
+    resourceLimits: STANDALONE_RESOURCE_LIMITS,
+    execArgv: [],
+    // Strip host process.env so the untrusted grammar isolate never sees host secrets.
+    env: {},
+  })
+  worker.unref()
+  const attached = new Promise<unknown>((resolve, reject) => {
+    worker.once('message', (reply: ComputeWorkerTaskResponse) =>
+      reply.ok
+        ? resolve(reply.result)
+        : reject(new Error(`${reply.error?.name}: ${reply.error?.message}`)),
+    )
+    worker.once('exit', code =>
+      reject(new Error(`polyglot parse worker exited with code ${code} before attaching`)),
+    )
+  })
+  // An isolate crash (heap limit, uncaught fault) must never become an unhandled host `error` event.
+  worker.on('error', (err: unknown) =>
+    console.warn(
+      `[polyglot-client] polyglot_parse_worker_error ${JSON.stringify({ message: errorText(err) })}`,
+    ),
+  )
+  // A dead isolate is never reused: the next call respawns instead of waiting out a call deadline.
+  worker.on('exit', () => {
+    if (session?.lane.kind === 'standalone' && session.lane.worker === worker) session = null
+  })
+  const request: ComputeWorkerTaskRequest = {
+    id: 'polyglot-attach',
+    kind: POLYGLOT_CHANNEL.attachTask,
+    payload: { channel },
+  }
+  worker.postMessage(request)
+  return { worker, attached }
+}
+
 function spawnSession(): Session {
   const channel = createPolyglotChannel()
+  let attached: Promise<unknown>
+  let sessionLane: SessionLane
+  if (isComputePoolRegistered()) {
+    // `lane.run` spawns the worker and posts the attach task synchronously; the ack only releases the pool slot.
+    attached = lane.run<unknown>(POLYGLOT_CHANNEL.attachTask, { channel }, {})
+    sessionLane = { kind: 'pool' }
+  } else {
+    const standalone = spawnStandaloneWorker(channel)
+    attached = standalone.attached
+    sessionLane = { kind: 'standalone', worker: standalone.worker }
+  }
   const next: Session = {
+    lane: sessionLane,
     channel,
     control: new Int32Array(channel, 0, 2),
     phase,
     retired: false,
   }
   counters.spawns++
-  // `lane.run` spawns the worker and posts the attach task synchronously; the ack only releases the pool slot.
-  lane.run<unknown>(POLYGLOT_CHANNEL.attachTask, { channel }, {}).then(
+  attached.then(
     () => undefined,
     (err: unknown) => {
       if (session === next) session = null
-      const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-      if (next.phase === phase) attachFault = message
+      // A retired session's rejection is this client's own teardown, never an attach fault of the phase.
       if (next.retired) return
       next.retired = true
+      const message = errorText(err)
+      if (next.phase === phase) attachFault = message
       console.warn(
         `[polyglot-client] polyglot_parse_worker_detached ${JSON.stringify({ message })}`,
       )
     },
   )
   return next
+}
+
+/** Terminate the isolate(s) behind `current` (the pool route when it owns them; the client's own worker otherwise). */
+async function teardownLane(
+  current: Session | null,
+  reason: ComputeWorkerTeardownReason,
+): Promise<void> {
+  if (current?.lane.kind === 'standalone') {
+    await current.lane.worker.terminate()
+    return
+  }
+  if (isComputePoolRegistered()) await lane.teardown(reason)
 }
 
 function retire(
@@ -191,7 +288,7 @@ function retire(
   if (reason.kind !== 'wasm_memory_recycle') {
     console.warn(`[polyglot-client] polyglot_parse_worker_recycle ${JSON.stringify(detail)}`)
   }
-  lane.teardown(reason).then(
+  teardownLane(current, reason).then(
     () => undefined,
     (err: unknown) =>
       console.warn(`[polyglot-client] polyglot_parse_teardown_failed ${String(err)}`),
@@ -356,5 +453,5 @@ export async function closePolyglotParseClient(): Promise<void> {
   phase++
   attachFault = null
   if (current !== null) current.retired = true
-  await lane.teardown({ kind: 'phase_complete' })
+  await teardownLane(current, { kind: 'phase_complete' })
 }

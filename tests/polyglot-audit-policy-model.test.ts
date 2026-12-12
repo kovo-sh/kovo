@@ -51,7 +51,12 @@ const viaIr = (root: string): PolicyModel =>
     env: {},
     syntax: { kind: 'syntax_index', host: index, repoRoot: root },
   })
-const viaLines = (root: string): PolicyModel => extractPolicyModel({ repoRoot: root, env: {} })
+const viaLines = (root: string): PolicyModel =>
+  extractPolicyModel({
+    repoRoot: root,
+    env: {},
+    syntax: { kind: 'line_grammar', reason: 'parity baseline' },
+  })
 const ruleRows = (m: PolicyModel): string[] =>
   m.rules
     .map(
@@ -128,8 +133,9 @@ const PARITY: Files = {
 test('IR path reproduces the line grammar rules on mainstream polyglot handlers', () => {
   const root = repoOf(PARITY)
   const ir = viaIr(root)
-  assert.equal(ir.syntaxCoverage.parsed, 5, JSON.stringify(ir.syntaxCoverage))
-  assert.equal(ir.syntaxCoverage.lineGrammar, 0)
+  // Java stays on the line grammar until its JAX-RS body-guard contract is settled (policy-unit-parse.ts).
+  assert.equal(ir.syntaxCoverage.parsed, 4, JSON.stringify(ir.syntaxCoverage))
+  assert.equal(ir.syntaxCoverage.lineGrammar, 1)
   assert.ok(ir.rules.length >= 5, JSON.stringify(ruleRows(ir)))
   assert.deepEqual(ruleRows(ir), ruleRows(viaLines(root)))
   assert.equal(viaLines(root).syntaxCoverage.lineGrammar, 5)
@@ -142,13 +148,13 @@ test('run-scoped IR index: each polyglot file lowers once per run, a second extr
   const first = index.stats()
   assert.equal(
     first.misses - before.misses,
-    5,
-    'one lowering per polyglot file (helper expansion re-reads the memo)',
+    4,
+    'one lowering per IR-read polyglot file (helper expansion re-reads the memo)',
   )
   viaIr(root)
   const second = index.stats()
   assert.equal(second.misses, first.misses, 'no re-lowering of unchanged content')
-  assert.equal(second.hits - first.hits, 5)
+  assert.equal(second.hits - first.hits, 4)
 })
 
 test('`.kt` sources are counted as unparsed.unsupported_language and never parsed with the Java grammar', () => {
