@@ -336,7 +336,8 @@
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
