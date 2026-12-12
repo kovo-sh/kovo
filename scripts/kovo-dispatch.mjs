@@ -56,7 +56,8 @@ import { ANTHROPIC_ENV_FILE, POST_JOB_KIND } from './lib/post-job-placement.mts'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
-import { registerWorkerExit, registerWorkerStart, runDispatch } from './dispatch-worker.mjs'
+import { createLogSink, registerWorkerExit, registerWorkerStart, resolveWorkerLogPath, runDispatch } from './dispatch-worker.mjs'
+import { installCompactDispatchOutput } from './lib/kovo-dispatch-compact-output.mts'
 import { CYBER_ENV_MISSING_REASON, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL, cyberEnvPresent } from './dispatch-worker.mjs'
 import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
@@ -1229,11 +1230,11 @@ export async function runJobDoneWithResume(argv, deps = {}) {
 
 const labelFieldsOf = (j) => labelLogFields({ title: j.title, why: j.why })
 
-function logDispatchStart(plan, say) {
+function logDispatchStart(plan, say, labelsLogged = false) {
   const jobsLine = plan.jobs.map((j) => `${j.stream}:${j.mode}/${j.model}${j.placement.pinnedLocal ? '@local' : ''}`).join(' ')
   const target = `${plan.hold ? ' hold=1' : ''}${plan.targetBranch ? ` target=${plan.targetBranch.ref}` : ''}`
   const head = `jobs=${plan.jobs.length} pool=${plan.pool} base=${plan.baseSha.slice(0, 8)} auto_merge=${plan.autoMerge ? 1 : 0}${target}`
-  const labels = plan.jobs.length === 1 ? labelFieldsOf(plan.jobs[0]) : ''
+  const labels = plan.jobs.length === 1 && !labelsLogged ? labelFieldsOf(plan.jobs[0]) : ''
   say(`[kovo-dispatch] start ${head}${waveTitleLogField(plan.waveTitle)} ${jobsLine}${labels}`)
   if (plan.jobs.length > 1) {
     for (const j of plan.jobs) if (j.title || j.why) say(`[kovo-dispatch] spawn job=${j.stream}${labelFieldsOf(j)}`)
@@ -1277,7 +1278,7 @@ async function executePlan(plan, opts, deps) {
   const ctxJson = { repoRoot: plan.repoRoot, ...external, mergeLockDir: plan.mergeLock, resultsDir, jobs: jobCtx }
   writeFileSync(ctxFile, JSON.stringify(ctxJson), { mode: 0o600 })
   const hookCmd = `${shellQuote(process.execPath)} ${shellQuote(SELF)} job-done --ctx ${shellQuote(ctxFile)}`
-  logDispatchStart(plan, say)
+  logDispatchStart(plan, say, deps.labelsLogged)
   try {
     const sink = { write: () => true } // run-batch's own table is replaced by the summary below
     const { inflightLedger, signalTarget } = deps // --dag: the DAG's per-run signal fan-out
@@ -1315,6 +1316,7 @@ async function executePlan(plan, opts, deps) {
         stream: bj.name, mode: p.mode, model: p.model, branch: p.branch,
         node: bj.node ?? hook?.node, exit, detail, merge: hook?.merge ?? null, out: hook?.out ?? null,
         worktree: hook?.worktree ?? null, log: bj.logPath, tail: bj.tail ?? '', opusFindings: hook?.merge?.opusFindings ?? null,
+        sha: p.branch ? branchStartTip(plan.repoRoot, p.branch, git) : null, // compact summary: branch head
       }
       const job = jobCtx[bj.name]
       if (exit !== 0 || !job?.deferMerge || detail === 'no-commits') return row
@@ -1624,6 +1626,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
     host.dagLeaseLedger = dagDeps.dagLeaseLedger // the post-run audit honors auto-enqueued overruns
     if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
+    dagDeps.labelsLogged = opts.jobs.length > 1 // per-node start lines skip the title/why already printed
     for (const k of ['signalTarget', 'redLockFile', 'redLockPollMs', 'sleep', 'now', 'exists', 'leaseTouchedFiles']) if (deps[k] !== undefined) host[k] = deps[k]
     if (opts.dryRun) {
       say(`[kovo-dispatch] BRIEF_LINT ${briefLint.jobs.map((j) => `${j.stream}=${j.status}`).join(' ')}`)
@@ -1635,6 +1638,7 @@ export async function runKovoDispatch(argv, deps = {}) {
       }
       return code || dryRunExit
     }
+    deps.compactOutput?.arm()
     let repoRoot, mainRepo
     try {
       ;({ repoRoot, mainRepo } = resolveRepoContext(repoDir, { env, git: deps.git }))
@@ -1654,6 +1658,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const exitCode = await runDagDispatch(opts, host)
     return promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
   }
+  deps.compactOutput?.arm()
   if (!poolConfigOk(env, deps, stderr)) return rejected('pool_config')
   if (!ensureTarget(opts, plan.repoRoot, deps, say)) return rejected('target_branch')
   const mergeTrain = mainMergeTrain(opts, plan.repoRoot, deps, say)
@@ -1695,7 +1700,7 @@ async function main() {
     if (sub === 'worker-exec') process.exitCode = await runWorkerExec(rest)
     else if (sub === 'job-done') process.exitCode = await runJobDoneWithResume(rest)
     else if (shouldRelayDispatchToHost(process.env)) process.exitCode = await relayDispatchToHost(process.argv.slice(2), relayCtx())
-    else process.exitCode = await runKovoDispatch(process.argv.slice(2), { recordRejection: recordDispatchRejection })
+    else process.exitCode = await runCompactDispatch(process.argv.slice(2))
   } catch (err) {
     if (err instanceof KovoDispatchUsageError) {
       process.stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
@@ -1703,6 +1708,21 @@ async function main() {
       return
     }
     throw err
+  }
+}
+
+/** Coordinator run: <= 2 KB on the terminal, the full transcript in a worker-logs dispatch log (GEMINI-CHATTER d). */
+async function runCompactDispatch(argv) {
+  const openLog = () => createLogSink(resolveWorkerLogPath({ worktree: SELF, branch: 'kovo-dispatch', env: process.env }))
+  const compact = installCompactDispatchOutput(argv, { env: process.env, proc: process, openLog })
+  try {
+    return await runKovoDispatch(compact.argv, { recordRejection: recordDispatchRejection, compactOutput: compact })
+  } catch (err) {
+    if (err instanceof KovoDispatchUsageError) throw err
+    process.stderr.write(`[kovo-dispatch] fatal: ${err?.stack ?? err}\n`) // first line on the terminal, stack in the log
+    return 1
+  } finally {
+    compact.finish()
   }
 }
 
