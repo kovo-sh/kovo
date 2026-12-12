@@ -1,20 +1,27 @@
 /**
- * Go route-group grammar for the policy model extractor (framework grammar only, no target-app identifiers).
+ * Go route-group grammar for the policy model extractor (framework grammar only, no target-app identifiers), read
+ * from the polyglot syntax IR (`PolyglotFileIR`): call / closure trees, never masked source text.
  *
  * Resolves every Go route registration to a full `METHOD /joined/path` template plus the handler symbol it binds,
  * walking nested route groups across the common router shapes:
  *
- *   - Macaron-style `r.Group("/p", func(sub T) { ... }, mw...)` (middleware before or after the func literal);
+ *   - Macaron-style `r.Group("/p", func(sub T) { ... }, mw...)` (middleware before or after the func literal); a
+ *     parameterless group closure re-binds the group's own receiver inside its body;
  *   - chi `r.Route("/p", func(r chi.Router) { r.Use(mw); r.Get(...) })` (`Use` applies to later registrations);
  *   - Gin / Echo `g := r.Group("/p", mw...); g.GET(...)` (assigned group variables chain their parent prefix);
  *   - chi pathless `r.Group(func(r chi.Router) { r.Use(mw); ... })` and `r.With(mw...)` chains (`.Get`, `.Group`,
  *     `.Route`): middleware is bounded by the func-literal body / the chained call and never leaks to siblings.
  *
- * Local middleware aliases (`guard := mw.SomethingAdmin(cfg)`) resolve to their defining expression within the same
- * top-level function (package-level declarations are visible file-wide). Roles come from
- * the caller-supplied `rolesOf` (the extractor's role vocabulary), so authentication-only middleware yields none.
+ * Router bindings are lexically scoped: every closure parameter shadows the outer binding of the same name, and a
+ * `Use` re-binds its receiver only in the current block. Local middleware aliases (`guard := mw.SomethingAdmin(cfg)`)
+ * resolve to their defining expression within the same top-level function (package-level declarations are visible
+ * file-wide). Roles come from the caller-supplied `rolesOf` (the extractor's role vocabulary), so authentication-only
+ * middleware yields none.
  */
 import type { RepoSourceFile } from './data-access-obligations.ts'
+import type { PolicySyntaxOf } from './policy-model-types.ts'
+import { walkStmts } from '../syntax/flow.ts'
+import type { Decl, Expr, ParsedSyntaxFile, Stmt } from '../syntax/polyglot-ir.ts'
 
 /** One Go route registration with its joined path and the privileged roles its group / route middleware requires. */
 export interface GoRouteBinding {
@@ -34,146 +41,76 @@ export type GoRolesOf = (calleeIdents: readonly string[], argText: string) => re
 /** True when one camelCase word names a non-privileged (lower) principal role of the caller's role ladder. */
 export type GoLowerRole = (word: string) => boolean
 
-type Span = readonly [number, number]
-interface GroupNode {
-  readonly idx: number
-  readonly receiver: string
-  readonly assigned?: string
-  readonly body?: Span
-  readonly param?: string
-  readonly rel: string
-  readonly roles: readonly string[]
-}
-interface Ctx {
+type CallExpr = Extract<Expr, { kind: 'call' }>
+interface Router {
   readonly prefix: string
   readonly roles: readonly string[]
 }
-interface UseCall {
-  readonly idx: number
-  readonly receiver: string
-  readonly roles: readonly string[]
-}
+const ROOT: Router = { prefix: '', roles: [] }
 
-const GROUP_RE = /(?:\b(\w+)\s*:?=\s*)?(?:\b(\w+)|(\)))\s*\.\s*(?:Group|Route)\s*\(/g
-const USE_RE = /\b(\w+)\s*\.\s*Use\s*\(/g
-const ROUTE_RE =
-  /(\w+|\))\s*\.\s*(Get|Post|Put|Patch|Delete|Head|Options|Any|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Handle|HandleFunc)\s*\(/g
-const WITH_HEAD_RE = /(?:\b(\w+)\s*:?=\s*)?(?:\b(\w+)|(\)))\s*\.\s*With\s*$/
-const ALIAS_RE = /\b(\w+)\s*(?::=|=(?!=))\s*([^\n;]+)/g
+const GROUP_METHODS = new Set(['Group', 'Route'])
+const ROUTE_METHODS = new Set(
+  'Get Post Put Patch Delete Head Options Any GET POST PUT PATCH DELETE HEAD OPTIONS Handle HandleFunc'.split(
+    ' ',
+  ),
+)
+/** Parse-admission prefilter: only files spelling a route-method call can bind a route (no parse otherwise). */
+const ROUTE_CALL_TOKEN_RE =
+  /\.\s*(?:Get|Post|Put|Patch|Delete|Head|Options|Any|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Handle|HandleFunc)\s*\(/
 const IDENT_RE = /[A-Za-z_]\w*/g
 const PARAM_SEG_RE = /^(?::|\*|\{|<)/
-/** Trailing dotted selector chain of a handler expression prefix (`wrap(hs.svc.` -> `hs.svc.`). */
-const SELECTOR_TAIL_RE = /(?:\b[A-Za-z_]\w*\s*\.\s*)+$/
 
 const uniq = <T>(xs: readonly T[]): T[] => [...new Set(xs)]
-const idents = (s: string): string[] => s.match(IDENT_RE) ?? []
 const joinPath = (...parts: readonly string[]): string =>
   `/${parts
     .flatMap(p => p.split('/'))
     .filter(Boolean)
     .join('/')}`
 
-/** Blank out string interiors and comments (same length, newlines kept) so brackets / calls are structural. */
-export function maskGoSource(text: string): string {
-  const out = [...text]
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!
-    if (ch === '/' && text[i + 1] === '/') {
-      for (; i < text.length && text[i] !== '\n'; i += 1) out[i] = ' '
-    } else if (ch === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2)
-      const stop = end < 0 ? text.length : end + 2
-      for (; i < stop; i += 1) if (text[i] !== '\n') out[i] = ' '
-      i -= 1
-    } else if (ch === '"' || ch === '`' || ch === "'") {
-      for (i += 1; i < text.length && text[i] !== ch; i += 1) {
-        if (ch !== '`' && text[i] === '\\') out[i++] = ' '
-        if (ch !== '`' && text[i] === '\n') break
-        if (text[i] !== '\n') out[i] = ' '
-      }
-    }
+/** Method name of a `recv.Method(...)` call, else `null`. */
+const methodOf = (c: CallExpr): string | null =>
+  c.callee.kind === 'member' ? c.callee.property : null
+/** Dotted identifier chain of `a.b.c` (`null` for any other shape): the lexical key of a router receiver. */
+function chainOf(e: Expr): string[] | null {
+  if (e.kind === 'ident') return [e.name]
+  if (e.kind !== 'member') return null
+  const head = chainOf(e.object)
+  return head === null ? null : [...head, e.property]
+}
+/** Identifiers outside any call arguments (`mw.Foo(cfg)` -> `mw`, `Foo`; `authorize(x)` -> `authorize`). */
+function calleeIdents(e: Expr): string[] {
+  switch (e.kind) {
+    case 'ident':
+      return [e.name]
+    case 'member':
+      return [...calleeIdents(e.object), e.property]
+    case 'call':
+      return calleeIdents(e.callee)
+    case 'index':
+      return calleeIdents(e.object)
+    default:
+      return []
   }
-  return out.join('')
 }
-
-/** Index of the bracket matching the opener at `open` in masked source (or the text end when unbalanced). */
-export function matchClose(masked: string, open: number): number {
-  let depth = 0
-  for (let i = open; i < masked.length; i += 1) {
-    const ch = masked[i]
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1
-    else if (ch === ')' || ch === ']' || ch === '}') {
-      depth -= 1
-      if (depth === 0) return i
-    }
+/** Every bare identifier the expression reads (closures included). */
+function identsIn(e: Expr): string[] {
+  const out: string[] = []
+  const visit = (x: Expr): void => {
+    if (x.kind === 'ident') out.push(x.name)
   }
-  return masked.length
+  walkStmts([{ kind: 'expr', expr: e, span: e.span }], { expr: visit, decl: () => undefined })
+  return out
 }
-
-/** Index of the bracket opening the closer at `close` in masked source (or -1 when unbalanced). */
-function matchOpen(masked: string, close: number): number {
-  let depth = 0
-  for (let i = close; i >= 0; i -= 1) {
-    const ch = masked[i]
-    if (ch === ')' || ch === ']' || ch === '}') depth += 1
-    else if (ch === '(' || ch === '[' || ch === '{') {
-      depth -= 1
-      if (depth === 0) return i
-    }
+const stringOf = (e: Expr | undefined): string | undefined =>
+  e?.kind === 'string' ? e.value : undefined
+/** True when a call / route expression contains a route-group call (never a middleware alias definition). */
+const holdsGroupCall = (e: Expr): boolean => {
+  let hit = false
+  const visit = (x: Expr): void => {
+    if (x.kind === 'call' && GROUP_METHODS.has(methodOf(x) ?? '')) hit = true
   }
-  return -1
-}
-
-/** Top-level comma-separated argument spans between `open` (exclusive) and `close` (exclusive). */
-function splitArgs(masked: string, open: number, close: number): Span[] {
-  const spans: Span[] = []
-  let depth = 0
-  let start = open + 1
-  for (let i = open + 1; i < close; i += 1) {
-    const ch = masked[i]
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1
-    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1
-    else if (ch === ',' && depth === 0) {
-      spans.push([start, i])
-      start = i + 1
-    }
-  }
-  if (masked.slice(start, close).trim()) spans.push([start, close])
-  return spans
-}
-
-/** Value of a Go string literal argument, or undefined when the argument is not a literal. */
-function literalOf(text: string, [s, e]: Span): string | undefined {
-  const t = text.slice(s, e).trim()
-  return (t.startsWith('"') && t.endsWith('"')) || (t.startsWith('`') && t.endsWith('`'))
-    ? t.slice(1, -1)
-    : undefined
-}
-
-/** Body span + first parameter name of a `func(p T) { ... }` literal argument. */
-function funcLiteral(masked: string, [s, e]: Span): { body: Span; param?: string } | undefined {
-  const t = masked.slice(s, e)
-  const lead = t.length - t.trimStart().length
-  if (!t.trimStart().startsWith('func')) return undefined
-  const paren = masked.indexOf('(', s + lead)
-  if (paren < 0 || paren >= e) return undefined
-  const pClose = matchClose(masked, paren)
-  const brace = masked.indexOf('{', pClose)
-  if (brace < 0 || brace >= e) return undefined
-  const param = idents(masked.slice(paren + 1, pClose))[0]
-  return { body: [brace, matchClose(masked, brace)], ...(param ? { param } : {}) }
-}
-
-/** Callee identifiers outside any parentheses of an expression (`mw.Foo(cfg)` -> `mw`, `Foo`). */
-function calleeIdents(expr: string): string[] {
-  let depth = 0
-  let outer = ''
-  for (const ch of expr) {
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1
-    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1
-    outer += depth === 0 && ch !== ')' && ch !== ']' && ch !== '}' ? ch : ' '
-  }
-  return idents(outer)
+  walkStmts([{ kind: 'expr', expr: e, span: e.span }], { expr: visit, decl: () => undefined })
+  return hit
 }
 
 /** camelCase / PascalCase words of an identifier (`reqOrgAdminOrTeamAdmin` -> req Org Admin Or Team Admin). */
@@ -209,222 +146,262 @@ function admitsLowerDisjunct(id: string, rolesOf: GoRolesOf, lowerRole: GoLowerR
   return segments.size >= 2
 }
 
-/** Roles of one middleware expression, following local alias assignments (cycle-safe). */
-function exprRoles(
-  rawExpr: string,
-  aliases: ReadonlyMap<string, string>,
-  rolesOf: GoRolesOf,
-  lowerRole: GoLowerRole,
-  seen: Set<string>,
-): string[] {
-  const expr = rawExpr.replace(IDENT_RE, id =>
-    admitsLowerDisjunct(id, rolesOf, lowerRole) ? ' '.repeat(id.length) : id,
-  )
-  const callee = calleeIdents(expr)
-  const open = expr.indexOf('(')
-  const own = [...rolesOf(callee, open >= 0 ? expr.slice(open) : '')]
-  for (const id of idents(expr)) {
-    const def = aliases.get(id)
-    if (def === undefined || seen.has(id)) continue
-    seen.add(id)
-    own.push(...exprRoles(def, aliases, rolesOf, lowerRole, seen))
+/** Middleware alias definitions of one lexical function scope (`guard := mw.Admin(cfg)`, last assignment wins). */
+function aliasDefs(stmts: readonly Stmt[], into: Map<string, Expr>): Map<string, Expr> {
+  const put = (name: string, value: Expr): void => {
+    if (value.kind !== 'func' && !holdsGroupCall(value)) into.set(name, value)
   }
-  return uniq(own)
-}
-
-const lineAt = (text: string, idx: number): number => text.slice(0, idx).split('\n').length
-
-/** chi `recv.With(mw...)[.With(...)]` chain whose last call closes at `close`: base receiver, assignment, middleware. */
-interface WithChain {
-  readonly receiver: string
-  readonly assigned?: string
-  readonly mw: readonly Span[]
-}
-function withChainAt(masked: string, close: number): WithChain | undefined {
-  const mw: Span[] = []
-  for (let end = close; ;) {
-    const open = matchOpen(masked, end)
-    if (open < 0) return undefined
-    mw.push(...splitArgs(masked, open, end))
-    const lineStart = masked.lastIndexOf('\n', open) + 1
-    const head = WITH_HEAD_RE.exec(masked.slice(lineStart, open))
-    if (!head) return undefined
-    if (head[2]) return { receiver: head[2], ...(head[1] ? { assigned: head[1] } : {}), mw }
-    end = lineStart + head.index + head[0].lastIndexOf(')')
-  }
-}
-
-/** Spans of top-level `func` declarations (signature start .. body close) in masked source. */
-function topFuncSpans(masked: string): Span[] {
-  const spans: Span[] = []
-  for (const m of masked.matchAll(/(?:^|\n)func\b/g)) {
-    const start = m.index + (m[0].startsWith('\n') ? 1 : 0)
-    let depth = 0
-    for (let i = start + 4; i < masked.length; i += 1) {
-      const ch = masked[i]
-      if (ch === '(' || ch === '[') depth += 1
-      else if (ch === ')' || ch === ']') depth -= 1
-      else if (ch === '{' && depth === 0) {
-        spans.push([start, matchClose(masked, i)])
-        break
-      } else if (ch === '\n' && depth === 0) break
+  const visitStmts = (ss: readonly Stmt[]): void => {
+    for (const s of ss) {
+      if (s.kind === 'assign' && s.targets.length === 1 && s.targets[0]!.kind === 'ident')
+        put(s.targets[0]!.name, s.value)
+      if (s.kind === 'decl' && s.decl.kind === 'variable' && s.decl.value !== null)
+        put(s.decl.name, s.decl.value)
+      if (s.kind === 'if') visitStmts([...s.then, ...s.otherwise])
+      if (s.kind === 'loop') visitStmts(s.body)
+      if (s.kind === 'try') visitStmts([...s.body, ...s.handlers.flat(), ...s.finalizer])
     }
   }
-  return spans
+  visitStmts(stmts)
+  // Closure bodies share the enclosing top-level function's alias scope.
+  walkStmts(stmts, {
+    expr: e => {
+      if (e.kind === 'func') visitStmts(e.body)
+    },
+    decl: () => undefined,
+  })
+  return into
 }
 
-/** Walk one Go file into route bindings. */
+/** Lexical router scope: closure parameters and `Use` re-bindings shadow outer bindings of the same key. */
+interface RouterScope {
+  readonly get: (key: string) => Router | undefined
+  readonly set: (key: string, r: Router) => void
+}
+function routerScope(parent: RouterScope | null): RouterScope {
+  const vars = new Map<string, Router>()
+  return {
+    get: key => vars.get(key) ?? parent?.get(key),
+    set: (key, r) => void vars.set(key, r),
+  }
+}
+
+/** Walk one parsed Go file into route bindings. */
 function fileRoutes(
-  f: RepoSourceFile,
+  sf: ParsedSyntaxFile,
+  text: string,
   rolesOf: GoRolesOf,
   lowerRole: GoLowerRole,
 ): GoRouteBinding[] {
-  const { text } = f
-  const masked = maskGoSource(text)
-  const funcs = topFuncSpans(masked)
-  /** Start of the top-level func declaration enclosing `idx`, or -1 at package level. */
-  const funcScopeAt = (idx: number): number =>
-    funcs.find(([s, e]) => s <= idx && idx <= e)?.[0] ?? -1
-  /** Alias definitions keyed by enclosing top-level func (-1 = package level, visible file-wide). */
-  const aliasScopes = new Map<number, Map<string, string>>()
-  for (const m of masked.matchAll(ALIAS_RE)) {
-    const rhs = m[2]!.trim()
-    if (/\.\s*(?:Group|Route)\s*\(/.test(rhs) || rhs.startsWith('func')) continue
-    const scope = funcScopeAt(m.index)
-    const defs = aliasScopes.get(scope) ?? new Map<string, string>()
-    aliasScopes.set(scope, defs)
-    defs.set(m[1]!, text.slice(m.index + m[0].length - m[2]!.length, m.index + m[0].length).trim())
-  }
-  const aliasesAt = (idx: number): Map<string, string> => {
-    const scope = funcScopeAt(idx)
-    return new Map([
-      ...(aliasScopes.get(-1) ?? []),
-      ...(scope < 0 ? [] : (aliasScopes.get(scope) ?? [])),
-    ])
-  }
-  const roles = (s: Span): string[] =>
-    exprRoles(text.slice(s[0], s[1]), aliasesAt(s[0]), rolesOf, lowerRole, new Set())
-  const topFuncAt = (idx: number): number => masked.lastIndexOf('\nfunc ', idx)
-  const uses: UseCall[] = []
-  for (const m of masked.matchAll(USE_RE)) {
-    const open = m.index + m[0].length - 1
-    uses.push({
-      idx: m.index,
-      receiver: m[1]!,
-      roles: splitArgs(masked, open, matchClose(masked, open)).flatMap(roles),
-    })
-  }
-  const groups: Array<GroupNode & { ctx: Ctx }> = []
-  /** Prefix + roles in force for a call on `receiver` at `idx` (assigned group var, enclosing group body, `Use`). */
-  const ctxAt = (idx: number, receiver: string): Ctx => {
-    const viaVar = groups
-      .filter(g => g.assigned === receiver && g.idx < idx && topFuncAt(g.idx) === topFuncAt(idx))
-      .pop()
-    const body = groups.filter(g => g.body && g.body[0] < idx && idx < g.body[1]).pop()
-    const base = viaVar?.ctx ?? body?.ctx ?? { prefix: '', roles: [] }
-    const from = viaVar?.idx ?? body?.body?.[0] ?? topFuncAt(idx)
-    const scopeBody = (u: UseCall): boolean =>
-      groups.filter(g => g.body && g.body[0] < u.idx && u.idx < g.body[1]).pop() === body
-    const used = uses.filter(
-      u =>
-        u.receiver === receiver &&
-        from < u.idx &&
-        u.idx < idx &&
-        topFuncAt(u.idx) === topFuncAt(idx) &&
-        scopeBody(u),
+  const pkgAliases = new Map<string, Expr>()
+  for (const d of sf.decls) {
+    if (
+      d.kind === 'variable' &&
+      d.value !== null &&
+      d.value.kind !== 'func' &&
+      !holdsGroupCall(d.value)
     )
-    return { prefix: base.prefix, roles: uniq([...base.roles, ...used.flatMap(u => u.roles)]) }
-  }
-  for (const m of masked.matchAll(GROUP_RE)) {
-    const open = m.index + m[0].length - 1
-    const args = splitArgs(masked, open, matchClose(masked, open))
-    const chain = m[3] ? withChainAt(masked, m.index) : undefined
-    const receiver = m[2] ?? chain?.receiver
-    const assigned = m[1] ?? chain?.assigned
-    if (!receiver) continue
-    const lit0 = args[0] ? literalOf(text, args[0]) : undefined
-    let fn: ReturnType<typeof funcLiteral>
-    const mw: string[] = [...(chain?.mw ?? []).flatMap(roles)]
-    for (const a of lit0 === undefined ? args : args.slice(1)) {
-      const lit = funcLiteral(masked, a)
-      if (lit) fn = lit
-      else if (a !== args[0] || lit0 !== undefined) mw.push(...roles(a))
-    }
-    // A pathless group (chi `Group(func ...)`, or a non-literal prefix) still bounds its `Use` calls to its body;
-    // an assigned one (`adm := r.With(mw).Group(nil)`) still chains its middleware onto later `adm.*` routes.
-    if (lit0 === undefined && !fn && !assigned) continue
-    const rel = lit0 ?? ''
-    const parent = ctxAt(m.index, receiver)
-    const node: GroupNode = {
-      idx: m.index,
-      receiver,
-      rel,
-      roles: mw,
-      ...(assigned ? { assigned } : {}),
-      ...(fn ? { body: fn.body, ...(fn.param ? { param: fn.param } : {}) } : {}),
-    }
-    groups.push({
-      ...node,
-      ctx: { prefix: joinPath(parent.prefix, rel), roles: uniq([...parent.roles, ...mw]) },
-    })
+      pkgAliases.set(d.name, d.value)
   }
   const out: GoRouteBinding[] = []
-  for (const m of masked.matchAll(ROUTE_RE)) {
-    const open = m.index + m[0].length - 1
-    const args = splitArgs(masked, open, matchClose(masked, open))
-    const path = args[0] ? literalOf(text, args[0]) : undefined
-    const last = args[args.length - 1]
-    if (
-      path === undefined ||
-      (path && !path.startsWith('/')) ||
-      args.length < 2 ||
-      !last ||
-      funcLiteral(masked, last)
+  const src = (e: Expr): string => text.slice(e.span.startOffset, e.span.endOffset)
+  const blank = (s: string): string =>
+    s.replace(IDENT_RE, id =>
+      admitsLowerDisjunct(id, rolesOf, lowerRole) ? ' '.repeat(id.length) : id,
     )
-      continue
-    const hIds = idents(text.slice(last[0], last[1]))
-    const symbol = hIds[hIds.length - 1]
-    if (!symbol) continue
-    const hText = text.slice(last[0], last[1])
-    const before = hText.slice(0, hText.lastIndexOf(symbol)).trimEnd()
-    const qualifier = before.endsWith('.') ? idents(before).pop() : undefined
-    const selector = idents(SELECTOR_TAIL_RE.exec(before)?.[0] ?? '')
-    const chain = m[1] === ')' ? withChainAt(masked, m.index) : undefined
-    const chained =
-      m[1] !== ')' ? [] : (chain?.mw ?? [[masked.lastIndexOf('\n', m.index) + 1, m.index] as Span])
-    const ctx = ctxAt(m.index, m[1] === ')' ? (chain?.receiver ?? '') : m[1]!)
-    const own = [...chained, ...args.slice(1, -1)].flatMap(roles)
-    const verb = m[2]!.toUpperCase()
-    out.push({
-      method: verb === 'HANDLE' || verb === 'HANDLEFUNC' ? 'ANY' : verb,
-      path: joinPath(ctx.prefix, path),
-      symbol,
-      ...(qualifier ? { qualifier } : {}),
-      ...(selector.length >= 2 ? { selector } : {}),
-      roles: uniq([...ctx.roles, ...own]),
-      file: f.rel,
-      line: lineAt(text, m.index),
-      text: text.slice(m.index, matchClose(masked, open) + 1).trim(),
-    })
+  const kept = (id: string): boolean => !admitsLowerDisjunct(id, rolesOf, lowerRole)
+
+  const walkFunction = (body: readonly Stmt[]): void => {
+    const aliases = aliasDefs(body, new Map(pkgAliases))
+    /** Roles of one middleware expression, following alias definitions (cycle-safe). */
+    const exprRoles = (e: Expr, seen: Set<string>): string[] => {
+      const t = blank(src(e))
+      const open = t.indexOf('(')
+      const own = [...rolesOf(calleeIdents(e).filter(kept), open >= 0 ? t.slice(open) : '')]
+      for (const id of identsIn(e).filter(kept)) {
+        const def = aliases.get(id)
+        if (def === undefined || seen.has(id)) continue
+        seen.add(id)
+        own.push(...exprRoles(def, seen))
+      }
+      return uniq(own)
+    }
+    const roles = (es: readonly Expr[]): string[] => uniq(es.flatMap(e => exprRoles(e, new Set())))
+
+    /** Router value of a receiver expression (group / `With` chains evaluated, their closures walked once). */
+    const routerOf = (e: Expr, scope: RouterScope): Router => {
+      const key = chainOf(e)
+      if (key !== null) return scope.get(key.join('.')) ?? ROOT
+      if (e.kind !== 'call') return ROOT
+      const m = methodOf(e)
+      if (m === 'With' && e.callee.kind === 'member') {
+        const base = routerOf(e.callee.object, scope)
+        return {
+          prefix: base.prefix,
+          roles: uniq([...base.roles, ...roles(e.args.map(a => a.value))]),
+        }
+      }
+      if (m !== null && GROUP_METHODS.has(m)) return groupCall(e, scope)
+      return { prefix: '', roles: roles([e]) }
+    }
+
+    const groupCall = (c: CallExpr, scope: RouterScope): Router => {
+      if (c.callee.kind !== 'member') return ROOT
+      const parent = routerOf(c.callee.object, scope)
+      const lit0 = stringOf(c.args[0]?.value)
+      const fns = c.args.flatMap(a => (a.value.kind === 'func' ? [a.value] : []))
+      const mw = c.args
+        .filter((a, i) => i > 0 && a.value.kind !== 'func') // a leading non-literal prefix is never middleware
+        .map(a => a.value)
+      const router: Router = {
+        prefix: joinPath(parent.prefix, lit0 ?? ''),
+        roles: uniq([...parent.roles, ...roles(mw)]),
+      }
+      const fn = fns.at(-1)
+      if (fn !== undefined) {
+        const inner = routerScope(scope)
+        for (const p of fn.params) inner.set(p.name, ROOT)
+        const self = fn.params[0]?.name ?? chainOf(c.callee.object)?.join('.')
+        if (self !== undefined) inner.set(self, router)
+        walkBlock(fn.body, inner)
+      }
+      return router
+    }
+
+    const routeCall = (c: CallExpr, verb: string, scope: RouterScope): void => {
+      if (c.callee.kind !== 'member') return
+      const path = stringOf(c.args[0]?.value)
+      const last = c.args.at(-1)?.value
+      if (path === undefined || (path && !path.startsWith('/')) || c.args.length < 2) return
+      if (last === undefined || last.kind === 'func') return
+      const ref = handlerRef(last)
+      const symbol = ref?.at(-1)
+      if (ref === null || symbol === undefined) return
+      const selector = ref.slice(0, -1)
+      const ctx = routerOf(c.callee.object, scope)
+      const own = roles(c.args.slice(1, -1).map(a => a.value))
+      const upper = verb.toUpperCase()
+      out.push({
+        method: upper === 'HANDLE' || upper === 'HANDLEFUNC' ? 'ANY' : upper,
+        path: joinPath(ctx.prefix, path),
+        symbol,
+        ...(selector.length ? { qualifier: selector.at(-1)! } : {}),
+        ...(selector.length >= 2 ? { selector } : {}),
+        roles: uniq([...ctx.roles, ...own]),
+        file: sf.rel,
+        line: c.span.startLine,
+        text: src(c).trim(),
+      })
+    }
+
+    const useCall = (c: CallExpr, scope: RouterScope): void => {
+      if (c.callee.kind !== 'member') return
+      const key = chainOf(c.callee.object)?.join('.')
+      if (key === undefined) return
+      const cur = scope.get(key) ?? ROOT
+      scope.set(key, {
+        prefix: cur.prefix,
+        roles: uniq([...cur.roles, ...roles(c.args.map(a => a.value))]),
+      })
+    }
+
+    /** Route-relevant structure of one expression; other calls are searched for nested closures. */
+    const visitExpr = (e: Expr, scope: RouterScope): void => {
+      if (e.kind === 'call') {
+        const m = methodOf(e)
+        if (m !== null && GROUP_METHODS.has(m)) return void groupCall(e, scope)
+        if (m !== null && ROUTE_METHODS.has(m)) return routeCall(e, m, scope)
+        if (m === 'Use') return useCall(e, scope)
+        visitExpr(e.callee, scope)
+        for (const a of e.args) visitExpr(a.value, scope)
+        return
+      }
+      if (e.kind === 'func') {
+        const inner = routerScope(scope)
+        for (const p of e.params) inner.set(p.name, ROOT)
+        return walkBlock(e.body, inner)
+      }
+      if (e.kind === 'member' || e.kind === 'index') return visitExpr(e.object, scope)
+      if (e.kind === 'unary') return visitExpr(e.operand, scope)
+      if (e.kind === 'binary') {
+        visitExpr(e.left, scope)
+        return visitExpr(e.right, scope)
+      }
+      if (e.kind === 'list') for (const x of e.items) visitExpr(x, scope)
+      if (e.kind === 'map') for (const x of e.entries) visitExpr(x.value, scope)
+    }
+
+    /** `g := r.Group(...)` / `var adm = r.With(mw)` bind a router; any other value is searched for routes. */
+    const bindOrVisit = (target: string | null, v: Expr, scope: RouterScope): void => {
+      const m = v.kind === 'call' ? methodOf(v) : null
+      if (target !== null && (m === 'With' || GROUP_METHODS.has(m ?? '')))
+        return scope.set(target, routerOf(v, scope))
+      return visitExpr(v, scope)
+    }
+    const walkBlock = (stmts: readonly Stmt[], scope: RouterScope): void => {
+      for (const s of stmts) walkStmt(s, scope)
+    }
+    const walkStmt = (s: Stmt, scope: RouterScope): void => {
+      switch (s.kind) {
+        case 'expr':
+          return visitExpr(s.expr, scope)
+        case 'assign': {
+          const target = s.targets.length === 1 ? chainOf(s.targets[0]!) : null
+          return bindOrVisit(target === null ? null : target.join('.'), s.value, scope)
+        }
+        case 'return':
+        case 'throw':
+          return s.value === null ? undefined : visitExpr(s.value, scope)
+        case 'if':
+          visitExpr(s.test, scope)
+          walkBlock(s.then, routerScope(scope))
+          return walkBlock(s.otherwise, routerScope(scope))
+        case 'loop':
+          return walkBlock(s.body, routerScope(scope))
+        case 'try':
+          walkBlock(s.body, routerScope(scope))
+          for (const h of s.handlers) walkBlock(h, routerScope(scope))
+          return walkBlock(s.finalizer, routerScope(scope))
+        case 'decl':
+          if (s.decl.kind === 'variable' && s.decl.value !== null)
+            return bindOrVisit(s.decl.name, s.decl.value, scope)
+          return
+        case 'opaque':
+          return
+        default:
+          return assertNever(s)
+      }
+    }
+    const root = routerScope(null)
+    walkBlock(body, root)
+  }
+
+  for (const d of sf.decls) {
+    if (d.kind === 'function' && d.body !== null) walkFunction(d.body)
   }
   return out
+}
+
+/** Identifier chain of the handler a route binds: the last call argument / callee down to a selector chain. */
+function handlerRef(e: Expr): string[] | null {
+  if (e.kind === 'call') return handlerRef(e.args.at(-1)?.value ?? e.callee)
+  if (e.kind === 'member' && chainOf(e) === null) return [e.property]
+  return chainOf(e)
 }
 
 /** Route table over every `.go` file in the index. */
 export function collectGoRouteTable(
   files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
   rolesOf: GoRolesOf,
   lowerRole: GoLowerRole,
 ): GoRouteBinding[] {
   return files
-    .filter(
-      f =>
-        f.ext === '.go' &&
-        /\.\s*(?:Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE|Handle\w*|Any)\s*\(/.test(
-          f.text,
-        ),
-    )
-    .flatMap(f => fileRoutes(f, rolesOf, lowerRole))
+    .filter(f => f.ext === '.go' && ROUTE_CALL_TOKEN_RE.test(f.text))
+    .flatMap(f => {
+      const sf = syntaxOf(f)
+      return sf === null ? [] : fileRoutes(sf, f.text, rolesOf, lowerRole)
+    })
 }
 
 // ---- binding onto extractor handler units ---------------------------------------------------------------------
@@ -446,12 +423,8 @@ export interface GoUnitShape {
   guards: GoGuardShape[]
 }
 
-const RECV_VAR_RE = /^\s*func\s*\(\s*(\w+)\s/
-const RECV_TYPE_RE = /^\s*func\s*\(\s*\w+\s+\*?\s*([A-Za-z_]\w*)/
-const STRUCT_DECL_RE = /\btype\s+[A-Za-z_]\w*\s+struct\s*\{/g
-/** One named struct field line: `Name, Other *pkg.Type` + optional (masked) tag; embedded / composite types never match. */
-const STRUCT_FIELD_RE =
-  /^\s*([^\W\d]\w*(?:\s*,\s*[^\W\d]\w*)*)\s+\*?(?:([^\W\d]\w*)\.)?([^\W\d]\w*)\s*(?:`[^`]*`\s*)?$/
+/** Declared type of a Go struct field / receiver: optional `*`, optional package qualifier, type name. */
+const NAMED_TYPE_RE = /^\*?\s*(?:([^\W\d]\w*)\.)?([^\W\d]\w*)$/
 const dirName = (rel: string): string => rel.split('/').slice(-2, -1)[0] ?? ''
 
 interface GoFieldType {
@@ -459,24 +432,48 @@ interface GoFieldType {
   readonly pkg: string
   readonly type: string
 }
-/** Named struct field -> declared field types across every Go struct in the index (tags / comments masked out). */
-function goStructFieldTypes(files: readonly RepoSourceFile[]): Map<string, GoFieldType[]> {
+/** Named struct field -> declared field types across every Go struct type in the index (composite types never match). */
+function goStructFieldTypes(
+  files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
+): Map<string, GoFieldType[]> {
   const out = new Map<string, GoFieldType[]>()
-  for (const f of files) {
-    if (f.ext !== '.go' || !f.text.includes('struct')) continue
-    const masked = maskGoSource(f.text)
-    for (const m of masked.matchAll(STRUCT_DECL_RE)) {
-      const open = m.index + m[0].length - 1
-      for (const line of masked.slice(open + 1, matchClose(masked, open)).split('\n')) {
-        const fm = STRUCT_FIELD_RE.exec(line)
-        if (!fm) continue
-        const type: GoFieldType = { pkg: fm[2] ?? dirName(f.rel), type: fm[3]! }
-        for (const name of fm[1]!.split(',').map(n => n.trim()))
-          out.set(name, [...(out.get(name) ?? []), type])
+  const visit = (decls: readonly Decl[], rel: string): void => {
+    for (const d of decls) {
+      if (d.kind !== 'type') continue
+      if (d.form === 'struct') {
+        for (const m of d.members) {
+          const fm = m.kind === 'variable' ? NAMED_TYPE_RE.exec(m.typeText ?? '') : null
+          if (m.kind !== 'variable' || fm === null) continue
+          out.set(m.name, [
+            ...(out.get(m.name) ?? []),
+            { pkg: fm[1] ?? dirName(rel), type: fm[2]! },
+          ])
+        }
       }
+      visit(d.members, rel)
     }
   }
+  for (const f of files) {
+    if (f.ext !== '.go' || !f.text.includes('struct')) continue
+    const sf = syntaxOf(f)
+    if (sf !== null) visit(sf.decls, f.rel)
+  }
   return out
+}
+
+/** Receiver of the Go method declared at `line` in `sf` (`func (s *T) M()` -> s, `*T`), else `null`. */
+function receiverAt(
+  sf: ParsedSyntaxFile | null,
+  name: string,
+  line: number,
+): { readonly name: string; readonly type: string | undefined } | null {
+  const fn = sf?.decls.find(
+    d => d.kind === 'function' && d.name === name && d.span.startLine === line,
+  )
+  if (fn?.kind !== 'function' || fn.receiver === null) return null
+  const type = NAMED_TYPE_RE.exec((fn.receiver.typeText ?? '').replace(/\[[^\]]*\]$/, ''))?.[2]
+  return { name: fn.receiver.name, type }
 }
 
 /**
@@ -489,32 +486,45 @@ function goStructFieldTypes(files: readonly RepoSourceFile[]): Map<string, GoFie
 export function applyGoRouteTable<U extends GoUnitShape>(
   units: readonly U[],
   files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
+  rolesOf: GoRolesOf,
+  lowerRole: GoLowerRole,
+): Set<U> {
+  if (!files.some(f => f.ext === '.go' && ROUTE_CALL_TOKEN_RE.test(f.text))) return new Set<U>()
+  return bindGoRoutes(units, files, syntaxOf, rolesOf, lowerRole)
+}
+
+function bindGoRoutes<U extends GoUnitShape>(
+  units: readonly U[],
+  files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
   rolesOf: GoRolesOf,
   lowerRole: GoLowerRole,
 ): Set<U> {
   const bound = new Set<U>()
-  const table = collectGoRouteTable(files, rolesOf, lowerRole)
+  const table = collectGoRouteTable(files, syntaxOf, rolesOf, lowerRole)
   if (!table.length) return bound
-  const textOf = new Map(files.map(f => [f.rel, f.text.split('\n')]))
+  const fileOf = new Map(files.map(f => [f.rel, f]))
+  const recvOf = (u: U): ReturnType<typeof receiverAt> => {
+    const f = fileOf.get(u.file)
+    return receiverAt(f === undefined ? null : syntaxOf(f), u.name, u.start)
+  }
   const byName = new Map<string, U[]>()
   for (const u of units) if (u.lang === 'go') byName.set(u.name, [...(byName.get(u.name) ?? []), u])
   const regs = new Map<U, GoRouteBinding[]>()
   let fieldTypes: Map<string, GoFieldType[]> | undefined
-  const declOf = (u: U): string => textOf.get(u.file)?.[u.start - 1] ?? ''
   for (const b of table) {
     const cands = byName.get(b.symbol) ?? []
     const qualified = b.qualifier
-      ? cands.filter(
-          u => RECV_VAR_RE.exec(declOf(u))?.[1] === b.qualifier || dirName(u.file) === b.qualifier,
-        )
+      ? cands.filter(u => recvOf(u)?.name === b.qualifier || dirName(u.file) === b.qualifier)
       : []
     // Struct-field method expression (`hs.svc.Handle`): bind through the field's declared type to the one method
     // whose receiver type (and package dir) it names; an interface / unknown / ambiguous field type adds nothing.
     if (!qualified.length && b.selector && b.qualifier) {
-      fieldTypes ??= goStructFieldTypes(files)
+      fieldTypes ??= goStructFieldTypes(files, syntaxOf)
       const types = fieldTypes.get(b.qualifier) ?? []
       const viaField = cands.filter(u => {
-        const recvType = RECV_TYPE_RE.exec(declOf(u))?.[1]
+        const recvType = recvOf(u)?.type
         return types.some(t => t.type === recvType && t.pkg === dirName(u.file))
       })
       if (viaField.length === 1) qualified.push(viaField[0]!)
@@ -541,7 +551,7 @@ export function applyGoRouteTable<U extends GoUnitShape>(
 }
 
 const pathOf = (hint: string | undefined): string => hint?.split(' ')[1] ?? ''
-const methodOf = (hint: string | undefined): string => hint?.split(' ')[0] ?? ''
+const methodOfHint = (hint: string | undefined): string => hint?.split(' ')[0] ?? ''
 /** Route collection stem: the path with trailing parameter segments dropped (`/a/:id/members/:uid` -> `/a/:id/members`). */
 const stemOf = (path: string): string => {
   const segs = path.split('/').filter(Boolean)
@@ -562,14 +572,18 @@ export function goRouteSiblingReads<U extends GoUnitShape>(
 ): Set<U> {
   const out = new Set<U>()
   for (const c of group) {
-    if (!bound.has(c) || c.guards.length || methodOf(c.routeHint) !== 'GET') continue
+    if (!bound.has(c) || c.guards.length || methodOfHint(c.routeHint) !== 'GET') continue
     const stem = stemOf(pathOf(c.routeHint))
     const sibs = group.filter(u => u !== c && bound.has(u) && stemOf(pathOf(u.routeHint)) === stem)
     const allGuardedMutations = sibs.every(
-      u => guarded.includes(u) && methodOf(u.routeHint) !== 'GET',
+      u => guarded.includes(u) && methodOfHint(u.routeHint) !== 'GET',
     )
     const samePathMutation = sibs.some(u => pathOf(u.routeHint) === pathOf(c.routeHint))
     if (sibs.length >= 2 && allGuardedMutations && samePathMutation) out.add(c)
   }
   return out
+}
+
+function assertNever(value: never): never {
+  throw new Error(`unhandled Go statement: ${JSON.stringify(value)}`)
 }

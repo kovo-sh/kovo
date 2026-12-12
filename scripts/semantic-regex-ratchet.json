@@ -177,6 +177,122 @@
     {
       "identifier": "evaluateOwnOrgTerminalGuard",
       "reason": "own-org-terminal-guard re-export shim deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): import the universal primitives from v8-oracle-families / v8-oracle-hydrate directly; do not resurrect"
+    },
+    {
+      "identifier": "withPolicySyntax",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
+    {
+      "identifier": "withPhpSyntax",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
+    {
+      "identifier": "scanCsharpFiles",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
+    {
+      "identifier": "phpDispatchAt",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpDispatchServes",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpSessionTraced",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpSessionVars",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpBodyAlwaysExits",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpBodyReadsSession",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpDeclarations",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "LEFT_DISPATCH_RE",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "RIGHT_DISPATCH_RE",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "REDIRECT_HEADER_Y",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "LEAVE_STMT_RE",
+      "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"
+    },
+    {
+      "identifier": "phpStructureOf",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "phpGuardAtLine",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "PHP_NEGATED_IF_RE",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "phpPrincipalGuardPart",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "maskPhp",
+      "reason": "PHP snippet guard reader retired (C61-W3-EXTRACTOR-PHP-GUARD-IR): the policy-model extractor reads PHP principal guards (negated literal-argument predicate, leaving consequent) from the polyglot syntax IR; do not resurrect"
+    },
+    {
+      "identifier": "maskCsharp",
+      "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
+    },
+    {
+      "identifier": "parseAttrGroup",
+      "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
+    },
+    {
+      "identifier": "customAuthorizeArgs",
+      "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
+    },
+    {
+      "identifier": "ADD_POLICY_RE",
+      "reason": "C# attribute text scanner retired (C61-POLYGLOT-TREESITTER-EXEC): classes, attributes, AddPolicy / RequireRole and live body lines come from one polyglot syntax IR traversal in policy-csharp-attributes; do not resurrect"
+    },
+    {
+      "identifier": "maskGoSource",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "RECV_TYPE_RE",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "RECV_VAR_RE",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "WITH_HEAD_RE",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "STRUCT_FIELD_RE",
+      "reason": "Go route-table regex scanner retired (C61-POLYGLOT-TREESITTER-EXEC): router receivers, closures and middleware chains read the polyglot syntax IR in policy-go-routes; do not resurrect"
+    },
+    {
+      "identifier": "PATH_ANNOTATION_RE",
+      "reason": "JAX-RS path-annotation regex retired (C61-POLYGLOT-TREESITTER-EXEC): resource paths read the polyglot syntax IR in policy-java-routes; do not resurrect"
     }
   ],
   "files": {

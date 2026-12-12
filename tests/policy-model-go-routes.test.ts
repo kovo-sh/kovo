@@ -7,12 +7,21 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { collectGoRouteTable } from '../src/server/discovery/audit/policy-go-routes.ts'
+import {
+  openPolicySyntaxPhase,
+  policySyntaxDeadlineAtMs,
+  policySyntaxOf,
+} from '../src/server/discovery/audit/policy-syntax-phase.ts'
+
+const phase = openPolicySyntaxPhase('/', policySyntaxDeadlineAtMs())
+after(() => phase.close())
+const syntaxOf = policySyntaxOf(phase.source)
 
 /** Test stub of the extractor's lower ladder roles (ROLE_RANK minus PRIVILEGED_ROLES). */
 const LOWER_ROLE = (w: string): boolean => /^(?:Billing|Editor|Member|Viewer|Guest)$/.test(w)
@@ -101,6 +110,7 @@ test('Go route table: nested Group / chi Route / Gin assignment groups join full
         ].join('\n'),
       },
     ],
+    syntaxOf,
     rolesOf,
     LOWER_ROLE,
   )
@@ -225,6 +235,7 @@ const ADMIN_ROLES = (ids: readonly string[]): string[] =>
 const tableOf = (text: string) =>
   collectGoRouteTable(
     [{ rel: 'internal/http/routes.go', ext: '.go', text }],
+    syntaxOf,
     ADMIN_ROLES,
     LOWER_ROLE,
   )

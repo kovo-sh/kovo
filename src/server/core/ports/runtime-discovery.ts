@@ -103,8 +103,21 @@ const computePool = defineLatePort<ComputePoolPort>(
   message => new UntrustedComputeAbortedError(message),
 )
 
+let computePoolRegistered = false
+
 /** Installed by `runtime/sandbox/untrusted-compute-pool.ts` at load time. */
-export const registerComputePoolPort = computePool.register
+export function registerComputePoolPort(port: ComputePoolPort): void {
+  computePool.register(port)
+  computePoolRegistered = true
+}
+
+/**
+ * Synchronous registration probe for callers that block their own thread (the polyglot SAB bridge): they cannot
+ * observe an unregistered-port rejection before their wait ends, so they check before submitting.
+ */
+export function isComputePoolRegistered(): boolean {
+  return computePoolRegistered
+}
 
 /**
  * One routed worker entry's view of the pool: `run` spawns the entry's isolates on demand (admitted

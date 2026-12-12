@@ -1,117 +1,164 @@
 /**
- * PHP `try` body guard dominance (hermetic, <5s): a principal guard inside `try { ... }` dominates the code after the
- * `try` only when EVERY `catch` of every enclosing `try` exits (`exit` / `die` / `throw` / `return`, or an
- * unconditional call resolving to an always-exiting in-repo body). A swallowing or `return true` catch resumes past
- * the `try` with the guard skipped (0-FP pins: never dominating), and a catch's call exit joins the guard's deny so
- * the host resolves it (a status-code-only catch has no in-repo exiting body: never verifies). A non-exiting else-arm
- * redirect guard never treats the end of a `try` body as the end of its scope: control resumes past the `try`.
+ * PHP `try` body guard dominance (hermetic, <5s), driven through the IR-backed guard-anchor verifier: a principal guard
+ * inside `try { ... }` dominates the code after the `try` only when EVERY `catch` of every enclosing `try` exits
+ * (`exit` / `die` / `throw` / `return`, or an unconditional call resolving to an always-exiting in-repo body). A
+ * swallowing or `return true` catch resumes past the `try` with the guard skipped (0-FP pins: never verifies), and a
+ * catch's call exit joins the guard's deny so the host resolves it (a status-code-only catch, an undeclared callee, or
+ * disjoint guard / catch callees never verify). A non-exiting else-arm redirect guard never treats the end of a `try`
+ * body as the end of its scope: control resumes past the `try`.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import {
-  phpGuardAtLine,
-  phpStructureOf,
-  type PhpPrincipalGuard,
-} from '../src/server/discovery/audit/php-structural-guards.ts'
+  verifyCamGuardAnchor,
+  type CamGuardAnchorVerification,
+} from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 
-/** The structural guard on the line marked `// @guard` of a PHP snippet. */
-function guardOf(lines: readonly string[]): PhpPrincipalGuard {
-  const line = lines.findIndex(l => l.includes('// @guard')) + 1
-  assert.ok(line > 0, 'snippet marks its guard')
-  const g = phpGuardAtLine(phpStructureOf(['<?php', ...lines].join('\n')), line + 1)
-  assert.ok(g, 'guard parsed')
-  return g
-}
+/** `lib/auth.php` declares a session-reading free predicate and always-exiting helpers (the host resolves calls). */
+const AUTH_LIB: readonly string[] = [
+  '<?php',
+  "function isAdmin() { return !empty($_SESSION['admin']); }",
+  'function fail($e) { exit(); }',
+  'function denyAccess() { exit(); }',
+  'class Message { public function show($text) { echo $text; exit(); } }',
+  '$msg = new Message();',
+]
 
-const tryGuard = (...catches: string[]): PhpPrincipalGuard =>
-  guardOf([
+/** One PHP entrypoint per shape: `try` with the marked guard, then `protectedAction()` after the `try`. */
+const tryFile = (...catches: string[]): readonly string[] => [
+  '<?php',
+  "require_once(__DIR__ . '/../lib/auth.php');",
+  'try {',
+  '    loadSettings();',
+  '    if (!isAdmin()) { // @guard',
+  "        throw new Exception('denied');",
+  '    }',
+  ...catches.map(c => `} ${c}`),
+  '}',
+  'protectedAction();',
+]
+
+const SHAPES: Readonly<Record<string, readonly string[]>> = {
+  'shape/exit.php': tryFile('catch (Exception $e) {\n    exit;'),
+  'shape/swallow.php': tryFile('catch (Exception $e) {\n    /* swallow */'),
+  'shape/fail-call.php': tryFile('catch (Exception $e) {\n    fail($e);'),
+  'shape/undeclared-call.php': tryFile('catch (Exception $e) {\n    logError($e);'),
+  'shape/assign.php': tryFile("catch (Exception $e) {\n    $x = 'ignored';"),
+  'shape/multi-fallthrough.php': tryFile(
+    'catch (DomainException $e) {\n    die();',
+    'catch (Exception $e) {\n    $failed = true;',
+  ),
+  'shape/multi-exit.php': tryFile(
+    'catch (DomainException $e) {\n    die();',
+    'catch (Throwable $e) {\n    return;',
+  ),
+  'shape/return-true.php': tryFile('catch (Exception $e) {\n    return true;'),
+  'shape/finally.php': tryFile('finally {\n    cleanup();'),
+  'shape/nested-swallow.php': [
+    '<?php',
+    "require_once(__DIR__ . '/../lib/auth.php');",
     'try {',
-    '    loadSettings();',
-    '    if (!isAdmin()) { // @guard',
-    "        throw new Exception('denied');",
+    '    try {',
+    '        if (!isAdmin()) { // @guard',
+    "            throw new Exception('denied');",
+    '        }',
+    '    } catch (DomainException $e) {',
+    '        exit;',
     '    }',
-    ...catches.map(c => `} ${c}`),
+    '} catch (Exception $e) {',
     '}',
     'protectedAction();',
-  ])
+  ],
+  'shape/in-catch.php': [
+    '<?php',
+    "require_once(__DIR__ . '/../lib/auth.php');",
+    'try {',
+    '    loadSettings();',
+    '} catch (Exception $e) {',
+    '    if (!isAdmin()) { // @guard',
+    '        exit;',
+    '    }',
+    '}',
+    'protectedAction();',
+  ],
+  'shape/disjoint-calls.php': [
+    '<?php',
+    "require_once(__DIR__ . '/../lib/auth.php');",
+    'try {',
+    '    if (!isAdmin()) { // @guard',
+    '        denyAccess();',
+    '    }',
+    '} catch (Exception $e) {',
+    '    $msg->show($e->getMessage());',
+    '}',
+    'protectedAction();',
+  ],
+}
+
+const disposers: Array<() => void> = []
+after(() => {
+  for (const fn of disposers.reverse()) fn()
+})
+
+function repo(files: Readonly<Record<string, readonly string[]>>): string {
+  const root = mkdtempSync(join(tmpdir(), 'php-try-guard-'))
+  disposers.push(() => rmSync(root, { recursive: true, force: true }))
+  for (const [rel, lines] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), `${lines.join('\n')}\n`)
+  }
+  return root
+}
 
 describe('PHP try-body guard dominance', () => {
+  const root = repo({ 'lib/auth.php': AUTH_LIB, ...SHAPES })
+  /** Verifies the `// @guard` line of `rel` (its `\n`-joined catch lines expand like the written file). */
+  const verify = (rel: string): CamGuardAnchorVerification => {
+    const lines = SHAPES[rel]!.join('\n').split('\n')
+    const line = lines.findIndex(l => l.includes('// @guard')) + 1
+    assert.ok(line > 0, `${rel} marks its guard`)
+    return verifyCamGuardAnchor(root, { anchor: `${rel}:${line}`, operationKey: `POST /${rel}` })
+  }
+  const assertVerified = (rel: string): void => {
+    const v = verify(rel)
+    assert.equal(v.verified && v.requiredRole, 'isadmin', `${rel}: ${JSON.stringify(v)}`)
+  }
+  const assertRejected = (rel: string): void => {
+    const v = verify(rel)
+    assert.equal(v.verified, false, `${rel}: ${JSON.stringify(v)}`)
+  }
+
   it('(a) a guard in `try` whose sole catch exits dominates the code after the `try`', () => {
-    const g = tryGuard('catch (Exception $e) {\n    exit;')
-    assert.equal(g.dominates, true)
-    assert.deepEqual(g.deny, { kind: 'native' })
+    assertVerified('shape/exit.php')
   })
 
-  it('(b) FP pin: a swallowing catch resumes past the `try`, so the guard never dominates', () => {
-    assert.equal(tryGuard('catch (Exception $e) {\n    /* swallow */').dominates, false)
-    assert.equal(tryGuard('catch (Exception $e) {\n    logError($e);').dominates, true) // call: host resolves
-    assert.equal(tryGuard("catch (Exception $e) {\n    $x = 'ignored';").dominates, false)
+  it('(b) FP pins: a swallowing / assigning catch resumes past the `try`; a resolved exiting call dominates', () => {
+    assertRejected('shape/swallow.php')
+    assertRejected('shape/assign.php')
+    assertVerified('shape/fail-call.php')
+    assertRejected('shape/undeclared-call.php') // no in-repo declaration: fail closed
   })
 
   it('(c) FP pin: multi-catch where one catch falls through never dominates', () => {
-    const g = tryGuard(
-      'catch (DomainException $e) {\n    die();',
-      'catch (Exception $e) {\n    $failed = true;',
-    )
-    assert.equal(g.dominates, false)
-    assert.equal(
-      tryGuard('catch (DomainException $e) {\n    die();', 'catch (Throwable $e) {\n    return;')
-        .dominates,
-      true,
-    )
+    assertRejected('shape/multi-fallthrough.php')
+    assertVerified('shape/multi-exit.php')
   })
 
   it('FP pins: `return true`, nested swallowing, and catch-body guards never dominate', () => {
-    assert.equal(tryGuard('catch (Exception $e) {\n    return true;').dominates, false)
-    const nested = guardOf([
-      'try {',
-      '    try {',
-      '        if (!isAdmin()) { // @guard',
-      "            throw new Exception('denied');",
-      '        }',
-      '    } catch (DomainException $e) {',
-      '        exit;',
-      '    }',
-      '} catch (Exception $e) {',
-      '}',
-      'protectedAction();',
-    ])
-    assert.equal(nested.dominates, false)
-    const inCatch = guardOf([
-      'try {',
-      '    loadSettings();',
-      '} catch (Exception $e) {',
-      '    if (!isAdmin()) { // @guard',
-      '        exit;',
-      '    }',
-      '}',
-    ])
-    assert.equal(inCatch.dominates, false)
+    assertRejected('shape/return-true.php')
+    assertRejected('shape/nested-swallow.php')
+    assertRejected('shape/in-catch.php')
   })
 
   it('`try` / `finally` with no catch propagates the throw, so the guard dominates', () => {
-    assert.equal(tryGuard('finally {\n    cleanup();').dominates, true)
+    assertVerified('shape/finally.php')
   })
 
-  it('joins catch call exits into the deny; disjoint call exits leave no deny', () => {
-    assert.deepEqual(tryGuard('catch (Exception $e) {\n    $msg->show($e->getMessage());').deny, {
-      kind: 'calls',
-      callees: ['show'],
-    })
-    const disjoint = guardOf([
-      'try {',
-      '    if (!isAdmin()) { // @guard',
-      '        denyAccess();',
-      '    }',
-      '} catch (Exception $e) {',
-      '    $msg->show($e->getMessage());',
-      '}',
-    ])
-    assert.deepEqual(disjoint.deny, { kind: 'none' })
+  it('FP pin: disjoint guard and catch call exits leave no deny', () => {
+    assertRejected('shape/disjoint-calls.php')
   })
 })
 
@@ -185,23 +232,8 @@ const FILES: Readonly<Record<string, readonly string[]>> = {
   ],
 }
 
-const disposers: Array<() => void> = []
-after(() => {
-  for (const fn of disposers.reverse()) fn()
-})
-
-function repo(): string {
-  const root = mkdtempSync(join(tmpdir(), 'php-try-guard-'))
-  disposers.push(() => rmSync(root, { recursive: true, force: true }))
-  for (const [rel, lines] of Object.entries(FILES)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), `${lines.join('\n')}\n`)
-  }
-  return root
-}
-
 describe('PHP try-body guard host verification', () => {
-  const root = repo()
+  const root = repo(FILES)
   const verify = (rel: string, marker: string) =>
     verifyCamGuardAnchor(root, {
       anchor: `${rel}:${FILES[rel]!.findIndex(l => l.includes(`// ${marker}`)) + 1}`,

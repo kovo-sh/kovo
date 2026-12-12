@@ -39,6 +39,13 @@ import {
 } from '../discovery/audit/policy-source-walk.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
+import { createPolyglotSyntaxIndex } from '../discovery/syntax/index.ts'
+import {
+  closePolyglotParseClient,
+  createPolyglotLowerFn,
+  polyglotParseClientStats,
+  type PolyglotParseClientStats,
+} from '../discovery/syntax/polyglot-client.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { RuntimeServerAction } from '../engine/probing-helpers.ts'
 import { detectRepoLayout, repoForRelPath } from '../engine/multirepo-layout.ts'
@@ -95,6 +102,23 @@ function emptySurface(): SessionStaticSurface {
   }
 }
 
+/** Counts-only grammar worker telemetry of one phase (the client's counters are process-wide and monotonic). */
+function polyglotPhaseStats(
+  before: PolyglotParseClientStats,
+  after: PolyglotParseClientStats,
+): Record<string, unknown> & { readonly calls: number } {
+  return {
+    spawns: after.spawns - before.spawns,
+    calls: after.calls - before.calls,
+    faults: after.faults - before.faults,
+    recycles: after.recycles - before.recycles,
+    breakerTrips: after.breakerTrips - before.breakerTrips,
+    clippedSubtrees: after.clippedSubtrees - before.clippedSubtrees,
+    lastLiveTrees: after.lastLiveTrees,
+    lastWasmMemory: after.lastWasmMemory,
+  }
+}
+
 /** Build the session's static surface ONCE (empty on black-box runs or an aborted graph). */
 export function buildSessionStaticSurface(
   input: BuildSessionStaticSurfaceInput,
@@ -132,7 +156,26 @@ export function buildSessionStaticSurface(
       const walk = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env }), env).walk
       const index = buildPolicySourceIndex(repoDir, walk)
       for (const f of index.files) walkedRels.push(f.rel)
-      return extractPolicyModel({ repoRoot: repoDir, index, ...actionInput })
+      // The run's polyglot IR index: grammar calls bounded by the run deadline, disposed once the model is built.
+      const host = createPolyglotSyntaxIndex(
+        createPolyglotLowerFn({ deadlineAtMs: input.deadlineMs }),
+      )
+      const before = polyglotParseClientStats()
+      try {
+        const syntax = { kind: 'syntax_index', host, repoRoot: repoDir } as const
+        return extractPolicyModel({ repoRoot: repoDir, index, syntax, ...actionInput })
+      } finally {
+        host.dispose()
+        // Phase end: retire the grammar worker before a stale pool attach timer can fire and reset the phase breaker.
+        closePolyglotParseClient().then(
+          () => undefined,
+          (err: unknown) =>
+            console.warn(`[session-static-surface] polyglot_parse_close_failed ${String(err)}`),
+        )
+        const parse = polyglotPhaseStats(before, polyglotParseClientStats())
+        if (parse.calls > 0)
+          event('session.polyglot_parse', 'polyglot grammar worker phase closed', parse)
+      }
     }),
     null,
   )
@@ -180,6 +223,8 @@ export function buildSessionStaticSurface(
       e.slice(0, e.indexOf(':')),
     ),
     policyLeads: surface.policyLeads.length,
+    // Counts-only syntax coverage of the policy walk (`parsed` / `unparsed.<reason>` per file); null when degraded.
+    policySyntaxCoverage: policyModel?.syntaxCoverage ?? null,
     ...labProvisioningCounts(lab),
   })
   if (lab)

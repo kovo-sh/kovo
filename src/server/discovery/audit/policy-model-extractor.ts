@@ -44,8 +44,13 @@ import type { Guard, ParsedFile, PolicyRule, PolicyScope, ResourcePolicySummary,
 export type { ExtractedRolePremise, GuardLevelLead, MissingRoleGuardLead, PolicyGuardKind, PolicyLanguage } from './policy-model-types.ts'
 export type { PolicyModel, PolicyRule, PolicyScope, ResourcePolicySummary } from './policy-model-types.ts'
 import { applyJaxRsRoutes, parseFile, type PolicyUnitParseHost } from './policy-unit-parse.ts' // handler units, route hints, class guards
+import { policySyntaxReader } from './policy-unit-parse.ts' // per-extraction view of the run-scoped polyglot IR index
+import type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
+export type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
+import { alwaysExits, walkDecl, walkStmts } from '../syntax/flow.ts'
+import type { Decl, Expr, ParsedSyntaxFile, Stmt } from '../syntax/polyglot-ir.ts'
+import { policySyntaxDeadlineAtMs, policySyntaxOf, withPolicySyntaxPhase } from './policy-syntax-phase.ts' // bounded IR phases
 import { fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
-import { phpGuardAtLine, phpStructureOf } from './php-structural-guards.ts' // structural PHP principal guards
 import { parseCsharpFiles } from './policy-csharp-attributes.ts' // ASP.NET `[Authorize]` / `[AllowAnonymous]` attribute grammar
 // ---- role vocabulary ------------------------------------------------------------------------------------------
 
@@ -111,12 +116,6 @@ const roleRead = (fn: GuardRule[3], first: boolean): GuardRule[3] => (m, b, post
 /** Boolean role PREDICATES (`hasRole`, `has_role?`) share the soft grammar: a data-scoping branch is not a guard; asserting calls always are. */
 const predicate = (m: RegExpExecArray, b: string, post: string): GuardPart | undefined =>
   (nonRestrictiveRoleCheck(b, m[0], m.input.slice(m.index + m[0].length), post) ? undefined : args(m[1]))
-const PHP_NEGATED_IF_RE = /\bif\s*\(\s*!/g
-/** A negated principal predicate whose consequent exits, with literal-only arguments (an entity-ID check is no role). */
-function phpPrincipalGuardPart(ifStatement: string): GuardPart | undefined {
-  const g = phpGuardAtLine(phpStructureOf(ifStatement), 1)
-  return g && g.literalArgs && g.deny.kind !== 'none' ? { roles: phpPredicateRoles(g.member), action: g.member } : undefined
-}
 const AUTHN_ONLY = /^(?:IsAuthenticated|AllowAny|IsAuthenticatedOrReadOnly|permissions\.IsAuthenticated|permissions\.AllowAny)$/
 const GUARD_RULES: readonly GuardRule[] = [
   [/@Roles\s*\(([^)]*)\)/g, 'role_decorator', L('typescript'), m => args(m[1])],
@@ -176,14 +175,12 @@ const GUARD_RULES: readonly GuardRule[] = [
   [/\b(?:Depends|Security)\(\s*(\w+)\s*(?:\(([^)]*)\))?/g, 'dependency', L('python'),
     m => ({ roles: rankRoles([...rolesInArgs(m[2] ?? ''), ...rolesInName(m[1] ?? '')]), refs: [m[1] ?? ''] })],
   ...javaRailsGuardRules({ rolesInArgs, rolesInName, privRoles, rankRoles }), // Spring SpEL / JSR-250 / XWiki rights / Rails predicates
-  // Structural PHP principal guard `if (!$cur->isAdministrator()) { exit; }` (grammar, no method wordlist; see php-structural-guards).
-  [PHP_NEGATED_IF_RE, 'role_call', L('php'), (m, _b, post) => phpPrincipalGuardPart(`${m.input.slice(m.index)}\n${post}`)],
 ]
 const GUARD_PREFILTER_A = /role|admin|owner|permission|authori|abilit|staff|superuser|procedure|secured|gate::|middleware|depends|useguards/i
 const GUARD_PREFILTER_B = /security\(|passes_test|only|manager|maintainer|moderator|\bcan\b|->can/i
 const hasGuardWords = (t: string): boolean => GUARD_PREFILTER_A.test(t) || GUARD_PREFILTER_B.test(t) || JAVA_RAILS_PREFILTER_RE.test(t)
 function detectGuards(text: string, lang: PolicyLanguage, line: number, pre = '', post: () => string = () => ''): Guard[] {
-  if (!hasGuardWords(text) && !(lang === 'php' && /\bif\s*\(\s*!/.test(text))) return []
+  if (!hasGuardWords(text)) return []
   const out: Guard[] = []
   for (const [re, kind, langs, fn] of GUARD_RULES) {
     if (langs && !langs.has(lang)) continue
@@ -243,7 +240,7 @@ export function roleConditionBypassable(file: string, lines: readonly string[], 
 
 const LANG_BY_EXT: Readonly<Record<string, PolicyLanguage>> = {
   '.ts': 'typescript', '.tsx': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.js': 'typescript', '.jsx': 'typescript', '.mjs': 'typescript',
-  '.cjs': 'typescript', '.py': 'python', '.rb': 'ruby', '.go': 'go', '.php': 'php', '.java': 'java', '.kt': 'java', '.cs': 'csharp',
+  '.cjs': 'typescript', '.py': 'python', '.rb': 'ruby', '.go': 'go', '.php': 'php', '.java': 'java', '.cs': 'csharp',
 }
 const CLASS_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|final|abstract|static|sealed|open|data)\s+)*class\s+([A-Za-z_]\w*)(.*)$/
 const HANDLER_CLASS_RE = /(?:Controller|Handlers?|Resource|ViewSet|APIView|Views?|Resolver|Router|Api|API|Endpoints?)$/
@@ -302,6 +299,125 @@ const normRes = (cls: string): string => resKey(cls.replace(RES_SUFFIX_RE, '')) 
 const UNIT_HOST: PolicyUnitParseHost = Object.freeze({ detectGuards, normRes, opaqueDeny, inWhereCtx, rolesInName,
   TS_MULTILINE_METHOD_RE, CONTROL_KW_RE, isHandlerPath, CLASS_RE, POLICY_CLASS_RE, HANDLER_CLASS_RE, WRITE_VERB_RE })
 
+// ---- IR guard facts (PHP principal guards, Python inline arms) ---------------------------------------------------
+
+type IfStmt = Extract<Stmt, { kind: 'if' }>
+/**
+ * Every `if` of a parsed file: nested blocks and function / method bodies; closure bodies only with `intoClosures` (a
+ * closure's `if` guards the closure, never the handler enclosing it). `Set`: decls may also sit in `topLevel`.
+ */
+function ifStatements(sf: ParsedSyntaxFile, intoClosures: boolean): IfStmt[] {
+  const out = new Set<IfStmt>()
+  const decl = (d: Decl): void => {
+    if (d.kind === 'function' && d.body) block(d.body)
+    else if (d.kind === 'type') d.members.forEach(decl)
+  }
+  const block = (ss: readonly Stmt[]): void => ss.forEach(s => {
+    if (s.kind === 'if') { out.add(s); block(s.then); block(s.otherwise) } else if (s.kind === 'loop') block(s.body)
+    else if (s.kind === 'try') [s.body, ...s.handlers, s.finalizer].forEach(block)
+    else if (s.kind === 'decl') decl(s.decl)
+  })
+  block(sf.topLevel)
+  sf.decls.forEach(decl)
+  if (!intoClosures) return [...out]
+  const visit = { expr: (e: Expr) => (e.kind === 'func' ? block(e.body) : undefined),
+    decl: (d: Decl) => (d.kind === 'function' && d.body ? block(d.body) : undefined) }
+  walkStmts(sf.topLevel, visit)
+  for (const d of sf.decls) walkDecl(d, visit)
+  return [...out]
+}
+const isPhpVar = (e: Expr): boolean => e.kind === 'ident' && e.name.startsWith('$')
+/** PHP value-test builtins (`!isset($x)`, `!empty($x)`, `!is_array($x)`): they test a value, never a principal. */
+const PHP_VALUE_TESTS: ReadonlySet<string> = new Set(['isset', 'empty'])
+/** Literal argument: scalar, bare / class constant (`ROLE_X`, `Role::ADMIN`), or a negated number. */
+const phpLiteralArg = (e: Expr): boolean => ['string', 'number', 'bool', 'null'].includes(e.kind) || (e.kind === 'ident' && !isPhpVar(e))
+  || (e.kind === 'member' && e.object.kind === 'ident' && !isPhpVar(e.object)) || (e.kind === 'unary' && e.operand.kind === 'number')
+/**
+ * The member a negated principal predicate reads (`!$cur->isAdministrator()`, `!$cur->admin`, `!$_SESSION['k']`,
+ * `!accessible('k')`), when its arguments are all literal: an argument read from a value checks one entity, never a role.
+ */
+function phpPredicateMember(test: Expr): string | undefined {
+  if (test.kind !== 'unary' || test.op !== '!') return undefined
+  const e = test.operand
+  if (e.kind === 'member' && isPhpVar(e.object)) return e.property
+  if (e.kind === 'index' && isPhpVar(e.object) && e.index.kind === 'string') return /^\w+$/.test(e.index.value) ? e.index.value : undefined
+  if (e.kind !== 'call' || !e.args.every(a => phpLiteralArg(a.value))) return undefined
+  if (e.callee.kind === 'member' && isPhpVar(e.callee.object)) return e.callee.property
+  const fn = e.callee.kind === 'ident' && !isPhpVar(e.callee) ? e.callee.name : ''
+  return fn && !PHP_VALUE_TESTS.has(fn.toLowerCase()) && !fn.toLowerCase().startsWith('is_') ? fn : undefined
+}
+/** A consequent statement that leaves or hands off: `exit` (a value-less `throw`), `throw`, a non-`true` `return`, a call, bare `die`. */
+const phpLeaves = (s: Stmt): boolean => s.kind === 'throw' || (s.kind === 'return' && !(s.value?.kind === 'bool' && s.value.value))
+  || (s.kind === 'expr' && (s.expr.kind === 'call' ? !isPhpVar(s.expr.callee)
+    : s.expr.kind === 'ident' && /^(?:die|exit)$/i.test(s.expr.name)))
+interface IrGuardSite { readonly line: number; readonly col: number; readonly member: string }
+/** Structural PHP principal guards `if (!<predicate>) { <exit / call> }` by header line (advisory model; host-verified elsewhere). */
+function phpPrincipalGuards(sf: ParsedSyntaxFile): Map<number, IrGuardSite[]> {
+  const out = new Map<number, IrGuardSite[]>()
+  for (const s of ifStatements(sf, false)) {
+    const member = phpPredicateMember(s.test)
+    if (!member || !s.then.some(phpLeaves)) continue
+    out.set(s.span.startLine, [...(out.get(s.span.startLine) ?? []), { line: s.span.startLine, col: s.span.startCol, member }])
+  }
+  return out
+}
+/** PHP guards whose `if` keyword heads its live line at `line` (an `elseif` arm or a masked dead line reads none). */
+const phpGuardsAt = (sites: ReadonlyMap<number, readonly IrGuardSite[]>, text: string, line: number): Guard[] =>
+  (sites.get(line) ?? []).filter(g => text.startsWith('if', g.col - 1)).map(g =>
+    ({ kind: 'role_call', roles: phpPredicateRoles(g.member), line, text: text.trim().slice(0, 160), action: g.member }))
+/**
+ * Python `if <cond>: <stmt>` headers whose inline arm neither exits (`return` / `raise`) nor denies (shared deny grammar):
+ * the condition is no guard (`if role != 'admin': log(...)` falls through), so its column span is blanked per line.
+ */
+function pyNonDenyingInlineTests(sf: ParsedSyntaxFile, text: string): Map<number, Array<readonly [number, number]>> {
+  const out = new Map<number, Array<readonly [number, number]>>()
+  for (const s of ifStatements(sf, true)) {
+    const arm = s.then[0], t = s.test.span
+    if (!arm || arm.span.startLine !== t.endLine || alwaysExits(s.then, () => false)) continue
+    if (deniesOnMatch('', '', text.slice(arm.span.startOffset, arm.span.endOffset))) continue
+    for (let k = t.startLine; k <= t.endLine; k += 1)
+      out.set(k, [...(out.get(k) ?? []), [k === t.startLine ? t.startCol - 1 : 0, k === t.endLine ? t.endCol - 1 : Infinity]])
+  }
+  return out
+}
+const blankSpans = (text: string, spans: readonly (readonly [number, number])[] = []): string =>
+  spans.reduce((t, [a, z]) => t.slice(0, a) + ' '.repeat(Math.max(0, Math.min(z, t.length) - a)) + t.slice(Math.min(z, t.length)), text)
+/** 1-based lines inside `Opaque` statements / declarations of a parsed file (no IR structure to read there). */
+function opaqueLines(sf: ParsedSyntaxFile): Set<number> {
+  const out = new Set<number>(), mark = (a: number, z: number): void => { for (let k = a; k <= z; k += 1) out.add(k) }
+  const block = (ss: readonly Stmt[]): void => ss.forEach(s => {
+    if (s.kind === 'opaque') mark(s.span.startLine, s.span.endLine)
+    else if (s.kind === 'if') { block(s.then); block(s.otherwise) } else if (s.kind === 'loop') block(s.body)
+    else if (s.kind === 'try') [s.body, ...s.handlers, s.finalizer].forEach(block)
+  })
+  const visit = { expr: (e: Expr) => (e.kind === 'func' ? block(e.body) : undefined), decl: (d: Decl) =>
+    (d.kind === 'opaque' ? mark(d.span.startLine, d.span.endLine) : d.kind === 'function' && d.body ? block(d.body) : undefined) }
+  block(sf.topLevel)
+  walkStmts(sf.topLevel, visit)
+  for (const d of sf.decls) walkDecl(d, visit)
+  return out
+}
+/** Python inline `if <cond>: <arm>` header (greedy: the arm follows the line's last `:`). */
+const PY_INLINE_IF_RE = /^\s*(?:el)?if\b.*:\s*([^\s#].*)$/
+/** A line with no IR (unparsed file, `Opaque` node) holding an inline `if` whose arm neither exits nor denies: fail closed. */
+const pyUnprovenInlineIf = (t: string): boolean => {
+  const arm = PY_INLINE_IF_RE.exec(t)?.[1]
+  return arm !== undefined && !/^(?:return|raise)\b/.test(arm) && !deniesOnMatch('', '', arm)
+}
+/** File-scoped unit host: the line grammar plus the file's IR guard facts (Python without IR fails closed per line). */
+function unitHostFor(text: string, lang: PolicyLanguage, sf: ParsedSyntaxFile | null): PolicyUnitParseHost {
+  if (sf?.lang === 'php') {
+    const sites = phpPrincipalGuards(sf)
+    return sites.size === 0 ? UNIT_HOST : { ...UNIT_HOST,
+      detectGuards: (t, lang, line, pre, post) => [...detectGuards(t, lang, line, pre, post), ...phpGuardsAt(sites, t, line)] }
+  }
+  if (lang !== 'python') return UNIT_HOST
+  const blanks = sf ? pyNonDenyingInlineTests(sf, text) : new Map<number, Array<readonly [number, number]>>()
+  const opaque = sf ? opaqueLines(sf) : null, noIr = (line: number): boolean => opaque === null || opaque.has(line)
+  return opaque !== null && blanks.size === 0 && opaque.size === 0 ? UNIT_HOST : { ...UNIT_HOST, detectGuards: (t, l, line, pre, post) =>
+    detectGuards(noIr(line) && pyUnprovenInlineIf(t) ? '' : blankSpans(t, blanks.get(line)), l, line, pre, post) }
+}
+
 // ---- assembly ---------------------------------------------------------------------------------------------------
 
 /**
@@ -336,21 +452,53 @@ const scopeOf = (text: string, roles: readonly string[]): PolicyScope =>
   roles.includes('superadmin') || /superuser|super_?admin|is_staff|site_?admin|instance_?admin|sysadmin/i.test(text) ? 'global'
     : /org|team|workspace|tenant|member|project|account/i.test(text) ? 'tenant' : 'unknown'
 
-/** Extract the whole-app policy model (rules, role premises, sibling RBAC divergence leads) from a repo root or a prebuilt index. */
-export function extractPolicyModel(input: {
+const NO_SYNTAX_COVERAGE: PolicySyntaxCoverage = Object.freeze({ parsed: 0, lineGrammar: 0, 'unparsed.unsupported_language': 0,
+  'unparsed.budget_exceeded': 0, 'unparsed.parse_fault': 0 })
+/** `Facade::method` static call: the PHP IR spells it `member(ident(Facade), method)`; a namespace prefix is dropped. */
+const isStaticCall = (e: Expr, owner: string, method: string): boolean => e.kind === 'member' && e.property === method
+  && e.object.kind === 'ident' && (e.object.name.split('\\').at(-1) ?? '') === owner
+/**
+ * Laravel `Gate::define('ability', <callback>)` registrations -> `[ability, callback source]`. From the IR the callback is
+ * the whole argument span (no length cap); the line grammar (no syntax index) reads up to the first `})`.
+ */
+function gateDefinitions(text: string, sf: ParsedSyntaxFile | null): Array<readonly [string, string]> {
+  if (!sf) return [...text.matchAll(/Gate::define\(\s*['"]([\w-]+)['"]([\s\S]*?)\}\s*\)/g)].map(m => [m[1]!, m[2]!] as const)
+  const out: Array<readonly [string, string]> = []
+  const expr = (e: Expr): void => {
+    const [name, ...rest] = e.kind === 'call' && isStaticCall(e.callee, 'Gate', 'define') ? e.args : []
+    if (name?.value.kind !== 'string' || !rest.length) return
+    out.push([name.value.value, text.slice(rest[0]!.span.startOffset, rest.at(-1)!.span.endOffset)])
+  }
+  for (const d of sf.decls) walkDecl(d, { expr, decl: () => undefined })
+  walkStmts(sf.topLevel, { expr, decl: () => undefined })
+  return out
+}
+interface PolicyModelInput {
   readonly repoRoot?: string; readonly index?: RepoSourceIndex; readonly env?: Readonly<Record<string, string | undefined>>
   /** Explicit caps (clamped to the hard ceilings in `run-safety-budgets.ts`); otherwise `KOVO_POLICY_*` env, then defaults. */
   readonly limits?: PolicyModelScanOverrides
   /** Optional Phase-0 Next.js Server Actions (`pageRoute` + `Next-Action` ID) to bind onto matching `'use server'` leads & premises. */
   readonly runtimeServerActions?: readonly NextServerActionBinding[]
-}): PolicyModel {
+  /** The run's shared polyglot IR index; absent = one bounded extraction-scoped phase (`withPolicySyntaxPhase`). */
+  readonly syntax?: PolicySyntaxSource
+}
+/** Extract the whole-app policy model (rules, role premises, sibling RBAC divergence leads) from a repo root or a prebuilt index. */
+export function extractPolicyModel(input: PolicyModelInput): PolicyModel {
+  if (input.syntax) return extractPolicyModelWith(input, input.syntax)
+  // No run deadline reaches this caller: the phase is bounded by the operator's run wall-clock budget. Index-only
+  // callers have no repo root; realpaths are then only the phase index's per-extraction cache keys.
+  return withPolicySyntaxPhase(input.repoRoot ?? '/', policySyntaxDeadlineAtMs(), s => extractPolicyModelWith(input, s))
+}
+function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSource): PolicyModel {
   const env = input.env ?? process.env, overrides = input.limits ? { overrides: input.limits } : {}
   const lim = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env, ...overrides }), env, input.limits?.maxFiles)
   const index = input.index ?? (input.repoRoot ? buildPolicySourceIndex(input.repoRoot, lim.walk) : undefined)
   if (!index) {
     return { rules: [], roleHierarchy: [], resourcePolicies: [], missingGuardLeads: [], rolePremises: [], guardLevelLeads: [],
-      truncated: false, filesScanned: 0 }
+      truncated: false, filesScanned: 0, syntaxCoverage: NO_SYNTAX_COVERAGE }
   }
+  const syntax = policySyntaxReader(source, index.files, ext => LANG_BY_EXT[ext])
+  const routeSyntaxOf = policySyntaxOf(source) // route tables / C# attributes: same index, untallied (Java included)
   const parsed: ParsedFile[] = [], routes = new Map<string, RouteEntry<Guard>[]>()
   let truncated = index.truncated
   const trpcKeys = collectTrpcRouterKeys(index.files)
@@ -359,13 +507,20 @@ export function extractPolicyModel(input: {
   for (const f of index.files) {
     const lang = LANG_BY_EXT[f.ext]
     if (!lang || lang === 'csharp') continue // C# units come from the structural attribute scan below
-    if (ROUTE_FILE_RE.test(f.text)) collectRoutes(f, (t, n) => detectGuards(t, lang, n), normRes, routes)
-    if (hasGuardWords(f.text) || isHandlerPath(f.rel) || declaresPolicyClass(f.text)) parsed.push(parseFile(UNIT_HOST, f, lang, trpcKeys))
+    const unitFile = hasGuardWords(f.text) || isHandlerPath(f.rel) || declaresPolicyClass(f.text)
+    const sf = unitFile ? syntax.syntaxOf(f) : null, host = unitHostFor(f.text, lang, sf) // IR guard facts of a unit file
+    if (ROUTE_FILE_RE.test(f.text)) collectRoutes(f, (t, n) => host.detectGuards(t, lang, n), normRes, routes)
+    if (unitFile) parsed.push(parseFile(host, f, lang, sf, trpcKeys))
   }
-  parsed.push(...parseCsharpFiles(UNIT_HOST, callArgs, index.files)) // every `.cs` file: class chain + action attributes folded per unit
+  // every `.cs` file: class chain + action attributes folded per unit
+  parsed.push(...parseCsharpFiles(UNIT_HOST, callArgs, index.files, routeSyntaxOf))
   const helperLang = (ext: string): PolicyLanguage | undefined => (LANG_BY_EXT[ext] === 'csharp' ? undefined : LANG_BY_EXT[ext])
-  expandCalleeHelperFiles(index.files, parsed, privRoles, f => helperLang(f.ext) && parseFile(UNIT_HOST, f, helperLang(f.ext)!, trpcKeys))
-  applyJaxRsRoutes(UNIT_HOST, parsed, index.files)
+  expandCalleeHelperFiles(index.files, parsed, privRoles,
+    f => {
+      const lang = helperLang(f.ext)
+      return lang && parseFile(unitHostFor(f.text, lang, syntax.syntaxOf(f)), f, lang, syntax.syntaxOf(f), trpcKeys)
+    })
+  applyJaxRsRoutes(UNIT_HOST, parsed, index.files, routeSyntaxOf)
   const units = parsed.flatMap(p => p.units)
   const callArgTools = { rolesInArgs, privRoles, deniesAuthz: (t: string) => DENY_SIGNAL_RE.test(t) }
   for (const [u, gs] of collectCallArgRoleGuards(index.files, units, callArgTools)) {
@@ -401,8 +556,8 @@ export function extractPolicyModel(input: {
   }
   for (const f of index.files) {
     if (f.ext !== '.php' || !f.text.includes('Gate::define')) continue
-    for (const m of f.text.matchAll(/Gate::define\(\s*['"]([\w-]+)['"]([\s\S]{0,600}?)\}\s*\)/g)) {
-      addRoles(gateRoles, m[1]!.toLowerCase(), privRoles(m[2]!.split('\n').flatMap(l => detectGuards(l, 'php', 0)).flatMap(g => g.roles)))
+    for (const [ability, body] of gateDefinitions(f.text, syntax.syntaxOf(f))) {
+      addRoles(gateRoles, ability.toLowerCase(), privRoles(body.split('\n').flatMap(l => detectGuards(l, 'php', 0)).flatMap(g => g.roles)))
     }
   }
   const resolve = (g: Guard, unit?: Unit): Guard => {
@@ -446,7 +601,8 @@ export function extractPolicyModel(input: {
         .filter((g, k, all) => all.findIndex(o => o.line === g.line && o.roles.join() === g.roles.join() && (o.action ?? '') === (g.action ?? '')) === k)
     }
   }
-  const goBound = applyGoRouteTable(units, index.files, (ids, a) => privRoles(rankRoles([...ids.flatMap(rolesInName), ...rolesInArgs(a)])),
+  const goBound = applyGoRouteTable(units, index.files, routeSyntaxOf,
+    (ids, a) => privRoles(rankRoles([...ids.flatMap(rolesInName), ...rolesInArgs(a)])),
     w => { const r = roleOf(w); return r !== undefined && !PRIVILEGED_ROLES.has(r) })
   for (const u of applyRailsRouteTable(units, index.files, n => privRoles(rolesInName(n)))) goBound.add(u) // Rails route-bound units
   // Rules.
@@ -593,6 +749,6 @@ export function extractPolicyModel(input: {
   }
   return {
     rules, roleHierarchy: rankRoles(rules.map(r => r.role).filter(r => ROLE_RANK.includes(r))), resourcePolicies, missingGuardLeads, rolePremises,
-    guardLevelLeads, truncated, filesScanned: index.files.length, unguardedOperations,
+    guardLevelLeads, truncated, filesScanned: index.files.length, unguardedOperations, syntaxCoverage: syntax.coverage(),
   }
 }

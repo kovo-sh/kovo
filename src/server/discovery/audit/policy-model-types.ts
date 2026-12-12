@@ -2,6 +2,12 @@
  * Shared shapes of the polyglot policy model (`policy-model-extractor.ts`): the public rule / premise / lead / model
  * contracts plus the internal guard and handler-unit records its unit parser and assembly pass exchange.
  */
+import type {
+  ParsedSyntaxFile,
+  PolicyUnitSyntaxHost,
+  UnparsedSyntaxFile,
+} from '../syntax/polyglot-ir.ts'
+import type { RepoSourceFile } from './data-access-obligations.ts'
 import type { GuardStrengthTier } from './policy-surface-cohorts.ts'
 export type PolicyLanguage = 'typescript' | 'python' | 'ruby' | 'go' | 'php' | 'java' | 'csharp'
 export type PolicyGuardKind =
@@ -97,7 +103,30 @@ export interface PolicyModel {
   readonly truncated: boolean
   readonly filesScanned: number
   readonly unguardedOperations?: readonly string[] // canonical keys of route-bound handlers with no restricting guard
+  /** Counts-only syntax coverage of the indexed files (one tally per file per extraction, never per call). */
+  readonly syntaxCoverage: PolicySyntaxCoverage
 }
+/**
+ * Where the policy unit parser reads non-TypeScript structure from (C61 Wave 2d): the run-scoped, content-keyed polyglot
+ * IR index (`createPolyglotSyntaxIndex`), shared with every other consumer of the run so each `(realpath, byteLength,
+ * sha256)` lowers once; realpaths resolve under `repoRoot`. Callers without a run index open one bounded phase
+ * (`openPolicySyntaxPhase`), so every grammar call stays under a finite deadline.
+ */
+export interface PolicySyntaxSource {
+  readonly kind: 'syntax_index'
+  readonly host: PolicyUnitSyntaxHost
+  readonly repoRoot: string
+}
+/** IR of one indexed file through the extraction's `PolicySyntaxSource`, `null` when it did not lower (fail closed). */
+export type PolicySyntaxOf = (f: RepoSourceFile) => ParsedSyntaxFile | null
+/**
+ * Per-file syntax coverage: `parsed` files read structure from the IR, `unparsed.<reason>` files carry the exact
+ * `UnparsedSyntaxFile` reason (files with no policy grammar at all, e.g. `.kt`, are `unparsed.unsupported_language`),
+ * and `lineGrammar` counts non-TS files the unit parser keeps on the line grammar (Java, see `policySyntaxReader`).
+ */
+export type PolicySyntaxCoverage = Readonly<
+  Record<'parsed' | 'lineGrammar' | `unparsed.${UnparsedSyntaxFile['reason']}`, number>
+>
 /** One detected guard on a handler / class line (roles resolved later by helper, policy and Gate indexes). */
 export interface Guard {
   readonly kind: PolicyGuardKind

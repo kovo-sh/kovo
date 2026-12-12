@@ -17,6 +17,11 @@ import {
   type CamGuardAnchorCounter,
 } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { repoPolicyContextOf } from '../src/server/discovery/audit/cam-guard-polyglot-linkage.ts'
+import {
+  type PolicySyntaxPhase,
+  openPolicySyntaxPhase,
+  policySyntaxDeadlineAtMs,
+} from '../src/server/discovery/audit/policy-syntax-phase.ts'
 import { MAX_IMPORT_RESOLVE_DEPTH } from '../src/server/discovery/route-ir/import-graph.ts'
 
 function repo(t: TestContext, files: Readonly<Record<string, readonly string[]>>): string {
@@ -27,6 +32,13 @@ function repo(t: TestContext, files: Readonly<Record<string, readonly string[]>>
     writeFileSync(join(root, rel), `${lines.join('\n')}\n`)
   }
   return root
+}
+
+/** One bounded syntax phase per test, closed when the test ends. */
+function phaseOf(t: TestContext, root: string): PolicySyntaxPhase {
+  const phase = openPolicySyntaxPhase(root, policySyntaxDeadlineAtMs())
+  t.after(() => phase.close())
+  return phase
 }
 
 const ROUTE = 'apps/api/src/admin.ts'
@@ -67,7 +79,7 @@ function verify(root: string) {
 describe('guard-anchor cross-file TS guards bind through the shared ImportGraph', () => {
   it('an in-repo workspace package import (`@scope/pkg`) verifies, as the policy import graph binds it', t => {
     const root = repo(t, WORKSPACE)
-    const graph = repoPolicyContextOf(root).importGraph()
+    const graph = repoPolicyContextOf(root, phaseOf(t, root).source).importGraph()
     assert.equal(graph.resolveModule(ROUTE, '@scope/authz'), 'packages/authz/src/index.ts')
     const { res, counters } = verify(root)
     assert.ok(res.verified, JSON.stringify(res))
@@ -96,7 +108,7 @@ describe('guard-anchor cross-file TS guards bind through the shared ImportGraph'
     const res = verifyCamGuardAnchor(
       root,
       { anchor: `${ROUTE}:7`, operationKey: 'POST /api/admin/settings' },
-      { policyContext: () => (extracted++, repoPolicyContextOf(root)) },
+      { policyContext: () => (extracted++, repoPolicyContextOf(root, phaseOf(t, root).source)) },
     )
     assert.ok(res.verified, JSON.stringify(res))
     assert.equal(extracted, 0)
