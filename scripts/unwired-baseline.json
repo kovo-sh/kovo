@@ -31,6 +31,9 @@
   ],
   "baselinedExports": [
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
+    "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+    "src/server/boundary/custody/vault-login-headers.ts::registerLoginHeaderNeedles",
+    "src/server/boundary/custody/vault-login-headers.ts::resolvePostLoginHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -71,6 +74,8 @@
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/runtime/disposable-handles.ts::spawnDisposable",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
+    "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
+    "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -90,6 +95,24 @@
       "owner": "c51-w0-custody-facts",
       "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
       "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/boundary/custody/vault-login-headers.ts::registerLoginHeaderNeedles",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/boundary/custody/vault-login-headers.ts::resolvePostLoginHeaders",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
@@ -318,6 +341,18 @@
       "owner": "r3s-20-del-oss-dead",
       "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
+      "owner": "c57-w0-vault-login-headers",
+      "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
