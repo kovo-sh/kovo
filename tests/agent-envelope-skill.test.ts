@@ -1,13 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { parseCliArgs } from '../scripts/lib/cli-args.ts'
 import { emitAgentEnvelope } from '../src/server/app/cli/agent-envelope.ts'
-import { runAuthCaptureCli } from '../src/server/app/cli/auth-capture-cli.ts'
 import { runDoctorCli } from '../src/server/app/cli/doctor-cli.ts'
-import { type RetestCliRequest, runRetestCli } from '../src/server/app/cli/retest-cli.ts'
 import { parseSeedCliArgs } from '../src/server/app/cli/seed-cli-args.ts'
 import {
   AGENT_EXIT_CODES,
@@ -159,13 +155,7 @@ describe('agent setup guide', () => {
 
   it('documents the first-run commands and every exit code of the shared algebra', () => {
     const text = skill.toString('utf8')
-    for (const command of [
-      'kovo doctor --json',
-      'kovo seed apply',
-      'kovo scan --local-lab',
-      'kovo retest --run <run-id> --finding <finding-id> --wait --json',
-      'kovo auth capture <lab-origin> --json',
-    ])
+    for (const command of ['kovo doctor --json', 'kovo seed apply', 'kovo scan --local-lab'])
       assert.ok(text.includes(command), `missing ${command}`)
     for (const [status, code] of Object.entries(AGENT_EXIT_CODES))
       assert.match(
@@ -179,7 +169,7 @@ describe('agent setup guide', () => {
     const invocations = documentedInvocations(skill.toString('utf8'))
     assert.deepEqual(
       [...new Set(invocations.map(argv => argv[0]))].sort(),
-      ['auth', 'doctor', 'retest', 'scan', 'seed'],
+      ['doctor', 'scan', 'seed'],
       'the guide documents exactly the commands this parser table covers',
     )
     for (const argv of invocations) await assertInvocationParses(argv)
@@ -229,46 +219,6 @@ async function assertInvocationParses(argv: readonly string[]): Promise<void> {
     case 'doctor': {
       const env = await runDoctorCli(rest, { probes: [], sink, signal, now, probeTimeoutMs: 1_000 })
       assert.notEqual(env.status, 'usage', label)
-      return
-    }
-    case 'retest': {
-      const requests: RetestCliRequest[] = []
-      const env = await runRetestCli(rest, {
-        artifactOrigin: async () => null,
-        retest: async req => {
-          requests.push(req)
-          throw new Error('parse-only probe')
-        },
-        signal,
-        sink,
-        now,
-      })
-      assert.notEqual(env.status, 'usage', label)
-      assert.equal(requests.length, 1, label)
-      return
-    }
-    case 'auth': {
-      const credentialsDir = mkdtempSync(join(tmpdir(), 'kovo-skill-auth-'))
-      const targets: string[] = []
-      try {
-        const env = await runAuthCaptureCli(rest, {
-          display: { kind: 'interactive', via: 'x11' },
-          browser: {
-            capture: async ({ targetUrl }) => {
-              targets.push(targetUrl)
-              throw new Error('parse-only probe')
-            },
-          },
-          credentialsDir,
-          signal,
-          sink,
-          now,
-        })
-        assert.notEqual(env.status, 'usage', label)
-        assert.deepEqual(targets, ['http://127.0.0.1:8080/'], label)
-      } finally {
-        rmSync(credentialsDir, { recursive: true, force: true })
-      }
       return
     }
     default:

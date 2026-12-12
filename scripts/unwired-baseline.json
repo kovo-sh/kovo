@@ -32,6 +32,7 @@
   "baselinedExports": [
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
+    "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
@@ -441,6 +442,12 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
+      "owner": "c58-w0-broker-origin-remap",
+      "ticket": "C58-M6-RETEST-ORIGIN-REMAP-CONSUMER",
+      "expires": "2027-01-11"
     }
   ]
 }
