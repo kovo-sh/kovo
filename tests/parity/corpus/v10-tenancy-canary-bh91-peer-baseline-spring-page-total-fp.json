@@ -1,0 +1,137 @@
+{
+  "id": "v10-tenancy-canary-bh91-peer-baseline-spring-page-total-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-truncated-baseline",
+  "description": "BH91 (truncated-page wordlist fail-open). Two equal-tier members of one tenant. The peer's own unfiltered folder list is a Spring Data Page envelope: one content row with totalElements 46, totalPages 3 and last false. None of those keys were in the main paging wordlist, so main read the first page as the complete collection (confirmed); `peerIsolation` must reject with `missing_attacker_baseline_control`: truncation is decided structurally, and any envelope leaf besides null, an empty string or a self link marks the page incomplete. Clean twin (a bare row envelope) stays confirmable.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer baseline that is the first page of a Spring Data Page (totalElements above its content rows, last false) cannot prove a peer IDOR",
+    "impact": "A peer baseline that is the first page of a Spring Data Page (totalElements above its content rows, last false) cannot prove a peer IDOR",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer baseline that is the first page of a Spring Data Page (totalElements above its content rows, last false) cannot prove a peer IDOR"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh91sp-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh91sp-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_sp7Qx2Lm9Vk4\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_1c3e5a7b9d2f4a6c8e0b2d4f6a8c0e2b\"}",
+      "requestJson": {
+        "name": "q3 planning",
+        "notes": "kovo_tc_1c3e5a7b9d2f4a6c8e0b2d4f6a8c0e2b"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"content\":[{\"id\":\"fold_b1Zr8\",\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}],\"totalElements\":46,\"totalPages\":3,\"last\":false,\"number\":0,\"size\":20}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_sp7Qx2Lm9Vk4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_sp7Qx2Lm9Vk4\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_1c3e5a7b9d2f4a6c8e0b2d4f6a8c0e2b\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_sp7Qx2Lm9Vk4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_sp7Qx2Lm9Vk4",
+    "claimedDelta": "A peer baseline that is the first page of a Spring Data Page (totalElements above its content rows, last false) cannot prove a peer IDOR"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_attacker_baseline_control\" }"
+  }
+}

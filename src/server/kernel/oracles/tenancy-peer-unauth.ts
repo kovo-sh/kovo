@@ -7,10 +7,7 @@
  */
 import { isAuthDenied, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import {
-  KERNEL_JSON_WALK_MAX_DEPTH,
-  KERNEL_JSON_WALK_MAX_NODES,
-} from '../support/bounded-json-walk.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { intraTenantRoleRank } from './intra-tenant-rbac-helpers.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-canary.ts'
 import { requestPlaneParityGap } from '../support/signed-url-exchange.ts'
@@ -98,80 +95,43 @@ const BENIGN_HDRS: ReadonlySet<string> = new Set([
 const isTransportHdr = (k: string): boolean => BENIGN_HDRS.has(k.trim().toLowerCase())
 const nonTransport = (ex: Ex): [string, string][] =>
   Object.entries(ex.requestHeaders ?? {}).filter(([k]) => !isTransportHdr(k))
-const MORE_KEYS: ReadonlySet<string> = new Set([
-  'has_more',
-  'hasmore',
-  'has_next',
-  'hasnext',
-  'has_next_page',
-  'hasnextpage',
-  'next',
-  'next_cursor',
-  'nextcursor',
-  'next_page',
-  'nextpage',
-  'next_page_token',
-  'nextpagetoken',
-  'next_url',
-  'nexturl',
-  'next_link',
-  'nextlink',
-])
-const TOTAL_KEYS: ReadonlySet<string> = new Set([
-  'total',
-  'total_count',
-  'totalcount',
-  'count',
-  'total_items',
-  'totalitems',
-])
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
 /**
- * R3-05 review: a truncated page (Link rel=next, a has-more flag / next cursor, or a total above the listed rows) cannot
- * prove the object is absent from the peer's collection: a team-shared object may simply sit on a later page.
+ * BH91 (R3-05): a peer baseline proves the object is absent from the peer's collection only when the response is provably
+ * the whole collection. Decided structurally, never by paging-key names: a cursor, next/prev link, has-more flag of
+ * either polarity, page number, page size or total all read alike without their key, so any Link header, a second
+ * array, or any envelope leaf besides null, an empty string or a self link (no query) marks the page incomplete. The
+ * single row array is never descended; an exhausted bounded walk is unseen, so incomplete. REST baseline requests
+ * already carry no query or body (`isCanonical`), so page/limit parameters never reach here.
  */
 function isTruncatedPage(ex: Ex, f: FactExchange): boolean {
-  if (
-    Object.entries(ex.responseHeaders ?? {}).some(
-      ([k, v]) => k.trim().toLowerCase() === 'link' && /rel="?next/i.test(String(v)),
-    )
-  )
+  if (Object.keys(ex.responseHeaders ?? {}).some(k => k.trim().toLowerCase() === 'link'))
     return true
   if (!isRec(f.responseJson)) return false
-  // Nested envelopes (Relay `data.<conn>.pageInfo.hasNextPage`, `data.meta.pagination.has_more`) sit at depth 3+, so walk
-  // every object level (row arrays are leaves, never descended into) within the registered JSON-walk depth / node
-  // ceilings (`bounded-json-walk.ts` mirrors, pinned to run-safety-budgets). Fail closed: an object level past either
-  // ceiling is unseen and may hold a next-page marker, so the page is treated as truncated, never as complete.
-  const levels: [Rec, number][] = []
-  const collect = (o: Rec, depth: number): boolean => {
-    if (depth >= KERNEL_JSON_WALK_MAX_DEPTH || levels.length >= KERNEL_JSON_WALK_MAX_NODES)
-      return false
-    levels.push([o, depth])
-    return Object.values(o).every(v => !isRec(v) || collect(v, depth + 1))
-  }
-  if (!collect(f.responseJson, 0)) return true
-  const arrLens = (o: Rec): number[] =>
-    Object.values(o)
-      .filter(Array.isArray)
-      .map(a => a.length)
-  // R3-05 review: rows stay the depth<=1 max (as before) plus only the total's own sibling arrays, so an unrelated deep
-  // auxiliary array (facets, owners, ...) can never out-count a `total` and mask a truncated page.
-  const shallowRows = Math.max(0, ...levels.flatMap(([o, d]) => (d <= 1 ? arrLens(o) : [])))
-  return levels.some(([o]) =>
-    Object.entries(o).some(([k, v]) => {
-      const key = k.trim().toLowerCase()
-      if (MORE_KEYS.has(key))
-        return (
-          v === true ||
-          (typeof v === 'string' && v.trim() !== '') ||
-          (typeof v === 'number' && v > 0)
-        )
-      return (
-        TOTAL_KEYS.has(key) && typeof v === 'number' && v > Math.max(shallowRows, ...arrLens(o))
-      )
-    }),
+  const self = objPath(f)
+  let arrays = 0,
+    open = false
+  const isSelf = (v: string): boolean =>
+    !/[?#]/.test(v) &&
+    (v.startsWith(f.origin) ? v.slice(f.origin.length) : v).replace(/\/+$/, '') === self
+  const walk = walkJsonBounded(
+    f.responseJson,
+    leafVisitor(
+      v => {
+        open ||= !(v === '' || (typeof v === 'string' && isSelf(v)))
+      },
+      {
+        onEntry: (_k, v) =>
+          open || (Array.isArray(v) && ++arrays > 1)
+            ? ((open = true), 'halt')
+            : Array.isArray(v)
+              ? 'skip'
+              : 'descend',
+      },
+    ),
   )
+  return open || walk.kind !== 'complete'
 }
 
 /**
