@@ -189,6 +189,11 @@ const MAX_SNAPSHOT_ENTRIES = 4096
 const DECODE_ROUNDS = 3
 // kovo-cap: physical:FILE_SENTINEL_FRAGMENT — any 64-bit hex window of the sentinel is a carrier (split / spliced echoes).
 const FRAGMENT = 16
+// kovo-cap: physical:FILE_SENTINEL_B64_FRAGMENT — any 66-bit Base64 window (11 chars) of an encoded sentinel is a carrier.
+const B64_FRAGMENT = 11
+// kovo-cap: physical:FILE_SENTINEL_B64_MIN_BYTES — Base64 forms only for >= 128-bit sentinels (short strings collide).
+const MIN_B64_SENTINEL_BYTES = 16
+const B64_RUN_RE = /[A-Za-z0-9+/]{11,}/g
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 const HEX_RUN_RE = /[0-9a-f]{16,}/g
 const ESC_RE =
@@ -398,20 +403,56 @@ const sentinelForms = (v: string): Forms => ({
   frags: fragments(v),
   b64: [v, v.toUpperCase(), Buffer.from(v, 'hex')].flatMap(x => b64Cores(Buffer.from(x))),
 })
-/** Base64 is also matched with whitespace squeezed out (MIME / PEM line wrapping). */
+/** Whitespace and JSON `\n` / `\r` escapes dropped: MIME / PEM line-wrapped Base64 (also inside JSON strings). */
+const squeeze = (t: string): string => t.replace(/\\[nr]|\s+/g, '')
+/** Base64 is also matched JSON `\/`-unescaped and squeezed. */
 function carries(text: string, forms: Forms): boolean {
-  return escDecode(text).some(
-    t =>
-      hexCarries(t, forms.frags) ||
-      [t, t.replace(/\s+/g, '')].some(x => forms.b64.some(f => x.includes(f))),
+  return escDecode(text).some(t => {
+    const u = t.replace(/\\\//g, '/')
+    return (
+      hexCarries(t, forms.frags) || [u, squeeze(u)].some(x => forms.b64.some(f => x.includes(f)))
+    )
+  })
+}
+/** Raw sentinel + exact Base64 encodings of the planted file bytes (`<secret>\n` on disk; bare / `\r\n` too). */
+function sentinelEncodedForms(sentinel: string): readonly string[] {
+  if (Buffer.byteLength(sentinel, 'utf8') < MIN_B64_SENTINEL_BYTES) return [sentinel]
+  const b64 = (sentinel.endsWith('\n') ? [''] : ['', '\n', '\r\n']).flatMap(tail => {
+    const std = Buffer.from(sentinel + tail, 'utf8').toString('base64')
+    const url = std.replace(/\+/g, '-').replace(/\//g, '_')
+    return [std, std.replace(/=+$/, ''), url, url.replace(/=+$/, ''), std.replace(/\//g, '\\/')]
+  })
+  return [...new Set([sentinel, ...b64])]
+}
+/** Verbatim (unchanged), or an exact encoded form in the body or its squeezed copy. */
+function variantCarriesSentinel(body: string, sentinel: string): boolean {
+  const [raw, ...enc] = sentinelEncodedForms(sentinel)
+  const flat = squeeze(body)
+  return body.includes(raw as string) || enc.some(f => body.includes(f) || flat.includes(f))
+}
+const b64Std = (t: string): string => t.replace(/\\\//g, '/').replace(/-/g, '+').replace(/_/g, '/')
+/** Any 66-bit window of an encoded form (base64url / JSON `\/` folded) in a request: split / spliced Base64 echoes. */
+function b64FragmentCarries(text: string, sentinel: string): boolean {
+  const frags = new Set<string>()
+  for (const f of sentinelEncodedForms(sentinel).slice(1).map(b64Std))
+    for (let i = 0; i + B64_FRAGMENT <= f.length; i++) frags.add(f.slice(i, i + B64_FRAGMENT))
+  return escDecode(text).some(t =>
+    [...squeeze(b64Std(t)).matchAll(B64_RUN_RE)].some(([run]) => {
+      for (let i = 0; i + B64_FRAGMENT <= run.length; i++)
+        if (frags.has(run.slice(i, i + B64_FRAGMENT))) return true
+      return false
+    }),
   )
 }
 const headerText = (h: WitnessedWireExchange['requestHeaders']): string =>
   JSON.stringify([...wireHeaderValues(h).values].map(([k, v]) => [k, v]))
+const requestTexts = (ex: WitnessedWireExchange): string[] => [
+  ex.path,
+  headerText(ex.requestHeaders),
+  ex.requestBody ?? '',
+]
 const requestCarries = (ex: WitnessedWireExchange, forms: Forms): boolean =>
-  carries(ex.path, forms) ||
-  carries(headerText(ex.requestHeaders), forms) ||
-  carries(ex.requestBody ?? '', forms)
+  requestTexts(ex).some(t => carries(t, forms))
 const responseCarries = (ex: WitnessedWireExchange, forms: Forms): boolean =>
   carries(ex.responseBody ?? '', forms) || carries(headerText(ex.responseHeaders), forms)
 /** Echo absence is only provable over a fully recorded request: well-formed headers, and a body unless a read method. */
@@ -455,7 +496,8 @@ const REASONS: Readonly<Record<FileBoundaryReasonCode, string>> = Object.freeze(
   sentinel_in_baseline: 'the baseline response already carries the sentinel',
   benign_control_tripped_sentinel: 'the benign control also tripped the sentinel',
   variant_not_2xx: 'the variant response is not 2xx',
-  sentinel_absent_from_variant: 'the variant response body does not carry the sentinel verbatim',
+  sentinel_absent_from_variant:
+    'the variant response body does not carry the sentinel verbatim or base64-encoded',
   variant_identical_to_control: 'the variant request is identical to a control',
   sentinel_dir_not_empty: 'the sentinel directory was not empty before the control',
   no_out_of_root_write: 'no new entry appeared in the sentinel directory after the variant',
@@ -534,7 +576,9 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   const unrecorded = [b, c, v].find(e => !requestRecorded(e))
   if (unrecorded) return verdict(mode, 'request_unrecorded', { seq: unrecorded.seq })
   const forms = sentinelForms(s.value)
-  const echo = [b, c, v].find(e => requestCarries(e, forms))
+  const echo = [b, c, v].find(
+    e => requestCarries(e, forms) || requestTexts(e).some(t => b64FragmentCarries(t, s.value)),
+  )
   if (echo) return verdict(mode, 'sentinel_echoed_in_request', { seq: echo.seq })
   if (![b, c, v].every(bodyRecorded)) return verdict(mode, 'response_unrecorded')
   if (exchangeSurface(v) === exchangeSurface(b) || exchangeSurface(v) === exchangeSurface(c)) {
@@ -545,7 +589,7 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   if (responseCarries(c, forms))
     return verdict(mode, 'benign_control_tripped_sentinel', { status: c.status })
   if (!exchangeSucceeded(v)) return verdict(mode, 'variant_not_2xx', { status: v.status })
-  if (!(v.responseBody as string).includes(s.value))
+  if (!variantCarriesSentinel(v.responseBody as string, s.value))
     return verdict(mode, 'sentinel_absent_from_variant')
   return verdict(mode, 'confirmed', {
     runId: s.runId,
