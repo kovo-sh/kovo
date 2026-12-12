@@ -606,6 +606,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
         sent: parseCookieHeaderPairs(normalizeHeaders(s.outboundHeaders).cookie ?? ''),
         jarAdopts: s.jar !== undefined,
       },
+      callerAuthHeaders: s.wireCredentialProvenance.callerAuthHeaderNames,
     }
     const shared = isolatedKey === null
     if (signal.expired && shared && this.authCustody.supersedingGeneration(exchange) !== null)

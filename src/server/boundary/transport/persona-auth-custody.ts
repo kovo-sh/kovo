@@ -1,30 +1,26 @@
 /**
  * Always-on shared-persona auth custody (Council #46 S1): the run-scoped liveness sentinel, in-band rotation escrow,
- * self-brick quarantine and `[auth_degraded]` health the request broker keeps for every shared persona session —
- * independent of whether a re-auth handler is wired (static / arena runs included).
+ * self-brick quarantine and `[auth_degraded]` health the broker keeps for every shared persona session, re-auth or not.
  *
  * - Liveness: an ordinary 401 on a restricted route never declares a session dead. Death is CONFIRMED only when the
  *   persona's known-2xx liveness template (its first `2xx` GET) now answers 401 / 419 / 440. A GET template that answered
  *   `2xx` earlier in the run and now answers 401 / 419 / 440 is promoted to the liveness template. Every witness must
  *   answer non-`2xx` to ONE anonymous GET first (`persona-liveness-gate.ts`): a public route never proves a session.
- * - Re-mint: a persona with no liveness template yet whose exchange answers 401 / 419 / 440 re-mints directly, and a
- *   degraded persona retries its re-mint paced by the keeper's soft-refresh interval (one transient failure never
- *   bricks it for the rest of the run).
- * - Rotation escrow: a `2xx` persona mutation returning a fresh credential shaped like the persona's live one is
- *   escrowed; on confirmed death each candidate is probed against the liveness template and the first alive one is
- *   adopted atomically (grant persona credential + `PersonaSessionPool.rotate()` for every clone).
+ * - Re-mint: a persona with no liveness template yet answering 401 / 419 / 440 re-mints directly; a degraded persona
+ *   retries its re-mint paced by the keeper's soft-refresh interval (one transient failure never bricks it).
+ * - Rotation escrow: a `2xx` persona mutation returning a fresh credential shaped like the live one is escrowed; on
+ *   confirmed death the first candidate alive on the liveness template is adopted atomically (persona + pool clones).
  * - Quarantine / evidence (`persona-death-attribution.ts`): a confirmed death first blames the persona's last exchange
  *   of ANY method whose response cleared / rewrote its session cookie; only credential-dependent `2xx` proves alive.
- * - Health (`persona-auth-lifecycle.ts`): ONE `authenticated | degraded` state per persona with a pure transition; an
- *   unrecoverable death publishes ONE `broker.persona_auth.degraded` per (persona, generation) on the run-keyed
- *   {@link personaAuthHealthFeed}; every heal advances the generation and publishes `broker.persona_auth.healed`.
+ * - Health (`persona-auth-lifecycle.ts`): ONE `authenticated | degraded` state per persona; an unrecoverable death
+ *   publishes ONE `degraded` per (persona, generation) on {@link personaAuthHealthFeed}; every heal publishes `healed`.
  * - Attribution: a death after a mutation naming the persona's own attested principal (another persona's role /
  *   credential change) is attributed to that exchange and flags the persona's declared privileges stale.
- * - Generation check: an expiry whose request was SENT before the persona's latest heal is stale-generation evidence
- *   (`evidenceInvalid: 'stale_generation'`): it is retried once with the current credential and never confirms death,
- *   promotes a template or quarantines a mutation.
+ * - Generation check: an expiry SENT before the persona's latest heal is `evidenceInvalid: 'stale_generation'`: retried
+ *   once with the current credential, it never confirms death, promotes a template or quarantines a mutation.
  * - Blame: else the newest accepted mutation on the dead persona's origin (any persona, `host.now()` clock) after its
  *   last success is quarantined; a death a single-session sibling re-mint explains is never self-brick.
+ * - Carrier: an exchange with a caller-set credential header is never session evidence (`persona-caller-carrier.ts`).
  */
 import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
 import { reauthErrorClass } from '../auth/session-liveness.ts'
@@ -72,6 +68,7 @@ import {
 } from './persona-custody-host.ts'
 import { sameLivenessRequest } from './persona-liveness-request.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
+import { vaultCarried } from './persona-caller-carrier.ts'
 
 export { type PersonaAuthHealthEvent, type PersonaHealVia, personaAuthHealthFeed }
 
@@ -120,6 +117,8 @@ export interface CustodyExchange {
   readonly startedAt: number
   /** Session cookies the exchange sent + whether a session jar adopts its `Set-Cookie` (death attribution input). */
   readonly wireCookies: WireSessionCookies
+  /** Caller-set credential headers beside the vault carrier (`persona-caller-carrier.ts`; never session evidence). */
+  readonly callerAuthHeaders: readonly string[]
 }
 
 /** An isolated sibling login's minted credential headers + the shared persona's current headers (escrow input). */
@@ -271,6 +270,7 @@ export class PersonaAuthCustody {
     response: { headers: Record<string, string>; body: string; mediaType: string },
     host: CustodyHost,
   ): void {
+    if (!vaultCarried(x)) return
     const ok = x.status >= 200 && x.status < 300
     if (ok && credentialDependentResponse(response.headers)) {
       this.lifecycle.noteAuthenticated(x)
@@ -314,8 +314,8 @@ export class PersonaAuthCustody {
     host: CustodyHost,
   ): void {
     const pk = x.personaKey
-    const ok = x.status >= 200 && x.status < 300
-    const evidence = this.attribution.observe(x, response.headers, host)
+    const ok = x.status >= 200 && x.status < 300 && vaultCarried(x)
+    const evidence = this.attribution.observe(x, response.headers, host) && ok
     if (evidence) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
     if (evidence) this.lifecycle.noteAuthenticated(x)
     this.principalTargets.noteObserved(x)

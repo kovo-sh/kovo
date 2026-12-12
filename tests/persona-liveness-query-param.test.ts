@@ -63,6 +63,7 @@ function get(pathAndQuery: string, status: number, startedAt: number): CustodyEx
     status,
     startedAt,
     wireCookies: { sent: new Map(), jarAdopts: false },
+    callerAuthHeaders: [],
   }
 }
 
