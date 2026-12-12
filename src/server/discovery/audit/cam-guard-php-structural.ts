@@ -92,6 +92,8 @@ const INERT_OPAQUE = new Set<string>([...PHP_SYNTAX_SPEC.kinds.import, 'text_int
 /** Loop-leaving statements (`break` / `continue`), kept `Opaque` outside a lowered `switch`. */
 const LOOP_LEAVE = new Set<string>([...PHP_SWITCH_DISPATCH.breakKinds, 'continue_statement'])
 const WORD_RE = /^\w+$/
+/** Query string of an operation key (`POST /p?mode=delete`), up to whitespace or a fragment. */
+const OPERATION_QUERY_RE = /\?([^\s#]*)/
 
 // ---- per-call syntax --------------------------------------------------------------------------------------------
 
@@ -589,13 +591,14 @@ function dispatchAt(s: PhpStructure, line: number): readonly PhpDispatch[] {
 
 /** True when the operation key's query (`... ?mode=delete`) selects every dispatch branch (a null param never does). */
 function dispatchServes(dispatch: readonly PhpDispatch[], operationKey: string): boolean {
-  if (dispatch.length === 0) return true
-  const q = operationKey.indexOf('?')
-  if (q < 0) return false
-  const query = new URLSearchParams(operationKey.slice(q + 1).split(/[\s#]/)[0])
+  const rawQuery = OPERATION_QUERY_RE.exec(operationKey)?.[1]
+  const query = rawQuery === undefined ? null : new URLSearchParams(rawQuery)
+  /** Last value the probed query gives `param` (`null`: no query, or a subject never traced to a parameter). */
+  const selected = (param: string | null): string | null =>
+    query === null || param === null ? null : (query.getAll(param).at(-1) ?? null)
   return dispatch.every(d => {
-    const v = d.param === null ? undefined : query.getAll(d.param).at(-1)
-    return v !== undefined && d.values.includes(v)
+    const value = selected(d.param)
+    return value !== null && d.values.includes(value)
   })
 }
 
