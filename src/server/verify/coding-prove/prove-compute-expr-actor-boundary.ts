@@ -57,7 +57,11 @@ async function replayAsLowerTier(
   lower: { id: string; privilege: 'low' | 'anon' },
 ): Promise<ComputeExprLowerReplay | null> {
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
-  const { headers } = attestedAnonReplayHeaders(probe.requestHeaders, fact, AUTH_OR_BYPASS_HEADER_RE)
+  const { headers } = attestedAnonReplayHeaders(
+    probe.requestHeaders,
+    fact,
+    AUTH_OR_BYPASS_HEADER_RE,
+  )
   try {
     const ex = await dispatchExchange(core, state, lower.id, {
       method: probe.method,

@@ -203,7 +203,10 @@ describe('compute_expr privileged-actor policy over the prove host wire', () => 
   it('confirms a low actor without any lower-tier replay', async () => {
     const { out, seen } = await proveOver(PERSONAS, 'viewer', '/shared/preview')
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.ok(seen.every(s => s.startsWith('viewer ')), seen.join('\n'))
+    assert.ok(
+      seen.every(s => s.startsWith('viewer ')),
+      seen.join('\n'),
+    )
   })
 
   it('confirms an undeclared-role actor unchanged', async () => {
@@ -214,9 +217,16 @@ describe('compute_expr privileged-actor policy over the prove host wire', () => 
   })
 
   it('confirms a privileged actor when no low/anon persona is configured', async () => {
-    const { out, counters, seen } = await proveOver({ admin: PERSONAS.admin! }, 'admin', '/admin/preview')
+    const { out, counters, seen } = await proveOver(
+      { admin: PERSONAS.admin! },
+      'admin',
+      '/admin/preview',
+    )
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.ok(seen.every(s => s.startsWith('admin ')), seen.join('\n'))
+    assert.ok(
+      seen.every(s => s.startsWith('admin ')),
+      seen.join('\n'),
+    )
     assert.ok((counters['coding_prove.compute_expr.actor_boundary.no_lower_persona'] ?? 0) > 0)
   })
 })
