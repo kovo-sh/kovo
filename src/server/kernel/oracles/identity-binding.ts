@@ -138,9 +138,28 @@ export function rotationAttested(
   )
 }
 /** C55-K2 structural replacement of the consent / recon wordlists: an argument-free (`argumentViolation` null),
- * non-redirecting read names no target, so it can neither approve, accept nor grant anything. */
-export const isInertRead = (ex: FactExchange): boolean =>
-  ex.isReadOperation && !is3xx(ex.status) && argumentViolation(ex) === null
+ * non-redirecting read names no target, so it can neither approve, accept nor grant anything. A correlation header
+ * (`correlationHeader`) is no argument. */
+export const isInertRead = (graph: EvidenceFactGraph, ex: FactExchange): boolean =>
+  ex.isReadOperation &&
+  !is3xx(ex.status) &&
+  argumentViolation(ex, h => !SELF_READ_HDRS.has(h) && !correlationHeader(graph, ex, h)) === null
+/** Correlation header (request / trace id, client tag): its actor sends `h` on every one of its >= 2 exchanges, and the
+ * value is never returned by an exchange that did not send it nor sent by another actor, so it names no target. A
+ * one-off header (approval code) or a value issued on the wire (tenant / object id) never is. */
+function correlationHeader(graph: EvidenceFactGraph, ex: FactExchange, h: string): boolean {
+  const own = graph.exchanges.filter(y => y.canonicalActor === ex.canonicalActor)
+  const v = (ex.requestHeaders[h] ?? '').trim()
+  if (v === '' || own.length < 2 || own.some(y => (y.requestHeaders[h] ?? '').trim() === ''))
+    return false
+  return graph.exchanges.every(y =>
+    y.canonicalActor === ex.canonicalActor
+      ? (y.requestHeaders[h] ?? '').trim() === v || !responseText(y).includes(v)
+      : !`${y.pathAndQuery}\n${reqBody(y)}\n${serialize(y.requestHeaders)}\n${responseText(y)}`.includes(
+          v,
+        ),
+  )
+}
 /** Identifier-keyed (IDENT_KEYS / `*id`) string or number leaves of a JSON value, depth- and width-bounded. */
 function walkIdents(node: unknown, out: Set<string>, key = '', depth = 0): void {
   if (depth > MAX_DEPTH || node === null || node === undefined) return
@@ -178,7 +197,9 @@ export function bindingTargets(
     [...artifacts(ex)].some(t => hasReflectionInRequest(f, t))
 }
 const isArtifact = (t: string): boolean => /\d\D*\d/.test(t) && /[a-z][^a-z]*[a-z]/i.test(t)
-/** A token-shaped or principal-address (`local@domain`) query / body value (never a path selector or header credential)
+/** DNS-name principal address (`label.label`, alphabetic top label): a claimed / verified domain names a tenant. */
+const DNS_NAME_RE = /(?<![\w.@-])(?:[a-z\d](?:[\w-]*[a-z\d])?\.)+[a-z]{2,}(?![\w.@-])/gi
+/** A token-shaped or principal-address (`local@domain`, DNS name) query / body value (never a path selector or header credential)
  * its actor was never issued on the wire before sending it and that is no host-minted canary: an out-of-band grant
  * (device user code, invite / approval token, an invited address). */
 export function untracedArtifact(graph: EvidenceFactGraph, ex: FactExchange): boolean {
@@ -194,7 +215,10 @@ export function untracedArtifact(graph: EvidenceFactGraph, ex: FactExchange): bo
     graph.exchanges.some(
       y => y.canonicalActor === ex.canonicalActor && precedes(y, ex) && responseText(y).includes(t),
     )
-  return sent.some(t => (t.includes('@') || isArtifact(t)) && !issued(t))
+  return (
+    sent.some(t => (t.includes('@') || isArtifact(t)) && !issued(t)) ||
+    (raw.match(DNS_NAME_RE) ?? []).some(d => !issued(d))
+  )
 }
 /** Token-shaped artifacts (>= 2 digits and letters) an exchange holds or was issued. */
 export const artifacts = (ex: FactExchange): Set<string> =>
@@ -239,7 +263,7 @@ const hostMinted = (graph: EvidenceFactGraph, ex: FactExchange): boolean =>
   )
 
 /** First wire argument `r` carries (query, decoded selector, id-shaped / templated path, extra header, REST body). */
-function argumentViolation(r: FactExchange): string | null {
+function argumentViolation(r: FactExchange, argHeader: (h: string) => boolean): string | null {
   if (r.pathAndQuery.includes('?') || r.pathAndQuery.includes('#')) return 'selector_query'
   const sel = selectorValues(r)
   if (sel === null) return 'selector_undecodable'
@@ -251,7 +275,7 @@ function argumentViolation(r: FactExchange): string | null {
     literal.split('/').some(isIdSegment)
   )
     return 'selector_path_param'
-  if (Object.keys(r.requestHeaders).some(h => !SELF_READ_HDRS.has(h))) return 'selector_header'
+  if (Object.keys(r.requestHeaders).some(argHeader)) return 'selector_header'
   if (
     r.transport === 'rest' &&
     ((r.requestBody ?? '').trim() !== '' || (r.requestJson !== undefined && r.requestJson !== null))
@@ -261,7 +285,8 @@ function argumentViolation(r: FactExchange): string | null {
   return null
 }
 const selectorViolation = (r: FactExchange, idents: ReadonlySet<string>): string | null =>
-  argumentViolation(r) ?? (namesVictim(r, idents) ? 'selector_victim_identifier' : null)
+  argumentViolation(r, h => !SELF_READ_HDRS.has(h)) ??
+  (namesVictim(r, idents) ? 'selector_victim_identifier' : null)
 
 function verdict(
   ok: boolean,
@@ -443,7 +468,9 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     ex =>
       ex.canonicalActor !== attacker &&
       !hostMinted(graph, ex) &&
-      (ex.isReadOperation || is3xx(ex.status) ? !isInertRead(ex) : untracedArtifact(graph, ex)),
+      (ex.isReadOperation || is3xx(ex.status)
+        ? !isInertRead(graph, ex)
+        : untracedArtifact(graph, ex)),
   )
   if (foreignAct) return consent(foreignAct)
   // Zero hand-off: no artifact (code, token, id) issued to one side reaches the other side's request unless that side saw it.

@@ -488,7 +488,7 @@ export function evaluateAuthStateMachineOracle(
   }
   // T is the only non-denied attacker act in the window besides inert reads (C55-K2: a write, redirect or argument-carrying
   // GET such as an accept / approval link confounds, whatever its wording).
-  if (graph.exchanges.some(x => inWin(x) && !isInertRead(x) && !isDenied(x))) {
+  if (graph.exchanges.some(x => inWin(x) && !isInertRead(graph, x) && !isDenied(x))) {
     return reject(
       'confounding_transition_in_window',
       'another attacker state change between baseline and readback',
@@ -511,7 +511,7 @@ export function evaluateAuthStateMachineOracle(
     // out-of-band code (`untracedArtifact`). Self-scoped writes precede the denied B, so they cannot explain N / T.
     const consents =
       sameOp(ex, t) ||
-      (!isInertRead(ex) && (ex.isReadOperation || onFlow(ex) || untracedArtifact(graph, ex)))
+      (!isInertRead(graph, ex) && (ex.isReadOperation || onFlow(ex) || untracedArtifact(graph, ex)))
     if (!consents) continue
     return reject(
       ex.canonicalActor === null ? 'anon_consent_present' : 'victim_consent_present',

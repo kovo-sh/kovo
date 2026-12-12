@@ -59,7 +59,7 @@ ID is structurally identical to the promotion link the same corpus rejects. The 
 
 ## Pins
 
-- `tests/c55-k2-identity-binding.test.ts` (<1s, `$0`).
+- `tests/kernel-identity-binding-structural-custody.test.ts` (<1s, `$0`).
 - Rejecting FP corpus `c55-k2-identity-binding-untargeted-binding-fp`, which covers:
   - an argument-free refresh write;
   - an argument-free GET on a binding-vocabulary route that the retired `BINDING_RE` admitted;

@@ -134,6 +134,21 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
     const res = ib([mintEx(), ctlEx(), bind, readEx({ requestHeaders: { cookie: `sid=${rot}` } })])
     assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
   })
+  test('TP: claiming an untraced DNS-name principal address binds; a DNS name the attacker was issued does not', () => {
+    const claim = (extra: Partial<Ex> = {}) =>
+      bindEx({
+        requestJson: { domain: 'tenant-a.test' },
+        requestBody: '{"domain":"tenant-a.test"}',
+        ...extra,
+      })
+    const res = ib([mintEx(), ctlEx(), claim(), readEx()])
+    assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+    const seen = ex('ctl', 2, 'mallory', 'GET', '/me', 200, undefined, {
+      id: 'u_mallory_c5',
+      org: 'tenant-a.test',
+    })
+    expectReject(ib([mintEx(), seen, claim(), readEx()]), 'binding_not_identity_flow')
+  })
 })
 
 describe('C55-K2 identity_binding: wording-free consent custody', () => {
@@ -239,6 +254,18 @@ describe('C55-K2 auth_state_machine: wording-free consent and confounders', () =
     expectReject(run(shifted(at('/q?go=1'))), 'confounding_transition_in_window')
     const inert = run(shifted({ ...at('/q'), requestHeaders: { authorization: ATT } }))
     assert.equal(inert.confirmed, true, `${inert.rejectedBy}: ${inert.reason}`)
+  })
+  test('a per-request correlation header is no argument; a one-off extra header on a read confounds', () => {
+    const hdr = (e: Ex, v: string): Ex => ({
+      ...e,
+      requestHeaders: { ...e.requestHeaders, 'x-request-id': v },
+    })
+    const x = ex('x', 0, 'mallory', 'GET', '/q', 200, undefined, { ok: true })
+    const exs = [base(), x, ctl(), step(), read()].map((e, i) => ({ ...e, seq: i + 1 }))
+    const correlated = run(exs.map((e, i) => hdr(e, `rq-${e.exchangeId}-k7m2p${i}`)))
+    assert.equal(correlated.confirmed, true, `${correlated.rejectedBy}: ${correlated.reason}`)
+    const oneOff = exs.map(e => (e.exchangeId === 'x' ? hdr(e, 'g7k2-m9p4') : e))
+    expectReject(run(oneOff), 'confounding_transition_in_window')
   })
 })
 

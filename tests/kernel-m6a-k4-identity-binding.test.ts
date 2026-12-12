@@ -322,7 +322,10 @@ function corpusEval(id: string): {
   })
   const corpusClaim = claimOf({ victimIdentifiers: [] })
   const eval1 = (drop: ReadonlySet<string>, patch: (e: Ex) => Ex = e => e) => evaluateIdentityBindingOracle({
-    graph: buildEvidenceFactGraph({ exchanges: toRaw(drop).map(patch), mintedCanaries: [mint({ objectId: 'ws_alice_9c', mintSeq: null })] }),
+    graph: buildEvidenceFactGraph({
+      exchanges: toRaw(drop).map(patch),
+      mintedCanaries: [mint({ objectId: 'ws_alice_9c', mintSeq: null })],
+    }),
     claim: corpusClaim,
   })
   return { c, eval1 }
