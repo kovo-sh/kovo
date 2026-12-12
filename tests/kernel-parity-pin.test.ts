@@ -739,6 +739,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-c62-review2-peer-location-id-team-activity-subrecord-fp': {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
+  // C62 R3-05 review round 3: non-echoing peer create; the prober's own feed named the W10-bound id (persona E2).
+  'v10-tenancy-canary-c62-review3-peer-noecho-prober-own-feed-id-sighting-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+  },
   'v10-tenancy-canary-bh91-peer-baseline-hal-next-link-object-fp': {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
   },
