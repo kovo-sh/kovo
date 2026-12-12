@@ -59,6 +59,10 @@ export interface ComputedFindingFingerprint {
 }
 
 const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// A UUID-named file (`<uuid>.html`, `<uuid>.tar.gz`): the UUID folds to `:id`, the extension stays, so
+// one root cause served from per-request UUID files keys ONE finding. Dedup-only: the route-shape
+// normalizer in `core/url/path-shape.ts` deliberately keeps these literal for same-page twin checks.
+const UUID_WITH_EXT_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}((?:\.[a-z0-9]+)+)$/i
 const MONGO_ID_SEGMENT = /^[0-9a-f]{24}$/i
 const NUMERIC_SEGMENT = /^\d+$/
 const LONG_HEX_SEGMENT = /^[0-9a-f]{16,}$/i
@@ -152,6 +156,11 @@ export function normalizeEndpointTemplate(endpoint?: string | null, options?: { 
       OPAQUE_TOKEN_SEGMENT.test(decoded)
     ) {
       return ':id'
+    }
+    const uuidFile = UUID_WITH_EXT_SEGMENT.exec(decoded)
+    if (uuidFile) {
+      const ext = uuidFile[1]!
+      return `:id${preserveCase ? ext : ext.toLowerCase()}`
     }
     return preserveCase ? seg : seg.toLowerCase()
   })
