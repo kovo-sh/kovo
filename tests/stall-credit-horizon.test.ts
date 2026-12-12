@@ -1,19 +1,23 @@
 /**
- * Clamp-inner `RunTimeHorizon` (Council #56 M4a): a provider-stall credit never pushes the engine deadline past the
- * run's operator wall-clock stop.
+ * Provider-stall credit vs the run's wall-clock stop (Council #56 M4a, fix-forward pmr-792f4f0f3d53).
  *
- *   1. the ledger credits only the headroom under `hardStopMs - wrapReserveMs`, reporting the withheld rest
- *      (`clampedMs`, the horizon's `onCreditClamped` truncation telemetry) instead of dropping it silently;
- *   2. the live seam's hard stop (`computeV9RunHardStop`) sits exactly one `computeV9DeadlineMs` wrap reserve past
- *      the run's base deadline;
- *   3. the real coordinator engine under a fault-injected `+135s` stall credit trips `deadline` and drains BEFORE the
- *      outer wall-clock timer fires (`stop.deadline === 1`, `stop.upstream_aborted === 0`); the same run over an
- *      unclamped horizon is cut by the outer timer (`upstream_aborted`), the failure class this guards;
+ *   1. the live seam's horizon CREDITS a discarded provider wait: its base deadline already sits one wrap reserve
+ *      inside `startedAt + maxDurationMs`, so a seam-side clamp there would withhold every credit (the P0);
+ *   2. `computeV9RunHardStop` sits exactly one `computeV9DeadlineMs` wrap reserve past the run's base deadline;
+ *   3. the real coordinator engine under a fault-injected `+135s` stall credit, in an ARMED arena cell, trips
+ *      `deadline` and drains BEFORE the cell's wall-clock timer fires (`armedCellConfig` owns the clamp); an unarmed
+ *      run is cut by the outer timer (`upstream_aborted`), the failure class the cell clamp guards;
  *   4. an armed arena cell hands the engine a LIVE deadline getter (never a Turn-0 spread snapshot) clamped inside
  *      the cell's wall-clock stop minus the wrap reserve.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import type { RunComposeDeps } from '../src/server/app/compose/compose-run.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { KovoEngineConfig } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import {
@@ -26,20 +30,42 @@ import type {
   SwarmLlmPort,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { computeV9DeadlineMs, computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
+import {
+  buildV9LiveSeam,
+  computeV9DeadlineMs,
+  computeV9RunHardStop,
+} from '../src/server/engine/live-adapters.ts'
 import {
   createProviderStallCreditLedger,
   innerDeadlineCeilingMs,
   type ProviderStallCreditGrant,
-  type RunHardStop,
 } from '../src/server/engine/provider-stall-credit.ts'
 import { resolveProviderStallCreditCeilingMs } from '../src/server/run-safety-budgets.ts'
+import { privateModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { Store } from '../src/server/store.ts'
 import { armedCellConfig } from '../scripts/lib/arena-race-cell.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { testCreditCeilingHardStop } from './helpers/synth-turn-driver.ts'
+import { openLiveTestSession } from './helpers/live-run-graph.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STALL_MS = 135_000
+const inertProfile = () => ({
+  name: 'StallCredit-Inert',
+  endpoint: 'http://127.0.0.1:9/v1',
+  model: 'kovo-stall-credit-inert',
+  protocol: 'responses' as const,
+  key: `sk-stall-${randomUUID().replace(/-/g, '')}`,
+  priority: 100,
+  enabled: true,
+  contextWindow: 128_000,
+  maxTokens: 4096,
+  thinkingLevel: 'medium' as const,
+  roleAffinity: 'tactical' as const,
+  inputCostPerMtok: 0,
+  cachedInputCostPerMtok: 0,
+  outputCostPerMtok: 0,
+})
 
 /** One discarded provider attempt of `ms` ending at `endedAtMs` (a provider outage the ledger credits). */
 const stall = (endedAtMs: number, ms: number) => ({
@@ -49,55 +75,66 @@ const stall = (endedAtMs: number, ms: number) => ({
   endedAtMs,
 })
 
-describe('clamp-inner stall-credit ledger', () => {
-  it('credits only the headroom under hardStopMs - wrapReserveMs and reports the withheld rest', () => {
-    const T0 = 1_000_000
-    const hardStop: RunHardStop = { hardStopMs: T0 + 120_000, wrapReserveMs: 15_000 }
-    const ledger = createProviderStallCreditLedger({
-      baseDeadlineMs: T0 + 60_000,
-      maxDurationMs: 3_600_000,
-      hardStop,
-    })
-    const first = ledger.credit(stall(T0 + 10_000, STALL_MS))
-    assert.deepEqual(
-      [first?.creditedMs, first?.clampedMs, first?.hardStopMs, first?.effectiveDeadlineMs],
-      [45_000, 90_000, T0 + 120_000, T0 + 105_000],
+describe('live seam provider-stall credit (pmr-792f4f0f3d53)', () => {
+  it('a base deadline at computeV9DeadlineMs credits the full registered ceiling (no self-clamp)', () => {
+    const startedAt = 1_000_000
+    const maxDurationMs = 600_000
+    const base = computeV9DeadlineMs(startedAt, maxDurationMs)
+    assert.equal(base, innerDeadlineCeilingMs(computeV9RunHardStop(startedAt, maxDurationMs)))
+    const ledger = createProviderStallCreditLedger({ baseDeadlineMs: base, maxDurationMs })
+    const grant = ledger.credit(stall(startedAt + 10_000, STALL_MS))
+    assert.equal(
+      grant?.creditedMs,
+      Math.min(STALL_MS, resolveProviderStallCreditCeilingMs(maxDurationMs)),
     )
-    assert.equal(ledger.effectiveDeadlineMs(), innerDeadlineCeilingMs(hardStop))
-    const second = ledger.credit(stall(T0 + 400_000, 30_000))
-    assert.deepEqual([second?.creditedMs, second?.clampedMs], [0, 30_000])
-    assert.equal(ledger.effectiveDeadlineMs(), T0 + 105_000, 'never past the hard stop')
+    assert.equal(ledger.effectiveDeadlineMs(), base + (grant?.creditedMs ?? 0))
   })
 
-  it('a base deadline already past the hard-stop ceiling is pulled inside it', () => {
-    const ledger = createProviderStallCreditLedger({
-      baseDeadlineMs: 200_000,
-      maxDurationMs: 600_000,
-      hardStop: { hardStopMs: 150_000, wrapReserveMs: 15_000 },
-    })
-    assert.equal(ledger.effectiveDeadlineMs(), 135_000)
-  })
-
-  it('the horizon emits onCreditClamped only for withheld credit', () => {
-    const clamped: ProviderStallCreditGrant[] = []
-    const horizon = createStallCreditedRunTimeHorizon({
-      baseDeadlineMs: 60_000,
-      maxDurationMs: 3_600_000,
-      hardStop: { hardStopMs: 100_000, wrapReserveMs: 10_000 },
-      signal: new AbortController().signal,
-      onCreditClamped: grant => clamped.push(grant),
-    })
-    // R1 (pmr-82f77b798cc2): the hard stop is ledger input, not a horizon field (no production reader).
-    assert.equal(Object.hasOwn(horizon, 'hardStopMs'), false)
-    horizon.creditStall(stall(10_000, 20_000)) // 20s of 30s headroom: nothing withheld
-    assert.equal(clamped.length, 0)
-    assert.equal(horizon.deadlineMs, 80_000)
-    horizon.creditStall(stall(200_000, STALL_MS))
-    assert.deepEqual(
-      clamped.map(g => [g.creditedMs, g.clampedMs]),
-      [[10_000, 125_000]],
-    )
-    assert.equal(horizon.deadlineMs, 90_000)
+  it('buildV9LiveSeam: a discarded provider wait moves the live horizon deadline', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kovo-stall-credit-seam-'))
+    const storage = new Store(dataDir)
+    const ac = new AbortController()
+    try {
+      await saveModelProfile(inertProfile(), storage, { skipConnectionCheck: true })
+      const { runId } = await setupApprovedRun(storage, {
+        environment: 'local-lab',
+        seeds: [ORIGIN],
+        tier: 2,
+        budgetRequests: 50,
+      })
+      const host: RunComposeDeps = {
+        storage,
+        broker: new RequestBroker(),
+        canaryBroker: {} as never,
+        maxDurationMs: 600_000,
+        profiles: privateModelProfiles(storage),
+        signal: ac.signal,
+        permitted: () => true,
+        personaAuth: {
+          cloneSession: () => null,
+          sessions: { session: () => null },
+          stopRunRefreshers: () => undefined,
+        } as never,
+      }
+      const session = openLiveTestSession(host, storage.run(runId))
+      const seam = buildV9LiveSeam(session)
+      const horizon = seam.horizon
+      assert.ok(
+        horizon !== undefined && 'creditStall' in horizon,
+        'the seam binds the stall-credited horizon',
+      )
+      const base = horizon.deadlineMs
+      assert.equal(base, session.deadlineMs)
+      const grant = horizon.creditStall(stall(Date.now(), 30_000))
+      assert.equal(grant?.creditedMs, 30_000, 'the live seam credits the discarded provider wait')
+      assert.equal(horizon.deadlineMs, base + 30_000)
+      seam.onComplete?.({ turnsExecuted: 0, confirmedFindings: [], notes: [], assets: [] } as never)
+      await new Promise(r => setImmediate(r))
+    } finally {
+      ac.abort()
+      storage.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -208,41 +245,40 @@ type TimerMock = TestContext['mock']['timers']
 
 /**
  * One 5s run (base deadline = `computeV9DeadlineMs`) whose child stalls `+135s` on its provider; the outer
- * wall-clock timer aborts the run upstream at `startedAt + 5s`, exactly like the arena cell / CLI hard stop.
+ * wall-clock timer aborts the run upstream at `startedAt + 5s`, exactly like the arena cell stop. `armed`: the cell
+ * advertises that stop to the engine (`armedCellConfig`), the ONE owner of the clamp.
  */
-async function runStalledEngine(
-  timers: TimerMock,
-  hardStopOf: (startedAt: number, maxDurationMs: number) => RunHardStop,
-) {
+async function runStalledEngine(timers: TimerMock, armed: boolean) {
   timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
   const startedAt = Date.now()
   const maxDurationMs = 5_000
-  const hardStop = hardStopOf(startedAt, maxDurationMs)
   const outer = new AbortController()
   const outerTimer = setTimeout(
     () => outer.abort('wall_clock'),
     startedAt + maxDurationMs - Date.now(),
   )
-  const clamped: ProviderStallCreditGrant[] = []
+  const grants: (ProviderStallCreditGrant | null)[] = []
   const horizon = createStallCreditedRunTimeHorizon({
     baseDeadlineMs: computeV9DeadlineMs(startedAt, maxDurationMs),
     maxDurationMs,
-    hardStop,
     signal: outer.signal,
-    onCreditClamped: grant => clamped.push(grant),
   })
   let childCalled = false
   const { rt, counters } = runtime(
     stallingLlm(() => {
       if (childCalled) return
       childCalled = true
-      horizon.creditStall(stall(Date.now(), STALL_MS)) // fault-injected discarded provider wait
+      grants.push(horizon.creditStall(stall(Date.now(), STALL_MS))) // fault-injected discarded provider wait
     }),
   )
-  const cfg: KovoEngineConfig = Object.defineProperties(
+  const seamCfg: KovoEngineConfig = Object.defineProperties(
     { target: `${ORIGIN}/`, budgetUsd: 50, concurrencyTopology: { explicitOverride: 2 } },
     Object.getOwnPropertyDescriptors(horizonEngineBounds(horizon, {})),
   )
+  const engineStop = armed
+    ? { signal: outer.signal, deadlineMs: startedAt + maxDurationMs }
+    : { signal: outer.signal }
+  const cfg = armedCellConfig(seamCfg, { engineStop }, maxDurationMs)
   const settled = { done: false }
   const run = codingSwarmEngine.run(rt, cfg).finally(() => (settled.done = true))
   for (let i = 0; i < 50_000 && !childCalled; i += 1) await flushImmediates(1)
@@ -253,37 +289,35 @@ async function runStalledEngine(
   }
   await run
   clearTimeout(outerTimer)
-  return { counters, clamped, horizon, startedAt }
+  return { counters, grants, horizon, cfg, startedAt }
 }
 
 describe('coordinator engine under a +135s stall credit', () => {
-  it('clamp-inner: trips deadline and drains before the outer wall-clock abort', async t => {
-    const { counters, clamped, horizon, startedAt } = await runStalledEngine(
+  it('armed cell: the seam credits the stall, the cell clamp trips deadline before the outer abort', async t => {
+    const { counters, grants, horizon, cfg, startedAt } = await runStalledEngine(
       t.mock.timers,
-      computeV9RunHardStop,
+      true,
     )
     assert.equal(counters.get('coding_swarm.stop.deadline'), 1)
     assert.equal(counters.get('coding_swarm.stop.upstream_aborted') ?? 0, 0)
     assert.equal(counters.get('coding_swarm.stop_gate.deadline'), 1)
     assert.equal(counters.get('coding_swarm.stop_gate.upstream_aborted') ?? 0, 0)
-    assert.equal(clamped[0]?.hardStopMs, startedAt + 5_000)
-    assert.equal(
-      horizon.deadlineMs,
-      computeV9DeadlineMs(startedAt, 5_000),
-      'clamped inside the hard stop',
-    )
-    // The registered ceiling (clamped to the 5s run) admits 5s of the 135s wait; the hard stop withholds all of it.
+    const ceilingMs = resolveProviderStallCreditCeilingMs(5_000)
     assert.deepEqual(
-      clamped.map(g => [g.creditedMs, g.clampedMs]),
-      [[0, resolveProviderStallCreditCeilingMs(5_000)]],
-      'the withheld credit is reported, never dropped',
+      grants.map(g => g?.creditedMs),
+      [ceilingMs],
+      'the seam horizon credits the wait',
+    )
+    assert.equal(horizon.deadlineMs, computeV9DeadlineMs(startedAt, 5_000) + ceilingMs)
+    assert.equal(
+      cfg.deadlineMs,
+      computeV9DeadlineMs(startedAt, 5_000),
+      'the engine deadline is clamped inside the cell stop',
     )
   })
 
-  it('control: an unclamped +135s credit outlives the outer timer and is cut as upstream_aborted', async t => {
-    const { counters, horizon, startedAt } = await runStalledEngine(t.mock.timers, (s, d) =>
-      testCreditCeilingHardStop(computeV9DeadlineMs(s, d)),
-    )
+  it('control: an unarmed cell lets the +135s credit outlive the outer timer (upstream_aborted)', async t => {
+    const { counters, horizon, startedAt } = await runStalledEngine(t.mock.timers, false)
     assert.ok(horizon.deadlineMs > startedAt + 5_000, 'the credit pushed past the outer stop')
     assert.equal(counters.get('coding_swarm.stop.upstream_aborted'), 1)
     assert.equal(counters.get('coding_swarm.stop.deadline') ?? 0, 0)
@@ -297,9 +331,7 @@ describe('armed arena cell engine config', () => {
     const horizon = createStallCreditedRunTimeHorizon({
       baseDeadlineMs: T0 + 300_000,
       maxDurationMs: horizonMs,
-      hardStop: testCreditCeilingHardStop(T0 + 300_000),
       signal: new AbortController().signal,
-      onCreditClamped: () => undefined,
     })
     const seamCfg: KovoEngineConfig = Object.defineProperties(
       { target: `${ORIGIN}/`, budgetUsd: 5 },

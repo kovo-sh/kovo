@@ -22,7 +22,6 @@ import {
   createProviderStallCreditLedger,
   type DiscardedProviderAttempt,
   type ProviderStallCreditGrant,
-  type RunHardStop,
 } from '../provider-stall-credit.ts'
 import type { WorkerShellPool } from '../worker-shell-pool.ts'
 import type { SwarmLlmPort } from './worker-loop.ts'
@@ -40,13 +39,10 @@ export type RunTimeHorizon =
 /**
  * The live run's ONE `bounded` horizon, extended with the host-attested provider-stall credit
  * (`provider-stall-credit.ts`): `deadlineMs` is a live read (base deadline + credited discarded provider waits), so
- * the turn driver and every run-limit check that reads it see one clock instead of a frozen base number. Clamp-inner:
- * the credited deadline never passes `hardStopMs - wrapReserveMs`, so no credit outlives the operator's wall clock.
- * The hard stop itself is consumed by the ledger and surfaced only on clamped grants (`onCreditClamped`), never
- * re-exposed as a horizon field (the outer stop timers own it).
+ * the turn driver and every run-limit check that reads it see one clock instead of a frozen base number.
  */
 export interface StallCreditedRunTimeHorizon extends Extract<RunTimeHorizon, { kind: 'bounded' }> {
-  /** Effective deadline right now (read at call time; never capture it); always `<= hardStopMs - wrapReserveMs`. */
+  /** Effective deadline right now (read at call time; never capture it). */
   readonly deadlineMs: number
   /** Milliseconds left before the effective deadline (negative once past it). */
   remainingMs(nowMs?: number): number
@@ -57,10 +53,7 @@ export interface StallCreditedRunTimeHorizon extends Extract<RunTimeHorizon, { k
 export function createStallCreditedRunTimeHorizon(input: {
   readonly baseDeadlineMs: number
   readonly maxDurationMs: number | undefined
-  readonly hardStop: RunHardStop
   readonly signal: AbortSignal
-  /** Truncation telemetry: a grant whose credit the hard stop withheld (`clampedMs > 0`). */
-  readonly onCreditClamped: (grant: ProviderStallCreditGrant) => void
 }): StallCreditedRunTimeHorizon {
   const ledger = createProviderStallCreditLedger(input)
   return {
@@ -70,11 +63,7 @@ export function createStallCreditedRunTimeHorizon(input: {
       return ledger.effectiveDeadlineMs()
     },
     remainingMs: (nowMs = Date.now()) => ledger.effectiveDeadlineMs() - nowMs,
-    creditStall: attempt => {
-      const grant = ledger.credit(attempt)
-      if (grant !== null && grant.clampedMs > 0) input.onCreditClamped(grant)
-      return grant
-    },
+    creditStall: attempt => ledger.credit(attempt),
   }
 }
 
