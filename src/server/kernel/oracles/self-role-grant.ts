@@ -288,7 +288,15 @@ function skeletonControlError(
   const write = (x: Fx): boolean =>
     x.canonicalActor === t && !x.isReadOperation && mutationMayHaveCommitted(x)
   const stray = (x: Fx): boolean => x !== n && x !== m2 && write(x) && !precedes(gr2, x)
-  return g.exchanges.some(stray) ? 'premise_write_not_causal' : null
+  // R3-05 review 6: `n` is `P'`'s first call on `M`'s operation, so `M` must be `principal_a`'s first too (an earlier
+  // call opening a two-phase sanctioned flow lets `n` open it for `P'` and the field-only replay close it).
+  const opened = (x: Fx): boolean =>
+    x !== m &&
+    x.canonicalActor === m.canonicalActor &&
+    !x.isReadOperation &&
+    !distinctOperation(m, x) &&
+    !precedes(m, x)
+  return g.exchanges.some(x => stray(x) || opened(x)) ? 'premise_write_not_causal' : null
 }
 
 /** Host-verified authority premise of `M` (C59 §7 M3 ADT); `null` when the premise holds. */

@@ -74,3 +74,13 @@ control-present FP pins (control drops the query / header carrier, control on th
 control writes the premise value) reject. Residual: an authority the server honours only together with the field
 (an offer that applies only when the body names its role) is the field's conjunction with the carrier; the control
 cannot separate that case.
+
+## R3-05 review 6 (claude-opus-5-5): skeleton control call position
+
+Bypass 6 (`r305-c59-self-grant-two-phase-skeleton-open-fp`): the skeleton control is `P'`'s first call on `M`'s
+operation, but `principal_a` could call that operation before `M` (before its strict denial, outside the quiesced
+window). A two-phase sanctioned flow that ignores the read-only field (a reusable invite accept with an opening call
+and a closing call) then confirmed: `principal_a` opens it before the window and `M` closes it, while `P'`'s
+field-less control opens it (`P'` still denied) and the field-only replay closes it. Closed: `M` must be
+`principal_a`'s first non-read call on `M`'s decoded operation (an opaque decode counts as the same operation),
+otherwise `premise_write_not_causal`. Clean twin (first call on the operation) still confirms.
