@@ -169,7 +169,10 @@ function chainError(g: EvidenceFactGraph, actor: string, chain: Chain): string |
   if (g.exchanges.some(x => x !== gr && priorOnG(x) && !isAuthDenied(x) && !precedes(m, x)))
     return 'prior_gate_access'
   const write = (x: Fx): boolean => !x.isReadOperation && mutationMayHaveCommitted(x)
-  if (g.exchanges.some(x => !chain.includes(x) && write(x) && mayLieInWindow(x, d, gr, chain)))
+  // A pending write (`202` / job stub / unanswered) sent before the window may still commit inside it.
+  const lands = (x: Fx): boolean =>
+    mayLieInWindow(x, d, gr, chain) || ((x.status === null || !settled(x)) && !precedes(gr, x))
+  if (g.exchanges.some(x => !chain.includes(x) && write(x) && lands(x)))
     return 'origin_not_quiesced'
   return null
 }

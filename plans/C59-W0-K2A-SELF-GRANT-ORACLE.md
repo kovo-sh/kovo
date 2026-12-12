@@ -23,3 +23,11 @@ replays the same creation, so the twin premise could not separate it. Closed: `g
 control's object (`granted_object_not_superior`). Pin: `r305-c59-self-grant-own-workspace-fp` (FP + clean overbind twin
 TP). Residual: object equality is exact, so personalized gate payloads fail closed (FN, not FP). The oracle stays unwired
 (`reachableFrom: []`); the wiring stream must hand the host's superior-control and grant exchanges in unmodified.
+
+## R3-05 review 2 (claude-opus-5-5)
+
+Bypass: under the schema read-only premise, a foreign write sent before the denial but queued (`202` / job stub /
+unanswered) commits inside the window. The member's ignored read-only write then "reads back" the owner's grant, and the
+in-window quiesce scan (`mayLieInWindow` over `[deniedBeforeG, grantedAfterG]`) never saw the pre-window pending write.
+Closed: any unsettled foreign write that does not strictly follow `grantedAfterG` fails `origin_not_quiesced`. Pin:
+`r305-c59-self-grant-pending-async-write-fp` (FP + clean twin TP with the same queued write sent after the grant).
