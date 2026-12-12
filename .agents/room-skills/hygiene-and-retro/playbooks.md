@@ -24,7 +24,7 @@ console.log(JSON.stringify({runningWorkers:r.length,mergeReady:q,mainRed:red,p0O
 
 ### A1. Structured metrics check (~1s, `$0` LLM, zero raw logs)
 
-Run from a repo checkout (reads `scripts/unwired-baseline.json` and `git`). Parses **only** structured state: `worker-registry.json` fields, one-line `worker-gate:` / `run-fast-tests:` / `run-static-checks:` summary lines from merge logs, and `type` counts plus `swarm` `add` arguments from the room transcript. Never prints bodies, prompts, briefs, diffs, or test output (`unjustified_gemini_spawns` reports worker names only). Set `RETRO_HOURS=168` for weekly. `KOVO_ROOM_TRANSCRIPT` is optional.
+Run from a repo checkout (reads `scripts/unwired-baseline.json` and `git`). Parses **only** structured state: `worker-registry.json` fields, one-line `worker-gate:` / `run-fast-tests:` / `run-static-checks:` summary lines from merge logs, and `type` counts plus `swarm` `add` arguments from the room transcript. Never prints bodies, prompts, briefs, diffs, or test output (`unjustified_gemini_spawns` reports worker names only). Set `RETRO_HOURS=168` for weekly. `KOVO_ROOM_TRANSCRIPT` is optional. Ops-mode live jobs (`mode: 'ops'`, e.g. `ops:oss-verify-*`) are reported as `opsWorkers` and excluded from exit-42 and straggler metrics.
 
 ```bash
 node -e "$(cat <<'JS'
@@ -32,12 +32,13 @@ const fs=require('fs'),path=require('path'),cp=require('child_process');
 const S=process.env.KOVO_STATE_DIR||path.join(require('os').homedir(),'.config/kovo');
 const H=+(process.env.RETRO_HOURS||24),T0=Date.now()-H*36e5;
 const q=(a,p)=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(p*s.length))]};
-const W=Object.values(JSON.parse(fs.readFileSync(path.join(S,'worker-registry.json'),'utf8')).workers||{})
+const Wall=Object.values(JSON.parse(fs.readFileSync(path.join(S,'worker-registry.json'),'utf8')).workers||{})
   .filter(w=>w.finishedAt&&Date.parse(w.finishedAt)>=T0);
+const W=Wall.filter(w=>w.mode!=='ops'),opsN=Wall.length-W.length;
 const dur=W.map(w=>(Date.parse(w.finishedAt)-Date.parse(w.startedAt))/6e4),p50=q(dur,.5),p90=q(dur,.9);
 const e42=W.filter(w=>w.exitCode===42).length;
 const D=path.join(S,'merge-logs'),runs=[];
-for(const f of fs.existsSync(D)?fs.readdirSync(D):[]){const st=fs.statSync(path.join(D,f));if(st.mtimeMs<T0)continue;
+for(const f of fs.existsSync(D)?fs.readdirSync(D):[]){const st=fs.statSync(path.join(D,f));if(!st.isFile()||st.mtimeMs<T0)continue;
   const L=fs.readFileSync(path.join(D,f),'utf8').split('\n').filter(l=>/^(worker-gate|run-fast-tests|run-static-checks): (PASS|FAIL)/.test(l));
   const g=L.find(l=>l.startsWith('worker-gate:'));
   if(g)runs.push({b:f.replace(/-\d{8}T.*$/,''),t:st.mtimeMs,pass:/: PASS/.test(g),
@@ -57,7 +58,7 @@ const pend=+(sh('node scripts/check-kernel-review.ts --list-pending').match(/\((
 const nb=j=>{try{const b=JSON.parse(j);return['baselinedExports','ticketedAdditions','keepUnwired'].reduce((s,k)=>s+(b[k]||[]).length,0)}catch{return NaN}};
 const old=sh(`git rev-list -1 --before=${H}.hours main`).trim();
 const ub=nb(fs.readFileSync('scripts/unwired-baseline.json','utf8'))-(old?nb(sh(`git show ${old}:scripts/unwired-baseline.json`)):NaN);
-const m={hours:H,workers:W.length,exit42Pct:+(W.length?100*e42/W.length:0).toFixed(1),p50Min:+p50.toFixed(1),p90Min:+p90.toFixed(1),
+const m={hours:H,workers:W.length,opsWorkers:opsN,exit42Pct:+(W.length?100*e42/W.length:0).toFixed(1),p50Min:+p50.toFixed(1),p90Min:+p90.toFixed(1),
   p90p50:+(p50?p90/p50:0).toFixed(2),gateRuns:runs.length,gatePass:runs.filter(r=>r.pass).length,staticFails:runs.filter(r=>r.stat).length,
   testFails:runs.filter(r=>r.test).length,flakes:fl,flakePct:+(runs.length?100*fl/runs.length:0).toFixed(1),
   postReviewPending:pend,unwiredBaselineDelta:ub,unjustified_gemini_spawns:hasTx?ugW.length:null,
@@ -192,6 +193,8 @@ Run **3–4 parallel read-only Opus lenses**:
 - `foundry` (optional): `~/foundry/scripts/*.sh` usage blocks vs flags cited in guardian skills and `AGENTS.md`.
 
 Return `{surface, file:line, drift class (stale tool name | removed param | dead cap | wrong cap value | wrong description | missing tool), runtime proof file:line}` (no prompt bodies). Fix prompts/skills to match runtime (keeping `tests/sys-contract-canary.test.ts` green; add a canary for new drift classes; `.agents/**` edits go to Gemini Neon per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Option 7 system prompts stay byte-stable — propose drift there on the morning card, never auto-fix.
+
+Run `sys-contract-canary` with the pinned Node (`scripts/run-fast-tests` adds the mise pin); plain `/usr/bin/node` 26.12 fails it with `host_promise_hooks_active`.
 
 ## Playbook F — Every pool node: worktree / Docker / log GC (daily)
 
