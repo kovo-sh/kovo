@@ -19,6 +19,9 @@
     "src/server/core/url/path-shape.ts",
     "src/server/evidence-provenance.ts",
     "src/server/host-fact-log.ts",
+    "src/server/kernel/evidence-view/seal.ts",
+    "src/server/kernel/evidence-view/types.ts",
+    "src/server/kernel/evidence-view/wire-completeness.ts",
     "src/server/kernel/fact-graph/bounded-json-walk.ts",
     "src/server/kernel/fact-graph/builder.ts",
     "src/server/kernel/fact-graph/index.ts",
@@ -607,6 +610,36 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/evidence-view/seal.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessViewOwnership"
+      ],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/evidence-view/types.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessDecodedValue"
+      ],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/evidence-view/wire-completeness.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessEnvelopeCompleteness"
+      ],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/fact-graph/bounded-json-walk.ts",
