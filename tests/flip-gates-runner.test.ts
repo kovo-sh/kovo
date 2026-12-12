@@ -214,6 +214,11 @@ test('a compose file that mounts docker.sock on kovo or enables EXEC fails the s
   writeFileSync(join(dir, 'scripts', 'org-in-a-box', 'compose.org-in-a-box.yml'), readFileSync(join(ROOT, 'scripts/org-in-a-box/compose.org-in-a-box.yml')))
   mkdirSync(join(dir, 'src', 'server'), { recursive: true })
   writeFileSync(join(dir, 'scripts', 'verify-flip-gates.sh'), readFileSync(SCRIPT), { mode: 0o755 })
+  // The shared node selection (prefer-mise-node.sh) and the pin it reads; pin = this test's own node.
+  mkdirSync(join(dir, 'scripts', 'lib'), { recursive: true })
+  for (const rel of ['scripts/lib/prefer-mise-node.sh', 'scripts/lib/node-runtime-pin.mts'])
+    writeFileSync(join(dir, rel), readFileSync(join(ROOT, rel)))
+  writeFileSync(join(dir, 'mise.toml'), `[tools]\nnode = "${process.version.slice(1)}"\n`)
   const r = spawnSync('bash', [join(dir, 'scripts', 'verify-flip-gates.sh'), '--dry-run', '--layer2'], { cwd: dir, env: baseEnv(), encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
   const s = JSON.parse(r.stdout).staticTopology
