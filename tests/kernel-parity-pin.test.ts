@@ -587,6 +587,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, attacker_feed: 5, anon: 6 },
     hostOrder: { create_proj: [1, 2], victim_list: [3, 4], attacker_list: [5, 6], attacker_feed: [7, 12], prb: [8, 11], anon: [13, 14] },
   },
+  // BH95 R3-05 review 3: an owner sibling share that lands inside the anchor's flight is no scoped prior grant.
+  'r305-bh95-review3-fp-tenancy-pre-anchor-sibling-share-straddles-anchor': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { share: 1, entitled: 2, prb: 3, denied: 4 },
+    hostOrder: { entitled: [1, 4], share: [2, 3], prb: [5, 6], denied: [7, 8] },
+  },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
