@@ -121,6 +121,7 @@ function attestation(): BrowserExecutionAttestation {
     verified: false,
     callbackCount: 0,
     rejectedAttempts: 0,
+    shortAlias: { status: 'unattached' },
     attestedSinks: [],
     sinkTagsOmitted: 0,
     frameOrigin: null,

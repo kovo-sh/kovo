@@ -1,7 +1,7 @@
 /**
  * Phase-0 structural surface facts (Rung-1, hermetic, < 5s):
  *   1. YAML OpenAPI documents past the former 6,000-line cut parse completely; documents over the shared walker byte
- *      ceiling fail closed and are counted in `RouteIRDiagnostics.parseFailures` (never a silent truncated prefix);
+ *      ceiling fail closed and are counted (`parseFailures` / `maxFileBytes` truncation), never a silent prefix;
  *   2. the ONE Phase-0 param write derives nothing from parameter names (`valid`, `paid`, `android` are not
  *      identifiers or anti-forgery tokens); a declared path slot is the structural identifier fact.
  */
@@ -9,10 +9,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { ParamLocation } from '../src/domain.ts'
 import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
-import {
-  MAX_YAML_DOCUMENT_BYTES,
-  parseJsonOrYaml,
-} from '../src/server/discovery/providers/phase0/surface-parsers.ts'
+import { DECLARED_SPEC_MAX_FILE_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
+import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 
 /** OpenAPI YAML with `n` paths, 3 lines each (header adds 4). */
@@ -39,9 +37,9 @@ describe('bounded YAML parser: byte ceiling, never a silent line cut', () => {
   })
 
   test('a YAML document over the byte ceiling fails closed and is counted, never truncated', () => {
-    const pad = `# ${'x'.repeat(1024)}\n`.repeat(Math.ceil(MAX_YAML_DOCUMENT_BYTES / 1024) + 1)
+    const pad = `# ${'x'.repeat(1024)}\n`.repeat(Math.ceil(DECLARED_SPEC_MAX_FILE_BYTES / 1024) + 1)
     const yaml = `${bigOpenApiYaml(3)}\n${pad}`
-    assert.ok(Buffer.byteLength(yaml) > MAX_YAML_DOCUMENT_BYTES)
+    assert.ok(Buffer.byteLength(yaml) > DECLARED_SPEC_MAX_FILE_BYTES)
     assert.equal(parseJsonOrYaml(yaml), null)
     const ir = extractDeclaredRouteIR({
       source: { kind: 'files', files: [{ path: 'api.yaml', content: yaml }] },

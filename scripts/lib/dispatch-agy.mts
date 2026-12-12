@@ -21,8 +21,10 @@
  *    kovo-dispatch-escalation.mts ladder walk). `--mode research` / `--mode ops` need `--allow-gemini-research` /
  *    `--allow-gemini-ops` (DAG `"allowGeminiResearch"` / `"allowGeminiOps"`): GEMINI_RESEARCH_OPT_IN_REQUIRED /
  *    GEMINI_OPS_OPT_IN_REQUIRED otherwise (routine research / ops stay on opus / fable / sol; council seats opt in).
- *  - AGY-LOCAL-ONLY: like CODEX-LOCAL-ONLY, every agy job runs on the local machine (any `--pool`), and a mixed
- *    `--pool remote` plan splits its local-CLI (codex + agy) jobs into a sibling local batch.
+ *  - AGY-MULTI-NODE: unlike CODEX-LOCAL-ONLY, an agy job may run on a remote pool node with agy installed + signed in
+ *    (scripts/lib/agy-node-registry.mts: session pin > most Gemini quota per opaque account > local fallback). The
+ *    Gemini guardrail runs before placement, identically for every node. Local agy jobs split off a mixed
+ *    `--pool remote` plan into a sibling local batch; each remote agy job runs as its own node-restricted batch.
  * Implement runs commit the worktree diff on the host after a clean exit (the same checkpoint as codex); a Neon
  * agent-docs author's checkpoint carries `Agent-docs-author: gemini-4-neon` (check-agent-docs-author attestation).
  */
@@ -34,6 +36,12 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { isAgentDocPath, isAgentDocsAuthorModel } from '../check-agent-docs-author.mts'
+import {
+  AGY_LOCAL_ONLY_REASON,
+  agyPlacementLine as agyPlacementLineOf,
+} from './agy-node-registry.mts'
+import { agyPlacementOf, placeAgyJob } from './agy-node-registry.mts'
+import type { AgyNodeStore, AgyPlacement } from './agy-node-registry.mts'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { DEADLINE_ENV } from './dispatch-safeguards.mts'
 
@@ -54,7 +62,7 @@ type CodexLib = {
   commitCodexWorktree(
     wt: string,
     o: { subject: string; git: Git; startHead: string | null },
-  ): { committed: boolean; error: string | null }
+  ): { committed: boolean; error: string | null; detail: string | null }
 }
 type WorkerLib = {
   HANDOFF_FILENAME: string
@@ -63,6 +71,10 @@ type WorkerLib = {
 }
 type ResultsLib = { ABORT_EXIT_CODE: number; defaultGit: Git }
 type OpsLib = { OPS_MODE: string }
+type RescueLib = {
+  AGENT_DOCS_AUTHOR_TRAILER: string
+  checkpointCommitMessage(subject: string, authorsAgentDocs: boolean): string
+}
 type RunBatchLib = { MAX_JOB_TIMEOUT_SEC: number }
 
 // The .mjs siblings ship no typings (tsconfig has no allowJs): load them through typed dynamic imports. Keep the
@@ -73,6 +85,9 @@ const codex = (await lib('./dispatch-codex.mjs')) as CodexLib
 const worker = (await lib('../dispatch-worker.mjs')) as WorkerLib
 const results = (await lib('./kovo-dispatch-results.mjs')) as ResultsLib
 const ops = (await lib('./dispatch-ops-mode.mjs')) as OpsLib
+const rescue = (await lib('./kovo-dispatch-timeout-rescue.mjs')) as RescueLib
+/** Shared host checkpoint trailer (kovo-dispatch-timeout-rescue.mjs owns it; re-exported for callers/tests). */
+export const AGENT_DOCS_AUTHOR_TRAILER: string = rescue.AGENT_DOCS_AUTHOR_TRAILER
 const runBatch = (await lib('../run-batch.mjs')) as RunBatchLib
 
 export const AGY_BACKEND = 'agy'
@@ -153,17 +168,55 @@ export function agyModeError(mode: string): string | null {
 // ---------------------------------------------------------------------------------------------
 
 export const LOCAL_CLI_BACKENDS = Object.freeze([codex.CODEX_BACKEND, AGY_BACKEND])
-export const AGY_LOCAL_ONLY_REASON =
-  'agy (Gemini) backends run on the local machine only (never remote pool nodes, even under --pool auto|remote)'
+export { AGY_LOCAL_ONLY_REASON }
 
 /** True for a codex or agy model (no Claude quota, no Claude effort, no Claude brief classifier, local only). */
 export function isLocalCliModel(model: unknown): boolean {
   return codex.isCodexModel(model) || isAgyModel(model)
 }
 
-/** kovo-dispatch placement: the local pin reason for a codex / agy job (any --pool), null for Claude models. */
-export function localCliPin(model: unknown): string | null {
-  return codex.codexLocalPin(model) ?? (isAgyModel(model) ? AGY_LOCAL_ONLY_REASON : null)
+export type LocalCliPlacement = Readonly<{
+  pool: 'local' | 'remote'
+  pin: string | null
+  agy: AgyPlacement | null
+}>
+
+/**
+ * kovo-dispatch placement of a codex / agy job, null for Claude models. Codex: CODEX-LOCAL-ONLY (any --pool). agy:
+ * agy-node-registry placeAgyJob; `localPin` is the job's state pin (ops mode, dirty resume...), read lazily. Store /
+ * pin failures (AGY_PINNED_NODE_UNAVAILABLE, a corrupt registry) surface as `ErrorClass`.
+ */
+export function localCliPlacement<E extends Error>(
+  job: { stream: string; model: string },
+  o: {
+    pool: string
+    /** `--agy-move-session`: re-place a pinned session (explicit, logged with moved_from). */
+    moveSession: boolean
+    localPin: () => string | null
+    store: AgyNodeStore | null
+    ErrorClass: new (m: string) => E
+  },
+): LocalCliPlacement | null {
+  const codexPin = codex.codexLocalPin(job.model)
+  if (codexPin) return { pool: 'local', pin: codexPin, agy: null }
+  if (!isAgyModel(job.model)) return null
+  let agy: AgyPlacement
+  try {
+    agy = placeAgyJob({
+      key: job.stream,
+      pool: o.pool,
+      localPin: o.pool === 'local' ? null : o.localPin(),
+      store: o.store,
+      moveSession: o.moveSession,
+      ErrorClass: o.ErrorClass,
+    })
+  } catch (err) {
+    if (err instanceof o.ErrorClass) throw err
+    throw new o.ErrorClass(`${job.stream}: agy placement failed: ${(err as Error).message}`)
+  }
+  return agy.kind === 'remote'
+    ? { pool: 'remote', pin: null, agy }
+    : { pool: 'local', pin: agy.reason, agy }
 }
 
 /** Usage-error text when `mode` cannot run on the model's CLI backend, else null (Claude models: null). */
@@ -172,19 +225,44 @@ export function localCliModeError(model: unknown, mode: string): string | null {
   return isAgyModel(model) ? agyModeError(mode) : null
 }
 
+const isRemoteAgy = (j: PlanJob) => agyPlacementOf(j)?.kind === 'remote'
+
 /**
- * run-batch applies ONE pool mode per batch, so a `--pool remote` plan mixing local-CLI (codex / agy) and Claude jobs
- * splits into a sibling `local` plan for the CLI jobs; the Claude jobs keep their remote placement.
+ * run-batch applies ONE pool mode (and one node set) per batch: a `--pool remote` plan mixing local-CLI (codex /
+ * local agy) and Claude jobs splits into a sibling `local` plan for the CLI jobs (the Claude jobs keep their remote
+ * placement), and every remote agy job becomes its own `remote` batch (restricted to its node at job start).
+ * Idempotent: a part re-split returns itself.
  */
 export function splitLocalCliPlan(plan: Plan): Plan[] {
-  const isLocal = (j: PlanJob) => LOCAL_CLI_BACKENDS.includes(String(j.backend))
-  const local = plan.jobs.filter(isLocal)
-  if (plan.pool !== 'remote' || local.length === 0 || local.length === plan.jobs.length)
+  const agyRemote = plan.jobs.filter(isRemoteAgy)
+  if (agyRemote.length === plan.jobs.length && agyRemote.length === 1 && plan.pool === 'remote')
     return [plan]
-  return [
-    { ...plan, pool: 'local', jobs: local },
-    { ...plan, jobs: plan.jobs.filter(j => !isLocal(j)) },
-  ]
+  const rest = plan.jobs.filter(j => !isRemoteAgy(j))
+  const isLocal = (j: PlanJob) => LOCAL_CLI_BACKENDS.includes(String(j.backend))
+  const local = rest.filter(isLocal)
+  const own = agyRemote.map(j => ({ ...plan, pool: 'remote', jobs: [j] }))
+  const base = agyRemote.length ? { ...plan, jobs: rest } : plan
+  const parts =
+    plan.pool !== 'remote' || local.length === 0 || local.length === rest.length
+      ? [base]
+      : [
+          { ...plan, pool: 'local', jobs: local },
+          { ...plan, jobs: rest.filter(j => !isLocal(j)) },
+        ]
+  return [...(rest.length ? parts : []), ...own]
+}
+
+/** kovo-dispatch placement log line of a local-CLI plan job, or null when there is nothing to report. */
+export function localCliPlacementLine(
+  job: { stream: string; model: string; backend?: string },
+  requestedPool: string,
+): string | null {
+  const agy = agyPlacementOf(job)
+  if (agy?.kind === 'remote' || (agy && agy.movedFrom))
+    return agyPlacementLineOf(job, requestedPool)
+  if (requestedPool === 'local' || !LOCAL_CLI_BACKENDS.includes(String(job.backend))) return null
+  if (agy) return agyPlacementLineOf(job, requestedPool)
+  return `[kovo-dispatch] ${String(job.backend).toUpperCase()}_LOCAL_ONLY job=${job.stream} model=${job.model} requested_pool=${requestedPool} node=local`
 }
 
 type GeminiOptInKey = (typeof GEMINI_OPT_IN_KEYS)[keyof typeof GEMINI_OPT_IN_KEYS]
@@ -215,15 +293,12 @@ export function isGeminiAgentDocsAuthor(model: string): boolean {
   return isAgentDocsAuthorModel(resolveAgyModel(model)?.model ?? '')
 }
 
-/** check-agent-docs-author trailer value a Neon host checkpoint commit attests (branch-name independent). */
-export const AGENT_DOCS_AUTHOR_TRAILER = 'Agent-docs-author: gemini-4-neon'
-
 /** Host checkpoint commit message of an agy implement run: Neon agent-docs authors carry the attestation trailer. */
 export function agyCheckpointMessage(model: string, stream: string): string {
   const a = resolveAgyModel(model)
   if (!a) throw new Error(`not an agy model: ${JSON.stringify(model)}`)
   const subject = `chore(${stream}): agy ${a.model} implement`
-  return isGeminiAgentDocsAuthor(model) ? `${subject}\n\n${AGENT_DOCS_AUTHOR_TRAILER}` : subject
+  return rescue.checkpointCommitMessage(subject, isGeminiAgentDocsAuthor(model))
 }
 
 /** Well-formed `codexAttempts` entries of a handoff record (malformed entries are dropped, never trusted). */
@@ -568,7 +643,8 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
   if (exitCode === 0 && o.mode === 'implement') {
     const subject = agyCheckpointMessage(o.model, o.stream ?? basename(o.worktree))
     const ck = codex.commitCodexWorktree(o.worktree, { subject, git, startHead })
-    if (ck.error) ({ exitCode, reason } = { exitCode: 1, reason: `agy-commit:${ck.error}` })
+    if (ck.error)
+      ({ exitCode, reason } = { exitCode: 1, reason: `agy-commit:${ck.error}:${ck.detail}` })
     else committed = ck.committed
   }
   const { text, tokens, error } = r.out

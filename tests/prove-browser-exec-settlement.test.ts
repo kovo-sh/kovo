@@ -187,6 +187,7 @@ async function visit(
         : null,
     callbackCount,
     rejectedAttempts,
+    shortAlias: { status: 'unattached' },
     startedAtMs,
     endedAtMs,
     priorExchangeCount,

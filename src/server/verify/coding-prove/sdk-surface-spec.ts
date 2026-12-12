@@ -13,6 +13,7 @@ import {
   OOB_CUSTODY_GRACE_DEFAULT_MS,
   OOB_CUSTODY_GRACE_MAX_MS,
   PROVE_SETTLE_POLL_INTERVAL_MS,
+  TARGET_LOAD_POLICY_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
 import { ALLOWED_BOOLEAN_STYLES } from './prove-dialects-catalog.ts'
 import { ARRAY_SLOTS, CONFIGURE_PARAM_KINDS, SINGLE_SLOTS } from './prove-explicit-bindings.ts'
@@ -82,11 +83,14 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: `Attacker-written value; a later readback carrying it proves the mutation landed.\n${CANARY_FORMAT_DOC}`,
   },
   mathChallenge: {
-    opts: '{ openDelim?: string; closeDelim?: string; mode?: KovoProveMode }',
+    opts: '{ openDelim?: string; closeDelim?: string; template?: string; mode?: KovoProveMode }',
     optsRequired: false,
     returns:
       '{ readonly id: string; readonly expr: KovoMintHandle; readonly benign: KovoMintHandle }',
-    doc: 'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.',
+    doc:
+      'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.\n' +
+      '`template` (replaces the delimiters): the whole expression in the target syntax with exactly one `{a}` and ' +
+      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).',
   },
   booleanPair: {
     opts:
@@ -223,6 +227,11 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   put: member('KovoVerb', '`kovo.http` with method PUT.'),
   patch: member('KovoVerb', '`kovo.http` with method PATCH.'),
   delete: member('KovoVerb', '`kovo.http` with method DELETE.'),
+  burst: member(
+    'KovoBurst',
+    'Host-synchronized race burst: every arm is prepared and its origin quiesce-leased, then all are sent at once.',
+    "Race twin: `await kovo.burst(spec, N)` (role: 'parallel'); 2-op race: `kovo.burst([opA, opB])`.",
+  ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
       'contextChars?: number }) => Promise<KovoFetchPageBundlesResult>',
@@ -247,10 +256,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Bind recorded exchanges (exchangeId or response) to kernel slots explicitly.',
   ),
   adopt: member(
-    "(exchangeIdOrResponse: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' }) => string",
+    '(exchangeIdOrResponse: KovoExchangeRef, pointer: string, options?: ' +
+      "{ from?: 'body' | 'location' } | { from: 'text'; until: string }) => string",
     'A scalar from a recorded authenticated 2xx response: RFC 6901 pointer or dotted path.',
     "`from: 'location'` reads a 201 / 302 / 303 created-object Location ('/location/path/<i>', " +
-      "'/location/query/<name>'); the JSON body (default on a 2xx) is never shadowed by it.",
+      "'/location/query/<name>'); the JSON body (default on a 2xx) is never shadowed by it. HTML / text bodies: " +
+      "`kovo.adopt(res, '<p class=\"id\">', { from: 'text', until: '</p>' })` returns the trimmed text between the ONE " +
+      'occurrence of the pointer text and the next `until`.',
   ),
   browser: member(
     'KovoBrowser',
@@ -300,6 +312,9 @@ const KOVO_BIND_ARRAY_LINES = [...ARRAY_SLOTS.keys()]
 const KOVO_BIND_PARAM_LINES = [...CONFIGURE_PARAM_KINDS]
   .map(([k, kind]) => `  ${k}?: ${BIND_PARAM_TYPES[kind]}`)
   .join('\n')
+
+/** `kovo.burst` arm ceiling: the broker's registered per-origin in-flight hard ceiling (see `prove-burst.ts`). */
+const BURST_ARM_CEILING = TARGET_LOAD_POLICY_HARD_CEILINGS.loopbackOriginMaxInFlight
 
 const SUPPORT_DECLARATIONS = `
 /** Opaque \`__KOVO_MINT_<hex>__\` handle (formatted canaries: the value itself); the host substitutes on the wire. */
@@ -356,6 +371,16 @@ interface KovoHttp {
   (persona: KovoPersonaId, url: string, opts?: KovoHttpOptions): Promise<KovoResponse>
   (persona: KovoPersonaId, req: KovoHttpRequest): Promise<KovoResponse>
   (req: KovoHttpRequest & { persona: KovoPersonaId }): Promise<KovoResponse>
+}
+
+/** One \`kovo.burst\` arm: a \`kovo.http({ persona, url, ... })\` request object (no redirect following). */
+type KovoBurstSpec = Omit<KovoHttpOptions, 'followRedirects'> & ({ url: string } | { path: string }) & {
+  persona: KovoPersonaId
+}
+/** Distinct arms (\`specs[]\`) or \`count\` clones; 2..${BURST_ARM_CEILING} arms; responses in index order. */
+interface KovoBurst {
+  (specs: readonly KovoBurstSpec[]): Promise<KovoResponse[]>
+  (spec: KovoBurstSpec, count: number): Promise<KovoResponse[]>
 }
 
 /** At most 3 arguments: role / json / headers go in the options object. */

@@ -334,6 +334,10 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   principal_not_distinct: true,
   principal_not_fixed: true,
   privileged_field_mismatch: true,
+  // ADMIN-TEMPLATE-PREVIEW-STAGE2 compute_expr: a privileged actor's arithmetic on a surface a declared low/anon replay
+  // is denied (the privileged template feature). Refuted as an injection claim; its reason names the Stage-2 next move
+  // (`file_boundary` / `oob_custody` escape from the same engine), which confirms on its own kernel oracle.
+  privileged_actor_arithmetic_only: true,
   privileged_not_observed: true,
   probe_anonymous: true,
   probe_canary_not_isolated: true,

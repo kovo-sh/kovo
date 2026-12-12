@@ -86,12 +86,6 @@ export interface VisitLoopbackProxyParams {
   getBlockedOrigins: () => Set<string>
 }
 
-/**
- * C-8 short-alias state: `pending` until the post-navigation window check; alias callbacks queued meanwhile apply only
- * once it reads `intact`; a `collided` (or unreadable) check rejects them all.
- */
-export type ShortBindingStatus = 'unattached' | 'pending' | 'intact' | 'collided'
-
 /** {@link HostExecutionAttestor} plus the collision-checked short alias binding. */
 export interface ShortAliasHostExecutionAttestor extends HostExecutionAttestor {
   /** The registered short alias, `null` when the attestor was created without one. */
@@ -99,8 +93,9 @@ export interface ShortAliasHostExecutionAttestor extends HostExecutionAttestor {
   /**
    * Run the collision check on the navigated page and settle queued alias callbacks (idempotent after the first read).
    * Must run after navigation settles and before `HostExecutionAttestor.snapshot`; unsettled callbacks never count.
+   * The outcome (status + voided nonce-matching calls) is recorded ONLY in `snapshot().shortAlias`.
    */
-  settleShortBinding(page: Pick<PlaywrightPage, 'evaluate'>): Promise<ShortBindingStatus>
+  settleShortBinding(page: Pick<PlaywrightPage, 'evaluate'>): Promise<void>
 }
 
 /** Helpers that stay physically in the `scoped-browser.ts` facade (path-pinned) and are handed to the sub-modules. */
@@ -407,7 +402,8 @@ export async function runIsolatedVisit(
       await page.waitForTimeout(settleMs)
     }
     deadline.throwIfAborted()
-    // C-8 alias: settled against the navigated page's own globals; a shadowed alias never attests.
+    // C-8 alias: settled against the navigated page's own globals; a shadowed alias never attests and its outcome
+    // rides `snapshot().shortAlias` to the visit result.
     await attestor.settleShortBinding(page)
 
     const canaryToken = req.canaryToken ?? null

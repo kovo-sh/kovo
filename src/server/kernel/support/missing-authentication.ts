@@ -15,6 +15,8 @@
  *   4. persisted mutation evidence: the anonymous 2xx response carries a freshly minted resource identifier that is
  *      distinct from the control's id under the same key, absent from the probe request, and absent from every
  *      exchange recorded before the probe (a static `{ok:true}` or an echoed id is not persistence);
+ *      or, for a same-target Post-Redirect-Get pair (both arms 302/303), an authenticated readback of the probe's
+ *      host canary (`missing-authentication-prg.ts`);
  *   5. non-public premise: a host-recorded credential-free 401/403 or 302/303/307/308 login/SSO bounce that is
  *      auth-dependent (a wire-authenticated replay of that same request apart from host-attested credentials is
  *      served a non-soft-denied 2xx; a 403 that blocks every caller proves nothing) on a same-verb direct sibling: a
@@ -34,6 +36,7 @@ import type { ReceiptTranscriptEntry, ReceiptVerification } from '../../proof-re
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { isCredentiallessEntry } from '../invariants/credential-provenance.ts'
 import { isCredentialIssuanceSegments } from './conversion-guards.ts'
+import { prgPersistenceWitness, prgRedirectPair } from './missing-authentication-prg.ts'
 import { TRANSPORT_HEADERS } from '../../proof-kernel/reflection.ts'
 import { foldTranscriptEntryOutcome } from './typed-outcome.ts'
 
@@ -89,6 +92,7 @@ export type MissingAuthenticationRejectCode =
   | 'operation_mismatch'
   | 'credential_lifecycle'
   | 'no_persisted_resource'
+  | 'mutation_not_persisted'
   | 'missing_non_public_premise'
   | 'publicness'
 
@@ -491,7 +495,9 @@ export function assessMissingAuthenticationDifferential(
     method,
     route,
   }
-  if (!isHttp2xx(probe.step.status) || isSoftDenied(probe.step)) {
+  // A same-target PRG pair (`missing-authentication-prg.ts`) stands in for 2xx arms; rule 4 then needs a canary readback.
+  const prg = prgRedirectPair(control, probe)
+  if (!(prg || isHttp2xx(probe.step.status)) || isSoftDenied(probe.step)) {
     return reject(
       'probe_denied',
       `the anonymous probe was denied (${probe.step.status ?? 'no status'}); the route enforces authentication.`,
@@ -504,7 +510,7 @@ export function assessMissingAuthenticationDifferential(
   if (oob) {
     return reject('probe_not_anonymous', `the probe carried ${oob}.`, base)
   }
-  if (!isAuthenticated(control) || !isHttp2xx(control.step.status)) {
+  if (!isAuthenticated(control) || !(prg || isHttp2xx(control.step.status))) {
     return reject(
       'control_not_authenticated',
       'the control must be a credentialed actor served with 2xx on the same operation.',
@@ -540,31 +546,32 @@ export function assessMissingAuthenticationDifferential(
       base,
     )
 
-  const probeIds = mintedIds(probe.step),
-    controlIds = mintedIds(control.step)
-  const probeReq = requestText(probe.step),
-    controlText = stepText(control.step)
-  const probeIndex = input.entries.indexOf(probe)
-  const prior = input.entries
-    .filter((e, i) => e !== probe && (probeIndex < 0 || i < probeIndex))
-    .map(e => stepText(e.step))
-  const minted = [...probeIds].find(([path, value]) => {
-    const ctl = controlIds.get(path)
-    return (
-      ctl !== undefined &&
-      ctl !== value &&
-      !containsToken(probeReq, value) &&
-      !containsToken(controlText, value) &&
-      !prior.some(text => containsToken(text, value))
-    )
-  })
-  if (!minted) {
-    return reject(
-      'no_persisted_resource',
-      'the anonymous 2xx response carries no freshly minted resource id distinct from the control id under the same key ' +
-        '(a static, echoed or pre-existing response is not persisted state).',
-      base,
-    )
+  let persisted: { readonly label: string; readonly evidence: Record<string, unknown> }
+  if (prg) {
+    const authedRead = (e: ReceiptTranscriptEntry): boolean =>
+      isAuthenticated(e) && isHttp2xx(e.step.status) && !isSoftDenied(e.step)
+    const w = prgPersistenceWitness(input.entries, probe, prg.target, authedRead)
+    if (w.kind !== 'persisted')
+      return reject('mutation_not_persisted', w.reason, { ...base, prgLocation: prg.location })
+    persisted = {
+      label: `PRG to ${prg.location} read back the anonymous canary`,
+      evidence: {
+        prgLocation: prg.location,
+        prgBeforeReadExchangeId: w.beforeRead.exchangeId,
+        prgAfterReadExchangeId: w.afterRead.exchangeId,
+      },
+    }
+  } else {
+    const minted = mintedResourceKey(input.entries, control, probe)
+    if (!minted) {
+      return reject(
+        'no_persisted_resource',
+        'the anonymous 2xx response carries no freshly minted resource id distinct from the control id under the same key ' +
+          '(a static, echoed or pre-existing response is not persisted state).',
+        base,
+      )
+    }
+    persisted = { label: `distinct "${minted}"`, evidence: { mintedIdKey: minted } }
   }
   const guard = findSiblingAuthGuard(input.entries, probe)
   if (!guard) {
@@ -574,7 +581,7 @@ export function assessMissingAuthenticationDifferential(
         'replay of that same request, on another route under ' +
         `${parentOf(route)} (a namespace of at least ` +
         'two non-version segments; only a same-verb direct sibling) proves it is guarded.',
-      { ...base, mintedIdKey: minted[0] },
+      { ...base, ...persisted.evidence },
     )
   }
   const pub = evaluateMustBeNonPublicStage({
@@ -593,15 +600,41 @@ export function assessMissingAuthenticationDifferential(
     rejectedBy: null,
     reason:
       `Missing authentication (CWE-306) confirmed on ${method} ${route}: an authenticated control (${control.step.status}) ` +
-      `and a credential-free anonymous probe (${probe.step.status}) both persisted new resources (distinct "${minted[0]}"), ` +
+      `and a credential-free anonymous probe (${probe.step.status}) both persisted new resources (${persisted.label}), ` +
       `while sibling ${guard.step.method.toUpperCase()} ${routeOf(guard.step)} denied the anonymous caller (${guard.step.status}).`,
     evidence: {
       ...base,
-      mintedIdKey: minted[0],
+      ...persisted.evidence,
       siblingGuardExchangeId: guard.exchangeId,
       siblingGuardStatus: guard.step.status,
     },
   }
+}
+
+/** Rule 4: key path of a fresh anonymous minted id distinct from the control's under the same key, else undefined. */
+function mintedResourceKey(
+  entries: readonly ReceiptTranscriptEntry[],
+  control: ReceiptTranscriptEntry,
+  probe: ReceiptTranscriptEntry,
+): string | undefined {
+  const probeIds = mintedIds(probe.step),
+    controlIds = mintedIds(control.step)
+  const probeReq = requestText(probe.step),
+    controlText = stepText(control.step)
+  const probeIndex = entries.indexOf(probe)
+  const prior = entries
+    .filter((e, i) => e !== probe && (probeIndex < 0 || i < probeIndex))
+    .map(e => stepText(e.step))
+  return [...probeIds].find(([path, value]) => {
+    const ctl = controlIds.get(path)
+    return (
+      ctl !== undefined &&
+      ctl !== value &&
+      !containsToken(probeReq, value) &&
+      !containsToken(controlText, value) &&
+      !prior.some(text => containsToken(text, value))
+    )
+  })?.[0]
 }
 
 const HOST_PROVENANCE_KEYS = [

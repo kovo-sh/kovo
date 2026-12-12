@@ -539,6 +539,7 @@ services:
       targetHost: 'kovo-lab-app-abc',
       targetPort: 8080,
       socketMode: '600',
+      ownerLabels: { 'dev.kovo.owner-pid': '4242' },
     })
     assert.equal(args.includes('-p'), false)
     assert.equal(args.includes('--publish'), false)
@@ -561,6 +562,7 @@ services:
       () => buildLabProxyRunArgs({
         containerName: 'p', networkName: 'n', runId: 'r', proxyDir: '/tmp/x', user: '1000:1000',
         targetHost: 'app; rm -rf /', targetPort: 8080, socketMode: '600',
+        ownerLabels: { 'dev.kovo.owner-pid': '4242' },
       }),
       /Unsafe lab proxy target host/,
       'proxy target cannot be shell-injected',

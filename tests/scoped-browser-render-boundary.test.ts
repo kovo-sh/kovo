@@ -1,12 +1,13 @@
 /**
- * C-8 render boundary: the host attestor settles a binding callback on the invoking frame's REAL executing-context
- * origin (`self.origin`, read host-side through the Playwright frame), never on its URL alone. URL evidence names the
+ * C-8 render boundary: the host attestor settles a binding callback on the invoking frame's REAL security origin
+ * (read host-side from Chromium's CDP frame tree), never on its URL alone nor on page-writable `self.origin`. URL evidence names the
  * target origin for `<iframe sandbox="allow-scripts" srcdoc>` and `CSP: sandbox allow-scripts` documents, whose script
  * actually runs in an opaque (`"null"`) origin. Also pins the per-callback `(frameUrl, runtimeOrigin)` record, the
  * scoped-browser grant projection of it (+ the E7 counter), and the WireTap document-load hop chain.
  *
- * Mock-frame unit test ($0, no Chromium): frames are structural Playwright doubles whose `evaluate('self.origin')`
- * returns what Chromium reports for that frame.
+ * Mock-frame unit test ($0, no Chromium): frames are structural Playwright doubles; the page double's CDP
+ * `Page.getFrameTree` reports each frame's security origin as Chromium would (`"://"` when opaque). Real-Chromium
+ * spoofing coverage lives in `browser-runtime-origin-attestation.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -36,21 +37,37 @@ interface FrameDouble {
   evaluate(expression: string): Promise<unknown>
 }
 
-/** A Playwright frame double: `url()` is what the frame navigated to, `runtime` is what its `self.origin` reads. */
+/** Security origin each double's CDP frame-tree node reports (an Error = the host read fails). */
+const securityOriginOf = new WeakMap<FrameDouble, string | Error>()
+
+/** A Playwright frame double: `url()` is what the frame navigated to, `runtime` is its host-reported origin. */
 function frame(
   url: string,
   runtime: string | Error,
   parent: FrameDouble | null = null,
 ): FrameDouble {
-  return {
+  const double: FrameDouble = {
     url: () => url,
     parentFrame: () => parent,
-    evaluate: async (expression: string) => {
-      assert.equal(expression, 'self.origin')
-      if (runtime instanceof Error) throw runtime
-      return runtime
-    },
+    // Main-world `self.origin` is page-writable: the attestor must never read through `evaluate`.
+    evaluate: async () => assert.fail('C-8 read the page-writable main world'),
   }
+  securityOriginOf.set(double, runtime === 'null' ? '://' : runtime)
+  return double
+}
+
+/** CDP `Page.getFrameTree` for the double's ancestor chain, as Chromium reports it. */
+function frameTreeOf(leaf: FrameDouble): unknown {
+  let node: unknown = null
+  for (let f: FrameDouble | null = leaf; f !== null; f = f.parentFrame()) {
+    const origin = securityOriginOf.get(f)
+    if (origin instanceof Error) throw origin
+    node = {
+      frame: { url: f.url(), securityOrigin: origin },
+      childFrames: node === null ? [] : [node],
+    }
+  }
+  return { frameTree: node }
 }
 
 type BindingCallback = (source: PlaywrightBindingSource, ...args: unknown[]) => unknown
@@ -59,17 +76,30 @@ type BindingCallback = (source: PlaywrightBindingSource, ...args: unknown[]) => 
 async function attachedAttestor() {
   const attestor = createHostExecutionAttestor({ expectedOrigin: APP })
   let callback: BindingCallback | null = null
+  let invoking: FrameDouble | null = null
+  const hostReads = { count: 0 }
   const page = {
     exposeBinding: async (_name: string, cb: BindingCallback) => {
       callback = cb
     },
+    context: () => ({
+      newCDPSession: async () => ({
+        send: async (method: string) => {
+          assert.equal(method, 'Page.getFrameTree')
+          assert.ok(invoking)
+          hostReads.count += 1
+          return frameTreeOf(invoking)
+        },
+      }),
+    }),
   } as unknown as PlaywrightPage
   assert.equal(await attestor.attachToPage(page), true)
   const call = async (source: PlaywrightBindingSource, nonce: unknown, sink: string) => {
     assert.ok(callback)
+    invoking = source.frame as FrameDouble
     return (await callback(source, nonce, sink)) as { attested: boolean }
   }
-  return { attestor, call }
+  return { attestor, call, hostReads }
 }
 
 describe('C-8 attestation settles on the executing-context runtime origin', () => {
@@ -151,12 +181,12 @@ describe('C-8 attestation settles on the executing-context runtime origin', () =
   })
 
   test('a wrong nonce rejects without ever reading the frame', async () => {
-    const { attestor, call } = await attachedAttestor()
-    let reads = 0
-    const f = frame(`${APP}/`, APP)
-    const counted: FrameDouble = { ...f, evaluate: async e => (reads++, await f.evaluate(e)) }
-    assert.equal((await call({ frame: counted }, 'wrong-nonce-0000000000', 'x')).attested, false)
-    assert.equal(reads, 0)
+    const { call, hostReads } = await attachedAttestor()
+    assert.equal(
+      (await call({ frame: frame(`${APP}/`, APP) }, 'wrong-nonce-0000000000', 'x')).attested,
+      false,
+    )
+    assert.equal(hostReads.count, 0)
   })
 
   test('multi-callback record keeps per-callback agreement: no first-timestamp / last-origin drift', async () => {

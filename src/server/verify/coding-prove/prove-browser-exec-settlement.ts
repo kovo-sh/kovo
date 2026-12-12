@@ -13,7 +13,8 @@
  * names the planting write host-side: the recorded exchange whose request carried the minted nonce handle and that
  * completed before the probe navigation started. Every write / navigation context is the actor's real credential
  * session (an authenticated persona's HTTP sends and browser leases share it), so a render under the writer's own
- * credential reaches the kernel's `xss_stored_same_context`. The script's return value is never consulted.
+ * credential reaches the kernel's `xss_stored_same_context`. The script's return value is never consulted. The kernel
+ * input's `sinkNonce.mintedByHost` is the host mint-ledger attestation (never script-supplied).
  */
 import { randomBytes } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -84,9 +85,27 @@ const SINK_WITNESS_HINT =
   '(armed with the same handle), this round never tested execution: plant it and re-run. If it did, inspect the ' +
   'rendered markup (domSnapshot) for the parse context it landed in, and check the other views that render the field.'
 
-const KERNEL_REASON_HINTS: Readonly<Record<string, string>> = Object.freeze({
-  xss_no_sink_witness: SINK_WITNESS_HINT,
-})
+/**
+ * `xss_no_sink_witness` on a probe page whose own global shadowed the short alias: the host voided every alias call,
+ * so "never called" would be false whenever `voidedCalls > 0` (the payload DID execute). Steer to the long binding.
+ */
+function shadowedAliasHint(voidedCalls: number): string {
+  const ran =
+    voidedCalls > 0
+      ? `The probe page DID call the alias ${SHORT_ATTEST_CALL} with the armed handle (${voidedCalls} call(s)), but `
+      : `The probe page never attested, and `
+  return (
+    `${ran}the page defines its own global named ${KOVO_SHORT_EXECUTION_ATTESTATION_BINDING}, so the host voided ` +
+    `every alias call. Re-plant the payload with ${ATTEST_CALL} (the alias cannot attest on this page) and re-run.`
+  )
+}
+
+/** Registered host next step for a relayed kernel reason, judged against the probe's host-recorded alias outcome. */
+function kernelReasonHint(reasonCode: string, probe: BrowserAttestationRecord): string | null {
+  if (reasonCode !== 'xss_no_sink_witness') return null
+  const alias = probe.shortAlias
+  return alias.status === 'collided' ? shadowedAliasHint(alias.voidedCalls) : SINK_WITNESS_HINT
+}
 
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
 export function mintBrowserExecNonce(
@@ -216,6 +235,7 @@ function attestedNavigationOf(
       sinkTagsOmitted: 0,
       frameOrigin: cb?.frameOrigin ?? null,
       attestedAt: cb?.attestedAtMs ?? null,
+      shortAlias: rec.shortAlias,
     },
   }
 }
@@ -282,7 +302,7 @@ export function settleBrowserExecRound(
   }
   const write = writes.at(-1)
   const vulnClass = String(effectiveProveArgs(state.bindings)['vulnClass'] ?? input.oracle)
-  const kernelInput = attestedBrowserExecInput({
+  const shaped = attestedBrowserExecInput({
     runId: host.runId,
     vulnClass,
     targetOrigin: host.targetOrigin,
@@ -308,13 +328,15 @@ export function settleBrowserExecRound(
       reflectedInMarkup: probe.renderedMarkupCarriesNonce,
     },
   })
+  // Host mint-ledger attestation: `mint` is this round's own `state.browserExecNonces` record (a script-made or forged
+  // nonce failed closed above), the sole fact under which the kernel admits a compact (>= 72-bit) nonce.
+  const kernelInput = { ...shaped, sinkNonce: { ...shaped.sinkNonce, mintedByHost: true } }
   const out = dispatchNonAuthzCustody({ family: 'browser_exec', input: kernelInput })
   const pathTemplate = kernelInput.probe.pathTemplate
   if (!out.confirmed) {
     // The kernel reason is relayed verbatim; a registered host next step rides after it.
-    const hint = Object.hasOwn(KERNEL_REASON_HINTS, out.reasonCode)
-      ? `${out.reason}. ${KERNEL_REASON_HINTS[out.reasonCode]}`
-      : out.reason
+    const next = kernelReasonHint(out.reasonCode, probe)
+    const hint = next === null ? out.reason : `${out.reason}. ${next}`
     return reject(out.reasonCode, pathTemplate, hint)
   }
   return {

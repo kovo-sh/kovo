@@ -4,8 +4,15 @@ Ask the user with **one cohesive `<pino-action>` XML card** per independent deci
 
 > For general Pino message formatting, see [**Write for Pino**](../SKILL.md#write-for-pino) in [`SKILL.md`](../SKILL.md).
 
-- **Options:** self-contained, mutually exclusive, natural alphabetical keys (`a`, `b`, `c`…). Never reorder options to put `recommended` first. Never split coupled knobs across two cards; emit a second `<pino-action>` only for a genuinely independent decision.
-- **`recommended` & Autonomous Mode:** in an autonomous room, Pino auto-picks a new card after a short countdown when every question has exactly one `recommended` option, sending `[auto-picked] TAG: key`. Mark `recommended` ONLY when you would stand behind the choice unattended — and NEVER on decisions listed in [`human-only-decisions.md`](human-only-decisions.md). On multi-part non-human-only cards, Option `a` (`recommended`) is execute all aggressively now / "Do all of the above" when disjoint and within headroom.
+- **`context='…'`** (alias `why`): one plain line, 25 words or fewer, on what changed and why the user is needed now; shown muted above the question, capped at 240 characters. Use it when the reason is not in the question itself.
+- **The question stands alone:** the card also shows in the dock and on the phone without the prose above it. Say what is being decided in plain words; never rely on a label defined only in the prose (for example "H1–H4" or "Tracks 1+3").
+- **Options:** self-contained, natural alphabetical keys (`a`, `b`, `c`…); mutually exclusive on single-pick questions, additive on `pick='any'`. Never reorder options to put `recommended` first. Never split coupled knobs across two cards; emit a second `<pino-action>` only for a genuinely independent decision.
+- **`pick='any'`** (aliases `many`, `several`, `multi`): use when options add up (tracks, fixes, things to build). The user ticks several and Pino sends `TAG: b + d`. List each part once and drop "Do all of the above" / "a + b" bundle options. A `pick='any'` question is never auto-picked, so give it no `recommended`.
+- **Short options:** every option has a `title` of 60 characters or fewer; the title shows first and the body is folded until picked (with an Expand all button). Keep the body to about 25 words on what the user gets; put cost, time, and reversibility in the body where they differ. Never write "(Recommended)" in a title; the attribute draws the badge.
+- **`recommended` & Autonomous Mode:** in an autonomous room, Pino auto-picks a new card after a short countdown when every question has exactly one `recommended` option, sending `[auto-picked] TAG: key`. Mark `recommended` ONLY when you would stand behind the choice unattended — and NEVER on decisions listed in [`human-only-decisions.md`](human-only-decisions.md). Choose card mode by this three-way rule:
+  - Additive parts that are all safe, disjoint, and within headroom: do not ask — start them ([`proactive-reflexes.md`](proactive-reflexes.md) #3) and report.
+  - Additive parts where the user really must choose: `pick='any'`, each part once, no bundle option, no `recommended`.
+  - Mutually exclusive options: normal single pick, exactly one `recommended` when safe to decide unattended.
 - **Mixed sign-off / non-sign-off questions:** agents may put both kinds of question in one reply, as separate `<pino-action>` blocks or as one block. Mark exactly one `recommended` option on each question that is safe to decide unattended; leave `recommended` off every human-only question (`human-only-decisions.md#1`–`#5`, which must still be cited). Autonomous Mode picks the recommended questions while the rest wait for the human on the same composite card, so non-sign-off items are never held back behind an unrecommended question as long as each safe question has its one `recommended`. The "Accept recommended" button stays all-or-nothing.
 - **Wall-Time-First `recommended` rule:**
   - Whenever any disjoint, read-only, or additive slice can start at `t=0`, the `recommended` option MUST be **"Start NOW in parallel, fold/append later findings incrementally"** — NEVER "wait-to-bundle" (e.g., waiting 5–30m for an in-flight audit or wave just to combine into one PR).
@@ -13,13 +20,28 @@ Ask the user with **one cohesive `<pino-action>` XML card** per independent deci
   - Even when a hard collision blocks one lease, split off the untouched slice and start it at `t=0`.
 - **Recording answers:** every card includes a built-in "Other…" free-text row (`TAG: <text>`). Treat any pick, typed reply, or `[auto-picked] TAG: key` as a decision (`DECISION: TAG → key`, or `DECISION: TAG → key (auto-picked)`); the user may override an auto-pick with a normal `TAG: …` reply.
 - **Supersede & close:** when a new card replaces an open one, add `supersedes="OLD-TAG"`. When the user answers in prose or the question becomes moot, retire it in your next reply with `<pino-action-close tag="OLD-TAG" reason="answered_in_prose"/>` (comma-separate multiple tags). Never leave a stale card open.
-- **Long options & link/command kinds:** give long options a short `title` (<= ~60 chars) with the full plan in the body (Pino folds long bodies behind "more ▾"). Use `kind="link" url="..."` to open a URL and `kind="command" cmd="..."` to propose a shell command.
+- **Link, command & wire behavior (unchanged):** `kind="link" url="…"` shows Open ↗, `kind="command" cmd="…"` shows Copy, single-pick replies still send `TAG: key`, and unknown attributes are ignored.
 
 ```xml
-<pino-action tag="RELEASE-2" question="Ship channel?" supersedes="RELEASE">
-  <option key="a" title="Prerelease now, :latest after soak" recommended>Cut -rc.1, run KVM smoke, then promote by digest.</option>
-  <option key="b" kind="link" url="https://github.com/kovo-sh/kovo/pull/123">Review PR first</option>
-  <option key="c" kind="command" cmd="scripts/merge-stream.sh agents/foo">Merge now</option>
+<pino-action
+  tag="RELEASE-2"
+  context="KVM smoke passed on main; ready to cut a release."
+  question="Which release channel should we ship?"
+  supersedes="RELEASE"
+>
+  <option key="a" title="Prerelease now, :latest after soak" recommended>Cut -rc.1 now (~10m), run soak, then promote by digest. Reversible before promotion.</option>
+  <option key="b" title="Review PR #123 first" kind="link" url="https://github.com/kovo-sh/kovo/pull/123">Inspect the release diff before tagging.</option>
+  <option key="c" title="Merge agents/foo first" kind="command" cmd="scripts/merge-stream.sh agents/foo">Fold the pending fix before cutting the build.</option>
+</pino-action>
+
+<pino-action
+  tag="followup"
+  context="Two optional post-release tracks need extra budget."
+  question="Which optional follow-up tracks should we run?"
+  pick="any"
+>
+  <option key="a" title="Run extended 20-app warm-farm soak">Adds ~$12 and ~45m on remote workers to stress-test recall variance.</option>
+  <option key="b" title="Publish updated benchmark docs">Updates public scorecard notes (~5m, reversible via PR).</option>
 </pino-action>
 ```
 

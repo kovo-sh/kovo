@@ -22,6 +22,7 @@ import {
   type HandleSquatSettlementDeps,
 } from './prove-handle-squat-settlement.ts'
 import { settleBrowserExecRound } from './prove-browser-exec-settlement.ts'
+import { attestComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
 import {
   settleAuthStateMachine,
   settleHeaderContract,
@@ -54,6 +55,7 @@ import {
   tenancyAnchorFactsNote,
 } from './prove-tenant-choreography.ts'
 import { victimObjectBindingNote } from './prove-object-binding-facts.ts'
+import { GRANT_SEED_BOUND_COUNTER, grantSeedVictimMint } from './prove-grant-seed-binding.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
   withTenantPersonaHint,
@@ -196,14 +198,21 @@ async function settleTenancy(
       ? adoptGetFallbackBinding(state.exchanges, state.bindings.adopted, seedMint)
       : null
   if (adoptGet) core.onCounter?.('coding_prove.tenancy.adopt_get_fallback')
-  const victimMint = adoptGet ? undefined : seedMint
+  const seedOrAdoptMint = adoptGet ? undefined : seedMint
   // No seed mint (read only): an explicit baseline id — a `kovo.adopt`-ed value, else a formatted mint. Never a guess.
   const baseline =
     adoptGet ??
-    (victimMint || mode !== 'read'
+    (seedOrAdoptMint || mode !== 'read'
       ? null
       : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
         formattedVictimBinding(state.canaries, state.exchanges)))
+  // Read, nothing bound: an operator-seeded object via its grant seed marker (anchored on the owner's readback).
+  const grantSeed =
+    seedOrAdoptMint || baseline || mode !== 'read'
+      ? null
+      : grantSeedVictimMint(core.personaMap.values(), state.exchanges)
+  if (grantSeed) core.onCounter?.(GRANT_SEED_BOUND_COUNTER)
+  const victimMint = seedOrAdoptMint ?? grantSeed ?? undefined
   const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =
@@ -266,7 +275,10 @@ async function settleTenancy(
         e.exchangeId !== victimSetup?.exchangeId),
   )
 
-  const hostMintLedger = hostMintLedgerOf(state.canaries, baseline)
+  const hostMintLedger = hostMintLedgerOf(
+    grantSeed ? [...state.canaries, grantSeed] : state.canaries,
+    baseline,
+  )
   // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
   // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
   const peerAnchor = mode === 'read' ? victimSetup : beforeRead
@@ -477,17 +489,20 @@ async function settleComputeExpr(
     secondMc = mintMathChallenge(core, state, usedPlaintexts, {
       openDelim: first.mc.openDelim,
       closeDelim: first.mc.closeDelim,
+      template: first.mc.template,
       mode: vulnClass,
     })
     secondEx = await replayExchange(core, state, first.ex, [
       [first.mc.exprHandle, secondMc.exprHandle],
     ])
   }
+  const actorBoundary = await attestComputeExprActorBoundary(core, state, secondEx)
 
   const out: NonAuthzCustodyOutcome = dispatchNonAuthzCustody({
     family: 'compute_expr',
     input: {
       vulnClass,
+      actorBoundary,
       benignControl: {
         literal: first.mc.benignLiteral,
         exchange: toOutcomeOracleExchange(benignEx),
@@ -510,6 +525,7 @@ async function settleComputeExpr(
   return relayCustodyOutcome(out, normalizePathTemplate(first.ex.path), {
     vulnClass,
     witnessId: out.witnessId,
+    actorPrivilege: actorBoundary.actorPrivilege,
     exchangeIds: [benignEx.exchangeId, first.ex.exchangeId, secondEx.exchangeId],
   })
 }
@@ -583,22 +599,26 @@ async function settleStoredComputeExpr(
   const secondUsed = stored[1]
   const secondEval = secondUsed ? readbackAfter(secondUsed.store) : undefined
   let challengeB: ReturnType<typeof challenge>
+  let bStore: RecordedRoundExchange
   if (secondUsed && secondEval) {
     challengeB = challenge(secondUsed.mc, secondUsed.store, secondEval)
+    bStore = secondUsed.store
   } else if (secondUsed) {
     return reject('missing_stored_readback', storePath)
   } else {
     const secondMc = mintMathChallenge(core, state, usedPlaintexts, {
       openDelim: first.mc.openDelim,
       closeDelim: first.mc.closeDelim,
+      template: first.mc.template,
       mode: vulnClass,
       disjointFrom: first.mc.factors,
     })
-    const secondStore = await replayExchange(core, state, first.store, [
+    bStore = await replayExchange(core, state, first.store, [
       [first.mc.exprHandle, secondMc.exprHandle],
     ])
-    challengeB = challenge(secondMc, secondStore, await replayExchange(core, state, firstEval, []))
+    challengeB = challenge(secondMc, bStore, await replayExchange(core, state, firstEval, []))
   }
+  const actorBoundary = await attestComputeExprActorBoundary(core, state, bStore)
 
   const out = dispatchStoredComputeExprCustody({
     mode: 'stored',
@@ -611,10 +631,12 @@ async function settleStoredComputeExpr(
     },
     challengeA: challenge(first.mc, first.store, firstEval),
     challengeB,
+    actorBoundary,
   })
   return relayCustodyOutcome(out, storePath, {
     vulnClass,
     witnessId: out.witnessId,
+    actorPrivilege: actorBoundary.actorPrivilege,
     exchangeIds: [
       baseline.exchangeId,
       benignStore.exchangeId,

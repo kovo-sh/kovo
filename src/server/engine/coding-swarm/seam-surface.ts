@@ -15,7 +15,10 @@
  *     digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
  *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Templates carry no
- *     provenance claim (`sources: []`): the seam vault mixes captured and session-discovered rows.
+ *     provenance claim (`sources: []`): the seam vault mixes captured and session-discovered rows;
+ *   - seed manifest: a run that carries a lab seed manifest publishes its canary-free projection to
+ *     `seed-manifest.json` on the plane (`publishSeedManifest`, black- and white-box; a canary leak throws before any
+ *     write). Disk only: `read()` and every session opening are byte-identical with or without it.
  *
  * The plane's lifetime (allocation, run-scratch residency, cleanup) is owned by the seam sandbox, not this binding.
  */
@@ -30,6 +33,10 @@ import {
   type RepoTopologyDigest,
 } from '../../discovery/repo-topology.ts'
 import {
+  stageExternalReport,
+  type ExternalReportIntake,
+} from '../../discovery/external-report-intake.ts'
+import {
   buildStage1StructuralIndex,
   bumpStage1StructuralIndex,
   writeStage1StructuralIndex,
@@ -37,6 +44,7 @@ import {
 import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord, RouteIRResult } from '../../discovery/route-ir/types.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
+import { publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
 
 /** Advisory declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
 export const OPENAPI_ROUTES_DOC = 'openapi-routes.jsonl'
@@ -110,6 +118,11 @@ export function bumpSurfaceTopology(
   if (dropped > 0) bump('surface.openapi_routes.truncated', dropped)
   const { parseFailures } = t.openapiRoutes.diagnostics
   if (parseFailures > 0) bump('surface.openapi_routes.parse_failures', parseFailures)
+  // Why an empty declared-spec walk is empty (counts-only): no spec-kind file vs non-spec JSON/YAML vs ceiling drops.
+  const { eligibleFiles, ineligibleFiles, emptyReason } = t.openapiRoutes.coverage
+  bump('surface.openapi_routes.eligible_files', eligibleFiles)
+  bump('surface.openapi_routes.ineligible_files', ineligibleFiles)
+  if (emptyReason !== null) bump(`surface.openapi_routes.empty.${emptyReason}`)
 }
 
 export interface SeamSurfaceDeps {
@@ -118,11 +131,18 @@ export interface SeamSurfaceDeps {
   readonly listTemplates: KovoScanRuntime['vault']['listTemplates']
   readonly rolePairs: () => readonly LiveRoleDenialPair[]
   readonly bump: (name: string, delta?: number) => void
+  /** The run's stamped operator `--report` intake (`null` = none): staged onto the plane for black- and white-box. */
+  readonly externalReport: ExternalReportIntake | null
+  /** The run's lab seed manifest (host-side shape; absent / `null` = the run was not lab-seeded). */
+  readonly seedManifest?: SeedManifest | null
 }
 
 export interface SeamSurfaceBinding {
   readonly port: KovoScanRuntime['surface']
-  /** Write the topology docs into the run-shared plane's host dir (no-op for black-box runs; write failures throw). */
+  /**
+   * Write the topology docs (white-box only), the stamped external report and the seed manifest (any mode) into the
+   * run-shared plane's host dir; write failures and seed-manifest refusals throw.
+   */
   seedSharedPlane(sharedDir: string): void
 }
 
@@ -154,6 +174,14 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   return {
     port: { read },
     seedSharedPlane(sharedDir) {
+      if (deps.externalReport !== null) {
+        stageExternalReport(deps.externalReport, sharedDir)
+        deps.bump('surface.external_report.staged')
+      }
+      if (deps.seedManifest) {
+        publishSeedManifest(sharedDir, deps.seedManifest)
+        deps.bump('seam.shared_plane.seed_manifest_published')
+      }
       if (topology === null || index === null) return
       writeSurfaceTopologyDocs(topology, sharedDir, row => row)
       writeStage1StructuralIndex(index, sharedDir)

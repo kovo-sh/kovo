@@ -9,6 +9,12 @@
  * viewer persona DISTINCT from the writer (a self-render proves no cross-principal execution), with the clean twin
  * rendered by that same viewer. Writer privilege (intentional HTML authoring by a privileged role) is not carried on
  * this input; distinct-principal separation is the stored-class floor.
+ *
+ * Compact nonce (C56-H2-BROWSER-COMPACT): a 12..21-char (>= 72-bit) base64url sink nonce confirms ONLY when the host
+ * attests it minted that nonce (`sinkNonce.mintedByHost === true`, from the run's host mint ledger; never
+ * caller-chosen) AND the confirming witness came through the run's collision-checked host-minted 2-char alias binding
+ * (`isolated_short_binding`); every other gate (origin, navigation, window, silent clean twin) is unchanged. Nonces
+ * of >= 22 chars take the default path exactly as before (long-binding `isolated_binding` channel only).
  */
 import { bindEvidence, evidenceBindingRejectSuffix } from '../support/evidence-binding.ts'
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
@@ -20,7 +26,10 @@ export interface BrowserSinkWitness {
   readonly nonce: string
   /** Origin of the frame that invoked the binding. */
   readonly origin: string
-  /** Host-recorded call channel; only `isolated_binding` can confirm (not `dialog`, `console`, `dom_text`, ...). */
+  /**
+   * Host-recorded call channel: only `isolated_binding` (default nonce) or `isolated_short_binding` (the run's
+   * collision-checked 2-char alias; compact host-minted nonce only) can confirm (not `dialog`, `console`, ...).
+   */
   readonly context: string
   readonly bindingInvoked: boolean
   readonly navigationId: string
@@ -57,7 +66,15 @@ export interface BrowserExecInput {
   readonly vulnClass: string
   readonly runId: string
   readonly targetOrigin: string
-  readonly sinkNonce: { readonly runId: string; readonly nonce: string }
+  readonly sinkNonce: {
+    readonly runId: string
+    readonly nonce: string
+    /**
+     * Host-attested: the run's host mint ledger minted this exact nonce (never caller-chosen). Required `true` for a
+     * compact nonce; absent / `false` keeps the default `NONCE_MIN_CHARS` floor.
+     */
+    readonly mintedByHost?: boolean
+  }
   readonly probe: BrowserNavigation
   readonly cleanTwin?: BrowserNavigation | null
   readonly write?: BrowserWriteStep | null
@@ -109,6 +126,11 @@ const NONCE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123
 const NONCE_MIN_CHARS = 22
 const NONCE_MAX_CHARS = 128 // stay under MAX_FIELD_CHARS
 const NONCE_MIN_DISTINCT = 10
+/** Compact host-minted nonce floor: 12 base64url chars = 72 bits. */
+const NONCE_COMPACT_MIN_CHARS = 12
+const NONCE_COMPACT_MIN_DISTINCT = 8
+const DEFAULT_CHANNEL = 'isolated_binding'
+const COMPACT_CHANNEL = 'isolated_short_binding'
 const MAX_WITNESSES = 64
 const MAX_FIELD_CHARS = 2048
 
@@ -152,10 +174,15 @@ const okText = (v: unknown): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= MAX_FIELD_CHARS
 const okMs = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 
-function nonceStrong(nonce: string): boolean {
-  if (nonce.length < NONCE_MIN_CHARS || nonce.length > NONCE_MAX_CHARS) return false
-  for (const ch of nonce) if (!NONCE_ALPHABET.includes(ch)) return false
-  return new Set(nonce).size >= NONCE_MIN_DISTINCT
+/** `default` = the unchanged >= 22-char floor; `compact` = 12..21 chars (needs host mint + short channel). */
+type NonceTier = 'default' | 'compact' | 'weak'
+
+function nonceTier(nonce: string): NonceTier {
+  if (nonce.length < NONCE_COMPACT_MIN_CHARS || nonce.length > NONCE_MAX_CHARS) return 'weak'
+  for (const ch of nonce) if (!NONCE_ALPHABET.includes(ch)) return 'weak'
+  const distinct = new Set(nonce).size
+  if (nonce.length >= NONCE_MIN_CHARS) return distinct >= NONCE_MIN_DISTINCT ? 'default' : 'weak'
+  return distinct >= NONCE_COMPACT_MIN_DISTINCT ? 'compact' : 'weak'
 }
 
 function navShapeOk(n: BrowserNavigation | null | undefined): n is BrowserNavigation {
@@ -183,9 +210,9 @@ function witnessStage(
   nav: BrowserNavigation,
   nonce: string,
   origin: string,
+  channel: string,
 ): BrowserExecReasonCode {
-  if (!w || typeof w !== 'object' || w.context !== 'isolated_binding')
-    return 'xss_not_isolated_binding'
+  if (!w || typeof w !== 'object' || w.context !== channel) return 'xss_not_isolated_binding'
   if (w.bindingInvoked !== true) return 'xss_binding_not_invoked'
   if (w.nonce !== nonce) return 'xss_nonce_mismatch'
   if (normalizeHttpOrigin(w.origin) !== origin) return 'xss_origin_mismatch'
@@ -271,8 +298,16 @@ export function evaluateBrowserExec(input: BrowserExecInput): BrowserExecVerdict
   }
   if (mint.runId !== input.runId)
     return verdict('xss_nonce_run_mismatch', 'sink nonce was minted for a different run')
-  if (!nonceStrong(mint.nonce))
+  const tier = nonceTier(mint.nonce)
+  if (tier === 'weak')
     return verdict('xss_weak_nonce', 'sink nonce is too short, low-entropy or outside base64url')
+  if (tier === 'compact' && mint.mintedByHost !== true) {
+    return verdict(
+      'xss_weak_nonce',
+      'compact sink nonce is not attested as host-minted for this run',
+    )
+  }
+  const channel = tier === 'compact' ? COMPACT_CHANNEL : DEFAULT_CHANNEL
   if (!navShapeOk(probe) || normalizeHttpOrigin(probe.origin) !== origin) {
     return verdict(
       'xss_malformed_input',
@@ -302,7 +337,10 @@ export function evaluateBrowserExec(input: BrowserExecInput): BrowserExecVerdict
   }
   let best = -1
   for (const w of probe.witnesses)
-    best = Math.max(best, WITNESS_STAGES.indexOf(witnessStage(w, probe, mint.nonce, origin)))
+    best = Math.max(
+      best,
+      WITNESS_STAGES.indexOf(witnessStage(w, probe, mint.nonce, origin, channel)),
+    )
   const code = WITNESS_STAGES[best] ?? 'xss_not_isolated_binding'
   if (code !== 'confirmed')
     return verdict(code, WITNESS_REASONS[code] ?? 'sink witness rejected', nav)

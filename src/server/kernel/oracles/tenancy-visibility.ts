@@ -624,9 +624,15 @@ export function isShareOrGrantFact(
   const strip = (k: string, v: unknown): boolean =>
     typeof v === 'string' && Boolean(dflt?.has(pk(k, v)))
   const fact = ownScopeCaps(
-    dflt?.size ? { ...f0, responseJson: stripWhere(f0.responseJson, strip) } : f0,
+    dflt?.size
+      ? {
+          ...f0,
+          requestJson: stripWhere(f0.requestJson, strip),
+          responseJson: stripWhere(f0.responseJson, strip),
+        }
+      : f0,
     scopes,
-  ) // C26
+  ) // C26 (unsent pairs: request strip is a no-op) + wire-control refuted pairs
   const pathPart = fact.pathAndQuery.split('?', 1)[0] ?? ''
   if (explicitFlag === true || isShareSegment(pathPart) || isShareSegment(fact.opId)) return true
   const cs = includeResponse && canary ? canaryScope(fact.responseJson, canary, victimId) : null
@@ -989,6 +995,14 @@ function responseScopeHasShare(scope: readonly unknown[], res: Nouns): boolean {
  * semantics here: the live-control gate cannot exclude a grant aimed at the probing tenant (pmr-6a621b81fdb4).
  */
 const defaultableKey = (k: string): boolean => visibilityKeyPolarity(k, undefined) === 'pos'
+/** Wire-control strippable pair: 'pos' key, enum value, never boolean text or a public-ish token. */
+export const wireRefutableVisibilityPair = (k: string, v: unknown): v is string =>
+  typeof v === 'string' &&
+  defaultableKey(k) &&
+  isEnumShaped(v) &&
+  !BOOLEAN_LIKE_TRUE.has(nk(v)) &&
+  !BOOLEAN_LIKE_FALSE.has(nk(v)) &&
+  !publicishScalar(v)
 /**
  * C26: enum pairs server-DEFAULTED on victim create (unsent); `null` unless share-free non-read create, anon
  * 401/403 + authed outsider denied on probe target (B10a), no anon/outsider success. Booleans kept.

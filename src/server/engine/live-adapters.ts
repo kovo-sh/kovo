@@ -13,6 +13,7 @@ import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
 import { resolvePoolMinContextWindow, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
+import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
@@ -80,6 +81,7 @@ import {
   type RunLlmBinding,
 } from './coding-swarm/seam-contracts.ts'
 import { swarmRunFailureSettlement, type SwarmRunFailureSettlement } from './coding-swarm/run-failure-settlement.ts'
+import type { RunHardStop } from './provider-stall-credit.ts'
 
 export {
   bootstrapV9Routes,
@@ -159,6 +161,19 @@ const LIVE_LLM_BINDING: LiveSeamLlmBinding = { kind: 'live' }
 type SeamEventSink = (kind: string, message: string, detail: Record<string, unknown>) => void
 
 /**
+ * An outer abort timer's wall-clock stop (`startedAtMs + maxDurationMs`) and the `computeV9DeadlineMs` wrap reserve
+ * kept inside it. Only the timer's owner (the arena cell, `armedCellConfig`) clamps the engine deadline under it; the
+ * live seam owns no such timer, so its stall-credited horizon never clamps here (its base deadline IS this ceiling).
+ * An unusable duration has no known wall clock beyond the deadline itself (zero reserve).
+ */
+export function computeV9RunHardStop(startedAtMs: number, maxDurationMs: number): RunHardStop {
+  const deadlineMs = computeV9DeadlineMs(startedAtMs, maxDurationMs)
+  const hardStopMs =
+    Number.isFinite(maxDurationMs) && maxDurationMs > 0 ? startedAtMs + maxDurationMs : deadlineMs
+  return { hardStopMs, wrapReserveMs: hardStopMs - deadlineMs }
+}
+
+/**
  * Build the live C17 Swarm execution seam over the shared `RunSession` (and its ONE `SessionStaticSurface`). `llm`
  * selects the seam's LLM port; every other host port (broker transport, kernel custody, fact log, shell pool, browser)
  * is identical across `live` and `disabled_no_llm`.
@@ -174,12 +189,16 @@ export function buildV9LiveSeam(
     try { host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail }) } catch { /* ignore */ }
   }
   // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
+  // No clamp here: the seam owns no outer abort timer (an arena cell clamps its engine config in `armedCellConfig`).
   const horizon = createStallCreditedRunTimeHorizon({ baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal })
   const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
   const recordedExchanges: RecordedRequestExchange[] = []
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
   const nonProbeArms = new Map<string, NonProbeArm>()
-  const hostMintLedger = seedHostMintLedgerFromGrant(grant.personas)
+  const { mints: hostMintLedger, dropped: droppedSeedMarkers } = seedHostMintLedgerFromGrant(grant.personas)
+  // Grant canary markers failing the host marker grammar are never seeded: surface them (persona + reason, no bytes).
+  if (droppedSeedMarkers.length > 0)
+    onEvent('v9.seed_marker.dropped', 'Grant canary markers failed host-marker attestation.', { droppedSeedMarkers })
   // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
   const factLog = createHostFactLog({ authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()) })
   const breaker = host.originBudgetBreaker
@@ -252,6 +271,7 @@ export function buildV9LiveSeam(
       workerShellPool,
       // DooD-aware worker scratch for the run-file viewer
       runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id, runtimeConfigEnv()),
+      externalReport: readExternalReportIntake(host.storage, run.id), // operator `--report`: staged on /kovo-shared
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),

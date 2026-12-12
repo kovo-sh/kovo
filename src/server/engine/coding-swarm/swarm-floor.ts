@@ -14,6 +14,7 @@
  *   copied table); `codingSwarmProofApiPreamble` appends the `kovo-run` verdict-channel section.
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
  */
+import { createHash } from 'node:crypto'
 import {
   isWireTimeout,
   type OriginBudgetDenialReason,
@@ -21,6 +22,7 @@ import {
 import { isLogoutPath } from '../../boundary/transport/session-destructive-path.ts'
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import { isRuntimeDeclaredSpecProbePath } from '../../discovery/providers/runtime-spec-discovery.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { KOVO_SDK_DIR, KOVO_SDK_DTS_FILE, KOVO_SDK_RECIPES_FILE } from './kovo-run-render.ts'
@@ -204,14 +206,20 @@ function classifyFloorThrow(err: unknown, stopRequested: boolean): FloorThrow | 
 
 /**
  * Parameter-free GET operations from the broker vault + host surface projection (static build assets excluded: a
- * bundle / font / image is never a differential target); the seed path when none remain.
+ * bundle / font / image is never a differential target; nor is a host spec-discovery probe location, whose recorded
+ * exchange reaches the wire templates even when the body was an HTML soft-404 rather than a spec document); the seed
+ * path when none remain.
  */
-function floorOps(rt: KovoScanRuntime, target: string): string[] {
+function floorOps(rt: KovoScanRuntime, target: string, counter: (name: string) => void): string[] {
   const paths = new Set<string>()
   const add = (method: string, pathTemplate: string) => {
     if (method.toUpperCase() !== 'GET' || pathTemplate.includes('{') || pathTemplate.includes(':'))
       return
     if (hasStaticAssetExtension(pathTemplate)) return
+    if (isRuntimeDeclaredSpecProbePath(pathTemplate)) {
+      counter('spec_probe_path_skipped')
+      return
+    }
     paths.add(pathTemplate)
   }
   for (const t of rt.vault.listTemplates()) add(t.method, t.pathTemplate)
@@ -253,14 +261,17 @@ export async function runSwarmDeterministicFloor(
     counter(`${stage}_error.${t.code}`)
     return false
   }
-  ops: for (const path of floorOps(rt, target)) {
+  ops: for (const path of floorOps(rt, target, counter)) {
     if (shouldStop()) {
       stoppedBy = 'operator_stop'
       counter('stopped')
       break
     }
     const opId = `GET ${path}`
-    const ok: { persona: string; authenticated: boolean; exchangeId: string }[] = []
+    const ok: { persona: string; authenticated: boolean; exchangeId: string; bodyHash: string }[] =
+      []
+    /** SHA-256 of every anonymous 2xx body: the reference a credentialed 2xx must differ from. */
+    const anonBodyHashes = new Set<string>()
     // A credentialed logout / signout GET revokes the persona's live session for the rest of the run: never sent.
     const sessionDestructive = isLogoutPath(path)
     for (const p of personas) {
@@ -279,13 +290,26 @@ export async function runSwarmDeterministicFloor(
       counter('sends')
       if (!tallyLedgerSend(ledger, p.id, res.status)) continue
       ledger.ok2xxOps.add(opId)
+      const bodyHash = createHash('sha256').update(res.body).digest('hex')
+      if (!p.authenticated) anonBodyHashes.add(bodyHash)
       const exchangeId = res.headers[EXCHANGE_ID_HEADER]
-      if (exchangeId) ok.push({ persona: p.id, authenticated: p.authenticated, exchangeId })
+      if (exchangeId)
+        ok.push({ persona: p.id, authenticated: p.authenticated, exchangeId, bodyHash })
       else counter('missing_exchange_id')
     }
     opsProbed += 1
     // Differential only: ≥2 personas reached the same operation and at least one was credentialed.
     if (ok.length < 2 || !ok.some(o => o.authenticated)) continue
+    // An anonymous 2xx whose body every credentialed 2xx repeats byte-for-byte (an HTTP-200 soft-404 / SPA catch-all
+    // shell) carries no credential-dependent state: the kernel can only reject it. An anonymous non-2xx (or no
+    // anonymous send) leaves the differential to the kernel unchanged.
+    if (
+      anonBodyHashes.size > 0 &&
+      !ok.some(o => o.authenticated && !anonBodyHashes.has(o.bodyHash))
+    ) {
+      counter('anon_body_identical_skipped')
+      continue
+    }
     proveCalls += 1
     let verdict: Awaited<ReturnType<KovoScanRuntime['kernel']['prove']>>
     try {

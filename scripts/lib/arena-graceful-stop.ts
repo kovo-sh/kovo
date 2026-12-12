@@ -31,6 +31,10 @@ import type {
   KovoScanRuntime,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../../src/server/core/budgets/run-safety-budgets-swarm.ts'
+import {
+  innerDeadlineCeilingMs,
+  type RunHardStop,
+} from '../../src/server/engine/provider-stall-credit.ts'
 import { ArenaUsageError } from './arena-cell-runtime.ts'
 import { hostCellStop, type CellHostStop } from './arena-host-coverage.ts'
 import {
@@ -412,6 +416,19 @@ export function raceCellStop<T>(
   })
 }
 
+/**
+ * An armed cell's engine-config deadline, read LIVE on every access: the engine's own (stall-credited, unclamped)
+ * deadline, never later than the cell's wall-clock stop minus the run's wrap reserve. The engine's `RunStopGate` then
+ * trips `deadline` and drains inside the reserve before the cell timer aborts the run as `upstream_aborted`.
+ */
+export function cellEngineDeadlineMs(
+  cellHardStop: RunHardStop,
+  engineDeadlineMs: number | undefined,
+): number {
+  const ceilingMs = innerDeadlineCeilingMs(cellHardStop)
+  return engineDeadlineMs === undefined ? ceilingMs : Math.min(ceilingMs, engineDeadlineMs)
+}
+
 /** Per-cell stop: aborted by the cell's wall-clock deadline or by a race-level signal. */
 export interface ArenaCellStop {
   /** `KovoEngineConfig` stop fields: the cell abort signal and its absolute deadline (epoch ms, when armed). */
@@ -489,9 +506,12 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
       const onRace = (): void => stop('signal')
       if (race.signal.aborted) onRace()
       else race.signal.addEventListener('abort', onRace, { once: true })
+      // ONE hard-stop instant: the advertised `engineStop.deadlineMs` and the wall-clock timer read the same clock.
       const deadlineMs = timeoutSec === null ? undefined : Date.now() + timeoutSec * 1000
       const timer =
-        timeoutSec === null ? null : setTimeout(() => stop('wall_clock'), timeoutSec * 1000)
+        deadlineMs === undefined
+          ? null
+          : setTimeout(() => stop('wall_clock'), Math.max(0, deadlineMs - Date.now()))
       // Unref'd: a stranded cell is still caught by `settleOrStrand` on `beforeExit`, never masked by the deadline.
       timer?.unref()
       const label = `${step.engineId}@${step.target}`

@@ -291,6 +291,7 @@ describe('dirty resume worktree auto-checkpoint before localPinReason', () => {
       git: (cwd: string, args: string[]) => gitRes(cwd, args),
       excludes: [],
       claim: () => ({ claim: { stream: 'rs1', release() {} } }),
+      isDocsAuthor: () => false,
     }
     assert.deepEqual(
       rescueLib.checkpointDirtyResumes({ jobs: [job], pool: 'auto', dryRun: true }, ctx, deps),

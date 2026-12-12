@@ -27,6 +27,7 @@
 import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
 import { ADOPT_RESPONSE_SNIPPET_MAX_CHARS } from '../../core/budgets/run-safety-budgets-nonauthz.ts'
 import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -105,11 +106,18 @@ const KOVO_ADOPT_USAGE =
   "kovo.adopt(exchangeIdOrResponse, '/id' | '/data/0/id' | 'data.0.id', { from?: 'body' | 'location' }) -> string " +
   '(RFC 6901 pointer or dotted path, relative to the parsed JSON response root of a recorded authenticated tenant ' +
   "2xx response; from: 'location' reads the created-object Location of a 201 / 302 / 303 (a PRG 302 / 303 " +
-  "defaults to it): '/location/path/<i>' | '/location/query/<name>')"
+  "defaults to it): '/location/path/<i>' | '/location/query/<name>'); an HTML / text 2xx body: " +
+  "kovo.adopt(res, '<literal text right before the value>', { from: 'text', until: '<literal text right after>' })"
 /** Where `kovo.adopt` reads: the parsed JSON body, or the created-object `Location` header. */
 type ProveAdoptSource = 'body' | 'location'
+/** `kovo.adopt`'s parsed options: a structured source, or a literal text span of a 2xx (HTML / text) body. */
+type ProveAdoptOptions =
+  | { readonly kind: 'structured'; readonly from: ProveAdoptSource | undefined }
+  | { readonly kind: 'text'; readonly until: string }
 /** Seam Edge E4: a `kovo.adopt(..., { from: 'location' })` value read from a `201 Created` `Location`. */
 const ADOPT_LOCATION_201_COUNTER = 'prove.adopt.location_201'
+/** A `kovo.adopt(..., { from: 'text', until })` value read from a literal span of a 2xx (HTML / text) body. */
+const ADOPT_TEXT_SPAN_COUNTER = 'prove.adopt.text_span'
 
 /** A script-adopted target-generated value and the recorded exchange it came from. */
 export interface ProveAdoptedValue {
@@ -463,7 +471,7 @@ function responseContentType(ex: RecordedProveExchange): string {
 }
 
 /** Reason code of a `kovo.adopt` refusal whose source response is non-2xx or not JSON (status + preview facts). */
-const ADOPT_UNUSABLE_RESPONSE = 'adopt_unusable_response'
+const ADOPT_UNUSABLE_RESPONSE: ProveSandboxMisuseCode = 'adopt_unusable_response'
 
 /**
  * Structured facts of a response `kovo.adopt` cannot read: status, Content-Type, body length and a clipped preview
@@ -488,20 +496,28 @@ export interface ProveAdoptPorts {
   readonly onCounter: (name: string, delta: number) => void
 }
 
-/** `kovo.adopt`'s optional third argument: `{ from?: 'body' | 'location' }`; anything else fails closed. */
-function adoptSourceOf(raw: unknown): ProveAdoptSource | undefined {
-  if (raw === undefined) return undefined
-  const extra = isPlainObject(raw) ? Object.keys(raw).filter(k => k !== 'from') : []
+/**
+ * `kovo.adopt`'s optional third argument: `{ from?: 'body' | 'location' }`, or `{ from: 'text', until }` (a non-empty
+ * literal end delimiter); anything else fails closed.
+ */
+function adoptOptionsOf(raw: unknown): ProveAdoptOptions {
+  if (raw === undefined) return { kind: 'structured', from: undefined }
   const from = isPlainObject(raw) ? raw['from'] : null
+  const until = isPlainObject(raw) ? raw['until'] : undefined
+  const allowed = from === 'text' ? ['from', 'until'] : ['from']
+  const extra = isPlainObject(raw) ? Object.keys(raw).filter(k => !allowed.includes(k)) : []
+  if (extra.length === 0 && from === 'text' && typeof until === 'string' && until.length > 0)
+    return { kind: 'text', until }
   if (extra.length === 0 && (from === undefined || from === 'body' || from === 'location'))
-    return from as ProveAdoptSource | undefined
+    return { kind: 'structured', from: from as ProveAdoptSource | undefined }
   const got = isPlainObject(raw)
     ? `keys [${Object.keys(raw).join(', ')}], from ${typeof from === 'string' ? `'${from}'` : typeof from}`
     : raw === null
       ? 'null'
       : typeof raw
   throw new ProveSandboxApiMisuseError(
-    `kovo.adopt: options must be { from?: 'body' | 'location' } (got ${got})`,
+    `kovo.adopt: options must be { from?: 'body' | 'location' } or { from: 'text', until: '<non-empty text>' } ` +
+      `(got ${got})`,
     KOVO_ADOPT_USAGE,
   )
 }
@@ -539,12 +555,20 @@ function adoptDocumentOf(
 }
 
 /**
+ * `kovo.adopt` refusal guidance for a server-derived value carrying a minted handle (a slug the server built from a
+ * minted title): passing the handle cannot name that object, so the next step is a mint-free slug source or the id.
+ */
+const MINTED_DERIVED_VALUE_HINT =
+  'server-derived value embeds a minted handle; keep mints out of slug-source fields (title/name) or adopt /id'
+
+/**
  * `kovo.adopt(exchange, pointer, options)`: the scalar at `pointer` of a recorded authenticated, tenant-attributed
  * response of this round (its JSON body, or its created-object `Location` per {@link adoptDocumentOf}). A value
  * carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption never leaks a minted secret into
  * the script realm. Both refusals say what to do next: a response the host could not parse as structured JSON
  * reports its actual `Content-Type` (and a `201` `Location` it could adopt instead), and a minted value says to omit
- * `kovo.adopt` because the minted handle already names the object under host custody.
+ * `kovo.adopt` for the bare handle, or, for a server-derived value such as a `<id>-<slugified-title>` slug built from a
+ * minted title, to keep mints out of slug-source fields or adopt the id ({@link MINTED_DERIVED_VALUE_HINT}).
  */
 export function adoptRecordedValue(
   bindings: ProveRoundBindings,
@@ -557,7 +581,8 @@ export function adoptRecordedValue(
   const { carriesMintedSecret } = ports
   const id = exchangeIdOf(rawExchange, 'kovo.adopt', KOVO_ADOPT_USAGE)
   const ex = exchanges[indexOfRecorded(exchanges, id, 'kovo.adopt', KOVO_ADOPT_USAGE)]!
-  const from = adoptSourceOf(rawOptions)
+  const options = adoptOptionsOf(rawOptions)
+  const from = options.kind === 'structured' ? options.from : 'body'
   // Prove mode never follows redirects: a PRG 302 / 303 or a header-only 201 names its object in its `Location`.
   const located = adoptDocumentOf(ex, from, carriesMintedSecret)
   if (ex.credentialFingerprint === null || !isNamedTenant(ex.actorTenant)) {
@@ -565,6 +590,13 @@ export function adoptRecordedValue(
       `kovo.adopt: ${id} was not sent by an authenticated persona with a configured tenant`,
       KOVO_ADOPT_USAGE,
     )
+  }
+  if (options.kind === 'text') {
+    const value = textSpanValue(ex, rawPointer, options.until, carriesMintedSecret)
+    refuseMintedAdopt(value, rawPointer, id, carriesMintedSecret)
+    ports.onCounter(ADOPT_TEXT_SPAN_COUNTER, 1)
+    bindings.adopted.push({ value, exchangeId: id, pointer: rawPointer as string })
+    return value
   }
   if (typeof rawPointer !== 'string') {
     throw new ProveSandboxApiMisuseError(
@@ -599,14 +631,71 @@ export function adoptRecordedValue(
       KOVO_ADOPT_USAGE,
     )
   }
-  if (carriesMintedSecret(value)) {
-    throw new ProveSandboxApiMisuseError(
-      `kovo.adopt: ${rawPointer} of ${id} reflects a host-minted value; omit kovo.adopt here — the minted ` +
-        'handle already names this object and carries host custody, so pass the handle itself',
-      KOVO_ADOPT_USAGE,
-    )
-  }
+  refuseMintedAdopt(value, rawPointer, id, carriesMintedSecret)
   if (located !== null && ex.status === 201) ports.onCounter(ADOPT_LOCATION_201_COUNTER, 1)
   bindings.adopted.push({ value, exchangeId: id, pointer: rawPointer })
+  return value
+}
+
+/** Custody refusal shared by every `kovo.adopt` source: an adopted value never carries a host-minted plaintext. */
+function refuseMintedAdopt(
+  value: string,
+  rawPointer: unknown,
+  id: string,
+  carriesMintedSecret: (text: string) => boolean,
+): void {
+  if (!carriesMintedSecret(value)) return
+  throw new ProveSandboxApiMisuseError(
+    `kovo.adopt: ${String(rawPointer)} of ${id} reflects a host-minted value; omit kovo.adopt when it is the bare ` +
+      'minted handle (the minted handle already names this object and carries host custody). Otherwise it is a ' +
+      `${MINTED_DERIVED_VALUE_HINT}`,
+    KOVO_ADOPT_USAGE,
+  )
+}
+
+/** Characters a single adopted HTML text / attribute value never spans (a wider span crossed markup or lines). */
+const TEXT_SPAN_BREAKS = ['<', '>', '\n', '\r'] as const
+
+/**
+ * `{ from: 'text', until }`: the trimmed value between the ONE occurrence of the literal `before` text (the pointer
+ * argument) and the next literal `until` in the recorded 2xx body — an HTML text node (`<td class="id">`, `</td>`)
+ * or attribute (`data-id="`, `"`), with no parser or selector heuristics. A prefix occurring more than once, a missing
+ * delimiter, or a span crossing markup / lines fails closed with what to tighten.
+ */
+function textSpanValue(
+  ex: RecordedProveExchange,
+  before: unknown,
+  until: string,
+  carriesMintedSecret: (text: string) => boolean,
+): string {
+  const usage = (msg: string): ProveSandboxApiMisuseError =>
+    new ProveSandboxApiMisuseError(`kovo.adopt: ${msg}`, KOVO_ADOPT_USAGE)
+  if (typeof before !== 'string' || before.length === 0)
+    throw usage(
+      "{ from: 'text' } needs the pointer argument to be the non-empty literal text right before the value",
+    )
+  const body = ex.responseBody
+  const at = body.indexOf(before)
+  if (at < 0) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.adopt: the text before the value does not occur in ${ex.exchangeId} ` +
+        `[${unusableResponseFacts(ex, carriesMintedSecret)}]`,
+      KOVO_ADOPT_USAGE,
+      ADOPT_UNUSABLE_RESPONSE,
+    )
+  }
+  if (body.indexOf(before, at + 1) >= 0)
+    throw usage(
+      `the text before the value occurs more than once in ${ex.exchangeId}; lengthen it to name one value`,
+    )
+  const start = at + before.length
+  const end = body.indexOf(until, start)
+  if (end < 0)
+    throw usage(`until does not occur after the text before the value in ${ex.exchangeId}`)
+  const value = body.slice(start, end).trim()
+  if (value.length === 0 || TEXT_SPAN_BREAKS.some(c => value.includes(c)))
+    throw usage(
+      `the span in ${ex.exchangeId} is empty or crosses markup / lines; tighten before / until`,
+    )
   return value
 }

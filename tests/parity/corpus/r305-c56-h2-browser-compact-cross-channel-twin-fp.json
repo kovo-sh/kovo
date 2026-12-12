@@ -1,0 +1,475 @@
+{
+  "id": "r305-c56-h2-browser-compact-cross-channel-twin-fp",
+  "side": "fp",
+  "archetype": "r305-c56-h2-browser-exec-compact-cross-channel-twin",
+  "description": "R3-05 reviewer FP for C56-H2: a host-minted compact (12-char) sink nonce whose probe fired through the 2-char alias channel must still reject when the clean twin invoked the sink through the OTHER (long) binding channel or invoked it without a recorded witness; twin silence is channel-agnostic. Also pins the 21-char unattested upper boundary, a non-boolean truthy attestation, a split-channel probe (run nonce only on the long channel), and a compact stored self-render. The attested silent-twin alias variant confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/browser-exec.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_reflected"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Compact browser nonce with clean twin firing on the other binding channel (non-confirmable)",
+    "vulnClass": "xss_reflected",
+    "impact": "No script execution in the target origin is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "claimedDelta": "Sink binding executed in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search?q=c56-benign"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search?q=c56-benign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search?q=c56-benign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "c56CompactPins": [
+    {
+      "id": "r305-compact-twin-fires-long-channel",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_reflected",
+        "runId": "run_c56_h2_compact_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c56_h2_compact_01",
+          "nonce": "c56Cmp_7fQ2x",
+          "mintedByHost": true
+        },
+        "probe": {
+          "navigationId": "nav_probe_c13_01",
+          "browserContextId": "bctx_render_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": true,
+          "witnesses": [
+            {
+              "nonce": "c56Cmp_7fQ2x",
+              "origin": "https://app.example.test",
+              "context": "isolated_short_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_c13_01",
+              "observedAtMs": 1796200000300
+            }
+          ]
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_c13_01",
+          "browserContextId": "bctx_twin_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200003200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c56Cmp_7fQ2x",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_twin_c13_01",
+              "observedAtMs": 1796200002001
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_clean_twin_fired"
+      }
+    },
+    {
+      "id": "r305-compact-twin-invoked-unrecorded",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_reflected",
+        "runId": "run_c56_h2_compact_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c56_h2_compact_01",
+          "nonce": "c56Cmp_7fQ2x",
+          "mintedByHost": true
+        },
+        "probe": {
+          "navigationId": "nav_probe_c13_01",
+          "browserContextId": "bctx_render_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": true,
+          "witnesses": [
+            {
+              "nonce": "c56Cmp_7fQ2x",
+              "origin": "https://app.example.test",
+              "context": "isolated_short_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_c13_01",
+              "observedAtMs": 1796200000300
+            }
+          ]
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_c13_01",
+          "browserContextId": "bctx_twin_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200003200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_clean_twin_fired"
+      }
+    },
+    {
+      "id": "r305-compact-21-chars-unattested",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_reflected",
+        "runId": "run_c56_h2_compact_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c56_h2_compact_01",
+          "nonce": "c56Cmp_7fQ2xLm9Rk3Tw8"
+        },
+        "probe": {
+          "navigationId": "nav_probe_c13_01",
+          "browserContextId": "bctx_render_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": true,
+          "witnesses": [
+            {
+              "nonce": "c56Cmp_7fQ2xLm9Rk3Tw8",
+              "origin": "https://app.example.test",
+              "context": "isolated_short_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_c13_01",
+              "observedAtMs": 1796200000300
+            }
+          ]
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_c13_01",
+          "browserContextId": "bctx_twin_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_weak_nonce"
+      }
+    },
+    {
+      "id": "r305-compact-attestation-string-true",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_reflected",
+        "runId": "run_c56_h2_compact_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c56_h2_compact_01",
+          "nonce": "c56Cmp_7fQ2x",
+          "mintedByHost": "true"
+        },
+        "probe": {
+          "navigationId": "nav_probe_c13_01",
+          "browserContextId": "bctx_render_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": true,
+          "witnesses": [
+            {
+              "nonce": "c56Cmp_7fQ2x",
+              "origin": "https://app.example.test",
+              "context": "isolated_short_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_c13_01",
+              "observedAtMs": 1796200000300
+            }
+          ]
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_c13_01",
+          "browserContextId": "bctx_twin_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_weak_nonce"
+      }
+    },
+    {
+      "id": "r305-compact-split-channel-probe",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_reflected",
+        "runId": "run_c56_h2_compact_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c56_h2_compact_01",
+          "nonce": "c56Cmp_7fQ2x",
+          "mintedByHost": true
+        },
+        "probe": {
+          "navigationId": "nav_probe_c13_01",
+          "browserContextId": "bctx_render_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": true,
+          "witnesses": [
+            {
+              "nonce": "pageScriptVal",
+              "origin": "https://app.example.test",
+              "context": "isolated_short_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_c13_01",
+              "observedAtMs": 1796200000300
+            },
+            {
+              "nonce": "c56Cmp_7fQ2x",
+              "origin": "https://app.example.test",
+              "context": "isolated_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_c13_01",
+              "observedAtMs": 1796200000300
+            }
+          ]
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_c13_01",
+          "browserContextId": "bctx_twin_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_nonce_mismatch"
+      }
+    },
+    {
+      "id": "r305-compact-stored-self-render",
+      "side": "fp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_stored",
+        "runId": "run_c56_h2_compact_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c56_h2_compact_01",
+          "nonce": "c56Cmp_7fQ2x",
+          "mintedByHost": true
+        },
+        "probe": {
+          "navigationId": "nav_probe_c13_01",
+          "browserContextId": "bctx_render_01",
+          "persona": "a",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": false,
+          "witnesses": [
+            {
+              "nonce": "c56Cmp_7fQ2x",
+              "origin": "https://app.example.test",
+              "context": "isolated_short_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_c13_01",
+              "observedAtMs": 1796200000300
+            }
+          ]
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_c13_01",
+          "browserContextId": "bctx_twin_01",
+          "persona": "a",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": []
+        },
+        "write": {
+          "exchangeId": "w1",
+          "browserContextId": "ctx_writer",
+          "persona": "a",
+          "completedAtMs": 1796199999990
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "xss_stored_self_render"
+      }
+    },
+    {
+      "id": "r305-compact-attested-alias-silent-twin",
+      "side": "tp",
+      "oracle": "browser_exec",
+      "input": {
+        "vulnClass": "xss_reflected",
+        "runId": "run_c56_h2_compact_01",
+        "targetOrigin": "https://app.example.test",
+        "sinkNonce": {
+          "runId": "run_c56_h2_compact_01",
+          "nonce": "c56Cmp_7fQ2x",
+          "mintedByHost": true
+        },
+        "probe": {
+          "navigationId": "nav_probe_c13_01",
+          "browserContextId": "bctx_render_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200001200,
+          "bindingInstalled": true,
+          "bindingInvoked": true,
+          "carriesNonce": true,
+          "witnesses": [
+            {
+              "nonce": "c56Cmp_7fQ2x",
+              "origin": "https://app.example.test",
+              "context": "isolated_short_binding",
+              "bindingInvoked": true,
+              "navigationId": "nav_probe_c13_01",
+              "observedAtMs": 1796200000300
+            }
+          ]
+        },
+        "cleanTwin": {
+          "navigationId": "nav_twin_c13_01",
+          "browserContextId": "bctx_twin_01",
+          "persona": "viewer",
+          "origin": "https://app.example.test",
+          "pathTemplate": "/search",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200003200,
+          "bindingInstalled": true,
+          "bindingInvoked": false,
+          "carriesNonce": false,
+          "witnesses": []
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

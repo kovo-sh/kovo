@@ -145,5 +145,11 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
   const records = [...byKey.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .map(([, r]) => r)
-  return { records, filesScanned: input.files.length, truncated, diagnostics: { parseFailures } }
+  return {
+    records,
+    filesScanned: input.files.length,
+    truncated,
+    diagnostics: { parseFailures },
+    coverage: input.coverage,
+  }
 }

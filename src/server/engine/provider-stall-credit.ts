@@ -10,6 +10,10 @@
  * Parallel hunters stall on the same outage concurrently, so the credit is the wall-clock UNION of discarded attempt
  * intervals (an O(1) watermark: an interval only contributes the part past the latest credited end), never their sum.
  * A run whose providers never stall credits exactly 0 ms.
+ *
+ * The ledger never clamps against a wall clock it does not own: the base deadline already sits one wrap reserve inside
+ * `startedAt + maxDurationMs`, so clamping there would withhold every credit. Only the owner of an outer abort timer
+ * (the arena cell's `--timeout-sec` stop, `armedCellConfig`) clamps the ENGINE's deadline inside its `RunHardStop`.
  */
 import { resolveProviderStallCreditCeilingMs } from '../run-safety-budgets.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
@@ -23,6 +27,16 @@ export interface DiscardedProviderAttempt {
   readonly startedAtMs: number
   readonly endedAtMs: number
 }
+
+/** An outer abort timer's wall-clock stop and the wrap reserve the engine keeps inside it (epoch / duration ms). */
+export interface RunHardStop {
+  readonly hardStopMs: number
+  readonly wrapReserveMs: number
+}
+
+/** The latest inner (engine) deadline a hard stop admits: `hardStopMs - wrapReserveMs`. */
+export const innerDeadlineCeilingMs = (stop: RunHardStop): number =>
+  stop.hardStopMs - stop.wrapReserveMs
 
 export interface ProviderStallCreditGrant {
   /** Wall clock the attempt was discarded after (`endedAtMs - startedAtMs`). */

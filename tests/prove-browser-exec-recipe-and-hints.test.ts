@@ -71,6 +71,7 @@ function silentVisit(state: RoundState, roleTag: string, nonce: string, path: st
     callback: null,
     callbackCount: 0,
     rejectedAttempts: 0,
+    shortAlias: { status: 'unattached' },
     startedAtMs,
     endedAtMs: startedAtMs + 1,
     priorExchangeCount: 0,

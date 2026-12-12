@@ -118,7 +118,8 @@ function sameObjectAnonControl(w: BoundaryWitnessInput): string | null {
       !bindEvidence([operationRequirement(pf, af)]).bound
     )
       continue
-    if (af.transport === 'graphql' && gqlPartialSurvivingData(af.responseJson) !== null) continue
+    if (af.transport === 'graphql' && gqlPartialSurvivingData(af.responseJson, 'control') !== null)
+      continue
     const denied = isBaseline
       ? isHttpAuthDenied(af.status) || isAuthDenied(af)
       : isDeniedOrNotFoundFact(af)

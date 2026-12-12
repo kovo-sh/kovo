@@ -312,6 +312,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     listTemplates: vault.listTemplates,
     rolePairs: () => seam.swarmRuntime?.liveRoleDenialLedger?.pairs() ?? [],
     bump: st.bump,
+    externalReport: seam.swarmRuntime?.externalReport ?? null, // operator `--report` (never benchmark-eligible)
   })
   const workspace = bindSeamWorkspace(
     st,

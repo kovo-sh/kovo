@@ -2,11 +2,18 @@ import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { LabContainerStore } from '../sandbox/container-supervisor.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts'
 import type { Store } from '../../store.ts'
+import type { PersonaAuthKind, PersonaPrivilege } from '../../../domain.ts'
 
+/**
+ * One persona a lab seed command provisioned. `tenantRef` / `privilege` are attested by the seed recipe; `null` means
+ * the recipe did not attest them (the persona is then counted as unattributed, never assigned a synthetic tenant).
+ */
 export interface SeededPersonaSummary {
   handle: string
   roleLabel: string
-  authKind: 'cookie' | 'bearer' | 'header'
+  authKind: PersonaAuthKind
+  tenantRef: string | null
+  privilege: PersonaPrivilege | null
   headerName?: string
   personaId?: string
 }

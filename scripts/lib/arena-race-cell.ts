@@ -30,10 +30,12 @@ import {
 import { normalizePersonaExtraHeaders } from '../../src/server/boundary/custody/persona-extra-headers.ts'
 import type {
   KovoEngine,
+  KovoEngineConfig,
   KovoEngineResult,
   RuntimeWireTemplate,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { SeamCodingSwarmRuntime } from '../../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import { computeV9RunHardStop } from '../../src/server/engine/live-adapters.ts'
 import {
   createSwarmRoleMeter,
   type SwarmRoleCost,
@@ -66,6 +68,7 @@ import {
   UNREPORTED_STOP_REASON,
 } from './arena-fairness.ts'
 import {
+  cellEngineDeadlineMs,
   persistedCellConfirmations,
   runCellTeardown,
   settleOrStrand,
@@ -348,6 +351,35 @@ export function arenaCellHorizonMs(
   }).ms
 }
 
+/**
+ * The engine config of an armed cell. Never a spread: the seam's `cfg.deadlineMs` is the stall-credited horizon's LIVE
+ * read, so every member is copied by property descriptor and the deadline stays a getter, clamped inside the cell's
+ * wall-clock stop minus the run's wrap reserve (`cellEngineDeadlineMs`) — one clock for the engine and the cell stop.
+ */
+export function armedCellConfig(
+  cfg: KovoEngineConfig,
+  stop: Pick<ArenaCellStop, 'engineStop'>,
+  horizonMs: number,
+): KovoEngineConfig {
+  const { deadlineMs: hardStopMs, signal } = stop.engineStop
+  const merged = cfg.signal ? AbortSignal.any([cfg.signal, signal]) : signal
+  const cellHardStop =
+    hardStopMs === undefined ? null : computeV9RunHardStop(hardStopMs - horizonMs, horizonMs)
+  return Object.defineProperties({} as KovoEngineConfig, {
+    ...Object.getOwnPropertyDescriptors(cfg),
+    signal: { value: merged, enumerable: true, configurable: true, writable: true },
+    ...(cellHardStop === null
+      ? {}
+      : {
+          deadlineMs: {
+            enumerable: true,
+            configurable: true,
+            get: () => cellEngineDeadlineMs(cellHardStop, cfg.deadlineMs),
+          },
+        }),
+  })
+}
+
 /** The cell's mounted-lab sentinel port for its primary origin, from the startup-loaded multi-origin map. */
 export function arenaCellFsSentinel(map: LabFsSentinelMap, url: string) {
   const resolved = resolveLabFsSentinelForOrigins(map, [url])
@@ -465,18 +497,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
       run: async (rt, cfg) => {
         const stop = cellStop
         if (stop === null) throw new Error(`${cellId}: runCell did not apply the observe hook`)
-        const { deadlineMs } = stop.engineStop
-        const work = stop.run(
-          input.engine.run(rt, {
-            ...cfg,
-            signal: cfg.signal
-              ? AbortSignal.any([cfg.signal, stop.engineStop.signal])
-              : stop.engineStop.signal,
-            ...(deadlineMs !== undefined
-              ? { deadlineMs: Math.min(deadlineMs, cfg.deadlineMs ?? deadlineMs) }
-              : {}),
-          }),
-        )
+        const work = stop.run(input.engine.run(rt, armedCellConfig(cfg, stop, horizonMs)))
         const result = await settleOrStrand(work, `${cellId} engine run`)
         const counters = liveCounters()
         ran = { result, counters, stop: stop.hostStop(counters, step.budgetUsd) }
