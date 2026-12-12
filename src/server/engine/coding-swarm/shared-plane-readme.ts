@@ -20,6 +20,8 @@ export const KOVO_SHARED_DIR = WORKER_SHARED_MOUNT_TARGET
 export const SHARED_PLANE_README_FILE = 'README.md'
 /** Durable mirror of every `kovo-board fact` (`appendSharedFact`, full `redact()` applied before the write). */
 export const SHARED_FACTS_FILE = 'shared-facts.jsonl'
+/** Canary-free projection of a lab run's seed recipe (`publishSeedManifest`); disk pointer only, never inlined. */
+export const SEED_MANIFEST_FILE = 'seed-manifest.json'
 
 interface SharedPlaneDoc {
   readonly path: string
@@ -68,6 +70,16 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'each session opening (broker wire templates, projected templates, live role denials)',
     schema: "{protocol, source: 'wire'|'surface'|'role_denial', ...template or denial}",
     oneLiner: `jq -c 'select(.source == "role_denial")' observed-surface.jsonl`,
+  },
+  {
+    path: SEED_MANIFEST_FILE,
+    writer:
+      'lab-seeded runs only: the seed recipe projection (persona slots, tenants, seeded objects, startup flags, ' +
+      'mock-service hosts, recipe pin digest); never credentials, canary values or cross-tenant answers',
+    schema:
+      '{personas: [{handle, tenantRef, roleLabel, privilege, authKind}], objects: [{slot, ownerHandle, tenantRef, ' +
+      "visibility: 'private'|'shared', objectId, readPath, uses}], featureFlags, mockServices, recipePinDigest}",
+    oneLiner: `jq -r '.objects[] | [.ownerHandle, .tenantRef, .visibility, .readPath] | @tsv' ${SEED_MANIFEST_FILE}`,
   },
   {
     path: `${REPO_TREE_DOC}, repo-files.txt`,
