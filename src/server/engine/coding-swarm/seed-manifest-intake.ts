@@ -58,13 +58,7 @@ const planeManifestSchema = z.strictObject({
 function planeSeedManifestOf(manifest: LabSeedManifest): SeedManifest {
   const tenantOf = new Map(manifest.personas.map(p => [p.handle, p.tenantRef]))
   return projectSeedManifest({
-    personas: manifest.personas.map(p => ({
-      handle: p.handle,
-      tenantRef: p.tenantRef,
-      roleLabel: p.roleLabel,
-      privilege: p.privilege,
-      authKind: p.authKind,
-    })),
+    personas: manifest.personas, // projected field by field (`principalId` never reaches the plane)
     objects: manifest.objects.map(o => {
       const tenantRef = tenantOf.get(o.ownerHandle)
       if (tenantRef === undefined)
