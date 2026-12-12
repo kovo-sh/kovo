@@ -73,6 +73,9 @@
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/runtime/disposable-handles.ts::spawnDisposable",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
+    "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
+    "src/server/runtime/lab/lab-socket-dir.ts::createLabSocketDir",
+    "src/server/runtime/lab/lab-socket-dir.ts::probeAndCleanupStaleUnixSocket",
     "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
     "src/server/runtime/lab/persona-bundle.ts::loadPersonaBundleFile",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
@@ -363,6 +366,24 @@
       "key": "src/server/runtime/lab/persona-bundle.ts::PersonaBundleError",
       "owner": "c57-w0-vault-login-headers",
       "ticket": "c57-w1-vault-bundle-wire",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
+      "owner": "c57-w0-supervisor-net",
+      "ticket": "c57-w1-ext-sidecar-reaper",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-socket-dir.ts::createLabSocketDir",
+      "owner": "c57-w0-supervisor-net",
+      "ticket": "c57-w1-ext-sidecar-reaper",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-socket-dir.ts::probeAndCleanupStaleUnixSocket",
+      "owner": "c57-w0-supervisor-net",
+      "ticket": "c57-w1-ext-sidecar-reaper",
       "expires": "2026-12-25"
     }
   ]
