@@ -51,7 +51,7 @@ const VISIT_USAGE =
   "role ('probe' | 'control', needs attestationNonce) is the browser_exec settlement slot of the navigation"
 const SESSION_USAGE =
   "await kovo.browser.session(persona, url, [{ kind: 'fill' | 'selectOption', selector, value } | " +
-  "{ kind: 'click', selector } | { kind: 'waitForSelector', selector, timeoutMs? } | " +
+  "{ kind: 'click' | 'hover', selector } | { kind: 'waitForSelector', selector, timeoutMs? } | " +
   "{ kind: 'waitForXhr', urlPattern?, timeoutMs? } | { kind: 'navigate', url } | { kind: 'domSnapshot' }], " +
   `${VISIT_OPTS}?)`
 
@@ -177,6 +177,8 @@ function validateSteps(
     switch (s.kind) {
       case 'click':
         return { kind: 'click', selector: requiredString(s, 'selector', i, 'click') }
+      case 'hover':
+        return { kind: 'hover', selector: requiredString(s, 'selector', i, 'hover') }
       case 'fill':
       case 'selectOption': {
         const selector = requiredString(s, 'selector', i, s.kind)
@@ -212,7 +214,7 @@ function validateSteps(
         return { kind: 'domSnapshot' }
       default:
         return misuse(
-          `steps[${i}].kind must be fill, selectOption, click, waitForSelector, waitForXhr, navigate or domSnapshot`,
+          `steps[${i}].kind must be fill, selectOption, click, hover, waitForSelector, waitForXhr, navigate or domSnapshot`,
           SESSION_USAGE,
         )
     }

@@ -328,7 +328,7 @@ services:
       { label: 'cap_add', yaml: 'services:\n  app:\n    image: node:24\n    cap_add:\n      - SYS_ADMIN\n', pattern: /cap_add/i },
       { label: 'ports', yaml: 'services:\n  app:\n    image: node:24\n    ports:\n      - "8080:8080"\n', pattern: /ports/i },
       { label: 'host bind volume', yaml: 'services:\n  app:\n    image: node:24\n    volumes:\n      - /etc:/host-etc\n', pattern: /volume|bind/i },
-      { label: 'named volume', yaml: 'services:\n  app:\n    image: node:24\n    volumes:\n      - data:/var/lib/data\n', pattern: /volume/i },
+      { label: 'anonymous volume', yaml: 'services:\n  app:\n    image: node:24\n    volumes:\n      - /var/lib/data\n', pattern: /anonymous volumes/i },
       { label: 'root user', yaml: 'services:\n  app:\n    image: node:24\n    user: "0:0"\n', pattern: /root user/i },
       { label: 'env_file', yaml: 'services:\n  app:\n    image: node:24\n    env_file: .env\n', pattern: /env_file/i },
       { label: 'tmpfs overlay', yaml: 'services:\n  app:\n    image: node:24\n    tmpfs:\n      - /run\n', pattern: /tmpfs/i },

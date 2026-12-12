@@ -23,6 +23,7 @@ import {
   LabBootError,
   SAFE_SERVICE_NAME,
   assertSafeLabImageReference,
+  assertSafeLabNamedVolumeMount,
   composeHealthcheckToSpec,
   deriveHealthPathFromHealthcheck,
   parseLabByteSize,
@@ -31,6 +32,7 @@ import {
 import type {
   LabConfig,
   LabLoweringEvent,
+  LabNamedVolumeMount,
   LabPrimaryServiceBasis,
   LabServiceBuild,
   LabServiceMount,
@@ -496,13 +498,8 @@ function rejectRootUser(name: string, user: string | undefined): void {
 function lowerMounts(source: ComposeServiceSource, ctx: ComposeLoweringContext): LabServiceMount[] {
   const { name, config, normalized } = source
   const mounts: LabServiceMount[] = []
-  if (normalized.volumes.length > 0) {
-    if (ctx.kind === 'detached') {
-      throw new Error(
-        `Forbidden unsafe compose volume directive rejected on lab service "${name}": host bind mounts and ` +
-          'volumes need a repo-rooted LabBootPlan; databases get a per-run writable overlay.',
-      )
-    }
+  // Detached contexts lower `volumes` via `lowerStackPrivateVolumes` (named volumes only; everything else fails closed).
+  if (normalized.volumes.length > 0 && ctx.kind === 'planned') {
     const rawVolumes = Array.isArray(config.volumes) ? config.volumes : []
     normalized.volumes.forEach((volume, index) => {
       mounts.push(lowerVolume(volume, rawVolumes[index], index, name, ctx))
@@ -548,6 +545,9 @@ export function lowerComposeServiceSource(
   if (config.env_file !== undefined) {
     requirePlan(ctx, name, 'env_file', 'pass environment values explicitly')
   }
+
+  // Detached (LabRunner) lowering admits stack-private named volumes; a plan lowers every mount via `lowerMounts`.
+  const namedVolumes = ctx.kind === 'detached' ? lowerStackPrivateVolumes(source) : []
 
   let build: LabServiceBuild | undefined
   if (ctx.kind === 'planned' && normalized.build) build = lowerBuild(source, ctx)
@@ -599,6 +599,7 @@ export function lowerComposeServiceSource(
     ...(env !== undefined ? { env } : {}),
     ...(normalized.dependsOn.length > 0 ? { dependsOn: normalized.dependsOn } : {}),
     ...(normalized.networkAliases.length > 0 ? { networkAliases: normalized.networkAliases } : {}),
+    ...(namedVolumes.length > 0 ? { namedVolumes } : {}),
   }
   const mounts = lowerMounts(source, ctx)
   if (ctx.kind === 'planned') {
@@ -609,6 +610,77 @@ export function lowerComposeServiceSource(
     applyResources(spec, lowerResources(source, ctx), name)
   }
   return spec
+}
+
+const VOLUME_MAPPING_LOWERED_KEYS: ReadonlySet<string> = new Set([
+  'type',
+  'source',
+  'target',
+  'read_only',
+])
+
+/**
+ * Lower compose `volumes:` to stack-private named volumes only. Host bind mounts, tmpfs overlays, anonymous volumes,
+ * and per-mount driver options (`volume.nocopy`, `bind.*`, `consistency`, SELinux `z` modes) fail closed, so no
+ * compose volume semantics are silently dropped. The lab never honours a top-level `external:` / `driver:` declaration:
+ * every name is provisioned as a fresh per-run labelled local volume and removed at teardown.
+ */
+function lowerStackPrivateVolumes(source: ComposeServiceSource): LabNamedVolumeMount[] {
+  const { name, config, normalized } = source
+  const rawEntries: unknown[] = Array.isArray(config.volumes) ? config.volumes : []
+  const mounts: LabNamedVolumeMount[] = []
+  normalized.volumes.forEach((volume, index) => {
+    const raw = rawEntries[index]
+    const reject = (reason: string): never => {
+      throw new Error(
+        `Forbidden unsafe compose volume directive "${volume.raw}" rejected on lab service "${name}": ${reason}.`,
+      )
+    }
+    if (volume.type !== 'volume')
+      reject('only stack-private named volumes are supported (no host bind mounts or tmpfs)')
+    if (volume.source === undefined || volume.target === undefined)
+      reject('anonymous volumes are not supported; declare a named volume')
+    if (typeof raw === 'string') {
+      const modes = raw.split(':').slice(2)
+      if (modes.length > 1 || modes.some(mode => mode !== 'ro' && mode !== 'rw'))
+        reject('only the "ro" / "rw" volume modes are supported')
+    } else if (raw && typeof raw === 'object') {
+      const extra = Object.keys(raw).filter(key => !VOLUME_MAPPING_LOWERED_KEYS.has(key))
+      if (extra.length > 0) reject(`unsupported volume options ${extra.join(', ')}`)
+    }
+    const mount = assertSafeLabNamedVolumeMount(
+      {
+        name: volume.source ?? '',
+        target: volume.target ?? '',
+        readOnly: volume.readOnly === true,
+      },
+      name,
+    )
+    if (mounts.some(existing => existing.target === mount.target))
+      reject(`duplicate volume target "${mount.target}"`)
+    mounts.push(mount)
+  })
+  return mounts
+}
+
+/**
+ * A compose named volume shared by two services would need one volume mounted into both; the lab provisions one
+ * volume per service mount, so a shared name fails closed instead of silently splitting the data.
+ */
+export function assertLabNamedVolumesUnshared(services: readonly LabServiceSpec[]): void {
+  const owners = new Map<string, string>()
+  for (const service of services) {
+    for (const mount of service.namedVolumes ?? []) {
+      const owner = owners.get(mount.name)
+      if (owner !== undefined && owner !== service.name) {
+        throw new Error(
+          `Unsupported shared compose volume "${mount.name}" on lab services "${owner}" and "${service.name}": ` +
+            'stack-private volumes are provisioned per service.',
+        )
+      }
+      owners.set(mount.name, service.name)
+    }
+  }
 }
 
 /** Sanitize-only entry point for callers without a boot plan (see `ComposeLoweringContext`). */

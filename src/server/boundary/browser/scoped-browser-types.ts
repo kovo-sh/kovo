@@ -52,6 +52,8 @@ export interface AssetOriginScope {
 export type BrowserInteractiveAction =
   | { type: 'fill'; selector: string; value: string }
   | { type: 'click'; selector: string }
+  /** Pointer hover (mouseover / pointerenter) over the element: reaches tooltip and hover-rendered DOM. */
+  | { type: 'hover'; selector: string }
   | { type: 'select_option'; selector: string; value: string }
   | { type: 'wait_for_selector'; selector: string; timeoutMs?: number }
   | { type: 'wait_for_xhr'; urlPattern?: string; timeoutMs?: number }
@@ -369,6 +371,7 @@ export interface PlaywrightPage {
   ): Promise<void>
   fill?(selector: string, value: string, options?: { timeout?: number }): Promise<void>
   click?(selector: string, options?: { timeout?: number }): Promise<void>
+  hover?(selector: string, options?: { timeout?: number }): Promise<void>
   selectOption?(selector: string, values: string, options?: { timeout?: number }): Promise<string[]>
   waitForSelector?(selector: string, options?: { timeout?: number }): Promise<unknown>
   /** Absent on structural fakes only: `set_input_files` then fails closed (no DOM-side fallback path). */

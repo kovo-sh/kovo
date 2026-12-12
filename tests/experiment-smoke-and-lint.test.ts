@@ -20,6 +20,7 @@ import type { ExperimentSmokeTelemetry } from '../scripts/experiment-smoke.ts'
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import { runCliMain } from './helpers/run-cli-main.ts'
 import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
+import { withEnv } from './helpers/with-env.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
@@ -497,21 +498,34 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     assert.ok(evaluateSmokeLiveness(telemetry).failedChecks.includes('process_clean_exit'))
   })
 
-  it('aborts the abandoned micro-run on timeout: runtime disposed, temp surface removed, no further traffic', async () => {
-    const surfaceDirs = (): Set<string> =>
-      new Set(readdirSync(tmpdir()).filter(n => n.startsWith('kovo-smoke-surface-')))
-    const before = surfaceDirs()
+  it('aborts the abandoned micro-run on timeout: runtime disposed, temp surface removed, no further traffic', async t => {
+    // A private TMPDIR: concurrent gate processes also create `kovo-smoke-surface-*` under the shared tmpdir.
+    const isolatedTmp = mkdtempSync(join(tmpdir(), 'kovo-smoke-abort-tmp-'))
+    tmpRoots.push(isolatedTmp)
+    using _env = withEnv({ TMPDIR: isolatedTmp })
+    const surfaceDirs = (): string[] =>
+      readdirSync(isolatedTmp).filter(n => n.startsWith('kovo-smoke-surface-'))
     const started = new Promise<void>(r => {
       markEngineStarted = r
     })
-    const run = runLiveSmoke(opts('smoke-probe-hang-after-contact', { windowMs: 1500 }))
+    // The first-contact window starts before cell setup, so a wall-clock window races setup under CPU
+    // contention (the engine never reaches contact and `started` never settles). Mocked timers make the
+    // window elapse exactly once, after first contact.
+    const windowMs = 1500
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const run = runLiveSmoke(opts('smoke-probe-hang-after-contact', { windowMs }))
     await started
+    t.mock.timers.tick(windowMs)
     const { telemetry, errors } = await run
+    t.mock.timers.reset()
     assert.equal(telemetry.exitCode, 124)
     assert.match(errors[0]!, /hang/)
     assert.equal(errors.length, 1, 'micro-run settles after abort')
-    const leaked = [...surfaceDirs()].filter(n => !before.has(n))
-    assert.deepEqual(leaked, [], 'microRun finally (dispose + temp cleanup) ran before return')
+    assert.deepEqual(
+      surfaceDirs(),
+      [],
+      'microRun finally (dispose + temp cleanup) ran before return',
+    )
     const hitsAtReturn = hits
     await assert.rejects(
       leakedRt!.broker.send('member', { method: 'GET', url: `${base}/api/items/1` }),

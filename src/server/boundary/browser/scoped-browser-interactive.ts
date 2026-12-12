@@ -1,8 +1,9 @@
 /**
  * In-page interaction for {@link ScopedBrowser} isolated visits and multi-step sessions (split from
- * `scoped-browser.ts`): the shared, still 100% broker-proxied interactive action runner (fill / click / select /
- * waits / navigate / DOM snapshot) driven by explicit browser actions.
+ * `scoped-browser.ts`): the shared, still 100% broker-proxied interactive action runner (fill / click / hover /
+ * select / waits / navigate / DOM snapshot) driven by explicit browser actions.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { runSetInputFilesAction } from './scoped-browser-file-inputs.ts'
@@ -30,6 +31,35 @@ export interface InteractiveActionContext {
 
 export interface InteractiveActionResults {
   actionResults: BrowserActionOutcome[]
+}
+
+/**
+ * Pointer hover over `selector`: Playwright's actionable `hover` (scroll into view + real pointer move) under the same
+ * `min(5s, remaining)` timeout as `click`; page shims without it dispatch the pointer/mouse enter + over sequence.
+ */
+async function runHoverAction(
+  page: PlaywrightPage,
+  selector: string,
+  remainingMs: number,
+): Promise<BrowserActionOutcome> {
+  if (typeof page.hover === 'function') {
+    await page.hover(selector, { timeout: Math.min(5_000, remainingMs) })
+  } else {
+    await page.evaluate(sel => {
+      const el = document.querySelector(sel)
+      if (!el) throw new Error(`Element not found: ${sel}`)
+      for (const [type, bubbles] of [
+        ['pointerover', true],
+        ['pointerenter', false],
+        ['mouseover', true],
+        ['mouseenter', false],
+        ['mousemove', true],
+      ] as const) {
+        el.dispatchEvent(new MouseEvent(type, { bubbles, cancelable: true, view: window }))
+      }
+    }, selector)
+  }
+  return { type: 'hover', ok: true, detail: `Hovered ${selector}` }
 }
 
 /** Resolve the first matching XHR (already observed, or the next one within `waitTimeout`), else `null`. */
@@ -104,6 +134,8 @@ export async function runInteractiveActions(
           }, action.selector)
         }
         actionResults.push({ type: 'click', ok: true, detail: `Clicked ${action.selector}` })
+      } else if (action.type === 'hover') {
+        actionResults.push(await runHoverAction(page, action.selector, remainingMs))
       } else if (action.type === 'select_option') {
         if (typeof page.selectOption === 'function') {
           await page.selectOption(action.selector, action.value, {
@@ -172,6 +204,8 @@ export async function runInteractiveActions(
         // Fail closed: the host-authored builtin inspectors are retired (no production producer). Probes read
         // the page through `dom_snapshot` and the visit report instead.
         throw new Error('evaluate_builtin is retired; use dom_snapshot or the visit report.')
+      } else {
+        assertNever(action, 'browser interactive action')
       }
     } catch (err) {
       actionResults.push({

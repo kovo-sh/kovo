@@ -316,6 +316,7 @@
     "src/server/evidence-provenance.ts": "kernel",
     "src/server/execution.ts": "orchestration",
     "src/server/github-auth.ts": "remediation",
+    "src/server/host-fact-evidence-view.ts": "kernel",
     "src/server/host-fact-log.ts": "kernel",
     "src/server/kill-switch.ts": "core",
     "src/server/lab-proxy.ts": "runtime",

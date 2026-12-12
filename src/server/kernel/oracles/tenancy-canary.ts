@@ -83,6 +83,7 @@ import {
 import { outsiderServedListing, scopesAudience } from './tenancy-control-audience.ts'
 import { baselineNotProber, verifyBaselineAttribution } from './tenancy-peer-binding.ts'
 import { hostMinted, victimIssuedHandle } from './tenancy-handle-veto.ts'
+import { assessDerivedCopy } from './tenancy-derived-copy.ts'
 import {
   baselineHostBound,
   baselineWindowOf,
@@ -112,7 +113,7 @@ export type TenancyCanaryExchange = WindowEvidenceExchange & {
   readonly factLogSeq?: number
 }
 export interface TenancyCanaryInput {
-  readonly mode: TenancyCanaryMode
+  readonly mode: TenancyCanaryMode | 'derived_copy' // C56-M7B: settled by `assessDerivedCopy`
   readonly victimCanary: string
   readonly mutationCanary?: string
   readonly secondaryFkField?: string
@@ -147,7 +148,7 @@ export interface TenancyCanaryEvidence {
 export interface TenancyCanaryVerdict {
   readonly confirmed: boolean
   readonly oracleId: 'tenancy_canary'
-  readonly mode: TenancyCanaryMode | 'unknown'
+  readonly mode: TenancyCanaryMode | 'derived_copy' | 'unknown'
   readonly transport: ProtocolTransport | 'unknown'
   readonly operationKey: string | null
   readonly rejectedBy: string | null
@@ -459,7 +460,8 @@ function findDeniedControl(
 }
 
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
-  const v = sanitizedSubsetVeto(input, canaryCore(input))
+  const dc = input?.mode === 'derived_copy' // C56-M7B: its own oracle, never canaryCore
+  const v = dc ? assessDerivedCopy(input) : sanitizedSubsetVeto(input, canaryCore(input))
   return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
 }
 function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {

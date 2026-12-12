@@ -733,12 +733,14 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
   const run = (env: ReturnType<typeof setup>, branches: string[], deps: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
     mb.runMergeBatch({ repo: env.repo, branches, base: 'main', remoteGate: 'off', stateDir: stateOf(env), ...extra },
       { kernelReview: () => ({ ok: true }), skipSync: true, gate: async () => ({ ok: true, host: 'mock' }), ...deps })
-  /** Wait for the detached review child's terminal ledger record (review_done / review_error). */
-  const settledLedger = async (stateDir: string) => {
+  /**
+   * Wait for the detached review child's terminal ledger record (review_done / review_error). The only clock is the
+   * test's own signal (the harness per-case budget): a fixed poll count raced the detached child under gate load.
+   */
+  const settledLedger = async (t: TestContext, stateDir: string) => {
     const file = join(stateDir, 'post-merge-reviews.jsonl')
     const read = () => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
-    for (let i = 0; i < 80 && !read().some((r) => r.kind === 'review_done' || r.kind === 'review_error'); i++)
-      await new Promise((r) => setTimeout(r, 50))
+    while (!read().some((r) => r.kind === 'review_done' || r.kind === 'review_error')) await delay(25, undefined, { signal: t.signal })
     return read()
   }
 
@@ -752,7 +754,8 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     const reviewer = installReviewerShims(env)
     const result = await spawnAsync(t, process.execPath,
       [MERGE_SCRIPT, 'feature', '--base', 'review-base', '--remote-gate', 'off', '--json'], {
-        cwd: env.repo, timeout: 5000,
+        // The harness case budget is the only clock: a fixed 5s timeout SIGTERMed a still-progressing child under load.
+        cwd: env.repo, signal: t.signal,
         env: { ...GIT_ENV, ...reviewer.env, STUB_MODE: 'pass', KOVO_TMPDIR: env.aux, KOVO_GATE_STATE_DIR: env.aux,
           KOVO_MERGE_BATCH_GATE_CMD: 'test -f src/a.ts', KOVO_NO_OPUS_REVIEW: '0', KOVO_REVIEW_QUEUE_FILE: env.queueFile,
           KOVO_GATE_CACHE_BYPASS: '1', KOVO_MERGE_AUTO_PUSH: '0', KOVO_MERGE_AUTO_SYNC_FARM: '0' },
@@ -762,7 +765,7 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     assert.deepEqual(summary.merged, ['feature'])
     assert.equal(env.git('rev-parse', 'review-base'), tip)
     assert.equal(summary.postMergeReview.started, true)
-    const ledger = await settledLedger(env.aux)
+    const ledger = await settledLedger(t, env.aux)
     assert.ok(ledger.some((r) => r.kind === 'review_done' && r.verdict === 'PASS'), JSON.stringify(ledger))
     const calls = reviewer.claudeCalls()
     assert.equal(calls.length, 1)
@@ -780,7 +783,7 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     assert.equal(s.gateCalls, 1)
     assert.equal(s.postMergeReview.started, true)
     assert.match(mb.formatTable(s), /post-merge review started rv-/)
-    const findings = (await settledLedger(stateOf(env))).filter((r) => r.kind === 'finding')
+    const findings = (await settledLedger(t, stateOf(env))).filter((r) => r.kind === 'finding')
     assert.deepEqual(findings.map((f) => [f.severity, f.ruleId, f.file, f.branch, f.status]), [['P0', 'R3', 'src/bad.ts', 'bad', 'open']])
     assert.equal(findings[0].proof, 'stub proof')
   })
@@ -795,7 +798,7 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     withStub(t, env2.stub, 'crash', join(env2.aux, 'calls.txt'))
     const s2 = await run(env2, ['c'])
     assert.deepEqual(s2.merged, ['c'])
-    const errors = (await settledLedger(stateOf(env2))).filter((r) => r.kind === 'review_error')
+    const errors = (await settledLedger(t, stateOf(env2))).filter((r) => r.kind === 'review_error')
     assert.equal(errors.length, 1)
     assert.match(errors[0].reason, /exit 3/)
   })

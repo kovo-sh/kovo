@@ -30,11 +30,12 @@ import { fileURLToPath } from 'node:url'
 import { selectMergeGateTests } from '../scripts/lib/gate-graph-select.mts'
 import {
   balanceShards,
+  balanceShardsByCapacity,
   harvestGateLogTimings,
   medianExpectedMs,
   readGateTimings,
 } from '../scripts/lib/gate-shard-balance.mts'
-import { defaultShardedGateDeps } from '../scripts/lib/remote-sharded-gate.mts'
+import { defaultShardedGateDeps, shardGateCmd } from '../scripts/lib/remote-sharded-gate.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const REPORT = join(ROOT, 'scripts/lib/gate-timing-report.mts')
@@ -405,6 +406,44 @@ test('worker-gate --shard k/K --shard-files runs exactly the coordinator-balance
   assert.doesNotMatch(argv, /--shard/, 'the shard never re-partitions with the checked-in seed')
   assert.match(argv, /--file tests\/a\.test\.ts --file tests\/b\.test\.ts|--files-from /)
   assert.match(res.output, /Fast-test summary \(0\.1s\): 2\/2 files passed/)
+
+  // Skewed node capacities (27 vs 1.2) over 3 uniform files: the low-capacity shard still gets a file, and the real
+  // coordinator command for it passes worker-gate's `--shard-files <csv>` parse (an empty list aborts the shard).
+  const skew = balanceShardsByCapacity(
+    ['tests/u0.test.ts', 'tests/u1.test.ts', 'tests/u2.test.ts'],
+    [27, 1.2],
+    new Map(),
+  )
+  const cmd = shardGateCmd('bash scripts/worker-gate.sh', '2/2', skew[1].files)
+  const low = await exec('bash', ['-c', cmd], repo, env)
+  assert.equal(low.status, 0, low.output)
+  assert.match(low.output, /worker-gate shard: 2\/2/)
+  assert.match(low.output, /Fast-test summary \(0\.1s\): 1\/1 files passed/)
+  assert.deepEqual(
+    skew.map(s => s.files.length),
+    [2, 1],
+    JSON.stringify(skew),
+  )
+})
+
+test('capacity LPT never leaves a shard empty when files >= shards, however skewed the capacities', () => {
+  const caps = [
+    [27, 1.2],
+    [100, 1, 1, 1],
+    [5, 0.01, 3],
+    [1, 1, 1, 1, 1],
+  ]
+  for (const c of caps) {
+    for (let n = c.length; n <= c.length + 6; n++) {
+      const files = Array.from({ length: n }, (_, i) => `tests/f${i}.test.ts`)
+      const shards = balanceShardsByCapacity(files, c, new Map([['tests/f0.test.ts', 90_000]]))
+      assert.ok(
+        shards.every(s => s.files.length > 0),
+        `caps=${JSON.stringify(c)} n=${n} -> ${JSON.stringify(shards.map(s => s.files.length))}`,
+      )
+      assert.deepEqual(shards.flatMap(s => s.files).sort(), [...files].sort())
+    }
+  }
 })
 
 test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -> exact cover; protected -> full; docs-only stays 1 node', async t => {
@@ -438,7 +477,7 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
     gateCmd: 'bash scripts/worker-gate.sh',
     timingsPath,
   }
-  const plan = await defaultShardedGateDeps().planShards(req, 2)
+  const plan = await defaultShardedGateDeps().planShards(req, [1, 1])
   assert.equal(plan.kind, 'planned', JSON.stringify(plan))
   if (plan.kind !== 'planned') return
   assert.deepEqual([plan.files, plan.total], [3, 7])
@@ -460,7 +499,7 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
   git('commit', '-qm', 'config')
   const full = await defaultShardedGateDeps().planShards(
     { ...req, baseSha: git('rev-parse', 'HEAD~1'), tipSha: git('rev-parse', 'HEAD') },
-    2,
+    [1, 1],
   )
   assert.equal(full.kind, 'planned', JSON.stringify(full))
   if (full.kind !== 'planned') return
@@ -473,7 +512,7 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
   git('commit', '-qm', 'docs only')
   const docs = await defaultShardedGateDeps().planShards(
     { ...req, baseSha: git('rev-parse', 'HEAD~1'), tipSha: git('rev-parse', 'HEAD') },
-    2,
+    [1, 1],
   )
   assert.equal(docs.kind, 'fallback', JSON.stringify(docs))
 })

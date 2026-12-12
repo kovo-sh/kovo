@@ -5,7 +5,7 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type { TenancyCanaryMode } from '../../kernel/index.ts'
+import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
@@ -39,6 +39,7 @@ import {
   settleTemporalSameSurface,
 } from './prove-temporal-revocation-settlement.ts'
 import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
+import { planDerivedCopySettlement, roundKernelView } from './prove-derived-copy-plan.ts'
 import { settleTimingDose } from './prove-timing-dose-settlement.ts'
 import {
   adoptedVictimBinding,
@@ -204,8 +205,9 @@ async function settleTenancy(
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const mode = (input.mode ?? 'read') as TenancyCanaryMode
-  if (mode === 'secondary_fk_write') return settleSecondaryFk(core, state, pathTemplate)
+  const mode = (input.mode ?? 'read') as TenancyCanaryInput['mode']
+  if (mode === 'secondary_fk_write' || mode === 'derived_copy')
+    return settleSecondaryFk(core, state, pathTemplate, mode)
   const seedMint = bindVictimCanary(state.canaries, state.exchanges)
   // Read: an owner-GET `kovo.adopt` binds the baseline id when the seed mint's create returned no bindable id.
   const adoptGet =
@@ -314,12 +316,7 @@ async function settleTenancy(
     normStr(peerAnchor.actorPersona) !== normStr(probe.actorPersona) &&
     assessPeerTier(peerAnchor.actorRole, probe.actorRole)
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
-  // C53 host stamps (fact-log seq + cookie-jar id) and BH95 host event order ride every round exchange the kernel reads.
-  const toKernel = (ex: RecordedRoundExchange) => ({
-    ...toTenancyExchange(ex),
-    ...roundExchangeStamps(core.evidence, ex),
-    ...roundHostOrder(state, ex.exchangeId),
-  })
+  const toKernel = roundKernelView(core.evidence, state) // C53 host stamps + BH95 host event order
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
   const quiesce = quiesceWindowOf(core, state, window, mode, 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary({
@@ -409,24 +406,27 @@ async function settleIntraTenantRbac(
   return settleProveIntraTenantRbac(deps, state.exchanges, input, pathTemplate, marker)
 }
 
-/** `secondary_fk_write`: explicit `kovo.bind` / `kovo.adopt` bindings resolved, then the untouched kernel judges. */
+/** `secondary_fk_write` (`kovo.bind` / `kovo.adopt`) / `derived_copy` (role tags) bound, then the untouched kernel judges. */
 async function settleSecondaryFk(
   core: ProveHostCore,
   state: RoundState,
   pathTemplate: string | undefined,
+  mode: 'secondary_fk_write' | 'derived_copy',
 ): Promise<RoundExecutionResult> {
-  const plan = planSecondaryFkSettlement({
-    exchanges: state.exchanges,
-    canaries: state.canaries,
-    adopted: state.bindings.adopted,
-    fkLeafPath: state.bindings.fkLeafPath,
-    onCounter: core.onCounter,
-  })
+  const plan =
+    mode === 'derived_copy'
+      ? planDerivedCopySettlement({ ...state, toKernel: roundKernelView(core.evidence, state) })
+      : planSecondaryFkSettlement({
+          exchanges: state.exchanges,
+          canaries: state.canaries,
+          adopted: state.bindings.adopted,
+          fkLeafPath: state.bindings.fkLeafPath,
+          onCounter: core.onCounter,
+        })
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
-  // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it. The kernel's
-  // same-operation anon control is post-probe only, so an earlier anon call never stands in for it.
+  // Canary-blank post-probe anon replay (the kernel's same-operation anon control; never a pre-probe anon call).
   await ensureAnonControl(core, state, plan.probe, { placement: 'after_probe', keepSecrets: [] })
-  const quiesce = quiesceWindowOf(core, state, plan.window, 'secondary_fk_write', 'tenancy')
+  const quiesce = quiesceWindowOf(core, state, plan.window, mode, 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary(
     plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce),
   )
