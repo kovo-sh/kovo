@@ -21,7 +21,12 @@ import {
   MAX_JSON_PARSE_CHARS,
 } from '../../protocol/operation-ir.ts'
 import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
-import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
+import {
+  baselineIdIneligibility,
+  isNamedTenant,
+  norm,
+} from '../inline/live-tenancy-baseline-helpers.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
 import { toTenancyExchange } from './prove-exchange-views.ts'
 import { originQuiesceInputOf, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
@@ -187,6 +192,37 @@ const isOwnerExchange = (ex: RecordedProveExchange, attackerTenant: string): boo
   ex.status >= 200 &&
   ex.status < 300
 
+/** Masked shape of an FK id (character class + length), never its value. */
+const fkIdShapeOf = (id: string): string =>
+  /^\d+$/.test(id) ? `digits(${id.length})` : `string(${id.length})`
+
+/**
+ * The victim FK id the bindings resolved is one the kernel's `isValidBaselineObjectId` (its own `baseline_id_invalid`
+ * gate) can never accept: settle that certain rejection before the kernel runs, naming the refusing rule
+ * (`baselineIdIneligibility`), the id's masked shape and the anchor step, so the next round changes the id source
+ * instead of re-sending the same binding. Settled as the inconclusive host code `fk_leaf_value_unanchored` (the leaf is
+ * not anchored to a kernel-eligible victim object), never the kernel's refuting `baseline_id_invalid`: a host pre-check
+ * never refutes the target.
+ */
+function ineligibleFkIdRejection(
+  victimFkId: string,
+  fkLeafPath: readonly string[],
+  exchanges: readonly RecordedProveExchange[],
+  anchor: RecordedProveExchange,
+): SecondaryFkBindingRejection {
+  const rule = baselineIdIneligibility(victimFkId) ?? 'numeric_id_ineligible'
+  return {
+    reasonCode: 'fk_leaf_value_unanchored',
+    hint:
+      `secondary_fk_id_ineligible: the victim FK id at fkLeafPath /${fkLeafPath.join('/')} ` +
+      `(${fkIdShapeOf(victimFkId)}, returned by #${exchanges.indexOf(anchor) + 1} ${anchor.actorPersona}) is ` +
+      `${rule}: the kernel binds a secondary FK only to a server-generated high-entropy id (an opaque / UUID-style ` +
+      'string, or an all-digit snowflake of >= 15 digits), so re-sending this binding settles the same ' +
+      'baseline_id_invalid (no binding of this id can confirm). Link a victim-tenant object whose id has that ' +
+      "shape instead (fkLeafPath on the probe body leaf referencing it, adopted from the owner's 2xx response).",
+  }
+}
+
 /** Resolve the explicit `secondary_fk_write` bindings into the kernel input, or a fail-closed rejection. */
 export function planSecondaryFkSettlement(args: {
   readonly exchanges: readonly RecordedProveExchange[]
@@ -263,6 +299,8 @@ export function planSecondaryFkSettlement(args: {
     }
   }
   const victimFkId = matches[0]!
+  if (!isValidBaselineObjectId(victimFkId))
+    return ineligibleFkIdRejection(victimFkId, fkLeafPath, exchanges, anchor)
   const mutationMint = bindMutationCanary(canaries, probe, anchor.actorTenant)
   const victimMint: HostCanaryMintRecord = {
     canary: victimFkId,

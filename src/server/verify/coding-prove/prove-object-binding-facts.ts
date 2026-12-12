@@ -1,13 +1,15 @@
 /**
  * Facts for a tenancy `victim_object_binding_missing` rejection (`layer: verify`): the kernel found no object id
- * around the canary in the anchor response. Pure selectors over host-recorded exchanges; facts only, never a binding —
- * the kernel's rejection stands.
+ * around the canary in the anchor response. Pure selectors over host-recorded exchanges covering every binding source
+ * the kernel's `createdObjectBinding` reads (JSON record, created `Location` / PRG redirect, HTML / non-JSON owner
+ * readback); facts only, never a binding — the kernel's rejection stands.
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { baselineIdKeyKind } from '../inline/live-tenancy-baseline-helpers.ts'
-import { jsonRootKeys } from './prove-explicit-bindings.ts'
+import { jsonRootKeys, responseContentType } from './prove-explicit-bindings.ts'
+import { createdLocationDocument } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx, pathSegmentsOf, stepOf } from './prove-request-targets.ts'
+import { decodedRequestOf, isHttp2xx, pathSegmentsOf, stepOf } from './prove-request-targets.ts'
 
 type RootScalar = { readonly key: string; readonly value: string | number }
 
@@ -61,6 +63,52 @@ export function anchorRootIdFacts(
 }
 
 /**
+ * Non-JSON binding facts of the anchor (empty for a JSON anchor with no created `Location` and no HTML readback):
+ * `anchorLocation` — the created-object `Location` of a `201` / PRG `302` / `303` anchor (path template, canary masked)
+ * and the probe segment its last path segment matches; `ownerHtmlReadback` — the latest owner (same persona + tenant)
+ * 2xx non-JSON read after the anchor and before the probe whose response returns the canary while its own request
+ * never carries it, with its Content-Type and path template (`none` when the anchor itself is non-JSON and no such read
+ * exists). Kernel binding paths these name: the created `Location` id and the owner readback of that object.
+ */
+export function anchorNonJsonBindingFacts(
+  exchanges: readonly RecordedProveExchange[],
+  anchor: RecordedProveExchange,
+  probe: RecordedProveExchange,
+  canary: string,
+): string {
+  const mask = (path: string) => normalizePathTemplate(path).split(canary).join('<victimCanary>')
+  const doc = createdLocationDocument(anchor)
+  const probeSegs = pathSegmentsOf(probe.path.split('?')[0] ?? '')
+  const tail = doc?.location.path.at(-1)
+  const tailAt = tail === undefined || tail.includes(canary) ? -1 : probeSegs.indexOf(tail)
+  const location = doc
+    ? ` anchorLocation=${mask(`/${doc.location.path.join('/')}`)} ` +
+      `probeAddressesLocationTail=${tailAt >= 0 ? `seg${tailAt}` : 'none'}`
+    : ''
+  const readback = exchanges.findLast(
+    e =>
+      e.seq > anchor.seq &&
+      e.seq < probe.seq &&
+      e.roleTag !== 'probe' &&
+      e.actorPersona === anchor.actorPersona &&
+      e.actorTenant === anchor.actorTenant &&
+      isHttp2xx(e.status) &&
+      e.responseJson === undefined &&
+      e.responseBody.includes(canary) &&
+      !e.pathAndQuery.includes(canary) &&
+      !(e.requestBody ?? '').includes(canary) &&
+      decodedRequestOf(e).isReadOperation,
+  )
+  const html = readback
+    ? ` ownerHtmlReadback=${stepOf(exchanges, readback)} ` +
+      `(content-type ${responseContentType(readback)}) path=${mask(readback.path)}`
+    : anchor.responseJson === undefined
+      ? ` anchorContentType=${responseContentType(anchor)} ownerHtmlReadback=none`
+      : ''
+  return `${location}${html}`
+}
+
+/**
  * Facts for a `victim_object_binding_missing` rejection: the anchor step, its response root keys, its id-keyed root
  * scalars and which anchor root value the probe path addressed (`anchorRootIdFacts`), whether it echoed the canary,
  * whether a minted seed shadowed recorded `kovo.adopt` calls, and the first recorded unauthenticated 2xx on the probe's
@@ -76,7 +124,8 @@ export function victimObjectBindingNote(
 ): string {
   const anchorFacts = anchor
     ? `anchor ${stepOf(exchanges, anchor)} seen:[${jsonRootKeys(anchor.responseJson).keys.join(', ')}] ` +
-      `echoedCanary=${anchor.responseBody.includes(canary)}${anchorRootIdFacts(anchor, probe, canary)}`
+      `echoedCanary=${anchor.responseBody.includes(canary)}${anchorRootIdFacts(anchor, probe, canary)}` +
+      anchorNonJsonBindingFacts(exchanges, anchor, probe, canary)
     : 'anchor: none recorded'
   const shadow =
     shadowedAdopts > 0
@@ -110,10 +159,13 @@ const ADOPT_SHADOWED_FIX =
  */
 const OBJECT_BINDING_REPAIRS: Readonly<Record<string, string>> = Object.freeze({
   victim_object_binding_missing:
-    "the kernel binds the victim object id from the role:'victimSetup' 2xx JSON response: the innermost object " +
-    'carrying the minted victimCanary must also carry its id; make that response return (or follow the create ' +
-    "with the owner's read returning) the created object with the canary and its id, and address that exact id " +
-    'in the probe path (victim_object_binding_facts above names the anchor root ids and what the probe addressed)',
+    "the kernel binds the victim object id from any one of: (1) the role:'victimSetup' 2xx JSON response: the " +
+    'innermost object carrying the minted victimCanary must also carry its id; (2) a created-object Location: a ' +
+    "201 or PRG 302 / 303 victimSetup whose Location names the new object's id, then the owner's later 2xx read " +
+    'of that Location (JSON record or HTML page) returning the canary; (3, read mode) an owner readback: a later 2xx read by ' +
+    "the victimSetup persona of the object's own page (HTML / non-JSON included) returning the canary without " +
+    'sending it. Then address that exact id in the probe path (victim_object_binding_facts above names the ' +
+    'anchor root ids, any anchorLocation / ownerHtmlReadback, and what the probe addressed)',
   missing_attacker_baseline_control:
     "add one role:'attackerBaseline' step: the attacker persona's own unfiltered 2xx read of the probe's parent " +
     'collection (the probe path without the victim object id, same headers / query shape as the probe), sent ' +

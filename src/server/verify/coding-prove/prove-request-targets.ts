@@ -242,9 +242,78 @@ export function tenancyAnchorFactsNote(
       norm(e.actorTenant) === norm(anchor?.actorTenant ?? null) &&
       e.responseBody.includes(canary),
   )
+  const repair =
+    code === 'probe_target_object_mismatch'
+      ? targetMismatchRepair(exchanges, anchor, probe, canary, boundObjectId)
+      : ''
   return (
     `\n${code}_facts: ${anchorStep} boundObjectId=${bound} anchorIdKeys=[${keys.join(', ')}] ` +
     `probe ${stepOf(exchanges, probe)} targetedIds=[${targeted.map(t => JSON.stringify(t)).join(', ')}] ` +
-    `ownerCanaryEchoes=[${echoes.map(e => stepOf(exchanges, e)).join(', ')}]`
+    `ownerCanaryEchoes=[${echoes.map(e => stepOf(exchanges, e)).join(', ')}]${repair}`
   )
+}
+
+/** The own (`self`-kind) id of the smallest anchor response object holding `canary`, else `null`. */
+function anchorObjectOwnId(json: unknown, canary: string): string | null {
+  let holder: Record<string, unknown> | undefined
+  walkJsonBfs(json, node => {
+    if (Array.isArray(node)) return
+    if (Object.values(node).some(v => typeof v === 'string' && v.includes(canary)))
+      holder = node as Record<string, unknown>
+    return holder !== undefined
+  })
+  const own = Object.entries(holder ?? {}).find(
+    ([k, v]) => (typeof v === 'string' || typeof v === 'number') && baselineIdKeyKind(k) === 'self',
+  )
+  return own ? String(own[1]).trim() : null
+}
+
+/**
+ * Concrete repair of a `probe_target_object_mismatch` whose probe response already returned the canary: the probe
+ * read the victim's data through an object id other than the one the kernel bound to the anchor. Names the bound id
+ * (a baseline binding's own id, else the anchor canary object's own id) and, when an earlier tenant-attributed 2xx
+ * response returned an id the probe targeted, that step — so the next round either addresses the bound id or binds
+ * the id the probe uses. Empty when the probe did not return the canary (that miss is a different repair).
+ */
+function targetMismatchRepair(
+  exchanges: readonly RecordedProveExchange[],
+  anchor: RecordedProveExchange | undefined,
+  probe: RecordedProveExchange,
+  canary: string,
+  boundObjectId: string | null,
+): string {
+  if (!probe.responseBody.includes(canary)) return ''
+  const boundId = boundObjectId ?? (anchor ? anchorObjectOwnId(anchor.responseJson, canary) : null)
+  const targets = new Set(requestTargetsOf(probe))
+  const source = exchanges.findLast(
+    e =>
+      e.seq < probe.seq &&
+      e !== anchor &&
+      isTenantAttributedActor(e) &&
+      isHttp2xx(e.status) &&
+      responseIdValues(e.responseJson).some(id => id !== boundId && targets.has(id)),
+  )
+  const usedId = source
+    ? responseIdValues(source.responseJson).find(id => id !== boundId && targets.has(id))
+    : undefined
+  const address =
+    boundId === null
+      ? "address the anchor object's own id (anchorIdKeys above)"
+      : `address bound id ${JSON.stringify(boundId)}`
+  const head =
+    `\nprobe_target_object_mismatch_repair: probe ${stepOf(exchanges, probe)} already returned the ` +
+    `victimCanary but addressed another object than the bound anchor; ${address} in the probe path / query`
+  const used = usedId !== undefined ? JSON.stringify(usedId) : ''
+  if (source && norm(source.actorTenant) === norm(probe.actorTenant))
+    return (
+      `${head} (the targeted ${used} came from ${stepOf(exchanges, source)} ${source.actorPersona}, the ` +
+      "prober's own tenant: only the victim tenant's object id can settle)"
+    )
+  const owner = anchor ? `${anchor.actorPersona}'s` : "the victim owner's"
+  const bindUsed = source
+    ? `bind the id the probe uses (${used}, returned by ${stepOf(exchanges, source)} ` +
+      `${source.actorPersona}): tag that create / readback role:'victimSetup' so it is the anchor`
+    : `bind the id the probe uses from ${owner} create / readback: tag the exchange that returned it ` +
+      "role:'victimSetup' so it is the anchor"
+  return `${head}, or ${bindUsed}`
 }
