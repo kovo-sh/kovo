@@ -4,7 +4,14 @@ import type { OracleRejectCodes } from './types.ts'
 export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
   registry: 'compute-expr',
   kernel: {},
-  host: {},
+  host: {
+    // compute_expr / stored compute settlement (`prove-host-settlement.ts`) evidence gaps: no host math challenge,
+    // benign control, stored baseline or readback, so the kernel never judged the claim (never a refutation).
+    missing_host_math_challenge: 'inconclusive',
+    missing_benign_control: 'inconclusive',
+    missing_stored_baseline: 'inconclusive',
+    missing_stored_readback: 'inconclusive',
+  },
   refuted: {
     answer_in_baseline: true,
     answer_in_benign_control: true,

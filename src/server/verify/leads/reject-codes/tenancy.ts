@@ -74,7 +74,21 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     // BH64 field_scope_rls: a bracketing side whose masks lack binding evidence (opaque decode / no credentials).
     witness_session_unobserved: 'flash_suppliable',
   },
-  host: {},
+  host: {
+    // Tenancy / secondary-FK / handle-squat settlements (`prove-host-settlement.ts`, `prove-secondary-fk-settlement.ts`,
+    // `prove-handle-squat-settlement.ts`): an absent / ambiguous probe, witness role, handle, victim canary or FK leaf
+    // means the kernel never judged the claim (never a refutation; bh-proof-9499a8723-12).
+    missing_cross_tenant_probe: 'inconclusive',
+    fk_leaf_path_unresolved: 'inconclusive',
+    fk_leaf_scan_truncated: 'inconclusive',
+    fk_leaf_value_ambiguous: 'inconclusive',
+    fk_leaf_value_unanchored: 'inconclusive',
+    missing_fk_leaf_path: 'inconclusive',
+    missing_witness_role: 'inconclusive',
+    ambiguous_witness_role: 'inconclusive',
+    handle_param_missing: 'inconclusive',
+    missing_victim_canary: 'inconclusive',
+  },
   refuted: {
     after_readback_precedes_probe: true,
     anon_not_anonymous: true,

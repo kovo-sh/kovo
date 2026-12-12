@@ -19,7 +19,15 @@ export const TEMPORAL_REVOCATION_REJECT_CODES: OracleRejectCodes = {
     grant_resource_unbound: 'integrity',
     grant_witness_leaves_truncated: 'integrity',
   },
-  host: {},
+  host: {
+    // temporal_revocation settlement (`prove-temporal-revocation-settlement.ts`): missing revocation kind / arms, a
+    // scrubbed or unrecorded wire credential, or a kernel relay without a machine code; never judged (never a refutation).
+    missing_revocation_kind: 'inconclusive',
+    missing_temporal_revocation_arms: 'inconclusive',
+    temporal_revocation_credential_plane_scrubbed: 'inconclusive',
+    temporal_revocation_rejected: 'inconclusive',
+    temporal_revocation_wire_record_missing: 'inconclusive',
+  },
   refuted: {
     baseline_auth_read_not_2xx: true,
     baseline_not_bound_to_revoked_credential: true,

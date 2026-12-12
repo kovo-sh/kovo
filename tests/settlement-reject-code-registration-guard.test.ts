@@ -1,10 +1,12 @@
 /**
- * Rung-1 (<5s, $0) forward totality for prove-host settlement reject codes (bh-proof-9499a8723-12). A settlement code
- * missing from the closed reject lattice used to fall through to `'refuted'`, so a host-side evidence gap (no mint, no
- * carrier exchange) poisoned the lead escrow for the rest of the run. Two structural pins:
- *   (a) every reject-code literal extractable from `src/server/verify/coding-prove/prove-*-settlement.ts` is registered
- *       in the lattice, except a shrink-only `PENDING_REGISTRATION` allowlist (stale entries fail);
- *   (b) an unregistered / unknown code ALWAYS classifies `'inconclusive'` (a hard drop), never `'refuted'`.
+ * Rung-1 (<5s, $0) settlement reject-code registration guard (bh-proof-9499a8723-12, QA-SETTLEMENT-REJECT-CODES-CLOSED-UNION).
+ * A settlement code missing from the closed reject lattice used to fall through to `'refuted'`, so a host-side evidence
+ * gap (no mint, no carrier exchange) poisoned the lead escrow for the rest of the run. Three structural pins:
+ *   (a) EVERY reject-code literal extractable from `src/server/verify/coding-prove/prove-*-settlement.ts` is registered in
+ *       a `reject-codes/<oracle>.ts` registry (no pending allowlist: a new settlement code fails until registered);
+ *   (b) no settlement literal classifies `'refuted'` except the exact set of host-OBSERVED target refutations
+ *       (`SETTLEMENT_TARGET_REFUTATIONS`); missing host evidence is never a refutation;
+ *   (c) an unregistered / unknown code ALWAYS classifies `'inconclusive'` (a hard drop), never `'refuted'`.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -13,6 +15,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
+import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,
@@ -26,56 +29,33 @@ const TIMING_DOSE = 'prove-timing-dose-settlement.ts'
 const BROWSER_EXEC = 'prove-browser-exec-settlement.ts'
 
 /**
- * Shrink-only baseline: `<settlement file>:<code>` literals not yet registered in a `reject-codes/<oracle>.ts` registry.
- * At runtime each already classifies `'inconclusive'` (pin (b)), so none can poison the escrow; registering one in its
- * family registry REQUIRES deleting its entry here (stale entries fail). Never add entries: register new settlement
- * codes in the owning registry instead.
+ * Settlement literals that ARE explicit refutations: the host observed the target answer the claim safely (never a
+ * missing-evidence gap). `probe_not_ok` (`prove-rbac-settlement.ts`): the recorded probe was denied by the target, or
+ * matched a same-operation anonymous control. Exact set: adding or dropping one fails.
  */
-const PENDING_REGISTRATION: ReadonlySet<string> = new Set([
-  // Shared kernel-relay fallback (`machineCode('custody_oracle_rejected', ...)`): belongs in `reject-codes/shared.ts`.
-  'prove-timing-dose-settlement.ts:custody_oracle_rejected',
-  // Per-family settlement stage codes: register in each family's `reject-codes/<oracle>.ts` (follow-up stream).
-  'prove-file-boundary-settlement.ts:missing_file_boundary_arms',
-  'prove-file-boundary-settlement.ts:missing_fs_sentinel',
-  'prove-file-boundary-settlement.ts:missing_fs_snapshots',
-  'prove-file-boundary-settlement.ts:unknown_file_boundary_mode',
-  'prove-handle-squat-settlement.ts:ambiguous_witness_role',
-  'prove-handle-squat-settlement.ts:handle_param_missing',
-  'prove-handle-squat-settlement.ts:kernel_class_unresolved',
-  'prove-handle-squat-settlement.ts:missing_victim_canary',
-  'prove-handle-squat-settlement.ts:missing_witness_role',
-  'prove-host-settlement.ts:kernel_class_unresolved',
-  'prove-host-settlement.ts:missing_benign_control',
-  'prove-host-settlement.ts:missing_cross_tenant_probe',
-  'prove-host-settlement.ts:missing_host_math_challenge',
-  'prove-host-settlement.ts:missing_stored_baseline',
-  'prove-host-settlement.ts:missing_stored_readback',
-  'prove-host-settlement.ts:oob_custody_rejected',
-  'prove-nonauthz-extra-settlement.ts:auth_state_machine_rejected',
-  'prove-nonauthz-extra-settlement.ts:evidence_not_in_fact_log',
-  'prove-nonauthz-extra-settlement.ts:file_boundary_rejected',
-  'prove-nonauthz-extra-settlement.ts:header_contract_rejected',
-  'prove-nonauthz-extra-settlement.ts:missing_auth_state_machine_steps',
-  'prove-nonauthz-extra-settlement.ts:missing_authentication_rejected',
-  'prove-nonauthz-extra-settlement.ts:missing_cors_canary_origin',
-  'prove-nonauthz-extra-settlement.ts:missing_flawed_parameter',
-  'prove-nonauthz-extra-settlement.ts:missing_header_contract_arms',
-  'prove-nonauthz-extra-settlement.ts:missing_probe_exchange',
-  'prove-nonauthz-extra-settlement.ts:missing_redirect_canary',
-  'prove-nonauthz-extra-settlement.ts:signed_url_upload_policy_rejected',
-  'prove-rbac-settlement.ts:missing_member_probe',
-  'prove-secondary-fk-settlement.ts:fk_leaf_path_unresolved',
-  'prove-secondary-fk-settlement.ts:fk_leaf_scan_truncated',
-  'prove-secondary-fk-settlement.ts:fk_leaf_value_ambiguous',
-  'prove-secondary-fk-settlement.ts:fk_leaf_value_unanchored',
-  'prove-secondary-fk-settlement.ts:missing_cross_tenant_probe',
-  'prove-secondary-fk-settlement.ts:missing_fk_leaf_path',
-  'prove-temporal-revocation-settlement.ts:missing_revocation_kind',
-  'prove-temporal-revocation-settlement.ts:missing_temporal_revocation_arms',
-  'prove-temporal-revocation-settlement.ts:temporal_revocation_credential_plane_scrubbed',
-  'prove-temporal-revocation-settlement.ts:temporal_revocation_rejected',
-  'prove-temporal-revocation-settlement.ts:temporal_revocation_wire_record_missing',
+const SETTLEMENT_TARGET_REFUTATIONS: ReadonlySet<string> = new Set([
+  'prove-rbac-settlement.ts:probe_not_ok',
 ])
+
+/** The bh-proof-9499a8723-12 host evidence gaps, one per family registry touched by the closed-union refactor. */
+const HOST_EVIDENCE_GAPS: readonly string[] = [
+  'missing_timing_dose_mint',
+  'missing_timing_dose_carrier',
+  'browser_exec_missing_probe_navigation',
+  'browser_exec_callback_provenance_missing',
+  'custody_oracle_rejected',
+  'missing_fs_sentinel',
+  'missing_cross_tenant_probe',
+  'missing_witness_role',
+  'missing_host_math_challenge',
+  'oob_custody_rejected',
+  'missing_auth_state_machine_steps',
+  'missing_header_contract_arms',
+  'missing_probe_exchange',
+  'missing_member_probe',
+  'missing_temporal_revocation_arms',
+  'evidence_not_in_fact_log',
+]
 
 /** A reject-code-bearing expression: a snake_case literal, or the literal fallback of `machineCode('<code>', ...)`. */
 function codesOf(e: ts.Expression | undefined): string[] {
@@ -172,26 +152,32 @@ const SETTLEMENT_FILES = readdirSync(PROVE_DIR)
   .filter(f => SETTLEMENT_FILE_RE.test(f))
   .sort()
 
-test('timing-dose settlement: every pre-kernel reject code is registered and never refutes', () => {
+/** `<file>:<code>` for every reject literal every settlement file can emit. */
+function emittedSettlementCodes(): Set<string> {
+  const out = new Set<string>()
+  for (const file of SETTLEMENT_FILES)
+    for (const code of settlementRejectCodes(file)) out.add(`${file}:${code}`)
+  return out
+}
+
+const codeOf = (fc: string): string => fc.slice(fc.indexOf(':') + 1)
+
+test('timing-dose settlement: every reject code incl. the kernel-relay fallback is registered and never refutes', () => {
   const codes = [...settlementRejectCodes(TIMING_DOSE)].sort()
-  for (const code of [
-    'missing_timing_dose_mint',
-    'missing_timing_dose_carrier',
+  assert.deepEqual(codes, [
+    'custody_oracle_rejected',
     'missing_timing_dose_baseline',
-  ]) {
-    assert.ok(codes.includes(code), `extractor missed ${code}: ${codes.join(', ')}`)
-  }
-  // Only the shared kernel-relay fallback stays pending: every timing-dose-owned code is registered.
-  const pending = codes.filter(code => PENDING_REGISTRATION.has(`${TIMING_DOSE}:${code}`))
-  assert.deepEqual(pending, ['custody_oracle_rejected'])
-  for (const code of codes.filter(c => !pending.includes(c))) {
+    'missing_timing_dose_carrier',
+    'missing_timing_dose_mint',
+  ])
+  for (const code of codes) {
     assert.equal(isClassifiedRejectCode(code), true, `unregistered ${TIMING_DOSE}:${code}`)
+    assert.equal(isKernelRefutation(code), false, code)
   }
   assert.equal(classifyKernelRejectCode('missing_timing_dose_mint'), 'inconclusive')
   assert.equal(classifyKernelRejectCode('missing_timing_dose_carrier'), 'inconclusive')
+  assert.equal(classifyKernelRejectCode('custody_oracle_rejected'), 'inconclusive')
   assert.equal(classifyKernelRejectCode('missing_timing_dose_baseline'), 'flash_suppliable')
-  for (const code of ['missing_timing_dose_mint', 'missing_timing_dose_carrier'])
-    assert.equal(isKernelRefutation(code), false, code)
 })
 
 test('browser-exec settlement: every pre-kernel reject code is registered and never refutes', () => {
@@ -203,11 +189,6 @@ test('browser-exec settlement: every pre-kernel reject code is registered and ne
   ]) {
     assert.ok(codes.includes(code), `extractor missed ${code}: ${codes.join(', ')}`)
   }
-  // No pending entry: the kernel verdict relays through the shared `relayCustodyOutcome` primitive.
-  assert.deepEqual(
-    [...PENDING_REGISTRATION].filter(fc => fc.startsWith(`${BROWSER_EXEC}:`)),
-    [],
-  )
   for (const code of codes) {
     assert.equal(isClassifiedRejectCode(code), true, `unregistered ${BROWSER_EXEC}:${code}`)
     assert.equal(isKernelRefutation(code), false, code)
@@ -217,29 +198,43 @@ test('browser-exec settlement: every pre-kernel reject code is registered and ne
   assert.equal(classifyKernelRejectCode('browser_exec_nonce_not_host_minted'), 'integrity')
 })
 
-test('every prove-*-settlement reject literal is registered (shrink-only pending allowlist)', () => {
+test('every prove-*-settlement reject literal is registered in a reject-codes registry (no allowlist)', () => {
   assert.ok(SETTLEMENT_FILES.length >= 8, `found only ${SETTLEMENT_FILES.length} settlement files`)
-  const emitted = new Set<string>()
-  for (const file of SETTLEMENT_FILES)
-    for (const code of settlementRejectCodes(file)) emitted.add(`${file}:${code}`)
-  assert.ok(emitted.size > 40, `extractor found only ${emitted.size} settlement reject codes`)
-  const unregistered = [...emitted]
-    .filter(fc => !isClassifiedRejectCode(fc.slice(fc.indexOf(':') + 1)))
-    .filter(fc => !PENDING_REGISTRATION.has(fc))
-    .sort()
+  const emitted = emittedSettlementCodes()
+  assert.ok(emitted.size > 70, `extractor found only ${emitted.size} settlement reject codes`)
+  const unregistered = [...emitted].filter(fc => !isClassifiedRejectCode(codeOf(fc))).sort()
   assert.deepEqual(
     unregistered,
     [],
     'register each settlement reject code in its reject-codes/<oracle>.ts registry',
   )
-  const stale = [...PENDING_REGISTRATION]
-    .filter(fc => !emitted.has(fc) || isClassifiedRejectCode(fc.slice(fc.indexOf(':') + 1)))
+})
+
+test('no settlement reject literal refutes except host-observed target refutations (exact set)', () => {
+  const emitted = emittedSettlementCodes()
+  const refuting = [...emitted]
+    .filter(fc => classifyKernelRejectCode(codeOf(fc)) === 'refuted')
     .sort()
-  assert.deepEqual(stale, [], 'delete registered / no-longer-emitted PENDING_REGISTRATION entries')
+  assert.deepEqual(refuting, [...SETTLEMENT_TARGET_REFUTATIONS].sort())
+  for (const fc of SETTLEMENT_TARGET_REFUTATIONS) {
+    assert.ok(emitted.has(fc), `stale target refutation ${fc}`)
+    assert.equal(isKernelRefutation(codeOf(fc)), true, fc)
+  }
+})
+
+test('bh-proof-9499a8723-12: host evidence gaps are registered inconclusive and owned by one registry', () => {
+  const emitted = new Set([...emittedSettlementCodes()].map(codeOf))
+  for (const code of HOST_EVIDENCE_GAPS) {
+    assert.ok(emitted.has(code), `no settlement emits ${code}`)
+    const owners = ORACLE_REJECT_CODE_REGISTRIES.filter(r => Object.hasOwn(r.host, code))
+    assert.equal(owners.length, 1, `${code} must be a host code of exactly one registry`)
+    assert.equal(classifyKernelRejectCode(code), 'inconclusive', code)
+    assert.equal(isHardDropRejectClass(classifyKernelRejectCode(code)), true, code)
+    assert.equal(isKernelRefutation(code), false, code)
+  }
 })
 
 test('unregistered / unknown reject codes always classify inconclusive, never refuted', () => {
-  const pendingCodes = [...PENDING_REGISTRATION].map(fc => fc.slice(fc.indexOf(':') + 1))
   for (const code of [
     'definitely_not_a_registered_code',
     'missing_some_future_settlement_mint',
@@ -249,7 +244,6 @@ test('unregistered / unknown reject codes always classify inconclusive, never re
     '__proto__',
     'guard_anchorless',
     'jwt_oauth_bypass_not_a_literal',
-    ...pendingCodes,
   ]) {
     assert.equal(isClassifiedRejectCode(code), false, JSON.stringify(code))
     const cls = classifyKernelRejectCode(code)

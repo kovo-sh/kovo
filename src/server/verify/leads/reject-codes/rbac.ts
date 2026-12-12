@@ -44,7 +44,10 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     member_alive_unbound: 'flash_suppliable',
     origin_not_quiesced: 'flash_suppliable',
   },
-  host: {},
+  host: {
+    // intra_tenant_rbac settlement (`prove-rbac-settlement.ts`): no member-role probe exchange; never judged.
+    missing_member_probe: 'inconclusive',
+  },
   refuted: {
     actor_role_not_below_required: true,
     after_read_patch_not_benign: true,

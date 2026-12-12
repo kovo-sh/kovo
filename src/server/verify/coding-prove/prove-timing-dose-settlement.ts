@@ -11,6 +11,7 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { timingDoseBaselineCarrier, timingDoseTrials } from '../inline/timing-dose-carriers.ts'
+import type { SharedSettlementRejectCode } from '../leads/reject-codes/shared.ts'
 import type { TimingDoseSettlementRejectCode } from '../leads/reject-codes/timing-dose.ts'
 import { mintTimingDoseHandle, nonAuthzMintLedgerOf } from './prove-host-mints.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -101,7 +102,11 @@ export async function settleTimingDose(
     },
   })
   if (!out.confirmed) {
-    const reasonCode = machineCode('custody_oracle_rejected', out.reasonCode)
+    // The relay fallback is typed against the shared registry's closed union (registered, never `refuted`).
+    const reasonCode = machineCode<SharedSettlementRejectCode>(
+      'custody_oracle_rejected',
+      out.reasonCode,
+    )
     return {
       confirmed: false,
       pathTemplate: resolvedPath,

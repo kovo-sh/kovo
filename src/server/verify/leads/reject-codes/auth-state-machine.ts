@@ -28,7 +28,13 @@ export const AUTH_STATE_MACHINE_REJECT_CODES: OracleRejectCodes = {
     foreign_activity_in_window: 'flash_suppliable',
     confounding_transition_in_window: 'flash_suppliable',
   },
-  host: {},
+  host: {
+    // auth_state_machine settlement (`prove-nonauthz-extra-settlement.ts`): missing steps / flawed-parameter claim, or
+    // the kernel relay rejected without a machine code; the claim was never judged (never a refutation).
+    auth_state_machine_rejected: 'inconclusive',
+    missing_auth_state_machine_steps: 'inconclusive',
+    missing_flawed_parameter: 'inconclusive',
+  },
   refuted: {
     // C-BIND-2D auth_state_machine: N / R decode to another operation than T / B.
     auth_state_machine_control_operation_unbound: true,
