@@ -11,8 +11,10 @@
  * Pipelining: each job row is repaired the moment its own merge result is `merge-failed`, never after
  * the slowest sibling settles. Concurrency stays bounded by the pool scheduler admission in runBatch.
  */
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { type WaitTicket, waitForRepairLanding } from './merge-train-dag-wait.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
@@ -21,15 +23,21 @@ interface QueueLock {
 }
 type AcquireLock = (lockPath: string, waitSeconds: number) => QueueLock | null
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const { acquireQueueLock, queueStateDir } = (await import(sibling('./merge-train-queue.mjs'))) as {
+const { acquireQueueLock, queueStateDir, queuePath, readQueue } = (await import(
+  sibling('./merge-train-queue.mjs')
+)) as {
   acquireQueueLock: AcquireLock
   queueStateDir(env: Env): string
+  queuePath(env: Env): string
+  readQueue(file: string): { entries: readonly (WaitTicket & { readonly branch: string })[] }
 }
 const { WAIT_EXIT_CODE } = (await import(sibling('../pool-scheduler.mjs'))) as {
   WAIT_EXIT_CODE: number
 }
 
 export const REPAIR_OWNED_DETAIL = 'repair-owned'
+/** A repair-owned node whose owner released the claim without a merge-train ticket for the branch tip. */
+export const REPAIR_NO_LANDING_DETAIL = 'repair-owned-no-landing'
 
 export interface ClaimDeps {
   readonly env?: Env
@@ -223,4 +231,70 @@ export function claimStreamJobs<P extends PlanLike, O extends OptsLike>(
     release()
     throw err
   }
+}
+
+/** Final DAG status of a repair-owned node once the owner's landing settles. */
+export type RepairLanding =
+  | { readonly status: 'ok'; readonly exit: 0; readonly detail: string }
+  | { readonly status: 'failed'; readonly exit: 1; readonly detail: string }
+
+export interface RepairLandingDeps {
+  readonly repoRoot: string
+  readonly env: Env
+  readonly say: Say
+  readonly now: () => number
+  readonly sleep: (ms: number) => Promise<unknown>
+  /** The dispatcher's merge-wait deadline (MERGE_LOCK_TIMEOUT_MS) and poll interval. */
+  readonly lockTimeoutMs: number
+  readonly lockPollMs: number
+}
+
+/**
+ * A `repair-owned` DAG node is a pending handoff, not a failure: wait (merge-train-dag-wait.mts
+ * waitForRepairLanding) until the owner's merge-train ticket for `branch` settles. Landed / superseded -> ok;
+ * failed, a released claim with no ticket (REPAIR_NO_LANDING_DETAIL) or the deadline -> failed with that reason.
+ * Passive: the owner's own ticket waiter and the merge-queue daemon drive the sweeps.
+ */
+export async function awaitRepairOwnedLanding(
+  id: string,
+  row: { readonly stream: string; readonly branch: string | null },
+  deps: RepairLandingDeps,
+): Promise<RepairLanding> {
+  const { repoRoot, env, say } = deps
+  const { branch, stream } = row
+  if (!branch) return { status: 'failed', exit: 1, detail: REPAIR_OWNED_DETAIL }
+  say(`[kovo-dispatch] DAG_WAIT_REPAIR id=${id} branch=${branch}`)
+  const file = queuePath(env)
+  const result = await waitForRepairLanding<RepairLanding>(branch, REPAIR_NO_LANDING_DETAIL, {
+    ...deps,
+    readTicket: b => readQueue(file).entries.find(e => e.branch === b),
+    kick: async () => ({ status: 'IDLE' }),
+    redLock: () => null,
+    outcome: (b, status, exit, note = '') => {
+      if (exit === 0) return { status: 'ok', exit: 0, detail: `merge-train: ${status} ${b}` }
+      if (status === REPAIR_NO_LANDING_DETAIL) return { status: 'failed', exit: 1, detail: status }
+      return {
+        status: 'failed',
+        exit: 1,
+        detail: `merge-train: ${status} ${b}${note ? ` — ${note}` : ''}`,
+      }
+    },
+    tip: b => {
+      const r = spawnSync('git', ['rev-parse', '--verify', '-q', `refs/heads/${b}^{commit}`], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      })
+      return r.status === 0 ? r.stdout.trim() : null
+    },
+    claimReleased: () => {
+      const probe = probeRepairClaim(stream, { env })
+      if (!('claim' in probe)) return false
+      probe.claim.release()
+      return true
+    },
+  })
+  say(
+    `[kovo-dispatch] DAG_REPAIR_RESOLVED id=${id} status=${result.status} detail=${result.detail}`,
+  )
+  return result
 }
