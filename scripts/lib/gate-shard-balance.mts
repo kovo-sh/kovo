@@ -83,8 +83,9 @@ export async function balanceShards(
  * Capacity-weighted LPT: shard i runs on a node with relative free capacity `capacities[i]` (any positive scale),
  * so its predicted wall time is expectedMs / capacity. Files are placed slowest first (UI-class stratum first, so
  * Chromium suites spread before the rest fill in) onto the shard with the earliest predicted finish; ties go to
- * the larger capacity, then the lower index. Deterministic in (file set, timings, capacities). Index i = shard
- * (i+1)/K, in node order; files sorted within each shard.
+ * the larger capacity, then the lower index. Whenever files >= shards every shard gets at least one file (the
+ * trailing, fastest files fill still-empty shards). Deterministic in (file set, timings, capacities). Index i =
+ * shard (i+1)/K, in node order; files sorted within each shard.
  */
 export function balanceShardsByCapacity(
   files: readonly string[],
@@ -102,15 +103,25 @@ export function balanceShardsByCapacity(
     (a, b) => stratum(a) - stratum(b) || msOf(b) - msOf(a) || a.localeCompare(b),
   )
   const shards = capacities.map(() => ({ files: [] as string[], expectedMs: 0 }))
-  for (const f of order) {
+  let empty = shards.length
+  for (const [i, f] of order.entries()) {
     const ms = msOf(f)
-    let best = 0
-    for (let k = 1; k < shards.length; k++) {
+    // Non-empty floor: once no more files remain than shards are still empty, each must open one, so with
+    // files >= shards no shard ships an empty `--shard-files` list (worker-gate.sh rejects it), however skewed.
+    const fillEmpty = order.length - i <= empty
+    let best = -1
+    for (let k = 0; k < shards.length; k++) {
+      if (fillEmpty && shards[k].files.length > 0) continue
+      if (best < 0) {
+        best = k
+        continue
+      }
       const finish = (shards[k].expectedMs + ms) / capacities[k]
       const bestFinish = (shards[best].expectedMs + ms) / capacities[best]
       if (finish < bestFinish || (finish === bestFinish && capacities[k] > capacities[best]))
         best = k
     }
+    if (shards[best].files.length === 0) empty--
     shards[best].files.push(f)
     shards[best].expectedMs += ms
   }
