@@ -368,6 +368,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-session-context-switch-fp',
     'r305-c55k2-attested-principal-displacement-fp',
     'r305-c55k2-shared-context-principal-ref-fp',
+    'r305-c55k2-session-selected-principal-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(

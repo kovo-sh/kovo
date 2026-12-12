@@ -282,3 +282,17 @@ Fix (reviewer, minimal): only a principal key (`IDENT_KEYS`, never a `*id` refer
 `r305-c55k2-shared-context-principal-ref-fp`: 3 rejecting variants (mutation-checked) and 3 TP twins (`/me` at `id`
 under digests / custody, and at `userId` beside an unattested reference). The advisory residual above (an `IDENT_KEYS`
 key such as an org `email` holding its owner's login identity) stays open as a model limit.
+
+## R3-05 review #10: session-selected principal (pass, residual widened)
+
+No defect beyond the open review #8 / #9 residual. That residual is wider than "an org `email` holding its owner's login
+identity". Any selector-free route that returns a session-selected user object is wire-identical to a principal self-read
+apart from route wording. Examples are a current-profile view, view-as or admin impersonation, and a delegate or household
+account switch. In each, R's root principal key moves from the attacker's own identity to the victim's host-attested one
+after a selection step. With a client nonce or a rotated session, and c in the victim's own profile, it still confirms.
+The `attested(now)` and `IDENT_KEYS` gates cannot separate it, because the selected object *is* the victim principal.
+main rejects it only when the selection route's wording misses `BINDING_RE`. main confirms it when the wording matches
+(for example an RFC 8693 `/token` act-as exchange), so the class is a pre-existing model limit, not a new one. Closing it
+needs the session-principal witness named above. Pin `r305-c55k2-session-selected-principal-fp` holds the near-misses
+that must keep rejecting: the attacker identity shown on a victim directory read, a traced selector, a canary write on
+another route, and custody attesting another identifier. It also holds the `/me` TP twin.
