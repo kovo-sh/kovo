@@ -52,6 +52,7 @@ import {
 } from './lab-proxy.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from './lab-proxy.ts'
 import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
+import { MAX_LAB_CONTAINER_MEMORY_BYTES, MAX_LAB_CONTAINER_NANO_CPUS, MAX_LAB_CONTAINER_PIDS } from './run-safety-budgets.ts'
 import { labRunEvent, parseLabCompose, proveLabRuntime, resolveLabBootEnv } from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import {
@@ -156,7 +157,7 @@ export type {
 export const DEFAULT_LAB_MEMORY_LIMIT = '512m'
 export const MAX_LAB_MEMORY_LIMIT_MB = 2048
 export const DEFAULT_LAB_CPUS = '1.0'
-export const MAX_LAB_CPUS = 4.0
+export const MAX_LAB_CPUS = MAX_LAB_CONTAINER_NANO_CPUS / 1_000_000_000
 export const DEFAULT_LAB_PIDS_LIMIT = 128
 export const MAX_LAB_PIDS_LIMIT = 512
 /** Per-image build deadline when `labConfig.buildTimeoutMs` is unset (each Dockerfile build is bounded separately). */
@@ -198,7 +199,7 @@ export function resolveLabServiceResourceLimits(
   env: NodeJS.ProcessEnv = process.env,
 ): { memoryLimit: string; cpus: string; pidsLimit: number } {
   const maxMemMbRaw = parseDockerMemoryLimitMb(env.KOVO_LAB_MAX_MEMORY_LIMIT)
-  const maxMemMb = maxMemMbRaw ? Math.max(128, Math.min(8192, maxMemMbRaw)) : MAX_LAB_MEMORY_LIMIT_MB
+  const maxMemMb = maxMemMbRaw ? Math.max(128, Math.min(MAX_LAB_CONTAINER_MEMORY_BYTES / 1024 ** 2, maxMemMbRaw)) : MAX_LAB_MEMORY_LIMIT_MB
   const rawMemory = (service.memoryLimit ?? labConfig.memoryLimit ?? '').trim()
   const parsedMemMb = parseDockerMemoryLimitMb(rawMemory)
   const memoryLimit = parsedMemMb !== null
@@ -212,7 +213,9 @@ export function resolveLabServiceResourceLimits(
 
   // Operator ceiling for real multi-service OSS stacks (JVM / worker pools), mirroring KOVO_LAB_MAX_MEMORY_LIMIT.
   const maxPidsRaw = Number(env.KOVO_LAB_MAX_PIDS_LIMIT)
-  const maxPids = Number.isInteger(maxPidsRaw) && maxPidsRaw > 0 ? Math.max(32, Math.min(4096, maxPidsRaw)) : MAX_LAB_PIDS_LIMIT
+  const maxPids = Number.isInteger(maxPidsRaw) && maxPidsRaw > 0
+    ? Math.max(32, Math.min(MAX_LAB_CONTAINER_PIDS, maxPidsRaw))
+    : MAX_LAB_PIDS_LIMIT
   const rawPids = service.pidsLimit ?? labConfig.pidsLimit
   const pidsLimit = typeof rawPids === 'number' && Number.isFinite(rawPids) && rawPids > 0
     ? Math.max(32, Math.min(maxPids, Math.floor(rawPids)))

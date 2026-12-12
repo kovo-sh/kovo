@@ -61,6 +61,7 @@ test('a start command on a base image runs from an air-gapped repo overlay image
   let overlayGoneAtLaunch = false
   let namedAhead = false
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     if (isBuild(args)) {
       const dockerfile = argAfter(args, '-f')
       builds.push({
@@ -123,6 +124,7 @@ test('a container Docker still holds after a failed boot stays named in the diso
   const runId = 'run-cutover-retained'
   let name = ''
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     if (args[0] === 'run' && name === '') {
       name = argAfter(args, '--name')
       throw new Error('fake run failure after create')
@@ -152,6 +154,7 @@ test('a refused boot-env slot fails before any image build', async t => {
   const { repoDir, stateDir } = setup(t)
   let builds = 0
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     if (isBuild(args)) builds += 1
     return ''
   }
@@ -177,6 +180,7 @@ function imageInput(
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   writeFileSync(join(dir, 'server.js'), 'module.exports = {}\n')
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     calls.push(args)
     return ''
   }
@@ -256,6 +260,7 @@ test('a lab config with only an image (no start command, compose, services, or D
   const { repoDir, stateDir } = setup(t)
   const calls: string[][] = []
   const docker: DockerRunner = async args => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     calls.push(args)
     return ''
   }

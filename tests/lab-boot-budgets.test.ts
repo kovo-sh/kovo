@@ -1,7 +1,6 @@
 /**
  * Compose-lab boot physical ceilings (`src/server/core/budgets/run-safety-budgets-lab.ts`): registered through the
- * canonical `run-safety-budgets.ts` registry, positive finite bounds, mux window ordering, and no-arbitrary-caps
- * compliance.
+ * canonical `run-safety-budgets.ts` registry, positive finite bounds, and no-arbitrary-caps compliance.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -26,7 +25,7 @@ const LAB_FILES = new Set([
 ])
 
 test('every lab ceiling is re-exported unchanged from the canonical run-safety-budgets registry', () => {
-  assert.equal(LAB_EXPORTS.length, 8)
+  assert.equal(LAB_EXPORTS.length, 5)
   const registryExports = new Map(Object.entries(registry))
   for (const [name, value] of LAB_EXPORTS)
     assert.equal(registryExports.get(name), value, `${name} missing from registry`)
@@ -37,18 +36,6 @@ test('every lab ceiling is a positive finite safe integer', () => {
     assert.equal(typeof value, 'number', name)
     assert.ok(Number.isSafeInteger(value) && value > 0, `${name}=${String(value)}`)
   }
-})
-
-test('stdio mux ceilings nest: MAX_FRAME < WINDOW < TOTAL_BUFFER', () => {
-  const {
-    LAB_STDIO_MUX_MAX_FRAME_BYTES,
-    LAB_STDIO_MUX_WINDOW_BYTES,
-    LAB_STDIO_MUX_TOTAL_BUFFER_BYTES,
-  } = labBudgets
-  assert.ok(LAB_STDIO_MUX_MAX_FRAME_BYTES < LAB_STDIO_MUX_WINDOW_BYTES)
-  assert.ok(LAB_STDIO_MUX_WINDOW_BYTES < LAB_STDIO_MUX_TOTAL_BUFFER_BYTES)
-  // The whole-mux buffer sizes the relay `--memory`, so it must fit inside one lab container's memory ceiling.
-  assert.ok(LAB_STDIO_MUX_TOTAL_BUFFER_BYTES < labBudgets.MAX_LAB_CONTAINER_MEMORY_BYTES)
 })
 
 test('only the pids / NanoCpus ceilings lack a physical unit token (they rely on kovo-cap: physical annotations)', () => {

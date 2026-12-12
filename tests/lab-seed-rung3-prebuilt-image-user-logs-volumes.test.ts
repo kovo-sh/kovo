@@ -37,6 +37,7 @@ class LaunchProbe extends LabRunner {
 function fakeEngine(imageUser: string) {
   const calls: string[][] = []
   const docker = async (args: string[]): Promise<string> => {
+    if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
     assertSandboxRuleArgv(args, 'lab')
     calls.push(args)
     if (args[0] === 'image' && args[1] === 'inspect') return `${imageUser}\n`

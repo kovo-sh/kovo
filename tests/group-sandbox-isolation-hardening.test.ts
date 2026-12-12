@@ -75,7 +75,6 @@ import {
   validateRawServiceObject,
 } from '../src/server/lab-proxy.ts'
 import { type DockerRunner, LabRunner } from '../src/server/lab-runner.ts'
-import { planComposeLabBoot } from '../src/server/runtime/lab/lab-boot-plan.ts'
 import { LAB_PROXY_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -346,6 +345,7 @@ describe('non-root Docker worker repos mount under umask 0077 (formerly v8-repos
 
         let observedMountDir = ''
         const runner = async (args: string[]) => {
+          if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
           if (args[0] === 'container' && args[1] === 'ls') return ''
           if (args[0] === 'container' && args[1] === 'create') {
             const mountIdx = args.findIndex((a, i) => i > 0 && args[i - 1] === '--mount' && a.includes('target=/repos,readonly'))
@@ -379,6 +379,7 @@ describe('non-root Docker worker repos mount under umask 0077 (formerly v8-repos
         // Verify cleanup also runs on container start failure during run().
         let astMountDir = ''
         const failingRunner = async (args: string[]) => {
+          if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
           if (args[0] === 'container' && args[1] === 'ls') return ''
           if (args[0] === 'container' && args[1] === 'create') {
             const mountArg = args.find(a => a.includes('target=/repos,readonly')) ?? ''
@@ -495,6 +496,7 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     let seq = 0
 
     const docker: DockerRunner = async (args, _signal, role) => {
+      if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
       // C58: every argv LabRunner hands the engine must pass the SANDBOX-RULE grammar `runEngineArgv` enforces.
       assertSandboxRuleArgv(args, role ?? 'lab')
       calls.push(args)
@@ -690,10 +692,7 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     }
   })
 
-  test('R2-C-1: validateRawServiceObject, resolveLabStackServices, and the LabBootPlan reject unsafe image strings', t => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-r2c1-start-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-
+  test('R2-C-1: validateRawServiceObject, resolveLabStackServices, and the compose sanitizer reject unsafe image strings', () => {
     for (const bad of ['--volume=/:/host', '-v /:/host', 'node:24 --privileged', 'node:tag=1', ' node:24', 'node:24\n']) {
       assert.throws(
         () => validateRawServiceObject({ name: 'app', image: bad }),
@@ -712,16 +711,12 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
       )
       assert.throws(
         () =>
-          planComposeLabBoot({
-            composeYaml: `services:\n  app:\n    image: ${JSON.stringify(bad)}\n    command: ["node", "server.js"]\n`,
-            composeFile: 'compose.yaml',
-            repoRoot: dir,
-            env: {},
-            activeProfiles: [],
-            labConfig: {},
-          }),
+          parseAndSanitizeComposeYaml(
+            `services:\n  app:\n    image: ${JSON.stringify(bad)}\n    command: ["node", "server.js"]\n`,
+            { env: {} },
+          ),
         err => err instanceof ComposeParseError && /invalid image reference/i.test(err.message),
-        `planComposeLabBoot must reject ${JSON.stringify(bad)}`,
+        `parseAndSanitizeComposeYaml must reject ${JSON.stringify(bad)}`,
       )
     }
   })

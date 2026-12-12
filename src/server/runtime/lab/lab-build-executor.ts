@@ -1,17 +1,11 @@
 /**
- * c58 M3 `LabBuildExecutor`: the ONE owner of lab image builds, with phase-separated build egress (`Secret ⟂ Egress`).
+ * c58 M3 `LabBuildExecutor`: the ONE owner of lab image builds. Every `LabRunner` build (a target Dockerfile or the
+ * generated repo overlay) is planned here by {@link planLabImageBuild}:
  *
- * - `buildEgress` is `'none'` unless the repo's `.kovo/lab-boot.json` asks for `'egress_proxy'` AND the operator
- *   passed the explicit `--allow-build-egress` flag ({@link resolveLabBuildEgressGrant}); a spec alone never widens.
- * - `'none'` builds are air-gapped (`--network none`) behind the fail-closed Dockerfile host-fetch boundary.
- * - `'egress_proxy'` builds are Stage-1 builds: a one-shot rootless BuildKit container (non-root `--user`,
- *   `--cap-drop ALL`, `no-new-privileges`, the dedicated `docker/buildkit-rootless-seccomp.json`) on a per-build
- *   `--internal` bridge whose ONLY way out is a build-role relay; the relay's `OPEN_EGRESS` streams ride the
- *   `LabStdioMuxBridge` (build role) into the host `PublicEgressProxy` (public-IP DNS pinning, web ports only).
- *   The privileged `docker-container` buildx driver, `--privileged` and unconfined seccomp are refused outright.
+ * - Builds are air-gapped (`--network none`) behind the fail-closed Dockerfile host-fetch boundary.
  * - Every build reads a sanitized staging tree: `isSensitiveRepoPath` entries (`.env*`, `.git`, keys, credential
- *   files) and symlinks are stripped by {@link stageLabBuildContext} and re-verified before any argv is minted —
- *   `.dockerignore` is never trusted. No build ever sees a secret, so the egress phase has nothing to leak.
+ *   files) and symlinks are stripped by `stageSanitizedRepo` and re-verified here before any argv is minted —
+ *   `.dockerignore` is never trusted.
  * - Base images are pulled anonymously (credential-free `DOCKER_CONFIG`) and every explicit registry host must be
  *   public: IP literals / `localhost` through the shared egress classifier, DNS names via every resolved answer.
  * - Every pulled base image is vetoed when its `.Config.OnBuild` is non-empty: inherited triggers run in this build
@@ -30,94 +24,16 @@ import {
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
-import { assertNever } from '../../../shared/run-status.ts'
-import type { LabBuildEgress } from '../../../shared/agent-contract/lab-boot.ts'
 import { classifyHostLiteral, isPublicIpAddress } from '../../boundary/egress/gateway-address.ts'
 import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
 import { LAB_CACHE_LABEL } from '../sandbox/container-supervisor-contract.ts'
-import type { PublicEgressProxy } from '../sandbox/public-egress-proxy.ts'
 import { validateLabRunId } from './lab-proxy-relay.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { copyTreeCow, resolveKovoTmpDir } from './lab-runner-repo-sandbox.ts'
-import { LAB_RELAY_SCRIPT_HOST_PATH, labRelayCommand } from './lab-stdio-mux.ts'
-import type { LabStdioMuxRoleSpec } from './lab-stdio-mux.ts'
-import { LAB_BUILDKIT_SECCOMP_PROFILE_PATH } from './sandbox-rule.ts'
-
-/** In-network alias + port of the build relay's egress listener (the build's `HTTP(S)_PROXY`). */
-const BUILD_EGRESS_ALIAS = 'kovo-build-egress'
-const BUILD_EGRESS_PORT = 3128
-/** Non-root ids: rootless BuildKit images run as uid 1000; the relay runs as `nobody`. */
-const BUILDKIT_USER = '1000:1000'
-const RELAY_USER = '65534:65534'
-const CONTAINER_CONTEXT = '/kovo/context'
-const CONTAINER_OUT = '/kovo/out'
-const CONTAINER_DOCKER_CONFIG = '/kovo/docker-config'
-const CONTAINER_RELAY_SCRIPT = '/kovo/relay/lab-relay-script.ts'
 
 // ---------------------------------------------------------------------------
-// Build egress grant (opt-in only via the explicit operator flag)
+// Sanitized build context
 // ---------------------------------------------------------------------------
-
-/** What a build may reach: nothing, or the host `PublicEgressProxy` over a build-role stdio mux. */
-export type LabBuildEgressGrant =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'egress_proxy'
-      /** Provenance of the widening: only the operator's `--allow-build-egress` flag can mint this grant. */
-      readonly optIn: 'allow_build_egress_flag'
-      readonly proxy: Pick<PublicEgressProxy, 'acceptStream'>
-    }
-
-/** Operator side of the opt-in: the CLI flag and (only when granted) the host egress proxy. */
-export type LabBuildEgressOperator =
-  | { readonly allowBuildEgress: false }
-  | { readonly allowBuildEgress: true; readonly proxy: Pick<PublicEgressProxy, 'acceptStream'> }
-
-/**
- * Resolve the effective build egress: `'none'` by default; `'egress_proxy'` needs BOTH the spec request and the
- * operator's `--allow-build-egress` flag (a spec asking without the flag fails closed instead of silently downgrading,
- * so the operator sees the build would otherwise need network).
- */
-export function resolveLabBuildEgressGrant(
-  spec: LabBuildEgress,
-  operator: LabBuildEgressOperator,
-): LabBuildEgressGrant {
-  switch (spec) {
-    case 'none':
-      return { kind: 'none' }
-    case 'egress_proxy':
-      if (!operator.allowBuildEgress) {
-        throw new Error(
-          'Lab build requests buildEgress "egress_proxy"; re-run with --allow-build-egress to route the build ' +
-            'through the public egress proxy (builds are air-gapped by default).',
-        )
-      }
-      return { kind: 'egress_proxy', optIn: 'allow_build_egress_flag', proxy: operator.proxy }
-    default:
-      return assertNever(spec)
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Sanitized repo staging
-// ---------------------------------------------------------------------------
-
-export interface LabBuildContextStage {
-  /** Sanitized, symlink-free copy of the build context (disk-backed scratch, never `/tmp`). */
-  readonly dir: string
-  readonly dispose: () => void
-}
-
-/** Stage `contextDir` for a build: `isSensitiveRepoPath` entries and symlinks never reach the build context. */
-export function stageLabBuildContext(
-  contextDir: string,
-  scratchRoot: string = resolveKovoTmpDir(),
-): LabBuildContextStage {
-  const dir = mkdtempSync(join(scratchRoot, 'kovo-lab-build-ctx-'))
-  copyTreeCow(contextDir, dir, { sanitize: true })
-  return { dir, dispose: () => rmSync(dir, { recursive: true, force: true }) }
-}
 
 /**
  * Fail closed unless `contextDir` is a sanitized staging tree: no symlink and no `isSensitiveRepoPath` entry anywhere
@@ -145,12 +61,11 @@ function findUnsanitizedEntry(dir: string, relDir: string): string | null {
   return null
 }
 
-function dockerfileInsideContext(dockerfile: string, contextDir: string): string {
+function assertDockerfileInsideContext(dockerfile: string, contextDir: string): void {
   const rel = relative(resolve(contextDir), resolve(dockerfile))
   if (rel === '' || rel.startsWith(`..${sep}`) || rel === '..' || rel.startsWith(sep)) {
     throw new Error('Lab Dockerfile must live inside the sanitized build context.')
   }
-  return rel.split(sep).join('/')
 }
 
 // ---------------------------------------------------------------------------
@@ -222,9 +137,10 @@ function labBaseImageRefs(dockerfileText: string): string[] {
 const onBuildTriggersSchema = z.array(z.string()).nullable()
 
 /**
- * ONBUILD veto: pull every base image anonymously, then refuse the build when its `.Config.OnBuild` is non-empty.
- * Inherited triggers execute inside THIS build, where the Dockerfile boundary never saw them, so the only safe answer
- * is to refuse. A ref still variable after global `ARG` defaults cannot be inspected and fails closed as well.
+ * ONBUILD veto: inspect the exact base image the air-gapped build will use (`--pull=false` builds from the local copy
+ * when one exists; otherwise it is pulled anonymously first), then refuse the build when its `.Config.OnBuild` is
+ * non-empty. Inherited triggers execute inside THIS build, where the Dockerfile boundary never saw them, so the only
+ * safe answer is to refuse. A ref still variable after global `ARG` defaults cannot be inspected and fails closed.
  */
 async function assertLabBaseImagesHaveNoOnBuild(
   dockerfileText: string,
@@ -237,13 +153,7 @@ async function assertLabBaseImagesHaveNoOnBuild(
         `Lab base image "${ref}" is variable; its ONBUILD triggers cannot be inspected.`,
       )
     }
-    const config = anonymousBuildDockerConfigDir()
-    await docker(['--config', config, 'pull', '--quiet', ref], signal, 'lab')
-    const raw = await docker(
-      ['--config', config, 'image', 'inspect', '--format', '{{json .Config.OnBuild}}', ref],
-      signal,
-      'lab',
-    )
+    const raw = await inspectLabBaseImageOnBuild(ref, docker, signal)
     const triggers = onBuildTriggersSchema.parse(JSON.parse(raw.trim()) as unknown) ?? []
     if (triggers.length > 0) {
       throw new Error(
@@ -254,6 +164,43 @@ async function assertLabBaseImagesHaveNoOnBuild(
   }
 }
 
+/** `.Config.OnBuild` of the local base image; a base absent locally is pulled anonymously and then inspected. */
+async function inspectLabBaseImageOnBuild(
+  ref: string,
+  docker: DockerRunner,
+  signal: AbortSignal,
+): Promise<string> {
+  const config = anonymousBuildDockerConfigDir()
+  const inspectArgv = [
+    '--config',
+    config,
+    'image',
+    'inspect',
+    '--format',
+    '{{json .Config.OnBuild}}',
+    ref,
+  ]
+  try {
+    return await docker(inspectArgv, signal, 'lab')
+  } catch (localMiss) {
+    if (signal.aborted) throw localMiss
+    try {
+      await docker(['--config', config, 'pull', '--quiet', ref], signal, 'lab')
+    } catch (pullErr) {
+      throw new Error(
+        `Lab base image "${ref}" is not present locally (${messageOf(localMiss)}) and its anonymous pull failed: ` +
+          messageOf(pullErr),
+        { cause: pullErr },
+      )
+    }
+    return docker(inspectArgv, signal, 'lab')
+  }
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
 // ---------------------------------------------------------------------------
 // Build plans
 // ---------------------------------------------------------------------------
@@ -261,16 +208,16 @@ async function assertLabBaseImagesHaveNoOnBuild(
 export interface LabImageBuildInput {
   readonly dockerfile: string
   readonly imageName: string
-  /** Sanitized staging tree ({@link stageLabBuildContext}); re-verified before any argv is minted. */
+  /** Sanitized staging tree (`stageSanitizedRepo`); re-verified before any argv is minted. */
   readonly contextDir: string
   readonly runId: string
 }
 
 /**
- * Air-gapped image build argv (`buildEgress: 'none'`). Builds run under an anonymous Docker CLI config (`--config`),
- * read only a verified sanitized context, and the Dockerfile must first pass
- * {@link validateLabDockerfileForAirgappedBuild}: `--network none` only isolates `RUN` steps, while frontend images,
- * remote `ADD` sources, and `--from` / `FROM` images are fetched daemon-side on the host network.
+ * Air-gapped image build argv. Builds run under an anonymous Docker CLI config (`--config`), read only a verified
+ * sanitized context, and the Dockerfile must first pass {@link validateLabDockerfileForAirgappedBuild}: `--network
+ * none` only isolates `RUN` steps, while frontend images, remote `ADD` sources, and `--from` / `FROM` images are
+ * fetched daemon-side on the host network.
  *
  * The image is stamped with the owning run's `dev.kovo.run` label at build time, so crash recovery can discover an
  * image built before the supervisor recorded it (a mid-boot crash has no `builtImages` yet). `dev.kovo.cache` is
@@ -279,7 +226,7 @@ export interface LabImageBuildInput {
  */
 export function buildLabImageBuildArgs(input: LabImageBuildInput): string[] {
   const runId = validateLabRunId(input.runId)
-  assertDockerfileAdmitted(input, 'none')
+  assertDockerfileAdmitted(input)
   return [
     '--config',
     anonymousBuildDockerConfigDir(),
@@ -297,212 +244,23 @@ export function buildLabImageBuildArgs(input: LabImageBuildInput): string[] {
   ]
 }
 
-export interface LabEgressBuildImages {
-  /** Rootless BuildKit image whose entrypoint ships `buildctl-daemonless.sh`. */
-  readonly buildkit: string
-  /** Image that runs the self-contained relay script with `node`. */
-  readonly relay: string
-}
-
-/** Stage-1 egress build: every argv the build needs, in order, plus the build-role mux spec for the relay attach. */
-export interface LabEgressBuildPlan {
-  readonly kind: 'egress_proxy'
-  readonly networkCreateArgv: readonly string[]
-  /** Started with attached stdio; the host attaches {@link relayBridgeSpec} to it before the build starts. */
-  readonly relayRunArgv: readonly string[]
-  readonly relayBridgeSpec: Extract<LabStdioMuxRoleSpec, { role: 'build' }>
-  readonly buildkitRunArgv: readonly string[]
-  readonly imageLoadArgv: readonly string[]
-  readonly teardownArgv: readonly (readonly string[])[]
-}
-
-export type LabImageBuildPlan =
-  | { readonly kind: 'none'; readonly buildArgv: readonly string[] }
-  | LabEgressBuildPlan
-
 /**
- * Plan one lab image build under its resolved egress grant. Both modes verify the sanitized context and Dockerfile
- * statically first, then refuse non-public base-image registries (DNS answers included), then pull every base
- * anonymously and veto any with inherited `ONBUILD` triggers; only an `egress_proxy` grant yields the Stage-1
- * rootless BuildKit plan routed through the host `PublicEgressProxy`.
+ * Plan one lab image build: verify the sanitized context and Dockerfile statically, refuse non-public base-image
+ * registries (DNS answers included), then pull every base anonymously and veto any with inherited `ONBUILD`
+ * triggers. Resolves to the air-gapped `docker build` argv the caller runs under its build deadline.
  */
 export async function planLabImageBuild(input: {
   readonly build: LabImageBuildInput
-  readonly egress: LabBuildEgressGrant
   readonly resolveHost: (hostname: string) => Promise<string[]>
-  readonly images: LabEgressBuildImages
-  /** Writable host dir receiving the Stage-1 image tarball (ignored by air-gapped builds). */
-  readonly outDir: string
   /** SANDBOX-RULE engine port for the anonymous base pulls + `.Config.OnBuild` inspection. */
   readonly docker: DockerRunner
   readonly signal: AbortSignal
-}): Promise<LabImageBuildPlan> {
-  const plan = planForGrant(input)
+}): Promise<string[]> {
+  const buildArgv = buildLabImageBuildArgs(input.build)
   const dockerfileText = readFileSync(input.build.dockerfile, 'utf8')
   await assertPublicLabBaseImageRegistries(dockerfileText, input.resolveHost)
   await assertLabBaseImagesHaveNoOnBuild(dockerfileText, input.docker, input.signal)
-  return plan
-}
-
-function planForGrant(input: Parameters<typeof planLabImageBuild>[0]): LabImageBuildPlan {
-  const { egress } = input
-  switch (egress.kind) {
-    case 'none':
-      return { kind: 'none', buildArgv: buildLabImageBuildArgs(input.build) }
-    case 'egress_proxy':
-      return planEgressProxyBuild(input.build, egress, input.images, input.outDir)
-    default:
-      return assertNever(egress)
-  }
-}
-
-function planEgressProxyBuild(
-  build: LabImageBuildInput,
-  egress: Extract<LabBuildEgressGrant, { kind: 'egress_proxy' }>,
-  images: LabEgressBuildImages,
-  outDir: string,
-): LabEgressBuildPlan {
-  const runId = validateLabRunId(build.runId)
-  const dockerfileRel = assertDockerfileAdmitted(build, 'egress_proxy')
-  if (!outDir.startsWith('/') || outDir.includes(',')) {
-    throw new Error('Lab build output dir must be an absolute host path without commas.')
-  }
-  const network = `kovo-lab-build-${runId}`
-  const relayName = `kovo-lab-build-relay-${runId}`
-  const buildkitName = `kovo-lab-buildkit-${runId}`
-  const proxyUrl = `http://${BUILD_EGRESS_ALIAS}:${BUILD_EGRESS_PORT}`
-  const labels = ['--label', `${LAB_LABELS.lab}=1`, '--label', `${LAB_LABELS.run}=${runId}`]
-  const hardening = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
-  const relayCommand = labRelayCommand(CONTAINER_RELAY_SCRIPT, {
-    listeners: { role: 'build', egressPort: BUILD_EGRESS_PORT },
-    listenHost: '0.0.0.0',
-  })
-  const proxyEnv = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'].flatMap(key => [
-    '--env',
-    `${key}=${proxyUrl}`,
-  ])
-  const plan: LabEgressBuildPlan = {
-    kind: 'egress_proxy',
-    networkCreateArgv: [
-      'network',
-      'create',
-      '--driver',
-      'bridge',
-      '--internal',
-      ...labels,
-      network,
-    ],
-    relayRunArgv: [
-      'run',
-      '--rm',
-      '--interactive',
-      '--name',
-      relayName,
-      '--network',
-      network,
-      '--network-alias',
-      BUILD_EGRESS_ALIAS,
-      '--user',
-      RELAY_USER,
-      ...hardening,
-      '--read-only',
-      '--log-driver',
-      'none',
-      ...labels,
-      '--mount',
-      `type=bind,source=${LAB_RELAY_SCRIPT_HOST_PATH},target=${CONTAINER_RELAY_SCRIPT},readonly`,
-      '--pull',
-      'never',
-      images.relay,
-      ...relayCommand,
-    ],
-    relayBridgeSpec: { role: 'build', egress: egress.proxy },
-    buildkitRunArgv: [
-      'run',
-      '--rm',
-      '--name',
-      buildkitName,
-      '--network',
-      network,
-      '--user',
-      BUILDKIT_USER,
-      ...hardening,
-      '--security-opt',
-      `seccomp=${LAB_BUILDKIT_SECCOMP_PROFILE_PATH}`,
-      ...labels,
-      '--env',
-      'BUILDKITD_FLAGS=--oci-worker-no-process-sandbox',
-      '--env',
-      `DOCKER_CONFIG=${CONTAINER_DOCKER_CONFIG}`,
-      ...proxyEnv,
-      '--mount',
-      `type=bind,source=${build.contextDir},target=${CONTAINER_CONTEXT},readonly`,
-      '--mount',
-      `type=bind,source=${anonymousBuildDockerConfigDir()},target=${CONTAINER_DOCKER_CONFIG},readonly`,
-      '--mount',
-      `type=bind,source=${outDir},target=${CONTAINER_OUT}`,
-      '--entrypoint',
-      'buildctl-daemonless.sh',
-      '--pull',
-      'missing',
-      images.buildkit,
-      'build',
-      '--frontend',
-      'dockerfile.v0',
-      '--local',
-      `context=${CONTAINER_CONTEXT}`,
-      '--local',
-      `dockerfile=${CONTAINER_CONTEXT}`,
-      '--opt',
-      `filename=${dockerfileRel}`,
-      ...['HTTP_PROXY', 'HTTPS_PROXY'].flatMap(key => ['--opt', `build-arg:${key}=${proxyUrl}`]),
-      ...buildLabels(runId).flatMap((value, i, all) =>
-        all[i - 1] === '--label' ? ['--opt', `label:${value}`] : [],
-      ),
-      '--output',
-      `type=docker,name=${build.imageName},dest=${CONTAINER_OUT}/image.tar`,
-    ],
-    imageLoadArgv: [
-      '--config',
-      anonymousBuildDockerConfigDir(),
-      'image',
-      'load',
-      '--input',
-      join(outDir, 'image.tar'),
-    ],
-    teardownArgv: [
-      ['rm', '--force', buildkitName, relayName],
-      ['network', 'rm', network],
-    ],
-  }
-  for (const argv of [plan.networkCreateArgv, plan.relayRunArgv, plan.buildkitRunArgv]) {
-    assertUnprivilegedBuildArgv(argv)
-  }
-  return plan
-}
-
-/**
- * Structural ban on the privileged build paths: the `buildx` verb (its `docker-container` driver runs BuildKit
- * `--privileged`), `--privileged`, added capabilities, unconfined seccomp/AppArmor and host networking.
- */
-export function assertUnprivilegedBuildArgv(argv: readonly string[]): void {
-  for (const [i, word] of argv.entries()) {
-    const value =
-      word.includes('=') && word.startsWith('--') ? word.slice(word.indexOf('=') + 1) : word
-    const flag = word.startsWith('--') ? word.split('=')[0] : argv[i - 1]
-    if (word === 'buildx' || value === 'docker-container') {
-      throw new Error('Lab builds never use buildx / the privileged docker-container driver.')
-    }
-    if (flag === '--privileged' || word === '--privileged' || flag === '--cap-add') {
-      throw new Error(`Lab build argv refused: ${word} grants privileges.`)
-    }
-    if (flag === '--security-opt' && /^(?:seccomp|apparmor)[=:]unconfined$/.test(value)) {
-      throw new Error(`Lab build argv refused: --security-opt ${value}.`)
-    }
-    if (flag === '--network' && value === 'host') {
-      throw new Error('Lab build argv refused: host networking.')
-    }
-  }
+  return buildArgv
 }
 
 function buildLabels(runId: string): string[] {
@@ -516,42 +274,14 @@ function buildLabels(runId: string): string[] {
   ]
 }
 
-/** Shared admission for both modes: sanitized context, Dockerfile inside it, and a clean Dockerfile for the mode. */
-function assertDockerfileAdmitted(input: LabImageBuildInput, mode: LabBuildEgress): string {
+/** Admission: sanitized context, Dockerfile inside it, and a Dockerfile clean of every host-fetch violation. */
+function assertDockerfileAdmitted(input: LabImageBuildInput): void {
   assertSanitizedLabBuildContext(input.contextDir)
-  const dockerfileRel = dockerfileInsideContext(input.dockerfile, input.contextDir)
-  const violations = validateLabDockerfileForBuild(readFileSync(input.dockerfile, 'utf8'), mode)
+  assertDockerfileInsideContext(input.dockerfile, input.contextDir)
+  const violations = validateLabDockerfileForAirgappedBuild(readFileSync(input.dockerfile, 'utf8'))
   if (violations.length > 0) {
     const detail = violations.map(v => `line ${v.line}: ${v.rule}`).join('; ')
-    throw new Error(`Lab Dockerfile rejected for a "${mode}" build (${detail}).`)
-  }
-  return dockerfileRel
-}
-
-/**
- * Rules that hold even when the build may reach the public egress proxy: host credentials (`secret` / `ssh` mounts)
- * never enter a networked build (Secret ⟂ Egress), `RUN --network` never escapes the build namespace, the escape
- * directive never desyncs the parser, and base images come only from public registries.
- */
-const EGRESS_BUILD_RULES: ReadonlySet<LabDockerfileRule> = new Set<LabDockerfileRule>([
-  'escape_directive',
-  'credential_mount',
-  'non_isolated_run_network',
-  'non_public_registry',
-])
-
-function validateLabDockerfileForBuild(
-  text: string,
-  mode: LabBuildEgress,
-): LabDockerfileViolation[] {
-  const violations = validateLabDockerfileForAirgappedBuild(text)
-  switch (mode) {
-    case 'none':
-      return violations
-    case 'egress_proxy':
-      return violations.filter(v => EGRESS_BUILD_RULES.has(v.rule))
-    default:
-      return assertNever(mode)
+    throw new Error(`Lab Dockerfile rejected for an air-gapped build (${detail}).`)
   }
 }
 

@@ -69,14 +69,7 @@ import {
   writeLabProxyTarget,
   writeLabRunRecord,
 } from '../src/server/lab-runner.ts'
-import { planComposeLabBoot } from '../src/server/runtime/lab/lab-boot-plan.ts'
 import { LAB_PROXY_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-spec.ts'
-import { launchLabPlanServices } from '../src/server/runtime/lab/lab-service-launcher.ts'
-import {
-  LAB_RELAY_SCRIPT_HOST_PATH,
-  LAB_STDIO_MUX_CEILINGS,
-  labRelayCommand,
-} from '../src/server/runtime/lab/lab-stdio-mux.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -459,69 +452,6 @@ services:
     assert.equal(sqliteOverlay.readOnlyRootfs, true)
   })
 
-  test('C58 LabBootPlan: app env naming a remote DB keeps the read-only rootfs and rides a 0600 --env-file', async t => {
-    // The closed plan launcher never classifies a service from its image name or env (no DB-kind heuristic): every
-    // service gets `--read-only`, image `Config.Volumes` become tmpfs, and env only ever reaches the engine through
-    // an owner-only env file — never `-e K=V` argv, and never a host-invented `NODE_ENV`.
-    const appCases: Array<{ image: string; env: Record<string, string> }> = [
-      { image: 'node:24-bookworm-slim', env: { DATABASE_URL: 'postgres://app:pw@db:5432/app' } },
-      { image: 'python:3.12-slim', env: { DATABASE_URL: 'mysql://app:pw@db/app', REDIS_URL: 'redis://cache:6379' } },
-      { image: 'node:24', env: { DATABASE_URL: 'mongodb://db/app', NOTES: 'uses sqlite: and app.db in tests' } },
-    ]
-    for (const [index, { image, env }] of appCases.entries()) {
-      const scratchDir = makeTempDir(t, 'kovo-c58-plan-')
-      const environment = Object.entries(env).map(([key, value]) => `      ${key}: ${JSON.stringify(value)}`)
-      const plan = planComposeLabBoot({
-        composeYaml: ['services:', '  app:', `    image: ${image}`, '    command: ["node", "server.js"]',
-          '    expose: ["8080"]', '    environment:', ...environment, ''].join('\n'),
-        composeFile: 'compose.yaml',
-        repoRoot: scratchDir,
-        env: {},
-        activeProfiles: [],
-        labConfig: {},
-      })
-      const runs: Array<{ argv: string[]; envMode: number; envBody: string }> = []
-      const writtenAhead: string[] = []
-      const result = await launchLabPlanServices(
-        {
-          engine: async argv => {
-            if (argv[0] === 'image') return 'null\n'
-            const envFile = argv[argv.indexOf('--env-file') + 1]
-            runs.push({ argv, envMode: statSync(envFile).mode & 0o777, envBody: readFileSync(envFile, 'utf8') })
-            return `c-${index}\n`
-          },
-          ledger: { writeAhead: (_runId, name) => void writtenAhead.push(name) },
-          readiness: { tcpProbe: async () => ({ ok: true as const, reachable: true as const }) },
-        },
-        {
-          runId: `run-c58-${index}`,
-          networkName: 'kovo-lab-net',
-          plan,
-          images: new Map([['app', image]]),
-          env: new Map([['app', plan.primaryService.env ?? {}]]),
-          user: '1000:1000',
-          scratchDir,
-          resources: { memoryLimit: '256m', cpus: '0.5', pidsLimit: 64 },
-          // Law 8: owner labels are required (an unlabelled container reads as ownerless and is reapable).
-          ownerLabels: { 'dev.kovo.owner-pid': '4242' },
-          signal: AbortSignal.timeout(2_000),
-          probe: { intervalMs: 1, timeoutMs: 100 },
-        },
-      )
-      assert.equal(result.ok, true, `${image} launches: ${JSON.stringify(result)}`)
-      assert.equal(runs.length, 1)
-      const [{ argv, envMode, envBody }] = runs
-      assert.ok(argv.includes('--read-only'), `${image} with DATABASE_URL=${env.DATABASE_URL} keeps --read-only rootfs`)
-      assert.equal(argv.some(arg => arg === '-e' || arg === '--env'), false, 'env never rides on world-readable argv')
-      assert.equal(argv.join(' ').includes('pw@db'), false, 'no env value reaches argv')
-      assert.equal(envMode, 0o600, 'env file is owner-only')
-      for (const [key, value] of Object.entries(env)) assert.ok(envBody.includes(`${key}=${value}\n`))
-      assert.equal(/^NODE_ENV=/m.test(envBody), false, 'no default NODE_ENV is injected')
-      assert.deepEqual(writtenAhead, [argv[argv.indexOf('--name') + 1]], 'container is written ahead before run')
-      assert.deepEqual(readdirSync(scratchDir), [], 'env file is unlinked once the engine returned')
-    }
-  })
-
   test('v6 run args: DB services drop --read-only and get writable tmpfs; app services stay read-only', () => {
     const base = {
       containerName: 'kovo-lab-db-abc',
@@ -656,6 +586,7 @@ services:
   function fakeDocker(state: FakeDockerState): { runner: DockerRunner; calls: string[][] } {
     const calls: string[][] = []
     const runner: DockerRunner = async (args, _signal, role) => {
+      if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
       // C58: LabRunner only ever hands the engine argv the SANDBOX-RULE grammar admits.
       assertSandboxRuleArgv(args, role ?? 'lab')
       calls.push(args)
@@ -887,6 +818,7 @@ services:
     const servers: Array<{ close: (cb: () => void) => void }> = []
     let counter = 0
     const runner: DockerRunner = async (args, _signal, role) => {
+      if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
       // C58: LabRunner only ever hands the engine argv the SANDBOX-RULE grammar admits.
       assertSandboxRuleArgv(args, role ?? 'lab')
       calls.push(args)
@@ -1133,17 +1065,6 @@ services:
     assert.equal(args.some(arg => arg === '--network' && args[args.indexOf('--network') + 1] === 'host'), false)
     assert.equal(args.some(arg => arg === '--publish' || arg === '-p'), false)
     assert.equal(args.some(arg => arg === '--read-only'), false, 'redis needs a writable rootfs for its config rewrite')
-  })
-
-  test('C58 lab relay never shells out to the container engine and carries only registered mux ceilings', () => {
-    // The self-contained relay replaces the legacy inline proxy script: one stdio-mux codec, no engine or subprocess.
-    const relaySource = readFileSync(LAB_RELAY_SCRIPT_HOST_PATH, 'utf8')
-    assert.equal(/\bfrom ['"]node:child_process['"]|require\(['"](?:node:)?child_process['"]\)/.test(relaySource), false)
-    assert.equal(/\bdocker\b|\bpodman\b/.test(relaySource), false, 'relay never names a container engine')
-    assert.match(relaySource, /import \{[^}]*\bconnect\b[^}]*\} from 'node:net'/, 'relay dials lab targets itself over TCP')
-    const command = labRelayCommand('/kovo/relay.ts', { listeners: { role: 'runtime', ext: [] }, listenHost: '0.0.0.0' })
-    assert.deepEqual(command.slice(0, 2), ['node', '/kovo/relay.ts'])
-    assert.deepEqual(JSON.parse(command[2]).ceilings, LAB_STDIO_MUX_CEILINGS, 'ceilings are always the registered budgets')
   })
 
   test('v6 parser limits are bounded', () => {

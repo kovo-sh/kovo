@@ -3,26 +3,60 @@
  *
  * - No raw repo bind mount ever reaches a lab container. A service that runs a kovo-resolved process (a command or an
  *   entrypoint) on a declared base image gets the sanitized repo copy baked into a run-scoped overlay image
- *   (`COPY . /app`) through the same air-gapped `buildLabImageBuildArgs` path as a target Dockerfile: `--network none`,
- *   anonymous engine config, sanitized-context check, `dev.kovo.run` label (teardown and recovery reap it). A patch
+ *   (`COPY . /app`) through the same air-gapped `planLabImageBuild` path as a target Dockerfile: `--network none`,
+ *   anonymous engine config, sanitized-context check, public base-image registries, ONBUILD veto, and the
+ *   `dev.kovo.run` label (teardown and recovery reap it). A patch
  *   swap re-runs this on the patched copy, so the swapped container starts from a fresh overlay. A service that runs
  *   its image's own process (no command, no entrypoint), or a pre-built application image (its own `image`, not the
  *   labConfig runtime image, no lab `startCommand`), starts from the declared image with no repo at all.
- * - Boot launches name each container in the run's write-ahead record BEFORE `docker run` (`supervisorLaunchLedger`
+ * - Boot launches name each container in the run's write-ahead record BEFORE `docker run` (`writeAheadLabContainer`
  *   over the supervisor's boot claim); a failed boot un-names a container only once its removal is confirmed, so a
  *   clean failure leaves an empty record (dropped by `clearBooting`) while a retained container stays named for
  *   `recoverAll()`.
  */
 import { randomBytes } from 'node:crypto'
-import { existsSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, openSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ContainerSupervisor, LabContainerStore } from '../sandbox/container-supervisor.ts'
 import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
-import { buildLabImageBuildArgs } from './lab-build-executor.ts'
+import { defaultResolveHost } from '../../boundary/egress/gateway-address.ts'
+import { planLabImageBuild } from './lab-build-executor.ts'
 import { LabBootError, assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
-import { supervisorLaunchLedger, writeOwnerOnlyFile } from './lab-service-launcher.ts'
+
+/** Exclusive `0600` create (`wx`: never follows or reuses an existing path) for secret-bearing lab files. */
+function writeOwnerOnlyFile(path: string, body: string): void {
+  const fd = openSync(path, 'wx', 0o600)
+  try {
+    writeSync(fd, body)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * Append a container name to the run's write-ahead record over the supervisor's boot claim (`markBooting` wrote the
+ * owned record). A run that is not booting under this owner refuses the launch instead of writing unowned state.
+ */
+function writeAheadBootingLabContainer(
+  supervisor: Pick<ContainerSupervisor, 'stateDir' | 'ownerPid' | 'isBooting'>,
+  runId: string,
+  containerName: string,
+): void {
+  if (!supervisor.isBooting(runId)) throw new Error(`run ${runId} holds no boot claim`)
+  const record = readLabRunRecord(supervisor.stateDir, runId)
+  if (record === null || record.pid !== supervisor.ownerPid) {
+    throw new Error(
+      `run ${runId} write-ahead record is missing or not owned by pid ${supervisor.ownerPid}`,
+    )
+  }
+  if (record.containerNames.includes(containerName)) return
+  writeLabRunRecord(supervisor.stateDir, {
+    ...record,
+    containerNames: [...record.containerNames, containerName],
+  })
+}
 
 /** In-image path of the baked repo copy (the image `WORKDIR`); resolved start commands address it. */
 const LAB_OVERLAY_APP_DIR = '/app'
@@ -63,11 +97,16 @@ async function runLabImageBuild(input: LabServiceImageInput, dockerfile: string)
     AbortSignal.timeout(input.buildTimeoutMs),
     ...(input.signal ? [input.signal] : []),
   ])
-  const argv = buildLabImageBuildArgs({
-    dockerfile,
-    imageName: input.imageTag,
-    contextDir: input.sanitizedRepoDir,
-    runId: input.runId,
+  const argv = await planLabImageBuild({
+    build: {
+      dockerfile,
+      imageName: input.imageTag,
+      contextDir: input.sanitizedRepoDir,
+      runId: input.runId,
+    },
+    resolveHost: defaultResolveHost,
+    docker: input.docker,
+    signal: buildSignal,
   })
   await input.docker(argv, buildSignal)
 }
@@ -192,8 +231,7 @@ export function writeAheadLabContainer(
   runId: string,
   containerName: string,
 ): void {
-  if (supervisor.isBooting(runId))
-    supervisorLaunchLedger(supervisor).writeAhead(runId, containerName)
+  if (supervisor.isBooting(runId)) writeAheadBootingLabContainer(supervisor, runId, containerName)
 }
 
 /**

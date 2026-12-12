@@ -134,9 +134,6 @@ const FACADE_RUNTIME_EXPORTS = [
   // C58 W0: compose-lab boot wire / memory / disk ceilings (`core/budgets/run-safety-budgets-lab.ts`)
   'LAB_BOOT_SPEC_MAX_BYTES',
   'LAB_CACHE_MAX_BYTES',
-  'LAB_STDIO_MUX_MAX_FRAME_BYTES',
-  'LAB_STDIO_MUX_TOTAL_BUFFER_BYTES',
-  'LAB_STDIO_MUX_WINDOW_BYTES',
   'MAX_LAB_CONTAINER_MEMORY_BYTES',
   'MAX_LAB_CONTAINER_NANO_CPUS',
   'MAX_LAB_CONTAINER_PIDS',
