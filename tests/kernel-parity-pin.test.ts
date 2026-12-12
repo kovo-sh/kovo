@@ -496,6 +496,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
     fingerprints: { setup: 'fp-b0', follow: 'fp-b1', readback: 'fp-b2', peer_edit: 'fp-a0', peer_list: 'fp-a0', prb: 'fp-a0' },
   },
+  // R3-05 review: a peer 403 on the owner-only edit sub-view the create redirected to never admits the sibling show page.
+  'r305-cohort-b-n3-html-peer-subview-canonical-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-b0', follow: 'fp-b1', readback: 'fp-b2', peer_edit: 'fp-a0', peer_list: 'fp-a0', prb: 'fp-a0' },
+  },
   // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
   'r305-tenancy-html-prg-reissued-id-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],

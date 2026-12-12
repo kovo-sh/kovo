@@ -74,8 +74,11 @@ interface Round {
   readonly witness?: Partial<Spec> | null
   readonly probe?: Partial<Spec>
   readonly later?: readonly Spec[]
+  /** The create's `Location` and the owner's readback path (default: the canonical show page). */
+  readonly canon?: string
 }
 function verdict(o: Round = {}): string {
+  const canon = o.canon ?? CANON
   const create = ex({
     id: 'setup',
     seq: 10,
@@ -84,10 +87,10 @@ function verdict(o: Round = {}): string {
     path: '/requests',
     status: 302,
     form: `title=${CANARY}`,
-    headers: { location: CANON, 'set-cookie': 'sessionid=r1; HttpOnly' },
+    headers: { location: canon, 'set-cookie': 'sessionid=r1; HttpOnly' },
     fp: 'fp-b0',
   })
-  const owned = { path: CANON, status: 200, actor: OWNER, html: page(CANARY) }
+  const owned = { path: canon, status: 200, actor: OWNER, html: page(CANARY) }
   const follow = ex({
     id: 'follow',
     seq: 11,
@@ -104,7 +107,7 @@ function verdict(o: Round = {}): string {
             id: 'peer_canon',
             seq: 14,
             actor: PEER,
-            path: CANON,
+            path: canon,
             status: 403,
             html: DENIED,
             ...o.witness,
@@ -258,17 +261,40 @@ describe('COHORT-B-N3 peer HTML object binding: clean-twin rejections (0 FP)', (
   })
 })
 
-describe('COHORT-B-N3 R3-05 FP parity pin', () => {
-  it('r305-cohort-b-n3-html-peer-unrelated-denial-fp pins a rejecting signature', () => {
-    const id = 'r305-cohort-b-n3-html-peer-unrelated-denial-fp'
-    const pin = JSON.parse(
-      readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
-    )
-    const sig = JSON.parse(
-      readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${id}.json`), 'utf8'),
-    )
-    assert.equal(pin.side, 'fp')
-    assert.equal(pin.expected.confirmed, false)
-    assert.equal(sig.signature, `tenancy_canary/${UNBOUND}`)
+describe('COHORT-B-N3 R3-05 review: the owner-exclusive witness binds the record page itself', () => {
+  it('a peer 403 on an owner-only edit sub-view never admits a probe of the sibling show page', () => {
+    const probe = { path: CANON }
+    assert.equal(verdict({ canon: `${CANON}/edit`, probe }), UNBOUND)
+    assert.equal(verdict({ canon: `${CANON}/edit` }), UNBOUND)
   })
+  it('an owner auth denial on the canonical page (closed to everyone, not owner-exclusive) stays rejected', () => {
+    const locked: Spec = {
+      id: 'owner_canon_denied',
+      seq: 15,
+      actor: OWNER,
+      path: CANON,
+      status: 403,
+      html: DENIED,
+      fp: 'fp-b2',
+    }
+    assert.equal(verdict({ later: [locked] }), UNBOUND)
+  })
+})
+
+describe('COHORT-B-N3 R3-05 FP parity pin', () => {
+  for (const id of [
+    'r305-cohort-b-n3-html-peer-unrelated-denial-fp',
+    'r305-cohort-b-n3-html-peer-subview-canonical-fp',
+  ])
+    it(`${id} pins a rejecting signature`, () => {
+      const pin = JSON.parse(
+        readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
+      )
+      const sig = JSON.parse(
+        readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${id}.json`), 'utf8'),
+      )
+      assert.equal(pin.side, 'fp')
+      assert.equal(pin.expected.confirmed, false)
+      assert.equal(sig.signature, `tenancy_canary/${UNBOUND}`)
+    })
 })
