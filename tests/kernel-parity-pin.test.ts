@@ -552,6 +552,34 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     hostOrder: { setup: [1, 2], owner_lockdown: [4, 5], prb: [3, 6], anon_same_object: [7, 8] },
   },
+  // BH95: host event order places the tenancy window; run-wide grants share the in-window classifier.
+  'bh95-fp-tenancy-delete-victim-self-delete-straddles-after-read': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    hostOrder: {
+      before: [1, 2], attacker_list: [3, 4], anon_same_object: [5, 6], prb: [7, 8], after: [11, 12], victim_self_delete: [9, 14],
+    },
+  },
+  'bh95-fp-tenancy-read-run-wide-prober-self-join': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['join'], seq: { entitled: 1, join: 2, prb: 3, denied: 4 },
+  },
+  'bh95-fp-tenancy-read-prober-join-straddles-probe': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+    hostOrder: { entitled: [1, 2], join: [4, 9], prb: [5, 8], denied: [11, 12] },
+  },
+  // BH95 R3-05 independent review: unplaceable accept in a stamped round; baseline-mode windows in host order.
+  'r305-bh95-review-fp-tenancy-read-unstamped-container-share-stamped-run': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], hostOrder: { entitled: [1, 2], prb: [3, 4], denied: [5, 6] },
+  },
+  'r305-bh95-review-fp-tenancy-baseline-share-straddles-baseline': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_tdshare_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { victim_list: 1, owner_share: 2, attacker_list: 3, prb: 4, anon: 5 },
+    hostOrder: { victim_list: [1, 2], owner_share: [3, 6], attacker_list: [4, 7], prb: [8, 9], anon: [10, 11] },
+  },
+  'r305-bh95-review-fp-tenancy-baseline-sent-before-anchor-create': {
+    mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_preseq_9f2a1c8e', anchor: 'victim_list',
+    attackerBaseline: 'attacker_list', anon: ['anon'], seq: { create_proj: 1, victim_list: 2, attacker_list: 3, prb: 4, anon: 5 },
+    hostOrder: { create_proj: [1, 5], attacker_list: [2, 8], victim_list: [6, 7], prb: [9, 10], anon: [11, 12] },
+  },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],

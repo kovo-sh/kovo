@@ -23,11 +23,13 @@
  * - Both principal exemptions need a foreign-tenant prober (an RBAC prober is itself a pre-existing member).
  * - W4-03 body-bound sibling (collection path, no public intent): a grant whose request binds an attested same-template
  *   sibling id of the proof object gets the path-bound sibling scope (never the proof id, unlinked, no prober seat).
- * - W4-01 a proof-pool grant strictly before the anchor is a prior grant (`windowGrantVetoes`).
+ * - W4-01 a proof-pool grant surely before the anchor (host order) is a prior grant (`windowGrantVetoes`).
+ * - BH95 run-wide and pre-anchor grants share one classifier: prober / anonymous / third-tenant grants always veto.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { hostOrderOf, precedes, type WindowArm } from '../support/host-window.ts'
 import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import {
   boundedContains,
@@ -385,11 +387,41 @@ function scopeCtx(
   }
 }
 
+/** Host event-order arm of an exchange (`null` without a numeric `seq`). */
+const armOf = (x: OracleExchangeLike): WindowArm | null =>
+  typeof x.seq === 'number'
+    ? { seq: x.seq, hostOrder: hostOrderOf(x.sentOrder, x.doneOrder) }
+    : null
+
 /**
- * W4-01: does proof-pool exchange `ex` (fact `f`) veto as an intervening share/grant through the window `end`? A grant
- * strictly before the anchor (both seqs numbers) is a prior grant: an owner-tenant non-prober grant then vetoes only on
- * the proof object (`sameObject`) or when `grantReachesProof` (the pre-anchor pool is run context, never proof). Prober /
- * anonymous / third-tenant pre-anchor grants (self-redeem, join, accept) and seq-less exchanges always veto.
+ * BH95: the one classifier for an effective grant recorded outside the proof window (pre-anchor pool or run-wide). An
+ * owner-tenant non-prober grant vetoes only on the proof object (`sameObject`) or when `grantReachesProof`; a prober /
+ * anonymous / third-tenant grant (self-redeem, join, accept) always vetoes.
+ */
+function outsideGrantVetoes(
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  owner: string | null,
+  probe: OracleExchangeLike,
+  sameObject: boolean,
+  ctx: () => ScopeCtx,
+): boolean {
+  if (!isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
+  const fp = probe.credentialFingerprint ?? null
+  return (
+    sameObject ||
+    normStr(ex.actorTenant) !== normStr(owner) ||
+    normStr(ex.actorPersona) === normStr(probe.actorPersona) ||
+    (fp !== null && ex.credentialFingerprint === fp) ||
+    grantReachesProof(ex, f, ctx())
+  )
+}
+
+/**
+ * W4-01: does proof-pool exchange `ex` (fact `f`) veto as an intervening share/grant through the window `end`? BH95: host
+ * event order (`precedes`) places it. A grant surely sent after `end` completed never vetoes; one inside the window
+ * (or seq-less) always vetoes; a grant that surely completed before the anchor was sent is a prior grant
+ * (`outsideGrantVetoes`; the pre-anchor pool is run context, never proof).
  */
 export function windowGrantVetoes(
   i: ScopeInput,
@@ -399,37 +431,30 @@ export function windowGrantVetoes(
   owner: string,
   sameObject: boolean,
 ): boolean {
-  if (typeof ex.seq === 'number' && typeof w.end.seq === 'number' && ex.seq > w.end.seq)
-    return false
+  const g = armOf(ex),
+    e = armOf(w.end),
+    a = armOf(w.anchor)
+  if (g && e && precedes(e, g)) return false
   if (!isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
-  const a = w.anchor.seq,
-    p = i.probeExchange
-  if (typeof ex.seq !== 'number' || typeof a !== 'number' || ex.seq >= a || sameObject) return true
-  const fp = p.credentialFingerprint ?? null
-  if (
-    normStr(ex.actorTenant) !== normStr(owner) ||
-    normStr(ex.actorPersona) === normStr(p.actorPersona) ||
-    (fp !== null && ex.credentialFingerprint === fp)
-  )
-    return true
+  if (!g || !a || !precedes(g, a)) return true
   // R3-05 review: the victim setup describes the proof object itself (parent / container links), so it stays proof.
   const pool = proofPool(i),
-    pre = (x: OracleExchangeLike): boolean =>
-      x !== i.victimSetupExchange && typeof x.seq === 'number' && x.seq < a
+    pre = (x: OracleExchangeLike): boolean => {
+      const xa = armOf(x)
+      return x !== i.victimSetupExchange && xa !== null && precedes(xa, a)
+    }
   const run = [...(i.priorRunGrants ?? []), ...pool.filter(pre)]
-  return grantReachesProof(
-    ex,
-    f,
+  return outsideGrantVetoes(ex, f, owner, i.probeExchange, sameObject, () =>
     scopeCtx(
       pool.filter(x => !pre(x)),
       run,
       owner,
-      p,
+      i.probeExchange,
     ),
   )
 }
 
-/** R305-GRANT-01: a run-wide effective owner-tenant grant (not the prober's, not a proof copy) that reaches the proof vetoes `v`. */
+/** R305-GRANT-01: a run-wide effective grant (not a proof copy) vetoes `v` per `outsideGrantVetoes` (BH95: one classifier). */
 export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: object }>(
   i: ScopeInput,
   v: V,
@@ -441,16 +466,11 @@ export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: obje
     k = (x: OracleExchangeLike) => stableJson({ ...x, seq: 0 })
   const ids = new Set(Object.values(proof).flat().map(k))
   const ctx = scopeCtx(proofPool(i), run, owner, i.probeExchange)
-  const hit = run.find(ex => {
-    if (
-      ids.has(k(ex)) ||
-      normStr(ex.actorTenant) !== normStr(owner) ||
-      normStr(ex.actorPersona) === ctx.prober
-    )
-      return false
-    const f = factOf(ex)
-    return isEffectiveGrant(f, ex.isShareOrGrantMutation) && grantReachesProof(ex, f, ctx)
-  })
+  const hit = run.find(
+    ex =>
+      !ids.has(k(ex)) &&
+      outsideGrantVetoes(ex, factOf(ex), owner, i.probeExchange, false, () => ctx),
+  )
   return hit
     ? {
         ...v,
