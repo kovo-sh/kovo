@@ -567,6 +567,7 @@ export async function repairMergeFailedRow(row, deps) {
     git,
     rebaseStream = rebaseStreamOntoMain,
     mergeDeps,
+    mergeTrain = null,
     dispatchRepair,
   } = deps
   const job = plan.jobs.find(j => j.stream === row.stream)
@@ -585,18 +586,16 @@ export async function repairMergeFailedRow(row, deps) {
     })
     return lastRebase
   }
-  // Every repair landing (merge-stream.sh re-merge, opus-review merge-batch.mjs) passes the one lease gate.
+  // Every repair landing (tip-keyed train re-merge, opus-review merge-batch.mjs) passes the one lease gate.
   const gate = { say, ...deps.landingGate }
   const remerge = (_row, { requireBatch = false } = {}) =>
     landWithLeaseGate(row, job, plan, gate, async () => {
-      const m = await runRepairMerge(row.branch, {
-        repoRoot,
-        lockDir: plan.mergeLock,
-        env,
-        say,
-        ...mergeDeps,
-        requireBatch,
-      })
+      // A rebased tip lands through the train it was first enqueued on (tip-keyed, never the stale pin).
+      const mergeOpts = { repoRoot, lockDir: plan.mergeLock, env, say, ...mergeDeps, requireBatch }
+      const m =
+        mergeTrain && !requireBatch
+          ? await mergeTrain.remerge(row.branch)
+          : await runRepairMerge(row.branch, mergeOpts)
       return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : mergeFailureDetail(m) }
     })
   const tipOf = () => {
