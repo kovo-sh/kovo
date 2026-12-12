@@ -397,7 +397,7 @@ export class PersonaAuthCustody {
         host.now() - last < PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
       )
         return NOT_RECOVERED
-      verdict = await host.probe(liveness, null)
+      verdict = await this.gate.probe(x, liveness, null, host)
     }
     if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
     if (verdict === 'drifted') this.reportPrivilegeDrift(x, liveness, host)
@@ -415,7 +415,7 @@ export class PersonaAuthCustody {
     if (adoptable && personaHeaders) {
       for (const token of escrowed) {
         const headers = withCarrierCredential(personaHeaders, adoptable, token)
-        if ((await host.probe(liveness, headers)) !== 'alive') continue
+        if ((await this.gate.probe(x, liveness, headers, host)) !== 'alive') continue
         const generation = this.adopt(x, adoptable, token, 'rotation_escrow', host)
         host.event(
           'auth.rotation_escrow_adopted',
@@ -462,9 +462,10 @@ export class PersonaAuthCustody {
     const window = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
     const degraded = this.lifecycle.state(shared).kind === 'degraded'
     if (degraded || lastOk === undefined || mintStartedAt - lastOk > window) return
-    const liveness = await this.gatedLiveness({ personaKey: shared, handle: x.handle }, host)
+    const sx = { personaKey: shared, handle: x.handle }
+    const liveness = await this.gatedLiveness(sx, host)
     if (!liveness) return
-    const mode = classifySessionConcurrency(await host.probe(liveness, null), host.now())
+    const mode = classifySessionConcurrency(await this.gate.probe(sx, liveness, null, host), host.now())
     if (mode.kind === 'unknown') return
     this.concurrency.set(shared, mode)
     host.event(
@@ -490,7 +491,7 @@ export class PersonaAuthCustody {
     )?.[1]
     if (!minted || minted === carrier.current) return
     const headers = withCarrierCredential(sibling.sharedHeaders, carrier, minted)
-    if ((await host.probe(liveness, headers)) !== 'alive') return
+    if ((await this.gate.probe(x, liveness, headers, host)) !== 'alive') return
     const generation = this.adopt(x, carrier, minted, 'rotation_escrow', host)
     host.event(
       'broker.persona_auth.cookie_escrow_adopted',
@@ -573,7 +574,7 @@ export class PersonaAuthCustody {
     const liveness = await this.gatedLiveness(x, host)
     if (!liveness) return NOT_RECOVERED
     this.lastDegradedProbeAt.set(pk, host.now())
-    if ((await host.probe(liveness, null)) !== 'alive') return NOT_RECOVERED
+    if ((await this.gate.probe(x, liveness, null, host)) !== 'alive') return NOT_RECOVERED
     this.lastAliveProbeAt.set(pk, host.now())
     this.healed(x, 'liveness_success', null, host)
     return NOT_RECOVERED
@@ -602,7 +603,7 @@ export class PersonaAuthCustody {
     )
     const witness = await this.gate.firstGated(x, candidates.map(([, t]) => t).reverse(), host)
     if (!witness) return (this.attribution.noteWitnessMissing(x, liveness, host), true)
-    const verdict = await host.probe(witness, null)
+    const verdict = await this.gate.probe(x, witness, null, host)
     if (verdict === 'dead') return true
     if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
     host.event(

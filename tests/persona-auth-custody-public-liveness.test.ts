@@ -46,7 +46,8 @@ function fakeHost(verdicts: Verdict[], anon: Record<string, number | null> = ANO
     },
     probeAnonymous: async liveness => {
       anonProbed.push(liveness.template)
-      return anon[liveness.template] ?? null
+      const status = anon[liveness.template] ?? null
+      return status === null ? null : { status, redirect: null }
     },
     registerSecret: () => {},
     event: (kind, _message, detail) => void events.push({ kind, detail }),
