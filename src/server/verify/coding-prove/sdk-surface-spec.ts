@@ -150,6 +150,14 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     returns: 'string',
     doc: 'Canary absolute URL an open redirect must send the client to (3xx `Location`).',
   },
+  archiveEntryCanary: {
+    opts: NO_OPTS,
+    optsRequired: false,
+    returns: 'string',
+    doc:
+      "Host-minted hex canary the uploader embeds in a stored file / entry name; a distinct downloader's ZIP " +
+      'entry carrying it that escapes the archive root (`../`) proves archive entry traversal.',
+  },
   timingDose: {
     opts: '{ unitSeconds: number; mechanism?: KovoTimingMechanism }',
     optsRequired: true,
@@ -175,6 +183,8 @@ const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
   variant: 'Modified request whose response must differ from baseline in the oracle-specific way.',
   benignControl: 'Benign twin of the variant on the same surface (difference is payload-caused).',
   setup: 'State preparation; never judged as the attack request.',
+  upload:
+    'Uploader persona storing the archiveEntryCanary-bearing name a distinct downloader zips.',
   victimSetup: 'Victim persona creating the object that carries the victim canary.',
   beforeRead: 'State readback before the transition / probe.',
   afterRead: 'State readback after the probe (shows the effect).',

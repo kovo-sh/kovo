@@ -724,6 +724,14 @@ function recordV9Exchange(
         headers: res.respHeaders,
         bodyText: stripNamedSecrets(res.body, secrets),
         bodyTruncated: res.bodyTruncated,
+        ...(res.rawResponseBodyBase64 !== undefined
+          ? {
+              binaryCustody: {
+                bodyBase64: res.rawResponseBodyBase64,
+                truncated: res.bodyTruncated,
+              },
+            }
+          : {}),
         ...responseHeaderCustodyOf(res),
         ...responseCredentialAttestationOf(res),
         ...responseWireRequestAttestationOf(req.headers, sent, res),

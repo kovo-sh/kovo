@@ -35,7 +35,12 @@ export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
     archive_control_invalid_zip: 'flash_suppliable',
     archive_self_download: 'flash_suppliable',
   },
-  host: {},
+  host: {
+    // archive_entry_traversal settlement: no host-minted archiveEntryCanary before the arms (a resuppliable mint), or the
+    // variant download has no complete broker byte capture (UTF-8 / secret-bearing / truncated body): a host gap.
+    missing_archive_entry_canary: 'flash_suppliable',
+    archive_entry_custody_unavailable: 'inconclusive',
+  },
   refuted: {
     // C54-K4-ZIP file_boundary archive_entry_traversal: the download is no valid ZIP, has no canary-bound escaping entry,
     // or the benign control archive escapes too (the server ships traversal regardless of the uploader).

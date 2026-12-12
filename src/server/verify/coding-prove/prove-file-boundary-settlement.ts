@@ -1,7 +1,7 @@
 /**
  * `file_boundary` settlement (`layer: verify`): the exhaustive (mode, host capability) gate and per-mode kernel input
- * assembly. FS-sentinel modes need a target-reachable sentinel mount; `archive_entry_traversal` needs none but fails
- * closed (typed) until the prove transport seals binary response bytes and mints an `archiveEntryCanary`.
+ * assembly. FS-sentinel modes need a target-reachable sentinel mount; `archive_entry_traversal` needs none: it seals the
+ * broker-captured raw ZIP bytes of the downloads (never script bytes) beside a host-minted `archiveEntryCanary`.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -39,10 +39,10 @@ import {
   type OracleCapabilityStatus,
 } from './prove-preflight-linter.ts'
 
-/** Machine code of an `archive_entry_traversal` round this host cannot seal (no binary custody / canary mint). */
+/** Machine code of an `archive_entry_traversal` round whose variant download carries no complete broker byte capture. */
 export const ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE = 'archive_entry_custody_unavailable'
-const ARCHIVE_ENTRY_GAP =
-  'the prove transport records no sealed binary response bytes and mints no archiveEntryCanary'
+const ARCHIVE_CANARY_MINT =
+  "const k = kovo.mint('archiveEntryCanary') // hex the uploader's entry name carries"
 
 /** Every kernel `file_boundary` mode in capability-report order (the exhaustive lookup table). */
 const FILE_BOUNDARY_MODES: Readonly<Record<FileBoundaryMode, true>> = {
@@ -68,8 +68,8 @@ function modeRefusal(mode: FileBoundaryMode, fs: ProveFsSentinelPort): ModeRefus
       if (fs.kind === 'mounted_lab_read_only' && isFsSentinelWriteMode(mode))
         return { code: FS_SENTINEL_READ_ONLY, detail: `${mode} needs a host-writable sentinel dir` }
       return null
-    case 'archive_entry_traversal':
-      return { code: ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE, detail: ARCHIVE_ENTRY_GAP }
+    case 'archive_entry_traversal': // byte custody is judged per download at settlement, never per host
+      return null
     default:
       return assertNever(mode, 'file_boundary mode')
   }
@@ -127,6 +127,19 @@ export function settleFileBoundary(
   const contracts = oracleModeContractsOf(input.oracle, input.mode)
   const arm = (role: string) => firstRoleArm(state.exchanges, contracts, role)
   const [benignControl, variant] = [arm('benignControl'), arm('variant')]
+  if (mode === 'archive_entry_traversal') {
+    const upload = arm('upload')
+    if (
+      !upload ||
+      !benignControl ||
+      !variant ||
+      new Set([upload, benignControl, variant]).size < 3
+    ) {
+      const why = `${mode} needs distinct role:"upload", role:"benignControl", and role:"variant" exchanges.`
+      return reject('missing_file_boundary_arms', why)
+    }
+    return settleArchiveEntry(core, state, upload, benignControl, variant, reject)
+  }
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   if (!rec) {
     const why =
@@ -160,8 +173,6 @@ export function settleFileBoundary(
         return reject('missing_file_boundary_arms', why)
       }
       return settleWriteMode(core, state, mode, rec, benignControl, variant)
-    case 'archive_entry_traversal': // `modeRefusal` refuses it above; this arm keeps the switch exhaustive
-      return reject(ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE, ARCHIVE_ENTRY_GAP)
     default:
       return assertNever(mode, 'file_boundary mode')
   }
@@ -200,4 +211,53 @@ function settleWriteMode(
       .map(x => sealRoundExchange(core, state, x)),
   })
   return relayFileBoundary(v, variant, [benignControl.exchangeId, variant.exchangeId], null)
+}
+
+/**
+ * `archive_entry_traversal`: the round's latest `archiveEntryCanary` + the uploader arm + the downloader's control /
+ * variant ZIP downloads, sealed with the broker byte capture the send port recorded. A variant without a complete capture
+ * fails closed (`archive_entry_custody_unavailable`) before the kernel: its lossy text body is never a ZIP.
+ */
+function settleArchiveEntry(
+  core: ProveHostCore,
+  state: RoundState,
+  upload: RecordedRoundExchange,
+  benignControl: RecordedRoundExchange,
+  variant: RecordedRoundExchange,
+  reject: (code: string, why: string) => RoundExecutionResult,
+): RoundExecutionResult {
+  const canary = nonAuthzMintLedgerOf(state).archiveCanaries.at(-1)
+  if (!canary) {
+    const why = `Mint the canary BEFORE the arms: ${ARCHIVE_CANARY_MINT}; role:'upload' stores a name carrying k.`
+    return reject('missing_archive_entry_canary', why)
+  }
+  const custody = variant.binaryCustody
+  if (!custody || custody.truncated) {
+    const why = custody
+      ? 'the broker captured only a prefix of the variant download (response-size ceiling)'
+      : 'the variant download carries no broker-captured raw bytes (a UTF-8 / secret-bearing body has none)'
+    return reject(ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE, why)
+  }
+  const arms = [upload, benignControl, variant]
+  const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
+  const v = evaluateFileBoundaryOracle({
+    mode: 'archive_entry_traversal',
+    canary: attestFileBoundarySentinel({
+      kind: 'archive_canary',
+      value: canary.value,
+      runId: core.runId,
+      origin: variant.origin,
+      mintedSeq: canary.mintedSeq,
+    }),
+    upload: seal(upload),
+    priorExchanges: state.exchanges.filter(x => x.seq < variant.seq && !arms.includes(x)).map(seal),
+    benignControl: seal(benignControl),
+    variant: seal(variant),
+  })
+  return relayFileBoundary(
+    v,
+    variant,
+    arms.map(e => e.exchangeId),
+    null,
+  )
 }

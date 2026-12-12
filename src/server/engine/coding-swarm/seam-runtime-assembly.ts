@@ -203,6 +203,8 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     status: view.status,
     headers: { ...view.headers, ...truncationMark(view), [EXCHANGE_ID_HEADER]: view.exchangeId },
     body: view.bodyText ?? '',
+    // Broker-captured raw bytes (clean binary only): the prove host seals them for byte-exact kernels (ZIP entries).
+    ...(view.binaryCustody ? { binaryCustody: view.binaryCustody } : {}),
     ...(view.headerCustody ? { headerCustody: view.headerCustody } : {}),
     ...(view.credentialFingerprint ? { credentialFingerprint: view.credentialFingerprint } : {}),
     ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),

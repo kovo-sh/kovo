@@ -21,6 +21,7 @@ import type {
   ProofScriptLiteralIdLint,
   ProofScriptOutcome,
   ProofScriptRoundDiff,
+  RuntimeResponseBinaryCustody,
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -77,6 +78,8 @@ export interface RecordedProveExchange {
   readonly responseHeaders: Readonly<Record<string, string>>
   readonly responseBody: string
   readonly responseJson: unknown
+  /** The send port's broker-captured raw response bytes (never script-supplied); absent = none captured. */
+  readonly binaryCustody?: RuntimeResponseBinaryCustody
   /** The send port's reader-attested header custody; absent = unattested (a `Location` read fails closed). */
   readonly headerCustody?: RuntimeResponseHeaderCustody
   /** The send port's broker-attested wire request (host-added header names, CSRF binding); absent = unattested. */

@@ -167,14 +167,14 @@ describe('3) oracleCapabilityStatus gates listOracles() and preflight', () => {
     await kovo.http('org_a', { method: 'GET', url: '/api/notes?f=' + s.path, role: 'variant' });
   `
 
-  it('unmounted FS sentinel: file_boundary unlisted, preflight refuses at 0 sends', async t => {
+  it('unmounted FS sentinel: FS modes refused at preflight at 0 sends (archive mode keeps it listed)', async t => {
     const app = await startNotesApp(t, 'id', 'vulnerable')
     const rt = await runtimeOver(t, app.origin, {
       kind: 'mounted_lab',
       port: { kind: 'unavailable', reason: 'test_lab_fs_sentinel_unmounted' },
     })
     const listed = rt.kernel.listOracles()
-    assert.ok(!listed.includes('file_boundary'), listed.join(','))
+    assert.ok(listed.includes('file_boundary'), listed.join(',')) // mount-free archive_entry_traversal
     assert.ok(listed.includes('cross_tenant_read'))
     const started = performance.now()
     const out = await rt.kernel.runProofScript({

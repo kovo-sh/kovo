@@ -128,18 +128,22 @@ export interface NonAuthzMintLedger {
   readonly corsCanaryOrigins: string[]
   readonly redirectCanaries: string[]
   readonly timingDoses: TimingDoseMintRecord[]
+  /** `archiveEntryCanary` mints: the hex value an uploader's archive entry name carries + the host seq it was minted at. */
+  readonly archiveCanaries: { readonly value: string; readonly mintedSeq: number }[]
 }
 /** One WeakMap slot per round: the ledger plus the planted sentinel trees its round-close cleanup removes. */
 const NONAUTHZ_SLOTS = new WeakMap<
   RoundState,
   { readonly ledger: NonAuthzMintLedger; readonly roots: string[] }
 >()
-const EMPTY_LEDGER: NonAuthzMintLedger = Object.freeze({
+const freshLedger = (): NonAuthzMintLedger => ({
   fsSentinels: [],
   corsCanaryOrigins: [],
   redirectCanaries: [],
   timingDoses: [],
+  archiveCanaries: [],
 })
+const EMPTY_LEDGER: NonAuthzMintLedger = Object.freeze(freshLedger())
 
 /** The round's non-authz custody mints (empty when the round minted none). */
 export const nonAuthzMintLedgerOf = (state: RoundState): NonAuthzMintLedger =>
@@ -149,10 +153,7 @@ export const nonAuthzMintLedgerOf = (state: RoundState): NonAuthzMintLedger =>
 function nonAuthzSlotOf(state: RoundState): { ledger: NonAuthzMintLedger; roots: string[] } {
   const held = NONAUTHZ_SLOTS.get(state)
   if (held) return held
-  const slot = {
-    ledger: { fsSentinels: [], corsCanaryOrigins: [], redirectCanaries: [], timingDoses: [] },
-    roots: [] as string[],
-  }
+  const slot = { ledger: freshLedger(), roots: [] as string[] }
   NONAUTHZ_SLOTS.set(state, slot)
   state.deferred.push(() => {
     NONAUTHZ_SLOTS.delete(state)
@@ -320,6 +321,14 @@ function mintCanaryOrigin(state: RoundState, kind: 'corsCanaryOrigin' | 'redirec
   ;(kind === 'corsCanaryOrigin' ? ledger.corsCanaryOrigins : ledger.redirectCanaries).push(origin)
   state.mints.set(origin, { handle: origin, kind, plaintext: origin })
   return origin
+}
+
+/** `archiveEntryCanary`: a fresh 256-bit hex value (self-substituting) an uploader embeds in an archive entry name. */
+function mintArchiveEntryCanary(state: RoundState): string {
+  const value = sentinelHex()
+  nonAuthzSlotOf(state).ledger.archiveCanaries.push({ value, mintedSeq: ++state.seq })
+  state.mints.set(value, { handle: value, kind: 'archiveEntryCanary', plaintext: value })
+  return value
 }
 
 // kovo-cap: physical:TIMING_DOSE_LEVELS — kernel `timing_dose` floor: >= 3 distinct doses including zero.
@@ -713,6 +722,7 @@ export function roundMintApi(
     if (kind === 'timingDose') return mintTimingDose(core, state, mintOpts, inputMode)
     if (kind === 'corsCanaryOrigin' || kind === 'redirectCanary')
       return mintCanaryOrigin(state, kind)
+    if (kind === 'archiveEntryCanary') return mintArchiveEntryCanary(state)
     if (kind === 'oobCanary') {
       // A bound broker substitutes `oobCanary` to its real callback URL / inert token (see `OOB_MINT_USAGE`).
       const carrier = oobMintCarrierOf(mintOpts)

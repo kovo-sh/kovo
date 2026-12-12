@@ -78,10 +78,21 @@ export interface RuntimeResponseHeaderCustody {
   readonly headerTruncated: boolean
 }
 
+/**
+ * Broker binary custody of one response: canonical base64 of the raw bytes (clean non-UTF-8 bodies only; a secret-bearing
+ * or UTF-8 body carries none) plus whether the broker cut them at its response-size ceiling (`true` = a prefix only).
+ */
+export interface RuntimeResponseBinaryCustody {
+  readonly bodyBase64: string
+  readonly truncated: boolean
+}
+
 export interface RuntimeHttpResponse {
   readonly status: number
   readonly headers: Readonly<Record<string, string>>
   readonly body: string
+  /** Absent = no broker-captured raw bytes: a byte-exact consumer (ZIP entry parse) fails closed, never reads `body`. */
+  readonly binaryCustody?: RuntimeResponseBinaryCustody
   /** Absent = no wire reader attested the raw header block: a `Location` consumer fails closed (never "clean"). */
   readonly headerCustody?: RuntimeResponseHeaderCustody
   /**

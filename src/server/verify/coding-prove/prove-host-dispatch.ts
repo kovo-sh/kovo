@@ -338,6 +338,7 @@ export function recordPreparedExchange(
     responseHeaders: resHeaders,
     responseBody: resBody,
     responseJson: parseStructuredProveResponse(resBody, resHeaders),
+    ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
     ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
     ...(res.wireRequest ? { wireRequest: res.wireRequest } : {}),
     actorPersona: persona,
