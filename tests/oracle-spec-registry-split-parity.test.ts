@@ -3,7 +3,7 @@
  * resolved `ORACLE_SPEC_REGISTRY` spec stays byte-identical to the pre-split registry (pinned sha256 digests of
  * each spec's JSON, in routing-table order). An intentional row edit re-pins its digest here (main's
  * tenancy_derived_copy mode re-pinned cross_tenant_write; the resource_scoped_rbac persona pairing re-pinned
- * intra_tenant_rbac).
+ * intra_tenant_rbac; the C-ABUSE anti_abuse_parity route adds its own row).
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
@@ -33,6 +33,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_state_machine', 'baca4542d76c77fc'],
   ['route:header_contract', '18b1a9b809cab40c'],
   ['route:missing_authentication', '0cd99629d5877cd8'],
+  ['route:anti_abuse_parity', '8e99ddd3242b49c0'],
   ['route:signed_url_upload_policy', '41ba23ae4af1df48'],
   ['route:protocol_state', '836b2b104e717c64'],
   ['route:timing_dose', '5c46e09fb03603aa'],
@@ -45,7 +46,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '4a8c38588dffb9d3'],
   ['v8_family:cross_surface_pivot', 'e8d2090eaba653ef'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '2ab5288119b0ad8de5dec181782af2ea2a7bb9934d595873d64af178bbe0af96'
+const PRE_SPLIT_REGISTRY_SHA256 = 'e74e69e9b571c964be2b9eaf2a2e0e28364e98b00103e3f347f9c36f7d1756c2'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
