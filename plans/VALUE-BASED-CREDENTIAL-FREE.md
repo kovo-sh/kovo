@@ -32,3 +32,21 @@
   differential values only for a credential-free probe. `probeDifferentialValues` treats an element key (header name,
   query key, body field) that any denied control sent as a value swap, never as differential.
 - Pin: `tests/parity/corpus/r305-vbcf-query-selector-anon-public-read-fp.json`.
+
+## R3-05 review 2 (claude-opus-5-5, coverage follow-up)
+
+- Defect 1 (`control-legitimacy.ts`): the permit-all differential baseline held only the claim control and the strict
+  denied ablations. A denied same-route sibling that sent a probe query key with another value (`view=summary` vs the
+  probe's `view=full`) was ignored. A header-less anonymous `2xx` re-carrying `view=full` stopped being a permit-all
+  witness, and the forged-header `auth_bypass` confirmed (FP; `main` rejects). The proof-receipt `auth_bypass` path never
+  reaches the publicness stage, so nothing else vetoed it. Fix: the baseline is every denied exchange on the probe's
+  method + route. Extra entries only shrink the differential set.
+- Defect 2 (`publicness.ts`): `hasAnonymousSameRoutePublicAccess` computed differential values for every anonymous probe
+  on any spec it serves, and any denied control on any route activated them. An anonymous `v8` mutation probe then lost
+  an anonymous same-verb `2xx` witness that only re-sent its object selector (`workspaceId`). Fix: differential values
+  apply only on unauth-bypass surfaces, and only with >= 1 denied control on the probe's own operation.
+- `scripts/kernel-manifest.json`: net-unchanged against the merge-base. The author's three
+  `oracle-invariants.ts::assessPublicness` reachability entries were removed in review 1 together with the
+  `assessPublicness` call they recorded. `node scripts/gen-kernel-manifest.ts --check` passes, and no membership is dropped.
+- Pins: `tests/parity/corpus/r305-vbcf-control-value-swap-headerless-public-read-fp.json`, plus three unit pins in
+  `tests/value-based-credential-free-check.test.ts`. All of them fail on the review-1 head.

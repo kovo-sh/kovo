@@ -1202,16 +1202,17 @@ function checkAnonymousAblation(
   const method = (probe.method ?? '').toUpperCase(),
     route = normalizeRoutePath(probe.route ?? probe.pathAndQuery)
   if (!method || !route) return null
-  // Differential baseline: the claim's auth-denied control plus every denied strict ablation arm.
-  const deniedAblations = allEntries.filter(
+  // Baseline (R3-05 review 2): every denied exchange on method + route; a key any of them sent is a value swap.
+  const denied = allEntries.filter(
     e =>
-      isStrictAnonymousAblation(e, method, route, probe) &&
+      (e.method ?? '').toUpperCase() === method &&
+      normalizeRoutePath(e.route ?? e.pathAndQuery) === route &&
       (isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe)),
   )
-  const differential = probeDifferentialValues(probe, [
-    ...(isHttpAuthDenied(control.status) ? [control] : []),
-    ...deniedAblations,
-  ])
+  const differential = probeDifferentialValues(
+    probe,
+    isHttpAuthDenied(control.status) ? [control, ...denied] : denied,
+  )
   if (
     allEntries.some(
       e =>

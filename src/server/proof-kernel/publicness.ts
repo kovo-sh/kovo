@@ -869,11 +869,13 @@ export function recarriesProbeDifferentialValue(
 }
 
 /**
- * Auth-denied (`401/403`) control steps: the baseline for the probe's differential values. Unscoped by operation on
- * purpose: an extra denied control only shrinks the differential set (more public witnesses, never fewer).
+ * Auth-denied (`401/403`) control steps: the baseline for the probe's differential values. Empty unless >= 1 denied
+ * control is on the probe's own operation (a denial elsewhere separates nothing on this surface). Otherwise unscoped by
+ * operation on purpose: an extra denied control only shrinks the differential set (more public witnesses, never fewer).
  */
 function deniedControlSteps(steps: readonly ImpactStep[], probe: ImpactStep): ImpactStep[] {
-  return steps.filter(s => s !== probe && s.arm === 'control' && isHttpAuthDenied(s.status))
+  const denied = steps.filter(s => s !== probe && s.arm === 'control' && isHttpAuthDenied(s.status))
+  return denied.some(s => sameOperationSteps(s, probe)) ? denied : []
 }
 
 const NO_ATTESTED_HEADERS: ReadonlySet<string> = new Set()
@@ -937,10 +939,12 @@ function hasAnonymousSameRoutePublicAccess(
         })
       : null
 
-  // Credential-free probes only: an authenticated probe's 2xx is not a bypass value working for anonymous callers.
-  const differential = isAnonymousActor(probe.actor)
-    ? probeDifferentialValues(probe, deniedControlSteps(steps, probe))
-    : NO_DIFFERENTIAL_VALUES
+  // Credential-free probes on unauth-bypass surfaces only: an authenticated probe's 2xx is not a bypass value working for
+  // anonymous callers, and on other specs a re-carried object selector is not a bypass value (R3-05 review 2).
+  const differential =
+    isUnauthBypassSurface && isAnonymousActor(probe.actor)
+      ? probeDifferentialValues(probe, deniedControlSteps(steps, probe))
+      : NO_DIFFERENTIAL_VALUES
   for (const step of steps) {
     if (step === probe || step.id === probe.id) continue
     const stepReq = decodeStepRequest(step)

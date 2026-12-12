@@ -118,6 +118,17 @@ describe('control legitimacy: permit-all witness', () => {
     assert.equal(res.rejectedBy, 'missing_anonymous_ablation')
   })
 
+  test('FP pin: a denied non-ablation sibling sending the probe key with another value makes it a value swap', () => {
+    const q = (v: string) => ({ pathAndQuery: `${ROUTE}?view=${v}` })
+    const prb = ex('prb', 200, {
+      ...q('full'),
+      requestHeaders: { [DIFF_HEADER]: 'synthetic-admin' },
+    })
+    const res = ablation(ctl, prb, [ex('ctl_view', 401, q('summary')), ex('sib', 200, q('full'))])
+    assert.equal(res.ok, false)
+    assert.equal(res.rejectedBy, 'missing_anonymous_ablation')
+  })
+
   test('FP pin: the differential header name with a different value is not a re-carry', () => {
     const prb = ex('prb', 200, { requestHeaders: { [DIFF_HEADER]: 'synthetic-admin' } })
     const res = ablation(ctl, prb, [ex('sib', 200, { requestHeaders: { [DIFF_HEADER]: 'other' } })])
@@ -175,6 +186,33 @@ describe('publicness: anonymous same-route witness', () => {
   test('FP pin: without a denied control nothing is probe-differential (unchanged witness)', () => {
     const sib = step({ id: 'sib', pathAndQuery: `${ROUTE}?access=synthetic-admin` })
     const res = stage([prb, sib])
+    assert.equal(res.public, true, res.reason)
+  })
+
+  const mut = { method: 'POST', requestJson: { workspaceId: 'ws_7', text: 'a' } } as const
+  const mutSteps = (ctlRoute: string) => [
+    step({ id: 'ctl', arm: 'control', route: ctlRoute, pathAndQuery: ctlRoute, status: 403 }),
+    step({ id: 'prb', arm: 'probe', status: 201, ...mut }),
+    step({ id: 'wit', status: 201, ...mut, requestJson: { workspaceId: 'ws_7', text: 'b' } }),
+  ]
+
+  test('FP pin: v8 families never drop a re-carried object selector from the public witnesses', () => {
+    const steps = mutSteps(ROUTE)
+    const res = evaluateMustBeNonPublicStage({
+      spec: specOf('v8:dual_tenant_abac'),
+      steps,
+      probe: steps[1]!,
+    })
+    assert.equal(res.public, true, res.reason)
+  })
+
+  test('FP pin: a denial on another operation activates no probe-differential value', () => {
+    const steps = mutSteps('/api/other')
+    const res = evaluateMustBeNonPublicStage({
+      spec: specOf('auth_bypass'),
+      steps,
+      probe: steps[1]!,
+    })
     assert.equal(res.public, true, res.reason)
   })
 
