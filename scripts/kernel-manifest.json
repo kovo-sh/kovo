@@ -1492,6 +1492,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/boolean-pair.ts::mintHostBooleanPair",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",

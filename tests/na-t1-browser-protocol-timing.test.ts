@@ -212,6 +212,7 @@ function assertRejected(out: ProofScriptOutcome, label: string, reasons: readonl
 describe('timing_dose settlement (host-timed interleaved dose schedule -> evaluateTimingDose)', () => {
   const script = (literal: (dose: string) => string, unit: number) => `
     const dose = kovo.mint('timingDose', { unitSeconds: ${unit} })
+    await kovo.get('anonymous', kovo.args.base + '/items?id=1')
     await kovo.get('anonymous', kovo.args.base + '/items?id=' + encodeURIComponent(${literal('dose')}))
   `
   // Constant latency: non-monotonic medians or no significance; a load stall may instead read as baseline drift.

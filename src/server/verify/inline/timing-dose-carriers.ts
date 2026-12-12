@@ -7,6 +7,10 @@
  * exactly ONE contiguous dose-numeral span (kernel `doseVaryingSpans`), every trial gets no carrier, so a dose also
  * sent where the decoder does not look (headers, duplicate keys, inline / envelope fields, dropped params) can never
  * be attributed to a decoy arg. A missing host record or a leaf-walk overflow also yields no carrier.
+ *
+ * Baseline carrier (`baselineCarrier`): the decoded value, in a host-recorded benign request without the dose handle,
+ * of the one arg whose value carries the handle in the script's dose request; the kernel requires every dose carrier
+ * to extend it as a data literal.
  */
 import {
   doseVaryingSpans,
@@ -69,4 +73,21 @@ export function timingDoseTrials(timed: readonly TimedDoseTrial[]): TimingDoseTr
       carrierArgs: carriersOf(decoded[i]!),
     }))
     .sort((a, b) => a.seq - b.seq)
+}
+
+/**
+ * The host-recorded benign value of the dose-carrying arg: the one decoded leaf of `doseRequest` whose value holds
+ * `handle`, read from the last of `baselines` (host-recorded requests without the handle) that carries that leaf.
+ * `null` (fail closed) when no single leaf holds the handle or no baseline request carries it.
+ */
+export function timingDoseBaselineCarrier(
+  doseRequest: DoseCarrierRequest,
+  handle: string,
+  baselines: readonly DoseCarrierRequest[],
+): string | null {
+  const dose = decodeTrial(doseRequest)
+  const keys = dose ? [...dose.leaves].filter(([, v]) => v.includes(handle)).map(([k]) => k) : []
+  if (keys.length !== 1) return null
+  const values = baselines.flatMap(b => decodeTrial(b)?.leaves.get(keys[0]!) ?? [])
+  return values.at(-1) ?? null
 }
