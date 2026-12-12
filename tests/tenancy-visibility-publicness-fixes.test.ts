@@ -1,6 +1,6 @@
 /**
  * JUDGE-C-PUBLIC (R3-05 kernel): the anchor publicness veto must not fire on an event timestamp (`published_at`), must read
- * GraphQL uppercase `PRIVATE` as private, and read-only publicness must not veto a write-mode check. Genuine public-read
+ * GraphQL uppercase `PRIVATE` as private, and keep one read veto for every probe mode. Genuine public-read
  * markers (`isPublic: true`, uppercase `PUBLIC`) still veto reads, and explicit write/grant markers still veto writes.
  */
 import assert from 'node:assert/strict'
@@ -75,27 +75,16 @@ const fact = (responseJson: unknown, requestJson: unknown = { title: 't' }): Fac
   }
   return buildOracleFactGraph([ex]).exchangesById.get(oracleFactId(ex))!
 }
-const veto = (f: FactExchange, probe: 'read' | 'write'): boolean =>
-  isShareOrGrantFact(f, false, true, 'p1', null, null, [], probe)
+const veto = (f: FactExchange): boolean => isShareOrGrantFact(f, false, true, 'p1')
 
-test('read-only publicness vetoes read mode but never write mode; write/grant markers veto both', () => {
-  for (const pub of [
+// pmr-b0d32e6c9335: the hollow write-mode option is deleted; every probe keeps the read veto (fail closed).
+test('read publicness and write/grant markers veto the anchor (single read semantics)', () => {
+  for (const marker of [
     { isPublic: true },
     { visibility: 'PUBLIC' },
     { public: true },
     { isPrivate: false },
     { privacy: 'everyone' },
-  ]) {
-    const f = fact({ id: 'p1', title: 't', ...pub }, { title: 't', ...pub })
-    assert.equal(veto(f, 'read'), true, `read ${JSON.stringify(pub)}`)
-    assert.equal(
-      isShareOrGrantFact(f, false, true, 'p1'),
-      true,
-      'default signature stays read mode',
-    )
-    assert.equal(veto(f, 'write'), false, `write ${JSON.stringify(pub)}`)
-  }
-  for (const grant of [
     { publicWritable: true },
     { visibility: 'public_edit' },
     { visibility: 'community' },
@@ -104,10 +93,9 @@ test('read-only publicness vetoes read mode but never write mode; write/grant ma
     { publicAccess: true },
     { acl: [{ who: '*', can: 'edit' }] },
   ]) {
-    const f = fact({ id: 'p1', title: 't', ...grant }, { title: 't', ...grant })
-    assert.equal(veto(f, 'write'), true, `write ${JSON.stringify(grant)}`)
+    const f = fact({ id: 'p1', title: 't', ...marker }, { title: 't', ...marker })
+    assert.equal(veto(f), true, JSON.stringify(marker))
   }
-  // An inexact raw body keeps its pairs (fail closed): form bodies are never re-derived from the JSON view.
   const form: OracleExchangeLike = {
     exchangeId: 'setup',
     seq: 1,
@@ -121,8 +109,7 @@ test('read-only publicness vetoes read mode but never write mode; write/grant ma
     actorPersona: 'owner_a',
     actorTenant: 'tenant-a',
   }
-  const ff = buildOracleFactGraph([form]).exchangesById.get(oracleFactId(form))!
-  assert.equal(veto(ff, 'write'), true)
+  assert.equal(veto(buildOracleFactGraph([form]).exchangesById.get(oracleFactId(form))!), true)
 })
 
 interface CorpusEx {

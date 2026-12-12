@@ -801,6 +801,39 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-tenancy-visibility-public-enum-and-bool-read-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: an epoch-scale integer audience reference is never an event time (only time-token keys are).
   'r305-review-tenancy-visibility-epoch-scale-audience-id-read-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // pmr-b0d32e6c9335: R3-05 review FPs that a write-mode read-audience strip let through. The strip was withdrawn;
+  // write/delete probes keep the read publicness veto, and these pin that any re-introduction stays 0-FP.
+  'r305-review-tenancy-write-acl-publish-everyone-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review2-tenancy-write-nested-edit-verb-public-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review3-tenancy-write-sibling-policy-repeats-id-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review4-tenancy-write-policy-wrapper-owns-id-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review5-tenancy-write-policy-wrapper-numeric-id-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review5-tenancy-write-policy-wrapper-inner-uid-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review6-tenancy-write-own-edit-visibility-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review6-tenancy-write-public-edit-flag-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  'r305-review7-tenancy-write-negated-private-string-open-editing-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
+  // R3-05 review 8: a bare `published` key (no time token) on an epoch-scale integer stays a public flag on write probes.
+  'r305-review8-tenancy-write-bare-published-epoch-open-edit-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
+  },
   'fp-visibility-ui-hidden-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'fp-visibility-ui-hidden-routed-noun-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c26-fp-team-visibility-same-tenant-or-anon-ok': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
