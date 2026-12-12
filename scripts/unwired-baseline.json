@@ -34,6 +34,14 @@
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_BOOT_SPEC_MAX_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_MAX_FRAME_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_TOTAL_BUFFER_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_WINDOW_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_MEMORY_BYTES",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_NANO_CPUS",
+    "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_PIDS",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
     "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
@@ -115,6 +123,54 @@
       "owner": "bl-w10k-kernel-dead-exports",
       "ticket": "BL-W10K-REPLAY-MODES-UNEXPORT",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_BOOT_SPEC_MAX_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_MAX_FRAME_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_TOTAL_BUFFER_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_STDIO_MUX_WINDOW_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_MEMORY_BYTES",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_NANO_CPUS",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-lab.ts::MAX_LAB_CONTAINER_PIDS",
+      "owner": "c58-w0-budgets",
+      "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
+      "expires": "2027-01-08"
     },
     {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
