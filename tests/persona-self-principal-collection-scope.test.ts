@@ -1,8 +1,8 @@
 /**
  * Rung-1 hermetic guard (in-process ledger + broker, fake transport, no network): an integer own-principal id is a
- * per-table sequence value, so once the principal's own record collection is attested (a top-level self link in the
- * caller-relative read, or a read-back of the same record), the shared persona's id `2` no longer refuses mutations
- * of row `2` in unrelated collections (`/api/dcim/devices/2/`), while mutating its own record stays refused pre-wire.
+ * per-table sequence value, so once a read-back of the same record attests the principal's own record collection,
+ * the shared persona's id `2` no longer refuses mutations of row `2` in unrelated collections (`/api/dcim/devices/2/`),
+ * while mutating its own record (or any linked collection) stays refused pre-wire. A self link alone never narrows.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -40,10 +40,14 @@ function attest(
   return ledger
 }
 
-test('self link: integer id 2 mutating row 2 of an unrelated collection is admitted', () => {
+test('self link + read-back: integer id 2 mutating row 2 of an unrelated collection is admitted', () => {
   const ledger = attest('/api/authentication-check/', id => ({
     url: `http://app.internal/api/users/users/${id}/`,
   }))
+  // A link alone is not narrowing evidence (a related row can carry the same integer).
+  assert.match(deny(ledger, 'PATCH', '/api/dcim/devices/2/') ?? '', /principal id 2/)
+  const record = { id: 2, username: 'owner', url: 'http://app.internal/api/users/users/2/', is_staff: false }
+  ledger.observe(get('member', '/api/users/users/2/'), json(record), noTruncation)
   for (const method of ['PATCH', 'PUT', 'DELETE'])
     assert.equal(deny(ledger, method, '/api/dcim/devices/2/'), null, method)
   assert.equal(deny(ledger, 'POST', '/api/ipam/prefixes/2/available-ips/'), null)
@@ -74,6 +78,9 @@ test('read-back: the same record under a collection scopes the id; a lookalike r
 
 test('self-read parent family stays refused once scoped; non-integer ids match in any collection', () => {
   const scoped = attest('/api/users/me', id => ({ self: `/api/accounts/${id}` }))
+  assert.match(deny(scoped, 'DELETE', '/api/devices/2') ?? '', /principal id 2/)
+  const record = { id: 2, username: 'owner', self: '/api/accounts/2', email: 'o@example.test' }
+  scoped.observe(get('owner', '/api/accounts/2'), json(record), noTruncation)
   assert.match(deny(scoped, 'DELETE', '/api/users/2') ?? '', /principal id 2/)
   assert.match(deny(scoped, 'POST', '/api/accounts/2/api-key') ?? '', /principal id 2/)
   assert.equal(deny(scoped, 'DELETE', '/api/devices/2'), null)
@@ -125,6 +132,10 @@ test('broker loopback: device 2 reaches the app, the persona own user record 2 i
         const body = { id, url: `${ORIGIN}/api/users/users/${id}/`, display: `user${id}` }
         return { status: 200, headers, body: JSON.stringify(body) }
       }
+      if (url.pathname === '/api/users/users/2/') {
+        const body = { id: 2, url: `${ORIGIN}/api/users/users/2/`, display: 'user2', is_active: true }
+        return { status: 200, headers, body: JSON.stringify(body) }
+      }
       return { status: 200, headers, body: '{"ok":true}' }
     },
   })
@@ -137,6 +148,9 @@ test('broker loopback: device 2 reaches the app, the persona own user record 2 i
     )
   for (const p of ['owner', 'member'])
     assert.equal((await send(p, 'GET', '/api/authentication-check/')).status, 200)
+  // Before the read-back, the self link alone keeps the integer id refused everywhere.
+  await assert.rejects(send('owner', 'PATCH', '/api/dcim/devices/2/'), BrokerDenied)
+  assert.equal((await send('member', 'GET', '/api/users/users/2/')).status, 200)
   wire.length = 0
   assert.equal((await send('owner', 'PATCH', '/api/dcim/devices/2/')).status, 200)
   await assert.rejects(
