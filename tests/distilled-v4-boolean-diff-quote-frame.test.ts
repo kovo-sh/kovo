@@ -375,7 +375,7 @@ describe('untriedBooleanStyleReplays yields the quote-balanced frame after a com
  * predicate evaluates. The clean twin refuses `--` (input check) and otherwise binds the value as a literal.
  */
 function notesServer(vulnerable: boolean): Server {
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     const v = new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? ''
     const reply = (status: number, body: string) => {
       res.writeHead(status, { 'content-type': 'application/json' })
@@ -389,6 +389,7 @@ function notesServer(vulnerable: boolean): Server {
     const holds = [...m[2]!.matchAll(/'(\d+)'='(\d+)/g)].every(c => c[1] === c[2])
     return reply(200, m[1] === '7' && holds ? ROW : MISS)
   })
+  return server
 }
 
 const QUOTED_SCRIPT = `
@@ -400,10 +401,10 @@ const QUOTED_SCRIPT = `
 describe('prove host: `--` identical_error_envelopes auto-replays the quote-balanced frame (loopback)', () => {
   const servers: Server[] = []
   after(async () => {
-    for (const s of servers)
+    for (const server of servers)
       await new Promise<void>(done => {
-        s.closeAllConnections()
-        s.close(() => done())
+        server.closeAllConnections()
+        server.close(() => done())
       })
   })
   const prove = async (vulnerable: boolean) => {
