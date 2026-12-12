@@ -3,7 +3,7 @@
 // lab behind. Real LabRunner + Docker CLI emulator; the primary `docker run` is held open to pin the window.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -19,7 +19,7 @@ import { withEnv } from './helpers/with-env.ts'
 
 function gatedDocker() {
   const live = new Set<string>()
-  const servers: Array<{ close: (cb: () => void) => void }> = []
+  const servers: Server[] = []
   let reachedPrimary!: () => void
   const primaryReached = new Promise<void>(resolve => (reachedPrimary = resolve))
   let releasePrimary!: () => void
@@ -30,12 +30,9 @@ function gatedDocker() {
       if (name.includes('-proxy-')) {
         const mountArg = args.find(arg => arg.startsWith('type=bind,source=')) ?? ''
         const dir = mountArg.slice('type=bind,source='.length, mountArg.indexOf(',target='))
-        const server = createServer(socket => {
-          socket.once('data', () =>
-            socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'),
-          )
-          socket.on('error', () => undefined)
-        })
+        const server = createServer((_req, res) =>
+          res.writeHead(200, { connection: 'close' }).end('ok'),
+        )
         await new Promise<void>(resolve => server.listen(join(dir, 'proxy.sock'), resolve))
         servers.push(server)
       } else {
@@ -62,7 +59,12 @@ function gatedDocker() {
     return ''
   }
   const close = () =>
-    Promise.all(servers.map(server => new Promise<void>(resolve => server.close(() => resolve()))))
+    Promise.all(
+      servers.map(server => {
+        server.closeAllConnections()
+        return new Promise<void>(resolve => server.close(() => resolve()))
+      }),
+    )
   return { runner, live, primaryReached, releasePrimary, close }
 }
 
@@ -119,7 +121,10 @@ test(
 
     await docker.primaryReached
     assert.equal(runner.supervisor.isBooting(runId), true, 'stop lands inside the boot window')
-    assert.ok(runner.fsSentinelMountFor(runId), 'launch profile (FS sentinel) is set before the stop')
+    assert.ok(
+      runner.fsSentinelMountFor(runId),
+      'launch profile (FS sentinel) is set before the stop',
+    )
 
     const stopResult = await labRpc.stopRunLab(ctx, { runId })
 
@@ -136,20 +141,35 @@ test(
     assert.match(String(outcome.ok ? '' : outcome.err), /cancelled by a stop request/)
     assert.equal(docker.live.size, 0, 'no lab container survives an acknowledged stop')
     assert.equal(runner.supervisor.isBooting(runId), false)
-    assert.equal(runner.fsSentinelMountFor(runId), undefined, 'the cancelled boot drops its launch profile')
+    assert.equal(
+      runner.fsSentinelMountFor(runId),
+      undefined,
+      'the cancelled boot drops its launch profile',
+    )
   },
 )
 
-test('clean twin: an unstopped boot comes up and a later stopRunLab tears it down', { timeout: 5_000 }, async t => {
-  const { docker, runner, fsSentinelMount, boot, ctx } = startGatedBoot(t, 'kovo-lab-stop-after-boot-')
-  await docker.primaryReached
-  docker.releasePrimary()
-  const handle = await boot
-  assert.equal(runner.getTarget(runId), handle, 'an unstopped boot registers its live target')
-  assert.equal(runner.fsSentinelMountFor(runId), fsSentinelMount, 'its launch profile keeps the FS sentinel')
+test(
+  'clean twin: an unstopped boot comes up and a later stopRunLab tears it down',
+  { timeout: 5_000 },
+  async t => {
+    const { docker, runner, fsSentinelMount, boot, ctx } = startGatedBoot(
+      t,
+      'kovo-lab-stop-after-boot-',
+    )
+    await docker.primaryReached
+    docker.releasePrimary()
+    const handle = await boot
+    assert.equal(runner.getTarget(runId), handle, 'an unstopped boot registers its live target')
+    assert.equal(
+      runner.fsSentinelMountFor(runId),
+      fsSentinelMount,
+      'its launch profile keeps the FS sentinel',
+    )
 
-  assert.deepEqual(await labRpc.stopRunLab(ctx, { runId }), { stopped: true })
-  assert.equal(runner.getTarget(runId), undefined)
-  assert.equal(runner.fsSentinelMountFor(runId), undefined)
-  assert.equal(docker.live.size, 0)
-})
+    assert.deepEqual(await labRpc.stopRunLab(ctx, { runId }), { stopped: true })
+    assert.equal(runner.getTarget(runId), undefined)
+    assert.equal(runner.fsSentinelMountFor(runId), undefined)
+    assert.equal(docker.live.size, 0)
+  },
+)
