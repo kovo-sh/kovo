@@ -15,6 +15,12 @@
  * scope (`/orgs/<victimOrg>/docs`), and a listing the same missing check leaks is no prior entitlement. A parent segment
  * that is a dynamic id (the shared route-shape normalizer) or, above the static collection name the item id addresses,
  * a scalar value victim-side custody served or sent is a victim-side param; the host then dispatches no listing, so the kernel never sees a victim-scoped E2 witness.
+ *
+ * A derived probe (a mutating method deriving from the victim's object, e.g. generate / clone into a new object) gets a
+ * prober read of the anchored SOURCE object instead: when principal_a's own read of the source already serves the copied
+ * canary, the kernel's E2 refuses the copy (`attacker_already_entitled`); a field the source read never serves (an
+ * owner-only secret) still confirms. The source item is the owner's anchor path (an item write) or `<create path>/<id>`
+ * for the ONE owner-served scalar the probe request addresses; anything ambiguous dispatches nothing (unchanged verdict).
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -27,7 +33,7 @@ import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { pathSegmentsOf, requestStringLeaves } from './prove-request-targets.ts'
+import { pathSegmentsOf, requestStringLeaves, requestTargetsOf } from './prove-request-targets.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import {
@@ -48,6 +54,7 @@ type OwnerReadbackOutcome =
   | 'present'
   | 'replayed'
   | 'skipped.victim_scope'
+  | 'skipped.ambiguous_source'
   | 'failed.transport'
   | 'failed.error'
 
@@ -73,6 +80,8 @@ export async function ensureOwnerReadback(
   if (outcome !== 'not_applicable') core.onCounter?.(`coding_prove.owner_readback.${outcome}`)
   const listing = await proberListingOf(core, state, probe, plan)
   if (listing !== 'not_applicable') core.onCounter?.(`coding_prove.prober_listing.${listing}`)
+  const source = await proberSourceReadOf(core, state, probe, plan)
+  if (source !== 'not_applicable') core.onCounter?.(`coding_prove.prober_source_read.${source}`)
 }
 
 /** The probe's headers minus credentials (static auth / bypass names, broker-attested injected names and values). */
@@ -178,6 +187,88 @@ async function proberListingOf(
     return 'replayed'
   } catch (err) {
     // E2 simply sees no prober listing; the dropped readback is counted, never silent.
+    return err instanceof ProveHttpTransportError ? 'failed.transport' : 'failed.error'
+  }
+}
+
+/** A path segment the host may append verbatim (no separator, query, fragment or dot-segment). */
+const isPathSafeSegment = (v: string): boolean => /^[^/?#\\\s]+$/.test(v) && !/^\.+$/.test(v)
+
+/**
+ * The derived probe's source item path, `'ambiguous'` when the source id is not unique, or null (not a derived shape).
+ * An item write anchor IS the source path; a create anchor (`POST <collection>`) names the source by the one scalar its
+ * response served that the probe request also addresses (the owner path's own static segments excluded).
+ */
+function sourceItemPathOf(
+  probe: RecordedRoundExchange,
+  owner: RecordedRoundExchange,
+): string | 'ambiguous' | null {
+  if (/[?#]/.test(owner.pathAndQuery)) return null
+  const ownerPath = owner.pathAndQuery.replace(/\/+$/, '')
+  const ownerSegs = new Set(pathSegmentsOf(ownerPath))
+  const addressed = new Set(requestTargetsOf(probe))
+  if (owner.method.toUpperCase() !== 'POST') {
+    const last = pathSegmentsOf(ownerPath).at(-1) ?? ''
+    return ownerPath.length > 1 && addressed.has(last) ? ownerPath : null
+  }
+  if (ownerPath.length <= 1) return null
+  let served: readonly (readonly [unknown, string | number | boolean])[]
+  try {
+    served = scalarLeaves(owner.responseJson ?? tryParseJson(owner.responseBody))
+  } catch (err) {
+    // An unwalkable owner body names no unique source: fail closed (no witness, unchanged verdict).
+    if (err instanceof NonAuthzLeafDepthExceededError) return 'ambiguous'
+    throw err
+  }
+  const ids = new Set(
+    served
+      .filter(([, v]) => typeof v !== 'boolean')
+      .map(([, v]) => String(v).trim())
+      .filter(v => v !== '' && !ownerSegs.has(v) && addressed.has(v)),
+  )
+  if (ids.size === 0) return null
+  const [id] = [...ids]
+  return ids.size === 1 && id !== undefined && isPathSafeSegment(id)
+    ? `${ownerPath}/${encodeURIComponent(id)}`
+    : 'ambiguous'
+}
+
+async function proberSourceReadOf(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedRoundExchange,
+  { mode, owner }: OwnerReadbackPlan,
+): Promise<OwnerReadbackOutcome> {
+  if (
+    mode !== 'read' ||
+    !owner ||
+    probe.actorPersona === ANONYMOUS_PERSONA ||
+    probe.actorPersona === owner.actorPersona ||
+    isBodilessReadMethod(probe.method.toUpperCase())
+  )
+    return 'not_applicable'
+  const path = sourceItemPathOf(probe, owner)
+  if (path === null) return 'not_applicable'
+  if (path === 'ambiguous') return 'skipped.ambiguous_source'
+  const existing = state.exchanges.some(
+    e =>
+      isProberExchange(e, probe) &&
+      e.method.toUpperCase() === 'GET' &&
+      e.origin === owner.origin &&
+      e.pathAndQuery === path,
+  )
+  if (existing) return 'present'
+  // The prober's own credentials are injected by the broker for the prober persona.
+  try {
+    await dispatchExchange(core, state, probe.actorPersona, {
+      method: 'GET',
+      url: `${owner.origin}${path}`,
+      headers: credentialFreeHeaders(core, probe),
+      role: 'control',
+    })
+    return 'replayed'
+  } catch (err) {
+    // E2 simply sees no prober source read; the dropped readback is counted, never silent.
     return err instanceof ProveHttpTransportError ? 'failed.transport' : 'failed.error'
   }
 }
