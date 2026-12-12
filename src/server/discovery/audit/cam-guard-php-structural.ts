@@ -178,20 +178,16 @@ function elseArmGuards(policy: RepoPolicyContext, s: PhpStructure, g: PhpPrincip
   return redirects && nothingFollows(s, ifStmt, g.dispatch.length > 0)
 }
 
-/** True when the first operative sibling after `stmt` in its entrypoint scope is a bare leave (see module doc). */
+/**
+ * True when the first operative sibling after `stmt` in its own block is a bare leave (see module doc). A statement
+ * of another arm / case of the enclosing `if` / `switch` is never a sibling: control leaves the arm past it.
+ */
 function nothingFollows(s: PhpStructure, stmt: Placed, inDispatch: boolean): boolean {
   const { code } = s.masked
-  const enclosing = s.placed
-    .filter(p => p.span[0] <= stmt.span[0] && p.span[1] >= stmt.span[1] && p !== stmt)
-    .sort((a, b) => a.span[1] - a.span[0] - (b.span[1] - b.span[0]))[0]
-  const end = enclosing?.span[1] ?? code.length
-  let skipUntil = -1
   for (const p of [...s.placed].sort((a, b) => a.span[0] - b.span[0])) {
-    if (p.span[0] < stmt.span[1] || p.span[1] > end || p.span[0] < skipUntil) continue
-    if (p.frames.length !== stmt.frames.length) continue
+    if (p.block !== stmt.block || p.span[0] < stmt.span[1]) continue
     const text = code.slice(p.span[0], p.span[1]).trim()
-    if (DECL_HEAD_RE.test(text)) skipUntil = p.span[1]
-    else return LEAVE_STMT_RE.test(text)
+    if (!DECL_HEAD_RE.test(text)) return LEAVE_STMT_RE.test(text)
   }
   return !inDispatch
 }

@@ -482,6 +482,11 @@ interface Visit {
 interface Placed {
   readonly span: Span
   readonly frames: readonly Frame[]
+  /**
+   * Index in `placed` of the first statement of the block (one arm / case / body) holding this one: siblings share it,
+   * while the arms of one `if` / `switch` (same frames depth) never do.
+   */
+  readonly block: number
 }
 
 function walk(
@@ -493,8 +498,9 @@ function walk(
 ): void {
   let exitedBefore = v.exitedBefore
   const lineOf = (off: number): number => m.code.slice(0, off).split('\n').length
+  const block = placed.length
   for (const s of body) {
-    placed.push({ span: s.span, frames: v.frames })
+    placed.push({ span: s.span, frames: v.frames, block })
     let isGuard = false
     if (s.kind === 'scope') walk(m, s.body, { frames: [], exitedBefore: false }, guards, placed)
     else if (s.kind === 'compound')

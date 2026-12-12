@@ -5,7 +5,8 @@
  *     receiver, inside a conditional block, or under an unrelated prefix never gates, and a dead factory binds nothing.
  *   - PHP `if (!<principal>) { header('Location: ...') } else { <body> }` verifies when the else arm holds the body
  *     and nothing operative follows; the clean negative controls (work after the if/else, no else arm, a non-redirect
- *     consequent, an `elseif` chain, a dispatch branch that falls through) are `vacuous_guard`.
+ *     consequent, an `elseif` chain, a dispatch branch that falls through, a dispatch `if` arm whose sibling arm
+ *     leaves while the guarded arm falls out of the `if`) are `vacuous_guard`.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -111,6 +112,33 @@ const FILES: Readonly<Record<string, readonly string[]>> = {
     '    deleteAll();',
     '}',
   ],
+  'modules/sibling-arm.php': [
+    ...PHP_HEAD,
+    "if ($_GET['mode'] === 'delete') {",
+    `    ${PHP_GUARD} // @sibling-arm-leave`,
+    "        header('Location: login.php');",
+    '    } else {',
+    '        deleteAll();',
+    '    }',
+    "} elseif ($_GET['mode'] === 'view') {",
+    '    return;',
+    '}',
+    'deleteAll();',
+  ],
+  'modules/arm-exit.php': [
+    ...PHP_HEAD,
+    "if ($_GET['mode'] === 'delete') {",
+    `    ${PHP_GUARD} // @arm-own-exit`,
+    "        header('Location: login.php');",
+    '    } else {',
+    '        deleteAll();',
+    '    }',
+    '    exit;',
+    "} elseif ($_GET['mode'] === 'view') {",
+    '    return;',
+    '}',
+    'deleteAll();',
+  ],
   'modules/rooms.php': [
     ...PHP_HEAD,
     "switch ($_GET['mode']) {",
@@ -199,6 +227,12 @@ describe('guard-anchor nested Express router factories and PHP else-arm guards',
     assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
     const helper = verify('@switch-helper', 'POST /modules/rooms.php?mode=delete')
     assert.equal(helper.verified && helper.requiredRole, 'isadministrator', JSON.stringify(helper))
+    const armExit = verify('@arm-own-exit', 'POST /modules/arm-exit.php?mode=delete')
+    assert.equal(
+      armExit.verified && armExit.requiredRole,
+      'isadministrator',
+      JSON.stringify(armExit),
+    )
   })
 
   it('clean negative controls: the protected work is not confined to the else arm', () => {
@@ -208,6 +242,7 @@ describe('guard-anchor nested Express router factories and PHP else-arm guards',
       ['@non-redirect', 'POST /modules/non-redirect.php'],
       ['@elseif-chain', 'POST /modules/elseif.php'],
       ['@switch-fallthrough', 'POST /modules/rooms.php?mode=save'],
+      ['@sibling-arm-leave', 'POST /modules/sibling-arm.php?mode=delete'],
     ] as const)
       assert.deepEqual(verify(marker, opKey), { verified: false, reason: 'vacuous_guard' }, marker)
   })
