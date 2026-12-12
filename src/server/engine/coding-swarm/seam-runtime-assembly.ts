@@ -203,6 +203,7 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     body: view.bodyText ?? '',
     ...(view.headerCustody ? { headerCustody: view.headerCustody } : {}),
     ...(view.credentialFingerprint ? { credentialFingerprint: view.credentialFingerprint } : {}),
+    ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),
   }
 }
 
@@ -280,6 +281,8 @@ export function createSeamSend(
       ...(req.multipartParts !== undefined ? { multipartParts: req.multipartParts } : {}),
       ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
       ...(req.session !== undefined ? { session: req.session } : {}),
+      // `csrf: 'omit'`: no host anti-forgery token / same-origin Origin binding (a differential csrf_bypass probe).
+      ...(req.csrf === 'omit' ? { csrfMode: 'omit' as const } : {}),
       ...(anonymous ? {} : { principalId: persona }),
       ...(proveHop ? { followRedirects: follow } : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),

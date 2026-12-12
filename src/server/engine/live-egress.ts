@@ -23,6 +23,7 @@ import {
 import {
   responseCredentialAttestationOf,
   responseHeaderCustodyOf,
+  responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
@@ -543,7 +544,7 @@ function recordV9Exchange(
   e: V9EgressCtx,
   req: V9EngineHttpRequest,
   usePersona: boolean,
-  sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery'>,
+  sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery' | 'csrfBind'>,
   res: BrokerExchangeResult,
   raw: RawResponseCapture | null,
   sentAtMs: number,
@@ -723,6 +724,7 @@ function recordV9Exchange(
         bodyTruncated: res.bodyTruncated,
         ...responseHeaderCustodyOf(res),
         ...responseCredentialAttestationOf(res),
+        ...responseWireRequestAttestationOf(req.headers, sent, res),
         durationMs: res.durationMs,
         stateMutated:
           MUTATION_METHODS.has(res.method.toUpperCase()) && res.status >= 200 && res.status < 300,

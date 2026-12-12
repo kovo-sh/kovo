@@ -5,7 +5,8 @@
  * the token only when the target issued it (earlier JSON string leaf, `Set-Cookie` value, or quoted markup tag
  * attribute) to the control's own persona, it is not data the target returns for the written resource, it carries no
  * canary, and the control presents it unchanged in exactly one carrier. Headers, inline scripts, hardcoded values and
- * LLM-supplied settlement args never attest.
+ * LLM-supplied settlement args never attest. Wire facts outrank the script's plan: a probe hop the broker CSRF-bound
+ * (or that no broker attested) may have carried the persona's token the script never wrote, so it is always `valid`.
  */
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
@@ -147,7 +148,37 @@ export const CSRF_CARRIER_GAP =
   "role:'control' must present exactly one host-attested CSRF token carrier: a value the target issued to the " +
   "control's persona in an earlier recorded response (JSON field, Set-Cookie value, markup attribute), presented " +
   'once, unchanged, outside the canary field and the written resource data; fetch it inside the script ' +
-  '(headers, inline scripts, hardcoded values and settlement args never attest)'
+  '(headers, inline scripts, hardcoded values and settlement args never attest), or present none and let the host ' +
+  "bind the persona's token on the control (default csrf:'auto'); the probe always sends csrf:'omit'"
+
+/**
+ * Whether the broker may have put the persona's anti-forgery token on this hop's wire: the broker was told to
+ * CSRF-bind it (`host_bound`: header and/or body field whenever the jar holds a token), or no broker attested the wire
+ * request at all (unattested fails closed). Only an attested `not_bound` hop (`csrf: 'omit'`) carries just its plan.
+ */
+const hostMayCarryToken = (ex: RecordedRoundExchange): boolean =>
+  ex.wireRequest?.csrf !== 'not_bound'
+
+/**
+ * The probe's token state against a control whose only carrier is the host-bound jar token (the script presented
+ * none the host attests): the token is unknown, so the probe is `missing` only when every value it writes carries the
+ * canary (no header beyond `Origin` / `Referer` / `Content-Type` / `Cookie`, no other query or decoded body string
+ * leaf); any other value may be a token (a hardcoded, explore-harvested or echoed one), so it is `valid`.
+ */
+function hostCarrierProbeState(probe: RecordedRoundExchange, canary: string): CsrfTokenState {
+  // An undecoded body (multipart, XML, text) has unread leaves: any of them may be the token.
+  const opaqueBody = (probe.requestBody ?? '').length > 0 && requestJsonOf(probe) === undefined
+  if (canary.length === 0 || opaqueBody) return 'valid'
+  const headers = Object.entries(probe.requestHeaders).filter(
+    ([k]) => !FRAMING_HEADERS.has(k.toLowerCase()) && k.toLowerCase() !== 'cookie',
+  )
+  const leaves = [
+    ...headers.map(([, v]) => v),
+    ...Object.values(probe.query),
+    ...stringLeaves(requestJsonOf(probe), []),
+  ]
+  return leaves.every(v => v.includes(canary)) ? 'missing' : 'valid'
+}
 
 /**
  * CSRF token state of the cross-origin probe, from the control's single attested token carrier. The probe is
@@ -156,7 +187,9 @@ export const CSRF_CARRIER_GAP =
  * carrier (an app may read several carriers), or any value issued to it in the control's carrier; `missing` when it drops the carrier; else `mismatched`.
  * `null` = custody gap: anonymous control, or zero / several candidate carriers after excluding canary-carrying
  * fields, values the control presents more than once, and data leaves the target returns for the written resource
- * (`resourceData`: the control's own response and the round's readbacks).
+ * (`resourceData`: the control's own response and the round's readbacks). Zero candidates on a control the broker
+ * CSRF-bound make the host-bound jar token its carrier ({@link hostCarrierProbeState}). A probe the broker may have
+ * CSRF-bound ({@link hostMayCarryToken}) is `valid` before any carrier read.
  */
 export function csrfTokenStateOf(input: {
   readonly state: RoundState
@@ -167,6 +200,7 @@ export function csrfTokenStateOf(input: {
 }): CsrfTokenState | null {
   const { state, control, probe, canary } = input
   if (canonicalPersonaId(control.actorPersona) === ANONYMOUS_PERSONA) return null
+  if (hostMayCarryToken(probe)) return 'valid'
   const issued = issuedTo(state, control, control.actorPersona)
   const data = new Set(
     [control, ...input.resourceData].flatMap(ex => (ex ? stringLeaves(ex.responseJson, []) : [])),
@@ -181,6 +215,8 @@ export function csrfTokenStateOf(input: {
     ([k, c]) =>
       c.scalar && !carriesCanary(k) && issued.has(c.value) && !data.has(c.value) && once(c.value),
   )
+  if (candidates.length === 0 && control.wireRequest?.csrf === 'host_bound')
+    return hostCarrierProbeState(probe, canary)
   if (candidates.length !== 1) return null
   const [key, { value: token }] = candidates[0]!
   const probeLeaves = presentedLeaves(probe)

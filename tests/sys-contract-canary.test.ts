@@ -124,6 +124,10 @@ import {
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import {
+  KOVO_HTTP_OPTION_KEYS,
+  normalizeProveHttpCall,
+} from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../src/server/boundary/browser/scoped-browser.ts'
 import {
   mintBrowserExecNonce,
@@ -1603,4 +1607,20 @@ test('Check 22: kovo.adopt refuses a derived slug embedding a mint and names the
   )
   assert.equal(state.bindings.adopted.length, 0, 'custody refusal adopts nothing')
   assert.equal(adopt('/id'), 'd4k2m9')
+})
+
+test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser, the SDK d.ts and the send port", () => {
+  // Sandbox parser: `csrf` is a known option key, `auto` / `omit` ride the request verbatim, anything else is misuse.
+  assert.ok(KOVO_HTTP_OPTION_KEYS.has('csrf'))
+  const omit = normalizeProveHttpCall('victim', '/profile', { method: 'POST', json: {}, csrf: 'omit' })
+  assert.equal(omit.req.csrf, 'omit')
+  assert.equal(normalizeProveHttpCall('victim', '/p', {}).req.csrf, undefined, 'absent = host auto binding')
+  assert.throws(() => normalizeProveHttpCall('victim', '/p', { csrf: 'none' }), /"csrf" must be 'auto' or 'omit'/)
+  // SDK guidance (kovo.d.ts): the option, the host auto-binding it disables, the probe rule, the trace tag, and the
+  // seeded-persona destructive-call warning all ship together.
+  const dts = renderKovoSdkDts()
+  assert.ok(dts.includes("csrf?: 'auto' | 'omit'"), 'kovo.d.ts declares csrf')
+  for (const phrase of ['binds the persona jar', "every csrf_bypass `role:'probe'` needs it", 'host:[...]'])
+    assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
+  assert.ok(dts.includes('Never call account-deletion'), 'kovo.d.ts warns against destructive seeded-persona calls')
 })

@@ -33,6 +33,8 @@ const ex = (seq: number, o: { form?: string; html?: string; path?: string }) => 
   responseBody: o.html ?? '',
   responseJson: undefined,
   actorPersona: 'alice',
+  // Broker-attested csrf:'omit' hop: only the script's own carriers ride the wire.
+  wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' },
 })
 
 /** GET renders the form with TOKEN, the control posts it, a re-render rotates it to ROTATED, then the probe. */

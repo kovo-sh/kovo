@@ -35,6 +35,12 @@ export interface RuntimeHttpRequest {
   /** When true, suppresses automatic same-origin `Origin` header injection on cookie-authenticated non-GET calls. */
   readonly skipOrigin?: boolean
   /**
+   * Host anti-forgery binding of this hop: `auto` (absent) lets the transport bind the persona jar's CSRF token and a
+   * same-origin `Origin` / `Referer` on a mutation; `omit` sends the request exactly as written (a differential
+   * `csrf_bypass` probe that must not ride a host-injected token).
+   */
+  readonly csrf?: RuntimeCsrfMode
+  /**
    * Explore-mode only: the transport may follow same-scope redirects (each hop still broker-recorded). Proof rounds
    * never set it (a proof exchange pairs one request with its own response; `--prove` refuses it as misuse).
    */
@@ -50,6 +56,20 @@ export interface RuntimeHttpRequest {
    * the transport admits the hop on its own per-hop barrier lease (explore hops, non-prove callers).
    */
   readonly leaseToken?: string
+}
+
+export type RuntimeCsrfMode = 'auto' | 'omit'
+
+/**
+ * Broker-attested wire request facts of one hop (names only, never values). `hostAddedHeaders`: lowercase names of the
+ * request headers the broker put on the wire that the caller did not send (cookie jar, same-origin `Origin` /
+ * `Referer`, an auto-bound anti-forgery header; persona-vault credential header names collapse to `persona-vault`). `csrf`: `host_bound` = the broker was instructed to bind the
+ * persona jar's anti-forgery token (a header and/or a form / JSON / multipart field whenever the jar holds one), so the
+ * wire may carry a valid token the script never wrote; `not_bound` = no host anti-forgery binding on this hop.
+ */
+export interface RuntimeWireRequestAttestation {
+  readonly hostAddedHeaders: readonly string[]
+  readonly csrf: 'host_bound' | 'not_bound'
 }
 
 /** Broker-attested raw response-header custody: `Location` wire lines before parser dedupe + the header-ceiling clip. */
@@ -70,6 +90,8 @@ export interface RuntimeHttpResponse {
    * attested fingerprint and otherwise fails closed (`credential_fingerprint_unattested`), never synthesizing one.
    */
   readonly credentialFingerprint?: string
+  /** Absent = no broker attested the wire request: a CSRF token-carrier read fails closed (the token may have ridden). */
+  readonly wireRequest?: RuntimeWireRequestAttestation
 }
 
 /** A broker-observed wire template (method + path template); never carries credential values. */
