@@ -53,13 +53,45 @@ if (brief.startsWith('# Kernel review auto-revision')) {
   console.log('${krv.KERNEL_REVIEW_REJECT}\\ncounterexample: zero accepted as positive (boundary-class probe)')
 }
 `
+/**
+ * The host-commit protocol stand-in (pmr-cb60ece2b3f8): the reviewer speaks ONLY through its commits and its final
+ * message, the two channels a pool-node session returns. Unfixed head: a `reject` verdict line alone (no marker
+ * first line). Fixed head: it commits the pin + pin signature with only its Author-model trailer (no Reviewed-by)
+ * and ends with a `pass` verdict line, so the HOST must add the Reviewed-by commit on the pulled head.
+ */
+const VERDICT_WORKER = `import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const arg = f => process.argv[process.argv.indexOf(f) + 1]
+const wt = arg('--worktree')
+const brief = readFileSync(arg('--prompt-file'), 'utf8')
+const git = (...a) => execFileSync('git', ['-C', wt, '-c', 'user.name=e2e', '-c', 'user.email=e2e@t', ...a])
+const commit = msg => (git('add', '-A'), git('commit', '-q', '-m', msg))
+const impl = join(wt, ${JSON.stringify(IMPL)})
+const verdict = v => console.log('KERNEL_REVIEW_VERDICT ' + JSON.stringify({ bypassCaseId: ${JSON.stringify(CASE_ID)}, ...v }))
+console.log('[dispatch-worker] DONE status=clean exit=0')
+if (brief.startsWith('# Kernel review auto-revision')) {
+  writeFileSync(impl, ${JSON.stringify(FIXED)})
+  commit('fix: reject the counterexample')
+} else if (readFileSync(impl, 'utf8') === ${JSON.stringify(FIXED)}) {
+  for (const dir of ['corpus', 'pin-signatures']) mkdirSync(join(wt, 'tests/parity', dir), { recursive: true })
+  const pin = { id: ${JSON.stringify(CASE_ID)}, side: 'fp', expected: { confirmed: false } }
+  writeFileSync(join(wt, 'tests/parity/corpus/${CASE_ID}.json'), JSON.stringify(pin))
+  const sig = { id: ${JSON.stringify(CASE_ID)}, signature: 'alpha/boundary' }
+  writeFileSync(join(wt, 'tests/parity/pin-signatures/${CASE_ID}.json'), JSON.stringify(sig))
+  commit('test: pin ${CASE_ID}\\n\\nAuthor-model: claude-opus-5-5')
+  verdict({ verdict: 'pass', summary: 'zero boundary pinned' })
+} else {
+  verdict({ verdict: 'reject', summary: 'zero accepted', counterexample: 'boundary-class probe confirmed' })
+}
+`
 /** The gate argv the chain runs in the branch worktree -> the real checker rooted there. */
 const CHECK_WRAPPER = `import { spawnSync } from 'node:child_process'
 const argv = [${JSON.stringify(CHECKER)}, ...process.argv.slice(2), '--root', process.cwd()]
 process.exitCode = spawnSync(process.execPath, argv, { stdio: 'inherit' }).status ?? 1
 `
 
-function setup(t: TestContext) {
+function setup(t: TestContext, worker = DISPATCH_WORKER) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-krv-e2e-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -100,7 +132,7 @@ function setup(t: TestContext) {
   git(repo, 'fetch', '-q', '--no-tags', REPO_ROOT, pjp.POOL_REPO_GENESIS)
   write(repo, 'tsconfig.json', readFileSync(join(REPO_ROOT, 'tsconfig.json'), 'utf8'))
   write(repo, 'scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: [IMPL] }))
-  write(repo, 'scripts/dispatch-worker.mjs', DISPATCH_WORKER)
+  write(repo, 'scripts/dispatch-worker.mjs', worker)
   write(repo, 'scripts/check-kernel-review.ts', CHECK_WRAPPER)
   write(repo, IMPL, fn('>'))
   git(repo, 'add', '-A')
@@ -171,15 +203,16 @@ function runChain(s: Setup, env: NodeJS.ProcessEnv) {
   return { r, log: lines.join('\n') }
 }
 
+const placements = [
+  {
+    where: 'dispatcher host (pool off)',
+    host: 'local',
+    env: (s: Setup) => ({ ...s.env, KOVO_POOL_OFF: '1' }),
+  },
+  { where: 'pool node (remote-exec over ssh shim)', host: NODE, env: poolNodeEnv },
+]
+
 describe('kernel review auto-revise over real session processes (local and pool-node placement)', () => {
-  const placements = [
-    {
-      where: 'dispatcher host (pool off)',
-      host: 'local',
-      env: (s: Setup) => ({ ...s.env, KOVO_POOL_OFF: '1' }),
-    },
-    { where: 'pool node (remote-exec over ssh shim)', host: NODE, env: poolNodeEnv },
-  ]
   for (const p of placements) {
     test(`${p.where}: structured rejection -> one author revision -> fresh review passes`, t => {
       const s = setup(t)
@@ -204,6 +237,33 @@ describe('kernel review auto-revise over real session processes (local and pool-
       assert.equal(
         s.git(s.job.localWorktree, 'rev-parse', 'HEAD'),
         s.git(s.repo, 'rev-parse', 'agents/feat'),
+      )
+    })
+  }
+})
+
+describe('host review commit over real session processes (pmr-cb60ece2b3f8: local and pool-node parity)', () => {
+  for (const p of placements) {
+    test(`${p.where}: reject + pass verdict lines and a committed pin reach the host`, t => {
+      const s = setup(t, VERDICT_WORKER)
+      const { r, log } = runChain(s, p.env(s))
+      assert.equal(r.ok, true, `${r.reason ?? ''}\n${log}`)
+      const placed = log.split('\n').filter(l => l.includes('POST_JOB_PLACEMENT job=feat'))
+      assert.equal(placed.length, 3, log)
+      for (const l of placed) assert.ok(l.includes(`kind=kernel-review host=${p.host} `), l)
+      assert.match(log, /KERNEL_REVIEW_AUTO_REVISE job=feat attempt=1\/1/)
+      assert.match(log, new RegExp(`KERNEL_REVIEW_HOST_COMMIT job=feat case=${CASE_ID} sha=`))
+      assert.match(log, /KERNEL_REVIEW_PASS job=feat files=1/)
+      assert.deepEqual(s.git(s.repo, 'log', '--format=%s', 'main..agents/feat').split('\n'), [
+        `review: independent kernel review pin ${CASE_ID}`,
+        `test: pin ${CASE_ID}`,
+        'fix: reject the counterexample',
+        'feat: kernel change',
+      ])
+      const trailers = s.git(s.repo, 'log', '-1', '--format=%(trailers:only,unfold)', 'agents/feat')
+      assert.match(
+        trailers,
+        new RegExp(`^Reviewed-by: ${krv.KERNEL_REVIEW_MODEL} ${CASE_ID}$`, 'm'),
       )
     })
   }
