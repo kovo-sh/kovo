@@ -4,21 +4,17 @@
  */
 import { JSON_SCHEMA, load, YAMLException } from 'js-yaml'
 
-/**
- * Per-document byte ceiling, identical to the route-IR walker's per-file ceiling (`DEFAULT_ROUTE_IR_BUDGET.maxFileBytes`)
- * so a document the walker admits is never cut mid-parse. A larger document fails closed (`null`, never a truncated
- * prefix): callers count it (`RouteIRDiagnostics.parseFailures`, phase-0 `unparsedSpecs`).
- */
-// kovo-cap: physical:ROUTE_IR_WALK_OOM_GUARD
-export const MAX_YAML_DOCUMENT_BYTES = 512 * 1024
+import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-budgets-repo-topology.ts'
 
 /**
  * YAML document parser (OpenAPI, route maps) backed by the YAML 1.2 engine (`js-yaml`, JSON schema: no custom tags,
  * no code-executing types). Returns `null` for an empty, over-ceiling, multi-document, or malformed document; callers
- * count the `null` as a parse failure (never a partially parsed prefix).
+ * count the `null` as a parse failure (never a partially parsed prefix). The byte ceiling is the ONE registered
+ * declared-document ceiling (`DECLARED_SPEC_MAX_FILE_BYTES`, the route-IR `declared_spec` walk's `maxFileBytes`), so a
+ * document the walker admits is never rejected here; the walker records larger files as `maxFileBytes` truncation.
  */
 function parseYamlDocument(text: string): unknown {
-  if (Buffer.byteLength(text, 'utf8') > MAX_YAML_DOCUMENT_BYTES) return null
+  if (Buffer.byteLength(text, 'utf8') > DECLARED_SPEC_MAX_FILE_BYTES) return null
   try {
     return load(text, { schema: JSON_SCHEMA }) ?? null
   } catch (error) {
