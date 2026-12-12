@@ -66,7 +66,10 @@ const hdrVals = (h: Readonly<Record<string, string>>): string[] =>
  * WHATWG entry-list names) with the `name` value blanked. The server declares a submission KEY there; it hands over no value. */
 const noCtlNames = (s: string): string =>
   s.replace(/<(?:input|select|textarea|button)\b[^>]*>/gi, tag =>
-    tag.replace(/([\s/"'])name\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi, '$1'),
+    // Attribute-by-attribute (quoted values atomic): `name=` text inside another attribute's value is never blanked (R3-05 review).
+    tag.replace(/([^\s"'>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?/g, (a, n: string) =>
+      n.toLowerCase() === 'name' ? ' ' : a,
+    ),
   )
 /** Response value + header-value tokens (JSON keys, header names, cookie flags skipped; overflowing bodies count whole). `ctl`
  * also skips HTML form-control names (the issuer plane a key-only redeemer token is matched against). */
@@ -111,12 +114,23 @@ function bodyPlanes(f: FactExchange): [string[], string[]] {
     raw = f.requestBody ?? ''
   if (mt === 'application/x-www-form-urlencoded') return formPlanes(raw)
   if (mt === 'multipart/form-data') {
-    const keys: string[] = []
-    const rest = raw.replace(
-      /^(content-disposition:[^\r\n]*?[;\s])name\s*=\s*("[^"\r\n]*"|[^;\s]*)/gim,
-      (_, pre: string, n: string) => (keys.push(n.replace(/^"|"$/g, '')), pre),
-    )
-    return [[rest], keys]
+    // Part names come only from each part's header block (between its declared boundary and the first blank line); a
+    // header-shaped line inside a part body is a value (R3-05 review). No boundary parameter => all value.
+    const b = /;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(ct?.[1] ?? ''),
+      keys: string[] = []
+    if (!b) return [[raw], []]
+    const rest = raw.split(`--${b[1] ?? b[2]}`).map((p, i) => {
+      const h = p.search(/\r?\n\r?\n/)
+      return i === 0 || h < 0
+        ? p
+        : p
+            .slice(0, h)
+            .replace(
+              /^(content-disposition:[^\r\n]*?[;\s])name\s*=\s*("[^"\r\n]*"|[^;\s]*)/gim,
+              (_, pre: string, n: string) => (keys.push(n.replace(/^"|"$/g, '')), pre),
+            ) + p.slice(h)
+    })
+    return [[rest.join(' ')], keys]
   }
   const j = f.requestJson
   if (j === null || typeof j !== 'object') return [[raw], []]

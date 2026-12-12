@@ -212,6 +212,27 @@ describe('tenancy handle veto: real principal_b-issued handles in any carrier st
     vetoes('form-control name in the path', [ctl], { path: `/s/shr9f8a7b6c/${DOC_ID}` })
   })
 
+  it('R3-05 review: `name=` text in another attribute value, or a header-shaped multipart body line, is a value', () => {
+    const attr = ownerPage(2, {
+      html: `<form><input type="text" value="ref name=inv7Kq2mX9p"><button title='Join name=inv7Kq2mX9p'>Go</button></form>`,
+    })
+    vetoes('attribute-value text redeemed as a KEY', [attr, formHop(3, 'inv7Kq2mX9p=1')])
+    const ctl = ownerPage(2, { html: '<input name="inv7Kq2mX9p">' })
+    const body =
+      '--b0\r\nContent-Disposition: form-data; name="note"\r\n\r\n' +
+      'Content-Disposition: form-data; name="inv7Kq2mX9p"\r\n--b0--\r\n'
+    vetoes('header-shaped line inside a multipart part body', [
+      ctl,
+      formHop(3, body, { requestHeaders: { 'content-type': 'multipart/form-data; boundary=b0' } }),
+    ])
+    vetoes('multipart without a boundary parameter stays all value', [
+      ctl,
+      formHop(3, body.replace('name="note"', 'name="inv7Kq2mX9p"'), {
+        requestHeaders: { 'content-type': 'multipart/form-data' },
+      }),
+    ])
+  })
+
   it('a handle behind the origin authority, or a foreign Host value, is still scanned', () => {
     const page = ownerPage(2, { json: { link: `${ORIGIN}/s/shr4Kq8Zt2` } })
     vetoes('share path under the origin', [page], {
