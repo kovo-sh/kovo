@@ -46,9 +46,16 @@ writeFileSync(
 type Out = { signals: { recallPct: number | null }; candidates: { topic: string }[] }
 
 let seq = 0
-function gate(report: Record<string, unknown>, manifest = manifestPath): Out {
-  const dmPath = join(ROOT, `dm-${seq++}.json`)
+function gate(
+  report: Record<string, unknown>,
+  manifest = manifestPath,
+  ledger: Record<string, unknown> | null = null,
+): Out {
+  const n = seq++
+  const dmPath = join(ROOT, `dm-${n}.json`)
   writeFileSync(dmPath, JSON.stringify({ generatedAt: NOW, ...report }))
+  const ledgerPath = join(ROOT, 'state', `ledger-${n}.json`)
+  if (ledger) writeFileSync(ledgerPath, JSON.stringify(ledger))
   const r = spawnSync(
     process.execPath,
     [
@@ -63,7 +70,7 @@ function gate(report: Record<string, unknown>, manifest = manifestPath): Out {
       '--corpus-manifest',
       manifest,
       '--ledger',
-      join(ROOT, 'state', 'ledger.json'),
+      ledgerPath,
       '--red-lock',
       join(ROOT, 'state', 'main-red.lock'),
       '--priorities',
@@ -113,6 +120,13 @@ describe('next-council-gate fleet recall reads only tunable cohorts', () => {
 
   it('fails closed: with no corpus manifest death-map recall is unknown', () => {
     const out = gate({ targets: [tunable(8), heldOut(0, 10)] }, join(ROOT, 'absent.json'))
+    assert.equal(out.signals.recallPct, null)
+    assert.equal(hasFloor(out), false)
+  })
+
+  it('fails closed: unknown death-map recall never falls back to the uncohorted ledger recallPct', () => {
+    const ledger = { recallPct: 95, lastSweepAt: NOW }
+    const out = gate({ targets: [tunable(8), heldOut(0, 10)] }, join(ROOT, 'absent.json'), ledger)
     assert.equal(out.signals.recallPct, null)
     assert.equal(hasFloor(out), false)
   })

@@ -605,7 +605,8 @@ export async function collectSignals(o) {
     nonTestCommitsSinceSweep: ov.nonTestCommitsSinceSweep ?? commits,
     sweepShaUnreachable,
     appsCovered: apps,
-    recallPct: pick(dm?.recallPct, finiteOrNull(ledger.recallPct)),
+    // A loaded death map owns recall: its fail-closed null never falls back to the uncohorted ledger value.
+    recallPct: dm ? dm.recallPct : finiteOrNull(ledger.recallPct),
     cleanTwinFp: pick(dm?.cleanTwinFp, finiteOrNull(ledger.cleanTwinFp)),
     rejectionClusters: dm?.rejectionClusters ?? [],
     ubGaps: dm?.ubGaps ?? [],
