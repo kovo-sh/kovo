@@ -12,6 +12,7 @@ import type {
 import { validateLabRunId, waitForHealthCheck, writeLabProxyTarget } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { z } from 'zod'
+import { LAB_BOOT_LOG_TAIL_LINES } from '../../run-safety-budgets.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, assertSafeLabNamedVolumeMount } from './lab-proxy-spec.ts'
 import type { LabServiceSpec } from './lab-proxy-spec.ts'
@@ -605,4 +606,39 @@ export async function withLabContainerExitDiagnostics(
       `… [truncated ${bytes.length - LAB_EXIT_DIAGNOSTIC_BYTES} bytes]`
   }
   return new Error(`${message} (lab container ${containerName}: ${detail})`, { cause: err })
+}
+
+/** Last {@link LAB_EXIT_DIAGNOSTIC_BYTES} of `text` (the newest log lines matter most), with a truncation marker. */
+function tailBounded(text: string): string {
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.length <= LAB_EXIT_DIAGNOSTIC_BYTES) return text
+  const dropped = bytes.length - LAB_EXIT_DIAGNOSTIC_BYTES
+  return `[truncated ${dropped} bytes] …${bytes.subarray(dropped).toString('utf8')}`
+}
+
+/**
+ * Rewraps a lab HTTP endpoint discovery timeout with the primary container's `State` ({@link
+ * withLabContainerExitDiagnostics}) and its stdout log tail (`docker logs --tail`), byte-bounded, so a slow cold boot
+ * or a crash loop is visible in the thrown error. A log read failure is reported in the message, never swallowed.
+ */
+export async function withLabDiscoveryTimeoutDiagnostics(
+  docker: DockerRunner,
+  containerName: string,
+  err: unknown,
+): Promise<Error> {
+  const withState = await withLabContainerExitDiagnostics(docker, containerName, err)
+  let logs: string
+  try {
+    const raw = await docker(
+      ['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), containerName],
+      AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS),
+    )
+    logs = JSON.stringify(tailBounded(raw.trimEnd()))
+  } catch (logErr) {
+    logs = `unavailable: ${logErr instanceof Error ? logErr.message : String(logErr)}`
+  }
+  return new Error(
+    `${withState.message} [stdout logs --tail ${LAB_BOOT_LOG_TAIL_LINES}: ${logs}]`,
+    { cause: err },
+  )
 }

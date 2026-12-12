@@ -152,8 +152,44 @@ export type SeedSynthesisOutcome =
   | { readonly kind: 'aborted' }
   | { readonly kind: 'ended_without_recipe' }
 
+/** Why the synthesis loop ended: the operator limit that fired, the accepted replay, or the model's tool-less settle. */
+export type SeedSynthStopReason =
+  | 'clean_replay_verified'
+  | 'operator_abort'
+  | 'operator_timeout'
+  | 'operator_budget_exhausted'
+  | 'model_settled_without_tool_call'
+
+/** The run's last unresolved clean-room replay drift (`message` redacted of every recorded secret). */
+export interface SeedSynthLastDrift {
+  readonly stage: SeedDriftSite['stage']
+  readonly reason: string
+  readonly path: string
+  readonly message: string
+}
+
+function stopReasonOf(outcome: SeedSynthesisOutcome): SeedSynthStopReason {
+  switch (outcome.kind) {
+    case 'accepted':
+      return 'clean_replay_verified'
+    case 'aborted':
+      return 'operator_abort'
+    case 'timeout':
+      return 'operator_timeout'
+    case 'budget_exhausted':
+      return 'operator_budget_exhausted'
+    case 'ended_without_recipe':
+      return 'model_settled_without_tool_call'
+    default:
+      return assertNever(outcome, 'Unhandled seed synthesis outcome')
+  }
+}
+
 export interface SeedSynthesisResult {
   readonly outcome: SeedSynthesisOutcome
+  readonly stopReason: SeedSynthStopReason
+  /** Last clean-room replay drift not superseded by a verified replay (`null`: none, or the recipe was accepted). */
+  readonly lastDrift: SeedSynthLastDrift | null
   readonly seedingNeedsPath: string | null
   readonly spendUsd: number
   readonly counters: Readonly<Record<SeedSynthCounter, number>>
@@ -543,8 +579,19 @@ export async function synthesizeSeedRecipe(
 
   loop.counters['seed.synthesize.needles_registered'] = recorder.needleCount()
   const needsPath = await writeArtifacts(input, recorder, loop.accepted)
+  const driftSite = loop.lastDriftSite
   return {
     outcome,
+    stopReason: stopReasonOf(outcome),
+    lastDrift:
+      driftSite === null
+        ? null
+        : {
+            stage: driftSite.stage,
+            reason: driftSite.reason,
+            path: driftSite.path,
+            message: recorder.redact(driftSite.detail),
+          },
     seedingNeedsPath: needsPath,
     spendUsd,
     counters: loop.counters,
