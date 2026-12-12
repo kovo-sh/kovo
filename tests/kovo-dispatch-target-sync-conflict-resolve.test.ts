@@ -310,7 +310,7 @@ describe(
       assert.deepEqual(seen[0].kernelFiles, ['src/server/kernel/oracle.ts'])
       assert.ok(seen[0].argv.includes('--allow-kernel'))
       assert.equal(seen[0].stream, 'tsync-agents-int-20261212010203')
-      for (const f of ['--no-target-sync', '--no-auto-escalate'])
+      for (const f of ['--no-target-sync', '--no-auto-escalate', '--auto-merge'])
         assert.ok(seen[0].argv.includes(f))
       assert.equal(seen[0].argv[seen[0].argv.indexOf('--auto-repair') + 1], '0')
       assert.equal(out.ok, false)

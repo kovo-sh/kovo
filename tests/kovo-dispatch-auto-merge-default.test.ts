@@ -271,6 +271,11 @@ const SPAWNERS: Record<
     decision: 'auto-merge',
     reason: 'single-owner repairs of orphaned branches re-enter the merge train',
   },
+  'scripts/lib/kovo-dispatch-target-branch.mts': {
+    decision: 'auto-merge',
+    reason:
+      '--auto-resolve-target-sync resolver job fast-merges onto the --target-branch, never main',
+  },
   'scripts/lib/post-merge-p0-dispatch.mts': {
     decision: 'auto-merge',
     reason: 'post-merge P0 fix-forward workers land through the merge train',

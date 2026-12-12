@@ -351,6 +351,8 @@ export function resolverArgv(o: {
       'implement',
       '--model',
       'opus',
+      // Explicit landing decision (the default): the resolved merge fast-merges onto `<ref>`, never main.
+      '--auto-merge',
     ],
     ...['--target-branch', o.ref, NO_TARGET_SYNC_FLAG, '--auto-repair', '0', '--no-auto-escalate'],
     // Local: the upstream sha the worker merges is only guaranteed in this checkout's object store.
