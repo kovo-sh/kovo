@@ -26,7 +26,6 @@ export {
   buildKovoConfig,
   EnvSecret,
   MODEL_ENV_BOOTSTRAP_KEYS,
-  MODEL_PROFILE_PRECEDENCE,
   TARGET_LOAD_ENV_KEYS,
 } from './schema.ts'
 export type {

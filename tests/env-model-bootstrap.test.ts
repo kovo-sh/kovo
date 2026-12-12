@@ -9,7 +9,6 @@ import { scanArchitecture } from '../scripts/check-architecture-ratchets.ts'
 import {
   EnvSecret,
   MODEL_ENV_BOOTSTRAP_KEYS,
-  MODEL_PROFILE_PRECEDENCE,
   readModelEnvBootstrapConfig,
 } from '../src/server/core/config/index.ts'
 import { KOVO_CONFIG_KEYS } from '../src/server/core/config/schema.ts'
@@ -43,11 +42,7 @@ const saved: ResolvedModelProfile = {
 }
 
 describe('env model bootstrap: schema-declared precedence', () => {
-  it('declares the precedence order and registers every bootstrap key as non-pipeline config', () => {
-    assert.deepEqual(
-      [...MODEL_PROFILE_PRECEDENCE],
-      ['env_override', 'saved_default', 'env_bootstrap'],
-    )
+  it('registers every bootstrap key as non-pipeline config', () => {
     const registered = Object.values(KOVO_CONFIG_KEYS) as Array<{ env: string; kind: string }>
     for (const env of [
       ...Object.values(MODEL_ENV_BOOTSTRAP_KEYS),

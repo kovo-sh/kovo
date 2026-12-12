@@ -107,7 +107,7 @@ export const MODEL_OVERRIDE_ENV = 'KOVO_MODEL'
  *  2. `saved_default` — enabled saved profiles (`kovo model save`) win over ambient CI keys.
  *  3. `env_bootstrap` — no saved profile: build an in-memory per-invocation profile from the first provider key.
  */
-export const MODEL_PROFILE_PRECEDENCE = Object.freeze([
+const MODEL_PROFILE_PRECEDENCE = Object.freeze([
   'env_override',
   'saved_default',
   'env_bootstrap',
