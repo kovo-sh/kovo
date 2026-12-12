@@ -56,7 +56,8 @@ export function normalizePersonaExtraHeaders(
   if (entries.length > MAX_PERSONA_EXTRA_HEADERS) {
     throw new Error(`Persona "headers" may declare at most ${MAX_PERSONA_EXTRA_HEADERS} headers.`)
   }
-  const primaryNames = primaryCredentialHeaderNames(primary.authKind, primary.headerName)
+  // Login personas resolve primary-credential collisions at frame time (the session credential wins), not here.
+  const primaryNames = primary.authKind === 'login' ? [] : primaryCredentialHeaderNames(primary.authKind, primary.headerName)
   const out: Record<string, string> = {}
   const seen = new Set<string>()
   for (const [rawName, rawValue] of entries) {
@@ -67,11 +68,7 @@ export function normalizePersonaExtraHeaders(
     }
     if (FORBIDDEN_EXTRA_HEADERS.has(lower)) throw new Error(`Persona header "${name}" is not allowed.`)
     if (primaryNames.includes(lower)) {
-      throw new Error(
-        primary.authKind === 'login'
-          ? `Persona header "${name}" collides with the login session's primary credential header.`
-          : `Persona header "${name}" duplicates the persona's primary credential header; put it in "secret".`,
-      )
+      throw new Error(`Persona header "${name}" duplicates the persona's primary credential header; put it in "secret".`)
     }
     if (seen.has(lower)) throw new Error(`Persona header "${name}" is declared more than once.`)
     if (typeof rawValue !== 'string' || !rawValue.trim()) {

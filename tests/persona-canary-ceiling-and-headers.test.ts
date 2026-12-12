@@ -135,12 +135,11 @@ describe('login persona extra headers', () => {
     assert.equal(buildPersonaHeader(persona, ORIGIN), null)
   })
 
-  it('rejects login extra headers that collide with a primary credential header at write time', () => {
+  it('accepts login extra headers at write time and leaves credential collisions to the frame', () => {
     for (const name of ['Cookie', 'authorization']) {
-      assert.throws(
-        () => normalizePersonaExtraHeaders({ [name]: 'v' }, { authKind: 'login' }),
-        /collides with the login session's primary credential header/,
-      )
+      assert.deepEqual(normalizePersonaExtraHeaders({ [name]: 'v' }, { authKind: 'login' }), {
+        [name]: 'v',
+      })
     }
     assert.deepEqual(
       normalizePersonaExtraHeaders({ 'X-Workspace-Id': 'ws_alice' }, { authKind: 'login' }),
