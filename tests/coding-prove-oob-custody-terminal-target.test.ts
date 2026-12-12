@@ -570,13 +570,15 @@ describe('(c) shell wrapper prefixes before a host builtin', () => {
     )
   })
 
-  it('a wrapped builtin keeps the chaining refusal', () => {
+  it('a wrapped builtin in a compound command is a relay call (the sandbox bash runs the wrapper)', () => {
     const parsed = parseCodingSwarmCommand(
       'timeout 120 kovo-run --help && ls',
       undefined,
       'execute',
     )
-    assert.equal(parsed.kind, 'error')
+    assert.equal(parsed.kind, 'relay')
+    assert.ok(parsed.kind === 'relay')
+    assert.deepEqual(parsed.steps, [{ builtin: 'kovo-run', argv: ['--help'] }])
   })
 })
 

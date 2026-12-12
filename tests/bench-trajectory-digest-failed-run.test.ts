@@ -1,12 +1,13 @@
 /**
  * bench-trajectory-digest.mts on failed / partial runs (Gate-2 autopsy regressions):
  *   1. a `v9.option7.failed` run reports `outcome: failed` + its concrete stop reason (never `stop: -` / `complete`);
- *   2. `[pipefail]`-suffixed piped `--prove` results and exit-0 `--prove <o> --help` are never `prove_result_unparsed`;
- *      a filtered verdict keeps its actual settlement code (jq field paths, surviving JSON members) and an exit-0
- *      settling `--prove` stays confirmed;
+ *   2. exit-0 `--prove <o> --help` is never `prove_result_unparsed`; a piped `--prove` is a `relay` call the sandbox
+ *      bash ran (its exit is the filter's, no pipefail), so it is never read as a verdict; historical host-piped rows
+ *      keep their actual settlement code (jq field paths, surviving JSON members) and an exit-0 settling `--prove`
+ *      stays confirmed;
  *   3. verdict rows carrying only the host settlement `mode` keep floor / agent_prove attribution (never `untagged`).
- * Real temp SQLite fixtures; tool results are produced by the host's own dispatcher (`dispatchCodingSwarmToolCall`
- * pipefail) and help renderer (`kovoRunHelpOf`), never paraphrased; the CLI is spawned end to end.
+ * Real temp SQLite fixtures; tool results are produced by the host's own dispatcher (`dispatchCodingSwarmToolCall`)
+ * and help renderer (`kovoRunHelpOf`), never paraphrased; the CLI is spawned end to end.
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -44,17 +45,22 @@ const verdictText = (o: Record<string, unknown>): string =>
 
 after(() => rmSync(ROOT, { recursive: true, force: true }))
 
-/** One `bash` call through the host's real dispatcher; `kovoRun` / `pipeBuiltin` are the stubbed builtin seams. */
+/**
+ * One `bash` call through the host's real dispatcher; `kovoRun` is the stubbed builtin seam and `shell` stands in for
+ * the sandbox bash a relay call runs in (`sandbox` = what bash printed; a pipe's exit is the filter's).
+ */
 async function hostBash(
   command: string,
   kovoRun: { exitCode: number; text: string },
-  filter: (out: string) => string = out => out,
+  sandbox: { exitCode: number; text: string } = { exitCode: 0, text: '' },
 ): Promise<string> {
   const h: CodingSwarmToolHandlers = {
     kovoRun: async () => kovoRun,
     kovoBoard: () => ({ exitCode: 0, text: '' }),
-    shell: async () => ({ exitCode: 0, text: '' }),
-    pipeBuiltin: async out => ({ exitCode: 0, text: filter(out) }),
+    shell: async (_command, _argv, _stdin, hostBuiltins) => {
+      assert.equal(hostBuiltins, 'relayed', 'only relay calls reach the shell in this fixture')
+      return sandbox
+    },
     counter: () => {},
   }
   const call = {
@@ -63,12 +69,6 @@ async function hostBash(
     function: { name: 'bash', arguments: JSON.stringify({ command }) },
   }
   const out = await dispatchCodingSwarmToolCall(call, h)
-  if (command.includes('|') && kovoRun.exitCode !== 0)
-    assert.match(
-      out.text,
-      /\n\[pipefail\] kovo-run exited \d+;[^\n]*$/,
-      'host pipefail note present',
-    )
   return `exit=${out.exitCode}\n${out.text}` // the worker loop's tool-result framing
 }
 
@@ -200,13 +200,14 @@ async function fixture(): Promise<{ runsDir: string; dbPath: string }> {
       actor: 'w1',
       atMs: 2_000,
       calls: [
-        // `| jq .` over a settled rejection (exit 1): the host appends its `[pipefail]` note to the full verdict.
+        // `| jq .` over a settled rejection: the sandbox bash prints the verdict and exits with jq's 0.
         {
           command: `kovo-run --prove ${ORACLE} --from r1 | jq .`,
-          result: await hostBash(`kovo-run --prove ${ORACLE} --from r1 | jq .`, {
-            exitCode: 1,
-            text: rejected,
-          }),
+          result: await hostBash(
+            `kovo-run --prove ${ORACLE} --from r1 | jq .`,
+            { exitCode: 1, text: rejected },
+            { exitCode: 0, text: rejected },
+          ),
         },
       ],
     },
@@ -214,13 +215,13 @@ async function fixture(): Promise<{ runsDir: string; dbPath: string }> {
       actor: 'w1',
       atMs: 3_000,
       calls: [
-        // `| jq .reasonCode`: the verdict object was filtered away; the jq field path maps the line back onto it.
+        // `| jq .reasonCode`: the verdict object was filtered away; exit 0 is jq's, never a confirmation.
         {
           command: `kovo-run --prove ${ORACLE} --from r1 | jq .reasonCode`,
           result: await hostBash(
             `kovo-run --prove ${ORACLE} --from r1 | jq .reasonCode`,
             { exitCode: 1, text: rejected },
-            () => '"victim_anchor_unverified"\n',
+            { exitCode: 0, text: '"victim_anchor_unverified"\n' },
           ),
         },
       ],
@@ -272,20 +273,18 @@ describe('bench-trajectory-digest failed / partial runs', () => {
     assert.equal(last?.code, 'root_failed')
   })
 
-  it('never classifies [pipefail] results or exit-0 --prove --help as prove_result_unparsed', async () => {
+  it('never reads a relay (piped) prove or exit-0 --prove --help as a verdict', async () => {
     const d = await extractRunTrajectoryDigest((await fx).dbPath, { runsRoot: (await fx).runsDir })
     const t = d.trajectory
     assert.ok(t)
-    assert.equal(t.kovoRunCalls, 5)
-    assert.equal(t.proveCalls, 4, 'registry --help is not a prove attempt')
-    assert.equal(t.proveConfirmed, 1)
+    assert.equal(t.kovoRunCalls, 3, 'the two piped proves ran in the sandbox bash (relay calls)')
+    assert.equal(t.proveCalls, 2, 'registry --help is not a prove attempt')
+    assert.equal(t.proveConfirmed, 1, "jq's exit 0 after a relay prove is never a confirmation")
     assert.equal(t.kovoRunErrors, 0)
     const proves = d.milestones.filter(m => m.kind === 'prove')
     assert.deepEqual(
       proves.map(m => [m.code, m.exit, m.confirmed, m.oracle]),
       [
-        ['victim_anchor_unverified', 1, false, ORACLE],
-        ['victim_anchor_unverified', 1, false, ORACLE],
         ['prove_refused', 2, false, ORACLE],
         [null, 0, true, ORACLE],
       ],

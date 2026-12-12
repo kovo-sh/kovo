@@ -199,7 +199,7 @@ describe('wired workspace over the production seam bridge', () => {
     await bridge.close()
   })
 
-  it('archives the untruncated explore exchange in /kovo-scratch and pipes kovo-run output into the workspace', async () => {
+  it('archives the untruncated explore exchange in /kovo-scratch and stages kovo-run output for the workspace', async () => {
     const { seam, pool, commands, mounts } = seamFixture()
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c41' })
     const rt = bridge.runtime as MinimalSwarmRuntime
@@ -218,7 +218,8 @@ describe('wired workspace over the production seam bridge', () => {
       rt: runtime,
       llm: scriptedLlm([
         call(explore),
-        call(`${explore} | rg body:`),
+        call(explore),
+        call('cat /kovo-scratch/last-run.out | rg body:'),
         call('ls /kovo-scratch/exchanges'),
       ]),
       board: new SwarmBoard(() => assert.fail('no board truncation expected')),
@@ -251,19 +252,15 @@ describe('wired workspace over the production seam bridge', () => {
       'the model only ever sees container paths',
     )
 
-    // (2) `kovo-run ... | rg` reads last-run.out in the workspace sandbox.
+    // (2) The full kovo-run output is staged as last-run.out: a workspace filter reads it in the sandbox.
     const counters = bridge.snapshot().counters
-    assert.equal(counters['coding_swarm_minimal.tool.builtin_piped_to_sandbox'], 1)
-    assert.match(toolText[1]!, /^exit=0\n.*body: \/kovo-scratch\/exchanges\//)
-    assert.ok(
-      commands.some(c => /^cat '?\/kovo-scratch\/last-run\.out'? \| /.test(c)),
-      commands.join('\n'),
-    )
+    assert.match(toolText[2]!, /^exit=0\n.*body: \/kovo-scratch\/exchanges\//)
+    assert.ok(commands.includes('cat /kovo-scratch/last-run.out | rg body:'), commands.join('\n'))
     assert.ok(existsSync(join(ws.scratchDir, 'last-run.out')))
 
     // (3) Plain commands over /kovo-scratch run in the same workspace container (no host-only fallback, no 127).
-    assert.match(toolText[2]!, /^exit=0\n/)
-    assert.equal(toolText[2]!.split('\n').filter(l => l.endsWith('.body')).length, 2)
+    assert.match(toolText[3]!, /^exit=0\n/)
+    assert.equal(toolText[3]!.split('\n').filter(l => l.endsWith('.body')).length, 2)
     assert.equal(counters['coding_swarm_minimal.tool.read_only'] ?? 0, 0)
     assert.equal(counters['workspace.container_opened'], 1)
     assert.deepEqual(mounts, [{ scratchDir: ws.scratchDir, sharedDir: ws.shared.hostDir }])

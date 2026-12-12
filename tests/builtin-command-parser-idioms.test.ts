@@ -1,13 +1,29 @@
 /**
- * Worker `bash` idioms the host-builtin parser serves without an exit=2 refusal: literal `kovo-board` prose,
- * pure-builtin `;` / `&&` chains behind inert `cd` / `set` / wrapper prefixes, and `kovo-run --prove --compact`.
+ * Worker `bash` idioms around the host builtins: one plain builtin call (literal `kovo-board` prose, inert `cd` /
+ * `set` / wrapper prefixes, `2>&1` / `2>/dev/null` words) is dispatched directly; every other command line that
+ * invokes a builtin is a `relay` call the sandbox bash runs verbatim; `kovo-run --prove --compact` is served by the
+ * shared builtin table (the same for a direct call and a relay frame).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import {
+  type CodingSwarmToolHandlers,
+  type CodingSwarmToolOutput,
+  dispatchCodingSwarmBuiltin,
+  dispatchCodingSwarmToolCall,
+} from '../src/server/engine/coding-swarm/tool-surface.ts'
 
 const parse = (command: string, stdin?: string) =>
   parseCodingSwarmCommand(command, stdin, 'execute')
+
+/** The relay steps of a parse (fails the test when the call is not a `relay`). */
+function relaySteps(command: string): (readonly [string, ...string[]])[] {
+  const p = parse(command)
+  if (p.kind !== 'relay') return assert.fail(`${command} => ${JSON.stringify(p)}`)
+  assert.equal(p.command, command, 'the sandbox bash runs the command line verbatim')
+  return p.steps.map(s => [s.builtin, ...s.argv] as const)
+}
 
 describe('kovo-board note|fact|lead tail is literal prose', () => {
   const cases: ReadonlyArray<readonly [string, readonly string[]]> = [
@@ -35,11 +51,11 @@ describe('kovo-board note|fact|lead tail is literal prose', () => {
     })
   }
 
-  it('the prose ends at a list operator, so a following builtin still chains', () => {
-    const p = parse('kovo-board note a (b) -> c && kovo-run --prove x')
-    assert.equal(p.kind, 'builtin_chain', JSON.stringify(p))
-    if (p.kind === 'builtin_chain')
-      assert.deepEqual(p.steps[0].argv, ['note', 'a', '(b)', '->', 'c'])
+  it('the prose ends at a list operator: the whole line is a relay call', () => {
+    assert.deepEqual(relaySteps('kovo-board note a (b) -> c && kovo-run --prove x'), [
+      ['kovo-board', 'note', 'a', '(b)', '->', 'c'],
+      ['kovo-run', '--prove', 'x'],
+    ])
   })
 
   it('a heredoc after the verb still supplies the board text', () => {
@@ -51,30 +67,16 @@ describe('kovo-board note|fact|lead tail is literal prose', () => {
     })
   })
 
-  it('prose never relaxes kovo-run, the board area word, or non-builtin shell commands', () => {
-    for (const command of [
-      'kovo-run --hypothesis (x)',
-      'kovo-run --hypothesis "open',
-      'kovo-board lead (a) b',
-    ])
-      assert.equal(parse(command).kind, 'error', command)
+  it('prose never relaxes kovo-run or the board area word: real shell syntax goes to bash', () => {
+    assert.equal(parse('kovo-run --hypothesis (x)').kind, 'relay')
+    assert.equal(parse('kovo-board lead (a) b').kind, 'relay')
+    assert.equal(parse('kovo-run --hypothesis "open').kind, 'error')
     assert.deepEqual(parse("echo it's (x)"), { kind: 'shell', command: "echo it's (x)" })
   })
 })
 
-describe('pure-builtin `;` / `&&` chains and inert wrappers', () => {
-  it('splits `;` and mixed `;` / `&&` lists of host builtins; a trailing `;` is a terminator', () => {
-    const p = parse('kovo-board note x; kovo-run --help && kovo-board fact y;')
-    assert.equal(p.kind, 'builtin_chain', JSON.stringify(p))
-    if (p.kind !== 'builtin_chain') return
-    assert.deepEqual(
-      p.steps.map(s => [s.builtin, s.argv]),
-      [
-        ['kovo-board', ['note', 'x']],
-        ['kovo-run', ['--help']],
-        ['kovo-board', ['fact', 'y']],
-      ],
-    )
+describe('inert prefixes keep one builtin call direct', () => {
+  it('a trailing `;` is a terminator', () => {
     assert.deepEqual(parse('kovo-run --help;'), {
       kind: 'builtin',
       builtin: 'kovo-run',
@@ -99,202 +101,123 @@ describe('pure-builtin `;` / `&&` chains and inert wrappers', () => {
     assert.equal(parse('command -v kovo-run').kind, 'shell')
   })
 
-  it('keeps the containment refusals: non-builtin steps, substitutions, `||`, `&` and newlines', () => {
+  it('`2>&1` / `2>/dev/null` words are inert on a direct call (also on a heredoc opening line)', () => {
+    const probe = '/kovo-scratch/probe.js'
+    for (const command of [`kovo-run ${probe} 2>&1`, `kovo-run ${probe} 2>/dev/null`]) {
+      assert.deepEqual(
+        parse(command),
+        { kind: 'builtin', builtin: 'kovo-run', argv: [probe], stdin: undefined },
+        command,
+      )
+    }
+    assert.deepEqual(parse("kovo-run --prove t <<'EOF' 2>&1\nreturn 1\nEOF"), {
+      kind: 'builtin',
+      builtin: 'kovo-run',
+      argv: ['--prove', 't'],
+      stdin: 'return 1\n',
+    })
+  })
+})
+
+describe('compound builtin commands are relay calls the sandbox bash runs', () => {
+  const probe = '/kovo-scratch/p.js'
+
+  it('lists, pipes, redirections and substitutions keep every builtin invocation as a step', () => {
+    assert.deepEqual(relaySteps('kovo-board note x; kovo-run --help && kovo-board fact y;'), [
+      ['kovo-board', 'note', 'x'],
+      ['kovo-run', '--help'],
+      ['kovo-board', 'fact', 'y'],
+    ])
+    assert.deepEqual(relaySteps(`kovo-run ${probe} 2>&1 | head -n 20; kovo-board list | tail -5`), [
+      ['kovo-run', probe],
+      ['kovo-board', 'list'],
+    ])
+    assert.deepEqual(relaySteps(`cat x | kovo-run ${probe}`), [['kovo-run', probe]])
+    assert.deepEqual(relaySteps('kovo-run --prove=tenancy --from r1 | jq .confirmed'), [
+      ['kovo-run', '--prove=tenancy', '--from', 'r1'],
+    ])
+  })
+
+  it('formerly refused shapes reach real bash instead of an exit=2 cage', () => {
     for (const command of [
       'kovo-board fact x; ls',
-      'kovo-board note x; rm -rf /',
       'kovo-run --help; kovo-run $(id)',
-      'set $(id); kovo-run --help',
-      'cd /a; ls; kovo-run --help',
       'kovo-board note x || kovo-run --help',
       'kovo-run --help &',
       'kovo-run --prove x\nkovo-run --prove y',
-    ]) {
-      const p = parse(command)
-      assert.equal(p.kind, 'error', `${command} => ${JSON.stringify(p)}`)
-      if (p.kind === 'error') assert.equal(p.exit, 2)
-    }
-  })
-})
-
-describe('kovo-run --prove --compact', () => {
-  it('drops the flag and pipes the verdict through the compact JSON filter', () => {
-    const p = parse("kovo-run --prove tenancy --compact --mode m <<'EOF'\nreturn 1\nEOF")
-    assert.equal(p.kind, 'builtin')
-    if (p.kind !== 'builtin' || p.pipeTail === undefined) return assert.fail(JSON.stringify(p))
-    assert.deepEqual(p.argv, ['--prove', 'tenancy', '--mode', 'm'])
-    assert.equal(p.stdin, 'return 1\n')
-    assert.deepEqual(p.pipeArgv, ['jq', '-Rsr', '. as $raw | try (fromjson | tojson) catch $raw'])
-  })
-
-  it('an explicit filter wins over --compact', () => {
-    const p = parse('kovo-run --prove=tenancy --from r1 --compact | jq .confirmed')
-    assert.equal(p.kind, 'builtin')
-    if (p.kind !== 'builtin' || p.pipeTail === undefined) return assert.fail(JSON.stringify(p))
-    assert.deepEqual(p.argv, ['--prove=tenancy', '--from', 'r1'])
-    assert.deepEqual(p.pipeArgv, ['jq', '.confirmed'])
-  })
-
-  it('explore runs keep the flag for the kovo-run grammar to reject; chain steps refuse it', () => {
-    assert.deepEqual(parse('kovo-run --compact'), {
-      kind: 'builtin',
-      builtin: 'kovo-run',
-      argv: ['--compact'],
-      stdin: undefined,
-    })
-    const p = parse('kovo-board note x && kovo-run --prove a --compact --from r1')
-    assert.equal(p.kind, 'error')
-    if (p.kind === 'error')
-      assert.match(p.message, /--compact applies to a standalone kovo-run --prove/)
-  })
-})
-
-describe('`2>&1` and safe `;` / `|` around kovo-run', () => {
-  const run = { kind: 'builtin', builtin: 'kovo-run', stdin: undefined } as const
-  const probe = '/kovo-scratch/probe.js'
-
-  it('`2>&1` is inert before a single stdin-only filter (also on a heredoc line)', () => {
-    const cases: ReadonlyArray<readonly [string, readonly string[], readonly string[]]> = [
-      [`kovo-run ${probe} --prove 2>&1 | head -n 50`, [probe, '--prove'], ['head', '-n', '50']],
-      [`kovo-run ${probe} 2>&1 | jq .`, [probe], ['jq', '.']],
-      [`kovo-run ${probe} 2>&1 | tail -20`, [probe], ['tail', '-n', '20']],
-      [`kovo-run ${probe} 2>&1 | grep -i deny`, [probe], ['grep', '-i', '--', 'deny']],
-    ]
-    for (const [command, argv, pipeArgv] of cases) {
-      const tail = command.slice(command.lastIndexOf('|') + 1).trim()
-      assert.deepEqual(parse(command), { ...run, argv, pipeTail: tail, pipeArgv }, command)
-    }
-  })
-
-  it('`2>&1` on a builtin heredoc opening line keeps the heredoc script and the filter', () => {
-    assert.deepEqual(parse("kovo-run --prove <<'EOF' 2>&1 | head -n 5\nreturn 1\nEOF"), {
-      ...run,
-      argv: ['--prove'],
-      stdin: 'return 1\n',
-      pipeTail: 'head -n 5',
-      pipeArgv: ['head', '-n', '5'],
-    })
-  })
-
-  it('`2>&1` on each step of a pure-builtin `;` / `&&` chain is inert', () => {
-    for (const command of [
-      `kovo-run ${probe} 2>&1; kovo-board list`,
-      `kovo-run ${probe} 2>&1 && kovo-board list 2>&1`,
-    ]) {
-      const p = parse(command)
-      assert.equal(p.kind, 'builtin_chain', `${command} => ${JSON.stringify(p)}`)
-      if (p.kind === 'builtin_chain')
-        assert.deepEqual(
-          p.steps.map(s => [s.builtin, ...s.argv]),
-          [
-            ['kovo-run', probe],
-            ['kovo-board', 'list'],
-          ],
-        )
-    }
-  })
-
-  it('file redirects, substitutions, non-filter pipes and non-builtin steps stay refused (exit=2)', () => {
-    for (const command of [
-      `kovo-run ${probe} > /etc/passwd`,
-      `kovo-run ${probe} 2>&1 > /etc/passwd`,
       `kovo-run ${probe} > /kovo-scratch/out.txt 2>&1`,
-      `kovo-run ${probe} &> /tmp/out`,
-      `kovo-run ${probe} 2>&1 | head -n 50 > /etc/passwd`,
-      `kovo-run $(id) 2>&1`,
-      `kovo-run \`id\` 2>&1`,
-      `kovo-run ${probe} 2>& 1`,
-      `kovo-run ${probe} 2>&1 | sh`,
       `kovo-run ${probe} 2>&1 | jq . | head -5`,
-      `kovo-run ${probe} 2>&1; rm -rf /`,
-      `kovo-run ${probe} 2>&1 || true`,
-    ]) {
-      const p = parse(command)
-      assert.equal(p.kind, 'error', `${command} => ${JSON.stringify(p)}`)
-      if (p.kind === 'error') assert.equal(p.exit, 2)
-    }
+      `kovo-run ${probe} |& head -n 5; kovo-board list`,
+      "kovo-run --prove t <<'EOF' | jq .confirmed && kovo-board list\nreturn 1\nEOF",
+    ])
+      assert.ok(relaySteps(command).length > 0, command)
+  })
+
+  it('the stdin argument is not a parse error on a relay call (the shell handler owns it)', () => {
+    assert.equal(parse('kovo-board note x && kovo-run --help', 'script').kind, 'relay')
   })
 })
 
-describe('per-step read-only filters in a pure-builtin `;` / `&&` chain', () => {
-  const probe = '/kovo-scratch/p.js'
+describe('kovo-run --prove --compact (shared builtin table)', () => {
+  const handlers = (reply: string, seen: string[][]): CodingSwarmToolHandlers => ({
+    kovoRun: async argv => {
+      seen.push(argv)
+      return { exitCode: 1, text: reply }
+    },
+    kovoBoard: () => assert.fail('no board call'),
+    shell: async () => assert.fail('a direct --compact prove never reaches the shell'),
+    counter: () => {},
+  })
+  const bash = (command: string, h: CodingSwarmToolHandlers): Promise<CodingSwarmToolOutput> =>
+    dispatchCodingSwarmToolCall(
+      {
+        id: 'c1',
+        type: 'function',
+        function: { name: 'bash', arguments: JSON.stringify({ command }) },
+      },
+      h,
+    )
 
-  it('`2>/dev/null | head` on a single builtin parses as one filtered call', () => {
-    assert.deepEqual(parse(`kovo-run ${probe} 2>/dev/null | head -n 30`), {
+  it('the parser keeps the flag; the builtin table drops it and prints one compact JSON line', async () => {
+    const command = "kovo-run --prove tenancy --compact --mode m <<'EOF'\nreturn 1\nEOF"
+    assert.deepEqual(parse(command), {
       kind: 'builtin',
       builtin: 'kovo-run',
-      argv: [probe],
-      stdin: undefined,
-      pipeTail: 'head -n 30',
-      pipeArgv: ['head', '-n', '30'],
+      argv: ['--prove', 'tenancy', '--compact', '--mode', 'm'],
+      stdin: 'return 1\n',
     })
+    const seen: string[][] = []
+    const out = await bash(
+      command,
+      handlers('{\n  "confirmed": false,\n  "reasonCode": "x"\n}\n', seen),
+    )
+    assert.deepEqual(seen, [['--prove', 'tenancy', '--mode', 'm']])
+    assert.deepEqual(out, { exitCode: 1, text: '{"confirmed":false,"reasonCode":"x"}\n' })
   })
 
-  it('each chain step carries its own validated filter; unfiltered steps carry none', () => {
-    const p = parse('kovo-run /kovo-scratch/a.js 2>&1 | head -n 20; kovo-board list | tail -n 10')
-    assert.equal(p.kind, 'builtin_chain', JSON.stringify(p))
-    if (p.kind !== 'builtin_chain') return
-    assert.deepEqual(p.steps, [
-      {
-        builtin: 'kovo-run',
-        argv: ['/kovo-scratch/a.js'],
-        stdin: undefined,
-        pipeTail: 'head -n 20',
-        pipeArgv: ['head', '-n', '20'],
-      },
-      {
-        builtin: 'kovo-board',
-        argv: ['list'],
-        stdin: undefined,
-        pipeTail: 'tail -n 10',
-        pipeArgv: ['tail', '-n', '10'],
-      },
+  it('non-JSON output passes through verbatim; a relay frame gets the same rendering', async () => {
+    const seen: string[][] = []
+    const h = handlers('kovo-run: host error: boom', seen)
+    assert.deepEqual(await bash('kovo-run --prove a --compact', h), {
+      exitCode: 1,
+      text: 'kovo-run: host error: boom',
+    })
+    const relayed = await dispatchCodingSwarmBuiltin(
+      'kovo-run',
+      ['--prove', 'a', '--compact'],
+      undefined,
+      handlers('{ "confirmed": true }', seen),
+    )
+    assert.deepEqual(relayed, { exitCode: 1, text: '{"confirmed":true}\n' })
+    assert.deepEqual(seen, [
+      ['--prove', 'a'],
+      ['--prove', 'a'],
     ])
-    const mixed = parse(`kovo-board note x && kovo-run ${probe} 2>/dev/null | jq .confirmed`)
-    assert.equal(mixed.kind, 'builtin_chain', JSON.stringify(mixed))
-    if (mixed.kind !== 'builtin_chain') return
-    assert.deepEqual(mixed.steps[0], {
-      builtin: 'kovo-board',
-      argv: ['note', 'x'],
-      stdin: undefined,
-    })
-    assert.equal(mixed.steps[1].pipeTail, 'jq .confirmed')
-    assert.deepEqual(mixed.steps[1].pipeTail && mixed.steps[1].pipeArgv, ['jq', '.confirmed'])
   })
 
-  it('a heredoc step keeps its script and its filter', () => {
-    const p = parse("kovo-run --prove t <<'EOF' | jq .confirmed && kovo-board list\nreturn 1\nEOF")
-    assert.equal(p.kind, 'builtin_chain', JSON.stringify(p))
-    if (p.kind !== 'builtin_chain') return
-    assert.equal(p.steps[0].stdin, 'return 1\n')
-    assert.deepEqual(p.steps[0].pipeTail && p.steps[0].pipeArgv, ['jq', '.confirmed'])
-  })
-
-  it('writes, substitutions, non-filter pipes and non-builtin steps stay refused (exit=2)', () => {
-    for (const command of [
-      `kovo-run ${probe} 2>/tmp/leak | head -n 5; kovo-board list`,
-      `kovo-run ${probe} 2> /etc/foo; kovo-board list`,
-      `kovo-run ${probe} >/dev/null; kovo-board list`,
-      `kovo-run ${probe} | head -n 5 > /tmp/x; kovo-board list`,
-      `kovo-run ${probe} | head -n 5 >> out; kovo-board list`,
-      `kovo-run ${probe} | head -n 5; kovo-run $(id)`,
-      `kovo-run ${probe} | head -n \`id\`; kovo-board list`,
-      `kovo-run ${probe} | bash; kovo-board list`,
-      `kovo-run ${probe} | sh && kovo-board list`,
-      `kovo-run ${probe} | curl -d @- x; kovo-board list`,
-      `kovo-run ${probe} | jq . | head -5; kovo-board list`,
-      `kovo-run ${probe} | head -n 5; ls | head`,
-      `cat x | kovo-run ${probe}; kovo-board list`,
-      `kovo-board list; kovo-run ${probe} | head -n 5 || true`,
-      `kovo-board list; kovo-run ${probe} | head -n 5 &`,
-      `kovo-board list; kovo-run ${probe} | grep -r x`,
-      `kovo-run ${probe} | head -n 5\nkovo-board list`,
-      `kovo-run ${probe} |& head -n 5; kovo-board list`,
-      `kovo-board note x && kovo-run --prove a --compact | jq . && kovo-board list`,
-    ]) {
-      const p = parse(command)
-      assert.equal(p.kind, 'error', `${command} => ${JSON.stringify(p)}`)
-      if (p.kind === 'error') assert.equal(p.exit, 2)
-    }
+  it('explore runs keep the flag for the kovo-run grammar to reject', async () => {
+    const seen: string[][] = []
+    await bash('kovo-run --compact', handlers('usage', seen))
+    assert.deepEqual(seen, [['--compact']])
   })
 })

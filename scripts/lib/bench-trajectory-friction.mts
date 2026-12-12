@@ -3,9 +3,9 @@
  * builtin usage rubbed, aggregated from durable-transcript tool results into counts + reason classes + sample turn
  * ids. Never a raw body, script, path, header or value: every reason is built from sanitized code-shaped tokens.
  *
- *   - `builtinRefused`: the host parser's `exit=2` refusals (`parseCodingSwarmCommand` `kind: 'error'`), keyed by the
- *     refused builtin head and the command's shell shape (operators outside quotes / heredoc bodies: `;`, `&&`, `|`,
- *     `2>` ...), else the parser message stem (`unbalanced_quotes`, ...);
+ *   - `builtinRefused`: the host parser's `exit=2` usage errors (`parseCodingSwarmCommand` `kind: 'error'`: a malformed
+ *     builtin heredoc / quote, heredoc + `stdin`), keyed by the builtin head and the command's shell shape (operators
+ *     outside quotes / heredoc bodies) when it has one, else the parser message stem (`unbalanced_quotes`, ...);
  *   - `scriptError`: proof / explore `script_error` results keyed by the JS exception (`Name:message_slug`);
  *   - `sandboxApiMisuse` / `invalidArgs`: `sandbox_api_misuse` keyed by the `kovo.*` API + `kovo-run` command shape;
  *     `invalid_args`, `kovo-run` usage errors and the `bash` tool's `invalid_args` keyed by command shape;
@@ -132,10 +132,10 @@ function sdkApiOf(text: string, code: Code): string {
   return (m && code(m[1])) ?? 'unknown_api'
 }
 
-/** `kovo-run` command shape: flag names in order (values dropped), `<arg>` positionals, heredoc and pipe head. */
+/** `kovo-run` command shape: flag names in order (values dropped), `<arg>` positionals and heredoc. */
 function commandShapeOf(parsed: ParsedCodingSwarmCommand, code: Code): string {
-  if (parsed.kind === 'builtin_chain')
-    return parsed.steps.map(s => code(s.builtin) ?? 'redacted').join(' && ')
+  if (parsed.kind === 'relay')
+    return `relay: ${parsed.steps.map(s => code(s.builtin) ?? 'redacted').join(' ')}`
   if (parsed.kind !== 'builtin') return parsed.kind
   const words = [code(parsed.builtin) ?? 'redacted']
   let expectValue = false
@@ -149,7 +149,6 @@ function commandShapeOf(parsed: ParsedCodingSwarmCommand, code: Code): string {
     }
   }
   if (parsed.stdin !== undefined) words.push('<<EOF')
-  if (parsed.pipeTail !== undefined) words.push('|', code(parsed.pipeArgv[0]) ?? 'redacted')
   return words.join(' ')
 }
 
