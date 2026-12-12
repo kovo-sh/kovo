@@ -632,22 +632,30 @@
     {
       "file": "src/server/kernel/evidence-view/seal.ts",
       "reasons": [
+        "call_graph_reachable",
         "export_signature"
       ],
       "matchedExports": [
         "assessViewOwnership"
       ],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
     },
     {
       "file": "src/server/kernel/evidence-view/types.ts",
       "reasons": [
+        "call_graph_reachable",
         "export_signature"
       ],
       "matchedExports": [
         "assessDecodedValue"
       ],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
     },
     {
       "file": "src/server/kernel/evidence-view/wire-completeness.ts",
@@ -1807,6 +1815,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-exec.ts::evaluateBrowserExec",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
