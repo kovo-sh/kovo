@@ -53,6 +53,11 @@ import {
   type CommitTrailerReason,
 } from './pre-enqueue-trailer-guards.mts'
 import { computeImpactedTests, listFastTests } from './test-impact.ts'
+import {
+  formatProviderSecretFinding,
+  PROVIDER_SECRET_LABEL,
+  providerSecretFindings,
+} from '../check-provider-secrets.mts'
 import { withScratchWorktree } from './with-scratch-worktree.mts'
 
 /** A warm incremental tsc is ~5s; past this the merge-train gate is the faster verdict. */
@@ -98,6 +103,7 @@ export type PreEnqueueFailReason =
   | 'fast-test'
   | 'conflict'
   | 'node-runtime'
+  | 'provider-secret'
   | CommitTrailerReason
 export interface PreEnqueueStats {
   elapsedMs: number
@@ -155,6 +161,7 @@ export interface PreEnqueueJob {
 const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, 'conflict' | 'node-runtime'>, string> = {
   tsc: 'typecheck',
   'fast-test': 'fast behavioral suites (pre-enqueue impacted tests)',
+  'provider-secret': `static: ${PROVIDER_SECRET_LABEL}`,
   'contract-change': trailerGuardPhase('contract-change'),
   'verdict-flip': trailerGuardPhase('verdict-flip'),
   'fix-provenance': trailerGuardPhase('fix-provenance'),
@@ -319,6 +326,18 @@ function runPrepared(
       firstError: detail,
     } as const
     return { ok: false, ...fail, ...stats(0, 0, 'merge-conflict') }
+  }
+  // The gate's provider secret-shape check over the branch's own added lines (push protection would reject them).
+  const secrets = providerSecretFindings({ cwd: repoRoot, base: main.stdout, head: tip.stdout })
+  if (secrets.length) {
+    const rows = secrets.map(formatProviderSecretFinding)
+    const fail = {
+      reason: 'provider-secret',
+      detail: rows.join('\n'),
+      firstError: rows[0]!,
+    } as const
+    const failedFiles = uniq(secrets.map(f => f.file))
+    return { ok: false, ...fail, failedFiles, ...stats(0, 0, 'provider-secrets') }
   }
   // The gate's commit-message guards on the same merged commit (cheap git + manifest reads, this host).
   const env = deps.env ?? process.env
@@ -540,6 +559,7 @@ const FAIL_REASONS: readonly string[] = [
   'contract-change',
   'verdict-flip',
   'fix-provenance',
+  'provider-secret',
 ] satisfies PreEnqueueFailReason[]
 const isFailReason = (v: unknown): v is PreEnqueueFailReason =>
   typeof v === 'string' && FAIL_REASONS.includes(v)
