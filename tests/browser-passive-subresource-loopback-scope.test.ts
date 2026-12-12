@@ -231,7 +231,9 @@ describe('passive subresource gate: page-referenced host-loopback literals', () 
 
   test('gate ownership by address class: public https only; loopback / private / plaintext only under local lab', () => {
     const owns = (origin: string, lab: boolean) =>
-      [legacyGrant(), scopedGrant()].map(g => isUnscopedSubresourceOrigin(origin, g, undefined, lab))
+      [legacyGrant(), scopedGrant()].map(g =>
+        isUnscopedSubresourceOrigin(origin, g, undefined, lab),
+      )
     const never = [
       'http://169.254.169.254',
       'https://169.254.169.254',
@@ -239,7 +241,15 @@ describe('passive subresource gate: page-referenced host-loopback literals', () 
       'https://0.0.0.0',
       'https://203.0.113.7',
     ]
-    for (const o of never) assert.deepEqual([owns(o, false), owns(o, true)], [[false, false], [false, false]], o)
+    for (const o of never)
+      assert.deepEqual(
+        [owns(o, false), owns(o, true)],
+        [
+          [false, false],
+          [false, false],
+        ],
+        o,
+      )
     const labOnly = [
       HOST_LOOPBACK,
       HOST_LOOPBACK_TLS,
@@ -253,10 +263,25 @@ describe('passive subresource gate: page-referenced host-loopback literals', () 
       'https://192.168.1.10:8443',
       'http://cdn.fixture.test',
     ]
-    for (const o of labOnly) assert.deepEqual([owns(o, false), owns(o, true)], [[false, false], [true, true]], o)
+    for (const o of labOnly)
+      assert.deepEqual(
+        [owns(o, false), owns(o, true)],
+        [
+          [false, false],
+          [true, true],
+        ],
+        o,
+      )
     // Clean twins: a public https CDN (DNS name or public IP literal) is owned with or without local lab.
     for (const o of [CDN, 'https://8.8.8.8']) {
-      assert.deepEqual([owns(o, false), owns(o, true)], [[true, true], [true, true]], o)
+      assert.deepEqual(
+        [owns(o, false), owns(o, true)],
+        [
+          [true, true],
+          [true, true],
+        ],
+        o,
+      )
     }
     // In-scope origins keep their own WireTap rules (never owned by the gate).
     assert.deepEqual(owns(APP, false), [false, false])

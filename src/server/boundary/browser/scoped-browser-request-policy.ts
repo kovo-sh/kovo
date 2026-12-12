@@ -781,9 +781,8 @@ export function passiveSubresourceAssetScope(
 }
 
 /**
- * Whether the document-referenced subresource gate owns a request origin: an origin no target / auth / asset role,
- * `canRead` grant or operator asset scope already admits (those keep their own WireTap rules unchanged). Only public
- * https hosts (plus loopback / private / plaintext under local lab): a page never picks a granted loopback origin.
+ * Gate-owned origin: no target / auth / asset role, `canRead` grant or operator asset scope admits it (those keep their
+ * WireTap rules) and it is public https (loopback / private / plaintext only under local lab: no page-chosen loopback grant).
  */
 export function isUnscopedSubresourceOrigin(
   origin: string,
@@ -794,7 +793,8 @@ export function isUnscopedSubresourceOrigin(
   const url = URL.canParse(origin) ? new URL(origin) : null
   const cls = url && (classifyHostLiteral(url.hostname) ?? 'public')
   const lab = allowLocalLab && (cls === 'public' || cls === 'loopback' || cls === 'private')
-  if (!url || grant.canRead(origin) || !(lab || (cls === 'public' && url.protocol === 'https:'))) return false
+  if (!url || grant.canRead(origin) || !(lab || (cls === 'public' && url.protocol === 'https:')))
+    return false
   if (grant.scopePolicy) return originRoleFor(grant.scopePolicy, origin) === null
   return !isAssetOriginAllowed(origin, assetScope)
 }
