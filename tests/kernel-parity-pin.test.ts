@@ -481,6 +481,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
   },
+  // COHORT-B-N2: a cross-surface alias probe of a PRG id the prober's own page already linked never binds.
+  'r305-created-id-foreign-sighted-alias-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
+  // R3-05 review (COHORT-B-N2): a verb-route alias (`/invoices/edit/42` vs owner `/items/edit/42`) is another resource, never bound.
+  'r305-review-created-id-verb-route-alias-collision-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
+  },
   // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
   'r305-tenancy-html-prg-reissued-id-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
