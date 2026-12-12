@@ -20,18 +20,17 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseDagManifest, runDagDispatch } from '../scripts/lib/kovo-dispatch-dag.mjs'
-import { RESCUE_MARKER } from '../scripts/lib/kovo-dispatch-results.mjs'
-import {
-  WORKTREE_CHECKPOINT_EXCLUDES,
-  checkpointWorktree,
-  timeoutCheckpointSubject,
-  timeoutResumeVerdict,
-} from '../scripts/lib/kovo-dispatch-timeout-rescue.mjs'
-
+import { fileURLToPath, pathToFileURL } from 'node:url'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
+type Mod = Record<string, any>
+const lib = (name: string): Promise<Mod> =>
+  import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', name)).href)
+const { parseDagManifest, runDagDispatch } = await lib('kovo-dispatch-dag.mjs')
+const { RESCUE_MARKER } = await lib('kovo-dispatch-results.mjs')
+const rescueLib = await lib('kovo-dispatch-timeout-rescue.mjs')
+const { WORKTREE_CHECKPOINT_EXCLUDES, checkpointWorktree, timeoutCheckpointSubject } = rescueLib
+const { timeoutResumeVerdict } = rescueLib
 const STREAM = 'tr-node'
 const BRANCH = `agents/${STREAM}`
 
