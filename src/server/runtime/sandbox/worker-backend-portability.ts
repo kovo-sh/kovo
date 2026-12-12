@@ -1,12 +1,18 @@
 /**
  * Docker host portability for the worker backend (sibling of `worker-backend-docker.ts`): the active Docker CLI
  * context endpoint (Docker Desktop Linux, Colima, Rancher Desktop, rootless) when `DOCKER_HOST` is unset, the
- * daemon CPU count that caps worker `--cpus`, the restricted Docker CLI env, and confirmed removal of containers
- * whose create was aborted mid-flight. Config-free: the facade passes the live env in.
+ * daemon CPU count that caps worker `--cpus`, the restricted Docker CLI env, the engine runtime profile (rootless
+ * Podman `keep-id`, SELinux `:Z` bind relabel, rootless Docker fail-closed) derived from the same cached `docker info`,
+ * and confirmed removal of containers whose create was aborted mid-flight. Config-free: the facade passes the env in.
  */
 import { spawnSync } from 'node:child_process'
-import { availableParallelism } from 'node:os'
-import { dockerHost } from './worker-backend-docker.ts'
+import { availableParallelism, release } from 'node:os'
+import {
+  classifyContainerRuntime,
+  workerPortabilityPlan,
+  type WorkerPortabilityPlan,
+} from './container-runtime-profile.ts'
+import { dockerHost, isContainerUid10001 } from './worker-backend-docker.ts'
 import type { DockerRunner } from './worker-backend-types.ts'
 
 /** Synchronous Docker CLI probe (`spawnSync` in production; stubbed in unit tests). */
@@ -156,6 +162,54 @@ export function cachedDaemonCpuCount(env: NodeJS.ProcessEnv): number {
     () => ({ status: raw === null ? null : 0, stdout: raw ?? '' }),
     availableParallelism(),
   )
+}
+
+let portabilityPlan: WorkerPortabilityPlan | undefined
+/** The worker portability plan, classified once per process from the ONE cached `docker info` probe. */
+export function cachedWorkerPortabilityPlan(env: NodeJS.ProcessEnv): WorkerPortabilityPlan {
+  portabilityPlan ??= workerPortabilityPlan(
+    classifyContainerRuntime(parseDaemonInfo(cachedDaemonInfoJson(env)), {
+      platform: process.platform,
+      kernelRelease: release(),
+    }),
+    isContainerUid10001(),
+  )
+  return portabilityPlan
+}
+
+/**
+ * Worker identity args placed after `--user <uid>:<uid>`: the shared host GID (`--group-add`, omitted when none), or
+ * the rootless Podman `--userns keep-id` remap onto the worker uid/gid. Throws (fail closed) when the engine has no
+ * safe mapping, before any container is created.
+ */
+export function workerIdentityArgs(
+  plan: WorkerPortabilityPlan,
+  workerUid: number,
+  sharedGid: number | null,
+): string[] {
+  const identity = plan.identity
+  switch (identity.kind) {
+    case 'shared_group':
+      return sharedGid !== null ? ['--group-add', String(sharedGid)] : []
+    case 'keep_id':
+      return ['--userns', `keep-id:uid=${workerUid},gid=${workerUid}`]
+    case 'unsupported':
+      throw new Error(identity.detail)
+    default:
+      return assertNever(identity)
+  }
+}
+
+/** A bind `--mount` spec with the plan's SELinux `:Z` relabel (`relabel=private`); other specs pass through. */
+export function withBindRelabel(
+  spec: string,
+  relabel: WorkerPortabilityPlan['bindRelabel'],
+): string {
+  return relabel === 'private' && spec.startsWith('type=bind,') ? `${spec},relabel=private` : spec
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled worker identity mapping ${JSON.stringify(value)}`)
 }
 
 /** Delay before re-issuing `rm --force` when the first removal failed (the daemon may finish an aborted create). */

@@ -10,6 +10,10 @@
  * Every `run` / `create` must drop all capabilities, set `no-new-privileges`, run as a non-root numeric `uid:gid` and
  * name its network explicitly; `relay` containers must also disable the log driver. Bind mounts may never expose a
  * container-engine control socket (or a directory that contains one).
+ *
+ * Worker portability forms (c58 M4) are admitted only in their exact safe shapes: `--group-add <gid>` with a positive
+ * numeric GID, `--add-host <alias>:127.0.0.1` (the container's own loopback only), `--userns keep-id:uid=<n>,gid=<n>`
+ * with positive numeric ids, and `relabel=private` (SELinux `:Z`) on an already-validated bind `--mount`.
  */
 import { posix } from 'node:path'
 
@@ -29,9 +33,14 @@ export type SandboxRuleVerb =
   | 'pull'
   | 'image'
   | 'container'
+  | 'version'
+  | 'info'
 
-/** `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. */
-export type SandboxRuleRole = 'lab' | 'relay'
+/**
+ * `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. `worker`: a
+ * sandbox worker-backend container (same grammar as `lab`; the runner resolves the validated worker endpoint).
+ */
+export type SandboxRuleRole = 'lab' | 'relay' | 'worker'
 
 type ViolationCode =
   | 'unknown_verb'
@@ -136,6 +145,28 @@ const POSITIVE_INT = valueFlag(value =>
   /^[1-9]\d*$/.test(value) ? null : `"${value}" must be a positive integer`,
 )
 
+/** Supplementary group: a positive numeric GID only (never `0`, a group name, or podman `keep-groups`). */
+const GROUP_ADD = valueFlag(value =>
+  /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
+    ? null
+    : `--group-add "${value}" must be a positive numeric gid`,
+)
+
+/** `alias:127.0.0.1` only: names resolve to the container's own loopback (never `host-gateway` or another IP). */
+const ADD_HOST_LOOPBACK = valueFlag(value =>
+  /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:127\.0\.0\.1$/.test(value)
+    ? null
+    : `--add-host "${value}" must map a plain alias to 127.0.0.1`,
+)
+
+/** Rootless Podman `keep-id` remap onto a positive numeric `uid` / `gid` (never `host` or a uid/gid 0 mapping). */
+const USERNS_KEEP_ID = valueFlag(value => {
+  const match = /^keep-id:uid=([1-9]\d*),gid=([1-9]\d*)$/.exec(value)
+  return match && Number.isSafeInteger(Number(match[1])) && Number.isSafeInteger(Number(match[2]))
+    ? null
+    : `--userns "${value}" must be keep-id:uid=<n>,gid=<n> with positive numeric ids`
+})
+
 const NON_NEGATIVE_INT = valueFlag(value =>
   /^\d+$/.test(value) ? null : `"${value}" must be a non-negative integer`,
 )
@@ -202,6 +233,7 @@ const MOUNT_KEYS: ReadonlySet<string> = new Set([
   'volume-subpath',
   'tmpfs-size',
   'tmpfs-mode',
+  'relabel',
 ])
 
 const MOUNT = valueFlag(spec => {
@@ -215,6 +247,10 @@ const MOUNT = valueFlag(spec => {
     fields.set(key, eq < 0 ? '' : field.slice(eq + 1))
   }
   const type = fields.get('type') ?? 'volume'
+  const relabel = fields.get('relabel')
+  if (relabel !== undefined && (relabel !== 'private' || type !== 'bind')) {
+    return `--mount relabel "${relabel}" is only allowlisted as relabel=private on a bind mount`
+  }
   if (type === 'volume' || type === 'tmpfs') return null
   if (type !== 'bind') return `--mount type "${type}" is not allowlisted`
   const source = fields.get('source') ?? fields.get('src')
@@ -280,7 +316,10 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--name', ANY],
   ['--network', CONTAINER_NETWORK],
   ['--network-alias', ANY],
+  ['--add-host', ADD_HOST_LOOPBACK],
   ['--user', nonRootUser(true), 'u'],
+  ['--group-add', GROUP_ADD],
+  ['--userns', USERNS_KEEP_ID],
   ['--cap-drop', CAP_DROP_ALL],
   ['--security-opt', NO_NEW_PRIVILEGES],
   ['--read-only', BOOL],
@@ -427,6 +466,7 @@ const CONTAINER_LIST = grammar(
     ['--quiet', BOOL, 'q'],
     ['--no-trunc', BOOL],
     ['--filter', ANY, 'f'],
+    ['--format', ANY],
   ],
   true,
   positionals(0, 0, 'no positionals'),
@@ -468,6 +508,9 @@ const IMAGE_RM = grammar(
   positionals(1, Number.POSITIVE_INFINITY, 'an image'),
 )
 
+/** Read-only engine diagnostics (`version` / `info`): an output template only, no positionals. */
+const DIAGNOSTIC = grammar([['--format', ANY, 'f']], true, positionals(0, 0, 'no positionals'))
+
 const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   run: { kind: 'leaf', grammar: RUN },
   create: { kind: 'leaf', grammar: CREATE },
@@ -479,6 +522,8 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   inspect: { kind: 'leaf', grammar: INSPECT },
   ps: { kind: 'leaf', grammar: CONTAINER_LIST },
   pull: { kind: 'leaf', grammar: PULL },
+  version: { kind: 'leaf', grammar: DIAGNOSTIC },
+  info: { kind: 'leaf', grammar: DIAGNOSTIC },
   volume: {
     kind: 'group',
     sub: new Map([
@@ -520,6 +565,7 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
       ['exec', EXEC],
       ['rm', RM],
       ['inspect', INSPECT],
+      ['ls', CONTAINER_LIST],
     ]),
   },
 }
