@@ -56,7 +56,10 @@ import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from
 import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
 import { labRunEvent, parseLabCompose, proveLabRuntime, resolveLabBootEnv } from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
-import { LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
+import {
+  LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, withLabContainerExitDiagnostics,
+} from './runtime/lab/lab-runner-base.ts'
+import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
 import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
@@ -465,6 +468,10 @@ export class LabRunner extends LabRunnerBase {
       }
     }
 
+    // Compose stack-private named volumes: fresh labelled per-run volumes (never host paths), reaped with `volumes`.
+    const overlayTargets = overlay ? [overlay.dataDir] : []
+    mountArgs.push(...await provisionLabNamedVolumes(this.docker, { runId, service, overlayTargets, volumes, signal }))
+
     if (profile?.fsSentinelMount) mountArgs.push(...buildLabFsSentinelMountArgs(profile.fsSentinelMount)) // on every service
 
     const dbDefaultPort = dbKind ? defaultLabDatabasePort(dbKind) : undefined
@@ -512,10 +519,11 @@ export class LabRunner extends LabRunnerBase {
       }
       return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes }
     } catch (err) {
+      const failure = signal?.aborted ? err : await withLabContainerExitDiagnostics(this.docker, containerName, err)
       this.supervisor.markContainerOrphaned(storage, runId, containerName)
       await this.supervisor.removeContainerAndRow(storage, runId, containerName)
       await this.supervisor.cleanupDockerArtifacts({ runId, volumes, images: builtImage ? [imageName] : [] })
-      throw err
+      throw failure
     }
   }
 
@@ -559,6 +567,7 @@ export class LabRunner extends LabRunnerBase {
       const safeComposeEnv = this.env !== process.env ? this.env : {}
       const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
       const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
+      assertLabNamedVolumesUnshared([primaryService, ...sidecarServices])
       if (this.supervisor.hasActiveRun(params.runId)) {
         await this.stopActiveStack(params.runId)
       }

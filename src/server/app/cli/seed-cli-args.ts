@@ -114,6 +114,11 @@ export function formatSeedCliHelp(): string {
     'verify      $0 non-interfering re-check of an already seeded running target from a published generation.',
     'Drift exits 2 with a structured SEED_RECIPE_DRIFT JSON error and writes zero files.',
     'Target passwords / cookies / tokens are never accepted on argv; personas are minted from the apply key.',
+    '',
+    'Environment:',
+    '  KOVO_ALLOW_LOCAL_LAB=1  required whenever kovo seed boots a fresh sandboxed lab stack (synthesize and',
+    '                          apply --replay); without it the lab runner refuses with',
+    '                          "Local-lab app runner requires KOVO_ALLOW_LOCAL_LAB=1."',
   ].join('\n')
 }
 
