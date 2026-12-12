@@ -20,7 +20,7 @@ import {
 } from '../../broker-session-isolation.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
 import type { OriginQuiesceLeaseSnapshot } from './origin-quiesce-barrier.ts'
-import type { PersonaAuthCounters } from './broker-origin-quiesce.ts'
+import type { PersonaAuthCounters, QuiesceHopGrant } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
   type AggregateBucketKind, classifyTargetClass, EXTERNAL_APEX_MAX_RPS_CAP,
@@ -337,6 +337,23 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return normalizeRunKey(req?.runId ?? grant?.scopePolicy?.runId ?? req?.scopePolicy?.runId)
   }
 
+  /**
+   * A hop that re-entered its caller's `EXCLUSIVE_PROVE` hold (stamp `exclusive`) is counted live on its origin until its
+   * quiesce release, so `acquireSlot` admits a host-synchronized burst of holder hops together instead of pacing them.
+   */
+  protected override async enterOriginQuiesceHop(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    hop: { readonly url: URL; readonly initialOrigin: string },
+    method: string,
+    signal: AbortSignal,
+  ): Promise<QuiesceHopGrant> {
+    const admitted = await super.enterOriginQuiesceHop(req, grant, hop, method, signal)
+    if (admitted.stamp.leaseMode !== 'exclusive') return admitted
+    const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), hop.url.origin)
+    return { stamp: admitted.stamp, release: () => (drop(), admitted.release()) }
+  }
+
   protected async acquireSlot(
     origin: string,
     maxRps: number | (() => number),
@@ -380,6 +397,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const readIpRps = () => resolveExternalIpRpsCap(process.env, this.options.externalIpMaxRps)
     const readIpInFlightCap = () => resolveExternalIpConcurrencyCap(process.env, this.options.externalIpMaxInFlight)
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
+    const groupRunKey = normalizeRunKey(runKey)
     const state = this.health(origin, readConfiguredRps())
     this.assertOriginAdmissible(origin, state)
     if (!state.openReason) state.openUntil = undefined
@@ -406,7 +424,9 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const apexTokensOk = !apexBucket || apexBucket.tokens >= 1
       const ipTokensOk = !ipBucket || ipBucket.tokens >= 1
       const ipConcurrencyOk = bypassConcurrency || !ipBucket || ipBucket.inFlight < ipInFlightCap
-      if (retryAfterWait <= 0 && concurrencyOk && state.tokens >= 1 && apexTokensOk && ipTokensOk && ipConcurrencyOk) {
+      const admissible = retryAfterWait <= 0 && concurrencyOk && apexTokensOk && ipTokensOk && ipConcurrencyOk
+      // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
+      if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, origin, state.tokens, inFlightCap))) {
         const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass))
         if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
@@ -469,14 +489,15 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
         }
       }
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          signal.removeEventListener('abort', onAbort)
-          resolve()
-        }, waitMs)
-        const onAbort = () => {
+        const settle = (): void => {
           clearTimeout(timer)
-          reject(signal.reason)
+          signal.removeEventListener('abort', onAbort)
+          unpark()
         }
+        const timer = setTimeout(() => (settle(), resolve()), waitMs)
+        const onAbort = () => (settle(), reject(signal.reason))
+        // A holder burst forming on this origin wakes the waiter at once (its first arm may have arrived alone).
+        const unpark = this.parkForHolderBurst(groupRunKey, origin, () => (settle(), resolve()))
         signal.addEventListener('abort', onAbort, { once: true })
       })
     }
