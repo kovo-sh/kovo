@@ -1,4 +1,4 @@
-// Static guard: every kovo-dispatch landing primitive (merge-train enqueue/resume, --target-branch fast-merge,
+// Static guard: every kovo-dispatch landing primitive (merge-train enqueue/remerge, --target-branch fast-merge,
 // auto-repair remerge incl. merge-batch.mjs, merge-stream.sh, blocked-red-main re-merge) is reached ONLY from
 // inside the `land` callback of the one pre-landing lease gate, `landWithLeaseGate`. A new landing path that
 // skips the gate fails here.
@@ -21,7 +21,7 @@ const LANDING_FUNCTIONS = new Set([
   'waitRedMainThenRemerge',
 ])
 /** Merge-train methods that land a ticket. */
-const TRAIN_METHODS = new Set(['enqueue', 'resume'])
+const TRAIN_METHODS = new Set(['enqueue', 'remerge', 'resume'])
 /**
  * Reviewed exemptions (enclosing function or assignment target):
  * - promoteTargetToMain: lands the --target-branch integration ref, never a DAG node branch; every node
@@ -124,6 +124,7 @@ describe('kovo-dispatch landing paths all pass landWithLeaseGate', () => {
     assert.ok(at('scripts/kovo-dispatch.mjs', 'mergeTrain.enqueue'), 'merge-train settle')
     assert.ok(at('scripts/kovo-dispatch.mjs', 'fastMergeOntoTarget'), '--target-branch fast-merge')
     assert.ok(at('scripts/lib/kovo-dispatch-dag.mjs', 'runRepairMerge'), 'auto-repair remerge')
+    assert.ok(at('scripts/lib/kovo-dispatch-dag.mjs', 'mergeTrain.remerge'), 'tip-keyed train re-merge')
     assert.ok(
       at('scripts/lib/kovo-dispatch-dag.mjs', 'waitRedMainThenRemerge'),
       'red-main re-merge',
