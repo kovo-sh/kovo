@@ -1307,6 +1307,7 @@ function verifyValueBinding(
   const reqs = toHop.exchangeIds
     .filter(id => !edge.targetExchangeId || id === edge.targetExchangeId)
     .map(id => idx.entriesById.get(id)!)
+    .filter(r => r.step.arm !== 'control')
   if (outputs.length === 0)
     return edgeFail(base, `fromHop "${fromHop.hopId}" has no timestamped host outputs.`)
   if (reqs.length === 0)
@@ -3209,35 +3210,29 @@ function verifyTerminalImpactGate(
   const isPrecondEdge = (ve: VerifiedEdgeResult): boolean =>
     ve.evidence?.bindingMode === 'decorative' ||
     (!isEconomicTerminal && ve.evidence?.bindingMode === 'state_precondition')
+  const liveTE = (e: VerifiedEdgeResult): boolean =>
+    !isPrecondEdge(e) && e.toHopId === termHop.hopId && e.verified
   const hasTermEdge = c.ves.some(e => {
-    if (isPrecondEdge(e)) return false
+    if (!liveTE(e)) return false
     const ce = c.r.causalEdges[e.edgeIndex],
       ev = e.evidence
     return (
-      e.toHopId === termHop.hopId &&
-      e.verified &&
-      (e.edgeIndex < explicitEdgeCount ||
-        e.kind === 'derived_crypto_binding' ||
-        (e.kind === 'value_binding' &&
-          Boolean(
-            (ce as { capabilityHandle?: string } | undefined)?.capabilityHandle ||
-            e.edgeIndex < suppStart,
-          )) ||
-        (e.edgeIndex < suppStart &&
-          ((e.kind === 'state_transition_binding' && !ev?.bindingMode) ||
-            (e.kind === 'async_pivot_binding' &&
-              ce?.kind === 'async_pivot_binding' &&
-              ((ce.channel === 'poll_convergence' && Boolean(ev?.pollRecordId)) ||
-                (ce.channel === 'async_job' && Boolean(ev?.correlationId)))))))
+      e.edgeIndex < explicitEdgeCount ||
+      e.kind === 'derived_crypto_binding' ||
+      (e.kind === 'value_binding' &&
+        Boolean(
+          (ce as { capabilityHandle?: string } | undefined)?.capabilityHandle ||
+          e.edgeIndex < suppStart,
+        )) ||
+      (e.edgeIndex < suppStart &&
+        ((e.kind === 'state_transition_binding' && !ev?.bindingMode) ||
+          (e.kind === 'async_pivot_binding' &&
+            ce?.kind === 'async_pivot_binding' &&
+            ((ce.channel === 'poll_convergence' && Boolean(ev?.pollRecordId)) ||
+              (ce.channel === 'async_job' && Boolean(ev?.correlationId))))))
     )
   })
-  const hasExpEdge = c.ves.some(
-    e =>
-      !isPrecondEdge(e) &&
-      e.toHopId === termHop.hopId &&
-      e.verified &&
-      e.edgeIndex < explicitEdgeCount,
-  )
+  const hasExpEdge = c.ves.some(e => liveTE(e) && e.edgeIndex < explicitEdgeCount)
   const hasTermCrypto = c.ves.some(
     e => e.toHopId === termHop.hopId && e.kind === 'derived_crypto_binding' && e.verified,
   )
@@ -3584,9 +3579,7 @@ function verifyTerminalImpactGate(
       isReadOnlyDir: readOnlyMetadataImpact,
       hasTermDerivedCrypto: hasTermCrypto,
       hasVerifiedTermStateTransition: termStEdges.some(e => !isPrecondEdge(e)),
-      hasVerifiedTermValueBinding: c.ves.some(
-        e => e.toHopId === termHop.hopId && e.verified && e.kind === 'value_binding',
-      ),
+      hasVerifiedTermValueBinding: c.ves.some(e => liveTE(e) && e.kind === 'value_binding'),
       hopCount: c.r.hops.length,
       upstreamEntries: c.upExs,
       sameAccount: c.sameAcct,
