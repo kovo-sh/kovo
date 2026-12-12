@@ -1122,6 +1122,8 @@ describe('R3-09 run-scoped state, direct DB writes and reachability ratchets', (
             'src/server/core.ts::deadCaller',
             'src/server/core.ts::testOnlyFn',
             'src/server/dead-consumer.ts::deadConsumer',
+            // Orphan-chain closure: deadConsumer's import does not wire deadLeaf, so the chain is baselined whole.
+            'src/server/dead-leaf.ts::deadLeaf',
           ],
         }),
       )
