@@ -118,3 +118,29 @@ earlier carries no wire target, because the server resolves the request from sta
 write or argument-carrying read may answer that request, whatever its wording. The host-ledger canary mint is the only
 exemption. In `identity_binding` it runs after the hand-off guards, so their pins keep their codes. Pin:
 `r305-c55k2-identity-binding-argument-free-accept-fp`; its TP twin puts the same victim write before any attacker act.
+
+## Post-review `c55-k2-gate-repair-nested-tenant-envelope` (merge-gate repair #2): pinned, NOT closed
+
+Merge-gate repair #2 lets a non-rotated F confirm through a nested self-read envelope (`{workspace: {...}}`). Besides
+holding c and displacing an unseen non-victim identifier, the nested object must also swap the attacker's host-attested
+tenant (control `tenant`) for the minted canary's tenant at one key, and the attacker tenant must be gone from R. Pin:
+`r305-c55k2-nested-self-envelope-unattested-swap-fp`. It rejects 5 variants:
+
+- no attested control tenant
+- a swap to a third party's tenant
+- the attacker tenant still in R
+- the tenant swap and the identifier swap split across sibling objects
+- different key paths in the control and in R
+
+Its TP twin confirms. Mutation-checked: each guard is load-bearing for >= 1 variant.
+
+**Open residual (blocks `Closes-post-review`).** A cross-tenant follow that carries a client mutation id still confirms
+when the self-read's single feed item is tenant-labelled. The control has `{latest: {id, org_id: <attacker tenant>}}`
+and R has `{latest: {id, org_id: <victim tenant>, body: c}}`. Apart from key names this matches the golden
+`domain-claim-cross-org-join-tp` envelope, so no wording-free nested rule can reject the follow and keep that TP. main
+rejects the follow (binding-route wordlist). Two ways to resolve it (human / kernel-reviewer call):
+
+- Drop the nested branch, fail the golden TP closed, and add a `Verdict-flip:` (out of this lease:
+  `tests/parity/golden-oss-transcripts/**`).
+- Find a host-attested witness that the attacker credential's own scope changed (for example a host re-attested tenant
+  on R).
