@@ -8,7 +8,8 @@
  *      pinned oxfmt(base) + strict AST) no reviewer is spawned (`KERNEL_REVIEW_SKIP ... format-equivalent`);
  *      any doubt (non-zero exit, unparseable verdict, a behavioral file) runs the full review.
  *   2. A fresh independent Claude Opus 5.5 session (`scripts/dispatch-worker.mjs`, pinned
- *      `--expected-model claude-opus-5-5`, no fallback) reviews the raw diff + oracle spec on the
+ *      `--expected-model claude-opus-5-5`, no fallback; an exit-42 safety stop hops ONCE to `opus-cyber`,
+ *      `KERNEL_REVIEW_CYBER_HOP`) reviews the raw diff + oracle spec on the
  *      branch worktree, COMMITS >= 1 rejecting FP corpus pin and ends its final message with the single-line
  *      `KERNEL_REVIEW_VERDICT {...}` (commits + stdout are the only channels a pool-node session returns);
  *      the HOST owns the trailer bookkeeping (`kovo-dispatch-review-commit.mts`): on `pass` it validates the
@@ -56,6 +57,8 @@ import {
   reviewVerdictRejectionText,
 } from './kovo-dispatch-review-commit.mts'
 import { runPostJobSession } from './post-job-placement.mts'
+import { OPUS_CYBER_MODEL } from './dispatch-cyber-env.mts'
+import { HANDOFF_EXIT_CODE } from './worker-registry.mjs'
 import { join } from 'node:path'
 
 export const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
@@ -280,9 +283,12 @@ export function buildKernelRevisionPrompt({
 
 /**
  * dispatch-worker argv for the reviewer: pinned Opus, implement mode (it commits the pin), no fallback. The author
- * revision session reuses it (a separate session; the preflight self-repair precedent).
+ * revision session reuses it (a separate session; the preflight self-repair precedent). `model: opus-cyber` (the one
+ * exit-42 hop) drops `--expected-model`: dispatch-worker pins a cyber tier's model from its custody env file.
  */
-export function buildReviewerArgv({ worktree, promptFile }) {
+export function buildReviewerArgv({ worktree, promptFile, model = null }) {
+  const pin =
+    model === OPUS_CYBER_MODEL ? ['--model', model] : ['--expected-model', KERNEL_REVIEW_MODEL]
   return [
     'scripts/dispatch-worker.mjs',
     '--tier',
@@ -293,8 +299,7 @@ export function buildReviewerArgv({ worktree, promptFile }) {
     'none',
     '--mode',
     'implement',
-    '--expected-model',
-    KERNEL_REVIEW_MODEL,
+    ...pin,
     '--worktree',
     worktree,
     '--prompt-file',
@@ -442,7 +447,13 @@ function trainParityGap(job, kernelFiles, kernel, { say, spawnSync, opts }) {
 }
 
 /** One dispatch-worker session on the branch worktree, placed like a coding worker (POST-JOB-PLACEMENT). */
-function runPlacedSession(job, prompt, tmpPrefix, { repoRoot, env, say, spawnSync, opts }) {
+function runPlacedSession(
+  job,
+  prompt,
+  tmpPrefix,
+  { repoRoot, env, say, spawnSync, opts },
+  model = null,
+) {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), tmpPrefix))
   try {
     const promptFile = join(tmp, 'prompt.md')
@@ -452,11 +463,11 @@ function runPlacedSession(job, prompt, tmpPrefix, { repoRoot, env, say, spawnSyn
     // eligible. Nothing uncommitted ever survives a remote session, so the protocol never relies on it.
     const session = {
       prompt,
-      argv: buildReviewerArgv,
+      argv: at => buildReviewerArgv({ ...at, model }),
       runLocal: () =>
         spawnSync(
           process.execPath,
-          buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
+          buildReviewerArgv({ worktree: job.localWorktree, promptFile, model }),
           opts,
         ),
     }
@@ -500,7 +511,15 @@ function boundRejection(text, onTruncate) {
 function runReviewPass(job, prompt, passDeps, headMoved, fixesTrailers) {
   const { say } = passDeps
   const failed = detail => ({ detail, rejection: null })
-  const rev = runPlacedSession(job, prompt, 'kovo-kernel-review-', passDeps)
+  let rev = runPlacedSession(job, prompt, 'kovo-kernel-review-', passDeps)
+  // Exit 42 (dispatch-worker safety-stop handoff) hops ONCE to opus-cyber (= KERNEL_REVIEW_MODEL via the cyber proxy,
+  // so trailers keep it); a second 42 or any other non-zero exit falls through to the fail-closed check below.
+  if (rev.status === HANDOFF_EXIT_CODE) {
+    say(
+      `[kovo-dispatch] KERNEL_REVIEW_CYBER_HOP job=${job.stream} from=opus to=${OPUS_CYBER_MODEL}`,
+    )
+    rev = runPlacedSession(job, prompt, 'kovo-kernel-review-', passDeps, OPUS_CYBER_MODEL)
+  }
   if (rev.status !== 0) return failed(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
   const moved = headMoved()
   if (moved) return failed(`branch moved during the review: ${moved}`)
