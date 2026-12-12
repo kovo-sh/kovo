@@ -97,6 +97,13 @@ function deniesNamedRole(m: RegExpExecArray, before: string, post: string): bool
   return /\b(?:if|elif|elsif)\b/.test(lineBefore) && deniesOnMatch(lineBefore, `${m[0]}${after}`, post)
 }
 const cmp = (m: RegExpExecArray, b: string, post: string): GuardPart | undefined => (deniesNamedRole(m, b, post) ? undefined : args(m[1]))
+/** `role` as a whole attribute name or its snake / camel suffix word (`access_role`, `orgRole`), never a substring (`payroll`). */
+const ROLE_ATTR_RE = /^(?:[gG]et)?(?:\w*_|\w*[a-z\d](?=Role))?(?:[rR]ole|ROLE)/
+/** Runs `fn` only when the member attribute the comparison reads (`first`: its left-hand read, else its right-hand one) names a role. */
+const roleRead = (fn: GuardRule[3], first: boolean): GuardRule[3] => (m, b, post) => {
+  const attrs = [...m[0].matchAll(/(?:\.|->|\[['":])(\w+)/g)].map(a => a[1]!)
+  return ROLE_ATTR_RE.test((first ? attrs[0] : attrs.at(-1)) ?? '') ? fn(m, b, post) : undefined
+}
 /** Boolean role PREDICATES (`hasRole`, `has_role?`) share the soft grammar: a data-scoping branch is not a guard; asserting calls always are. */
 const predicate = (m: RegExpExecArray, b: string, post: string): GuardPart | undefined =>
   (nonRestrictiveRoleCheck(b, m[0], m.input.slice(m.index + m[0].length), post) ? undefined : args(m[1]))
@@ -129,11 +136,15 @@ const GUARD_RULES: readonly GuardRule[] = [
     'role_flag', null, m => named(m[0])],
   [/\.(admin|owner|superuser|superadmin|staff|manager)\?/g, 'role_flag', L('ruby'), m => named(m[1])],
   [BOOLEAN_FLAG_READ_RE, 'role_flag', null, (m, b, post) => booleanFlagGuardPart(m, b, post, flagRoles)], // `if (!x.admin) throw`
-  // Member reads only (`membership.role`): a bare `role` binding is as often the REQUESTED role (input validation) as the caller's.
-  [/(?:\.|->|\[['":])(?:get)?role\w*['"]?\]?(?:\(\))?(?:\.\w+)?\s*(?:===|!==|==|!=|\.equals\()\s*([\w.:'"-]+)/gi, 'role_comparison', null, cmp],
-  [/(['"][\w-]+['"]|\b[A-Z]\w*(?:\.|::)\w+)\s*(?:===|!==|==|!=)\s*[\w$?.>-]*(?:\.|->|\[['":])(?:get)?[rR]ole\b/g, 'role_comparison', null, cmp],
-  [/\[([^\]]*)\]\s*\.(?:includes|include\?)\(\s*[\w$?.>-]*(?:\.|->)role\w*\s*\)/gi, 'role_comparison', null, cmp],
-  [/(?:\.|\[['"])role\w*['"]?\]?\s+(?:not\s+)?in\s+[[({]([^\])}]*)/gi, 'role_comparison', L('python'), cmp],
+  // A bare `role` binding is as often the REQUESTED role (input validation) as the caller's: never a guard.
+  // Member reads only (`membership.role`, `self.access_role`): see `roleRead` for the attribute-name grammar.
+  [/(?:\.|->|\[['":])\w*(?:[rR]ole|ROLE)\w*['"]?\]?(?:\(\))?(?:\.\w+)?\s*(?:===|!==|==|!=|\.equals\()\s*([\w.:'"-]+)/g,
+    'role_comparison', null, roleRead(cmp, true)],
+  [/(['"][\w-]+['"]|\b[A-Z]\w*(?:\.|::)\w+)\s*(?:===|!==|==|!=)\s*[\w$?.>-]*(?:\.|->|\[['":])\w*(?:[rR]ole|ROLE)\b/g,
+    'role_comparison', null, roleRead(cmp, false)],
+  [/\[([^\]]*)\]\s*\.(?:includes|include\?)\(\s*[\w$?.>-]*(?:\.|->)\w*(?:[rR]ole|ROLE)\w*\s*\)/g,
+    'role_comparison', null, roleRead(cmp, false)],
+  [/(?:\.|\[['"])\w*(?:[rR]ole|ROLE)\w*['"]?\]?\s+(?:not\s+)?in\s+[[({]([^\])}]*)/g, 'role_comparison', L('python'), roleRead(cmp, true)],
   [/\b(roles?)\s*:\s*(?:\{\s*in\s*:\s*\[([^\]]*)\]|\[([^\]]*)\]|([\w.'"]+)(?:\[\s*['"]([\w-]+)['"]\s*\])?)/g, 'role_comparison', L('typescript'), (m, b) => roleKeyGuardPart(m, b, callArgs)],
   [/\b(?:ability|abilities|caslAbility|currentAbility)\.(?:can|cannot)\s*\(\s*['"](\w+)['"]\s*,\s*['"]?(\w+)/g, 'ability_check', L('typescript'),
     m => ({ action: m[1], objectType: m[2] })],
@@ -173,6 +184,47 @@ function detectGuards(text: string, lang: PolicyLanguage, line: number, pre = ''
     }
   }
   return out
+}
+/** String literals, trailing `#` / `//` comments and boolean connectives of one statement (grammar, never vocabulary). */
+const COND_TOKEN_RE = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|#.*$|\/\/.*$|\|\||&&|\b(?:or|and)\b/g
+const CONTINUED_END_RE = /(?:\|\||&&|\b(?:or|and|not)|[([{,\\])\s*$/
+const CONTINUING_HEAD_RE = /^\s*(?:\|\||&&|(?:or|and)\b|[)\]}])/
+/** `text` split at its boolean connectives (string literals kept whole), up to a trailing comment. */
+function boolOperands(text: string): string[] {
+  const out: string[] = []
+  let from = 0
+  for (const t of text.matchAll(COND_TOKEN_RE)) {
+    if (t[0][0] === '#' || t[0].startsWith('//')) return [...out, text.slice(from, t.index)]
+    if (t[0][0] === "'" || t[0][0] === '"') continue
+    out.push(text.slice(from, t.index))
+    from = t.index + t[0].length
+  }
+  return [...out, text.slice(from)]
+}
+const roleComparisonRoles = (operand: string, lang: PolicyLanguage): string[] =>
+  GUARD_RULES.flatMap(([re, kind, langs, fn]) => {
+    if (kind !== 'role_comparison' || (langs && !langs.has(lang))) return []
+    re.lastIndex = 0
+    return [...operand.matchAll(re)].flatMap(m => fn(m, '', '')?.roles ?? [])
+  })
+/**
+ * 0-FP host-verify gate of a polyglot guard anchor (`cam-guard-anchor-verifier.ts`): the condition of the statement at
+ * `line` (continuation lines joined; a modifier `x if cond` / `unless cond` reads its condition) is BYPASSABLE when it
+ * joins >= 2 boolean operands and some operand is not itself a `role_comparison` read of a role attribute. An entity /
+ * ownership operand (`obj.owner == user or u.access_role == R.ADMIN`, `is_owner(o, u) or ...`) admits a caller of any
+ * role. Polarity is not analyzed: a conjunctive role + entity requirement fails closed too (never verified).
+ */
+export function roleConditionBypassable(file: string, lines: readonly string[], line: number): boolean {
+  const code = (l: string | undefined): string => boolOperands(l ?? '').join(' && ')
+  let a = line, z = line
+  while (a > 1 && (CONTINUED_END_RE.test(code(lines[a - 2])) || CONTINUING_HEAD_RE.test(lines[a - 1] ?? ''))) a -= 1
+  while (z < lines.length && (CONTINUED_END_RE.test(code(lines[z - 1])) || CONTINUING_HEAD_RE.test(lines[z] ?? ''))) z += 1
+  const stmt = lines.slice(a - 1, z).join(' ')
+  const head = [...stmt.matchAll(/(?:^|\s)(?:if|elif|elsif|unless)\s/g)].at(-1)
+  const operands = boolOperands(head ? stmt.slice(head.index + head[0].length) : stmt)
+  if (operands.length < 2) return false
+  const lang = LANG_BY_EXT[/\.\w+$/.exec(file)?.[0].toLowerCase() ?? '']
+  return !lang || operands.some(op => roleComparisonRoles(op, lang).length === 0)
 }
 // ---- file structure: classes, handler units, routes ----------------------------------------------------------
 
