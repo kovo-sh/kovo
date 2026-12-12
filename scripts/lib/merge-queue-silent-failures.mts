@@ -183,6 +183,78 @@ export function recordJobDoneHookFailure(
   }
 }
 
+type HookGit = (
+  cwd: string,
+  args: string[],
+  timeout?: number,
+) => { code: number; stdout: string; stderr?: string }
+
+/**
+ * `JOB_DONE_HOOK_FAILED` safety net (the ledger row is kept): an auto-merge implement job whose hook left no
+ * result still hands its committed tip to the dispatcher's merge train, whose gate always runs. Only a branch that
+ * resolves, moved past its tip when the job was planned (`startTip`; null = the job created it), and is not
+ * already contained in `main`. True = enqueue (`JOB_DONE_HOOK_RECOVERED_ENQUEUE`); false says why not.
+ */
+export function recoverJobDoneHookFailure(
+  job: {
+    stream: string
+    mode: string
+    branch: string | null
+    node: string | null
+    deferMerge: boolean
+    startTip: string | null
+    mergePriority: string | null
+  },
+  deps: { repoRoot: string; git: HookGit; say: (line: string) => void },
+): boolean {
+  if (job.mode !== 'implement' || !job.branch || !job.deferMerge) return false
+  const { repoRoot, git } = deps
+  const tip = git(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${job.branch}^{commit}`])
+  const sha = tip.code === 0 ? String(tip.stdout).trim() : ''
+  const onMain = () =>
+    git(repoRoot, ['merge-base', '--is-ancestor', sha, 'refs/heads/main']).code === 0
+  const skip = !sha
+    ? 'unresolved'
+    : sha === job.startTip
+      ? 'no-commits'
+      : onMain()
+        ? 'on-main'
+        : null
+  const what = `job=${job.stream} branch=${job.branch} sha=${sha.slice(0, 12) || '-'} node=${job.node ?? '-'}`
+  if (skip) deps.say(`[kovo-dispatch] JOB_DONE_HOOK_RECOVERY_SKIPPED ${what} reason=${skip}`)
+  else
+    deps.say(
+      `[kovo-dispatch] JOB_DONE_HOOK_RECOVERED_ENQUEUE ${what} priority=${job.mergePriority ?? '-'}`,
+    )
+  return skip === null
+}
+
+/**
+ * job-done git runner that never erases a failing `git worktree ...` (the pre-gate / pre-enqueue scratch
+ * checkouts, whose callers only see an exit code): the subcommand, exit and stderr reach the dispatch log.
+ */
+export function gitReportingWorktreeFailures<G extends HookGit>(
+  git: G,
+  stream: string,
+  say: (line: string) => void,
+): G {
+  const wrapped = (cwd: string, args: string[], timeout?: number) => {
+    const r = git(cwd, args, timeout)
+    if (r.code !== 0 && args[0] === 'worktree') {
+      const stderr =
+        String(r.stderr ?? '')
+          .trim()
+          .split('\n')
+          .join(' | ') || '-'
+      say(
+        `[kovo-dispatch] GIT_WORKTREE_FAILED job=${stream} cmd="git ${args.join(' ')}" exit=${r.code} stderr=${stderr}`,
+      )
+    }
+    return r
+  }
+  return wrapped as G
+}
+
 /**
  * Last-24h `JOB_DONE_HOOK_FAILED` records whose branch@sha has no merge-queue ticket (once a ticket exists the
  * queue owns it). A record without a string stream / branch / skipped / ts is counted malformed, never dropped silently.

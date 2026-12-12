@@ -36,6 +36,7 @@ import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contract
 import { MERGE_STATUS } from './merge-status.mts'
 import { classifyGatePhases, KERNEL_REVIEW, preEnqueueVerdict } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
+import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import {
   UNKNOWN_BRANCH_FILES,
@@ -674,7 +675,8 @@ export async function runJobDone(argv, deps = {}) {
       spawnSync: deps.spawnSync,
       exists: deps.exists,
     }
-    const git = deps.git ?? defaultGit
+    // Scratch-worktree failures (pre-gate oxfmt / pre-enqueue) report git's own exit + stderr, never just "failed".
+    const git = gitReportingWorktreeFailures(deps.git ?? defaultGit, job.stream, say)
     const preGate = () => (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
     const runReview = () => (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
     const preDeps = { repoRoot: ctx.repoRoot, git, say, env }

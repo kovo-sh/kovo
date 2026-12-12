@@ -115,7 +115,7 @@ import { formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispat
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
-import { recordJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
+import { recordJobDoneHookFailure, recoverJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG, ALLOW_PROACTIVE_CYBER_KEY, PROACTIVE_CYBER_OPT_IN_REQUIRED } from './lib/dispatch-proactive-cyber.mts'
 import { proactiveCyberRefusal } from './lib/dispatch-proactive-cyber.mts'
@@ -1363,6 +1363,9 @@ async function executePlan(plan, opts, deps) {
         stderr.write(`[kovo-dispatch] JOB_DONE_HOOK_FAILED job=${bj.name} (no result; ${what} did not run)\n`)
         const failed = { stream: bj.name, branch: p.branch ?? null, node: bj.node ?? null, skipped: what }
         recordJobDoneHookFailure(failed, { repoRoot: plan.repoRoot, git, env, say }) // `--status` silent failure
+        // Safety net: a committed tip still goes to the merge train (its gate always runs; ledger row kept).
+        const rec = { ...jobCtx[bj.name], node: bj.node ?? null }
+        if (recoverJobDoneHookFailure(rec, { repoRoot: plan.repoRoot, git, say })) [exit, detail] = [0, null]
       }
       const row = {
         stream: bj.name, mode: p.mode, model: p.model, branch: p.branch,
@@ -1372,14 +1375,15 @@ async function executePlan(plan, opts, deps) {
       }
       const job = jobCtx[bj.name]
       if (exit !== 0 || !job?.deferMerge || detail === 'no-commits') return row
-      if (!hook?.mergePending) return { ...row, exit: 1, detail: 'merge-not-deferred' }
+      if (hook && !hook.mergePending) return { ...row, exit: 1, detail: 'merge-not-deferred' } // no hook = recovered
       const dirty = existsSync(job.localWorktree) ? worktreeDirtyPaths(job.localWorktree, git) : []
       if (dirty === null || dirty.length > 0) { // refuse, never auto-clean; say why in the dispatch log
         const paths = dirty === null ? '<git-status-failed>' : dirty.slice(0, 5).join(',') + (dirty.length > 5 ? ',...' : '')
         stderr.write(`[kovo-dispatch] MERGE_REFUSED_DIRTY job=${row.stream} paths=${paths}\n`)
         return { ...row, exit: 1, detail: 'dirty-worktree' }
       }
-      const ticket = { stream: row.stream, preflightVerified: job.preflightReview, priority: job.mergePriority ?? undefined,
+      const preflightVerified = Boolean(hook) && job.preflightReview // a recovered (hook-less) ticket re-runs preflight
+      const ticket = { stream: row.stream, preflightVerified, priority: job.mergePriority ?? undefined,
         ...(p.lease ? { lease: p.lease, allowLedgers: leasePolicy(p, p.lease, p.allowLedgers).allowLedgers } : {}) } // orphan repair
       return landWithLeaseGate(row, p, plan, landingGate, async () => { // S-P1-01: never enqueue out-of-lease commits
         const merge = await deps.mergeTrain.enqueue(row.branch, ticket)
