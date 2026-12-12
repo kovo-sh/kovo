@@ -280,6 +280,12 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
+  'r305-tenancy-exact-object-blanked-secret-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review: nested container blanked to null, permuted probe keys, agreeing second owner readback.
+  'r305-tenancy-exact-object-blanked-nested-container-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
+  },
   // R3-05 review: nested numeric stripped key, agreeing second owner readback, permuted retained-key order.
   'v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
