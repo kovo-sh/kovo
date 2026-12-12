@@ -185,6 +185,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   sca_malformed_input: I,
   signed_url_policy_malformed_input: I,
   xff_malformed_input: I,
+  // BH100: absent baseline reset/Retry-After evidence; the host re-probes a limiter that reports it.
+  xff_missing_reset_evidence: F,
   canary_provenance_tainted: I,
   canary_custody_taint: I,
   mutation_canary_provenance_tainted: I,
