@@ -1557,7 +1557,7 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
     }),
   )
   assert.equal(shadowSelfProbe.confirmed, false)
-  assert.equal(shadowSelfProbe.rejectedBy, 'sibling_entity_not_bound_by_probe')
+  assert.equal(shadowSelfProbe.rejectedBy, 'intervening_role_mutation')
 
   // P1: Scope B sub-resource create POST /api/projects/prj_1/tickets fails closed (non-canonical item route + multi-key minted ID + ID-less body).
   const makeScopeB = (opts: {

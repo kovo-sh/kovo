@@ -251,14 +251,18 @@ function isStrictAuthzDenial(f: FactExchange): boolean {
  * changed the actor's authorization, the actor's own included (self-service elevation is wire-undecidable). Only the
  * host-custodied privileged control is exempt, and only while its request binds none of the actor's attested
  * identities (`actorSubject` + custody; none attested or undecodable request => fail closed).
+ * R3-05 (C59-W3-K4B): the actor's identities also include its alive-anchored self set (`aliveSelf`), so a control
+ * naming the actor by an alias its own read exposes (not the attested subject) still contaminates.
  */
 function hasInterveningWindowMutation(
   ctx: DynamicPremiseContext,
   minSeq: number,
   excluded: ReadonlySet<string>,
   actor: { readonly actorSubject?: string; readonly actorCustody?: readonly string[] },
+  aliveSelf: ReadonlySet<string> | null,
 ): boolean {
   const ids = new Set(canonicalCustodyAnchors([actor.actorSubject, ...(actor.actorCustody ?? [])]))
+  for (const id of aliveSelf ?? []) ids.add(id)
   for (const mut of ctx.graph.interveningMutations) {
     if (mut.seq <= minSeq || mut.seq >= ctx.pf.seq || excluded.has(mut.exchangeId)) continue
     const cf =
@@ -841,7 +845,7 @@ function validateServerPageGate(
     )
   }
   const excl = new Set([own.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
-  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p)) {
+  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p, self)) {
     return no(
       'intervening_role_mutation',
       'intervening mutation (or actor-bound control) between denial witness and probe',
@@ -921,7 +925,8 @@ function validateDynamicSiblingDenial(
     )
   }
   const excl = new Set([own.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
-  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p)) {
+  const self = aliveSelfIds(alive, p, ctx)
+  if (hasInterveningWindowMutation(ctx, Math.min(own.fact.seq, mem.fact.seq), excl, p, self)) {
     return no(
       'intervening_role_mutation',
       'intervening mutation (or actor-bound control) between sibling witness and probe',
@@ -948,7 +953,6 @@ function validateDynamicSiblingDenial(
       'sibEffectRank contradicts sibling operation class',
     )
   }
-  const self = aliveSelfIds(alive, p, ctx)
   if (p.scope === 'same_owner_entity') {
     const eid = normStr(p.entityId)
     if (
