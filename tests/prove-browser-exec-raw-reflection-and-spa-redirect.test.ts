@@ -22,7 +22,7 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { proveNextMoveOf } from '../src/server/verify/coding-prove/prove-next-move.ts'
@@ -82,7 +82,26 @@ function driver(): BrowserHandle {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
     const start = new URL(req.pathAndQuery, req.origin)
     const routed = start.pathname.replace(/^\/spa\//, '/comments/')
-    const page = await fetch(new URL(routed, start).href, { signal })
+    // The WireTap records every brokered top-level document GET (3xx hops kept, `Location` followed hop by hop).
+    const exchanges: BrokerExchangeResult[] = []
+    let page = await fetch(new URL(routed, start).href, { signal, redirect: 'manual' })
+    for (;;) {
+      const at = new URL(page.url)
+      const respHeaders = Object.fromEntries(page.headers)
+      exchanges.push({
+        ...{ method: 'GET', origin: at.origin, finalOrigin: at.origin, redirectOrigins: [] },
+        ...{
+          pathAndQuery: `${at.pathname}${at.search}`,
+          status: page.status,
+          reqHeaders: {},
+          respHeaders,
+        },
+      } as unknown as BrokerExchangeResult)
+      const location = page.status >= 300 && page.status < 400 ? page.headers.get('location') : null
+      if (location === null) break
+      await page.body?.cancel()
+      page = await fetch(new URL(location, at).href, { signal, redirect: 'manual' })
+    }
     const html = await page.text()
     const calls = req.attestationNonce ? bindingCalls(html) : []
     const ok = calls.filter(n => n === req.attestationNonce).length
@@ -133,7 +152,7 @@ function driver(): BrowserHandle {
       domSinkTraces: [],
       actionResults: (req.actions ?? []).map(a => ({ type: a.type, ok: true })),
       exchangeIds: [],
-      exchanges: [],
+      exchanges,
       durationMs: 1,
     }
     return result
