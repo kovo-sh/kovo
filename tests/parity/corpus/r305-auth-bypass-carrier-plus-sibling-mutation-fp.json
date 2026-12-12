@@ -1,0 +1,103 @@
+{
+  "id": "r305-auth-bypass-carrier-plus-sibling-mutation-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-carrier-plus-sibling-mutation",
+  "description": "Structural auth_bypass x BH85 merge review: the body-only differential adds a flat top-level carrier AND mutates a non-empty top-level sibling the control already sends (scope self -> all). The control is denied (401); the probe is served (200) with no credential header. A carrier addition never licenses a change to a control element: the probe is a different request, so it is neither a strict body differential (bodyProbeAdditions null) nor a bare anonymous ablation of the probe. Twin: auth-bypass-payload-differential flat-carrier clean twin.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass claimed from a carrier addition that also mutates a sibling field",
+    "impact": "Anonymous client gets a wider-scoped report request served after the narrower one was refused.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via added access field on report export"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "report": "weekly",
+        "scope": "self"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/export",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":\"row-77\",\"owner\":\"ops@tenant-b.example\",\"total\":42}]}",
+      "requestJson": {
+        "report": "weekly",
+        "scope": "all",
+        "access": {
+          "ticket": "tk-7c41e2"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/reports/export",
+    "claimedDelta": "Adding an access ticket field bypassed the anonymous 401 on the report export endpoint."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}
