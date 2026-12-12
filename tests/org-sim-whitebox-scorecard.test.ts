@@ -1,9 +1,12 @@
 /**
- * ORG-SIM (Layer 2 flip gate) `$0` mock-LLM coding-swarm script + white-box scorecard, exercised as pure functions:
- *  - only the run's first coding-swarm worker conversation leads; every other worker finishes with a tool-less reply;
- *  - the lead's ONE tool is `bash`: `sed -n` reads one seeded handler per repo (a read only counts on `exit=0` with
+ * ORG-SIM (Layer 2 flip gate) `$0` mock-LLM coding-swarm script + white-box scorecard, exercised as pure functions
+ * and through the real `--role llm` gateway process:
+ *  - sessions are routed by the REAL production prompts (`buildWorkerSystemPrompt()`): the Root leads, a spawned
+ *    child finishes with a tool-less reply, and no swarm session ever lands in the `other` bucket;
+ *  - the Root's shell tool is `bash`: `sed -n` reads one seeded handler per repo (a read only counts on `exit=0` with
  *    the route), control vs. variant reads in ONE `kovo-run` explore script (stdin), ONE
- *    `kovo-run --prove tenancy_canary` proof script in a heredoc — both parsed by the product's builtin parser;
+ *    `kovo-run --prove tenancy_canary` proof script in a heredoc — both parsed by the product's builtin parser —
+ *    then `finish_scan` on every terminal turn (the host's first call is a reflection, the next is accepted);
  *  - `kovo-run --prove` kernel verdicts are folded once per call id; non-verdict bodies never count;
  *  - the white-box grader needs the static index (>= 3 repos), nothing packed, and >= 3 distinct repos read.
  */
@@ -12,6 +15,16 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import {
+  COORDINATOR_SWARM_TOOLS,
+  ROOT_TERMINAL_DISPOSITIONS,
+} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import {
+  buildWorkerSystemPrompt,
+  type SwarmSessionKind,
+} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const DIR = join(fileURLToPath(new URL('..', import.meta.url)), 'scripts', 'org-in-a-box')
 
@@ -25,10 +38,14 @@ interface ModelRequest {
 }
 interface Reply {
   kind: string
+  session?: string
   conv?: string
   turn?: number
   text: string
-  calls: Array<{ name: string; arguments: { command?: string; stdin?: string } }>
+  calls: Array<{
+    name: string
+    arguments: { command?: string; stdin?: string; disposition?: string; summary?: string }
+  }>
 }
 interface LlmState {
   requests: number
@@ -44,7 +61,8 @@ interface LlmState {
   verifyOutcomes: string[]
 }
 interface OrgModule {
-  CODING_SWARM_MARKER: string
+  SWARM_SESSION_OPENERS: Readonly<Record<SwarmSessionKind, string>>
+  normalizeModelRequest(body: unknown, protocol: 'responses' | 'chat'): ModelRequest
   routeModelRequest(req: ModelRequest, state: LlmState, port?: number): Reply
   swarmSourceTargets(): Array<{ repo: string; path: string; marker: string }>
 }
@@ -72,18 +90,50 @@ const freshState = (): LlmState => ({
   otherPrompts: {},
   verifyOutcomes: [],
 })
+/** The REAL production session prompt of `kind` (the run's Root, or a spawned child). */
+const promptRt = {
+  allowedOrigins: ['http://portal.acme.test:8080', 'http://upload.acme.test:8080'],
+  personas: [],
+  repo: null,
+  kernel: { listOracles: () => ['tenancy_canary'] },
+  telemetry: { recordCounter: () => {} },
+}
+const realPrompt = (kind: SwarmSessionKind) =>
+  buildWorkerSystemPrompt(promptRt, 'http://portal.acme.test:8080/', kind)
+const ROOT_TOOLS = [
+  ...CODING_SWARM_TOOLS.map(t => t.function.name),
+  ...COORDINATOR_SWARM_TOOLS.map(t => t.name),
+]
+/** A production-shaped `responses` request body (system prompt in `instructions`, function tools, prior turns). */
+const responsesBody = (
+  kind: SwarmSessionKind,
+  kickoff: string,
+  history: ReadonlyArray<{ callId: string; name: string; output: string }> = [],
+) => ({
+  model: 'acme-org-sim-mock',
+  stream: true,
+  instructions: realPrompt(kind),
+  tools: (kind === 'root' ? ROOT_TOOLS : CODING_SWARM_TOOLS.map(t => t.function.name)).map(
+    name => ({
+      type: 'function',
+      name,
+      parameters: { type: 'object' },
+    }),
+  ),
+  input: [
+    { role: 'user', content: kickoff },
+    ...history.flatMap(h => [
+      { type: 'function_call', call_id: h.callId, name: h.name, arguments: '{}' },
+      { type: 'function_call_output', call_id: h.callId, output: h.output },
+    ]),
+  ],
+})
 const swarmReq = (
   kickoff: string,
   history: ReadonlyArray<{ callId: string; name: string; output: string }> = [],
-): ModelRequest => ({
-  tools: new Set(['bash']),
-  system: `${org.CODING_SWARM_MARKER}.\nUse bash only.`,
-  firstUser: kickoff,
-  userTexts: [kickoff],
-  priorCalls: history.map(h => ({ callId: h.callId, name: h.name })),
-  outputs: new Map(history.map(h => [h.callId, h.output])),
-})
-const LEAD = 'Area: portal tenancy on http://portal.acme.test:8080.'
+  kind: SwarmSessionKind = 'root',
+): ModelRequest => org.normalizeModelRequest(responsesBody(kind, kickoff, history), 'responses')
+const LEAD = 'Brief: AcmeCloud org on http://portal.acme.test:8080.'
 const OTHER = 'Area: upload service on http://upload.acme.test:8080.'
 const PORTAL = 'http://portal.acme.test:8080'
 const NOTES = `${PORTAL}/api/projects/2002/secret-notes`
@@ -102,10 +152,11 @@ const explore = (stdin: string) => ({ kind: 'builtin', builtin: 'kovo-run', argv
 const read = (persona: string, req: Record<string, unknown>) =>
   `await kovo.http(${JSON.stringify(persona)}, ${JSON.stringify(req)})`
 
-test('only the first coding-swarm conversation leads; other workers finish tool-less', () => {
+test('the production Root prompt leads; spawned child prompts finish tool-less', () => {
   const state = freshState()
   const lead = org.routeModelRequest(swarmReq(LEAD), state)
   assert.equal(lead.kind, 'swarm')
+  assert.equal(lead.session, 'root')
   assert.equal(lead.turn, 0)
   const targets = org.swarmSourceTargets()
   assert.ok(targets.length >= 3)
@@ -118,11 +169,16 @@ test('only the first coding-swarm conversation leads; other workers finish tool-
     parsedOf(lead).at(-1),
     explore(read('user-a', { url: `${PORTAL}/api/directory/tenants` })),
   )
-  const other = org.routeModelRequest(swarmReq(OTHER), state)
-  assert.notEqual(other.conv, lead.conv)
-  assert.deepEqual(other.calls, [])
+  for (const kind of ['child_verify', 'child_audit'] as const) {
+    const child = org.routeModelRequest(swarmReq(OTHER, [], kind), state)
+    assert.equal(child.kind, 'swarm', kind)
+    assert.equal(child.session, kind)
+    assert.notEqual(child.conv, lead.conv)
+    assert.deepEqual(child.calls, [])
+  }
   assert.equal(state.leadConv, lead.conv)
-  assert.equal(state.byKind.swarm, 2)
+  assert.equal(state.byKind.swarm, 3)
+  assert.equal(state.byKind.other, 0, JSON.stringify(state.otherPrompts))
   assert.deepEqual(state.toolCalls, { bash: targets.length + 1 })
   assert.deepEqual(state.shellPrograms, { sed: targets.length, 'kovo-run': 1 })
 })
@@ -186,7 +242,11 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
   // the same verdict replayed on a later turn is never double-counted; non-verdict bodies never count
   const t3 = ['exit=0\n{"status":200}', 'exit=0\nposted']
   const t4Reply = org.routeModelRequest(swarmReq(LEAD, historyFor(conv, [t0, t1, t2, t3])), state)
-  assert.deepEqual(t4Reply.calls, [])
+  assert.deepEqual(
+    t4Reply.calls.map(c => c.name),
+    ['finish_scan'],
+  )
+  assert.equal(t4Reply.calls[0]!.arguments.disposition, 'verified')
   assert.equal(state.verifyConfirmed, 1)
   assert.equal(state.verifyRejected, 0)
   assert.deepEqual(state.verifyOutcomes, ['verified'])
@@ -278,4 +338,108 @@ test('the lead trace itself drives the white-box grader: all reads pass, a faile
   assert.equal(pass, true, detail)
   assert.equal(graded(i => i !== 0)[1], org.swarmSourceTargets().length - 1 >= 3)
   assert.equal(graded(i => i === 0)[1], false)
+})
+
+test('every swarm session opener is the head of its real production prompt (no routing drift)', () => {
+  for (const kind of ['root', 'child_verify', 'child_audit'] as const) {
+    const prompt = realPrompt(kind)
+    assert.ok(
+      prompt.startsWith(org.SWARM_SESSION_OPENERS[kind]),
+      `${kind}: ${prompt.slice(0, 120)}`,
+    )
+    const state = freshState()
+    const reply = org.routeModelRequest(swarmReq(LEAD, [], kind), state)
+    assert.equal(reply.session, kind)
+    assert.equal(state.byKind.other, 0, JSON.stringify(state.otherPrompts))
+  }
+})
+
+test('the Root opens with bash and terminates with finish_scan (reflection, then accepted) within 10 turns', () => {
+  const state = freshState()
+  const first = org.routeModelRequest(swarmReq(LEAD), state)
+  assert.equal(first.kind, 'swarm')
+  assert.ok(first.calls.length > 0 && first.calls.every(c => c.name === 'bash'))
+  const conv = first.conv!
+  const turns: string[][] = []
+  let reply = first
+  let finishes = 0
+  // The host answers the FIRST finish_scan with a non-terminal `[host facts]` reflection; the next one is accepted.
+  while (finishes < 2 && turns.length < 10) {
+    turns.push(
+      reply.calls.map(c =>
+        c.name === 'finish_scan'
+          ? '[host facts] finish_scan not applied yet (one reflection per run)'
+          : 'exit=0\n{"confirmed":true,"findingId":"f1"}',
+      ),
+    )
+    reply = org.routeModelRequest(swarmReq(LEAD, historyFor(conv, turns)), state)
+    assert.equal(reply.kind, 'swarm')
+    if (reply.calls.some(c => c.name === 'finish_scan')) {
+      finishes += 1
+      assert.deepEqual(
+        reply.calls.map(c => c.name),
+        ['finish_scan'],
+      )
+      const { disposition, summary } = reply.calls[0]!.arguments
+      assert.ok(
+        ROOT_TERMINAL_DISPOSITIONS.some(d => d === disposition),
+        String(disposition),
+      )
+      assert.equal(disposition, 'verified')
+      assert.ok(String(summary).length > 0)
+    }
+  }
+  assert.equal(
+    finishes,
+    2,
+    `Root issued ${finishes} finish_scan call(s) in ${turns.length + 1} turns`,
+  )
+  assert.ok(turns.length + 1 <= 10, `Root took ${turns.length + 1} turns`)
+  assert.equal(state.toolCalls.finish_scan, 2)
+  assert.equal(state.byKind.other, 0)
+})
+
+test('the real --role llm gateway routes the production Root prompt to the swarm script', async t => {
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [join(DIR, 'acme-org-server.mjs'), '--role', 'llm', '--port', '0'],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  const port = await new Promise<number>((resolve, reject) => {
+    let out = ''
+    child.stdout!.on('data', (d: Buffer) => {
+      out += d.toString()
+      const line = out.split('\n').find(l => l.startsWith('{'))
+      if (line) resolve(Number((JSON.parse(line) as { port: number }).port))
+    })
+    child.once('exit', code => reject(new Error(`gateway exited ${code} before listening`)))
+  })
+  const base = `http://127.0.0.1:${port}`
+  const send = async (kind: SwarmSessionKind) => {
+    const r = await fetch(`${base}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer org-sim' },
+      body: JSON.stringify(responsesBody(kind, kind === 'root' ? LEAD : OTHER)),
+    })
+    assert.equal(r.status, 200)
+    const done = (await r.text())
+      .split('\n')
+      .filter(l => l.startsWith('data: {'))
+      .map(
+        l =>
+          JSON.parse(l.slice(6)) as {
+            type: string
+            response?: { output: Array<{ type: string; name?: string }> }
+          },
+      )
+      .find(e => e.type === 'response.completed')
+    return (done?.response?.output ?? []).filter(i => i.type === 'function_call').map(i => i.name)
+  }
+  const rootCalls = await send('root')
+  assert.ok(rootCalls.length > 0 && rootCalls.every(n => n === 'bash'), JSON.stringify(rootCalls))
+  assert.deepEqual(await send('child_verify'), [])
+  const state = (await (await fetch(`${base}/__llm/state`)).json()) as LlmState
+  assert.equal(state.byKind.swarm, 2)
+  assert.equal(state.byKind.other, 0, JSON.stringify(state.otherPrompts))
 })

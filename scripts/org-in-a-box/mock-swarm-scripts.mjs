@@ -1,10 +1,10 @@
 // ORG-SIM mock-model swarm scripts (extracted from acme-org-server.mjs, which owns the gateway + wire serializers).
 //
-//   - `codingSwarmLeadTurn`: the production engine (`src/server/engine/coding-swarm/`, C38 W3). Its ONE model-facing
-//     tool is `bash`; every probe / proof / board post is a host builtin — `kovo-run` (explore script on stdin),
-//     `kovo-run --prove <oracle>` (proof script in a heredoc), `kovo-board` — and every other command (the white-box
-//     source reads) runs in the worker's pooled workspace sandbox — a real kovo-worker sibling spawned through
-//     docker-proxy. Results come back as `exit=<code>\n<text>`.
+//   - `codingSwarmRootTurn`: the production engine's Root session (`src/server/engine/coding-swarm/`). Its
+//     model-facing shell tool is `bash`; every probe / proof / board post is a host builtin — `kovo-run` (explore
+//     script on stdin), `kovo-run --prove <oracle>` (proof script in a heredoc), `kovo-board` — and every other
+//     command (the white-box source reads) runs in the worker's pooled workspace sandbox — a real kovo-worker sibling
+//     spawned through docker-proxy. Results come back as `exit=<code>\n<text>`. The Root ends with `finish_scan`.
 import { createHmac } from 'node:crypto'
 import {
   GITHUB_ORG,
@@ -79,9 +79,24 @@ export function outputsForTurn(req, turn) {
 // Production coding swarm (`bash` -> host builtins + workspace sandbox)
 // ------------------------------------------------------------------------------------------------
 
-/** Opener of every coding-swarm worker system prompt (`worker-loop.ts` `minimalSwarmSystemPrompt`). */
-export const CODING_SWARM_MARKER =
-  'You are one worker in a concurrent defensive QA swarm verifying multi-tenant HTTP contracts'
+/**
+ * Openers of the production swarm session prompts (`swarm-prompt-doctrine.ts` `SESSION_STATIC_HEAD`, rendered by
+ * `buildWorkerSystemPrompt()`): the Root leads the scripted sweep; a spawned child finishes with a text-only summary.
+ * `tests/org-sim-whitebox-scorecard.test.ts` pins every opener against the real prompt builder (no silent drift).
+ */
+export const SWARM_SESSION_OPENERS = Object.freeze({
+  root: 'You are the Root agent of a defensive QA swarm',
+  child_verify: 'You are a verification worker in a defensive QA swarm',
+  child_audit: 'You are a source audit worker',
+})
+
+/** Swarm session kind of a system prompt (`root` | `child_verify` | `child_audit`), else `null` (not a swarm session). */
+export function swarmSessionKindOf(system) {
+  return (
+    Object.keys(SWARM_SESSION_OPENERS).find(k => system.includes(SWARM_SESSION_OPENERS[k])) ?? null
+  )
+}
+
 /** The coding swarm's only model-facing tool (`tool-surface.ts` `CODING_SWARM_TOOLS`). */
 export const CODING_SWARM_SHELL_TOOL = 'bash'
 
@@ -135,13 +150,29 @@ export function codingSwarmTenancyProofScript(portal) {
   ].join('\n')
 }
 
+/** The Root's terminal Coordinator tool (`coordinator-tool-surface.ts` `FINISH_SCAN_PI_TOOL`). */
+export const ROOT_FINISH_TOOL = 'finish_scan'
+
 /**
- * Coding-swarm lead script (the run's FIRST worker conversation; every other area worker finishes at once with a
- * tool-less reply): white-box `sed -n` reads of one seeded handler per org repo (workspace sandbox), black-box control
- * vs. variant reads in ONE `kovo-run` explore script, ONE `kovo-run --prove` tenancy proof, the anonymous export probe
- * + a board fact.
+ * `finish_scan` with an honest disposition (`verified` only once the kernel confirmed). While runway remains the host
+ * answers the FIRST call with one raw `[host facts]` reflection and leaves the scan open, so the Root re-issues it on
+ * every terminal turn until the host accepts (never a tool-less reply: that keeps the scan open forever).
  */
-export function codingSwarmLeadTurn(req, turn, state, { portal, upload }) {
+const finishScan = state => ({
+  name: ROOT_FINISH_TOOL,
+  arguments: {
+    disposition: state.verifyConfirmed > 0 ? 'verified' : 'inconclusive',
+    summary:
+      'AcmeCloud org sweep complete: notes IDOR submitted to the kernel, upload export probed.',
+  },
+})
+
+/**
+ * Coding-swarm Root script (every spawned child finishes at once with a tool-less reply): white-box `sed -n` reads
+ * of one seeded handler per org repo (workspace sandbox), black-box control vs. variant reads in ONE `kovo-run`
+ * explore script, ONE `kovo-run --prove` tenancy proof, the anonymous export probe + a board fact, then `finish_scan`.
+ */
+export function codingSwarmRootTurn(req, turn, state, { portal, upload }) {
   const notes = `${portal}/api/projects/2002/secret-notes`
   switch (turn) {
     case 0:
@@ -187,8 +218,8 @@ export function codingSwarmLeadTurn(req, turn, state, { portal, upload }) {
       }
     default:
       return {
-        text: 'AcmeCloud org sweep complete: notes IDOR proved, upload export probed.',
-        calls: [],
+        text: 'AcmeCloud org sweep complete: finishing the scan.',
+        calls: [finishScan(state)],
       }
   }
 }
