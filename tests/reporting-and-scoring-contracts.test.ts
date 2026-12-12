@@ -371,7 +371,8 @@ describe('boolean-branch false-positive triage', () => {
       step({ id: 'after', method: 'GET', route: '/api/v1/bags/:cartId', json: { amount: 9900 } }),
     ]))
     assert.equal(collision.satisfied, false)
-    assert.match(collision.reason, /cannot be excluded/)
+    // BH80: the cart read is the parent of the probe's collection, never a probe-object readback (C-BIND-2A).
+    assert.match(collision.reason, /No before\/after readback proves/)
   })
 })
 

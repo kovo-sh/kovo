@@ -49,9 +49,9 @@ import {
   landsProbeValue,
   mayChangeProbeObject,
   unseenRemovalReadback,
+  probeReadbackPair,
   probeRecord,
   probeView,
-  readBindsProbe,
   recordById,
   removedRow,
   requestCarriesValue,
@@ -1028,30 +1028,16 @@ function findPersistence(input: ImpactInput, probe: ImpactStep): PersistenceProo
   const steps = input.steps,
     at = steps.indexOf(probe),
     del = isDeleteStep(probe),
-    reads = steps.filter(step => isReadMethod(step.method) && step.json != null),
     created = (r: ImpactStep) => readsCreatedObject(steps, probe, r, resourceIdsInJson),
-    binds = (r: ImpactStep) => readBindsProbe(steps, probe, r, del, created),
     pair = { probeIsDelete: del, anyBaseline: created }
-  // C-BIND-2A: every post-probe readback, DELETE tombstone and confounder bracket read binds the probe target.
-  const bound = reads.filter(binds)
-  // RT-authz #5 / BH47: one target for the before/after pair; a non-DELETE error envelope is never a readback.
-  const { before, after } = boundReadbackPair(
-    steps,
-    reads.filter(step => steps.indexOf(step) < at || bound.includes(step)),
+  // C-BIND-2A / BH80: every post-probe readback, DELETE tombstone and confounder bracket read binds the probe target;
+  // RT-authz #5 / BH47: one target for the before/after pair; a removal readback binds its reader (BH68).
+  const { reads, bound, before, after, deletedRead } = probeReadbackPair(
+    input,
     probe,
+    step => isReadMethod(step.method),
     pair,
   )
-  // DELETE only: a later 404/410 read of its exact target is a tombstone (BH68: only for a reader who saw the object).
-  const deletedRead =
-    !after && del
-      ? (steps.find(
-          (step, i) =>
-            i > at &&
-            isReadMethod(step.method) &&
-            (step.status === 404 || step.status === 410) &&
-            sameReadTarget(step, probe),
-        ) ?? null)
-      : null
   const delta = before && after ? probeDelta(steps, probe, before, after) : null
   const fieldsOf = (r: ImpactStep | null) =>
     r ? flattenJson(probeView(steps, probe, r)) : new Map<string, string>()
@@ -3389,14 +3375,16 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       : null
 
   // Compute persistence and attribution up front so boundary paths never bypass state-delta proof.
-  const reads = steps.filter(
-    step => stepReadsState(step) && step.json !== undefined && step.json !== null,
+  // BH47 / BH80: findPersistence's probe-target-bound pair (one target and operation, the probe object, by reader).
+  const { before: beforeRead, after: afterRead } = probeReadbackPair(
+    input,
+    mutatingProbe,
+    stepReadsState,
+    {
+      probeIsDelete: isDeleteStep(mutatingProbe),
+      anyBaseline: after => readsCreatedObject(steps, mutatingProbe, after, resourceIdsInJson),
+    },
   )
-  // BH47: the before/after reads bind one target and operation (an object read never diffs against a list read).
-  const { before: beforeRead, after: afterRead } = boundReadbackPair(steps, reads, mutatingProbe, {
-    probeIsDelete: isDeleteStep(mutatingProbe),
-    anyBaseline: after => readsCreatedObject(steps, mutatingProbe, after, resourceIdsInJson),
-  })
   const delta =
     beforeRead && afterRead && !unseenRemovalReadback(input, mutatingProbe, afterRead)
       ? stateDelta(beforeRead.json, afterRead.json, afterRead.status, { excludeVolatile: true })
@@ -3535,7 +3523,17 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       sameRoute(afterRead, mutatingProbe),
     )
   labels.boundary = boundaryControlDenied || crossTenantControlRead
-  if (labels.boundary && ((labels.persisted && attributable) || labels.oracleDeclared)) {
+  // BH73 / BH80: a cited non-probe write inside [before..after] confounds every delta-backed exit, boundary included.
+  const single = { probes: [mutatingProbe], twinOf: sameRoute }
+  const confounded =
+    labels.persisted &&
+    !!beforeRead &&
+    !!afterRead &&
+    citedWriteConfounds(steps, single, beforeRead, afterRead, input.allTranscriptSteps)
+  if (
+    labels.boundary &&
+    ((labels.persisted && attributable && !confounded) || labels.oracleDeclared)
+  ) {
     return {
       required: true,
       satisfied: true,
@@ -3589,12 +3587,6 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   }
 
   // Single-step bound / refusal overdraft (reject if another mutating/browser step confounds [beforeRead..afterRead]).
-  const single = { probes: [mutatingProbe], twinOf: sameRoute }
-  const confounded =
-    labels.persisted &&
-    !!beforeRead &&
-    !!afterRead &&
-    citedWriteConfounds(steps, single, beforeRead, afterRead, input.allTranscriptSteps)
   if (labels.persisted && !confounded) {
     const sb = checkSingleStepBoundCrossed({
       invariantBounds: input.invariantBounds,
