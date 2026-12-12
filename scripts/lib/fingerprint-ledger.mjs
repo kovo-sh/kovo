@@ -278,11 +278,20 @@ export function detectClassFlushAlerts(
   return alerts.sort((a, b) => b.count - a.count || a.class.localeCompare(b.class))
 }
 
-/** Every parsed time a finding entered live work (`firstSeenAt` + open `history` transitions). */
+/**
+ * Every parsed time a finding was opened: `firstSeenAt`, then each `history` transition into an open
+ * status from a non-open one (`fixed` / `wont_fix` / no prior entry). `open` <-> `in_flight` churn and
+ * fixBranch-only entries continue the same opening; they never count as a new one.
+ */
 function openedTimesMs(f) {
-  const times = [Date.parse(f.firstSeenAt)]
+  const first = Date.parse(f.firstSeenAt)
+  const times = [first]
+  let wasOpen = Number.isFinite(first)
   for (const h of Array.isArray(f.history) ? f.history : []) {
-    if (isObj(h) && OPEN_STATUSES.includes(h.status)) times.push(Date.parse(h.at))
+    if (!isObj(h)) continue
+    const isOpen = OPEN_STATUSES.includes(h.status)
+    if (isOpen && !wasOpen) times.push(Date.parse(h.at))
+    wasOpen = isOpen
   }
   const parsed = times.filter(Number.isFinite)
   if (!parsed.length && OPEN_STATUSES.includes(f.status)) parsed.push(Date.parse(f.updatedAt))
@@ -340,6 +349,8 @@ function longestConsecutiveCycles(cycles, openedMs) {
  * - `recurred_after_fix`: a P0/P1 of the class was fixed, and a P0/P1 of the class (a new fingerprint or
  *   the same one reopened) opened strictly after that fix landed: the guard leak signal;
  * - `consecutive_cycles`: P0/P1s of the class opened in `>= consecutiveRuns` consecutive audited cycles.
+ * An opening is `firstSeenAt` or a reopen from a closed status (`openedTimesMs`), never open/in_flight churn.
+ * A class is emitted only while it is live: an opening within `burstWindowHours`, or a P0/P1 still open.
  * Classes normalize like class-flush (trim + lower-case); classless findings and future-dated timestamps
  * never count. `p1Open` / `p1Fixed` count the class's P0/P1 fingerprints by current status;
  * `firstSeen` / `lastSeen` are its earliest / latest open time. Sorted by reason count desc, then class.
@@ -378,8 +389,10 @@ export function detectStructuralEscalations(
   const escalations = []
   for (const [cls, g] of byClass) {
     const openedMs = g.opened.map(o => o.t)
+    const recent = g.opened.filter(o => o.t >= burstSince)
+    if (!recent.length && !g.open) continue
     const reasons = []
-    const burst = new Set(g.opened.filter(o => o.t >= burstSince).map(o => o.fp))
+    const burst = new Set(recent.map(o => o.fp))
     if (burst.size >= burstThreshold) reasons.push('burst')
     if (g.fixed.length && openedMs.some(t => t > Math.min(...g.fixed)))
       reasons.push('recurred_after_fix')

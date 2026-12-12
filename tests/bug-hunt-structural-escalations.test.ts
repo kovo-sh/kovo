@@ -180,6 +180,67 @@ describe('detectStructuralEscalations', () => {
     )
   })
 
+  it('counts reopens from a closed status, not open <-> in_flight churn, and drops stale classes', () => {
+    const ago = (h: number) => NOW - h * HOUR
+    const runs = [
+      { sha: 'a', previousSha: null, at: iso(ago(144)) },
+      { sha: 'b', previousSha: 'a', at: iso(ago(96)) },
+      { sha: 'c', previousSha: 'b', at: iso(ago(48)) },
+    ]
+    const findings = {
+      // Churn only: dispatched in cycle b, held open in cycle c after a sibling's fix landed.
+      'churn-1': finding('churn', 'P1', 'open', [
+        [ago(100), 'in_flight'],
+        [ago(60), 'open'],
+        [ago(55), 'in_flight'],
+        [ago(52), 'open'],
+      ]),
+      'churn-2': finding('churn', 'P1', 'fixed', [
+        [ago(140), 'open'],
+        [ago(90), 'fixed'],
+      ]),
+      // The same fingerprint truly reopened (fixed -> open) after its fix: a guard leak.
+      'reopen-1': finding('reopen', 'P1', 'open', [
+        [ago(100), 'open'],
+        [ago(90), 'in_flight'],
+        [ago(80), 'fixed'],
+        [ago(10), 'open'],
+      ]),
+      // Stale: recurred after a fix long ago, everything fixed, no opening inside the window.
+      'stale-1': finding('stale', 'P1', 'fixed', [
+        [ago(400), 'open'],
+        [ago(380), 'fixed'],
+      ]),
+      'stale-2': finding('stale', 'P0', 'fixed', [
+        [ago(300), 'open'],
+        [ago(200), 'fixed'],
+      ]),
+      // Same shape, but one opening is inside the window: still live although nothing is open now.
+      'fresh-1': finding('fresh', 'P1', 'fixed', [
+        [ago(400), 'open'],
+        [ago(380), 'fixed'],
+      ]),
+      'fresh-2': finding('fresh', 'P1', 'fixed', [
+        [ago(5), 'open'],
+        [ago(2), 'fixed'],
+      ]),
+    }
+    const out = lib.detectStructuralEscalations({ runs, findings }, { nowMs: NOW })
+    assert.deepEqual(
+      out.map((e: { class: string; reasons: string[]; p1Open: number }) => [
+        e.class,
+        e.reasons,
+        e.p1Open,
+      ]),
+      [
+        ['fresh', ['recurred_after_fix'], 0],
+        ['reopen', ['recurred_after_fix'], 1],
+      ],
+    )
+    const reopen = out.find((e: { class: string }) => e.class === 'reopen')
+    assert.deepEqual([reopen.firstSeen, reopen.lastSeen], [iso(ago(100)), iso(ago(10))])
+  })
+
   it('fails fast without a finite nowMs', () => {
     assert.throws(() => lib.detectStructuralEscalations({ runs: [], findings: {} }, {}), /nowMs/)
   })
