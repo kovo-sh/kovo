@@ -7,6 +7,15 @@
  */
 import ts from 'typescript'
 import { moduleShape, type ModuleShape } from '../route-ir/import-graph.ts'
+import {
+  blockLines,
+  indentOf,
+  isDenyExit,
+  live,
+  logicalLine,
+  stripStrings,
+  wordsOf,
+} from './cam-guard-polyglot-grammar.ts'
 
 /** An opaque role value exactly as source compares it (case-folded token), never mapped onto a vocabulary. */
 export const opaqueRole = (raw: string): string | undefined => {
@@ -93,6 +102,19 @@ export const isFalsy = (e: ts.Expression): boolean => {
     (ts.isPrefixUnaryExpression(x) &&
       x.operator === ts.SyntaxKind.ExclamationToken &&
       x.operand.kind === ts.SyntaxKind.TrueKeyword)
+  )
+}
+
+/** An integer constant expression (`4`, `1 << 2`, `A_FLAG | 8` of literals): a bitmask flag value. */
+const isIntConst = (e: ts.Expression): boolean => {
+  const x = unparen(e)
+  if (ts.isNumericLiteral(x)) return true
+  if (!ts.isBinaryExpression(x)) return false
+  const op = x.operatorToken.kind
+  return (
+    (op === ts.SyntaxKind.LessThanLessThanToken || op === ts.SyntaxKind.BarToken) &&
+    isIntConst(x.left) &&
+    isIntConst(x.right)
   )
 }
 
@@ -417,6 +439,56 @@ export function roleAnalyzer(
     } else if (guard.params.length > 0 && ts.isExpression(guard.node)) take(guard.node)
     return out
   }
+  /**
+   * Flag constants a bitwise mask operand denotes: {@link constRoles}, or a module-scope constant bound to an integer
+   * constant expression (`const MANAGE = 1 << 2`), whose own name is the opaque flag.
+   */
+  const maskRoles = (e: ts.Expression, sc: RoleScope): string[] | null => {
+    const x = unparen(e)
+    if (!ts.isIdentifier(x) || sc.bound(x.text) !== undefined || sc.locals.has(x.text))
+      return constRoles(x, sc)
+    const init = moduleInits.get(x.text)
+    return init && isIntConst(init)
+      ? [opaqueRole(x.text)].filter(r => r !== undefined)
+      : constRoles(x, sc)
+  }
+  /**
+   * `subject & MASK` HELD (truthy, or equal to the mask `k`): exactly one side is a flag constant tested on a principal
+   * value. A literal-only mask (`perms & 4`), two constant / two dynamic sides, or a `k` other than the mask yield none.
+   */
+  const flagHeld = (
+    and: ts.BinaryExpression,
+    k: ts.Expression | null,
+    sc: RoleScope,
+  ): Requirement => {
+    const l = maskRoles(and.left, sc),
+      r = maskRoles(and.right, sc)
+    if ((l === null) === (r === null)) return NO_REQUIREMENT
+    const [roles, mask, subject] = l !== null ? [l, and.left, and.right] : [r!, and.right, and.left]
+    if (k && unparen(k).getText() !== unparen(mask).getText()) return NO_REQUIREMENT
+    return { roles, entity: entityTainted(subject, sc), deniesRole: false }
+  }
+  /** A flag test `(s & M) OP k` against `0` or the mask: `held` when a truthy result means the flag is SET. */
+  const flagTest = (
+    e: ts.BinaryExpression,
+    sc: RoleScope,
+  ): { readonly req: Requirement; readonly held: boolean } | null => {
+    const op = e.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandToken) return { req: flagHeld(e, null, sc), held: true }
+    if (!isEq(op) && !isNeq(op)) return null
+    for (const [a, k] of [
+      [e.left, e.right],
+      [e.right, e.left],
+    ] as const) {
+      const and = unparen(a)
+      if (!ts.isBinaryExpression(and) || and.operatorToken.kind !== ts.SyntaxKind.AmpersandToken)
+        continue
+      const kx = unparen(k),
+        zero = ts.isNumericLiteral(kx) && Number(kx.text) === 0
+      return { req: flagHeld(and, zero ? null : kx, sc), held: zero === isNeq(op) }
+    }
+    return null
+  }
   /** Requirement a truthy `cond` imposes when it ADMITS (`if (cond) grant else deny`). */
   const admits = (cond: ts.Expression, sc: RoleScope): Requirement => {
     const e = unparen(cond)
@@ -426,6 +498,9 @@ export function roleAnalyzer(
     if (op === ts.SyntaxKind.AmpersandAmpersandToken)
       return allOf(admits(e.left, sc), admits(e.right, sc))
     if (op === ts.SyntaxKind.BarBarToken) return anyOf(admits(e.left, sc), admits(e.right, sc))
+    // Admitting on a CLEARED flag (`(p & F) === 0`) requires nothing of the caller.
+    const flag = flagTest(e, sc)
+    if (flag) return flag.held ? flag.req : NO_REQUIREMENT
     return isEq(op) ? compare(e.left, e.right, sc) : NO_REQUIREMENT
   }
   /** Requirement a truthy `cond` imposes when it DENIES (`if (cond) throw`). */
@@ -438,6 +513,14 @@ export function roleAnalyzer(
     if (op === ts.SyntaxKind.BarBarToken) return allOf(denies(e.left, sc), denies(e.right, sc))
     if (op === ts.SyntaxKind.AmpersandAmpersandToken)
       return anyOf(denies(e.left, sc), denies(e.right, sc))
+    // Denying a cleared flag requires it; denying a HELD flag (`if (p & BANNED) throw`) denies its holders.
+    const flag = flagTest(e, sc)
+    if (flag)
+      return !flag.held
+        ? flag.req
+        : flag.req.roles.length
+          ? { ...NO_REQUIREMENT, deniesRole: true }
+          : NO_REQUIREMENT
     if (isNeq(op)) return compare(e.left, e.right, sc)
     if (!isEq(op)) return NO_REQUIREMENT
     const named = [constRoles(e.left, sc), constRoles(e.right, sc)].some(r => r?.length)
@@ -494,4 +577,201 @@ export function roleAnalyzer(
         ? admits(n.expression, sc)
         : null
   return self
+}
+
+// ---- Polyglot capability-flag middleware (`R.Use(Factory(pkg.Flag))`) -------------------------------------------
+
+/** The run's whole-repo source index (`RepoPolicyContext`, structurally): indexed lines and non-TS declarations. */
+export interface CapabilitySourceIndex {
+  readonly linesOf: (rel: string) => readonly string[] | null
+  readonly declarationsOf: (
+    symbol: string,
+  ) => readonly { readonly file: string; readonly line: number }[]
+}
+
+/** A capability-flag middleware guard of the anchored route; the flag constant's member name is the opaque role. */
+export interface CapabilityGuardHit {
+  readonly roles: readonly string[]
+  readonly line: number
+  readonly pattern: string
+  readonly symbol: string
+  readonly crossFile: boolean
+}
+
+/** Named callable header (Go receiver-aware `func`, `def`, `function`): group 1 name, group 2 parameter list. */
+const CALLABLE_RE = /^\s*(?:func|def|function)\b\s*(?:\([^)]*\)\s*)?([A-Za-z_]\w*)?\s*\(([^)]*)\)/
+/** Function literal parameter lists anywhere on a line (`return func(next http.Handler) ...`). */
+const FUNC_LITERAL_RE = /\b(?:func|function)\s*\(([^)]*)\)/g
+/** A statement on a receiver: rebinding (`R := ...`, group 2) or a method call (`R.Use(`, group 3 the method). */
+const RECEIVER_STMT_RE = /^([A-Za-z_]\w*)\s*(?:(:?=)(?!=)|\.\s*([A-Za-z_]\w*)\s*\()/
+/** A call passing ONE symbolic member constant (`GetMustCan(db.CanManage)`): callee, root, member. */
+const FLAG_CALL_RE = /([A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\)/g
+/** A negated predicate call (`!role.Can(p)`): receiver path, callee, flat arguments. */
+const NEGATED_CALL_RE = /^!\s*((?:[A-Za-z_][\w[\]]*\.)*)([A-Za-z_]\w*)\s*\(([^()]*)\)$/
+/** A bitwise flag test `(a & b) OP k`. */
+const BIT_TEST_RE = /^\(?\s*([\w.[\]()]+?)\s*&\s*([\w.[\]]+)\s*\)?\s*(==|!=)\s*([\w.]+)$/
+/** Principal-attribute bypass (`!me.Admin`): a negated pure member path admits a principal superset. */
+const NEGATED_MEMBER_RE = /^!\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/
+/** Literal exemption (`r.Method != "GET"`): the guard waives requests whose member path equals the literal token. */
+const LITERAL_EXEMPTION_RE = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\s*!=\s*"([A-Z]+)"$/
+const CALL_ROOT_RE = /([A-Za-z_]\w*)(?:\s*\.\s*[A-Za-z_]\w*)*\s*\(/g
+
+const paramNamesOf = (list: string): string[] =>
+  list.trim() ? list.split(',').map(p => /^[A-Za-z_]\w*/.exec(p.trim())?.[0] ?? '') : []
+const callRoots = (s: string): string[] => [...s.matchAll(CALL_ROOT_RE)].map(m => m[1]!)
+
+interface Callable {
+  readonly file: string
+  readonly line: number
+  readonly lines: readonly string[]
+  readonly params: readonly string[]
+}
+/** Every in-repo declaration of callable `name` (non-TS index; fail closed when unindexed). */
+function callablesOf(index: CapabilitySourceIndex, name: string): Callable[] {
+  return index.declarationsOf(name).flatMap(d => {
+    const lines = index.linesOf(d.file)
+    const head = lines ? CALLABLE_RE.exec(lines[d.line - 1] ?? '') : null
+    return lines && head?.[1] === name
+      ? [{ file: d.file, line: d.line, lines, params: paramNamesOf(head[2]!) }]
+      : []
+  })
+}
+
+/** `(a & b) OP k` tests flag `p` HELD (`== p`, `!= 0`) or CLEARED (`== 0`, `!= p`) on a non-literal subject, else null. */
+function bitTestOf(expr: string, p: string): 'held' | 'cleared' | null {
+  const m = BIT_TEST_RE.exec(expr.trim())
+  if (!m || (m[1] === p) === (m[2] === p) || /^\d/.test(m[1] === p ? m[2]! : m[1]!)) return null
+  const zero = m[4] === '0'
+  if (!zero && m[4] !== p) return null
+  return zero === (m[3] === '!=') ? 'held' : 'cleared'
+}
+
+/**
+ * A predicate every in-repo declaration of which returns a single bitwise HELD test of its parameter at `at`
+ * (`func (r Role) Can(p Perm) bool { return (perms[r] & p) == p }`); an external / unindexed callee attests nothing.
+ */
+function isHeldPredicate(index: CapabilitySourceIndex, name: string, at: number): boolean {
+  const ds = callablesOf(index, name)
+  return (
+    ds.length > 0 &&
+    ds.every(d => {
+      const body = blockLines(d.lines, d.line),
+        q = d.params[at]
+      const ret = /^return\s+(.+?);?$/.exec(stripStrings((d.lines[body[0]! - 1] ?? '').trim()))
+      return !!q && body.length === 1 && !!ret && bitTestOf(ret[1]!, q) === 'held'
+    })
+  )
+}
+
+/** A deny-condition term that LACKS capability `p`: `!recv.Pred(p)` over a held predicate, or a cleared bit test. */
+function lacksCapability(index: CapabilitySourceIndex, term: string, p: string): boolean {
+  const call = NEGATED_CALL_RE.exec(term)
+  if (!call) return bitTestOf(term, p) === 'cleared'
+  const args = call[3]!.split(',').map(a => a.trim())
+  const at = args.indexOf(p)
+  // The principal value is the receiver or another argument: a bare `!Pred(p)` tests no principal.
+  if (at < 0 || args.lastIndexOf(p) !== at || (!call[1] && args.length < 2)) return false
+  return isHeldPredicate(index, call[2]!, at)
+}
+
+/**
+ * Guard line of a single-parameter middleware factory whose body denies unless the principal holds the flag bound to
+ * that parameter: the parameter's only use is one `if` whose `&&` terms are exactly one capability-lacking test plus
+ * principal-attribute bypasses / literal exemptions (an exemption naming the probed `method` waives the guard), whose
+ * branch exits without invoking the continuation (a function-literal parameter the pass path invokes), and no earlier
+ * line invokes that continuation. Anything else (no deny, `||`, a logging / no-op factory) is null.
+ */
+function capabilityGuardLine(
+  index: CapabilitySourceIndex,
+  d: Callable,
+  method: string,
+): number | null {
+  const p = d.params[0]
+  if (d.params.length !== 1 || !p) return null
+  const body = blockLines(d.lines, d.line)
+  const text = (k: number): string => d.lines[k - 1] ?? ''
+  const uses = body.filter(k => wordsOf(stripStrings(text(k))).includes(p))
+  const g = uses[0]
+  const cond = g === undefined ? undefined : /^if\s+(.+?)\s*\{?$/.exec(text(g).trim())?.[1]
+  if (uses.length !== 1 || !cond || stripStrings(cond).includes('||')) return null
+  const terms = cond.split('&&').map(t => t.trim())
+  const tested = terms.filter(t => wordsOf(stripStrings(t)).includes(p))
+  if (tested.length !== 1 || !lacksCapability(index, tested[0]!, p)) return null
+  const waived = terms.some(t => {
+    const lit = LITERAL_EXEMPTION_RE.exec(t)?.[1]
+    return t !== tested[0] && !NEGATED_MEMBER_RE.test(t) && (!lit || lit === method.toUpperCase())
+  })
+  if (waived) return null
+  const branch = blockLines(d.lines, g!),
+    end = branch.at(-1) ?? g!
+  const heads = body.filter(k => k < g! && text(k).search(FUNC_LITERAL_RE) >= 0)
+  const params = heads.flatMap(k =>
+    [...text(k).matchAll(FUNC_LITERAL_RE)].flatMap(m => paramNamesOf(m[1]!)),
+  )
+  const pass = body.filter(k => k > end).flatMap(k => callRoots(stripStrings(text(k))))
+  const next = params.find(c => c && pass.includes(c))
+  if (!next || !branch.some(k => isDenyExit(stripStrings(text(k))))) return null
+  const mentions = (k: number): boolean => wordsOf(stripStrings(text(k))).includes(next)
+  if (branch.some(mentions) || body.some(k => k < g! && !heads.includes(k) && mentions(k)))
+    return null
+  return g!
+}
+
+/**
+ * Capability-flag middleware guards of the route statement at `anchor` (a top-level statement `R.<...>` of a named
+ * function): the receiver's own `R.Use(...)` statements since its last rebinding in the same block, plus the anchor
+ * line, each passing a symbolic member constant (`Factory(pkg.Flag)`, the root never a local / parameter) to an
+ * in-repo factory {@link capabilityGuardLine} verifies. The flag member is the opaque role; no middleware, guard or
+ * flag NAME is ever read, and an unguarded receiver or logging-only middleware yields nothing.
+ */
+export function capabilityMiddlewareHits(
+  index: CapabilitySourceIndex,
+  file: { readonly rel: string; readonly lines: readonly string[] },
+  anchor: number,
+  method: string,
+): CapabilityGuardHit[] {
+  const { lines } = file
+  const at = indentOf(lines[anchor - 1] ?? '')
+  let decl = 0
+  for (let k = anchor - 1; k >= 1 && decl === 0; k -= 1)
+    if (live(lines[k - 1]) && indentOf(lines[k - 1]!) < at)
+      decl = CALLABLE_RE.exec(lines[k - 1]!)?.[1] ? k : -1
+  const recv = RECEIVER_STMT_RE.exec((lines[anchor - 1] ?? '').trim())?.[1]
+  if (decl <= 0 || !recv) return []
+  const head = CALLABLE_RE.exec(lines[decl - 1]!)!
+  const sites = [anchor]
+  for (let k = anchor - 1; k > decl; k -= 1) {
+    const s = lines[k - 1]!
+    if (!live(s) || indentOf(s) > at) continue
+    const m = RECEIVER_STMT_RE.exec(s.trim())
+    if (m?.[1] === recv && m[2]) break
+    if (m?.[1] === recv && m[3] === 'Use') sites.push(k)
+  }
+  const localNames = new Set([
+    ...paramNamesOf(head[2]!),
+    ...blockLines(lines, decl).flatMap(k => {
+      const m = RECEIVER_STMT_RE.exec((lines[k - 1] ?? '').trim())
+      return m?.[2] ? [m[1]!] : []
+    }),
+  ])
+  const hits: CapabilityGuardHit[] = []
+  for (const site of sites) {
+    const text = logicalLine(lines, site, lines.length)
+    for (const m of stripStrings(text).matchAll(FLAG_CALL_RE)) {
+      const role = opaqueRole(m[3]!),
+        ds = callablesOf(index, m[1]!)
+      if (!role || localNames.has(m[2]!) || ds.length !== 1) continue
+      const g = capabilityGuardLine(index, ds[0]!, method)
+      if (g === null) continue
+      const pattern = `${text.replace(/\s+/g, ' ').slice(0, 120)} -> ${ds[0]!.file}:${g}`
+      hits.push({
+        roles: [role],
+        line: site,
+        pattern,
+        symbol: head[1]!,
+        crossFile: ds[0]!.file !== file.rel,
+      })
+    }
+  }
+  return hits
 }
