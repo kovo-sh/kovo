@@ -13,10 +13,16 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { decodeXmlWireBody, parseXmlDocument } from '../src/server/core/http/xml-wire-codec.ts'
-import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import {
+  bindHostReceiptPersistence,
+  type HostReceiptTarget,
+} from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { CANONICAL_PROVE_ORACLES } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import {
+  CANONICAL_PROVE_ORACLES,
+  resolveOracleRoute,
+} from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
 import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
@@ -146,6 +152,14 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     for (const oracle of CANONICAL_PROVE_ORACLES) {
       const vulnClass = settled[oracle]
       assert.ok(vulnClass, `fixture covers ${oracle}`)
+      // A `browser_exec` route attributes to its executing page; every other route to its decisive probe exchange.
+      const browserExec = resolveOracleRoute(oracle)?.settlement === 'browser_exec'
+      const target: HostReceiptTarget = browserExec
+        ? {
+            kind: 'executing_page',
+            page: { navigationId: 'r2:nav:1', origin: ORIGIN, path: '/render/9' },
+          }
+        : { kind: 'probe_exchange', exchangeId: 'r2-probe' }
       const h = sinkHarness(recordedLog(ROUND_IDS))
       const ref = h.persist({
         oracle,
@@ -154,7 +168,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
         reasonCode: 'kernel_confirmed',
         exchangeIds: [...ROUND_IDS],
         oobEventIds: [],
-        probeExchangeId: 'r2-probe',
+        target,
         settlement: 'two_round',
       })
       assert.deepEqual(ref, { findingId: 'finding-1', created: true }, oracle)
@@ -162,7 +176,8 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
       assert.equal(c.vulnClass, vulnClass, oracle)
       assert.equal(c.receipt.receipt.vulnClass, vulnClass, oracle)
       assert.equal(c.receipt.verification.vulnClass, vulnClass, oracle)
-      assert.equal(c.path, '/items?q=probe', `${oracle}: decisive probe is the target`)
+      const expectedPath = browserExec ? '/render/9' : '/items?q=probe'
+      assert.equal(c.path, expectedPath, `${oracle}: the attribution target is the finding target`)
       assert.deepEqual(c.finding.exchangeIds, [...ROUND_IDS])
       assert.equal(c.receipt.verification.confirmed, true)
     }
@@ -174,12 +189,12 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
       reasonCode: 'kernel_confirmed',
       exchangeIds: [...ROUND_IDS],
       oobEventIds: [],
-      probeExchangeId: null,
+      target: { kind: 'last_cited_exchange' },
       settlement: 'two_round',
     })
     assert.ok(ref)
     assert.equal(nosqli.confirms[0]!.vulnClass, 'nosqli')
-    assert.equal(nosqli.confirms[0]!.path, '/items?q=probe', 'null probe: last cited exchange')
+    assert.equal(nosqli.confirms[0]!.path, '/items?q=probe', 'last cited exchange target')
   })
 
   it('fails closed (null, 0 rows) on forged / missing exchange ids, a non-canonical route, or no verdict', () => {
@@ -190,7 +205,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
       reasonCode: 'kernel_confirmed',
       exchangeIds: [...ROUND_IDS] as readonly string[],
       oobEventIds: [] as readonly string[],
-      probeExchangeId: 'r2-probe' as string | null,
+      target: { kind: 'probe_exchange', exchangeId: 'r2-probe' } as HostReceiptTarget,
       settlement: 'two_round' as const,
     }
     const cases: ReadonlyArray<readonly [string, HostFactLog, typeof base]> = [
@@ -201,7 +216,11 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
         recordedLog(ROUND_IDS),
         { ...base, exchangeIds: [...ROUND_IDS, 'forged'] },
       ],
-      ['forged decisive probe', recordedLog(ROUND_IDS), { ...base, probeExchangeId: 'forged' }],
+      [
+        'forged decisive probe',
+        recordedLog(ROUND_IDS),
+        { ...base, target: { kind: 'probe_exchange', exchangeId: 'forged' } },
+      ],
       ['no cited exchange', recordedLog(ROUND_IDS), { ...base, exchangeIds: [] }],
       ['forged OOB event cited', recordedLog(ROUND_IDS), { ...base, oobEventIds: ['oob:forged'] }],
       ['alias, not canonical', recordedLog(ROUND_IDS), { ...base, oracle: 'sqli' }],
@@ -340,7 +359,7 @@ describe('(d) single-hop settlement helper', () => {
       reasonCode: 'kernel_confirmed',
       exchangeIds: ['ctl', 'prb'],
       oobEventIds: [],
-      probeExchangeId: null,
+      target: { kind: 'last_cited_exchange' },
       settlement: 'single_hop',
     } as const
     const ref = h.persist(receipt)

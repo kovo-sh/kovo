@@ -69,7 +69,7 @@ const receipt = (
   reasonCode: 'kernel_confirmed',
   exchangeIds: ['r1-probe', 'r2-probe'],
   oobEventIds: [OOB_ID],
-  probeExchangeId: 'r2-probe',
+  target: { kind: 'probe_exchange', exchangeId: 'r2-probe' },
   settlement: 'two_round',
   ...overrides,
 })
