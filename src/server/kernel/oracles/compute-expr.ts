@@ -91,6 +91,8 @@ export interface ComputeExprStoredChallenge {
   readonly expected: string
   readonly storeExchange: ComputeExprExchange
   readonly evalExchange: ComputeExprExchange
+  /** C55 M4 deferred render: see {@link ComputeExprStoredControl.pendingReads}. */
+  readonly pendingReads?: readonly ComputeExprExchange[]
 }
 
 /** Inert literal stored then rendered on the same workflow BEFORE any challenge store (round-trips verbatim). */
@@ -98,6 +100,12 @@ export interface ComputeExprStoredControl {
   readonly literal: string
   readonly storeExchange: ComputeExprExchange
   readonly evalExchange: ComputeExprExchange
+  /**
+   * C55 M4 deferred render (background job / worker): the earlier reads, in issue order, of the host `kovo.settle` series
+   * whose last (settled) read is `evalExchange`. Each re-issues the render verbatim strictly after its store; the
+   * settled read stays the eval witness. Absent: `evalExchange` is the only render read.
+   */
+  readonly pendingReads?: readonly ComputeExprExchange[]
 }
 
 export interface ComputeExprStoredInput {
@@ -565,7 +573,9 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   if (!B) return no('single_challenge_only', A.evalExchange)
   if (!C || !nonEmpty(C.literal)) return no('inert_control_missing', null)
   const steps = [C, A, B]
-  const exs = [base, ...steps.flatMap(s => [s.storeExchange, s.evalExchange])]
+  const pending = pendingRenderReads(steps)
+  if (pending === null) return no('malformed_input', null)
+  const exs = [base, ...steps.flatMap(s => [s.storeExchange, s.evalExchange]), ...pending]
   if (!exs.every(wellFormedExchange)) return no('malformed_input', null)
   if (new Set(exs.map(e => e.exchangeId)).size !== exs.length)
     return no('duplicate_exchange', B.evalExchange)
@@ -588,6 +598,11 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
     steps.find(s => !sameRoute(s.storeExchange, C.storeExchange))?.storeExchange ??
     exs.find(e => !steps.some(s => s.storeExchange === e) && !sameRoute(e, base))
   if (offRoute) return no('route_mismatch', offRoute)
+  // A settle series re-issues one render: an earlier read that is another request is unrelated output.
+  const drifted = steps
+    .flatMap(s => (s.pendingReads ?? []).filter(r => !sameRequestPayload(r, s.evalExchange)))
+    .at(0)
+  if (drifted) return no('route_mismatch', drifted)
   const stores = steps.map(s => s.storeExchange),
     reads = exs.filter(e => !stores.includes(e))
   for (const [control, cited] of [
@@ -599,7 +614,7 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   }
   const firstStore = Math.min(A.storeExchange.seq, B.storeExchange.seq)
   const misordered =
-    steps.find(s => !(s.storeExchange.seq < s.evalExchange.seq))?.evalExchange ??
+    steps.map(renderMisorder).find(e => e !== undefined) ??
     (base.seq < firstStore ? null : base) ??
     (C.evalExchange.seq < firstStore ? null : C.evalExchange)
   if (misordered) return no('order_violation', misordered)
@@ -674,6 +689,26 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   if (gated) return no('privileged_actor_arithmetic_only', gated)
   return verdict('confirmed', B.evalExchange.exchangeId, vc)
 }
+
+type StoredStep = ComputeExprStoredControl | ComputeExprStoredChallenge
+
+/** Every step's {@link ComputeExprStoredControl.pendingReads}; `null` when one is not an array of exchanges. */
+function pendingRenderReads(steps: readonly StoredStep[]): ComputeExprExchange[] | null {
+  const out: ComputeExprExchange[] = []
+  for (const s of steps) {
+    const reads: unknown = s.pendingReads
+    if (reads === undefined) continue
+    if (!Array.isArray(reads) || !reads.every(wellFormedExchange)) return null
+    out.push(...reads)
+  }
+  return out
+}
+
+/** First render read (series in issue order) not strictly after its predecessor; the store precedes the series. */
+const renderMisorder = (s: StoredStep): ComputeExprExchange | undefined =>
+  [...(s.pendingReads ?? []), s.evalExchange].find(
+    (r, k, series) => !((k === 0 ? s.storeExchange : series[k - 1]!).seq < r.seq),
+  )
 
 /**
  * Same origin, method and request target / body planes (credential headers differ by persona by design), and the
