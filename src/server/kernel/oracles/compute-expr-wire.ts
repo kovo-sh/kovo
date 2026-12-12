@@ -3,7 +3,7 @@
  * path shares (BH89): a challenge's operands reach the server only inside its evaluated expression.
  */
 import type { RecordedRequest } from '../support/evidence-binding.ts'
-import type { OutcomeExchange } from '../support/typed-outcome.ts'
+import { exchangeNamesCreatedLocation, type OutcomeExchange } from '../support/typed-outcome.ts'
 
 const ZERO = 48
 const NINE = 57
@@ -250,9 +250,16 @@ export interface ControlSlot {
   readonly exchange: OutcomeExchange
 }
 
+/** Path and query of the store's created-object `Location` (the shared kernel anchor), or `''`. */
+const createdTarget = (ex: OutcomeExchange): string => {
+  const loc = exchangeNamesCreatedLocation(ex)
+  return loc ? loc.target.pathname + loc.target.search : ''
+}
+
 /**
- * Tokens of a store response (body, JSON view, headers; expressions masked): the ids its eval read may address. A token
- * holding a challenge factor is an expression echo (A/B differ only in their factors), never a server-minted id.
+ * Tokens of a store response record (body, JSON view and its created-object `Location`; expressions masked): the ids
+ * its eval read may address. Transport headers (`Date`, caches, tracing) are never minted ids: a twin's clock seconds
+ * colliding with A's id would strip it. A token holding a challenge factor is an expression echo, never a minted id.
  */
 function mintedTokens(
   ex: OutcomeExchange | null,
@@ -260,11 +267,7 @@ function mintedTokens(
   factors: readonly string[],
 ): ReadonlySet<string> {
   if (!ex) return new Set()
-  const text = [
-    ex.responseBody ?? '',
-    safeJson(ex.responseJson),
-    safeJson(ex.responseHeaders ?? {}),
-  ].join('\n')
+  const text = [ex.responseBody ?? '', safeJson(ex.responseJson), createdTarget(ex)].join('\n')
   const tokens = blank(echoViews(text).at(-1)!, masks).split(TOKEN_SPLIT_RE)
   return new Set(tokens.filter(t => !factors.some(f => t.includes(f))))
 }

@@ -13,6 +13,9 @@
  * `--once --queued-only` sweeps itself, backing off exponentially from `lockPollMs` up to `backoffCapMs` while
  * consecutive sweeps report LOCK_BUSY / IDLE (another consumer holds the lock / nothing claimable yet).
  *
+ * Code freshness: every loop iteration starts with `deps.checkCode()`; callers run the wait only through
+ * merge-train-fresh-wait.mts `followFreshMergeWait`, which reloads this module when merge-train code changes.
+ *
  * Exit invariant: exit 0 <=> the ticket reached `landed`, or `superseded` (a `fix-p0-<id>` ticket the train
  * dropped because its P0 closed elsewhere: post-merge-p0-superseded.mts; the stream stops cleanly).
  * When the deadline passes with the ticket still queued / in flight the branch is NOT on main, so the wait
@@ -66,6 +69,11 @@ export interface WaitDeps<O> {
     logPath?: string | null,
   ) => O
   readonly say: (line: string) => void
+  /**
+   * Between-polls merge-train code freshness check (merge-train-fresh-wait.mts followFreshMergeWait): throws to
+   * hand the wait back for a reload from fresh files when the merge-train code fingerprint moved.
+   */
+  readonly checkCode: () => void
   readonly now: () => number
   readonly sleep: (ms: number) => Promise<unknown>
   readonly lockTimeoutMs: number
@@ -91,6 +99,7 @@ export async function waitForTicket<O>(branch: string, sha: string, deps: WaitDe
   const backoffMs = () =>
     Math.min(Math.max(deps.lockPollMs, deps.backoffCapMs), deps.lockPollMs * 2 ** (busy - 1))
   for (;;) {
+    deps.checkCode() // every poll: a long wait must not keep stale merge-train code
     const ticket = deps.readTicket(branch)
     if (ticket?.sha !== sha)
       return deps.outcome(branch, 'UNRESOLVED', 1, 'queued head was replaced')
@@ -168,6 +177,7 @@ export async function waitForRepairLanding<O>(
 ): Promise<O> {
   const deadline = deps.now() + deps.lockTimeoutMs
   for (;;) {
+    deps.checkCode() // every poll: a long wait must not keep stale merge-train code
     const ticket = deps.readTicket(branch)
     if (ticket && LIVE_STATES.has(ticket.state)) {
       const out = await waitForTicket(branch, ticket.sha, {

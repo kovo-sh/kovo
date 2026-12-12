@@ -24,8 +24,8 @@
  *                                                     p0_deferral_lifted supersedes it)
  *   p0_deferral_lifted { id, ticket }                (the dispatcher found no live rule for a deferred P0 any more:
  *                                                     the deferral ends even when the P0 is already owned)
- *   p0_grouped        { id, lead, stream }            (folded into the lead P0's fix-forward stream; a later own
- *                                                     p0_claimed dissolves it)
+ *   p0_grouped        { id, lead, stream, leadPid }   (folded into the lead P0's fix-forward stream by the dispatch
+ *                                                     whose brief named it; a later own p0_claimed dissolves it)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
  * `recordOrphanedReviews()` (every reader: `--status`, `--replay-errors`) ledgers each orphaned start once as a
  * `review_error { errorClass: 'review_orphaned' }`, so a silently killed review child is a replayable error.
@@ -164,6 +164,11 @@ export interface P0GroupedRecord {
   id: string
   lead: string
   stream: string
+  /**
+   * Dispatcher pid of the lead dispatch whose brief named this member. The grouping binds only while the lead's
+   * folded owner is that dispatch (`groupBoundToLead`); null = a pre-binding legacy row, never trusted.
+   */
+  leadPid: number | null
   ts: string
 }
 export type LedgerRecord =
@@ -219,6 +224,8 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
         records.push({ ...r, errorClass: 'review_failed' })
       else if (r.kind === 'review_started' && typeof r.backstopSec !== 'number')
         records.push({ ...r, backstopSec: LEGACY_REVIEW_BACKSTOP_SEC })
+      else if (r.kind === 'p0_grouped' && typeof r.leadPid !== 'number')
+        records.push({ ...r, leadPid: null })
       else records.push(r)
     } catch {
       malformed += 1
@@ -298,6 +305,21 @@ export interface FoldedDeferral {
   ts: string
 }
 
+export type FoldedGroup = Omit<P0GroupedRecord, 'kind' | 'id'>
+
+/**
+ * A member's grouping only while it still binds: the lead's latest owner state is the very dispatch whose brief
+ * named the member (`dispatched`, same pid). A lead reclaim, dispatch error or legacy pid-less row unbinds it.
+ */
+export function groupBoundToLead(
+  group: FoldedGroup | undefined,
+  owners: ReadonlyMap<string, FoldedOwner>,
+): FoldedGroup | null {
+  if (!group || group.leadPid === null) return null
+  const o = owners.get(group.lead)
+  return o?.state === 'dispatched' && o.pid === group.leadPid ? group : null
+}
+
 /** Fold the event log into the current state of every finding, review, P0 owner, P0 deferral and P0 chain. */
 export function foldLedger(records: readonly LedgerRecord[]): {
   findings: FoldedFinding[]
@@ -305,14 +327,14 @@ export function foldLedger(records: readonly LedgerRecord[]): {
   owners: Map<string, FoldedOwner>
   deferrals: Map<string, FoldedDeferral>
   chains: Map<string, Omit<P0ChainRecord, 'kind'>>
-  groups: Map<string, Omit<P0GroupedRecord, 'kind' | 'id'>>
+  groups: Map<string, FoldedGroup>
 } {
   const findings = new Map<string, FoldedFinding>()
   const reviews = new Map<string, FoldedReview>()
   const owners = new Map<string, FoldedOwner>()
   const deferrals = new Map<string, FoldedDeferral>()
   const chains = new Map<string, Omit<P0ChainRecord, 'kind'>>()
-  const groups = new Map<string, Omit<P0GroupedRecord, 'kind' | 'id'>>()
+  const groups = new Map<string, FoldedGroup>()
   for (const r of records) {
     if (isOwnerRecord(r)) {
       foldOwner(owners, r)
@@ -321,7 +343,7 @@ export function foldLedger(records: readonly LedgerRecord[]): {
         groups.delete(r.id)
       }
     } else if (r.kind === 'p0_grouped')
-      groups.set(r.id, { lead: r.lead, stream: r.stream, ts: r.ts })
+      groups.set(r.id, { lead: r.lead, stream: r.stream, leadPid: r.leadPid, ts: r.ts })
     else if (r.kind === 'p0_deferred')
       deferrals.set(r.id, { ticket: r.ticket, reason: r.reason, ts: r.ts })
     else if (r.kind === 'p0_deferral_lifted') deferrals.delete(r.id)

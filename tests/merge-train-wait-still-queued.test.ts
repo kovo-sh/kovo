@@ -61,6 +61,7 @@ function harness(
       note,
     }),
     say: (l: string) => lines.push(l),
+    checkCode: () => {},
     now: () => clock,
     sleep: async (ms: number) => {
       clock += ms

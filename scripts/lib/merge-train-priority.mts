@@ -135,11 +135,20 @@ export function selectPriorityBatch<T extends QueuedTicket>(
 ): LaneSelection<T> {
   if (ready.length === 0) return { lane: 'normal', picked: [] }
   const laneOf = (e: T) => ticketLane(e, aging)
-  const starved = lastLane === null ? undefined : ready.find(e => rank(laneOf(e)) > rank(lastLane))
+  // A ticket enqueued as critical (its OWN priority, not age-boosted) always takes the next batch: the anti-starvation
+  // rotation must not hand a true P0's turn to a lower lane. Boosted tickets still fill the batch's spare slots.
+  const trueP0 = ready.some(e => entryPriority(e) === 'critical')
+  const starved =
+    lastLane === null || trueP0 ? undefined : ready.find(e => rank(laneOf(e)) > rank(lastLane))
   const lane: TicketPriority = starved
     ? laneOf(starved)
     : ready.map(laneOf).reduce((a, b) => (rank(b) < rank(a) ? b : a))
-  return { lane, picked: ready.filter(e => laneOf(e) === lane).slice(0, max) }
+  // Within the chosen lane, tickets whose OWN priority is that lane go first (stable: oldest first): an age-boosted
+  // backlog (e.g. after a red lock) must not crowd a true P0 out of its own lane.
+  const inLane = ready.filter(e => laneOf(e) === lane)
+  const own = inLane.filter(e => entryPriority(e) === lane)
+  const boosted = inLane.filter(e => entryPriority(e) !== lane)
+  return { lane, picked: [...own, ...boosted].slice(0, max) }
 }
 
 /** Previous lane recorded on the queue file (absent on queues written before the priority lane). */

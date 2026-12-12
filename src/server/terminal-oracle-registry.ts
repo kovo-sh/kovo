@@ -682,7 +682,13 @@ function defaultV8FamilyHandler(
     policy.onKernelStageExecuted?.({ stage: 'control_legitimacy', specId, ok: false, reason })
     return rejectV8(family, reason, { rejectedBy: 'unregistered_v8_spec', specId })
   }
-  const stageCtx = extractV8KernelStageContext(family, hydrated, idx)
+  // The host-declared control scope reaches stage extraction for every family; a hydrated scope wins.
+  const hostScope = { econCtx: opts?.econCtx, exchangeIds: rawInput.exchangeIds }
+  const stageCtx = extractV8KernelStageContext(
+    family,
+    { controlScope: hostScope, ...hydrated },
+    idx,
+  )
   const rej = runSpecPreOracleStages({
     spec: v8Spec,
     controls: stageCtx.controls,
