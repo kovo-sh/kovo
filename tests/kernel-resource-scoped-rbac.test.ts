@@ -387,6 +387,9 @@ describe('C59 M2 resource-scoped RBAC: rejecting twins', () => {
     } as const
     assert.equal(rejected(k, { ...over, durable: stale }), 'premise_overwrite_unbound')
     assert.equal(rejected({ ...k, readbackTitle: CTL }, over), 'premise_overwrite_unbound')
+    // R3-05 review 6: a pre-probe write by another principal naming principal_a's host token is a write-only seat.
+    const seat = { ...k, aSeat: { userId: SELF_A, level: 'submitter' } }
+    assert.equal(rejected(seat, over), 'premise_canonical_seat_granted')
   })
   test('malformed input rejects instead of throwing', () => {
     assert.equal(
@@ -409,6 +412,7 @@ const CORPUS = [
   'r305-c59-resource-rbac-three-tier-editor-fp',
   'r305-c59-review4-unlisted-alias-grant-fp',
   'r305-c59-review5-canonical-append-inbox-fp',
+  'r305-c59-review6-canonical-write-only-seat-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {

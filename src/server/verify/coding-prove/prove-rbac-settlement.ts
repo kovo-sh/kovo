@@ -43,6 +43,7 @@ import { PRE_ROUND_HOST_ORDER, afterPreRound, type HostOrderFields } from './pro
 import { tenancyRouteForMethod } from './prove-oracle-routing.ts'
 import { isHttp2xx, stepOf } from './prove-request-targets.ts'
 import { rolesInvertedDiagnostic } from './prove-rbac-role-rank.ts'
+import { settleResourceScopedRbac } from './prove-resource-rbac-settlement.ts'
 import type {
   ProveGuardAnchorPort,
   ProveGuardAnchorVerdict,
@@ -652,6 +653,24 @@ export async function settleProveIntraTenantRbac(
   const advisory = named?.kind === 'rejected' ? named : null
   const auto = premise ? null : autoResolvedGuardPremise(deps, probe)
   if (auto?.kind === 'bound') premise = auto.premise
+  // C59 M2: no tenant-wide premise + an asymmetric resource-scoped order on the wire (wire-only, no role ladder).
+  const scoped = premise
+    ? null
+    : settleResourceScopedRbac({
+        exchanges,
+        probe,
+        privControl,
+        beforeRead,
+        afterRead,
+        mutationMarker,
+        tenantGlobalWitnesses: witnesses ?? [],
+        selfTokensOf: p => [deps.personaInfoOf(p).id],
+        quiesce: window => deps.originQuiesce(window, 'write'),
+        priorRunGrants: { kind: 'unfed', reason: 'rbac_deps_carry_no_run_fact_log' },
+        hostOrder: deps.hostOrder,
+        onCounter: deps.onCounter,
+      })
+  if (scoped?.kind === 'settled') return scoped.result
   const toKernel = (ex: RecordedProveExchange) => ({
     ...toRbacExchange(ex, extraTranscript.length),
     ...afterPreRound(deps.hostOrder(ex.exchangeId)),
