@@ -27,7 +27,7 @@
  * CLI:
  *   node scripts/lib/merge-train-queue.mjs enqueue --branch <b> [--sha <s>] [--stream <id>] [--repo <dir>]
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
- *                                                  [--priority critical|high|normal|low] [--skip-check]
+ *                                                  [--priority critical|high|normal|low|p0..p3] [--skip-check]
  *     Runs the pre-enqueue check (pre-enqueue-check.mts: graph-selected tests + tsc on the branch merged with
  *     current main, placed on the pool) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for
  *     already-gated tickets; a same-SHA re-enqueue of a queued / in-flight ticket skips it (`same_sha_ticket`).
@@ -290,16 +290,19 @@ export function dequeueReadyBatch({
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
     const bound = size.sizeReadyBatch(q, soloSlots, now())
+    const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
     const { lane: picked, picked: ready } = lane.selectPriorityBatch(
       queued,
       lane.queueLastLane(q),
       Math.min(max, bound.n),
+      aging,
     )
     if (ready.length) {
       q.lastLane = picked
       if (picked !== 'critical') log(size.formatBatchSizeLine(bound, ready.length, queued.length))
       log(
-        `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}`,
+        `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}` +
+          (ready.some(e => lane.entryPriority(e) !== picked) ? ` lane=${picked} (age-boosted)` : ''),
       )
     }
     for (const e of ready) {
@@ -921,7 +924,7 @@ export async function cli(argv) {
   }
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
-      ' [--priority critical|high|normal|low] [--skip-check]' +
+      ' [--priority critical|high|normal|low|p0..p3] [--skip-check]' +
       ' | status | red-lock-fields --run <id> [--gh bin]\n',
   )
   return 2

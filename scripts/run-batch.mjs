@@ -43,7 +43,6 @@ import { resolveLocalPath } from './lib/kovo-paths.mts'
 import { timeoutKillGraceMs } from './lib/kovo-dispatch-timeout-rescue.mjs'
 import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
 import {
-  CAPACITY_WAIT_REASONS,
   DEFAULT_JOB_KIND,
   DEFAULT_REMOTE_REPO_DIR,
   JOB_PROFILES,
@@ -56,7 +55,7 @@ import {
 } from './pool-scheduler.mjs'
 import { createInflightLedger } from './lib/run-batch-leases.mjs'
 import { rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
-import { admitPending, createWaitReporter } from './lib/run-batch-admission.mjs'
+import { ADMISSION_WAIT_REASONS, admitPending, createAdmissionBoard, createWaitReporter, jobPriorityField } from './lib/run-batch-admission.mjs'
 
 export { createInflightLedger }
 
@@ -85,8 +84,9 @@ Run jobs in parallel; print ONE summary table when all are done (one coordinator
 Options:
   --job '<name>=<cmd>'   A job (bash -c <cmd>, cwd = current dir). Repeatable.
   --jobs-file <path>     JSON array of {"name", "cmd", "cwd"?, "kind"?, "remoteCmd"?, "remoteBundle"?,
-                         "remoteBranch"?, "remoteBaseRef"?, "remoteRepoDir"?, "repoDir"?, "lightweight"?}.
+                         "remoteBranch"?, "remoteBaseRef"?, "remoteRepoDir"?, "repoDir"?, "lightweight"?, "priority"?}.
                          lightweight (thin driver, e.g. kovo-dispatch --mode ops) never waits on pool capacity.
+                         priority (critical|high|normal|low or p0..p3; default normal): admission order when saturated.
                          remoteCmd (run locally with KOVO_POOL_HOST set) takes precedence on remote nodes;
                          otherwise a remote bundle target dispatches via git bundle over SSH and pulls back
                          resulting branch commits via git bundle on exit 0.
@@ -172,6 +172,7 @@ function addJob(jobs, job) {
     ...(job.remoteRepoDir ? { remoteRepoDir: job.remoteRepoDir } : {}),
     ...(job.repoDir ? { repoDir: resolve(job.repoDir) } : {}),
     ...(job.lightweight ? { lightweight: true } : {}),
+    ...jobPriorityField(job, BatchUsageError),
   })
 }
 
@@ -502,10 +503,11 @@ export function runBatch(opts, deps = {}) {
   mkdirSync(logDir, { recursive: true, mode: 0o700 })
   const startedAt = Date.now()
   const stamp = new Date(startedAt).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
-  const jobs = opts.jobs.map((j) => ({ ...j, state: 'pending', exit: null, last: '', logPath: join(logDir, `batch-${stamp}-${process.pid}-${j.name}.log`) }))
+  const jobs = opts.jobs.map((j) => ({ ...j, state: 'pending', pendingSince: startedAt, exit: null, last: '', logPath: join(logDir, `batch-${stamp}-${process.pid}-${j.name}.log`) }))
   const poolMode = opts.pool && opts.pool !== 'off' ? opts.pool : undefined
   const pool = poolMode ? createPoolPlanner(opts, poolMode, { ...deps, env }) : undefined
   const ledger = pool ? deps.inflightLedger ?? createInflightLedger({ env, stderr }) : undefined
+  const board = deps.admissionBoard ?? createAdmissionBoard({ env, stderr }) // P0 > P1 > P2 > P3 admission + age boost
 
   return new Promise((resolveBatch) => {
     let finished = false
@@ -515,6 +517,7 @@ export function runBatch(opts, deps = {}) {
       signalTarget.off?.('SIGTERM', onSigterm)
       signalTarget.off?.('SIGINT', onSigint)
       offLedger?.()
+      board.close()
       for (const j of jobs) clearJobTimers(j)
       if (waitTimer) clearTimeout(waitTimer)
       const running = jobs.filter((j) => j.state === 'running')
@@ -568,6 +571,7 @@ export function runBatch(opts, deps = {}) {
       schedulePool()
     })
     const failUnplaceable = (job, decision) => {
+      board.drop(job)
       job.state = 'done'
       job.exit = POOL_UNAVAILABLE_EXIT_CODE
       job.startedAt = job.endedAt = Date.now()
@@ -578,7 +582,7 @@ export function runBatch(opts, deps = {}) {
       onJobDone(job)
     }
     const placePending = async () => {
-      const pending = jobs.filter((j) => j.state === 'pending')
+      const pending = board.order(jobs.filter((j) => j.state === 'pending'))
       if (pending.length === 0) {
         if (running().length === 0) finish('all')
         return
@@ -598,10 +602,10 @@ export function runBatch(opts, deps = {}) {
         const view = eligible.filter((n) => !reserved.has(n.name))
         if (view.length === 0 && eligible.length > 0) continue // every eligible node is reserved ahead of it
         // One pool-leases transaction (all processes' leases folded in); lightweight jobs skip capacity waits.
-        const { decision, activeLeases } = admitPending(ledger, job, view)
+        const { decision, activeLeases } = admitPending(ledger, job, view, board)
         const node = decision.action === 'place' ? decision.node : undefined
         const full = view.length === eligible.length
-        if (!node && full && live.length === 0 && !CAPACITY_WAIT_REASONS.includes(decision.reason)) {
+        if (!node && full && live.length === 0 && !ADMISSION_WAIT_REASONS.includes(decision.reason)) {
           failUnplaceable(job, decision)
           continue
         }
@@ -652,7 +656,7 @@ export function runBatch(opts, deps = {}) {
       }
       const runningCount = jobs.filter((j) => j.state === 'running').length
       if (runningCount >= opts.maxParallel) return
-      const next = jobs.find((j) => j.state === 'pending')
+      const next = board.order(jobs.filter((j) => j.state === 'pending'))[0]
       if (!next) {
         if (runningCount === 0) finish('all')
         return

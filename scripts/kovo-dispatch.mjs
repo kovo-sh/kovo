@@ -74,6 +74,7 @@ import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } 
 import { runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
 import { HOLD_FLAG, MERGE_PRIORITY_FLAG, parseMergePriority, planIsHeld, resolveCliAutoMerge } from './lib/kovo-dispatch-auto-merge.mts'
+import { normalizeTicketPriority } from './lib/merge-train-priority.mts'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
 import { landWithLeaseGate, landingOverrun, leasePolicy, supersededP0Row } from './lib/kovo-dispatch-dag-lease.mjs'
 import { createDagLeaseLedger } from './lib/dispatch-lease-overrun.mts'
@@ -163,6 +164,9 @@ const SHA_RE = /^[0-9a-f]{40}$/
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
 JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority').add('autoEscalate')
+JOB_KEYS.add('priority')
+/** Fleet lane: `critical|high|normal|low` or a case-insensitive `p0..p3` alias, normalized to the canonical lane. */
+const parseLane = (raw, where) => parseMergePriority(normalizeTicketPriority(raw), where, KovoDispatchUsageError)
 JOB_KEYS.add(ALLOW_PROACTIVE_CYBER_KEY).add('auditBranch')
 for (const key of Object.values(GEMINI_OPT_IN_KEYS)) JOB_KEYS.add(key)
 
@@ -240,7 +244,10 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --hold                 opt out of the auto-merge default: green implement branches stay on agents/<stream>
                          unlanded (start line prints hold=1). Not with --auto-merge or --promote-main.
   --auto-merge           accepted no-op (auto-merge is the default for implement jobs).
-  --merge-priority <p>   critical|high|normal|low (default normal): merge-train ticket lane for landing implement
+  --priority <p>         critical|high|normal|low or p0|p1|p2|p3 (any case; DAG job field "priority"): fleet lane for
+                         pool admission (P0 jobs are admitted first when the pool is saturated; waiting jobs age up a
+                         lane every KOVO_PRIORITY_AGE_BOOST_SEC, default 1200) and the default --merge-priority.
+  --merge-priority <p>   critical|high|normal|low|p0..p3 (default normal): merge-train ticket lane for landing implement
                          jobs (DAG job field "mergePriority"). critical = fix-forwards of main (P0 / ci-auto-heal),
                          high = council cutover streams, low = background recall / bug-hunt streams.
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
@@ -357,7 +364,8 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     const bad = effortChoiceError(`${where} (${stream}) effort`, raw.effort)
     if (bad) throw new KovoDispatchUsageError(bad)
   }
-  if (raw.mergePriority !== undefined) parseMergePriority(raw.mergePriority, `${where} (${stream}) mergePriority`, KovoDispatchUsageError)
+  const mergePriority = raw.mergePriority === undefined ? undefined : parseLane(raw.mergePriority, `${where} (${stream}) mergePriority`)
+  const priority = raw.priority === undefined ? undefined : parseLane(raw.priority, `${where} (${stream}) priority`)
   if (raw.jobKind !== undefined) choice(`${where} (${stream}) jobKind`, raw.jobKind, DISPATCH_JOB_KINDS)
   if (raw.lane !== undefined) choice(`${where} (${stream}) lane`, raw.lane, Object.keys(QUOTA_LANES))
   const mirrorAt = { baseDir, where, stream }
@@ -381,7 +389,8 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
     ...(raw.effort !== undefined ? { effort: raw.effort } : {}),
-    ...(raw.mergePriority !== undefined ? { mergePriority: raw.mergePriority } : {}),
+    ...(mergePriority !== undefined ? { mergePriority } : {}),
+    ...(priority !== undefined ? { priority } : {}),
     ...normalizeLabels(raw, `${where} (${stream})`, KovoDispatchUsageError),
   }
 }
@@ -460,7 +469,8 @@ export function parseDispatchArgs(
     else if (flag === '--target-branch') opts.targetBranch = take()
     else if (flag === REPO_FLAG) opts.repo = expandRepoDir(take(), cwd)
     else if (flag === '--effort') opts.effort = take()
-    else if (flag === MERGE_PRIORITY_FLAG) opts.mergePriority = parseMergePriority(take(), flag, KovoDispatchUsageError)
+    else if (flag === MERGE_PRIORITY_FLAG) opts.mergePriority = parseLane(take(), flag)
+    else if (flag === '--priority') opts.priority = parseLane(take(), flag)
     else if (flag === '--wave-title') opts.waveTitle = normalizeLabels({ title: take() }, '--wave-title').title ?? ''
     else if (SINGLE_FLAGS[flag]) single[SINGLE_FLAGS[flag]] = take()
     else if (flag === '--dag' || flag === '--batch') {
@@ -713,7 +723,8 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const { prompt, pool = 'auto', autoMerge = false, kernelReview = false, allowKernel = false, seamPreamble, timeoutSec = null } = opts
   // Per-job "effort" wins over the CLI --effort default; codex jobs never take a Claude effort.
   const effort = job.effort ?? (isLocalCliModel(job.model) ? null : opts.effort ?? null)
-  const mergePriority = job.mergePriority ?? opts.mergePriority // undefined -> the merge train's default lane
+  const priority = job.priority ?? opts.priority // fleet lane: pool admission + the default merge lane
+  const mergePriority = job.mergePriority ?? opts.mergePriority ?? priority // undefined -> the merge train's default lane
   const { pathPreflight = [], fileSizeWarnings = [] } = opts
   const promptBytes = Buffer.byteLength(prompt, 'utf8')
   if (promptBytes === 0) throw new KovoDispatchUsageError(`${job.stream}: prompt file ${job.promptFile} is empty`)
@@ -821,6 +832,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       remoteBaseRef,
       remoteBundle: remoteEligible,
       ...(implement && remoteEligible ? { remoteBranch: branch } : {}), ...(job.mode === OPS_MODE ? { lightweight: true } : {}),
+      ...(priority ? { priority } : {}),
     },
   }
 }
@@ -884,6 +896,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
     const jobOpts = { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam }
     jobOpts.mergePriority = opts.mergePriority
+    jobOpts.priority = opts.priority
     jobOpts.agyMoveSession = opts.agyMoveSession === true
     jobOpts.lease = leaseByStream.get(job.stream) ?? null // the Gemini agent-docs-only implement opt-in reads it
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort, timeoutSec: opts.timeoutSec ?? null })
