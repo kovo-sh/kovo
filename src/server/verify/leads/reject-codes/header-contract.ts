@@ -24,6 +24,9 @@ export const HEADER_CONTRACT_REJECT_CODES: OracleRejectCodes = {
     redirect_stored_write_out_of_order: 'flash_suppliable',
     redirect_stored_write_missing_canary: 'flash_suppliable',
     redirect_stored_same_session: 'flash_suppliable',
+    // R3-05 review: writer privilege is not host-declared, so an authenticated writer (an admin configuring a
+    // site-wide redirect looks the same) never plants the target; resend the write credential-free.
+    redirect_stored_writer_undeclared: 'flash_suppliable',
   },
   host: {},
   refuted: {},

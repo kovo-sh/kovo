@@ -2,7 +2,7 @@
   "id": "r305-c23-fp-header-contract-stored-redirect-session-in-target",
   "side": "fp",
   "archetype": "c23-header-contract-fp",
-  "description": "R3-05 review of JUDGE-C-REDIRECT-STORED (header_contract open_redirect stored shape): a write and a trigger bound to one session through a value carried outside the same-named header slot are a self-session redirect. A trigger carrying the writer's session id as a path parameter, a write carrying the trigger's credential as a query value, and a trigger repeating the writer's credential under another header name all reject as one session. Clean twin: a member's site-wide return URL followed by another member's identical GET confirms.",
+  "description": "R3-05 review of JUDGE-C-REDIRECT-STORED (header_contract open_redirect stored shape): a write and a trigger bound to one session through a value carried outside the same-named header slot are a self-session redirect. A trigger carrying the writer's session id as a path parameter, a write carrying the trigger's credential as a query value, and a trigger repeating the writer's credential under another header name all reject as one session. Clean twin: a credential-free anonymous site-wide return URL followed by a member's identical GET confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/header-contract.ts",
@@ -392,7 +392,7 @@
       "oracle": "header_contract"
     },
     {
-      "id": "clean-twin-site-return-url-written-by-other-member",
+      "id": "clean-twin-site-return-url-written-anonymously",
       "side": "tp",
       "request": {
         "oracle": "header_contract",
@@ -461,10 +461,9 @@
               "method": "POST",
               "path": "/api/settings",
               "status": 200,
-              "principal": "member",
-              "credentialFingerprint": "fp-member",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
               "requestHeaders": {
-                "authorization": "Bearer member-session-0041",
                 "content-type": "application/json"
               },
               "requestBody": "{\"returnUrl\": \"https://kovo-redirect-3b9e51d2a7c4f088.invalid/landing\"}",

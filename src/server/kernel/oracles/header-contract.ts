@@ -19,6 +19,7 @@
  *     `null`) `Origin` and no anti-forgery or other non-form header (otherwise it is only a self-redirect).
  *     Stored shape (variant never carried the canary): the round is the GET trigger as control, ONE canary-carrying write,
  *     then the identical trigger as variant, by a principal sharing no session (cookie / credential) with the writer.
+ *     Writer privilege is not host-declared here, so only a wire-attested credential-free anonymous write counts.
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
@@ -697,8 +698,8 @@ function sharesSession(w: WitnessedWireExchange, v: WitnessedWireExchange): bool
 /**
  * Stored shape: the round is the GET trigger as control, ONE canary-carrying write, then the identical trigger as variant.
  * The trigger never carried the canary and the control saw no redirect to it before the write, so the write alone steered
- * a navigation by a principal sharing no session with the writer. Writer privilege is not carried on this input (the
- * distinct-principal floor of stored `browser-exec`). Returns the write or a reject code.
+ * a navigation by a principal sharing no session with the writer. Writer privilege is not carried on this input, so the
+ * write must be credential-free anonymous (`credentialFreeWrite`). Returns the write or a reject code.
  */
 function storedRedirectWrite(
   input: OpenRedirectInput,
@@ -726,7 +727,26 @@ function storedRedirectWrite(
     !hdrs.some(([k, l]) => [k, ...l].some(x => names(x) === true))
   )
     return 'redirect_stored_write_missing_canary'
-  return sharesSession(w, v) ? 'redirect_stored_same_session' : w
+  if (sharesSession(w, v)) return 'redirect_stored_same_session'
+  return credentialFreeWrite(w) ? w : 'redirect_stored_writer_undeclared'
+}
+
+/** Writer privilege is not host-declared on this input, so (like a stored `browser-exec` writer that is not declared
+ * `low`) only a wire-attested credential-free anonymous write plants the target: an admin configuring a site-wide
+ * external redirect is the same wire shape. Every request header must be request-shaping (no cookie or other value
+ * that may carry a principal); an unreadable header set fails closed. */
+function credentialFreeWrite(w: WitnessedWireExchange): boolean {
+  const slots = headerSlots(w)
+  return (
+    !!slots &&
+    isAnonymousExchange(w) &&
+    [...slots.keys()].every(
+      k =>
+        k.startsWith('hdr:') &&
+        isNonCredentialShapingHeader(k.slice(4)) &&
+        !ANTI_FORGERY_HEADER_NAMES.includes(k.slice(4)),
+    )
+  )
 }
 
 function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {

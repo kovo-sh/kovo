@@ -34,8 +34,11 @@
 ## Notes / residuals for the R3-05 reviewer
 
 - Writer privilege is not carried on `OpenRedirectInput`: an admin setting a site-wide redirect by design is the
-  same wire shape. This matches the stored `browser-exec` floor, which also accepts distinct-principal separation.
-  Closing it needs a host-attested writer role on the input. That is a settlement change (out of this lease).
+  same wire shape. Stored `browser-exec` rejects an undeclared writer (only declared `low` or wire-attested
+  credential-free `anon`), so the R3-05 review added the same floor: after session separation the write must be
+  anonymous with only request-shaping headers (`redirect_stored_writer_undeclared`; pin
+  `r305-c23-fp-header-contract-stored-redirect-privileged-writer`). Admitting a declared `low` authenticated writer
+  needs a host-attested writer privilege on the input (a settlement change, out of this lease).
 - Two personas bound to one account, and server state keyed by client IP (every harness request comes from one host),
   defeat principal separation. Both are operator or harness facts that the wire cannot show.
 - A user-owned redirect object (a link shortener) that another principal follows confirms. By CWE-601 that is a

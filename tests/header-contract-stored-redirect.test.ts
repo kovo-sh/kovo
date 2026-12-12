@@ -1,7 +1,8 @@
 /**
  * JUDGE-C-REDIRECT-STORED: `header_contract` / `open_redirect` stored shape. A round of the GET trigger as control, ONE
  * canary-carrying write by another principal, then the identical trigger as variant confirms only when the write alone
- * steered the trigger to the host-minted external canary. Clean twins: a static / pre-existing redirect to the canary,
+ * steered the trigger to the host-minted external canary. Writer privilege is not host-declared on the input, so only a
+ * credential-free anonymous write counts (an admin configuring a site-wide redirect is the same wire shape). Clean twins: a static / pre-existing redirect to the canary,
  * a same-origin Location, an out-of-order write, a write and trigger sharing a session, a trigger carrying the canary,
  * a second write, a non-twin control and a non-GET trigger all reject. Seam rows run the real prove seam.
  */
@@ -39,17 +40,13 @@ const xch = (id: string, seq: number, o: Part): WitnessedWireExchange =>
   })
 const trigger = (id: string, seq: number, location: string, o: Part = {}) =>
   xch(id, seq, { ...VICTIM, requestHeaders: VICTIM_HDRS, responseHeaders: { location }, ...o })
+/** A credential-free anonymous write (the only writer whose privilege the wire attests). */
 const write = (seq: number, o: Part = {}, id = 'w') =>
   xch(id, seq, {
     method: 'POST',
     path: '/api/settings',
     status: 200,
-    principal: 'attacker',
-    credentialFingerprint: 'fp-attacker',
-    requestHeaders: {
-      authorization: 'Bearer attacker-token-0002',
-      'content-type': 'application/json',
-    },
+    requestHeaders: { 'content-type': 'application/json' },
     requestBody: JSON.stringify({ returnUrl: CANARY_URL }),
     ...o,
   })
@@ -85,20 +82,43 @@ const rejects = (out: ReturnType<typeof run>, code: string) => {
 }
 
 describe('header_contract open_redirect stored shape (kernel)', () => {
-  it('confirms control -> canary write by another principal -> identical trigger redirecting to the canary', () => {
+  it('confirms control -> credential-free anonymous canary write -> identical trigger redirecting to the canary', () => {
     const out = run()
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(out.evidence.storeWriteId, 'w')
     assert.equal(out.evidence.canaryOrigin, C)
   })
 
-  it('confirms an anonymous trigger after an authenticated write (site-wide stored target)', () => {
+  it('rejects an authenticated or credential-carrying writer (privilege undeclared: an admin site setting)', () => {
+    const admin = {
+      principal: 'admin',
+      credentialFingerprint: 'fp-admin',
+      requestHeaders: {
+        authorization: 'Bearer admin-token-0003',
+        'content-type': 'application/json',
+      },
+    }
+    rejects(run({ others: [write(2, admin)] }), 'redirect_stored_writer_undeclared')
     const anon = { principal: 'anonymous', credentialFingerprint: '', requestHeaders: null }
-    const out = run({
-      control: trigger('c', 1, '/home', anon),
-      variant: trigger('v', 3, CANARY_URL, anon),
-    })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    rejects(
+      run({
+        control: trigger('c', 1, '/home', anon),
+        variant: trigger('v', 3, CANARY_URL, anon),
+        others: [write(2, admin)],
+      }),
+      'redirect_stored_writer_undeclared',
+    )
+    for (const h of [
+      { cookie: 'admin_sid=s-9' },
+      { 'private-token': 'pt-9' },
+      { 'x-csrf-token': 'k-9' },
+    ])
+      rejects(
+        run({
+          others: [write(2, { requestHeaders: { ...h, 'content-type': 'application/json' } })],
+        }),
+        'redirect_stored_writer_undeclared',
+      )
   })
 
   it('rejects a control that already reaches the canary (static / pre-existing external redirect)', () => {
@@ -155,7 +175,7 @@ describe('header_contract open_redirect stored shape (kernel)', () => {
 
   it('rejects a shared anti-forgery token value (session-bound) but tolerates a shared Accept', () => {
     const csrf = { ...VICTIM_HDRS, 'x-csrf-token': 'csrf-shared-1234' }
-    const wh = { authorization: 'Bearer attacker-token-0002', 'x-csrf-token': 'csrf-shared-1234' }
+    const wh = { 'x-csrf-token': 'csrf-shared-1234' }
     rejects(
       run({
         control: trigger('c', 1, '/home', { requestHeaders: csrf }),
@@ -273,7 +293,7 @@ const PERSONAS = {
   attacker: {
     headers: { authorization: 'Bearer attacker-session-token-41' },
     tenant: 't1',
-    role: 'member',
+    role: 'admin',
   },
   victim: {
     headers: { authorization: 'Bearer victim-session-token-42' },
@@ -294,13 +314,19 @@ const seam = async (origin: string, writer: string) => {
 }
 
 describe('header_contract open_redirect stored shape (prove seam)', () => {
-  it('confirms a low-privilege site-wide stored return URL followed by another member', async () => {
-    const out = await seam(await settingsApp({ scope: 'site', sameOriginOnly: false }), 'attacker')
+  it('confirms an anonymous site-wide stored return URL followed by a member', async () => {
+    const out = await seam(await settingsApp({ scope: 'site', sameOriginOnly: false }), 'anonymous')
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
+  it('clean twin: an admin-configured site-wide return URL (writer privilege undeclared) rejects', async () => {
+    const out = await seam(await settingsApp({ scope: 'site', sameOriginOnly: false }), 'attacker')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'redirect_stored_writer_undeclared')
+  })
+
   it('clean twin: an app that stores only same-origin return URLs rejects', async () => {
-    const out = await seam(await settingsApp({ scope: 'site', sameOriginOnly: true }), 'attacker')
+    const out = await seam(await settingsApp({ scope: 'site', sameOriginOnly: true }), 'anonymous')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'redirect_location_not_canary_origin')
   })
