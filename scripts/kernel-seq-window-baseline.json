@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "guard": "tests/kernel-seq-window-guard.test.ts",
+  "primitive": "src/server/kernel/support/host-window.ts",
+  "residuals": {
+    "src/server/composite-terminal.ts:isStrictlyAfter": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/boundary-witness.ts:sameObjectAnonControl": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/conservation.ts:twinOrderError": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/field-scope-rls.ts:evaluateFieldScopeRls": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/intra-tenant-rbac-premises.ts:hasInterveningWindowMutation": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/intra-tenant-rbac-principal.ts:guarded401DenialGap": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/intra-tenant-rbac-twin.ts:twinMint": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/intra-tenant-rbac.ts:rbacCore": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/intra-tenant-rbac.ts:verifyPrivilegedControl": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/protocol-state-helpers.ts:windowMutation": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/protocol-state.ts:competingMinter": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/protocol-state.ts:evaluateCsrfBypass": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/tenancy-canary.ts:canaryCore": "BH95 known residual (other lease): canaryCore window scans order by seq",
+    "src/server/kernel/oracles/tenancy-canary.ts:findDeniedControl": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/tenancy-canary.ts:isBoundAttackerBaseline": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/tenancy-context-swap.ts:structuralAnchorId": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/tenancy-created-id.ts:htmlSeedPathBinding": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/tenancy-prior-grant-scope.ts:windowGrantVetoes": "BH95 known residual (other lease): pre-anchor grant window orders by seq",
+    "src/server/kernel/oracles/tenancy-secondary-fk.ts:evaluateSecondaryFkWrite": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/tenancy-secondary-fk.ts:isBetweenSeq": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/oracles/tenancy-visibility-wire-control.ts:wireDeniedVisibilityPairs": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology",
+    "src/server/kernel/support/capability-lattice.ts:evaluateSuperiorTargetMutation": "BH95 known residual (other lease): readback / stale-epoch filters order by seq (BH83 residual)",
+    "src/server/v8-oracle-hydrate.ts:deriveBalanceConservationOperands": "BH95 residual found by the BH94 guard sweep (outside the BH94 lease): seq-only window / chronology"
+  }
+}

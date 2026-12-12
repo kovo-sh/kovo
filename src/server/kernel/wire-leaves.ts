@@ -648,6 +648,9 @@ export interface WitnessedWireExchange {
   readonly responseBodyBase64?: string
   /** Required with `responseBodyBase64` (absent flag fails closed): `true` when the bytes are only a prefix. */
   readonly responseBodyTruncated?: boolean
+  /** BH94 prove-host event-order stamps (`kernel/support/host-window.ts`; absent / malformed = unstamped). */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
 }
 
 const CTL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f]/
@@ -728,6 +731,9 @@ const sealDigest = (e: WitnessedWireExchange): string =>
         ...(e.responseBodyBase64 === undefined && e.responseBodyTruncated === undefined
           ? []
           : [['binary_custody', e.responseBodyBase64 ?? null, e.responseBodyTruncated ?? null]]),
+        ...(e.sentOrder === undefined && e.doneOrder === undefined
+          ? []
+          : [['host_order', e.sentOrder ?? null, e.doneOrder ?? null]]),
       ]),
     )
     .digest('hex')
