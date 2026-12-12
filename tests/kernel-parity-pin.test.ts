@@ -286,7 +286,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-sanitized-subset-full-object-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // Collection read: the victim item readback `<collection>/<id>` witnesses the per-caller projection.
   'v10-tenancy-canary-sanitized-subset-collection-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
-  'v10-tenancy-canary-sanitized-subset-collection-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // B10a: a listing probe needs a named third-tenant denial (an anon 401 alone never scopes its audience).
+  'v10-tenancy-canary-sanitized-subset-collection-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], controls: ['third'] },
   // R3-05 review: wrapper-array numeric id + trailing slash; an item miss never overrides an agreeing same-request view.
   'v10-tenancy-canary-sanitized-subset-collection-wrapper-numeric-id-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-sanitized-subset-collection-item-miss-owner-list-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
@@ -320,6 +321,14 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, share: 2, prb: 3, denied: 4 },
   },
   'v10-tenancy-canary-public-route-fp': { mode: 'read', anchor: 'entitled', anon: ['anon'] },
+  // B10a (R3-05): an unaddressed listing whose only denied control is anon 401 never confirms (collection_audience_unscoped).
+  'r305-tenancy-seed-collection-anon-only-fp': { mode: 'read', anchor: 'create', anon: ['denied'] },
+  // R3-05 review (B10a): a named third tenant's 401 (expired session) is a login-gate witness, never an audience scope.
+  'r305-review-tenancy-seed-collection-third-tenant-401-fp': { mode: 'read', anchor: 'create', anon: ['denied'], controls: ['third'] },
+  // R3-05 review (B10a): an outsider served the listing WITH the canary vetoes a third tenant's 403 scope.
+  'r305-review-tenancy-seed-collection-outsider-served-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], controls: ['third', 'outsider'],
+  },
   'r305-run-wide-sibling-invite-grant-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
   },

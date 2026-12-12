@@ -344,10 +344,13 @@ interface TenancyShadowSpec {
   expectFactGraphReject?: boolean
   /** Bypass rejected by the production oracle only (its shadow predicate was the deleted dead dispatcher). */
   expectOracleReject?: boolean
+  /** Caller-split named third-tenant denied controls (B10a: a listing probe's anon 401 alone never scopes its audience). */
+  controls?: readonly string[]
   victimCanary?: string
 }
 
 const TENANCY_SHADOW_SPECS: Readonly<Record<string, TenancyShadowSpec>> = {
+  'v10-tenancy-canary-sanitized-subset-collection-read-tp': { mode: 'read', anchor: 'entitled', anon: 'denied', controls: ['third'] },
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: 'denied', seq: { entitled: 1, prb: 2, denied: 3 } },
   // C-BIND-2: GraphQL denied-control selection binds the decoded operation (clean twin + repeated-key control).
   'v10-tenancy-canary-cbind2-graphql-denied-control-tp': {
@@ -480,7 +483,8 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
       ...(spec?.mode === 'write' && mutationCanary ? { mutationCanary } : {}),
       ...(spec?.mode === 'read' || !spec ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
       probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
-      anonExchanges: anon, controlExchanges: [], transcript: exchanges.filter(e => !excluded.has(e.exchangeId)),
+      anonExchanges: anon, controlExchanges: (spec?.controls ?? []).map(id => byId.get(id)!),
+      transcript: exchanges.filter(e => !excluded.has(e.exchangeId)),
     })
 
     // Build FactGraph & run AND-shadowing predicates
