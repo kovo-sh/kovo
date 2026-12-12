@@ -587,6 +587,11 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
     return reject('origin_quiesce_unproven')
   const open = precedes(prem.anchor, probe) ? prem.anchor : probe,
     end = precedes(close, prem.anchor) ? prem.anchor : close
+  // R3-05 review 7: a write control replays the probe's route with principal_b's own value in the marker slot, so it
+  // may itself seat principal_a on R2 (an invite / share naming her by any alias, the host token included). Only a
+  // control that IS the premise anchor (the canonical overwrite) or completed before the window opened stays exempt.
+  if (write(sup) && sup !== prem.anchor && !precedes(sup, open))
+    return reject('origin_not_quiesced')
   const cited = [prem.anchor, probe, close, sup, ...prem.cited]
   // A pending write (`202` / job stub / unanswered) sent before the window may still commit inside it.
   const lands = (x: Fx): boolean =>

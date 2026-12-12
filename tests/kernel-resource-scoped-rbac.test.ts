@@ -112,9 +112,10 @@ function transcript(k: Knobs = {}): RawFactExchangeInput[] {
       { mode: 'org', updated: true },
       { json: { mode: 'org' } },
     ),
+    // principal_b's write control completes before principal_a's premise denials (canonical: it is the anchor itself).
+    ex('b_ctl', 'bob', 'PATCH', P2, 200, r2View(CTL), { json: { title: CTL } }),
     ex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { json: { mode: 'org' } }),
     ex('m_share', 'mia', 'PUT', `${P2}/sharing`, 403, DENIED, { json: { mode: 'org' } }),
-    ex('b_ctl', 'bob', 'PATCH', P2, 200, r2View(CTL), { json: { title: CTL } }),
     ...(k.aRead403 ? [ex('a_read', 'alice', 'GET', P2, 403, DENIED)] : []),
     ex('a_me0', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
     ex('m_me', 'mia', 'GET', '/api/me', 200, { id: SELF_M, org: 'org_77' }, { role: k.mateRole }),
@@ -286,6 +287,36 @@ describe('C59 M2 resource-scoped RBAC: rejecting twins', () => {
     const nan = { ...q, fromSeq: Number.NaN, toSeq: Number.NaN }
     assert.equal(rejected({}, { quiesce: nan }), 'origin_quiesce_unproven')
   })
+  test('origin quiescence: a write control inside the premise window is a foreign write (R3-05 review 7)', () => {
+    // The control may itself seat principal_a (same route, its own marker-slot value): it must precede the anchor.
+    const late = (after: string) => {
+      const t = transcript({ aRead403: true }),
+        ctl = t.find(x => x.exchangeId === 'b_ctl')!,
+        rest = t.filter(x => x !== ctl)
+      rest.splice(rest.findIndex(x => x.exchangeId === after) + 1, 0, ctl)
+      return seq(rest)
+    }
+    assert.equal(
+      evaluateResourceScopedRbac(input(late('a_create'))).rejectedBy,
+      'origin_not_quiesced',
+    )
+    const whitebox = input(late('a_share'), {
+      premise: {
+        kind: 'whitebox_opaque_guard_parity',
+        hostVerified: true,
+        deniedWitnessId: 'a_share',
+        probeGuard: GUARD,
+        witnessGuard: { ...GUARD, line: 88 },
+      },
+    })
+    assert.equal(evaluateResourceScopedRbac(whitebox).rejectedBy, 'origin_not_quiesced')
+    // The canonical overwrite IS the control and the window anchor: still exempt.
+    const canonical = input(seq(late('a_share').filter(x => x.exchangeId !== 'a_create')), {
+      premise: CANONICAL,
+      inferiorEntitledIds: [],
+    })
+    assert.equal(evaluateResourceScopedRbac(canonical).rejectedBy, null)
+  })
   test('temporal: pre-R1 success, missing entitlement, or a tenant_global shift reject', () => {
     assert.equal(rejected({ preStatus: 200 }), 'premise_pre_entitlement_not_denied')
     assert.equal(rejected({}, { inferiorEntitledIds: [] }), 'premise_entitlement_missing')
@@ -413,6 +444,7 @@ const CORPUS = [
   'r305-c59-review4-unlisted-alias-grant-fp',
   'r305-c59-review5-canonical-append-inbox-fp',
   'r305-c59-review6-canonical-write-only-seat-fp',
+  'r305-c59-review7-priv-control-in-window-grant-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {
