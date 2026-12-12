@@ -61,14 +61,12 @@ const witness = (tag: string, path: string, withAlive: boolean): LiveDynamicDeni
     status: 403,
     responseJson: { error: 'forbidden' },
   }),
-  ...(withAlive
-    ? {
-        memberAliveExchange: rec(`${tag}-alive`, 'member', {
-          pathAndQuery: '/api/me',
-          responseJson: { userId: 'u_member_7' },
-        }),
-      }
-    : {}),
+  memberAliveExchange: withAlive
+    ? rec(`${tag}-alive`, 'member', {
+        pathAndQuery: '/api/me',
+        responseJson: { userId: 'u_member_7' },
+      })
+    : null,
   memberCustody: ['u_member_7'],
   attestedAuthHeaders: [],
   aliveSameGeneration: true,
