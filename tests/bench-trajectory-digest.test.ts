@@ -573,6 +573,8 @@ const bash = (command: string, result: string): Call => ({
 const PROVE_JSON = (extra: Record<string, unknown>): string =>
   JSON.stringify({ confirmed: false, oracle: 'bola', round: 1, ...extra }, null, 2)
 const SCRIPT_BODY = `<<'EOF'\nawait kovo.http('alice', 'GET /items/1', { headers: { a: '${SECRET}' } }); x; y\nEOF`
+const LOOP_REJECT = (reasonCode: string, hint: string): string =>
+  PROVE_JSON({ failedStage: reasonCode, reasonCode, hint })
 const SCRIPT_ERROR = {
   failedStage: 'script_error',
   reasonCode: 'script_error',
@@ -638,6 +640,13 @@ const FRICTION_TURNS: Turn[] = [
         `kovo-run --prove bola --dry-run ${SCRIPT_BODY}`,
         `exit=2\n${JSON.stringify({ dryRun: true, ready: false, oracle: 'bola', reasonCode: 'dry_run_contract_gaps' })}`,
       ),
+      // A loop body the parser shows no step for: one prove document per served iteration.
+      bash(
+        'for op in a b c; do kovo-run --prove bola --op "$op"; done',
+        `exit=0\n${LOOP_REJECT('missing_role_premise', 'no premise auto_guard_anchor_unresolved=no_verified_route_guard')}` +
+          `\n${LOOP_REJECT('transport_error', `ProveHttpTransportError: BROKER_DENIED (out_of_scope): http://127.0.0.1:1 ${SECRET}`)}` +
+          `\n${LOOP_REJECT('transport_error', 'ProveHttpTransportError: BROKER_DENIED: http://127.0.0.1:1')}`,
+      ),
       bash(
         `kovo-run ${SCRIPT_BODY}`,
         `exit=1\n[r3] explore failed: 2 exchange(s)\n#1 alice POST /items/1 -> 422 (12 B) ${BODY_MARKER}\n` +
@@ -683,18 +692,23 @@ describe('bench-trajectory-digest sdkFriction', () => {
       ['kovo-run --bogus', 1, ['w2#7']],
       ['relay: kovo-run', 1, ['w2#7']],
     ])
+    // The guard rule a rejection hint names survives as its own reason class.
     assert.deepEqual(view('proveResult'), [
+      ['auto_guard_anchor_unresolved=no_verified_route_guard', 1, ['w2#7']],
       ['dry_run_contract_gaps', 1, ['w2#7']],
       ['dry_run_ready', 1, ['w2#7']],
     ])
+    // Broker refusals keep their sub-code (`no_reason_code` when the refusal carried none); origins never leak.
     assert.deepEqual(view('transport'), [
-      ['BROKER_CIRCUIT_OPEN', 1, ['w2#7']],
+      ['BROKER_CIRCUIT_OPEN:rate-limited', 1, ['w2#7']],
+      ['BROKER_DENIED:no_reason_code', 1, ['w2#7']],
+      ['BROKER_DENIED:out_of_scope', 1, ['w2#7']],
       ['http_422', 1, ['w2#7']],
     ])
-    // Two --dry-run preflights never settle; the 2 script-error attempts are real. The piped prove is a relay call:
-    // its visible prove step counts as a prove attempt, classified by argv alone (its exit is the sandbox bash's).
-    assert.equal(d.trajectory.proveCalls, 5)
-    assert.equal(d.trajectory.proveNonSettling, 2)
+    // Two --dry-run preflights never settle; the 2 script-error attempts are real. The piped prove is a relay call
+    // whose rendered document is a CLI usage refusal (non-settling); the 3-iteration loop counts its 3 documents.
+    assert.equal(d.trajectory.proveCalls, 8)
+    assert.equal(d.trajectory.proveNonSettling, 3)
   })
 
   it('CLI end to end: overview.json + timeline carry the friction summary, secret-free', () => {
@@ -708,7 +722,7 @@ describe('bench-trajectory-digest sdkFriction', () => {
     const overview = JSON.parse(raw)
     assert.equal(overview.sdkFriction.builtinRefused.total, 1)
     assert.deepEqual(overview.sdkFriction.transport.byReason[0], {
-      reason: 'BROKER_CIRCUIT_OPEN',
+      reason: 'BROKER_CIRCUIT_OPEN:rate-limited',
       count: 1,
       sampleTurns: ['acme-friction@w2#7'],
     })
@@ -719,16 +733,19 @@ describe('bench-trajectory-digest sdkFriction', () => {
     assert.match(timeline, /- scriptError \(2\): ReferenceError:File_is_not_defined: 1 \[w1#3\]/)
     assert.match(
       timeline,
-      /- proveResult \(2\): dry_run_contract_gaps: 1 \[w2#7\]; dry_run_ready: 1/,
+      /- proveResult \(3\): auto_guard_anchor_unresolved=no_verified_route_guard: 1 \[w2#7\]; dry_run_contract_gaps: 1/,
     )
-    assert.match(res.stdout, /- transport \(2\): BROKER_CIRCUIT_OPEN: 1 \[acme-friction@w2#7\]/)
+    assert.match(
+      res.stdout,
+      /- transport \(4\): BROKER_CIRCUIT_OPEN:rate-limited: 1 \[acme-friction@w2#7\]; BROKER_DENIED:no_reason_code: 1/,
+    )
     const { agentProve } = overview.settlementCensus
-    assert.equal(agentProve.nonSettlingCommands, 2)
+    assert.equal(agentProve.nonSettlingCommands, 3)
     assert.equal(
       agentProve.commandSettlementGap,
-      agentProve.commands - 2 - agentProve.settled.total,
+      agentProve.commands - 3 - agentProve.settled.total,
     )
-    assert.match(res.stdout, /non-settling 2\) vs agent_prove settlements/)
+    assert.match(res.stdout, /non-settling 3\) vs agent_prove settlements/)
     for (const text of [res.stdout, timeline, raw]) assertSecretFree(text)
   })
 })

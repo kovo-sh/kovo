@@ -10,8 +10,10 @@
  *   - `sandboxApiMisuse` / `invalidArgs`: `sandbox_api_misuse` keyed by the `kovo.*` API + `kovo-run` command shape;
  *     `invalid_args`, `kovo-run` usage errors and the `bash` tool's `invalid_args` keyed by command shape;
  *   - `proveResult`: `--prove` results the digest could not read as a verdict (`prove_result_unparsed`, filtered,
- *     refused, host error, missing) and `--dry-run` outcomes (`dry_run_ready` vs `dry_run_contract_gaps`);
- *   - `transport`: the host's closed broker refusal codes (`SEAM_BROKER_REFUSAL_CODES`) and `http_<status>` of every
+ *     refused, host error, missing), `--dry-run` outcomes (`dry_run_ready` vs `dry_run_contract_gaps`) and the guard
+ *     rule a rejection's host hint names (`<reasonCode> auto_guard_anchor_unresolved=<reason>`, `guard_anchor_fallthrough`);
+ *   - `transport`: the host's closed broker refusal codes (`SEAM_BROKER_REFUSAL_CODES`) with the refusal's sub-code
+ *     (`BROKER_DENIED:<reasonCode>`, `:no_reason_code` when the refusal carried none) and `http_<status>` of every
  *     4xx / 5xx exchange row the host rendered (explore table rows, `--prove` trace rows).
  * The digest adds `failedRuns` (the `v9.option7.failed` stop reason per run) to the overview aggregate.
  */
@@ -244,7 +246,33 @@ const UNREAD_PROVE_CODES: ReadonlySet<unknown> = new Set([
   'dry_run_ready',
   'dry_run_contract_gaps',
 ])
-const BROKER_CODE_RES = SEAM_BROKER_REFUSAL_CODES.map(c => [c, new RegExp(`\\b${c}\\b`)] as const)
+/** A broker refusal as the bridge renders it (`SeamBrokerRefusal`): `<CODE> (<reasonCode>): <origin>`, sub-code optional. */
+const BROKER_REFUSAL_RES = SEAM_BROKER_REFUSAL_CODES.map(
+  c => [c, new RegExp(`\\b${c}\\b(?: \\(([^()\\s]{1,64})\\))?`, 'g')] as const,
+)
+/** Sub-code of a broker refusal rendered without one (the refusal itself carried no `reasonCode`). */
+const NO_REASON_CODE = 'no_reason_code'
+/** Rbac settlement hint suffixes naming the guard rule that fired (`prove-rbac-settlement.ts`). */
+const GUARD_ANCHOR_NOTE_RE = /\b(auto_guard_anchor_unresolved|guard_anchor_fallthrough)=([\w.:-]+)/g
+
+/** `<CODE>:<sub-code>` of every broker refusal in a body (distinct: one per body, like every other reason). */
+function brokerRefusalReasons(body: string, code: Code): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const [refusal, re] of BROKER_REFUSAL_RES)
+    for (const m of body.matchAll(re))
+      out.add(`${refusal}:${m[1] === undefined ? NO_REASON_CODE : (code(m[1]) ?? 'redacted')}`)
+  return out
+}
+
+/** `[<reasonCode> ]<note>=<reason>` of every guard-anchor hint suffix in a body (the reject code when one is known). */
+function guardAnchorReasons(body: string, reasonCode: unknown, code: Code): ReadonlySet<string> {
+  const prefix =
+    reasonCode === null || reasonCode === undefined ? '' : `${code(reasonCode) ?? 'redacted'} `
+  const out = new Set<string>()
+  for (const m of body.matchAll(GUARD_ANCHOR_NOTE_RE))
+    out.add(`${prefix}${m[1]}=${code(m[2]) ?? 'redacted'}`)
+  return out
+}
 
 function parseObject(raw: string): Row | null {
   try {
@@ -308,8 +336,14 @@ export function createSdkFrictionCollector(code: Code): {
         else if (errorClass === 'script_error') scriptError(text!, shape, c.turnId)
       }
     }
-    for (const [brokerCode, re] of BROKER_CODE_RES)
-      if (re.test(body)) bump(b.transport, brokerCode, c.turnId)
+    const rejectCode = json
+      ? json.reasonCode
+      : c.kovoRun?.kind === 'prove'
+        ? c.kovoRun.reasonCode
+        : null
+    for (const reason of guardAnchorReasons(body, rejectCode, code))
+      bump(b.proveResult, reason, c.turnId)
+    for (const reason of brokerRefusalReasons(body, code)) bump(b.transport, reason, c.turnId)
     for (const m of body.matchAll(EXCHANGE_STATUS_RE))
       if (Number(m[1]) >= 400) bump(b.transport, `http_${m[1]}`, c.turnId)
   }
