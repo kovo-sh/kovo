@@ -48,6 +48,17 @@ Order: **(1)** Codex `--model sol` (`gpt-6.2-sol`, effort `high`, `service_tier=
 - **`high`** (mandatory for **all Opus codebase audits & read-only research fan-outs**, soundness, and open-ended reasoning — never `medium` or `low`): 8–16 lens audits, bug-hunt, shift-left, handle-teardown, 5-seat `council-plan` seats, unknown root-cause forensics/autopsies, R3-05 kernel changes (`--allow-kernel` / `--kernel-review`), `--mode review`, core concurrency/auth-custody design.
 - **Auto-escalation safety net:** if a `medium` job fails its gate or preflight, `kovo-dispatch` automatically escalates its next `AUTO_REPAIR` attempt to `--effort high`.
 
+## Priority lanes (P0–P3)
+
+| Lane              | Use for                                      | Merge value                                       |
+| :---------------- | :------------------------------------------- | :------------------------------------------------ |
+| **P0** `critical` | live clean-twin false positive or red `main` | `--merge-priority critical` (DAG `mergePriority`) |
+| **P1** `high`     | approved councils, cutovers, infra unblocks  | `normal` until `high` lands                       |
+| **P2** `normal`   | reactive benchmark / OSS-finder recall packs | `normal` (default)                                |
+| **P3** `low`      | background bug-hunt / hygiene                | `normal` until `low` lands                        |
+
+Higher lanes run first; never pause lower-lane intake. The reserved council kernel lane ([`parallelism-and-merging.md`](parallelism-and-merging.md) #7) still applies.
+
 ## Guardrails & non-escalations
 
 - **No pre-routing or shortcuts:** never pass `--tier security-adjacent` up front, never pass `--auto-fallback opencode` in room sessions (strictly for headless CI/cron without `swarm`), and never call `claude -p` directly or pass `--fallback-model`. Room/coordinator Claude dispatches always go through `scripts/kovo-dispatch.mjs` (reserve `dispatch-worker.mjs` / `run-batch.mjs` for non-Claude jobs or debugging).
