@@ -177,13 +177,13 @@ export function useLimitArtifactInput(
           [2000, 2050],
         ),
         TS,
-        validate('rs1', 7, TS, 200, [2200, 2210]),
+        validate('rs1', 8, TS, 200, [2200, 2210]),
       ),
       arm(mint('s2', 6, 409, { error: 'used' }, [2100, 2150]), null),
     ],
     afterReadback: null,
   }
-  const fc = validate('fc', 8, FORGED, opts.forgedStatus ?? 404, [3000, 3010])
+  const fc = validate('fc', 7, FORGED, opts.forgedStatus ?? 404, [2160, 2170])
   return {
     invariant: 'count_exceeds_serial',
     allowedLimit: 1,
@@ -427,35 +427,38 @@ describe('mixed_op_race mutually_exclusive_ops (@kernel)', () => {
   })
 })
 
-const CORPUS = join(
-  import.meta.dirname,
-  'parity',
-  'corpus',
+// Author pins + independent R3-05 review pins (out-of-state forged redemption controls).
+const CORPORA = [
   'r305-c56-mixed-race-last-writer-wins-and-unredeemed-id-fp.json',
-)
+  'r305-c56-mixed-race-out-of-state-forged-control-fp.json',
+].map(f => join(import.meta.dirname, 'parity', 'corpus', f))
 describe('mixed_op_race R3-05 corpus pins (@kernel)', () => {
   it('every FP pin rejects with its pinned rejectedBy and every clean twin confirms', () => {
-    const c = JSON.parse(readFileSync(CORPUS, 'utf8')) as {
-      side: string
-      expected: { confirmed: boolean }
-      c13Pins: {
-        id: string
-        side: 'tp' | 'fp'
-        oracle: string
-        expectedRejectedBy?: string
-        input: unknown
-      }[]
-    }
-    assert.equal(c.side, 'fp')
-    assert.equal(c.expected.confirmed, false)
-    assert.ok(
-      c.c13Pins.some(p => p.side === 'tp') && c.c13Pins.filter(p => p.side === 'fp').length >= 2,
-    )
-    for (const p of c.c13Pins) {
-      assert.equal(p.oracle, 'mixed_op_race', p.id)
-      const v = evaluateProtocolStateOracle(p as never)
-      if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
-    }
+    for (const corpus of CORPORA) assertCorpusPins(corpus)
   })
 })
+
+function assertCorpusPins(corpus: string): void {
+  const c = JSON.parse(readFileSync(corpus, 'utf8')) as {
+    side: string
+    expected: { confirmed: boolean }
+    c13Pins: {
+      id: string
+      side: 'tp' | 'fp'
+      oracle: string
+      expectedRejectedBy?: string
+      input: unknown
+    }[]
+  }
+  assert.equal(c.side, 'fp')
+  assert.equal(c.expected.confirmed, false)
+  assert.ok(
+    c.c13Pins.some(p => p.side === 'tp') && c.c13Pins.filter(p => p.side === 'fp').length >= 2,
+  )
+  for (const p of c.c13Pins) {
+    assert.equal(p.oracle, 'mixed_op_race', p.id)
+    const v = evaluateProtocolStateOracle(p as never)
+    if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+  }
+}

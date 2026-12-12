@@ -41,6 +41,9 @@ Targets concurrent use-limit / set-once / renew-vs-consume classes (`INF-01/02/0
       carries a host-minted artifact that was never issued, and it must be refused (401, 403, 404/410, 4xx refusal, or
       a 2xx failure envelope; never 429, 5xx, or a redirect).
     - Volatile request ids and timestamps cannot pass, because their redemption is refused.
+    - R3-05 review: each forged control shares the fresh state of an accepted twin redemption. It follows that run's
+      arms and precedes the redemption, so a refusal recorded before the state was provisioned, or after a
+      redemption consumed a use limit, never certifies an open redeemer (`redemption_unbound`).
 - **`count_exceeds_serial`:**
   - the existing `twin_size_mismatch` and `twin_request_mismatch` checks still apply (twin identity is modulo
     canaries);

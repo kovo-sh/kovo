@@ -322,6 +322,20 @@ function armEffects(
     if (red === null || !twins.has(red)) return 'redemption_unbound'
     out.set(a, H.isAccepted(a.redemption) ? v : null)
   }
+  // R3-05: each forged refusal shares the fresh state of an accepted twin redemption: after that run's arms (state
+  // provisioned) and before the redemption (no consumed limit), so out-of-state 401/404s never certify a redeemer.
+  for (const f of forged) {
+    const [fx, key] = [f.exchange, H.requestTextModulo(f.exchange, H.cleanStr(f.forgedArtifact))]
+    const inState = (v: RunView, a: MixedRaceArm): boolean => {
+      const [r, xs] = [a.redemption, v.arms.map(x => x.exchange)]
+      if (!r || out.get(a) == null || H.requestTextModulo(r, H.cleanStr(a.witnessValue)) !== key)
+        return false
+      const afterArms =
+        fx.seq > Math.max(...xs.map(x => x.seq)) && (fx.startedAtMs as number) >= t1(xs)
+      return afterArms && r.seq > fx.seq && (r.startedAtMs as number) >= (fx.endedAtMs as number)
+    }
+    if (!timed(fx) || !views.some(v => v.arms.some(a => inState(v, a)))) return 'redemption_unbound'
+  }
   return out
 }
 
