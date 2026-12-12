@@ -38,7 +38,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
-import type { HostOrderFields } from './prove-host-order.ts'
+import { PRE_ROUND_HOST_ORDER, afterPreRound, type HostOrderFields } from './prove-host-order.ts'
 import { isHttp2xx, stepOf } from './prove-request-targets.ts'
 import { rolesInvertedDiagnostic } from './prove-rbac-role-rank.ts'
 import type {
@@ -597,6 +597,8 @@ export async function settleProveIntraTenantRbac(
           actorTenant: pInfo.tenant,
           actorRole: pInfo.role,
           credentialFingerprint: inj.persona ? deps.credentialFingerprintOf(inj.persona) : null,
+          // BH83: stamped before every round hop, else the kernel counts an unstamped committed write in-window.
+          ...PRE_ROUND_HOST_ORDER,
         })
       }
     }
@@ -611,7 +613,7 @@ export async function settleProveIntraTenantRbac(
   if (auto?.kind === 'bound') premise = auto.premise
   const toKernel = (ex: RecordedProveExchange) => ({
     ...toRbacExchange(ex, extraTranscript.length),
-    ...deps.hostOrder(ex.exchangeId),
+    ...afterPreRound(deps.hostOrder(ex.exchangeId)),
   })
   // The field the host-recorded afterRead carries the minted marker in (never a script-supplied name).
   const readbackField =

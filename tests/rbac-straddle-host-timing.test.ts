@@ -222,8 +222,8 @@ describe('BH83 intra_tenant_rbac: completion-order straddle of the readback wind
   })
 
   it('pre-round ledger witnesses (owner read, member denial, member alive read) never count as intervening mutations', async t => {
-    // Host-recorded before the round, so the round's host order never stamps them: the kernel sees them unstamped
-    // inside a stamped window (fail closed: may overlap) but they are reads and denials, never mutations.
+    // Host-recorded before the round: one shared pre-round span that precedes every round stamp, so the kernel
+    // places them before the stamped readback window (unstamped would fail closed as may-overlap).
     const entity = '/api/projects/prj-owner-77'
     const ledger = new LiveRoleDenialLedger({
       custodyOf: k => (k === 'member' ? ['member@example.test'] : ['owner@example.test']),
@@ -269,11 +269,14 @@ describe('BH83 intra_tenant_rbac: completion-order straddle of the readback wind
     assert.deepEqual(
       injected.map(x => [x.exchangeId, x.method, x.status, x.sentOrder, x.doneOrder]),
       [
-        ['w-own', 'GET', 200, undefined, undefined],
-        ['w-mem', 'GET', 403, undefined, undefined],
-        ['w-alive', 'GET', 200, undefined, undefined],
+        ['w-own', 'GET', 200, 0, 1],
+        ['w-mem', 'GET', 403, 0, 1],
+        ['w-alive', 'GET', 200, 0, 1],
       ],
     )
+    // The round's own stamps shift past the pre-round span (round ticks start at 1).
+    const own = (input?.transcript ?? []).find(x => x.exchangeId === 'priv')
+    assert.deepEqual([own?.sentOrder, own?.doneOrder], [1, 11])
   })
 })
 

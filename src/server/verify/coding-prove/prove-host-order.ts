@@ -50,3 +50,15 @@ export function recordHostOrder(
 /** The round's stamps for `exchangeId` (unstamped when this round's host never dispatched it). */
 export const roundHostOrder = (state: RoundState, exchangeId: string): HostOrderFields =>
   ORDER_OF_ROUND.get(state)?.byId.get(exchangeId) ?? UNSTAMPED
+
+/**
+ * Pre-round ledger witnesses (host-recorded before this round; foreign hops during it are the origin quiesce gate's):
+ * one shared span, so they never order among themselves, that precedes every {@link afterPreRound}-shifted stamp.
+ */
+export const PRE_ROUND_HOST_ORDER: HostOrderFields = Object.freeze({ sentOrder: 0, doneOrder: 1 })
+
+/** A round stamp shifted past {@link PRE_ROUND_HOST_ORDER} (round ticks start at 1; unstamped stays unstamped). */
+export const afterPreRound = (o: HostOrderFields): HostOrderFields =>
+  o.sentOrder === null || o.doneOrder === null
+    ? UNSTAMPED
+    : Object.freeze({ sentOrder: o.sentOrder + 1, doneOrder: o.doneOrder + 1 })
