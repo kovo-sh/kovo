@@ -282,7 +282,8 @@ describe('kovo-dispatch real process: --target-branch sync + --audit-branch mirr
     const both = run(['--mode', 'review', '--audit-branch', 'main', '--target-mirror', repo])
     assert.equal(both.status, 2, both.stderr)
     assert.match(both.stderr, /auditBranch cannot be combined with targetMirror/)
-    const plan = run(['--mode', 'review', '--audit-branch', 'main'])
+    // Explicit auto pool: CI / KOVO_POOL_OFF=1 default to `local`, which (by design) reports no pin reason.
+    const plan = run(['--mode', 'review', '--audit-branch', 'main', '--pool', 'auto'])
     assert.equal(plan.status, 0, plan.stderr)
     const job = (JSON.parse(plan.stdout) as { jobs: Array<Record<string, any>> }).jobs[0]
     assert.equal(job.auditBranch, 'main')
