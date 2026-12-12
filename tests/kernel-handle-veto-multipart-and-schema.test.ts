@@ -165,7 +165,7 @@ describe('handle veto: shared file bytes and principal_b schema keys are not iss
   })
 
   it('a principal_b download served as a binary file media type is stored file bytes', () => {
-    for (const ct of ['application/pdf', 'application/octet-stream', 'image/png']) {
+    for (const ct of ['application/pdf', 'image/png']) {
       const dl = ex('owner_dl', 2, 'owner_b', {
         path: `${DOC_PATH}/attachments/att_1`,
         responseHeaders: { 'content-type': ct },
@@ -247,6 +247,16 @@ describe('handle veto: real principal_b-issued handles in any carrier still veto
       responseJson: { workspace: { code: 'shr9Kq2xT7mW' } },
     })
     vetoes('JSON body under a binary label', [mislabeled, jsonHop(3, { token: 'shr9Kq2xT7mW' })])
+    // R3-05 review: the untyped `application/octet-stream` fallback declares no file format; a plain-text body under it stays issued.
+    const untyped = ex('owner_txt', 2, 'owner_b', {
+      path: '/api/files/att_7/content',
+      responseHeaders: { 'content-type': 'application/octet-stream' },
+      responseBody: 'workspace code: shr9Kq2xT7mW\n',
+    })
+    vetoes('text body under application/octet-stream', [
+      untyped,
+      jsonHop(3, { token: 'shr9Kq2xT7mW' }),
+    ])
   })
 
   it('a key principal_b never sent (an issued handle redeemed as a JSON key) still vetoes beside schema keys', () => {

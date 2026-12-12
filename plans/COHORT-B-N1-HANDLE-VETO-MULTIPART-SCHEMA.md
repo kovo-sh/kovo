@@ -21,8 +21,9 @@ distilled v4 `go-equal-rank-peer-write`.
   `multipart/form-data` envelope with at least one file part, the issuer text is the decoded envelope re-joined
   WITHOUT delimiter lines or file-part bytes. The preamble, every part header (names, filenames), every non-file part
   body and the epilogue stay. Decoded args, an undecodable envelope or a body-inferred boundary strip nothing.
-- Issuer plane only (`respToks(..., issuer)`): a response whose single declared media type is `application/pdf`,
-  `application/octet-stream`, or a non-`+xml` image / audio / video / font type contributes no body tokens. Its header
+- Issuer plane only (`respToks(..., issuer)`): a response whose single declared media type is `application/pdf` or a
+  non-`+xml` image / audio / video / font type contributes no body tokens. The untyped `application/octet-stream` fallback
+  stays issued (R3-05 review pin `r305-handle-veto-octet-stream-text-invite-fp`: a plain-text invite file downloaded under it). Its header
   values (for example the `Content-Disposition` filename) stay issued. SVG and other `+xml` types stay text, and a body
   that parsed as JSON stays issued under any label.
 - Key plane only (`schemaKeys`): body keys (`bodyPlanes(f)[1]`) that a principal_b-side WRITE sent are skipped from `k`.

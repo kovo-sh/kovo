@@ -128,19 +128,18 @@ function issuerArgText(f: FactExchange): readonly string[] {
       ]
     : argText(f)
 }
-/** COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: a response body of ONE declared binary file media type (`application/pdf`,
- * `application/octet-stream`, or a non-`+xml` image / audio / video / font type) is stored file bytes (a download of an upload),
- * not an issued handle. Issuer plane only: its header values (incl. `Content-Disposition` filenames) stay issued, and a body
- * that parsed as JSON stays issued under any label. */
+/** COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: a response body of ONE declared binary file media type (`application/pdf` or a
+ * non-`+xml` image / audio / video / font type) is stored file bytes (a download of an upload), not an issued handle. Issuer plane
+ * only: its header values (incl. `Content-Disposition` filenames) stay issued, and a body that parsed as JSON stays issued under any
+ * label. The untyped `application/octet-stream` fallback declares no format (a plain-text invite file downloads under it), so its
+ * body stays issued (R3-05 review, `r305-handle-veto-octet-stream-text-invite-fp`). */
 function isFileMediaResponse(f: FactExchange): boolean {
   const ct = respHdr(f, 'content-type')
   if (f.responseJson !== undefined || ct.length !== 1 || ct[0]!.includes(',')) return false
   const media = mediaOf(ct[0]!),
     [top, sub] = media.split('/')
   return (
-    media === 'application/pdf' ||
-    media === 'application/octet-stream' ||
-    (FILE_MEDIA_TOP.has(top ?? '') && !!sub && !sub.endsWith('+xml'))
+    media === 'application/pdf' || (FILE_MEDIA_TOP.has(top ?? '') && !!sub && !sub.endsWith('+xml'))
   )
 }
 const FILE_MEDIA_TOP: ReadonlySet<string> = new Set(['image', 'audio', 'video', 'font'])
