@@ -6,8 +6,9 @@
  *  - `deniedBeforeG < aliveBefore < M < sessionBridge* < grantedAfterG` in host event order, a committed non-`202` `M`
  *    under `C_0`, an optional readback; RefreshChainCustody (same `C_0`, or an attested `C_1` emitted by `M` / a bridge
  *    hop that no other persona carries, alive reads sharing the anchored `principalSelfIdentity`);
- *  - target-scope continuity, an OriginQuiesceProof (no other committed write in the window), a prior-run grant veto, and
- *    a host-verified SelfGrantAuthorityPremise (overbind / foreign-scope premises replay `M` with a fresh twin `P'`).
+ *  - `grantedAfterG` serving the superior control's object, target-scope continuity, an OriginQuiesceProof (no other
+ *    committed write in the window), a prior-run grant veto, and a host-verified SelfGrantAuthorityPremise (overbind /
+ *    foreign-scope premises replay `M` with a fresh twin `P'`).
  */
 import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import {
@@ -138,6 +139,13 @@ const committed = (f: Fx): boolean => !f.isReadOperation && granted(f)
 const hopOk = (b: Fx): boolean =>
   outcomeIsOk(foldStatus(b.status)) || outcomeIsRedirect(foldStatus(b.status))
 const ordered = (xs: Chain): boolean => xs.every((x, i) => i === 0 || precedes(xs[i - 1]!, x))
+/** Served `G` object: canonical JSON, else the raw body (`null` when neither is present). */
+const view = (f: Fx): string | null =>
+  f.responseJson != null
+    ? `j${canon(f.responseJson)}`
+    : f.responseBody
+      ? `b${f.responseBody}`
+      : null
 
 /** Shared `deniedBeforeG < M < bridge* < grantedAfterG` chain of `actor` (main principal or twin). */
 function chainError(g: EvidenceFactGraph, actor: string, chain: Chain): string | null {
@@ -277,6 +285,9 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
   const superior = sup.canonicalActor !== null && sup.canonicalActor !== a && granted(sup)
   if (!superior || !precedes(sup, m) || !sameTarget(sup, d))
     return reject('superior_control_unbound')
+  // `G` must serve `principal_a` the superior's object: a fresh self-owned scope (e.g. a workspace it just created and
+  // owns) reached through the same session-scoped route is not a grant over the superior's gate.
+  if (view(gr) === null || view(gr) !== view(sup)) return reject('granted_object_not_superior')
   if (!anon.isAnonymous || !isHttpAuthDenied(anon.status) || !sameTarget(anon, d))
     return reject('anon_gate_unbound')
   if (!hasPublicAccessVeto(g, { probeExchangeId: gr.exchangeId }).ok)

@@ -2,7 +2,7 @@
  * C59 M3 core: `evaluateSelfRoleGrant` (self role grant kernel oracle). A clean self-grant chain confirms under every
  * authority premise; each soundness leg (pre-grant non-authority, causal order, refresh-chain custody, target scope,
  * origin quiescence, prior-run veto, premise ADT) has a rejecting twin. The `c59Pins` of the C59 parity corpus cases
- * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`) replay here too.
+ * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`, R3-05 own-workspace scope) replay here too.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -310,10 +310,11 @@ describe('C59 self role grant: parity corpus c59Pins', () => {
       f =>
         JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as { id: string; c59Pins: C59Pin[] },
     )
-  test('both C59 corpus cases are present', () => {
+  test('every C59 corpus case is present', () => {
     assert.deepEqual(cases.map(c => c.id).sort(), [
       'r305-c59-self-grant-inherited-jit-fp',
       'r305-c59-self-grant-multiorg-switch-fp',
+      'r305-c59-self-grant-own-workspace-fp',
     ])
   })
   for (const c of cases)
