@@ -164,6 +164,11 @@ const SQL_BREAKOUT_CAST_TYPE_RE = /^[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_
 const SQL_BREAKOUT_CAST_SUFFIX_RE = /::[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*$/
 const SQL_BREAKOUT_COMMENT_TAIL_RE = /^(?:|-- ?|#|\/\*)$/
 const HOST_PAIR_OPERAND_RE = /^[1-9][0-9]{3}$/
+const STYLE_QUOTE: Readonly<Record<BooleanPairStyle, string>> = {
+  numeric: '',
+  single_quote: "'",
+  double_quote: '"',
+}
 const STANDALONE_EMPTY_BASE_PRED_RE =
   /^\s*(?:['")]*\s*(?:AND|OR|&&|\|\|)\s*)?(?:NOT\s+)?\(?\s*(?:\d+\s*(?:==|=|!=|<>)\s*\d+(?:\s*[+-]\s*\d+)?|['"][^'"]*['"]\s*(?:==|=|!=|<>)\s*['"][^'"]*['"]?|(?:TRUE|FALSE))\s*\)?\s*(?:--[^\r\n]*|#[^\r\n]*|\/\*[\s\S]*?\*\/)?\s*$/i
 const XML_TAG_RE = /^[a-z_][\w:.-]*$/
@@ -234,13 +239,16 @@ function resolveSqlBooleanBreakout(
   const castType = rawCast ?? ''
   const needsComment = style !== 'numeric' || castType !== '' || closeParens !== ''
   const commentTail = rawComment ?? (needsComment ? '--' : '')
+  const quote = STYLE_QUOTE[style]
+  // Comment-free quoted frame = quote-balanced (the query's own closing quote ends the last operand); a closed paren
+  // could never rebalance without a comment, so that combination fails closed.
   if (
     !SQL_BREAKOUT_CLOSE_PARENS_RE.test(closeParens) ||
     (castType !== '' && !SQL_BREAKOUT_CAST_TYPE_RE.test(castType)) ||
-    !SQL_BREAKOUT_COMMENT_TAIL_RE.test(commentTail)
+    !SQL_BREAKOUT_COMMENT_TAIL_RE.test(commentTail) ||
+    (quote !== '' && commentTail === '' && closeParens !== '')
   )
     return null
-  const quote = style === 'single_quote' ? "'" : style === 'double_quote' ? '"' : ''
   const framing = `${quote}${castType ? `::${castType}` : ''}${closeParens}`
   return { closeParens, castType, commentTail, framing }
 }
@@ -322,24 +330,31 @@ export function buildBooleanPairChallengeBase(
 interface HostPairFrame {
   readonly lead: string
   readonly quote: string
+  /** Closing quote of the last operand; `''` in a quote-balanced frame (the query's trailing quote closes it). */
+  readonly close: string
   readonly tail: string
 }
 
-/** Breakout: framing / bare operands / comment tail; quoted: `' AND 'a'='b' AND 'c'='d'--`; numeric: ` AND a=b AND c=d`. */
+/**
+ * Breakout: framing / bare operands / comment tail; quoted: `' AND 'a'='b' AND 'c'='d'--`; numeric: ` AND a=b AND c=d`;
+ * quoted breakout with `commentTail: ''` (quote-balanced, comment-free): `'[::cast] AND 'a'='b' AND 'c'='d`.
+ */
 function hostPairFrame(
   style: BooleanPairStyle | undefined,
   breakout: NormalizedSqlBooleanBreakout | null,
 ): HostPairFrame | null {
-  if (breakout) return { lead: breakout.framing, quote: '', tail: breakout.commentTail }
-  if (style === 'numeric') return { lead: '', quote: '', tail: '' }
-  const q = style === 'single_quote' ? "'" : style === 'double_quote' ? '"' : null
-  return q === null ? null : { lead: q, quote: q, tail: '--' }
+  if (style !== 'numeric' && style !== 'single_quote' && style !== 'double_quote') return null
+  const q = STYLE_QUOTE[style]
+  if (breakout && q && !breakout.commentTail)
+    return { lead: breakout.framing, quote: q, close: '', tail: '' }
+  if (breakout) return { lead: breakout.framing, quote: '', close: '', tail: breakout.commentTail }
+  return { lead: q, quote: q, close: q, tail: q ? '--' : '' }
 }
 
 type HostPairOperands = readonly [string, string, string, string]
 const hostPairSuffix = (f: HostPairFrame, [w, x, y, z]: HostPairOperands): string => {
   const q = f.quote
-  return `${f.lead} AND ${q}${w}${q}=${q}${x}${q} AND ${q}${y}${q}=${q}${z}${q}${f.tail}`
+  return `${f.lead} AND ${q}${w}${q}=${q}${x}${q} AND ${q}${y}${q}=${q}${z}${f.close}${f.tail}`
 }
 
 /**
@@ -360,7 +375,7 @@ export function verifyHostBooleanPairShape(
   if (!frame || (pair.sqlBreakout !== undefined && !breakout) || !pair.baseValue.trim()) return bad
   const q = frame.quote
   const head = `${pair.baseValue}${frame.lead} AND ${q}`
-  const foot = `${q}${frame.tail}`
+  const foot = `${frame.close}${frame.tail}`
   const t = pair.trueValue
   if (!t.startsWith(head) || !t.endsWith(foot) || t.length < head.length + foot.length) return bad
   const conj = t.slice(head.length, t.length - foot.length).split(`${q} AND ${q}`)
