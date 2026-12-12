@@ -62,6 +62,13 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# Every child runs under this `node` (process.execPath): upgrade an off-pin node to the mise.toml-pinned install, then
+# any remaining mismatch fails closed with NODE_RUNTIME_MISMATCH (exit 78), never as a test FAIL; a host without the
+# pinned install prints one NODE_RUNTIME_PIN_UNENFORCED line (scripts/lib/node-runtime-pin.mts).
+# shellcheck source=lib/prefer-mise-node.sh
+. scripts/lib/prefer-mise-node.sh
+prefer_mise_node
+node scripts/lib/node-runtime-pin.mts || exit $?
 
 QUARANTINE_PATH=""
 SUITES_ONLY=0
