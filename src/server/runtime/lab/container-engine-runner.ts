@@ -77,8 +77,13 @@ export async function runEngineArgv(
   })
   const stdoutChunks: Buffer[] = []
   const stderrChunks: Buffer[] = []
+  // `logs` replays the container's stderr on the CLI's stderr: it is payload, merged in arrival order (`2>&1`).
+  const stderrIsPayload = verb === 'logs'
   child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
-  child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderrChunks.push(chunk)
+    if (stderrIsPayload) stdoutChunks.push(chunk)
+  })
   return await new Promise<string>((resolvePromise, reject) => {
     if (signal) teardown.use(addAbortListener(signal, () => reject(signal.reason)))
     child.once('error', reject)

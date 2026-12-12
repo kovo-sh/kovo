@@ -12,10 +12,13 @@ import type {
 import { validateLabRunId, waitForHealthCheck, writeLabProxyTarget } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { z } from 'zod'
-import { LAB_BOOT_LOG_TAIL_LINES } from '../../run-safety-budgets.ts'
+import {
+  LAB_BOOT_LOG_TAIL_LINES,
+  LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
+} from '../../run-safety-budgets.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, assertSafeLabNamedVolumeMount } from './lab-proxy-spec.ts'
-import type { LabServiceSpec } from './lab-proxy-spec.ts'
+import type { LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
 import { withLabExclusiveLease } from './lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from './lab-runner-repo-sandbox.ts'
 import type {
@@ -543,12 +546,23 @@ export async function provisionLabNamedVolumes(
   return mountArgs
 }
 
+/**
+ * Memory a lab service requests: the compose / service declaration, then `labConfig.memoryLimit`, else (primary only)
+ * the registered all-in-one default {@link LAB_PRIMARY_DEFAULT_MEMORY_BYTES}; sidecars fall to the 512m launch default.
+ */
+export function labServiceMemoryRequest(
+  service: Pick<LabServiceSpec, 'memoryLimit'>,
+  labConfig: Pick<LabConfig, 'memoryLimit'>,
+  isPrimary: boolean,
+): string | undefined {
+  const declared = service.memoryLimit ?? labConfig.memoryLimit
+  return declared ?? (isPrimary ? `${LAB_PRIMARY_DEFAULT_MEMORY_BYTES / 1024 ** 2}m` : undefined)
+}
+
 /** Physical bound on the container-state excerpt folded into a boot failure (healthcheck output can be large). */
 const LAB_EXIT_DIAGNOSTIC_BYTES = 4_096
 /** Wall-clock bound on each post-failure `docker inspect` / `docker logs` (the boot signal may already be spent). */
 const LAB_EXIT_INSPECT_TIMEOUT_MS = 5_000
-// kovo-cap: physical: exit-log lines requested from the engine (the CLI buffers the whole answer in memory).
-const LAB_EXIT_LOG_TAIL_LINES = 40
 /** Physical bound on the exit-log excerpt folded into a boot failure (the newest bytes are kept; a note marks the cut). */
 const LAB_EXIT_LOG_BYTES = 4_096
 
@@ -568,13 +582,17 @@ const labContainerStateSchema = z.object({
     .nullable()
     .optional(),
 })
+type LabContainerState = z.infer<typeof labContainerStateSchema>
 
-/** Bounded `docker logs --tail` excerpt of a failed lab container; a logs failure is reported, never swallowed. */
+/**
+ * Bounded `docker logs --tail` excerpt of a failed lab container. The engine runner merges the container's stdout AND
+ * stderr for `logs` (arrival order), so a crash trace written to stderr is never lost; a logs failure is reported.
+ */
 async function labContainerExitLogs(docker: DockerRunner, containerName: string): Promise<string> {
   let raw: string
   try {
     raw = await docker(
-      ['logs', '--tail', String(LAB_EXIT_LOG_TAIL_LINES), containerName],
+      ['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), containerName],
       AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS),
     )
   } catch (logsErr) {
@@ -583,15 +601,58 @@ async function labContainerExitLogs(docker: DockerRunner, containerName: string)
   const text = raw.trimEnd()
   if (!text) return 'logs: (empty)'
   const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= LAB_EXIT_LOG_BYTES) return `logs(tail ${LAB_EXIT_LOG_TAIL_LINES}):\n${text}`
+  if (bytes.length <= LAB_EXIT_LOG_BYTES) return `logs(tail ${LAB_BOOT_LOG_TAIL_LINES}):\n${text}`
   const tail = bytes.subarray(bytes.length - LAB_EXIT_LOG_BYTES).toString('utf8')
-  return `logs(tail ${LAB_EXIT_LOG_TAIL_LINES}, truncated: last ${LAB_EXIT_LOG_BYTES} of ${bytes.length} bytes):\n${tail}`
+  return `logs(tail ${LAB_BOOT_LOG_TAIL_LINES}, truncated: last ${LAB_EXIT_LOG_BYTES} of ${bytes.length} bytes):\n${tail}`
+}
+
+/** The container's `State`, or the inspect failure (reported, never swallowed). */
+async function inspectLabContainerState(
+  docker: DockerRunner,
+  containerName: string,
+): Promise<{ kind: 'state'; state: LabContainerState } | { kind: 'unavailable'; detail: string }> {
+  try {
+    const raw = await docker(
+      ['inspect', '--type', 'container', '--format', '{{json .State}}', containerName],
+      AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS),
+    )
+    return {
+      kind: 'state',
+      state: labContainerStateSchema.parse(JSON.parse(raw.trim()) as unknown),
+    }
+  } catch (inspectErr) {
+    const message = inspectErr instanceof Error ? inspectErr.message : String(inspectErr)
+    return { kind: 'unavailable', detail: `state unavailable: ${message}` }
+  }
+}
+
+/** Status / exit code / OOM kill / engine error / last healthcheck output, byte-bounded with a truncation marker. */
+function describeLabContainerState(state: LabContainerState): string {
+  const parts = [
+    `status=${state.Status}`,
+    `exitCode=${state.ExitCode}`,
+    `oomKilled=${state.OOMKilled}`,
+  ]
+  if (state.Error) parts.push(`error=${JSON.stringify(state.Error)}`)
+  const lastProbe = state.Health?.Log?.at(-1)
+  if (state.Health) parts.push(`health=${state.Health.Status}`)
+  if (lastProbe)
+    parts.push(
+      `lastHealthcheck(exit=${lastProbe.ExitCode})=${JSON.stringify(lastProbe.Output.trim())}`,
+    )
+  const detail = parts.join(' ')
+  const bytes = Buffer.from(detail, 'utf8')
+  if (bytes.length <= LAB_EXIT_DIAGNOSTIC_BYTES) return detail
+  return (
+    `${bytes.subarray(0, LAB_EXIT_DIAGNOSTIC_BYTES).toString('utf8')}` +
+    `… [truncated ${bytes.length - LAB_EXIT_DIAGNOSTIC_BYTES} bytes]`
+  )
 }
 
 /**
- * Rewraps a lab container boot failure with the container's `State` (status, exit code, OOM kill, engine error, last
- * healthcheck output) and a bounded `docker logs --tail` excerpt, both read BEFORE the container is removed, so an
- * early exit is never an opaque bridge-IP error. An inspect or logs failure is reported instead of being swallowed.
+ * Rewraps a lab container boot failure (an early exit or an HTTP discovery timeout of the primary) with the container's
+ * `State` and a bounded `docker logs --tail` excerpt of its stdout + stderr, both read BEFORE the container is removed,
+ * so a failure is never an opaque bridge-IP / probe error. An inspect or logs failure is reported, never swallowed.
  */
 export async function withLabContainerExitDiagnostics(
   docker: DockerRunner,
@@ -599,72 +660,41 @@ export async function withLabContainerExitDiagnostics(
   err: unknown,
 ): Promise<Error> {
   const message = err instanceof Error ? err.message : String(err)
-  let detail: string
-  try {
-    const raw = await docker(
-      ['inspect', '--type', 'container', '--format', '{{json .State}}', containerName],
-      AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS),
-    )
-    const state = labContainerStateSchema.parse(JSON.parse(raw.trim()) as unknown)
-    const parts = [
-      `status=${state.Status}`,
-      `exitCode=${state.ExitCode}`,
-      `oomKilled=${state.OOMKilled}`,
-    ]
-    if (state.Error) parts.push(`error=${JSON.stringify(state.Error)}`)
-    const lastProbe = state.Health?.Log?.at(-1)
-    if (state.Health) parts.push(`health=${state.Health.Status}`)
-    if (lastProbe)
-      parts.push(
-        `lastHealthcheck(exit=${lastProbe.ExitCode})=${JSON.stringify(lastProbe.Output.trim())}`,
-      )
-    detail = parts.join(' ')
-  } catch (inspectErr) {
-    detail = `state unavailable: ${inspectErr instanceof Error ? inspectErr.message : String(inspectErr)}`
-  }
-  const bytes = Buffer.from(detail, 'utf8')
-  if (bytes.length > LAB_EXIT_DIAGNOSTIC_BYTES) {
-    detail =
-      `${bytes.subarray(0, LAB_EXIT_DIAGNOSTIC_BYTES).toString('utf8')}` +
-      `… [truncated ${bytes.length - LAB_EXIT_DIAGNOSTIC_BYTES} bytes]`
-  }
+  const inspected = await inspectLabContainerState(docker, containerName)
+  const detail =
+    inspected.kind === 'state' ? describeLabContainerState(inspected.state) : inspected.detail
   const logs = await labContainerExitLogs(docker, containerName)
   return new Error(`${message} (lab container ${containerName}: ${detail}; ${logs})`, {
     cause: err,
   })
 }
 
-/** Last {@link LAB_EXIT_DIAGNOSTIC_BYTES} of `text` (the newest log lines matter most), with a truncation marker. */
-function tailBounded(text: string): string {
-  const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= LAB_EXIT_DIAGNOSTIC_BYTES) return text
-  const dropped = bytes.length - LAB_EXIT_DIAGNOSTIC_BYTES
-  return `[truncated ${dropped} bytes] …${bytes.subarray(dropped).toString('utf8')}`
-}
-
 /**
- * Rewraps a lab HTTP endpoint discovery timeout with the primary container's `State` ({@link
- * withLabContainerExitDiagnostics}) and its stdout log tail (`docker logs --tail`), byte-bounded, so a slow cold boot
- * or a crash loop is visible in the thrown error. A log read failure is reported in the message, never swallowed.
+ * Appends every sidecar that is no longer running (crashed, OOM-killed, exited) — its state plus a bounded stdout +
+ * stderr log tail — to a primary boot failure, so a dead DB / cache / worker is visible next to the primary's own
+ * diagnostics. A running sidecar adds nothing; a sidecar whose state cannot be read is reported as such.
  */
-export async function withLabDiscoveryTimeoutDiagnostics(
+export async function withLabSidecarExitDiagnostics(
   docker: DockerRunner,
-  containerName: string,
+  sidecarContainerNames: readonly string[],
   err: unknown,
 ): Promise<Error> {
-  const withState = await withLabContainerExitDiagnostics(docker, containerName, err)
-  let logs: string
-  try {
-    const raw = await docker(
-      ['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), containerName],
-      AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS),
+  const message = err instanceof Error ? err.message : String(err)
+  const notes: string[] = []
+  for (const containerName of sidecarContainerNames) {
+    const inspected = await inspectLabContainerState(docker, containerName)
+    if (
+      inspected.kind === 'state' &&
+      inspected.state.Status === 'running' &&
+      !inspected.state.OOMKilled
     )
-    logs = JSON.stringify(tailBounded(raw.trimEnd()))
-  } catch (logErr) {
-    logs = `unavailable: ${logErr instanceof Error ? logErr.message : String(logErr)}`
+      continue
+    const detail =
+      inspected.kind === 'state' ? describeLabContainerState(inspected.state) : inspected.detail
+    notes.push(
+      `(lab sidecar ${containerName}: ${detail}; ${await labContainerExitLogs(docker, containerName)})`,
+    )
   }
-  return new Error(
-    `${withState.message} [stdout logs --tail ${LAB_BOOT_LOG_TAIL_LINES}: ${logs}]`,
-    { cause: err },
-  )
+  if (notes.length === 0) return err instanceof Error ? err : new Error(message)
+  return new Error(`${message} ${notes.join(' ')}`, { cause: err })
 }
