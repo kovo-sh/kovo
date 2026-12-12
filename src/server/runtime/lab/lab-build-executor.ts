@@ -153,8 +153,10 @@ async function assertLabBaseImagesHaveNoOnBuild(
         `Lab base image "${ref}" is variable; its ONBUILD triggers cannot be inspected.`,
       )
     }
-    const raw = await inspectLabBaseImageOnBuild(ref, docker, signal)
-    const triggers = onBuildTriggersSchema.parse(JSON.parse(raw.trim()) as unknown) ?? []
+    const triggers = parseLabBaseImageOnBuild(
+      ref,
+      await inspectLabBaseImageOnBuild(ref, docker, signal),
+    )
     if (triggers.length > 0) {
       throw new Error(
         `Lab base image "${ref}" declares ${triggers.length} ONBUILD trigger(s); inherited triggers run outside ` +
@@ -162,6 +164,30 @@ async function assertLabBaseImagesHaveNoOnBuild(
       )
     }
   }
+}
+
+/**
+ * Decodes the `{{json .Config.OnBuild}}` inspect output. Empty or non-JSON stdout never proves the absence of
+ * triggers, so it fails closed with the base ref and the decode cause instead of a bare `SyntaxError`.
+ */
+function parseLabBaseImageOnBuild(ref: string, raw: string): readonly string[] {
+  const text = raw.trim()
+  if (text === '') {
+    throw new Error(
+      `Lab base image "${ref}" inspect returned empty .Config.OnBuild output; ONBUILD triggers cannot be ruled ` +
+        'out, so the build is refused.',
+    )
+  }
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(text)
+  } catch (err) {
+    throw new Error(
+      `Lab base image "${ref}" inspect returned undecodable .Config.OnBuild output; the build is refused.`,
+      { cause: err },
+    )
+  }
+  return onBuildTriggersSchema.parse(decoded) ?? []
 }
 
 /** `.Config.OnBuild` of the local base image; a base absent locally is pulled anonymously and then inspected. */

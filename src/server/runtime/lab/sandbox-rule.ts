@@ -48,7 +48,6 @@ export type SandboxRuleVerb =
   | 'container'
   | 'version'
   | 'info'
-  | 'logs'
 
 /**
  * `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. `worker`: a
@@ -468,10 +467,14 @@ const INSPECT = grammar(
   positionals(1, Number.POSITIVE_INFINITY, 'an object'),
 )
 
-/** Read-only log tail of one lab container (boot-failure diagnostics); a relay's forwarded traffic is never read. */
+/**
+ * Bounded, read-only log tail of one lab container (boot-failure diagnostics): `--tail <n>` is required so an
+ * unbounded log never streams into the host, and a relay's forwarded traffic is never read.
+ */
 const LOGS = grammar([['--tail', POSITIVE_INT, 'n']], true, (parsed, role, fail) => {
   if (role === 'relay') fail('forbidden_value', 'relay container logs are never read')
-  requirePositionals(parsed, fail, 1, 1, 'a container')
+  if (!parsed.values.has('--tail')) fail('missing_required', 'logs require a bounded --tail')
+  requirePositionals(parsed, fail, 1, 1, 'one container')
 })
 
 const PULL = grammar([['--quiet', BOOL, 'q']], true, positionals(1, 1, 'an image'))
@@ -488,12 +491,6 @@ const IMAGE_LOAD = grammar(
     requirePositionals(parsed, fail, 0, 0, 'no positionals')
   },
 )
-
-/** Bounded crash diagnostics: `--tail <n>` is required so an unbounded log never streams into the host. */
-const LOGS = grammar([['--tail', POSITIVE_INT, 'n']], true, (parsed, _role, fail) => {
-  if (!parsed.values.has('--tail')) fail('missing_required', 'logs require a bounded --tail')
-  requirePositionals(parsed, fail, 1, 1, 'one container')
-})
 
 /** Builds are air-gapped (`--network none`) and read a single local context directory. */
 const BUILD = grammar(
@@ -606,7 +603,6 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   pull: { kind: 'leaf', grammar: PULL },
   version: { kind: 'leaf', grammar: DIAGNOSTIC },
   info: { kind: 'leaf', grammar: DIAGNOSTIC },
-  logs: { kind: 'leaf', grammar: LOGS },
   volume: {
     kind: 'group',
     sub: new Map([

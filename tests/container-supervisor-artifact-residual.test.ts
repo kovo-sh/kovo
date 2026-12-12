@@ -185,6 +185,7 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
     const runId = 'run-boot-net-left-1'
     let createdNetwork = ''
     const docker: DockerRunner = async args => {
+      if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
       if (args[0] === 'network' && args[1] === 'create') createdNetwork = args.at(-1) ?? ''
       if (args[0] === 'run') throw new Error('fake container run failure')
       if (args[0] === 'network' && args[1] === 'rm')

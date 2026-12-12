@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { planLabImageBuild } from '../src/server/runtime/lab/lab-build-executor.ts'
-import { FORBIDDEN_ENV_KEYS, SAFE_ENV_KEY } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { isForbiddenLabEnvEntry, SAFE_ENV_KEY } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { stageSanitizedRepo } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
 import {
   LAB_BUILDKIT_SECCOMP_PROFILE_PATH,
@@ -186,6 +186,20 @@ test('ONBUILD veto: the local base image is inspected; one with inherited trigge
   const variable = await planWith(t, 'FROM library/node:${UNSET}\n', () => 'null')
   await assert.rejects(variable.result, /variable/)
   assert.equal(variable.calls.length, 0)
+
+  // Empty or undecodable inspect stdout never proves "no triggers": refused with the ref, never a bare SyntaxError.
+  const empty = await planWith(t, 'FROM acme/base:1\n', () => '')
+  await assert.rejects(empty.result, (err: unknown) => {
+    assert.ok(err instanceof Error && !(err instanceof SyntaxError))
+    assert.match(err.message, /acme\/base:1.*empty \.Config\.OnBuild output.*refused/)
+    return true
+  })
+  const garbled = await planWith(t, 'FROM acme/base:1\n', () => '<html>')
+  await assert.rejects(garbled.result, (err: unknown) => {
+    assert.ok(err instanceof Error && err.cause instanceof SyntaxError)
+    assert.match(err.message, /acme\/base:1.*undecodable/)
+    return true
+  })
 })
 
 test('ONBUILD veto: a base absent locally is pulled anonymously, then inspected; a failed pull names both causes', async t => {
@@ -238,5 +252,5 @@ test('ONBUILD veto: a base absent locally is pulled anonymously, then inspected;
 
 test('mixed-case OSS env keys are admitted; loader keys stay forbidden', () => {
   assert.ok(SAFE_ENV_KEY.test('GITEA__database__DB_TYPE'))
-  assert.ok(FORBIDDEN_ENV_KEYS.has('LD_PRELOAD'))
+  assert.ok(isForbiddenLabEnvEntry('LD_PRELOAD', '/tmp/x.so'))
 })
