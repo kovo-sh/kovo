@@ -491,6 +491,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
   },
+  // COHORT-B-N3-HTML-PEER (a): a peer 403 on an unrelated URL (owner-only edit form) is no owner-exclusive canonical witness.
+  'r305-cohort-b-n3-html-peer-unrelated-denial-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-b0', follow: 'fp-b1', readback: 'fp-b2', peer_edit: 'fp-a0', peer_list: 'fp-a0', prb: 'fp-a0' },
+  },
+  // R3-05 review: a peer 403 on the owner-only edit sub-view the create redirected to never admits the sibling show page.
+  'r305-cohort-b-n3-html-peer-subview-canonical-fp': {
+    mode: 'read', peerIsolation: true, anchor: 'setup', attackerBaseline: 'peer_list', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-b0', follow: 'fp-b1', readback: 'fp-b2', peer_edit: 'fp-a0', peer_list: 'fp-a0', prb: 'fp-a0' },
+  },
   // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
   'r305-tenancy-html-prg-reissued-id-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
@@ -684,6 +694,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-cohort-b-handle-veto-form-value-and-date-suffix-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   // R3-05 review: `name=` text inside another form-control attribute value is an issued value, not a control name.
   'r305-cohort-b-handle-veto-attr-text-name-key-redeem-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: a JSON-issued share token redeemed as a JSON key principal_b never sent.
+  'r305-handle-veto-json-share-and-unsent-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // R3-05 review: a plain-text invite file served as untyped `application/octet-stream` stays principal_b-issued.
+  'r305-handle-veto-octet-stream-text-invite-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-tenancy-anon-after-issue-echo-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'],
     factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },

@@ -18,6 +18,7 @@
     "src/server/core/text/unicode-tokens.ts",
     "src/server/core/url/path-shape.ts",
     "src/server/evidence-provenance.ts",
+    "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
     "src/server/kernel/evidence-view/seal.ts",
     "src/server/kernel/evidence-view/types.ts",
@@ -80,6 +81,7 @@
     "src/server/kernel/oracles/tenancy-handle-veto.ts",
     "src/server/kernel/oracles/tenancy-location-id.ts",
     "src/server/kernel/oracles/tenancy-peer-binding.ts",
+    "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
     "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
@@ -606,6 +608,16 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/host-fact-evidence-view.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessHostFactCredit"
+      ],
+      "reachableFrom": []
     },
     {
       "file": "src/server/host-fact-log.ts",
@@ -1458,6 +1470,16 @@
     },
     {
       "file": "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
       "reasons": [
         "call_graph_reachable"
       ],

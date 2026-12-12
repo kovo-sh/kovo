@@ -18,11 +18,15 @@ import type {
   EvidenceViewSeal,
   ExhaustiveWalkProof,
 } from '../../../shared/brands.ts'
+import type { DecodedRequest } from '../../protocol/operation-ir.ts'
+import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import type {
   EvidenceBindingDimension,
   EvidenceBindingUnboundSuffix,
   EvidenceBindingUnobservedSuffix,
 } from '../support/evidence-binding-types.ts'
+import type { WitnessedWireExchange } from '../wire-leaves.ts'
 
 /** Host timeline custody epoch: stamps from two epochs are never ordered against each other. */
 export interface TimelineEpoch {
@@ -55,13 +59,18 @@ export type UnobservedRejectSuffix =
   | 'claim_uncorroborated'
   | 'claim_unnarrowed_args'
   | 'citation_is_claim'
+  | 'exchange_unsealable'
+  | 'request_absent'
+  | 'headers_unrecorded'
+  | 'operation_undecodable'
+  | 'operation_opaque'
   | EvidenceBindingUnobservedSuffix
 
 /** Reject suffixes of facts the wire contradicts. */
 export type ContradictedRejectSuffix =
-  | 'query_duplicate_key'
-  | 'query_second_question_mark'
+  | DecodeContradiction
   | 'placed_outside_window'
+  | 'walk_presence_mismatch'
   | 'claim_contradicts_wire'
   | EvidenceBindingUnboundSuffix
 
@@ -117,8 +126,22 @@ export interface SealInputRequest {
   readonly headers: Readonly<Record<string, string>>
   /** Header names the host attested as principal-credential carriers. */
   readonly attestedAuthHeaders: readonly string[]
-  /** Raw request body text as sent (`null` = no body). */
-  readonly body: string | null
+  /** Raw request body text as sent (`null` = no body; `pre_parsed_lossy` = only a pre-parsed record: never decodes). */
+  readonly body: string | null | PreParsedLossyBody
+}
+
+/** A request body custody kept only pre-parsed: no request decode, walk or body-bound dimension ever reads it. */
+export interface PreParsedLossyBody {
+  readonly kind: 'pre_parsed_lossy'
+}
+
+/** Header lines of one plane: (name as recorded, value) pairs, every value of a repeated name kept in wire order. */
+export type WireHeaderLines = readonly (readonly [string, string])[]
+
+/** Both header planes as custody recorded them (`null` = that plane was never recorded). */
+export interface SealInputWireCarrier {
+  readonly requestHeaders: WireHeaderLines | null
+  readonly responseHeaders: WireHeaderLines | null
 }
 
 /** An exchange sealed with its request. Response-only exchanges leave every request dimension of `bind()` unobserved. */
@@ -126,18 +149,84 @@ export interface SealInputRequestedExchange extends SealInputExchange {
   readonly request: SealInputRequest
 }
 
-/** One exchange handed to the sealer: response-only, or with its request. */
-export type SealInput = SealInputExchange | SealInputRequestedExchange
+/** A requested exchange with its recorded wire carrier (multi-value header planes). Built by the source adapters. */
+export interface SealInputCarriedExchange extends SealInputRequestedExchange {
+  readonly wire: SealInputWireCarrier
+}
+
+/** One exchange handed to the sealer: response-only, with its request, or with its request and wire carrier. */
+export type SealInput = SealInputExchange | SealInputRequestedExchange | SealInputCarriedExchange
+
+/**
+ * How a view orders its arms (D2 custody; every mode requires one epoch):
+ *   - `live_custody`: every compared arm carries host `sentOrder` / `doneOrder` stamps, else `unordered` / `unplaced`;
+ *   - `legacy_host_window`: unmigrated (pre-H0b) host transcripts. `kernel/support/host-window.ts`'s rule: wholly
+ *     unstamped arms keep its completion-seq fallback, wholly (validly) stamped arms compare stamps, and a mixed
+ *     comparison, including any malformed stamp, fails closed as `unordered` / `unplaced`. No stamp is ever fabricated.
+ *     `FactExchange` carries only validated stamps (`hostOrder`), so a malformed fact-graph stamp reads as unstamped.
+ */
+export type SealCustody = 'live_custody' | 'legacy_host_window'
+
+/**
+ * Production seal sources (`sealLiveEvidenceView`). Each adapter reads raw custody fields only inside the seal, keeps
+ * the source exchange id, and never synthesizes a raw body from a pre-parsed record: a body kept only pre-parsed is
+ * `pre_parsed_lossy`. An exchange the seal cannot admit (not host-witnessed / sealed, unsequenced, no target, no
+ * response status) is left out, and citing it resolves to an explicit `UnobservedFact`, never to a ref.
+ */
+export type LiveSealSource =
+  | {
+      readonly kind: 'witnessed_exchanges'
+      readonly epoch: TimelineEpoch
+      readonly custody: SealCustody
+      readonly exchanges: readonly WitnessedWireExchange[]
+    }
+  | {
+      readonly kind: 'fact_exchanges'
+      readonly epoch: TimelineEpoch
+      readonly custody: SealCustody
+      readonly exchanges: readonly FactExchange[]
+    }
+  | {
+      readonly kind: 'hydratable_entries'
+      readonly epoch: TimelineEpoch
+      readonly custody: SealCustody
+      readonly entries: readonly HydratableEntry[]
+    }
+
+/** Decode failures that leave a fact unobserved. */
+export type DecodeUnobservedReason =
+  | 'json_malformed'
+  | 'envelope_truncated'
+  | 'envelope_absent'
+  | 'request_absent'
+  | 'headers_unrecorded'
+  | 'query_undecodable'
+  | 'operation_undecodable'
+  | 'operation_opaque'
+
+/** Decode failures where the wire carries two readings (a repeated JSON / query key, a second `?`). */
+export type DecodeContradiction =
+  | 'json_duplicate_key'
+  | 'query_duplicate_key'
+  | 'query_second_question_mark'
+
+/** Body-only decode reasons (`decodeRawWireJson`). */
+export type BodyDecodeReason = 'json_malformed' | 'envelope_truncated' | 'envelope_absent'
 
 /** Raw-wire decode result. `ok: true` is only representable for a raw-wire source, never `pre_parsed_lossy`. */
-export type DecodedValue<T> =
+export type DecodedValue<
+  T,
+  R extends DecodeUnobservedReason | DecodeContradiction = BodyDecodeReason,
+> =
   | { readonly ok: true; readonly source: 'raw_wire'; readonly value: T }
-  | {
-      readonly ok: false
-      readonly source: 'raw_wire'
-      readonly reason: 'json_malformed' | 'envelope_truncated' | 'envelope_absent'
-    }
+  | { readonly ok: false; readonly source: 'raw_wire'; readonly reason: R }
   | { readonly ok: false; readonly source: 'pre_parsed_lossy'; readonly reason: 'pre_parsed_lossy' }
+
+/** Request-plane decode result: every reason `decodedOperation` / `queryPairs` may report. */
+export type DecodedRequestValue<T> = DecodedValue<T, DecodeUnobservedReason | DecodeContradiction>
+
+/** The plane a request-plane accessor reads. */
+export type WirePlane = 'request' | 'response'
 
 /** Whether the captured body is provably the whole body the wire delivered. */
 export type EnvelopeCompleteness =
@@ -157,7 +246,10 @@ export type EnvelopeCompleteness =
 export type WalkPresence<T extends WireScalar> =
   | { readonly kind: 'present'; readonly needle: T; readonly path: readonly (string | number)[] }
   | { readonly kind: 'absent'; readonly needle: T; readonly proof: ExhaustiveWalkProof }
-  | { readonly kind: 'unwalked'; readonly fact: UnobservedFact }
+  | { readonly kind: 'unwalked'; readonly fact: UnobservedFact | ContradictedFact }
+
+/** A walk folded for credit: only a found path (`present`) or a view-owned exhaustive proof (`absent`) credits. */
+export type WalkCredit = { readonly credited: true } | UnobservedFact | ContradictedFact
 
 /** Evidence bound for descriptor `D` (minted only by `EvidenceView.bind`). Invariant in `D`. */
 export type BoundEvidence<D> = BoundEvidenceBrand<D>
@@ -198,6 +290,47 @@ export interface EvidenceView extends EvidenceViewSeal {
   responseJson(x: AttestedExchangeRef): Attested<unknown> | UnobservedFact
   walk<T extends WireScalar>(payload: Attested<unknown>, needle: T): WalkPresence<T>
   /**
+   * The request's protocol operation, decoded only from raw wire custody. A repeated JSON key (in any carrier), a
+   * repeated query key or a second `?` is contradicted; a lossy body, undecodable target or codec sentinel (an opId
+   * naming no observed operation) is unobserved.
+   */
+  decodedOperation(x: AttestedExchangeRef): DecodedRequestValue<DecodedRequest>
+  /** Decoded query pairs in exact wire order, repeated keys kept (never sorted or folded). */
+  queryPairs(x: AttestedExchangeRef): DecodedRequestValue<readonly (readonly [string, string])[]>
+  /**
+   * Every value of one header (case-insensitive name) in recorded order, never last-wins. Only as faithful as the
+   * source record: a source that already folded its headers into a single-value record (the fact-graph builder
+   * lower-cases and keeps the last value) yields that fold.
+   */
+  wireHeaders(
+    x: AttestedExchangeRef,
+    plane: WirePlane,
+    name: string,
+  ): readonly Attested<string>[] | UnobservedFact
+  /** Unpruned walk of one plane's raw-wire JSON (a repeated JSON key never walks: the fold hides a reading). */
+  walkPayload<T extends WireScalar>(
+    x: AttestedExchangeRef,
+    plane: WirePlane,
+    needle: T,
+  ): WalkPresence<T>
+  /** Credits `expect` only from a walk result this view minted (a hand-built, edited or foreign walk throws). */
+  foldWalkForCredit<T extends WireScalar>(
+    walk: WalkPresence<T>,
+    expect: 'present' | 'absent',
+  ): WalkCredit
+  /** A veto on `vetoOn` stands unless a view-minted walk proves the opposite reading (`unwalked` keeps it). */
+  foldWalkForVeto<T extends WireScalar>(
+    walk: WalkPresence<T>,
+    vetoOn: 'present' | 'absent',
+  ): boolean
+  /**
+   * Raw body text exactly as the wire carried it (response: complete envelope only). No body, a lossy or truncated
+   * body and a response-only exchange's request are explicit `UnobservedFact`s (never a falsely empty reading).
+   */
+  rawBodyText(x: AttestedExchangeRef, plane: WirePlane): Attested<string> | UnobservedFact
+  /** The request's operation args are not all wire scalars, or never decoded (fail closed: unnarrowed). */
+  isUnnarrowedArgs(x: AttestedExchangeRef): boolean
+  /**
    * Binds a citation to the claim along every listed dimension, judged only on sealed wire facts. A foreign or cloned
    * `claim` / `citation` / `baseline` throws; a missing (`UnobservedFact`) or uncorroborated (`Claimed`) citation is a
    * miss; all dimensions bound mints a view-owned `BoundEvidence<D>`.
@@ -218,10 +351,23 @@ export class EvidenceViewForeignRefError extends Error {
   }
 }
 
-/** Folds a decode result: the decoded value, or the unobserved fact that stops it from being credited. */
-export function assessDecodedValue<T>(
-  decoded: DecodedValue<T>,
-): { readonly kind: 'decoded'; readonly value: T } | UnobservedFact {
+const isDecodeContradiction = (reason: string): reason is DecodeContradiction =>
+  reason === 'json_duplicate_key' ||
+  reason === 'query_duplicate_key' ||
+  reason === 'query_second_question_mark'
+
+/** Folds a decode result: the decoded value, or the fact (unobserved, or contradicted) that stops it crediting. */
+export function assessDecodedValue<T, R extends DecodeUnobservedReason | DecodeContradiction>(
+  decoded: DecodedValue<T, R>,
+):
+  | { readonly kind: 'decoded'; readonly value: T }
+  | UnobservedFact
+  | (Extract<R, DecodeContradiction> extends never ? never : ContradictedFact) {
   if (decoded.ok) return { kind: 'decoded', value: decoded.value }
-  return { kind: 'unobserved', suffix: decoded.reason }
+  const reason: DecodeUnobservedReason | DecodeContradiction | 'pre_parsed_lossy' = decoded.reason
+  if (isDecodeContradiction(reason)) {
+    const fact: ContradictedFact = { kind: 'contradicted', suffix: reason }
+    return fact as Extract<R, DecodeContradiction> extends never ? never : ContradictedFact
+  }
+  return { kind: 'unobserved', suffix: reason }
 }

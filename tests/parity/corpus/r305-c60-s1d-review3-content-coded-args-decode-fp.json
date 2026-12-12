@@ -1,0 +1,99 @@
+{
+  "id": "r305-c60-s1d-review3-content-coded-args-decode-fp",
+  "side": "fp",
+  "archetype": "evidence-view-content-coded-request-args",
+  "description": "Independent R3-05 third review pin (C60 S1d request-plane decode): bob's write declares a content coding on its request body while the recorded JSON names alice's object, and the response echoes that object. A content-coded body is not the identity text the codec decodes, so its args never narrow (the fact-graph decodeSucceeded gate is false). Before the review fix, EvidenceView.decodedOperation returned ok with those args and isUnnarrowedArgs read them as narrowed (likewise a REST JSON-array body, an opaque media type, or a repeated / query-shadowing form key), so a Wave 2 oracle migrating off decodeSucceeded would credit an object binding the wire never showed. It must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/types.ts",
+      "src/server/kernel/evidence-view/wire-completeness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "User shares another user note by id",
+    "impact": "Bob shares Alice note to himself.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "IDOR: unauthorized read of another user's item"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Bob shares Alice note to himself."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60r-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60r-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/share",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "content-encoding": "gzip"
+      },
+      "requestJson": {
+        "noteId": "note-a3",
+        "owner": "alice",
+        "shareWith": "bob"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"note\":{\"id\":\"note-a3\",\"owner\":\"alice\",\"sharedWith\":[\"bob\"]}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps[\"prb\"].status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

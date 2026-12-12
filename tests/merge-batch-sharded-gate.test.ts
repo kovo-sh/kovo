@@ -21,6 +21,7 @@ import {
   type ShardedGateDeps,
   type ShardedGateRequest,
 } from '../scripts/lib/remote-sharded-gate.mts'
+import { balanceShardsByCapacity } from '../scripts/lib/gate-shard-balance.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
@@ -63,9 +64,18 @@ const nodeOf = (i: number): ShardNode => ({
   name: `kovo-worker-${i}`,
   host: `w${i}`,
   leaseId: `L${i}`,
+  capacity: 8,
 })
 
-function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?: ShardPlan }) {
+interface HarnessOpts {
+  nodes: number
+  modes?: string[]
+  plan?: ShardPlan
+  /** Plan by the real capacity-weighted packer over this many uniform-timing files (shards print their count). */
+  balanceFiles?: number
+}
+
+function harness(t: TestContext, opts: HarnessOpts) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-sharded-gate-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const barrier = join(dir, 'barrier')
@@ -76,6 +86,8 @@ function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?:
   const stopped: string[] = []
   const argvs: string[][] = []
   const planned: number[] = []
+  const capacities: number[][] = []
+  const predictedMs: number[][] = []
   const logs: string[] = []
   const expected = Object.fromEntries(nodes.map((_, i) => [`${i + 1}/${opts.nodes}`, 2]))
   const lists = Object.fromEntries(
@@ -86,14 +98,31 @@ function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?:
   )
   const deps: ShardedGateDeps = {
     ...defaultShardedGateDeps(),
-    placeNodes: async want => nodes.slice(0, want),
+    placeNodes: async () => nodes,
     release: n => void released.push(n.leaseId),
     heartbeat: n => {
       heartbeats.push(n.leaseId)
       return () => void stopped.push(n.leaseId)
     },
-    planShards: async (_req, total) => {
+    planShards: async (_req, caps) => {
+      const total = caps.length
       planned.push(total)
+      capacities.push([...caps])
+      if (opts.balanceFiles !== undefined) {
+        const files = Array.from({ length: opts.balanceFiles }, (_, i) => `tests/u${i}.test.ts`)
+        const shards = balanceShardsByCapacity(files, caps, new Map())
+        predictedMs.push(shards.map(s => s.expectedMs))
+        const spec = (i: number) => `${i + 1}/${total}`
+        return {
+          kind: 'planned',
+          lane: 'full',
+          reason: 'touches code/config path: tsconfig.json',
+          files: files.length,
+          total: files.length,
+          expected: Object.fromEntries(shards.map((s, i) => [spec(i), s.files.length])),
+          lists: Object.fromEntries(shards.map((s, i) => [spec(i), s.files])),
+        }
+      }
       const n = 2 * total
       return (
         opts.plan ?? {
@@ -117,7 +146,7 @@ function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?:
         SHARD_JS,
         barrier,
         shard.spec,
-        '2',
+        opts.balanceFiles === undefined ? '2' : String(shard.files.length),
         mode,
         String(nodes.length),
       ]
@@ -136,7 +165,8 @@ function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?:
   }
   const pidOf = (spec: string) =>
     Number(readFileSync(join(barrier, `pid-${spec.replace('/', '_')}`), 'utf8'))
-  return { deps, req, released, heartbeats, stopped, argvs, planned, logs, pidOf }
+  const h = { deps, req, released, heartbeats, stopped, argvs, planned, logs, pidOf }
+  return { ...h, capacities, predictedMs }
 }
 
 const alive = (pid: number) => {
@@ -179,7 +209,7 @@ test('3 healthy nodes fan out --shard 1/3, 2/3, 3/3 in parallel; only the worker
   assert.match(log, /\[sharded-gate\] PASS/)
   assert.match(
     log.split('\n')[0],
-    /^\[sharded-gate\] FAST_LANE=graph selected=6\/7 \(merge gate graph-scoped: 6\/7 fast tests\)$/,
+    /^\[sharded-gate\] FAST_LANE=graph selected=6\/7 \(merge gate graph-scoped: 6\/7 fast tests\) K=3 weights=kovo-worker-1:1\.00,kovo-worker-2:1\.00,kovo-worker-3:1\.00$/,
     'the authoritative lane + selected/total head the gate log',
   )
   assert.match(
@@ -188,7 +218,7 @@ test('3 healthy nodes fan out --shard 1/3, 2/3, 3/3 in parallel; only the worker
   )
   assert.match(
     log,
-    /^GATE_TIMING phases=fast-behavioral-suites-quarantine-orphan-check:1\.0 selected=6\/7 shards=1000,1000,1000$/m,
+    /^GATE_TIMING phases=fast-behavioral-suites-quarantine-orphan-check:1\.0 selected=6\/7 shards=1000,1000,1000 K=3 weights=\S+$/m,
   )
   assert.doesNotMatch(log, /barrier timeout/, 'every shard started before any finished')
   assert.deepEqual(h.released.sort(), ['L1', 'L2', 'L3'])
@@ -390,7 +420,14 @@ test('a ledger throw mid-placement releases every picked lease and falls back to
       calls++
       if (calls === 3) throw new Error(LOCK_BUSY)
       const node = `n${calls}`
-      const decision = { action: 'place', node, host: `h-${node}`, local: false }
+      const decision = {
+        action: 'place',
+        node,
+        host: `h-${node}`,
+        local: false,
+        effectiveFreeRatio: 1,
+        headroom: { usableCores: 8 },
+      }
       return { decision, lease: { id: `L${calls}` } }
     },
     releasePlacementLease: (id: string) => {
@@ -400,7 +437,7 @@ test('a ledger throw mid-placement releases every picked lease and falls back to
     },
   }
   const prod = defaultShardedGateDeps(async () => stub)
-  assert.deepEqual(await prod.placeNodes(3), [])
+  assert.deepEqual(await prod.placeNodes(), [])
   assert.deepEqual(released, ['L1', 'L2'])
   const h = harness(t, { nodes: 3 })
   calls = 0
@@ -409,4 +446,119 @@ test('a ledger throw mid-placement releases every picked lease and falls back to
   assert.equal(r, null, 'merge-batch runs its single-node gate instead of erroring')
   assert.match(h.logs.join('\n'), /sharded gate skipped .*0 headless node\(s\)/)
   assert.deepEqual(await settle(), [])
+})
+
+/** Probe rows the REAL pool-headroom `selectNode` scores: 32 cores (27.2 usable), RAM never the bottleneck. */
+const probeNode = (name: string, load1: number, extra: Record<string, unknown> = {}) => ({
+  name,
+  host: `h-${name}`,
+  online: true,
+  local: false,
+  interactive: false,
+  nproc: 32,
+  load1,
+  memTotalKb: 64 * 1024 * 1024,
+  memAvailKb: 64 * 1024 * 1024,
+  diskFreeGb: 500,
+  ...extra,
+})
+
+/** Production placement over stub probe + ledger (the real selectNode / SHARD_GATE_MIN_HEADROOM decide). */
+async function stubPlacementLibs(rows: ReturnType<typeof probeNode>[], released: string[]) {
+  const real = await poolLibs()
+  let n = 0
+  const libs: Libs = {
+    ...real,
+    loadPoolConfig: () => [],
+    probePool: async () => ({ nodes: rows }),
+    transactPlacement: ({ select }) => {
+      const decision = select({ lastPlacedAt: {}, leases: [], inflightByNode: {} }) as {
+        action: string
+      }
+      return { decision, lease: decision.action === 'place' ? { id: `L${++n}` } : null }
+    },
+    releasePlacementLease: (id: string) => {
+      released.push(id)
+      return true
+    },
+    startLeaseHeartbeat: () => () => {},
+  }
+  return libs
+}
+
+test('every headless node passing shard headroom shards (K=4); a half-capacity node gets about half the predicted ms', async t => {
+  const released: string[] = []
+  const rows = [
+    probeNode('n1', 0),
+    probeNode('n2', 0),
+    probeNode('busy', 13.6), // 13.6 of 27.2 usable cores free: effective headroom 0.5
+    probeNode('n4', 0),
+    probeNode('saturated', 31), // below SHARD_GATE_MIN_HEADROOM: never a shard
+    probeNode('desk', 0, { interactive: true }),
+    probeNode('gone', 0, { online: false }),
+  ]
+  const prod = defaultShardedGateDeps(async () => stubPlacementLibs(rows, released))
+  const h = harness(t, { nodes: 4, balanceFiles: 70 })
+  const r = await runShardedRemoteGate(h.req, {
+    ...h.deps,
+    placeNodes: prod.placeNodes,
+    release: prod.release,
+  })
+  assert.deepEqual([r?.ok, r?.rc], [true, 0], readFileSync(h.req.logPath, 'utf8'))
+  assert.match(r?.host ?? '', /^sharded:(n1|n2|n4|busy)(\+(n1|n2|n4|busy)){3}$/)
+  assert.deepEqual(h.planned, [4], 'K = every online headless node passing the headroom floor')
+  const names = (r?.host ?? '').replace('sharded:', '').split('+')
+  const busy = names.indexOf('busy')
+  const caps = h.capacities[0]
+  assert.ok(Math.abs(caps[busy] / Math.max(...caps) - 0.5) < 1e-9, JSON.stringify(caps))
+  const ms = h.predictedMs[0]
+  const others = ms.filter((_, i) => i !== busy)
+  for (const o of others) {
+    const ratio = ms[busy] / o
+    assert.ok(ratio > 0.4 && ratio < 0.6, `busy ${ms[busy]}ms vs ${o}ms (${JSON.stringify(ms)})`)
+  }
+  assert.equal(
+    ms.reduce((a, b) => a + b, 0),
+    70_000,
+  )
+  const log = readFileSync(h.req.logPath, 'utf8')
+  assert.match(log.split('\n')[0], / K=4 weights=\S*busy:0\.50/)
+  assert.match(log, /^GATE_TIMING .* K=4 weights=\S*busy:0\.50\S*$/m)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(released.sort(), ['L1', 'L2', 'L3', 'L4'])
+
+  // One node passing headroom keeps the single-node gate unchanged (its lease is released, nothing spawned).
+  const lone: string[] = []
+  const one = defaultShardedGateDeps(async () =>
+    stubPlacementLibs([probeNode('n1', 0), probeNode('saturated', 31)], lone),
+  )
+  const h1 = harness(t, { nodes: 1 })
+  const r1 = await runShardedRemoteGate(h1.req, {
+    ...h1.deps,
+    placeNodes: one.placeNodes,
+    release: one.release,
+  })
+  assert.equal(r1, null)
+  assert.deepEqual([h1.planned, h1.argvs.length], [[], 0])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(lone, ['L1'])
+})
+
+test('a pick without a probed capacity fails placement closed: every lease released, single-node gate', async () => {
+  const released: string[] = []
+  let n = 0
+  const libs: Libs = {
+    ...(await stubPlacementLibs([probeNode('n1', 0), probeNode('n2', 0)], released)),
+    transactPlacement: () => {
+      n++
+      const decision = { action: 'place', node: `n${n}`, host: `h-n${n}`, local: false }
+      return {
+        decision:
+          n === 1 ? { ...decision, effectiveFreeRatio: 1, headroom: { usableCores: 4 } } : decision,
+        lease: { id: `L${n}` },
+      }
+    },
+  }
+  assert.deepEqual(await defaultShardedGateDeps(async () => libs).placeNodes(), [])
+  assert.deepEqual(released, ['L2', 'L1'])
 })

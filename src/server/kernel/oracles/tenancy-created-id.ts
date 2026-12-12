@@ -24,6 +24,7 @@ import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
 } from '../support/typed-outcome.ts'
+import { precedes } from '../support/host-window.ts'
 import { ID_KEY_RE, stripErrorSubtrees, targetsExactObject } from './tenancy-secondary-fk.ts'
 import {
   PUBLIC_TENANTS,
@@ -51,6 +52,12 @@ import {
   idSeenBefore,
   isChildOfPostPath,
 } from './tenancy-location-id.ts'
+import {
+  ownerExclusiveDenials,
+  pathSegments,
+  sameOwner,
+  sameSegments,
+} from './tenancy-peer-denial-witness.ts'
 
 const STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
 const ID_SUFFIXES: readonly string[] = ['id', 'uid', 'uuid']
@@ -61,8 +68,6 @@ const singular = (s: string): string =>
     : s.endsWith('s') && !s.endsWith('ss')
       ? s.slice(0, -1)
       : s
-const pathSegments = (raw: string): string[] =>
-  (raw.split('#')[0] ?? '').split('?')[0]!.split('/').filter(Boolean)
 
 const collStem = (seg: string): string => normKey(singular(seg))
 /** Normalized created-id keys for a create on `pathTemplate`, or null when the template does not end in a static collection. */
@@ -273,7 +278,8 @@ export interface CreatedObjectBinding {
  * victim-seed before-read binds last through its shared template id segment ({@link htmlSeedPathBinding}).
  * C62 `peer` (same-tenant) claims bind only a server-DECLARED created id (JSON root id, a `Location` id whose probe
  * record holds the canary, the echoed root scalar): an owner HTML page showing the canary may be a team-visible view
- * served to every member (R3-05 review), so the PRG / HTML-seed bindings never apply to peers.
+ * served to every member (R3-05 review), so the PRG / HTML-seed bindings never apply to peers, except a PRG `read` with an
+ * owner-exclusive denial witness ({@link ownerExclusiveDenials}, COHORT-B-N3-HTML-PEER).
  */
 export function createdObjectBinding(
   graph: EvidenceFactGraph,
@@ -316,7 +322,7 @@ function nonEchoingCreatedBinding(
     const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges)
     // A JSON probe stays on the record-owned binding; only a non-JSON (HTML / text) probe may bind via the PRG readback.
     if (id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))) return bound(id)
-    return peer ? null : prgHtmlReadBinding(graph, mf, pf, w)
+    return prgHtmlReadBinding(graph, mf, pf, w, peer)
   }
   const prgWrite =
     !peer && w.mode === 'write' && viaLocation ? prgHtmlWriteBinding(graph, mf, pf, w) : null
@@ -357,8 +363,6 @@ interface PrgBindingInput {
 }
 const setsCookie = (f: FactExchange): boolean =>
   Object.keys(f.responseHeaders).some(k => k.trim().toLowerCase() === 'set-cookie')
-const sameOwner = (a: FactExchange, b: FactExchange): boolean =>
-  normStr(a.actorPersona) === normStr(b.actorPersona) && normStr(a.tenant) === normStr(b.tenant)
 /**
  * The owner's exchanges after `mint` on its credential lineage, in `seq` order: same persona + tenant, each carrying a broker
  * credential fingerprint equal to the previous one, or changed right after a host-observed `Set-Cookie` on it (a cookie-store
@@ -390,8 +394,6 @@ function lineageAfter(
   return out
 }
 const isNonJsonText = (f: FactExchange): boolean => isNonJsonCreate(f) && !!f.responseBody
-const sameSegments = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length === b.length && a.every((s, i) => s === b[i])
 const isStaticTail = (segs: readonly string[]): boolean =>
   segs.every(s => PRG_STATIC_SEGMENT_RE.test(s))
 /** A digit-bearing, dot- and escape-free id path segment (the `extractPrgRedirectId` id shape). */
@@ -402,6 +404,7 @@ interface PrgObject {
   readonly segments: readonly string[]
   readonly index: number
   readonly lineage: readonly FactExchange[]
+  readonly at: FactExchange
 }
 type OwnerReadback = { readonly f: FactExchange; readonly segs: string[] }
 /**
@@ -450,7 +453,7 @@ function prgCreatedObject(
     )
   )
     return null
-  return { id: obj.id, segments: obj.segments, index: obj.index, lineage }
+  return { id: obj.id, segments: obj.segments, index: obj.index, lineage, at: obj.at }
 }
 /**
  * 1a: a PRG create whose `302` / `303` `Location` names a collection (same-origin, single, fragment / escape free, only
@@ -624,17 +627,21 @@ function prgHtmlReadBinding(
   mf: FactExchange,
   pf: FactExchange,
   w: PrgBindingInput,
+  peer: boolean,
 ): CreatedObjectBinding | null {
   const p = w.probeExchange
   if (ambiguousTarget(p.path) || p.path.includes('%') || pf.origin !== mf.origin) return null
   const obj = isNonJsonText(pf) ? prgCreatedObject(graph, mf, w) : null
-  if (!obj) return null
+  const deny =
+    obj && peer ? ownerExclusiveDenials(after(graph, mf, pf), graph.exchanges, pf, obj, w) : null
+  if (!obj || (peer && !deny)) return null
   const segs = pathSegments(p.path),
+    seen = () => foreignSighting(graph, mf, pf, obj.id, deny ?? new Set()),
     read = (collection: boolean) => ({ id: obj.id, holds: () => false, collection })
-  if (addressesByPath(obj, segs, mf, pf)) return read(false)
-  if (addressesByAlias(graph, mf, obj, segs))
-    return foreignSighting(graph, mf, pf, obj.id) ? null : read(false)
-  const d = onCollectionRoute(obj, segs, mf, pf) ? baselineQueryDelta(graph, mf, pf, w) : null
+  if (addressesByPath(obj, segs, mf, pf)) return peer && seen() ? null : read(false)
+  if (addressesByAlias(graph, mf, obj, segs)) return seen() ? null : read(false)
+  const d =
+    !peer && onCollectionRoute(obj, segs, mf, pf) ? baselineQueryDelta(graph, mf, pf, w) : null
   if (!d) return null
   if (carriesIdToken(d.value, obj.id) && !boundedContains(d.base ?? '', obj.id)) return read(true)
   const selectsOwner =
@@ -653,14 +660,24 @@ function prgHtmlReadBinding(
  * A named-tenant principal other than the owner (persona + tenant) mentioned `id` before the probe: the prober's own same-id
  * object is not the owner's, and (C62 peer) a same-tenant prober that already saw the id was already entitled to it.
  */
-const foreignSighting = (g: EvidenceFactGraph, owner: FactExchange, pf: FactExchange, id: string) =>
+const foreignSighting = (
+  g: EvidenceFactGraph,
+  owner: FactExchange,
+  pf: FactExchange,
+  id: string,
+  denials: ReadonlySet<FactExchange> = new Set(),
+) =>
   g.exchanges.some(
     e =>
       e.seq < pf.seq &&
+      !denials.has(e) &&
       isNamedTenant(normStr(e.tenant)) &&
       !sameOwner(e, owner) &&
       exchangeMentions(e, id, 'all', boundedContains),
   )
+/** Host-ordered exchanges recorded after the create `mf` and before the probe `pf` (`precedes`: never by `seq` alone). */
+const after = (g: EvidenceFactGraph, mf: FactExchange, pf: FactExchange) =>
+  g.exchanges.filter(e => precedes(mf, e) && precedes(e, pf))
 const htmlReadbackHolds =
   (
     graph: EvidenceFactGraph,

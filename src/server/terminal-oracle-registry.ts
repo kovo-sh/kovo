@@ -18,6 +18,7 @@ import {
   type ReplayMode,
 } from './composite-receipt.ts'
 import type { HostFactLog } from './host-fact-log.ts'
+import { assessHostFactCredit, sealHostFactEvidence } from './host-fact-evidence-view.ts'
 import type { ImpactStep } from './oracle-invariants.ts'
 import { constructHostEvidence, sanitizeReceiptByAllowlist } from './evidence-provenance.ts'
 import {
@@ -646,10 +647,24 @@ function defaultV8FamilyHandler(
   const tracesById = indexBy(transcript.browserTraces, t => t.id)
   const pollsById = indexBy(transcript.asyncPollRecords, p => p.id)
   const idx: HydratableTranscriptIndex = { entriesById, oobById, tracesById }
+  // C60-S8a (D1): only host-attested exchanges credit. A rebuilt record without a verified source signature stays a
+  // claim even under the keyless `host-verified-sig` fallback; it remains indexed so it can still veto.
+  const sealed = sealHostFactEvidence(factLog, policy.signingKey || null)
+  // A record without a host clock stamp would hydrate to a stand-in stamp that ties strict `<` order checks: fail closed.
+  // Judge the entries hydration reads too: a rebuilt duplicate id splits the fact from its signed source entry.
+  const unplaced = new Set(sealed.unplaced)
+  for (const e of entriesById.values())
+    if (!(Number.isFinite(e.timestampMs) && e.timestampMs! > 0)) unplaced.add(e.exchangeId)
+  if (unplaced.size > 0)
+    return rejectV8(family, 'v8_host_clock_unplaced', {
+      rejectedBy: 'host_clock_unplaced',
+      unplacedExchangeIds: [...unplaced],
+    })
   const fallbackSig = opts?.fallbackSig ?? (policy.signingKey ? '' : 'host-verified-sig')
   const verifySignature: SignatureVerifier =
     opts?.verifySignature ??
     ((rec: V8OracleRecord): boolean => {
+      if (entriesById.has(rec.id) && !assessHostFactCredit(sealed, rec.id)) return false
       if (
         policy.allowedExchangeIds &&
         entriesById.has(rec.id) &&
