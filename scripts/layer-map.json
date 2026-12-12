@@ -40,19 +40,10 @@
     "kernel": {
       "rank": 2,
       "globs": [
-        "src/server/kernel/*.ts",
-        "src/server/kernel/{fact-graph,invariants,oracles,primitives,receipts,support}/**"
+        "src/server/kernel/**"
       ],
       "purity": "strict",
-      "description": "R3-05 confirmation kernel (D1=A: hydrators, receipt builders, host-fact-log signing stay inside). A new src/server/kernel/<dir>/ is unassigned until listed here."
-    },
-    "kernel-view": {
-      "rank": 1,
-      "globs": [
-        "src/server/kernel/evidence-view/**"
-      ],
-      "purity": "strict",
-      "description": "C60 EvidenceView seal and its private host-window order primitive (legacyAssign). Imports only shared: never kernel, never kernel oracles. Raw-field / brand rules: scripts/check-kernel-evidence-firewall.ts."
+      "description": "R3-05 confirmation kernel (D1=A: hydrators, receipt builders, host-fact-log signing stay inside)."
     },
     "storage": {
       "rank": 3,
@@ -160,15 +151,7 @@
       "value": [
         "shared",
         "core",
-        "kernel",
-        "kernel-view"
-      ],
-      "typeOnly": []
-    },
-    "kernel-view": {
-      "value": [
-        "shared",
-        "kernel-view"
+        "kernel"
       ],
       "typeOnly": []
     },
@@ -179,8 +162,7 @@
         "storage"
       ],
       "typeOnly": [
-        "kernel",
-        "kernel-view"
+        "kernel"
       ]
     },
     "boundary": {
@@ -211,7 +193,6 @@
       ],
       "typeOnly": [
         "kernel",
-        "kernel-view",
         "storage"
       ]
     },
@@ -220,7 +201,6 @@
         "shared",
         "core",
         "kernel",
-        "kernel-view",
         "storage",
         "boundary",
         "runtime",
@@ -240,8 +220,7 @@
         "remediation"
       ],
       "typeOnly": [
-        "kernel",
-        "kernel-view"
+        "kernel"
       ]
     },
     "engine": {
@@ -257,8 +236,7 @@
         "engine"
       ],
       "typeOnly": [
-        "kernel",
-        "kernel-view"
+        "kernel"
       ]
     },
     "orchestration": {
@@ -275,8 +253,7 @@
         "orchestration"
       ],
       "typeOnly": [
-        "kernel",
-        "kernel-view"
+        "kernel"
       ]
     },
     "app": {
@@ -284,7 +261,6 @@
         "shared",
         "core",
         "kernel",
-        "kernel-view",
         "storage",
         "boundary",
         "discovery",
@@ -398,8 +374,7 @@
     "src/server/worker-session-reader.ts": "runtime",
     "src/step-status.ts": "shared",
     "src/templates/**": "discovery",
-    "src/vuln-taxonomy.ts": "shared",
-    "src/server/kernel/support/host-window.ts": "kernel-view"
+    "src/vuln-taxonomy.ts": "shared"
   },
   "entrypoints": [
     "src/server/app/**",

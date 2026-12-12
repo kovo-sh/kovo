@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "C60 EvidenceView migration ratchet (scripts/check-kernel-evidence-firewall.ts): kernel manifest files not yet migrated to EvidenceView. Shrink-only: an entry leaves when its slice migrates it (an already-clean entry fails until pruned with --write-pending); [] at S11. Every manifest file not listed here is firewalled.",
+  "description": "C60 EvidenceView migration ratchet (scripts/check-kernel-evidence-firewall.ts): kernel manifest files not yet migrated to EvidenceView. Shrink-only: an entry leaves when its slice migrates it (an already-clean entry fails until pruned with --write-pending); [] at S11. Every manifest file not listed here is firewalled. oracleImports: exact '<evidence-view file> -> <kernel oracle file>' import edges still exempt from rule 6 (EvidenceView never imports kernel/oracles/**); shrink-only, an edge leaves when its helper moves into kernel/support (seal.ts normalizeHttpOrigin: kernel-review follow-up).",
   "pending": [
     "src/server/composite-receipt.ts",
     "src/server/composite-terminal.ts",
@@ -37,6 +37,7 @@
     "src/server/kernel/oracles/oob-custody.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
     "src/server/kernel/oracles/protocol-state-mass-premise.ts",
+    "src/server/kernel/oracles/protocol-state-mixed-race.ts",
     "src/server/kernel/oracles/protocol-state-readback.ts",
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/query-differential.ts",
@@ -84,5 +85,8 @@
     "src/server/v8-oracle-families.ts",
     "src/server/v8-oracle-hydrate.ts",
     "src/server/verify-claims.ts"
+  ],
+  "oracleImports": [
+    "src/server/kernel/evidence-view/seal.ts -> src/server/kernel/oracles/sca-corroborated-cve.ts"
   ]
 }

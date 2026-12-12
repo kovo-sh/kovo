@@ -21,7 +21,14 @@
  *   4. `veto-negation`         — `!vetoFromClaim(...)` (resolved through import aliases): an absent veto never
  *                                credits;
  *   5. `host-window-import`    — any import / re-export / `import()` / `import('…')` type of
- *                                `src/server/kernel/support/host-window.ts` outside the seal.
+ *                                `src/server/kernel/support/host-window.ts` outside the seal;
+ *   6. `kernel-oracle-import`  — any such import from an EvidenceView file (`kernel/evidence-view/**` or
+ *                                `host-window.ts`) of a `kernel/oracles/**` module. The view sits in the `kernel`
+ *                                layer (it may import pure kernel support / invariants), so this rule — not
+ *                                `scripts/layer-map.json` — keeps it below the oracles. Every file under
+ *                                `evidence-view/` is scanned, listed in the manifest or not, and pending never
+ *                                exempts it: only an exact `"<view> -> <oracle>"` edge in the shrink-only
+ *                                `oracleImports` list does (a listed edge that no longer exists fails until pruned).
  * Custody owners: the seal (the registry `ownerFile` of every EvidenceView brand) is the one module that reads raw
  * sealed exchanges (rules 1 and 2 skip it); `host-window.ts` is the one `seq` comparator (it may read `seq`).
  *
@@ -31,7 +38,7 @@
  *
  * Usage: node scripts/check-kernel-evidence-firewall.ts [--json] [--root <dir>] [--write-pending]
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
@@ -40,6 +47,9 @@ export const MANIFEST_FILE = 'scripts/kernel-manifest.json'
 export const PENDING_FILE = 'scripts/evidence-view-pending.json'
 export const BRAND_REGISTRY_FILE = 'scripts/brand-registry.json'
 export const HOST_WINDOW_FILE = 'src/server/kernel/support/host-window.ts'
+export const EVIDENCE_VIEW_DIR = 'src/server/kernel/evidence-view/'
+export const KERNEL_ORACLES_DIR = 'src/server/kernel/oracles/'
+const EDGE_SEPARATOR = ' -> '
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SEAL_BRAND = 'EvidenceViewSeal'
 const VETO_FROM_CLAIM = 'vetoFromClaim'
@@ -86,6 +96,7 @@ export type FirewallRule =
   | 'brand-spread-clone'
   | 'veto-negation'
   | 'host-window-import'
+  | 'kernel-oracle-import'
 
 export interface FirewallFinding {
   readonly rule: FirewallRule
@@ -107,6 +118,10 @@ export interface FirewallReport {
   readonly pendingDebt: Record<string, number>
   /** Pending entries that are already clean (fail until pruned). */
   readonly prunablePending: string[]
+  /** `"<view> -> <oracle>"` edges still exempted by `oracleImports` (debt, informational). */
+  readonly exemptOracleImports: string[]
+  /** `oracleImports` entries whose edge no longer exists (fail until pruned). */
+  readonly staleOracleImports: string[]
   readonly wrotePending?: string
   readonly durationMs: number
 }
@@ -120,6 +135,8 @@ interface PendingFile {
   readonly version: 1
   readonly description: string
   readonly pending: readonly string[]
+  /** Exempted EvidenceView -> oracle import edges, `"<view file> -> <oracle file>"` (shrink-only). */
+  readonly oracleImports: readonly string[]
 }
 
 interface FirewallContext {
@@ -141,14 +158,54 @@ function loadPending(rootDir: string): PendingFile {
   if (!existsSync(path))
     throw new Error(`${PENDING_FILE}: missing (the pending ratchet fails closed)`)
   const raw = readJson(path) as Partial<PendingFile>
-  if (
-    raw.version !== 1 ||
-    !Array.isArray(raw.pending) ||
-    raw.pending.some(p => typeof p !== 'string')
-  ) {
-    throw new Error(`${PENDING_FILE}: expected { version: 1, description, pending: string[] }`)
+  const isStringList = (xs: unknown): xs is string[] =>
+    Array.isArray(xs) && xs.every(x => typeof x === 'string')
+  if (raw.version !== 1 || !isStringList(raw.pending) || !isStringList(raw.oracleImports)) {
+    throw new Error(
+      `${PENDING_FILE}: expected { version: 1, description, pending: string[], oracleImports: string[] }`,
+    )
   }
-  return { version: 1, description: raw.description ?? '', pending: raw.pending }
+  return {
+    version: 1,
+    description: raw.description ?? '',
+    pending: raw.pending,
+    oracleImports: raw.oracleImports,
+  }
+}
+
+const isViewFile = (rel: string): boolean =>
+  rel.startsWith(EVIDENCE_VIEW_DIR) || rel === HOST_WINDOW_FILE
+
+/** Every `.ts` file on disk under `evidence-view/` (rule 6 scans them whether or not the manifest lists them). */
+function viewFilesOnDisk(rootDir: string): string[] {
+  const dir = join(rootDir, EVIDENCE_VIEW_DIR)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .map(f => `${EVIDENCE_VIEW_DIR}${toPosix(f)}`)
+    .filter(f => f.endsWith('.ts'))
+    .sort()
+}
+
+/** Shape errors of the `oracleImports` exemptions: malformed, non-view / non-oracle, unsorted or duplicate. */
+function oracleImportListErrors(edges: readonly string[]): string[] {
+  const errors: string[] = []
+  for (let i = 0; i < edges.length; i += 1) {
+    const [from, to, ...rest] = edges[i]!.split(EDGE_SEPARATOR)
+    if (
+      rest.length > 0 ||
+      !from ||
+      !to ||
+      !isViewFile(from) ||
+      !to.startsWith(KERNEL_ORACLES_DIR)
+    ) {
+      errors.push(
+        `${PENDING_FILE}: oracleImports '${edges[i]}' must be '<evidence-view file>${EDGE_SEPARATOR}<kernel oracle file>'`,
+      )
+    }
+    if (i > 0 && edges[i - 1]! >= edges[i]!)
+      errors.push(`${PENDING_FILE}: oracleImports must be sorted and unique ('${edges[i]}')`)
+  }
+  return errors
 }
 
 /** Shape errors of the pending list: non-manifest, unsorted or duplicate entries. */
@@ -405,6 +462,7 @@ function scanFile(ctx: FirewallContext, sf: ts.SourceFile, rel: string): Firewal
   const out: FirewallFinding[] = []
   const isSeal = rel === ctx.sealFile
   const isHostWindow = rel === HOST_WINDOW_FILE
+  const isView = isViewFile(rel)
   const push = (rule: FirewallRule, node: ts.Node, detail: string): void => {
     const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
     out.push({ rule, file: rel, line, detail })
@@ -450,15 +508,13 @@ function scanFile(ctx: FirewallContext, sf: ts.SourceFile, rel: string): Firewal
         }
       }
     }
-    if (!isSeal) {
-      for (const spec of moduleSpecifiers(node)) {
-        if (resolvesTo(spec, sf.fileName, ctx.rootDir) === HOST_WINDOW_FILE) {
-          push(
-            'host-window-import',
-            node,
-            `${HOST_WINDOW_FILE} is private to the EvidenceView seal`,
-          )
-        }
+    for (const spec of moduleSpecifiers(node)) {
+      const target = resolvesTo(spec, sf.fileName, ctx.rootDir)
+      if (!isSeal && target === HOST_WINDOW_FILE) {
+        push('host-window-import', node, `${HOST_WINDOW_FILE} is private to the EvidenceView seal`)
+      }
+      if (isView && target !== null && target.startsWith(KERNEL_ORACLES_DIR)) {
+        push('kernel-oracle-import', node, `${rel}${EDGE_SEPARATOR}${target}`)
       }
     }
     ts.forEachChild(node, visit)
@@ -480,7 +536,8 @@ export function checkKernelEvidenceFirewall(options: FirewallOptions = {}): Fire
   const pendingFile = loadPending(rootDir)
   const pending = new Set(pendingFile.pending)
   const { sealFile, brandsFile, brands } = sealBrands(rootDir)
-  const roots = [...new Set([...manifest, brandsFile, sealFile])].map(f => join(rootDir, f))
+  const scanned = [...new Set([...manifest, ...viewFilesOnDisk(rootDir)])]
+  const roots = [...new Set([...scanned, brandsFile, sealFile])].map(f => join(rootDir, f))
   for (const f of roots)
     if (!existsSync(f)) throw new Error(`missing firewall input ${toPosix(relative(rootDir, f))}`)
   const program = ts.createProgram(roots, COMPILER_OPTIONS)
@@ -499,26 +556,49 @@ export function checkKernelEvidenceFirewall(options: FirewallOptions = {}): Fire
   }
   const violations: FirewallFinding[] = []
   const pendingDebt: Record<string, number> = {}
-  for (const rel of manifest) {
-    const findings = scanFile(ctx, source(rel), rel)
+  const exemptEdges = new Set(pendingFile.oracleImports)
+  const liveOracleImports = new Set<string>()
+  for (const rel of scanned) {
+    const all = scanFile(ctx, source(rel), rel)
+    // Rule 6 is never pending: only an exact listed edge exempts a view -> oracle import.
+    const oracleImports = all.filter(f => f.rule === 'kernel-oracle-import')
+    for (const f of oracleImports) liveOracleImports.add(f.detail)
+    violations.push(...oracleImports.filter(f => !exemptEdges.has(f.detail)))
+    const findings = all.filter(f => f.rule !== 'kernel-oracle-import')
     if (pending.has(rel)) pendingDebt[rel] = findings.length
     else violations.push(...findings)
   }
   let prunablePending = pendingFile.pending.filter(p => pendingDebt[p] === 0)
-  let errors = pendingListErrors(pendingFile.pending, manifestSet)
+  let staleOracleImports = pendingFile.oracleImports.filter(e => !liveOracleImports.has(e))
+  let errors = [
+    ...pendingListErrors(pendingFile.pending, manifestSet),
+    ...oracleImportListErrors(pendingFile.oracleImports),
+  ]
   let wrotePending: string | undefined
-  if (options.writePending && (prunablePending.length > 0 || errors.length > 0)) {
-    // Shrink-only rewrite: keeps exactly the manifest files that still carry findings (sorted, unique).
-    const kept = [...pending].filter(p => (pendingDebt[p] ?? 0) > 0).sort()
-    const next = { version: 1, description: pendingFile.description, pending: kept }
+  const prunable = prunablePending.length + staleOracleImports.length
+  if (options.writePending && (prunable > 0 || errors.length > 0)) {
+    // Shrink-only rewrite: keeps exactly the manifest files that still carry findings and the listed
+    // oracle edges that still exist (sorted, unique); it never adds an entry.
+    const next = {
+      version: 1,
+      description: pendingFile.description,
+      pending: [...pending].filter(p => (pendingDebt[p] ?? 0) > 0).sort(),
+      oracleImports: [...exemptEdges].filter(e => liveOracleImports.has(e)).sort(),
+    }
     writeFileSync(join(rootDir, PENDING_FILE), `${JSON.stringify(next, null, 2)}\n`)
     wrotePending = PENDING_FILE
     for (const p of prunablePending) delete pendingDebt[p]
     prunablePending = []
+    staleOracleImports = []
     errors = []
   }
   for (const p of prunablePending) {
     errors.push(`${PENDING_FILE}: '${p}' is already clean; prune it (--write-pending)`)
+  }
+  for (const e of staleOracleImports) {
+    errors.push(
+      `${PENDING_FILE}: oracleImports '${e}' no longer exists; prune it (--write-pending)`,
+    )
   }
   return {
     ok: violations.length === 0 && errors.length === 0,
@@ -529,6 +609,8 @@ export function checkKernelEvidenceFirewall(options: FirewallOptions = {}): Fire
     errors,
     pendingDebt,
     prunablePending,
+    exemptOracleImports: pendingFile.oracleImports.filter(e => liveOracleImports.has(e)),
+    staleOracleImports,
     wrotePending,
     durationMs: Date.now() - t0,
   }
@@ -538,9 +620,16 @@ function printReport(r: FirewallReport): void {
   const debt = Object.values(r.pendingDebt).reduce((a, b) => a + b, 0)
   console.log(
     `check-kernel-evidence-firewall ${r.ok ? 'PASS' : 'FAIL'} (${r.durationMs}ms): ${r.migratedFiles}/${r.manifestFiles} ` +
-      `manifest files migrated; ${r.pendingFiles} pending (${debt} findings of migration debt)`,
+      `manifest files migrated; ${r.pendingFiles} pending (${debt} findings of migration debt); ` +
+      `${r.exemptOracleImports.length} exempted evidence-view -> oracle import(s)`,
   )
-  for (const v of r.violations) console.error(`FAIL [${v.rule}] ${v.file}:${v.line}: ${v.detail}`)
+  for (const e of r.exemptOracleImports) console.log(`debt [kernel-oracle-import] ${e}`)
+  const hint = (v: FirewallFinding): string =>
+    v.rule === 'kernel-oracle-import'
+      ? ' (EvidenceView never imports kernel oracles: move the helper to kernel/support)'
+      : ''
+  for (const v of r.violations)
+    console.error(`FAIL [${v.rule}] ${v.file}:${v.line}: ${v.detail}${hint(v)}`)
   for (const e of r.errors) console.error(`FAIL [pending] ${e}`)
   if (r.wrotePending) console.log(`wrote ${r.wrotePending}`)
 }

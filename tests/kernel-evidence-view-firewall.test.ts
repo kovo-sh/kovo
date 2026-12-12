@@ -1,12 +1,15 @@
 /**
- * C60 kernel EvidenceView firewall (`scripts/check-kernel-evidence-firewall.ts`) + `kernel-view` layer contract.
+ * C60 kernel EvidenceView firewall (`scripts/check-kernel-evidence-firewall.ts`) + EvidenceView layer placement.
  *
  * 1. Real process, fixture repo: the TypeChecker firewall rejects the five counterexamples (raw `.seq` read,
  *    helper-aliased `fl(a) < fl(b)`, brand spread `{ ...att }`, aliased `!vetoFromClaim(...)`, direct host-window
  *    import) and stays silent on the seal, host-window and a clean view-using file (no false positives).
  * 2. Pending ratchet: non-manifest and already-clean entries fail; `--write-pending` only shrinks the list.
  * 3. Real repo: green, every `evidence-view/**` manifest file is migrated, and the pending list never grows.
- * 4. Layers: `kernel-view` imports only `shared`, so an evidence-view -> oracle edge is a forbidden edge.
+ * 4. Rule 6: an evidence-view -> `kernel/oracles/**` import fails (on-disk view files outside the manifest too, and
+ *    pending never exempts it) unless its exact edge is in the shrink-only `oracleImports` list.
+ * 5. Layers: evidence-view sits in `kernel` (no separate layer: `kernel <-> view` imports would be an inter-layer
+ *    cycle), so view -> kernel support imports are intra-layer and the oracle fence is rule 6.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -18,16 +21,20 @@ import { fileURLToPath } from 'node:url'
 
 import {
   checkKernelEvidenceFirewall,
+  EVIDENCE_VIEW_DIR,
   HOST_WINDOW_FILE,
+  KERNEL_ORACLES_DIR,
   type FirewallReport,
 } from '../scripts/check-kernel-evidence-firewall.ts'
-import { checkLayerBoundaries, createLayerResolver } from '../scripts/check-layer-boundaries.ts'
+import { createLayerResolver } from '../scripts/check-layer-boundaries.ts'
 import { loadLayerMap } from '../scripts/lib/layer-map.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts/check-kernel-evidence-firewall.ts')
-/** Seeded pending size (S1b); the ratchet only shrinks toward `[]` at S11. */
-const PENDING_CEILING = 82
+/** Seeded pending size (S1b: 82 + main's later unmigrated protocol-state-mixed-race.ts); only shrinks toward `[]`. */
+const PENDING_CEILING = 83
+/** Exempted evidence-view -> oracle edges at S1b (seal.ts normalizeHttpOrigin); only shrinks toward `[]`. */
+const ORACLE_IMPORT_CEILING = 1
 const VIEW_DIR = 'src/server/kernel/evidence-view/'
 const ORACLES = 'src/server/kernel/oracles'
 const BRANDS = 'src/shared/fixture-brands.ts'
@@ -147,7 +154,11 @@ const FILES: Record<string, string> = {
   ].join('\n'),
 }
 
-function fixtureRepo(manifest: readonly string[], pending: readonly string[]): string {
+function fixtureRepo(
+  manifest: readonly string[],
+  pending: readonly string[],
+  oracleImports: readonly string[] = [],
+): string {
   const root = mkdtempSync(join(tmpdir(), 'kovo-evfw-'))
   roots.push(root)
   for (const [rel, text] of Object.entries(FILES)) put(root, rel, text)
@@ -155,7 +166,7 @@ function fixtureRepo(manifest: readonly string[], pending: readonly string[]): s
   put(
     root,
     'scripts/evidence-view-pending.json',
-    JSON.stringify({ version: 1, description: 'fixture', pending }),
+    JSON.stringify({ version: 1, description: 'fixture', pending, oracleImports }),
   )
   const ownedBySeal = { ownerFile: SEAL }
   const brands = {
@@ -263,45 +274,97 @@ describe('C60 EvidenceView firewall on the real repo', () => {
   })
 })
 
-describe('kernel-view layer (scripts/layer-map.json)', () => {
-  test('evidence-view and host-window resolve to kernel-view, which imports only shared', () => {
-    const map = loadLayerMap(join(REPO_ROOT, 'scripts/layer-map.json'))
-    const resolver = createLayerResolver(map)
-    assert.equal(resolver.layerOf(`${VIEW_DIR}fixture-new-view.ts`), 'kernel-view')
-    assert.equal(resolver.layerOf(HOST_WINDOW_FILE), 'kernel-view')
-    assert.equal(resolver.layerOf(`${ORACLES}/fixture-oracle.ts`), 'kernel')
-    assert.deepEqual(map.allow['kernel-view'], { value: ['shared', 'kernel-view'], typeOnly: [] })
-    for (const [from, allow] of Object.entries(map.allow)) {
-      if ([...allow.value, ...allow.typeOnly].includes('kernel')) {
-        assert.ok(
-          [...allow.value, ...allow.typeOnly].includes('kernel-view'),
-          `${from} may import kernel but not kernel-view`,
-        )
-      }
-    }
+describe('C60 EvidenceView -> kernel oracle fence (rule 6, real process, fixture repo)', () => {
+  const ORACLE = `${KERNEL_ORACLES_DIR}fixture-oracle.ts`
+  const SUPPORT = 'src/server/kernel/support/fixture-support.ts'
+  const VIEW_PENDING = `${EVIDENCE_VIEW_DIR}fixture-pending-view.ts`
+  const VIEW_OFF_MANIFEST = `${EVIDENCE_VIEW_DIR}nested/fixture-off-manifest.ts`
+  const EDGE_PENDING = `${VIEW_PENDING} -> ${ORACLE}`
+  const EDGE_OFF_MANIFEST = `${VIEW_OFF_MANIFEST} -> ${ORACLE}`
+  const MANIFEST = [SEAL, HOST_WINDOW_FILE, PENDING, ORACLE, SUPPORT, VIEW_PENDING]
+  function fenceRepo(oracleImports: readonly string[]): string {
+    const root = fixtureRepo(MANIFEST, [VIEW_PENDING, PENDING], oracleImports)
+    put(root, ORACLE, 'export const ORACLE = 1\n')
+    put(root, SUPPORT, 'export const SUPPORT = 2\n')
+    put(
+      root,
+      VIEW_PENDING,
+      [
+        "import { ORACLE } from '../oracles/fixture-oracle.ts'",
+        "import { SUPPORT } from '../support/fixture-support.ts'",
+        'interface Exchange { readonly seq: number; readonly responseBody: string }',
+        'export const s = (x: Exchange): number => x.seq + ORACLE + SUPPORT',
+        '',
+      ].join('\n'),
+    )
+    put(
+      root,
+      VIEW_OFF_MANIFEST,
+      "export type Oracle = typeof import('../../oracles/fixture-oracle.ts').ORACLE\n",
+    )
+    return root
+  }
+
+  test('fails every view -> oracle import, pending or off-manifest, and never a view -> support import', () => {
+    const { code, report } = runCli(['--root', fenceRepo([])])
+    assert.equal(code, 1)
+    assert.deepEqual(report.errors, [])
+    assert.deepEqual(
+      report.violations.map(v => [v.rule, v.file, v.detail]),
+      [
+        ['kernel-oracle-import', VIEW_PENDING, EDGE_PENDING],
+        ['kernel-oracle-import', VIEW_OFF_MANIFEST, EDGE_OFF_MANIFEST],
+      ],
+    )
+    assert.equal(report.pendingDebt[VIEW_PENDING], 1, 'pending debt counts rules 1-5 only')
+    assert.deepEqual(report.exemptOracleImports, [])
   })
 
-  test('an evidence-view -> oracle import is a forbidden kernel-view -> kernel edge', () => {
-    const root = mkdtempSync(join(tmpdir(), 'kovo-evfw-layers-'))
-    roots.push(root)
-    put(
-      root,
-      'scripts/layer-map.json',
-      readFileSync(join(REPO_ROOT, 'scripts/layer-map.json'), 'utf8'),
-    )
-    put(root, `${ORACLES}/fixture-oracle.ts`, 'export const ORACLE = 1\n')
-    put(
-      root,
-      `${VIEW_DIR}fixture-view.ts`,
-      "import { ORACLE } from '../oracles/fixture-oracle.ts'\nexport const V = ORACLE\n",
-    )
-    const report = checkLayerBoundaries({ rootDir: root })
-    const forbidden = report.violations.filter(v => v.kind === 'forbidden-edge')
-    assert.equal(forbidden.length, 1)
-    assert.equal(forbidden[0]!.file, `${VIEW_DIR}fixture-view.ts`)
+  test('an exact listed edge exempts it; a stale edge fails until --write-pending prunes it', () => {
+    const exempt = runCli(['--root', fenceRepo([EDGE_OFF_MANIFEST, EDGE_PENDING].sort())])
+    assert.equal(exempt.code, 0, JSON.stringify(exempt.report.violations))
+    assert.deepEqual(exempt.report.exemptOracleImports, [EDGE_OFF_MANIFEST, EDGE_PENDING].sort())
+    const stale = `${EVIDENCE_VIEW_DIR}fixture-gone.ts -> ${ORACLE}`
+    const root = fenceRepo([EDGE_OFF_MANIFEST, EDGE_PENDING, stale].sort())
+    const first = runCli(['--root', root])
+    assert.equal(first.code, 1)
+    assert.deepEqual(first.report.violations, [])
+    assert.deepEqual(first.report.staleOracleImports, [stale])
+    assert.ok(first.report.errors.some(e => e.includes(stale) && e.includes('no longer exists')))
+    assert.equal(runCli(['--root', root, '--write-pending']).code, 0)
+    const written = JSON.parse(
+      readFileSync(join(root, 'scripts/evidence-view-pending.json'), 'utf8'),
+    ) as { oracleImports: string[] }
+    assert.deepEqual(written.oracleImports, [EDGE_OFF_MANIFEST, EDGE_PENDING].sort())
+  })
+
+  test('a malformed or non-view / non-oracle exemption is a config error', () => {
+    const bad = `${SUPPORT} -> ${ORACLE}`
+    const { code, report } = runCli(['--root', fenceRepo([bad, EDGE_PENDING, EDGE_OFF_MANIFEST])])
+    assert.equal(code, 1)
+    assert.ok(report.errors.some(e => e.includes(bad) && e.includes('must be')))
+    assert.ok(report.errors.some(e => e.includes('sorted and unique')))
+  })
+})
+
+describe('EvidenceView layer placement (scripts/layer-map.json)', () => {
+  test('evidence-view and host-window are kernel; there is no separate kernel-view layer', () => {
+    const map = loadLayerMap(join(REPO_ROOT, 'scripts/layer-map.json'))
+    const resolver = createLayerResolver(map)
+    assert.equal(resolver.layerOf(`${VIEW_DIR}fixture-new-view.ts`), 'kernel')
+    assert.equal(resolver.layerOf(HOST_WINDOW_FILE), 'kernel')
+    assert.equal(resolver.layerOf(`${ORACLES}/fixture-oracle.ts`), 'kernel')
+    assert.equal(map.layers['kernel-view'], undefined)
+    assert.equal(map.allow['kernel-view'], undefined)
+  })
+
+  test('the real repo exempts at most the S1b oracle edges and every one still exists', () => {
+    const report = checkKernelEvidenceFirewall({ rootDir: REPO_ROOT })
+    assert.deepEqual(report.staleOracleImports, [])
     assert.ok(
-      forbidden[0]!.detail.startsWith('kernel-view -> kernel (value)'),
-      forbidden[0]!.detail,
+      report.exemptOracleImports.length <= ORACLE_IMPORT_CEILING,
+      `oracleImports grew: ${report.exemptOracleImports.length} > ${ORACLE_IMPORT_CEILING}`,
     )
+    assert.ok(report.exemptOracleImports.every(e => e.startsWith(EVIDENCE_VIEW_DIR)))
   })
 })
