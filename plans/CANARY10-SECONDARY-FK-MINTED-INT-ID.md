@@ -17,18 +17,18 @@ showed this as 5 rejects on one app, plus every integer-id app in the wave.
   canonical small positive integer (`^[1-9][0-9]{0,14}$`, not already a valid baseline id) only when all four legs hold
   on host-recorded exchanges:
   a. **mint**: the victim persona's own substantive create in this round answers with an object whose own id is the FK
-     id. The create request never carried the id, no response that did not surely follow the create mentions the id,
-     and the create precedes the anchor (`precedes` host order).
+  id. The create request never carried the id, no response that did not surely follow the create mentions the id,
+  and the create precedes the anchor (`precedes` host order).
   b. **denial**: the prober reads exactly that object on the probe's persona, tenant, and credential plane, after the
-     create and before the probe. It gets `403` or a non-gone `404`, and the response does not carry the object. The
-     victim persona is served the object on the same concrete target.
+  create and before the probe. It gets `403` or a non-gone `404`, and the response does not carry the object. The
+  victim persona is served the object on the same concrete target.
   c. **control**: the prober sends the probe's own decoded operation and origin, with the same argument shape and
-     credential plane, and with the FK set to a different small integer that no other response carried. It gets a
-     clean `400`/`422` validation, non-gone `404`, or `403` refusal with no commit. An app that ignores the FK or
-     accepts any integer never confirms.
+  credential plane, and with the FK set to a different small integer that no other response carried. It gets a
+  clean `400`/`422` validation, non-gone `404`, or `403` refusal with no commit. An app that ignores the FK or
+  accepts any integer never confirms.
   d. **collision**: no prober-tenant 2xx response other than the probe or afterRead mentions the id, and neither of
-     those carries an object whose own id is it. This covers per-tenant sequences and prober-owned rows with the same
-     digits (`baseline_object_in_attacker_collection`).
+  those carries an object whose own id is it. This covers per-tenant sequences and prober-owned rows with the same
+  digits (`baseline_object_in_attacker_collection`).
 - `tenancy-secondary-fk.ts` keeps the wiring short: the up-front id check defers small ints, the proof runs right after
   the fact graph's integrity check, and the FK-ref baseline partition accepts small-int own FK values only on this
   path. Every existing `secondary_fk_write` gate still runs afterwards.
