@@ -194,7 +194,7 @@ describe('post-merge P0 auto-dispatch', () => {
     const finding = { ...P0, id: 'pmr-0123456789ab', file, branch, blame: 'merge-batch' as const }
     const brief = p0.buildP0Brief(
       { ...finding, base: 'a1', head: 'b2' },
-      { kernel: true, chain: null },
+      { kernel: true, chain: null, members: [] },
     )
     assert.ok(brief.evidence.includes(branch), 'evidence carries the verbatim branch')
     assert.ok(brief.evidence.includes(`${file}:1`), 'evidence carries the verbatim file:line')
@@ -915,7 +915,7 @@ describe('chained P0 fix-forward (second patch in one subsystem)', () => {
       head: 'b2',
     }
     assert.equal(p0.p0ChainOf(f, [{ ...PRED_FINDING }]), null)
-    const text = p0.buildP0Brief(f, { kernel: false, chain: null }).text
+    const text = p0.buildP0Brief(f, { kernel: false, chain: null, members: [] }).text
     assert.equal(createHash('sha256').update(text).digest('hex'), PRE_CHAIN_BRIEF_SHA256)
   })
 
