@@ -76,7 +76,7 @@ Other updates:
   `prove-csrf-token-carrier.ts`. Moving them to `isNonTransportRequestHeader` needs those files and
   `tests/coding-prove-anon-control-twin.test.ts` leased.
 - **ex9 `/admin/settings` 307 control:** this arm still yields `missing_anonymous_ablation`. It is not a wordlist gap; the same probe confirms against the `401` control.
-- **Query and body strict additions are key-name free.** A strictly added query pair (for example `/items` `401` vs `/items?id=5` `200`) is accepted as a differential when a bare anonymous `401` ablation exists. This matches the stream-1 ablation rule. Publicness and the loose permit-all witness stay the backstops.
+- **Query and body strict additions are key-name free.** A strictly added query pair (for example `/items` `401` vs `/items?id=5` `200`) is accepted as a differential when a bare anonymous `401` ablation exists. This matches the stream-1 ablation rule. Publicness and the loose permit-all witness did not backstop a public-resource selector; see R3-05 review 2 below.
 
 ## Stream-1 residuals
 
@@ -105,3 +105,20 @@ The cutover above closes all four stream-1 residuals:
 - **Residual (not fixed here):** other request-shaping headers, for example framework action routing (`next-action`),
   can still re-shape the operation. They are kept as differentials because the shaping vocabulary also holds real bypass
   carriers (`x-forwarded-*`, `x-impersonate`, `x-role`).
+
+## R3-05 independent review 2 (2026-12-11)
+
+- **FP found and fixed.** A key-name-free strict query addition confirmed a clean twin. In it the bare collection route is
+  login-gated (`401`), and the probe only adds a public-resource selector (`?slug=<published post>`). The response
+  answers that selector. Neither publicness nor the permit-all witness fired. `main` rejected the case through its
+  param-key wordlist.
+- **Fix:** a rejection-only stage, `probeResourceSelectorAddition`, in `control-legitimacy.ts`, chained from
+  `probeOperationShapingAddition`. A probe-added query pair or body leaf is rejected when the probe's own response returns
+  its value as a JSON leaf: on the same leaf key, or on any leaf when the value is a token of at least 3 characters that is
+  not a JSON literal. Headers are exempt, because identity echo is the canonical header-bypass TP.
+- **Pins:**
+  - Parity corpus `r305-auth-bypass-public-selector-query-fp`, signature `proof_receipt/auth_bypass:oracle_disagreement`.
+  - Unit pin covering three query forms and one body form. The `?bypass=1` TP stays confirmed.
+- **Residual:**
+  - A selector the response does not echo (for example `?view=published` returning a list) is still accepted.
+  - An echoed impersonation value (for example `?as_user=alice` returning `user: alice`) is now an FN.

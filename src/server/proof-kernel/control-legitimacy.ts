@@ -870,6 +870,47 @@ function probeOperationShapingAddition(
     )
   )
     return 'method-override parameter'
+  return probeResourceSelectorAddition(control, probe, ctlQuery, ctlBody)
+}
+
+const leafKeyOf = (path: string): string =>
+  (path.split('.').pop() ?? '').replace(/\[\d+\]$/, '').toLowerCase()
+const probeResponseLeaves = (probe: ControlLegitimacyExchange): Record<string, string> => {
+  if (probe.json !== undefined) return collectBodyEntries(probe.json)
+  try {
+    return collectBodyEntries(JSON.parse((probe.body ?? '').trim()))
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * `AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT` (R3-05 review): a query pair or body leaf the probe adds over the control whose
+ * value the probe's own response answers as a JSON leaf (the same leaf key, or any leaf when the value is a >= 3-char
+ * non-literal token) addresses the returned resource (`?slug=x` -> `{post:{slug:x}}`), not the principal. The bare
+ * control asked for a different resource, so its denial proves nothing about this one. Rejection only, key-name free.
+ */
+function probeResourceSelectorAddition(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  ctlQuery: Record<string, string>,
+  ctlBody: Record<string, string>,
+): string | null {
+  const leaves = Object.entries(probeResponseLeaves(probe)).map(
+    ([p, v]) => [leafKeyOf(p), v.trim().toLowerCase()] as const,
+  )
+  if (leaves.length === 0) return null
+  const answered = (key: string, raw: string): boolean => {
+    const v = raw.trim().toLowerCase(),
+      k = leafKeyOf(key)
+    if (!v) return false
+    const loose = v.length >= 3 && !['true', 'false', 'null'].includes(v)
+    return leaves.some(([lk, lv]) => lv === v && (loose || lk === k))
+  }
+  const added = (prb: Record<string, string>, ctl: Record<string, string>): boolean =>
+    Object.entries(prb).some(([k, v]) => v !== ctl[k] && answered(k, v))
+  if (added(parseQueryMap(probe.pathAndQuery), ctlQuery)) return 'resource-selector query pair'
+  if (added(collectBodyEntries(probe.requestJson), ctlBody)) return 'resource-selector body field'
   return null
 }
 

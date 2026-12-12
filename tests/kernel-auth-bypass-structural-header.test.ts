@@ -347,3 +347,29 @@ test('auth_bypass review pin: an operation-shaping probe element over a bare 401
     true,
   )
 })
+
+test('auth_bypass review pin: a probe-added resource selector the response answers is the control omission (0 FP)', () => {
+  const post = '{"post":{"slug":"launch-notes","id":5,"title":"Launch notes"}}'
+  const selectors: Array<[string, Partial<ControlLegitimacyExchange>]> = [
+    ['resource-selector query pair', { pathAndQuery: '/api/ops/settings?slug=launch-notes' }],
+    ['resource-selector query pair', { pathAndQuery: '/api/ops/settings?id=5' }],
+    ['resource-selector query pair', { pathAndQuery: '/api/ops/settings?entry=launch-notes' }],
+    ['resource-selector body field', { method: 'POST', requestJson: { slug: 'launch-notes' } }],
+  ]
+  for (const [label, delta] of selectors) {
+    const res = verdict(
+      { ...bareControl, method: delta.method ?? 'GET' },
+      { ...headerProbe, requestHeaders: base.requestHeaders, body: post, ...delta },
+    )
+    assert.equal(res.ok, false, label)
+    assert.match(res.reason, new RegExp(`control omitted the probe's ${label}`))
+  }
+  // A bypass flag the response does not answer (a short value only counts on the same leaf key) still confirms.
+  const flag = verdict(bareControl, {
+    ...headerProbe,
+    requestHeaders: base.requestHeaders,
+    pathAndQuery: '/api/ops/settings?bypass=1',
+    body: '{"users":[{"id":"u1","role":"owner"}],"page":1}',
+  })
+  assert.equal(flag.ok, true, flag.reason)
+})
