@@ -3878,16 +3878,14 @@ export function exactPathnameOf(pathAndQuery: string | undefined): string {
 }
 
 /**
- * Extract query parameters and JSON/form request body fields into a flat key -> string value map. C60-S10 (n10 / n11):
- * an arm whose request plane is not read whole (a repeated query / form / JSON key or leaf path, an unreadable body, a
- * body past the registered kernel walk ceiling) carries two arm-unique keys, so it differs from every other arm in
- * >= 2 parameters and no diff or arm identity ever binds it (never a last-wins or truncated single difference).
+ * Query and JSON/form body fields as a flat key -> value map. C60-S10 (n10/n11): a plane not read whole (repeated key or
+ * leaf path, a NUL-led key, unreadable body, walk ceiling) gets two arm-unique keys: >= 2 differences, it never binds.
  */
 export function extractRequestParamMap(entry: ReceiptTranscriptEntry): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out: Record<string, string> = Object.create(null)
   let whole = true
   const put = (k: string, v: string): void => {
-    if (Object.hasOwn(out, k)) whole = false
+    if (Object.hasOwn(out, k) || k.startsWith('\u0000')) whole = false
     out[k] = v
   }
   for (const [k, v] of new URLSearchParams(queryPartOf(entry.step.pathAndQuery)).entries())
@@ -4153,18 +4151,15 @@ const entryResponseText = (e: ReceiptTranscriptEntry): string | null =>
       ? JSON.stringify(e.step.json)
       : null
 /**
- * C60-S10 (n11): the recorded request body, unfolded wire text first (`stepRequestBody`, BH67: a last-wins
- * `requestJson` never shadows the raw text), then the host carrier. `''` = sent with no body; `null` = a body the kernel
- * cannot read (lossy JSON, an unframed carrier): it never reads as empty.
+ * C60-S10 (n11): the request body, raw wire text first (`stepRequestBody`, BH67), then the carrier. `''` = no body; `null`
+ * = unreadable (lossy JSON, an unframed carrier, an empty raw text beside a non-empty folded record): never empty.
  */
-function requestBodyOfEntry(entry: ReceiptTranscriptEntry): string | null {
-  const body = stepRequestBody(entry)
-  if (body !== null || !entry.carrierText) return body
-  return parseBodyFromCarrierText(
-    entry.carrierText,
-    entry.step.requestHeaders,
-    entryResponseText(entry),
-  )
+function requestBodyOfEntry(e: ReceiptTranscriptEntry): string | null {
+  const body = stepRequestBody(e),
+    folded = stepRequestBody({ ...e, step: { ...e.step, requestBody: null } })
+  if (body === '' && folded !== '') return null
+  if (body !== null || !e.carrierText) return body
+  return parseBodyFromCarrierText(e.carrierText, e.step.requestHeaders, entryResponseText(e))
 }
 
 function extractXmlParamValue(body: string, param: string): string | null | undefined {

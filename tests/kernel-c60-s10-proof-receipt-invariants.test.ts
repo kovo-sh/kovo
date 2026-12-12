@@ -285,6 +285,50 @@ test('n5 confounder: a mixed transcript places every step in one domain, exempti
   assert.deepEqual(seqd, { complete: true, uncitedMutatingIds: [] })
 })
 
+test('R3-05 review: forged unread markers, empty raw body, cross-domain and copy-placed windows', () => {
+  // D1: a probe that spells the control's marker keys in its own query never re-binds a not-read-whole control.
+  const forged = diffRequestParams(
+    entry('c', '/s?p=A&q=1&q=2'),
+    entry('p', '/s?p=B&q=2&%00unread=c&%00unread%23=c'),
+  )
+  assert.ok(forged.differingKeys.length >= 2, forged.differingKeys.join(','))
+  const proto = diffRequestParams(entry('c', '/s?p=A'), entry('p', '/s?p=B&__proto__=x'))
+  assert.deepEqual(proto.differingKeys, ['__proto__', 'p'])
+  // D3: an empty raw body beside a folded record carrying the token is unreadable, never token-less.
+  const log = csrfLog(FORM, 'email=new%40acme.example')
+  const prb = log.toImpactStep('prb', { arm: 'probe' })!
+  const shadowed = { ...prb, requestBody: '', requestJson: { email: 'x', _csrf: 'tok' } }
+  assert.equal(isCrossSiteSendableCsrfRequest(shadowed, ORIGIN).sendable, false)
+  // D2a: own seq places x inside (1, 100) while transcript order places it after: inside either domain confounds.
+  const [a1, a2] = [step({ id: 'a1', seq: 1 }), step({ id: 'a2', seq: 100 })]
+  const crossDomain = checkCitedWindowCompleteness({
+    citedSteps: [a1, a2],
+    allTranscriptSteps: [a1, a2, write('u'), write('x', { seq: 50 })],
+  })
+  assert.deepEqual(crossDomain, { complete: false, uncitedMutatingIds: ['u', 'x'] })
+  // D2b: a cited copy without seq is placed by its transcript copy's seq.
+  const [tA, tX, tB] = [
+    step({ id: 'A', seq: 1 }),
+    write('X', { seq: 5 }),
+    step({ id: 'B', seq: 9 }),
+  ]
+  const copy = checkCitedWindowCompleteness({
+    citedSteps: [step({ id: 'A', startedAt: 0, endedAt: 1 }), tB],
+    allTranscriptSteps: [tA, tX, tB],
+  })
+  assert.deepEqual(copy, { complete: false, uncitedMutatingIds: ['X'] })
+  // n4: two timed anchors plus one unplaced anchor leave the window unknown; a write past the timed span is not exempt.
+  const timed = checkCitedWindowCompleteness({
+    citedSteps: [
+      step({ id: 't1', startedAt: 0, endedAt: 1 }),
+      step({ id: 't2', startedAt: 9, endedAt: 10 }),
+      step({ id: 't3' }),
+    ],
+    allTranscriptSteps: [write('w', { startedAt: 15, endedAt: 16 })],
+  })
+  assert.deepEqual(timed, { complete: false, uncitedMutatingIds: ['w'] })
+})
+
 test('promoted :958 catalog walk: every row is read; a cut walk leaves the catalog unknown (price echo vetoed)', () => {
   // 40 distinct catalog prices; the probe's price sits at row 35 (pre-S10: 24-value / 32-row prefix stopped first).
   const plans = Array.from({ length: 40 }, (_, i) => ({

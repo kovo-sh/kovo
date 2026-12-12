@@ -947,27 +947,22 @@ export function stateDelta(
   return { changed, added, removed, deleted }
 }
 
-type NumericWalk = { predicate: (path: string) => boolean; out: Set<number>; nodes: number }
-/** Every numeric object field `predicate` accepts, unpruned to the registered kernel walk ceilings (`false` = cut short). */
-function collectNumericFieldValues(v: unknown, cx: NumericWalk, prefix = '', depth = 0): boolean {
-  if (!v || typeof v !== 'object') return true
-  if (depth >= JW.KERNEL_JSON_WALK_MAX_DEPTH) return false
-  const list = Array.isArray(v)
-  for (const [key, child] of Object.entries(v as Record<string, unknown>)) {
-    const path = list ? prefix : prefix ? `${prefix}.${key}` : key
-    if (!list && Number.isFinite(child) && cx.predicate(path)) cx.out.add(child as number)
-    if (--cx.nodes < 0 || !collectNumericFieldValues(child, cx, path, depth + 1)) return false
-  }
-  return true
-}
-
-/** Catalog prices in control reads, used to reject echoes. C60-S10: `null` = a read past the walk ceiling (unknown). */
+/** Catalog prices in control reads (rejects echoes). C60-S10: walked to the registered ceilings; `null` = cut walk, every echo vetoed. */
 export function collectCatalogPrices(steps: readonly ImpactStep[]): number[] | null {
   const out = new Set<number>()
-  for (const step of steps) {
-    const cx = { predicate: isPriceField, out, nodes: JW.KERNEL_JSON_WALK_MAX_NODES }
-    if (step.arm !== 'probe' && !collectNumericFieldValues(step.json, cx)) return null
+  const walk = (v: unknown, prefix: string, depth: number, b: { n: number }): boolean => {
+    if (!v || typeof v !== 'object') return true
+    if (depth >= JW.KERNEL_JSON_WALK_MAX_DEPTH) return false
+    const list = Array.isArray(v)
+    for (const [key, child] of Object.entries(v as Record<string, unknown>)) {
+      const path = list ? prefix : prefix ? `${prefix}.${key}` : key
+      if (!list && Number.isFinite(child) && isPriceField(path)) out.add(child as number)
+      if (++b.n > JW.KERNEL_JSON_WALK_MAX_NODES || !walk(child, path, depth + 1, b)) return false
+    }
+    return true
   }
+  for (const step of steps)
+    if (step.arm !== 'probe' && !walk(step.json, '', 0, { n: 0 })) return null
   return [...out]
 }
 
@@ -2304,8 +2299,7 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
   // Record-scoped fields (the delta's path space): a collection row matches by its own leaf paths. A create's fresh row
   // goes to the create-time branch below (foreign-scope binding), so the caller's own feed read never credits it.
   const fresh = !!persistence.after && probeRecord(steps, mutatingProbe, persistence.after)?.fresh
-  const read = collectCatalogPrices(steps),
-    catalog = read && [...(input.catalogPrices ?? []), ...read]
+  const catalog = (c => c && [...(input.catalogPrices ?? []), ...c])(collectCatalogPrices(steps))
   const injected: string[] = []
   const persisted: string[] = []
   const protectedFields: string[] = []
@@ -2565,13 +2559,23 @@ function arrayParentPath(path: string): string | null {
   return path.slice(0, idx)
 }
 
-const ownSeq = (s: ImpactStep): number | null => (Number.isFinite(s.seq) ? s.seq! : null)
-/** C60-S10 (n5): one order domain per transcript: own `seq` when all are sequenced, else transcript order (never a mix). */
-type SeqDomain = ReadonlyMap<string, number> | null
-const seqDomainOf = (t: readonly ImpactStep[]): SeqDomain =>
-  t.every(s => ownSeq(s) !== null) ? null : new Map(t.map((s, i) => [s.id, i + 1]))
-const stepSeqOf = (step: ImpactStep, domain?: SeqDomain): number | null =>
-  domain ? (domain.get(step.id) ?? null) : ownSeq(step)
+/**
+ * C60-S10 (n5): host-order domains looked up by step id (transcript copy first), never mixed: own `seq` when all have one,
+ * else transcript order plus, when mixed, the partial own-`seq` domain. Inside a window in either is inside it; a step the
+ * partial domain cannot place is inside it too (a mixed placement is unordered: an unplaced write keeps the veto).
+ */
+type SeqDomain = { order: ReadonlyMap<string, number>; own: boolean | 'partial' }
+const seqDomainsOf = (t: readonly ImpactStep[]): SeqDomain[] => {
+  const seqd = t.filter(s => Number.isFinite(s.seq)),
+    all = seqd.length === t.length
+  const own: SeqDomain = { order: new Map(seqd.map(s => [s.id, s.seq!])), own: all || 'partial' }
+  const pos: SeqDomain = { order: new Map(t.map((s, i) => [s.id, i + 1])), own: false }
+  return all ? [own] : seqd.length ? [pos, own] : [pos]
+}
+const between = (q: number | null, lo: number | null, hi: number | null, d?: SeqDomain): boolean =>
+  lo !== null && hi !== null && (q === null ? d?.own === 'partial' : q > lo && q < hi)
+const stepSeqOf = (step: ImpactStep, d?: SeqDomain): number | null =>
+  d?.order.get(step.id) ?? (!d || d.own ? (Number.isFinite(step.seq) ? step.seq! : null) : null)
 
 function stepIntervalOf(
   s: Pick<ImpactStep, 'startedAt' | 'endedAt' | 'durationMs'>,
@@ -2598,24 +2602,24 @@ export function checkCitedWindowCompleteness(input: {
 }): CitedWindowCompletenessResult {
   const transcript = input.allTranscriptSteps
   if (!transcript || transcript.length === 0) return { complete: true, uncitedMutatingIds: [] }
-  const order = seqDomainOf(transcript),
+  const domains = seqDomainsOf(transcript),
     citedIds = new Set(input.citedSteps.map(s => s.id))
   const anchors = input.anchorSteps?.length ? input.anchorSteps : input.citedSteps
-  // C60-S10 (n4): an anchor with neither host order nor a host interval leaves the window unplaced, never clean.
+  // C60-S10 (n4): an anchor with neither host order nor host interval leaves the window unknown (no write is exempt).
   const unplaced =
     new Set(anchors.map(s => s.id)).size > 1 &&
-    anchors.some(s => stepSeqOf(s, order) === null && stepIntervalOf(s) === null)
-  const seqs = anchors.map(s => stepSeqOf(s, order)).filter((n): n is number => n !== null)
-  const startSeq = input.windowStartSeq ?? (seqs.length ? Math.min(...seqs) : null)
-  const endSeq = input.windowEndSeq ?? (seqs.length ? Math.max(...seqs) : null)
-  const ivs = anchors
-    .map(stepIntervalOf)
-    .filter((x): x is { start: number; end: number } => x !== null)
+    anchors.some(s => stepSeqOf(s, domains[0]) === null && stepIntervalOf(s) === null)
+  const seqWins = domains.flatMap(d => {
+    const seqs = anchors.map(s => stepSeqOf(s, d)).filter((n): n is number => n !== null)
+    const lo = (d.own ? input.windowStartSeq : null) ?? (seqs.length ? Math.min(...seqs) : null)
+    const hi = (d.own ? input.windowEndSeq : null) ?? (seqs.length ? Math.max(...seqs) : null)
+    return lo !== null && hi !== null && hi > lo ? [{ d, lo, hi }] : []
+  })
+  const ivs = anchors.flatMap(s => stepIntervalOf(s) ?? [])
   const wStart = ivs.length ? Math.min(...ivs.map(x => x.start)) : null,
     wEnd = ivs.length ? Math.max(...ivs.map(x => x.end)) : null
-  const hasSeq = startSeq !== null && endSeq !== null && endSeq > startSeq,
-    hasTime = wStart !== null && wEnd !== null
-  if (!hasSeq && !hasTime && !unplaced) return { complete: true, uncitedMutatingIds: [] }
+  const hasTime = wStart !== null && wEnd !== null
+  if (!seqWins.length && !hasTime && !unplaced) return { complete: true, uncitedMutatingIds: [] }
   const uncitedMutatingIds: string[] = []
   for (const entry of transcript) {
     if (
@@ -2623,12 +2627,10 @@ export function checkCitedWindowCompleteness(input: {
       (!stepMutatesState(entry) && (entry.method ?? '').toUpperCase() !== 'BROWSER')
     )
       continue
-    const seq = stepSeqOf(entry, order),
-      iv = stepIntervalOf(entry)
-    const inSeq = hasSeq && seq !== null && seq > startSeq! && seq < endSeq!
+    const iv = stepIntervalOf(entry)
+    const inSeq = seqWins.some(w => between(stepSeqOf(entry, w.d), w.lo, w.hi, w.d))
     const inTime = hasTime && iv !== null && iv.start <= wEnd! && iv.end >= wStart!
-    const unseen = unplaced && (!hasTime || iv === null) // an unplaced window exempts no write
-    if (inSeq || inTime || unseen || (!hasTime && iv?.end === Number.MAX_SAFE_INTEGER))
+    if (inSeq || inTime || unplaced || (!hasTime && iv?.end === Number.MAX_SAFE_INTEGER))
       uncitedMutatingIds.push(entry.id)
   }
   return { complete: uncitedMutatingIds.length === 0, uncitedMutatingIds }
@@ -2647,9 +2649,9 @@ function citedWriteConfounds(
   after: ImpactStep,
   transcript?: readonly ImpactStep[] | null,
 ): boolean {
-  const order = transcript?.length ? seqDomainOf(transcript) : undefined
+  const domains = transcript?.length ? seqDomainsOf(transcript) : [undefined]
   const [bIdx, aIdx] = [steps.indexOf(before), steps.indexOf(after)]
-  const [bSeq, aSeq] = [stepSeqOf(before, order), stepSeqOf(after, order)]
+  const [bSeq, aSeq] = [stepSeqOf(before, domains[0]), stepSeqOf(after, domains[0])]
   const [bIv, aIv] = [stepIntervalOf(before), stepIntervalOf(after)]
   return (
     bIdx >= 0 &&
@@ -2662,15 +2664,17 @@ function citedWriteConfounds(
         (!isSuccess(s.status) && s.status !== null && !br)
       )
         return false
-      const [sSeq, sIv] = [stepSeqOf(s, order), stepIntervalOf(s)]
-      const inSeq = bSeq !== null && aSeq !== null && sSeq !== null && sSeq > bSeq && sSeq < aSeq
+      const [sSeq, sIv] = [stepSeqOf(s, domains[0]), stepIntervalOf(s)]
+      const inSeq = domains.some(d =>
+        between(stepSeqOf(s, d), stepSeqOf(before, d), stepSeqOf(after, d), d),
+      )
       const inTime = Boolean(bIv && aIv && sIv && sIv.start <= aIv.end && sIv.end >= bIv.start)
       const inWin =
         inSeq ||
         inTime ||
         ((bSeq === null || aSeq === null || sSeq === null) && idx > bIdx && idx < aIdx)
       const twin = own.probes.some(p => {
-        const [pIv, pSeq] = [stepIntervalOf(p), stepSeqOf(p, order)]
+        const [pIv, pSeq] = [stepIntervalOf(p), stepSeqOf(p, domains[0])]
         const disjoint =
           sIv && pIv
             ? sIv.end < pIv.start || sIv.start > pIv.end
