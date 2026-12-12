@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { buildLabProxyRunArgs } from '../src/server/lab-proxy.ts'
 import {
   runEngineArgv,
@@ -495,6 +496,7 @@ describe('ContainerEngineRunner spawn choke point', () => {
       '#!/bin/sh',
       `printf 'spawned' > '${marker}'`,
       'if [ "$2" = "fail-me" ]; then printf "no such object" >&2; exit 3; fi',
+      'if [ "$2" = "hang-me" ]; then PATH=/usr/bin:/bin exec sleep 30; fi',
       'printf "%s|" "$@"',
       '',
     ].join('\n'),
@@ -503,6 +505,10 @@ describe('ContainerEngineRunner spawn choke point', () => {
   after(() => rmSync(shimDir, { recursive: true, force: true }))
 
   const env: NodeJS.ProcessEnv = { PATH: shimDir, DOCKER_HOST: 'unix:///run/kovo-test/docker.sock' }
+
+  const NO_SPAWN_TEARDOWN: TeardownHost = {
+    defer: () => assert.fail('a refused argv must never reach spawnDisposable'),
+  }
 
   function counter(): SandboxRuleTelemetry & { counts: Map<SandboxRuleCounter, number> } {
     const counts = new Map<SandboxRuleCounter, number>()
@@ -539,6 +545,7 @@ describe('ContainerEngineRunner spawn choke point', () => {
           signal: AbortSignal.timeout(4_000),
           telemetry,
           env,
+          teardown: NO_SPAWN_TEARDOWN,
         }),
       /SANDBOX-RULE violation \[flag_not_allowlisted\] run: --privileged/,
     )
@@ -557,7 +564,7 @@ describe('ContainerEngineRunner spawn choke point', () => {
         telemetry,
         env,
       }),
-      /Container engine command failed \(inspect fail-me\): no such object/,
+      /Container engine command failed \(inspect\): no such object/,
     )
     rmSync(marker, { force: true })
     assert.throws(() =>
@@ -568,6 +575,7 @@ describe('ContainerEngineRunner spawn choke point', () => {
         signal: AbortSignal.timeout(4_000),
         telemetry,
         env: { PATH: shimDir, DOCKER_HOST: 'tcp://10.0.0.1:2375' },
+        teardown: NO_SPAWN_TEARDOWN,
       }),
     )
     const aborted = new AbortController()
@@ -581,10 +589,27 @@ describe('ContainerEngineRunner spawn choke point', () => {
           signal: aborted.signal,
           telemetry,
           env,
+          teardown: NO_SPAWN_TEARDOWN,
         }),
       /caller aborted/,
     )
     assert.equal(existsSync(marker), false)
     assert.equal(telemetry.counts.get('lab.sandbox_rule.allowlist_checked'), 1)
+  })
+
+  test('aborting a running engine command kills its process group and rejects with the abort reason', async () => {
+    const controller = new AbortController()
+    const started = Date.now()
+    const pending = runEngineArgv({
+      verb: 'inspect',
+      argv: ['inspect', 'hang-me'],
+      role: 'lab',
+      signal: controller.signal,
+      telemetry: counter(),
+      env,
+    })
+    setTimeout(() => controller.abort(new Error('lab teardown')), 100)
+    await assert.rejects(pending, /lab teardown/)
+    assert.ok(Date.now() - started < 4_000, 'the hung engine CLI is reaped promptly')
   })
 })
