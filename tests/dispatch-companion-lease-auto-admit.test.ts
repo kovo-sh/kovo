@@ -6,7 +6,7 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -81,21 +81,32 @@ function runningWorker(fx: Fx, stream: string, untracked: readonly string[]) {
   return { ...row, pid: process.pid, status: 'running', startedAt: new Date().toISOString() }
 }
 
+interface LandOpts {
+  sibling?: string[]
+  planJob?: Rec
+  checked?: boolean
+  lease?: string[]
+  /** Files the sibling DAG node `sb` was already observed touching this run. */
+  observed?: string[]
+}
+
 /** Run the one landing gate for `agents/fx` (DAG known, PRE_ENQUEUE_CHECK skipped unless `checked`). */
-async function land(fx: Fx, o: { sibling?: string[]; planJob?: Rec; checked?: boolean } = {}) {
+async function land(fx: Pick<Fx, 'dir' | 'baseSha' | 'stateDir'>, o: LandOpts = {}) {
+  const lease = o.lease ?? LEASE
   const planJob = {
     stream: 'fx',
     branch: 'agents/fx',
     mode: 'implement',
-    lease: LEASE,
+    lease,
     ...o.planJob,
   }
   const dag = [
-    { id: 'fx', job: planJob, lease: LEASE },
+    { id: 'fx', job: planJob, lease },
     { id: 'sb', job: { stream: 'sb', mode: 'implement' }, lease: o.sibling ?? ['src/sib/**'] },
   ]
   const plan = { repoRoot: fx.dir, baseSha: fx.baseSha, targetBranch: null, jobs: [planJob] }
   const ledger = createDagLeaseLedger()
+  if (o.observed) ledger.observe('sb', o.observed)
   const overrun = leaseLib.landingOverrun({ dag, noPreEnqueueCheck: !o.checked }, ledger)
   const lines: string[] = []
   const env = { ...process.env, KOVO_STATE_DIR: fx.stateDir }
@@ -106,7 +117,7 @@ async function land(fx: Fx, o: { sibling?: string[]; planJob?: Rec; checked?: bo
     landed++
     return { ...row, merge: { exit: 0 } }
   })
-  const audit = leaseLib.auditNodeLease({ lease: LEASE, job: planJob }, plan, undefined, ledger)
+  const audit = leaseLib.auditNodeLease({ lease, job: planJob }, plan, undefined, ledger)
   return { r, landed, log: lines.join('\n'), audit }
 }
 
@@ -191,6 +202,194 @@ describe('companion lease auto-admission at the landing gate', () => {
   })
 })
 
+const KERNEL_FILE = 'src/server/core/listed.ts'
+const PIN_REGISTRY = 'tests/kernel-parity-pin.test.ts'
+const REVIEW_ID = 'r305-review-fx-1'
+const REVIEWER = 'claude-opus-5-5'
+const KERNEL_LEASE = ['src/mine/**', KERNEL_FILE, 'tests/parity/corpus/r305-fx-*.json']
+const REVIEWER_FILES = [
+  KERNEL_FILE,
+  PIN_REGISTRY,
+  `tests/parity/corpus/${REVIEW_ID}.json`,
+  `tests/parity/pin-signatures/${REVIEW_ID}.json`,
+]
+const reviewerTrailers = (extra = '') => `Author-model: ${REVIEWER}${extra}`
+
+/**
+ * Kernel-lane temp repo: `main` holds a manifest listing KERNEL_FILE plus the append-only PIN_REGISTRY; `agents/fx`
+ * gets the worker's commit, then each `commit()` call appends one more commit (message + file writes / appends).
+ */
+function kernelFixture() {
+  const dir = join(tmp, `k${seq++}`)
+  const git = (...a: string[]) =>
+    execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], {
+      encoding: 'utf8',
+    }).trim()
+  const write = (files: Record<string, string>, append: boolean) => {
+    for (const [f, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true })
+      if (append) appendFileSync(join(dir, f), body)
+      else writeFileSync(join(dir, f), body)
+    }
+  }
+  mkdirSync(dir, { recursive: true })
+  git('init', '-q', '-b', 'main')
+  write(
+    {
+      'scripts/kernel-manifest.json': JSON.stringify({ version: 1, files: [KERNEL_FILE] }),
+      [KERNEL_FILE]: 'export const k = 1\n',
+      [PIN_REGISTRY]: "test('pin a', () => {})\ntest('pin b', () => {})\n",
+    },
+    false,
+  )
+  git('add', '-A')
+  git('commit', '-q', '-m', 'init')
+  const baseSha = git('rev-parse', 'HEAD')
+  git('checkout', '-q', '-b', 'agents/fx')
+  /** One commit on agents/fx: `writes` replace files, `appends` append to them. */
+  const commit = (
+    msg: string,
+    writes: Record<string, string>,
+    appends: Record<string, string> = {},
+  ) => {
+    write(writes, false)
+    write(appends, true)
+    git('add', '-A')
+    git('commit', '-q', '--allow-empty', '-m', msg)
+  }
+  commit('worker: tighten the kernel predicate', {
+    'src/mine/a.ts': 'export const a = 1\n',
+    [KERNEL_FILE]: 'export const k = 2\n',
+  })
+  const stateDir = join(dir, '.state')
+  mkdirSync(stateDir)
+  const done = () => git('checkout', '-q', 'main')
+  return { dir, git, baseSha, stateDir, commit, done }
+}
+
+/** The independent R3-05 review pass: the reviewer's pin commit, then the host's `Reviewed-by:` trailer commit. */
+function reviewPass(kx: ReturnType<typeof kernelFixture>, opts: { pinTrailers?: string } = {}) {
+  const pin = JSON.stringify({ id: REVIEW_ID, side: 'fp', expected: { confirmed: false } })
+  kx.commit(
+    `test(parity): rejecting FP pin ${REVIEW_ID}\n\n${opts.pinTrailers ?? reviewerTrailers()}`,
+    {
+      [`tests/parity/corpus/${REVIEW_ID}.json`]: pin,
+      [`tests/parity/pin-signatures/${REVIEW_ID}.json`]: JSON.stringify({ id: REVIEW_ID }),
+      [KERNEL_FILE]: 'export const k = 3 // reviewer tightened\n',
+    },
+    { [PIN_REGISTRY]: `test('${REVIEW_ID}', () => {})\n` },
+  )
+  kx.commit(
+    `review: R3-05 pass\n\nReviewed-by: ${REVIEWER} ${REVIEW_ID}\n${reviewerTrailers()}`,
+    {},
+  )
+}
+
+describe('R3-05 reviewer commits and the append-only pin registry at the landing gate', () => {
+  const kernelJob = { kernelReview: true, allowKernel: true }
+
+  it('(a) reviewer-only pins + the pin registry are auto-admitted beside a sibling registry claim', async () => {
+    const kx = kernelFixture()
+    reviewPass(kx)
+    kx.done()
+    // The worker's lease names its own kernel file and r305-fx-* pins, never the reviewer's r305-review-* case.
+    const sibling = ['src/sib/**', PIN_REGISTRY]
+    const h = await land(kx, { lease: KERNEL_LEASE, planJob: kernelJob, sibling })
+    assert.equal(h.landed, 1, h.log)
+    assert.equal(h.r.exit, 0)
+    const admitted = REVIEWER_FILES.filter(f => f !== KERNEL_FILE).sort()
+    const line = `R3_05_REVIEWER_LEASE_AUTO_ADMITTED job=fx count=3 files=${admitted.join(',')}`
+    assert.ok(h.log.includes(line), h.log)
+    assert.doesNotMatch(
+      h.log,
+      /DAG_LEASE_VIOLATION|DAG_LEASE_OVERRUN_AUTO_ENQUEUED|COMPANION_LEASE/,
+    )
+    assert.equal(h.audit.ok, true, 'the post-run audit honors the admitted reviewer output')
+  })
+
+  it('(a) a kernel file only the reviewer tightened lands outside a narrow worker lease', async () => {
+    const kx = kernelFixture()
+    reviewPass(kx)
+    kx.done()
+    // The worker touched KERNEL_FILE too: it is NOT reviewer-only, so a lease without it stays strict.
+    const narrow = await land(kx, { lease: ['src/mine/**'], planJob: kernelJob })
+    assert.equal(narrow.landed, 0, narrow.log)
+    assert.match(narrow.log, /DAG_LEASE_VIOLATION job=fx .*src\/server\/core\/listed\.ts/)
+    const ky = kernelFixture()
+    ky.git('reset', '-q', '--hard', 'HEAD~1') // drop the worker commit: only the reviewer edits the kernel file
+    ky.commit('worker: in-lease change', { 'src/mine/a.ts': 'export const a = 1\n' })
+    reviewPass(ky)
+    ky.done()
+    const h = await land(ky, { lease: ['src/mine/**'], planJob: kernelJob })
+    assert.equal(h.landed, 1, h.log)
+    assert.match(h.log, /R3_05_REVIEWER_LEASE_AUTO_ADMITTED job=fx count=4 /)
+    assert.match(h.log, /files=[^\n]*src\/server\/core\/listed\.ts/)
+  })
+
+  it('the same files from commits without a valid reviewer attestation keep the strict rule', async () => {
+    for (const forged of ['Author-model: gpt-5', '']) {
+      const kx = kernelFixture()
+      kx.git('reset', '-q', '--hard', 'HEAD~1')
+      kx.commit('worker: in-lease change', { 'src/mine/a.ts': 'export const a = 1\n' })
+      reviewPass(kx, { pinTrailers: forged })
+      kx.done()
+      const h = await land(kx, { lease: ['src/mine/**'], planJob: kernelJob })
+      assert.equal(h.landed, 0, `${forged}: ${h.log}`)
+      assert.match(h.log, /DAG_LEASE_VIOLATION job=fx /)
+      assert.doesNotMatch(h.log, /R3_05_REVIEWER_LEASE_AUTO_ADMITTED/)
+    }
+  })
+
+  it('(b) two sibling kernel jobs appending distinct pins to the registry never sibling_collide', async () => {
+    const kx = kernelFixture()
+    kx.commit('worker: register my pin', {}, { [PIN_REGISTRY]: "test('pin fx', () => {})\n" })
+    const sb = runningWorker(kx as unknown as Fx, 'sb', [])
+    appendFileSync(join(sb.worktree, PIN_REGISTRY), "test('pin sb', () => {})\n")
+    writeRegistry(kx as unknown as Fx, { sb })
+    kx.done()
+    const h = await land(kx, {
+      lease: KERNEL_LEASE,
+      planJob: kernelJob,
+      sibling: ['src/sib/**', PIN_REGISTRY],
+      observed: [PIN_REGISTRY],
+    })
+    assert.equal(h.landed, 1, h.log)
+    assert.match(
+      h.log,
+      /COMPANION_LEASE_AUTO_ADMITTED job=fx count=1 files=tests\/kernel-parity-pin/,
+    )
+    assert.doesNotMatch(h.log, /sibling_collision|COMPANION_LEASE_HELD/)
+  })
+
+  it('(b) a branch that rewrites registry lines is not append-only: a sibling claim still holds it', async () => {
+    const kx = kernelFixture()
+    kx.commit('worker: rewrite a pin', { [PIN_REGISTRY]: "test('pin a', () => {})\n" })
+    kx.done()
+    const h = await land(kx, { lease: KERNEL_LEASE, planJob: kernelJob, observed: [PIN_REGISTRY] })
+    assert.equal(h.landed, 0, h.log)
+    assert.match(
+      h.log,
+      /COMPANION_LEASE_HELD job=fx held=tests\/kernel-parity-pin\.test\.ts:dag-observed/,
+    )
+    assert.match(h.log, /DAG_LEASE_VIOLATION job=fx .*reason=sibling_collision/)
+  })
+
+  it('(c) a Reviewed-by worker commit touching an out-of-lease src/server file still fails closed', async () => {
+    const kx = kernelFixture()
+    reviewPass(kx)
+    kx.commit(
+      `worker: sneak a source edit\n\nReviewed-by: ${REVIEWER} ${REVIEW_ID}\n${reviewerTrailers()}`,
+      { 'src/server/x.ts': 'export const x = 1\n' },
+    )
+    kx.done()
+    const h = await land(kx, { lease: KERNEL_LEASE, planJob: kernelJob })
+    assert.equal(h.landed, 0, h.log)
+    assert.equal(h.r.exit, 1)
+    assert.match(h.log, /DAG_LEASE_VIOLATION job=fx .*src\/server\/x\.ts/)
+    assert.equal(h.audit.ok, false)
+  })
+})
+
 const pure = {
   stream: 'fx',
   outOfLease: [] as string[],
@@ -200,6 +399,7 @@ const pure = {
   kernelFiles: [] as string[],
   kernelOptIn: false,
   added: new Set<string>(),
+  appendOnly: new Set<string>(),
   inLease: (f: string, lease: readonly string[]) =>
     lease.some(g => f === g || f.startsWith(g.replace('**', ''))),
 }
