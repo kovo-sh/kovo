@@ -15,19 +15,13 @@
  * numeric GID, `--add-host <alias>:127.0.0.1` (the container's own loopback only), `--userns keep-id:uid=<n>,gid=<n>`
  * with positive numeric ids, and `relabel=private` (SELinux `:Z`) on an already-validated bind `--mount`.
  *
- * c58 launch/build forms: `--env-file` naming a `*.env` scratch file (never a system root or an engine socket path),
- * `--security-opt seccomp=<path>` naming ONLY the reviewed rootless BuildKit profile (never on a relay), `image load
- * --input <tar>` for Stage-1 build output, and `logs --tail <n>` for bounded crash diagnostics. `--mount` key aliases
+ * c58 launch forms: `logs --tail <n>` for bounded crash diagnostics. `--env-file`, `image load` and custom
+ * `seccomp=` profiles stay refused: no production launcher emits them, so the admission boundary never widens for
+ * them (re-admit one only together with its live producer). `--mount` key aliases
  * (`src`/`source`, `dst`/`destination`/`target`, `ro`/`readonly`) canonicalise to one field each; naming one field
  * twice through different aliases is refused, so the engine can never pick a different alias than the check read.
  */
 import { posix } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-/** Host path of the dedicated rootless BuildKit seccomp profile: the only `seccomp=` profile the grammar admits. */
-export const LAB_BUILDKIT_SECCOMP_PROFILE_PATH = fileURLToPath(
-  new URL('../../../../docker/buildkit-rootless-seccomp.json', import.meta.url),
-)
 
 /** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
 export type SandboxRuleVerb =
@@ -149,16 +143,10 @@ const NO_NEW_PRIVILEGES_VALUES: readonly string[] = [
   'no-new-privileges=true',
 ]
 
-/** `no-new-privileges`, or the reviewed BuildKit seccomp profile (exact path; never unconfined, never on a relay). */
-const SECURITY_OPT = valueFlag((value, role) => {
-  if (NO_NEW_PRIVILEGES_VALUES.includes(value)) return null
-  const seccomp = /^seccomp[=:](.*)$/.exec(value)
-  if (seccomp === null) return `--security-opt "${value}" is not allowlisted`
-  if (seccomp[1] !== LAB_BUILDKIT_SECCOMP_PROFILE_PATH) {
-    return `--security-opt "${value}" names an unreviewed seccomp profile`
-  }
-  return role === 'relay' ? 'relay containers never take a custom seccomp profile' : null
-})
+/** `no-new-privileges` only: seccomp / apparmor / label overrides are never admitted. */
+const SECURITY_OPT = valueFlag(value =>
+  NO_NEW_PRIVILEGES_VALUES.includes(value) ? null : `--security-opt "${value}" is not allowlisted`,
+)
 
 /** `KEY=VALUE` only: a bare `-e KEY` copies the host process value into the container. */
 const ENV_ASSIGNMENT = valueFlag(value =>
@@ -297,29 +285,6 @@ const VOLUME = valueFlag(spec => {
   return /^[A-Za-z0-9][A-Za-z0-9_.-]+$/.test(source) ? null : checkBindSource(source)
 })
 
-/** System roots whose files must never be read into a container as an env file. */
-const ENV_FILE_FORBIDDEN_ROOTS = ['/proc', '/sys', '/dev', '/etc', '/boot', '/root']
-
-/** A launcher-written `*.env` scratch file: absolute, normalised, outside system roots and engine socket dirs. */
-const ENV_FILE = valueFlag(path => {
-  const pathReason = checkBindSource(path)
-  if (pathReason !== null) return pathReason.replace('bind source', '--env-file')
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.env$/.test(posix.basename(path))) {
-    return `--env-file "${path}" must name a *.env scratch file`
-  }
-  const normalised = posix.normalize(path)
-  return ENV_FILE_FORBIDDEN_ROOTS.some(root => normalised.startsWith(`${root}/`))
-    ? `--env-file "${path}" reads a host system path`
-    : null
-})
-
-/** `image load` input: a Stage-1 build `*.tar` on an absolute, normalised, non-socket host path. */
-const IMAGE_ARCHIVE = valueFlag(path => {
-  const pathReason = checkBindSource(path)
-  if (pathReason !== null) return pathReason.replace('bind source', 'image archive')
-  return path.endsWith('.tar') ? null : `image archive "${path}" must be a .tar file`
-})
-
 // ---------------------------------------------------------------------------
 // Grammars
 // ---------------------------------------------------------------------------
@@ -383,7 +348,6 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--label', ANY, 'l'],
   ['--entrypoint', ANY],
   ['--env', ENV_ASSIGNMENT, 'e'],
-  ['--env-file', ENV_FILE],
   ['--mount', MOUNT],
   ['--volume', VOLUME, 'v'],
   ['--pull', oneOf('never', 'missing')],
@@ -478,19 +442,6 @@ const LOGS = grammar([['--tail', POSITIVE_INT, 'n']], true, (parsed, role, fail)
 })
 
 const PULL = grammar([['--quiet', BOOL, 'q']], true, positionals(1, 1, 'an image'))
-
-/** Stage-1 build output only: a required local `--input` archive, no positionals (never a stdin stream). */
-const IMAGE_LOAD = grammar(
-  [
-    ['--input', IMAGE_ARCHIVE, 'i'],
-    ['--quiet', BOOL, 'q'],
-  ],
-  true,
-  (parsed, _role, fail) => {
-    if (!parsed.values.has('--input')) fail('missing_required', 'image load requires --input')
-    requirePositionals(parsed, fail, 0, 0, 'no positionals')
-  },
-)
 
 /** Builds are air-gapped (`--network none`) and read a single local context directory. */
 const BUILD = grammar(
@@ -632,7 +583,6 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
       ['rm', IMAGE_RM],
       ['ls', LISTING],
       ['pull', PULL],
-      ['load', IMAGE_LOAD],
     ]),
   },
   container: {

@@ -8,13 +8,13 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { planLabImageBuild } from '../src/server/runtime/lab/lab-build-executor.ts'
 import { isForbiddenLabEnvEntry, SAFE_ENV_KEY } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { stageSanitizedRepo } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
 import {
-  LAB_BUILDKIT_SECCOMP_PROFILE_PATH,
   assertSandboxRuleArgv,
   type SandboxRuleRole,
 } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -73,43 +73,26 @@ test('--mount aliases canonicalise: a second alias of one field is refused, a lo
   }
 })
 
-test('c58 forms: --env-file scratch, reviewed seccomp profile, image load, bounded logs', () => {
-  assert.equal(assertSandboxRuleArgv(run(['--env-file', '/srv/kovo/run/app.env']), 'lab'), 'run')
-  for (const path of [
-    '/etc/shadow.env',
-    '//etc/x.env',
-    '/proc/self/environ',
-    '/var/run/docker.sock',
-    '/run/user/1000/podman/x.env',
-    'rel/app.env',
-    '/srv/../etc/x.env',
-    '/',
-  ]) {
+// pmr-1c2019ed2708: no production launcher emits `--env-file`, `image load` or a custom `seccomp=` profile, so the
+// fail-closed admission boundary refuses all three (re-admit one only together with its live producer).
+test('producer-less forms stay refused: --env-file, image load, custom seccomp; logs need --tail', () => {
+  for (const path of ['/srv/kovo/run/app.env', '/etc/shadow.env', '/proc/self/environ']) {
     assert.throws(() => assertSandboxRuleArgv(run(['--env-file', path]), 'lab'), /env-file/, path)
+    assert.throws(() => assertSandboxRuleArgv(run([`--env-file=${path}`]), 'worker'), /env-file/, path)
   }
-
-  const seccomp = ['--security-opt', `seccomp=${LAB_BUILDKIT_SECCOMP_PROFILE_PATH}`]
-  assert.equal(assertSandboxRuleArgv(run(seccomp), 'lab'), 'run')
-  assert.throws(() => assertSandboxRuleArgv(run(seccomp), 'relay'), /relay/)
-  for (const value of ['seccomp=unconfined', 'seccomp=/tmp/evil.json', 'apparmor=unconfined']) {
-    assert.throws(
-      () => assertSandboxRuleArgv(run(['--security-opt', value]), 'lab'),
-      /security-opt/,
-    )
+  const profile = fileURLToPath(new URL('../docker/buildkit-rootless-seccomp.json', import.meta.url))
+  for (const value of [`seccomp=${profile}`, `seccomp:${profile}`, 'seccomp=unconfined', 'apparmor=unconfined']) {
+    for (const role of ['lab', 'worker', 'relay'] as const) {
+      assert.throws(() => assertSandboxRuleArgv(run(['--security-opt', value]), role), /security-opt/, value)
+    }
   }
-  // A seccomp profile never stands in for no-new-privileges.
-  const withoutNnp = HARDENED.slice(0, -2)
-  assert.throws(() => assertSandboxRuleArgv(run(seccomp, withoutNnp), 'lab'), /no-new-privileges/)
-
-  assert.equal(
-    assertSandboxRuleArgv(['--config', '/d', 'image', 'load', '--input', '/out/image.tar'], 'lab'),
-    'image',
-  )
-  assert.throws(() => assertSandboxRuleArgv(['image', 'load'], 'lab'), /--input/)
-  assert.throws(
-    () => assertSandboxRuleArgv(['image', 'load', '--input', '/var/run/docker.sock'], 'lab'),
-    /engine socket/,
-  )
+  for (const argv of [
+    ['--config', '/d', 'image', 'load', '--input', '/out/image.tar'],
+    ['image', 'load', '-i', '/out/image.tar'],
+    ['image', 'load'],
+  ]) {
+    assert.throws(() => assertSandboxRuleArgv(argv, 'lab'), /unknown_verb|image load/, argv.join(' '))
+  }
   assert.equal(assertSandboxRuleArgv(['logs', '--tail', '200', 'c1'], 'lab'), 'logs')
   assert.throws(() => assertSandboxRuleArgv(['logs', 'c1'], 'lab'), /--tail/)
   assert.throws(() => assertSandboxRuleArgv(['logs', '--follow', '--tail', '1', 'c1'], 'lab'))
