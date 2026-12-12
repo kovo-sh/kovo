@@ -8,11 +8,13 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
-import type { CapabilityTier } from '../src/domain.ts'
+import { defaultWorkerConcurrency, defaultWorkerMaxTurns, type CapabilityTier } from '../src/domain.ts'
 import { formatUnverifiedLeadsJson, selectStoredLeads, selectUnverifiedLeads } from '../src/server/app/export/leads-export.ts'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
 import { runSeedCli } from '../src/server/app/cli/seed-cli.ts'
+import { dispatchAgentCli } from '../src/server/app/cli/cli-dispatch.ts'
+import type { AgentExitCode } from '../src/shared/agent-contract/index.ts'
 import {
   createSeedCliDeps, createSeedDockerCli, createSeedLabPort, observeSeedOriginBootGeneration, type SeedDockerCli,
 } from '../src/server/app/cli/seed-cli-ports.ts'
@@ -94,9 +96,6 @@ export function cliDefaultCapabilityTier(
   return hasLiveTarget ? 1 : 0
 }
 
-/** CLI scan run profile (narrower than the domain defaults: one bounded headless scan per process). */
-const CLI_WORKER_CONCURRENCY = 4
-const CLI_WORKER_MAX_TURNS = 50
 /** Ceiling on a CLI-booted lab's startup (also bounded by `--timeout-sec`). */
 const CLI_LAB_BOOT_TIMEOUT_MS = 120_000
 
@@ -311,10 +310,26 @@ async function runCliSeed(argv: readonly string[]): Promise<0 | 1 | 2> {
   }
 }
 
-export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
+/** `kovo doctor | auth capture | retest --wait | agent-help`: one agent envelope; SIGINT / SIGTERM abort the command. */
+async function runCliAgentCommand(argv: readonly string[]): Promise<AgentExitCode | null> {
+  const operator = new AbortController()
+  const abort = () => operator.abort(new Error('kovo command interrupted by the operator'))
+  process.once('SIGINT', abort)
+  process.once('SIGTERM', abort)
+  try {
+    return await dispatchAgentCli(argv, { stdout: process.stdout, signal: operator.signal })
+  } finally {
+    process.off('SIGINT', abort)
+    process.off('SIGTERM', abort)
+  }
+}
+
+export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   assertCliObjectPrototypeIntegrity()
   if (argv[0] === 'advisory') return runAdvisoryCli(argv.slice(1))
   if (argv[0] === 'seed') return runCliSeed(argv.slice(1))
+  const agentExit = await runCliAgentCommand(argv)
+  if (agentExit !== null) return agentExit
   let opts: CliOptions
   try {
     opts = parseCliArgs(argv)
@@ -533,8 +548,8 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       budgetUsd: opts.budgetUsd,
       budgetRequests,
       maxRpsPerOrigin: opts.maxRps,
-      workerConcurrency: CLI_WORKER_CONCURRENCY,
-      workerMaxTurns: CLI_WORKER_MAX_TURNS,
+      workerConcurrency: defaultWorkerConcurrency,
+      workerMaxTurns: defaultWorkerMaxTurns,
     })
     scanSentinel.attach(runId)
     if (seedGeneration) {
