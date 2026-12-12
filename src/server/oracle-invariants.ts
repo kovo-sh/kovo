@@ -49,6 +49,7 @@ import {
   landsProbeValue,
   mayChangeProbeObject,
   unseenRemovalReadback,
+  probePairViews,
   probeReadbackPair,
   probeRecord,
   probeView,
@@ -3385,9 +3386,11 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       anyBaseline: after => readsCreatedObject(steps, mutatingProbe, after, resourceIdsInJson),
     },
   )
+  const [beforeView, afterView] =
+    beforeRead && afterRead ? probePairViews(steps, mutatingProbe, beforeRead, afterRead) : [{}, {}]
   const delta =
     beforeRead && afterRead && !unseenRemovalReadback(input, mutatingProbe, afterRead)
-      ? stateDelta(beforeRead.json, afterRead.json, afterRead.status, { excludeVolatile: true })
+      ? stateDelta(beforeView, afterView, afterRead.status, { excludeVolatile: true })
       : null
   labels.persisted = Boolean(
     delta &&
@@ -3442,18 +3445,15 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       sentLongTokens.add(token)
     }
   }
-  const beforeFields =
-    beforeRead?.json !== undefined ? flattenJson(beforeRead.json) : new Map<string, string>()
-  const afterFields =
-    afterRead?.json !== undefined ? flattenJson(afterRead.json) : new Map<string, string>()
-  // Raw body substring attribution uses >=8 char tokens only.
+  const [beforeFields, afterFields] = [flattenJson(beforeView), flattenJson(afterView)] // BH80 r5: probe row only
+  const afterText =
+    afterView === afterRead?.json ? String(afterRead?.body ?? '') : JSON.stringify(afterView)
   const attributable =
     labels.changedFields.some(path => {
       const afterVal = afterFields.get(path)
       return afterVal !== undefined && sent.has(afterVal)
     }) ||
-    (afterRead !== null &&
-      [...sentLongTokens].some(token => String(afterRead.body ?? '').includes(token))) ||
+    (afterRead !== null && [...sentLongTokens].some(token => afterText.includes(token))) ||
     resourceBound
 
   const probeTenants = actorTenants(mutatingProbe.actor)

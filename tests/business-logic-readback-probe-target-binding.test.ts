@@ -101,6 +101,32 @@ describe('assessBusinessLogicImpact: boundary exit binds the readback pair to th
   })
 })
 
+describe('assessBusinessLogicImpact: a bound collection pair diffs only the probe row (R3-05 review 5)', () => {
+  const list = (a: string, b: string) => [order('ord_11111111', a), order('ord_22222222', b)]
+  const run = (after: unknown) =>
+    assessBusinessLogicImpact({
+      impactClass: 'business_logic',
+      steps: [
+        peerDenied,
+        st('before', 'control', 'GET', '/api/orders', PROBER, 200, list('pending', 'pending')),
+        probe,
+        st('after', 'control', 'GET', '/api/orders', PROBER, 200, after),
+      ],
+    })
+
+  test('a sibling row moving to the sent value is not the probe impact', () => {
+    const r = run(list('pending', 'shipped'))
+    assert.equal(r.evidence.persisted, false, r.reason)
+    assert.equal(r.satisfied, false, r.reason)
+  })
+
+  test('clean twin: the probe row itself moving to the sent value confirms', () => {
+    const r = run(list('shipped', 'pending'))
+    assert.deepEqual(r.evidence.changedFields, ['status'], r.reason)
+    assert.equal(r.satisfied, true, r.reason)
+  })
+})
+
 describe('assessBusinessLogicImpact: an unrelated target pair never hides the probe object delta', () => {
   test('the probe object read pair is chosen over an unchanged /me pair', () => {
     const me = { id: 'usr_aaaaaaaa', name: 'member a' }

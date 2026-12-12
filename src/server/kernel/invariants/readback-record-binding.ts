@@ -310,6 +310,24 @@ export function removedRow(
 }
 
 /**
+ * BH80 review 5: the probe object as a bound before/after pair serves it (`probeDelta`'s selection): a non-exact read
+ * diffs only the probe's own-id row (a fresh create row against `{}`; a DELETE's `removedRow` against `{}`), never a
+ * sibling row; a row missing on either side is no delta (`[{}, {}]`). An exact or created-object read diffs whole.
+ */
+export function probePairViews<S extends RecordStep & { readonly method: string }>(
+  steps: readonly S[],
+  probe: S,
+  before: S,
+  after: S,
+): readonly [unknown, unknown] {
+  const rec = probeRecord(steps, probe, after)
+  if (!rec) return [before.json, after.json]
+  const [rb, ra] = [recordById(before.json, rec.id), recordById(after.json, rec.id)]
+  if (probe.method.toUpperCase() === 'DELETE' && removedRow(rec, before, after)) return [rb, {}]
+  return rec.fresh || (rb && ra) ? [rec.fresh ? {} : rb, ra ?? {}] : [{}, {}]
+}
+
+/**
  * C-BIND-2A: a readback binds the probe object only on the probe's exact target, as the fresh object a create returned
  * (`readsCreated`: addressed by path, or its own-id record carrying a probe-written field), as the item an action acts on (one segment
  * above, serving its own path id), or as the collection directly above the probe item serving that item's own-id record
