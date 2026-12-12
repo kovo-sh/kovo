@@ -22,8 +22,10 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { RUN_FS_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-run-fs.ts'
 import type { ActionContext } from '../src/server/app/action-context.ts'
@@ -211,6 +213,28 @@ describe('run-fs jail', () => {
       listRunFiles(resolveRunFsDir(dataDir, 'artifacts', RUN_A), '', SCRUB).rootExists,
       false,
     )
+  })
+
+  test('a FIFO swapped in for a listed file is rejected without blocking the event loop', () => {
+    const fifo = join(dataDir, 'scratch', RUN_A, 'REPORT.md')
+    assert.equal(spawnSync('mkfifo', [fifo]).status, 0)
+    // Child process + hard timeout: a blocking open() with no writer must fail this test, never hang the runner.
+    const jail = pathToFileURL(join(import.meta.dirname, '../src/server/app/rpc/run-fs-jail.ts')).href
+    const probe = [
+      `import { readRunFileSlice, resolveRunFsDir } from ${JSON.stringify(jail)}`,
+      `const dir = resolveRunFsDir(${JSON.stringify(dataDir)}, 'scratch', ${JSON.stringify(RUN_A)})`,
+      `const scrub = { secrets: [], zdr: false }`,
+      `try { readRunFileSlice(dir, 'REPORT.md', scrub); console.log('NO_ERROR') }`,
+      `catch (error) { console.log(error.code ?? String(error)) }`,
+      `console.log(readRunFileSlice(dir, 'outputs/turn-1.txt', scrub).text.endsWith('ok\\n'))`,
+    ].join('\n')
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', probe], {
+      encoding: 'utf8',
+      timeout: 15_000,
+    })
+    assert.equal(child.signal, null, 'readRunFileSlice blocked on a FIFO (child killed by timeout)')
+    assert.equal(child.status, 0, child.stderr)
+    assert.deepEqual(child.stdout.trim().split('\n'), ['RUN_FS_NOT_A_FILE', 'true'])
   })
 })
 
