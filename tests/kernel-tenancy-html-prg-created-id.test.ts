@@ -80,6 +80,7 @@ interface Round {
   readonly readback?: Partial<Spec> | null
   readonly probe?: Partial<Spec>
   readonly mintedIn?: string
+  readonly later?: readonly Spec[]
 }
 const LOC = '/edit/4/?language=en'
 function round(o: Round = {}): { create: TenancyCanaryExchange; all: TenancyCanaryExchange[] } {
@@ -118,14 +119,17 @@ function round(o: Round = {}): { create: TenancyCanaryExchange; all: TenancyCana
     html: page(CANARY),
     ...o.probe,
   })
-  return { create, all: [...earlier, create, follow, ...readback, probe] }
+  return {
+    create,
+    all: [...earlier, create, follow, ...readback, ...(o.later ?? []).map(ex), probe],
+  }
 }
 function verdict(o: Round = {}): string {
   const { create, all } = round(o)
   const probe = all.find(e => e.exchangeId === 'prb')!
   const anon = ex({
     id: 'anon',
-    seq: 14,
+    seq: 20,
     actor: null,
     path: probe.path,
     status: 302,
@@ -204,6 +208,25 @@ describe('HTML PRG created id: clean-twin rejections (0 FP)', () => {
       fp: 'fp-b0',
     }
     assert.equal(verdict({ ...team, earlier: [listing] }), UNBOUND)
+  })
+  it('re-issued id: the server also redirects another independent submit to it (shared container)', () => {
+    const peerSubmit: Spec = {
+      id: 'peer-submit',
+      seq: 13,
+      actor: PEER,
+      method: 'POST',
+      path: '/submit/start/',
+      status: 302,
+      form: 'title=hello',
+      headers: { location: LOC },
+    }
+    const ownerAgain: Spec = { ...peerSubmit, id: 'owner-submit', actor: OWNER, fp: 'fp-b2' }
+    const probe = { seq: 14 }
+    assert.equal(verdict({ later: [peerSubmit], probe }), UNBOUND)
+    assert.equal(verdict({ later: [ownerAgain], probe }), UNBOUND)
+    // A redirect whose own request names the id (an edit save) is not a second mint: binding holds, later gates judge it.
+    const editSave: Spec = { ...ownerAgain, id: 'edit-save', path: '/edit/4/' }
+    assert.equal(verdict({ later: [editSave], probe }), 'intervening_victim_mutation')
   })
   it('client-reflected id: the create request names the id (raw or escaped)', () => {
     assert.equal(verdict({ form: `title=${CANARY}&pk=4` }), UNBOUND)

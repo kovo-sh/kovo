@@ -394,6 +394,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     fingerprints: { browse: 'fp-a0', setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2' },
   },
+  // R3-05 review: a PRG id the server also hands to another principal's own submit is a shared container, never bound.
+  'r305-tenancy-html-prg-reissued-id-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    fingerprints: { setup: 'fp-a0', follow: 'fp-a1', readback: 'fp-a2', member_submit: 'fp-b0' },
+  },
   // TENANCY-HANDLE-SQUAT S1: a predicted Location id stays unbound for tenancy_canary (non-interference pin).
   'tenancy-handle-squat-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   // R3-05 review: the attacker planted the victim canary into its own same-handle object (provenance tainted).

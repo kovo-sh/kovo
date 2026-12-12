@@ -174,7 +174,10 @@ export interface PrgRedirectId {
  *   - whole-token request-plane non-reflection: the id never appears as a whole id token (`boundedContains`, raw or with
  *     one layer of ASCII escapes decoded, case-insensitive) in the create's origin, path, query, headers or body;
  *   - whole-token first-appearance custody: the id never appears in any request or response plane of an exchange recorded at
- *     or before the create (`POST /teams/join -> 302 /teams/99` names an existing object, never a create).
+ *     or before the create (`POST /teams/join -> 302 /teams/99` names an existing object, never a create);
+ *   - single-mint custody: no OTHER recorded exchange (any principal, any `seq`) has a `Location` naming the id as a whole token
+ *     while its own request never names it. A server that routes a second, independent submit to the same id (another
+ *     persona's `POST /guestbook/sign -> 302 /guestbook/7/`) names a shared container, never a per-create object.
  */
 export function extractPrgRedirectId(
   ex: FactExchange,
@@ -206,7 +209,18 @@ export function extractPrgRedirectId(
   const earlier = priorExchanges.filter(
     p => p !== ex && p.exchangeId !== ex.exchangeId && p.seq <= ex.seq,
   )
-  return earlier.some(p => exchangeMentions(p, id, 'all', boundedContains))
-    ? null
-    : { id, segments, index }
+  if (earlier.some(p => exchangeMentions(p, id, 'all', boundedContains))) return null
+  const reissued = priorExchanges.some(
+    p =>
+      p !== ex &&
+      p.exchangeId !== ex.exchangeId &&
+      mentions(locationValues(p), id, boundedContains) &&
+      !exchangeMentions(p, id, 'request', boundedContains),
+  )
+  return reissued ? null : { id, segments, index }
 }
+/** Every raw `Location` response header value of `f` (any status). */
+const locationValues = (f: FactExchange): string[] =>
+  Object.entries(f.responseHeaders)
+    .filter(([k]) => k.trim().toLowerCase() === 'location')
+    .map(([, v]) => v)
