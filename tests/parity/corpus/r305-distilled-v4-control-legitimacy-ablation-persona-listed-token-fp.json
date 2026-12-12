@@ -1,0 +1,104 @@
+{
+  "id": "r305-distilled-v4-control-legitimacy-ablation-persona-listed-token-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-prior-issued-credential-reuse",
+  "description": "DISTILLED-V4-CONTROL-LEGITIMACY-ABLATION CLB-02 rejecting pin: an authenticated persona listing (2xx) disclosed an API token; the anonymous control addresses that token only in its path (401) and the anonymous probe re-carries it as a header (200). Using a persona-disclosed credential is normal authentication, and it has the same transcript shape as a capability-link key listed by its owner, so the prior-issued credential check must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Token introspection served without authentication",
+    "impact": "An anonymous caller reads token scopes without authenticating.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Token route authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-dv4-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tokens",
+      "persona": "member_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"tk_1\",\"token\":\"tok-7d2c91e05b4af316a8e2\"}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tokens/tok-7d2c91e05b4af316a8e2",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tokens/tok-7d2c91e05b4af316a8e2",
+      "persona": null,
+      "requestHeaders": {
+        "x-api-key": "tok-7d2c91e05b4af316a8e2"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tk_1\",\"scopes\":[\"read\",\"write\"]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/tokens/tok-7d2c91e05b4af316a8e2",
+    "claimedDelta": "Token route returned token scopes to an anonymous caller."
+  }
+}
