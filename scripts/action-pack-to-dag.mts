@@ -3,7 +3,7 @@
  * action-pack-to-dag (`FLEET-LEVERAGE-AUTOMATIONS: d`): compile one `kovo.action-pack/v1` triage pack
  * (scripts/lib/action-pack-schema.mts) into runnable `kovo-dispatch --dag` manifests in one command.
  *
- *   node scripts/action-pack-to-dag.mjs <pack.json> --out <dir> [--leases <leases.json>] [--register-wave]
+ *   node scripts/action-pack-to-dag.mts <pack.json> --out <dir> [--leases <leases.json>] [--register-wave]
  *
  * `partitionActionPack({ pack, activeLeases, repoFiles })` is pure and deterministic. Items are visited in
  * priority order (p0..p3, then pack order) and land in exactly one bucket:
@@ -16,21 +16,45 @@
  * file is a typo (fail closed, with the suggestion); any other missing path is a new file.
  *
  * CLI: `repoFiles` = `git ls-files` of the cwd repo; `activeLeases` = `--leases <json>` ([{ branch, stream,
- * lease }]) or, by default, every pending/active leased node of this repo's live `--dag` runs
- * (`$KOVO_STATE_DIR/dag-runs/*\/meta.json`, scripts/lib/kovo-dispatch-dag-inbox.mts). It writes
+ * lease, runId? }]) or, by default, every pending/active leased node of this repo's live `--dag` runs
+ * (`$KOVO_STATE_DIR/dag-runs/<run>/meta.json`, scripts/lib/kovo-dispatch-dag-inbox.mts). It writes
  * `<out>/briefs/<id>.md` (<= BRIEF_MAX_BYTES, worker-brief lint clean), `nonkernel.dag.json`,
  * `kernel.dag.json` (`kernelReview` + `allowKernel` per job) and `blocked.json`, then prints the dispatch and
- * `wave-ledger.mjs register` commands (paths relative to the repo root); `--register-wave` also runs the register command. Any typo, oversized
- * brief or brief-lint finding exits 1 before writing anything. Exit 2 = usage error.
+ * `wave-ledger.mjs register` commands (paths relative to the repo root); `--register-wave` also runs the
+ * register command. Any typo, oversized brief or brief-lint finding exits 1 before writing anything.
+ * Exit 2 = usage error.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseActionPack } from './lib/action-pack-schema.mts'
-import { fileInLease } from './lib/kovo-dispatch-greening.mjs'
+import {
+  parseActionPack,
+  type ActionPackItemV1,
+  type ActionPackV1,
+} from './lib/action-pack-schema.mts'
 import { dagRunsDir, readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
-import { formatBriefLintFailure, lintWorkerBrief } from './check-worker-brief.mjs'
+
+interface BriefLintFinding {
+  id: string
+  line: number
+  matched: string
+  replacement: string
+  rationale: string
+}
+const sibling = (rel: string) => new URL(rel, import.meta.url).href
+const { fileInLease } = (await import(sibling('./lib/kovo-dispatch-greening.mjs'))) as {
+  fileInLease(file: string, lease: readonly string[]): boolean
+}
+const { formatBriefLintFailure, lintWorkerBrief } = (await import(
+  sibling('./check-worker-brief.mjs')
+)) as {
+  lintWorkerBrief(text: string): { ok: boolean; findings: BriefLintFinding[] }
+  formatBriefLintFailure(
+    job: { stream: string; promptFile: string; findings: BriefLintFinding[] },
+    o: { prefix: string },
+  ): string
+}
 
 /** Spec ceiling for one generated worker brief; an oversized brief fails closed (never truncated). */
 export const BRIEF_MAX_BYTES = 1536
@@ -39,18 +63,51 @@ const PRIORITY_RANK = Object.freeze({ p0: 0, p1: 1, p2: 2, p3: 3 })
 const LIVE_STATUSES = new Set(['pending', 'active'])
 const WAVE_LEDGER = 'scripts/wave-ledger.mjs'
 
+export interface ActiveLease {
+  branch: string
+  stream: string
+  lease: string[]
+  runId: string | null
+}
+export interface Conflict {
+  source: 'active-lease' | 'pack-sibling'
+  branch: string
+  stream: string
+  runId: string | null
+  files: string[]
+}
+export interface ReadyEntry {
+  item: ActionPackItemV1
+  dependsOn: string[]
+}
+export interface BlockedEntry {
+  item: ActionPackItemV1
+  conflicts: Conflict[]
+  waitForMergedBranch: string[]
+}
+export interface Partition {
+  pack: ActionPackV1
+  order: string[]
+  readyNonKernel: ReadyEntry[]
+  readyKernel: ReadyEntry[]
+  blocked: BlockedEntry[]
+  typos: { itemId: string; file: string; suggestion: string }[]
+  newFiles: { itemId: string; file: string }[]
+}
+
 class UsageError extends Error {}
 
-const branchOf = stream => `agents/${stream}`
-const sharedFiles = (a, b) => a.files.filter(f => b.files.includes(f))
+const branchOf = (stream: string) => `agents/${stream}`
+const sharedFiles = (a: ActionPackItemV1, b: ActionPackItemV1) =>
+  a.files.filter(f => b.files.includes(f))
 
 /** Missing-path triage: a unique basename match among tracked files is a typo, anything else a new file. */
-function classifyPaths(items, repoFiles) {
+function classifyPaths(items: ActionPackItemV1[], repoFiles: readonly string[]) {
   const tracked = new Set(repoFiles)
-  const byBase = new Map()
+  const byBase = new Map<string, string[]>()
   for (const f of tracked) byBase.set(basename(f), [...(byBase.get(basename(f)) ?? []), f])
-  const typos = []
-  const newFiles = []
+  const typos: Partition['typos'] = []
+  const newFiles: Partition['newFiles'] = []
   for (const item of items) {
     for (const file of item.files.filter(f => !tracked.has(f))) {
       const hits = byBase.get(basename(file)) ?? []
@@ -61,44 +118,42 @@ function classifyPaths(items, repoFiles) {
   return { typos, newFiles }
 }
 
-function activeConflicts(item, activeLeases) {
-  const out = []
+function activeConflicts(item: ActionPackItemV1, activeLeases: readonly ActiveLease[]): Conflict[] {
+  const out: Conflict[] = []
   for (const a of activeLeases) {
     const files = item.files.filter(f => fileInLease(f, a.lease))
     if (files.length === 0 && a.stream !== item.stream) continue
-    out.push({
-      source: 'active-lease',
-      branch: a.branch,
-      stream: a.stream,
-      runId: a.runId ?? null,
-      files,
-    })
+    out.push({ source: 'active-lease', branch: a.branch, stream: a.stream, runId: a.runId, files })
   }
   return out
 }
 
 /**
- * Pure, deterministic partition. `pack` is validated with the strict schema; `activeLeases` is
- * `[{ branch, stream, lease: string[] }]` (globs); `repoFiles` is every tracked repo-relative path.
+ * Pure, deterministic partition. `pack` is validated with the strict schema; `activeLeases` carry lease
+ * globs; `repoFiles` is every tracked repo-relative path.
  */
-export function partitionActionPack({ pack, activeLeases, repoFiles }) {
-  const parsed = parseActionPack(pack)
+export function partitionActionPack(input: {
+  pack: unknown
+  activeLeases: readonly ActiveLease[]
+  repoFiles: readonly string[]
+}): Partition {
+  const parsed = parseActionPack(input.pack)
   const order = parsed.items
     .map((item, i) => ({ item, i }))
     .sort((a, b) => PRIORITY_RANK[a.item.priority] - PRIORITY_RANK[b.item.priority] || a.i - b.i)
     .map(x => x.item)
-  const { typos, newFiles } = classifyPaths(order, repoFiles)
-  const lanes = { nonKernel: [], kernel: [] }
-  const blocked = []
+  const { typos, newFiles } = classifyPaths(order, input.repoFiles)
+  const lanes: { nonKernel: ReadyEntry[]; kernel: ReadyEntry[] } = { nonKernel: [], kernel: [] }
+  const blocked: BlockedEntry[] = []
   for (const item of order) {
     const own = item.kernel ? lanes.kernel : lanes.nonKernel
     const other = item.kernel ? lanes.nonKernel : lanes.kernel
-    const conflicts = [
-      ...activeConflicts(item, activeLeases),
+    const conflicts: Conflict[] = [
+      ...activeConflicts(item, input.activeLeases),
       ...other
         .filter(r => sharedFiles(item, r.item).length > 0)
         .map(r => ({
-          source: 'pack-sibling',
+          source: 'pack-sibling' as const,
           branch: branchOf(r.item.stream),
           stream: r.item.stream,
           runId: null,
@@ -125,7 +180,7 @@ export function partitionActionPack({ pack, activeLeases, repoFiles }) {
 }
 
 /** One crisp worker brief (markdown) for an item. */
-export function renderBrief(item, pack) {
+export function renderBrief(item: ActionPackItemV1, pack: ActionPackV1): string {
   const lane = item.kernel ? 'KERNEL lane (R3-05 pre-merge review)' : 'non-kernel lane'
   return [
     `# ${item.title}`,
@@ -148,8 +203,7 @@ export function renderBrief(item, pack) {
   ].join('\n')
 }
 
-function dagJob(entry) {
-  const { item, dependsOn } = entry
+function dagJob({ item, dependsOn }: ReadyEntry) {
   return {
     id: item.id,
     stream: item.stream,
@@ -163,14 +217,17 @@ function dagJob(entry) {
 }
 
 /** `{ files: { relPath: content }, errors }` for the whole output set (nothing is written here). */
-export function compileActionPack(result) {
+export function compileActionPack(result: Partition): {
+  files: Record<string, string | object>
+  errors: string[]
+} {
   const { pack } = result
   const errors = result.typos.map(
     t => `${t.itemId}: unknown file ${t.file} (did you mean ${t.suggestion}?)`,
   )
-  const files = {}
-  const all = [...result.readyNonKernel, ...result.readyKernel, ...result.blocked]
-  for (const { item } of all) {
+  const files: Record<string, string | object> = {}
+  for (const { item } of [...result.readyNonKernel, ...result.readyKernel, ...result.blocked]) {
+    const promptFile = `briefs/${item.id}.md`
     const brief = renderBrief(item, pack)
     const bytes = Buffer.byteLength(brief)
     if (bytes > BRIEF_MAX_BYTES) {
@@ -180,16 +237,12 @@ export function compileActionPack(result) {
     }
     const lint = lintWorkerBrief(brief)
     if (!lint.ok) {
-      const where = {
-        stream: item.stream,
-        promptFile: `briefs/${item.id}.md`,
-        findings: lint.findings,
-      }
+      const where = { stream: item.stream, promptFile, findings: lint.findings }
       errors.push(formatBriefLintFailure(where, { prefix: '[action-pack-to-dag]' }).trimEnd())
     }
-    files[`briefs/${item.id}.md`] = brief
+    files[promptFile] = brief
   }
-  const dag = (lane, entries) => ({
+  const dag = (lane: string, entries: ReadyEntry[]) => ({
     title: `${pack.waveId} ${lane}`,
     jobs: entries.map(dagJob),
   })
@@ -213,8 +266,8 @@ export function compileActionPack(result) {
   return { files, errors }
 }
 
-/** The wave-ledger registration command for a compiled output dir. */
-export function waveRegisterArgv(pack, outDir) {
+/** The wave-ledger registration argv (after `node`) for a compiled output dir. */
+export function waveRegisterArgv(pack: ActionPackV1, outDir: string): string[] {
   return [
     WAVE_LEDGER,
     'register',
@@ -231,7 +284,7 @@ export function waveRegisterArgv(pack, outDir) {
   ]
 }
 
-function git(cwd, args) {
+function git(cwd: string, args: string[]): string {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (r.status !== 0) {
     throw new UsageError(`git ${args.join(' ')} failed in ${cwd}: ${(r.stderr || '').trim()}`)
@@ -239,29 +292,33 @@ function git(cwd, args) {
   return r.stdout
 }
 
-function pidAlive(pid) {
+function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
   } catch (err) {
-    return err.code === 'EPERM'
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 
 /** Pending/active leased nodes of this repo's live `--dag` runs; garbled descriptors are reported. */
-export function liveDagLeases({ env, mainRepo, warn }) {
-  const root = dagRunsDir(env)
+export function liveDagLeases(o: {
+  env: NodeJS.ProcessEnv
+  mainRepo: string
+  warn: (s: string) => void
+}): ActiveLease[] {
+  const root = dagRunsDir(o.env)
   if (!existsSync(root)) return []
-  const out = []
+  const out: ActiveLease[] = []
   for (const name of readdirSync(root).sort()) {
     if (name.startsWith('.')) continue
     const read = readDagRunMeta(join(root, name))
     if (!read.ok) {
-      warn(`dag-run ${name}: ${read.why} (skipped)`)
+      o.warn(`dag-run ${name}: ${read.why} (skipped)`)
       continue
     }
     const { meta } = read
-    if (meta.closed || meta.repo !== mainRepo || !pidAlive(meta.pid)) continue
+    if (meta.closed || meta.repo !== o.mainRepo || !pidAlive(meta.pid)) continue
     for (const n of meta.nodes) {
       if (!LIVE_STATUSES.has(n.status) || !n.stream || !n.lease) continue
       out.push({ branch: branchOf(n.stream), stream: n.stream, lease: n.lease, runId: meta.runId })
@@ -270,60 +327,75 @@ export function liveDagLeases({ env, mainRepo, warn }) {
   return out
 }
 
-function readJson(path, what) {
+function readJson(path: string, what: string): unknown {
   try {
     return JSON.parse(readFileSync(path, 'utf8'))
   } catch (err) {
-    throw new UsageError(`cannot read ${what} ${path}: ${err.message}`)
+    throw new UsageError(`cannot read ${what} ${path}: ${(err as Error).message}`)
   }
 }
 
-function parseLeasesFile(path) {
+function parseLeasesFile(path: string): ActiveLease[] {
   const raw = readJson(path, '--leases')
-  const ok = l =>
-    l &&
+  const ok = (l: any) =>
+    Boolean(l) &&
     typeof l.branch === 'string' &&
     typeof l.stream === 'string' &&
+    (l.runId === undefined || l.runId === null || typeof l.runId === 'string') &&
     Array.isArray(l.lease) &&
-    l.lease.every(g => typeof g === 'string' && g)
+    l.lease.every((g: unknown) => typeof g === 'string' && g)
   if (!Array.isArray(raw) || !raw.every(ok)) {
-    throw new UsageError(`--leases ${path}: expected [{ branch, stream, lease: string[] }]`)
+    throw new UsageError(`--leases ${path}: expected [{ branch, stream, lease: string[], runId? }]`)
   }
-  return raw
+  return raw.map(l => ({
+    branch: l.branch,
+    stream: l.stream,
+    lease: l.lease,
+    runId: l.runId ?? null,
+  }))
 }
 
-function parseArgs(argv) {
-  const opts = { packPath: null, out: null, leases: null, registerWave: false }
+interface CliOptions {
+  packPath: string
+  out: string
+  leases: string | null
+  registerWave: boolean
+}
+
+function parseArgs(argv: readonly string[]): CliOptions {
+  let packPath: string | null = null
+  const vals: { out: string | null; leases: string | null } = { out: null, leases: null }
+  let registerWave = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--out' || a === '--leases') {
       const v = argv[++i]
       if (!v) throw new UsageError(`${a} needs a value`)
-      opts[a.slice(2)] = v
-    } else if (a === '--register-wave') opts.registerWave = true
+      vals[a === '--out' ? 'out' : 'leases'] = v
+    } else if (a === '--register-wave') registerWave = true
     else if (a.startsWith('-')) throw new UsageError(`unknown flag ${a}`)
-    else if (opts.packPath) throw new UsageError(`unexpected argument ${a}`)
-    else opts.packPath = a
+    else if (packPath) throw new UsageError(`unexpected argument ${a}`)
+    else packPath = a
   }
-  if (!opts.packPath || !opts.out) {
+  if (!packPath || !vals.out) {
     throw new UsageError(
-      'usage: action-pack-to-dag.mjs <pack.json> --out <dir> [--leases <json>] [--register-wave]',
+      'usage: action-pack-to-dag.mts <pack.json> --out <dir> [--leases <json>] [--register-wave]',
     )
   }
-  return opts
+  return { packPath, out: vals.out, leases: vals.leases, registerWave }
 }
 
 export function main(
-  argv = process.argv.slice(2),
+  argv: readonly string[] = process.argv.slice(2),
   { env = process.env, cwd = process.cwd() } = {},
-) {
-  const say = s => process.stdout.write(`${s}\n`)
-  const warn = s => process.stderr.write(`[action-pack-to-dag] ${s}\n`)
-  let opts, repoRoot, pack, activeLeases, result
+): number {
+  const say = (s: string) => process.stdout.write(`${s}\n`)
+  const warn = (s: string) => process.stderr.write(`[action-pack-to-dag] ${s}\n`)
+  let opts: CliOptions, repoRoot: string, activeLeases: ActiveLease[], result: Partition
   try {
     opts = parseArgs(argv)
     repoRoot = git(cwd, ['rev-parse', '--show-toplevel']).trim()
-    pack = readJson(resolve(cwd, opts.packPath), 'pack')
+    const pack = readJson(resolve(cwd, opts.packPath), 'pack')
     const commonDir = git(repoRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
     const mainRepo = dirname(commonDir.trim())
     const repoFiles = git(repoRoot, ['ls-files', '-z']).split('\0').filter(Boolean)
@@ -332,7 +404,7 @@ export function main(
       : liveDagLeases({ env, mainRepo, warn })
     result = partitionActionPack({ pack, activeLeases, repoFiles })
   } catch (err) {
-    warn(err.message)
+    warn((err as Error).message)
     return err instanceof UsageError ? 2 : 1
   }
   const { files, errors } = compileActionPack(result)
@@ -352,15 +424,20 @@ export function main(
   for (const n of result.newFiles) say(`new file: ${n.itemId} -> ${n.file}`)
   say(
     `wave ${result.pack.waveId}: ${result.readyNonKernel.length} non-kernel, ` +
-      `${result.readyKernel.length} kernel, ${result.blocked.length} blocked (active leases: ${activeLeases.length})`,
+      `${result.readyKernel.length} kernel, ${result.blocked.length} blocked ` +
+      `(active leases: ${activeLeases.length})`,
   )
   for (const b of result.blocked) {
     say(`blocked: ${b.item.id} waitForMergedBranch ${b.waitForMergedBranch.join(', ')}`)
   }
-  if (result.readyNonKernel.length > 0)
-    say(`dispatch: node scripts/kovo-dispatch.mjs --dag ${join(shown, 'nonkernel.dag.json')}`)
-  if (result.readyKernel.length > 0)
-    say(`dispatch: node scripts/kovo-dispatch.mjs --dag ${join(shown, 'kernel.dag.json')}`)
+  for (const [lane, entries] of [
+    ['nonkernel', result.readyNonKernel],
+    ['kernel', result.readyKernel],
+  ] as const) {
+    if (entries.length > 0) {
+      say(`dispatch: node scripts/kovo-dispatch.mjs --dag ${join(shown, `${lane}.dag.json`)}`)
+    }
+  }
   const register = waveRegisterArgv(result.pack, shown)
   say(`register: node ${register.join(' ')}`)
   if (!opts.registerWave) return 0

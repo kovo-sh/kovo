@@ -20,19 +20,17 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseActionPack } from '../scripts/lib/action-pack-schema.mts'
 
-type Fn = (...a: any[]) => any
-const mod = (await import(
-  new URL('../scripts/action-pack-to-dag.mjs', import.meta.url).href
-)) as Record<string, any>
-const partitionActionPack = mod.partitionActionPack as Fn
-const compileActionPack = mod.compileActionPack as Fn
-const BRIEF_MAX_BYTES = mod.BRIEF_MAX_BYTES as number
+import {
+  BRIEF_MAX_BYTES,
+  compileActionPack,
+  partitionActionPack,
+} from '../scripts/action-pack-to-dag.mts'
 
 const SCRIPT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   '..',
   'scripts',
-  'action-pack-to-dag.mjs',
+  'action-pack-to-dag.mts',
 )
 const REPO_FILES = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/server/kernel/k.ts', 'docs/readme.md']
 
@@ -84,8 +82,8 @@ describe('partitionActionPack', () => {
         item('b2', ['docs/readme.md']),
       ]),
       activeLeases: [
-        { branch: 'agents/busy', stream: 'busy', lease: ['src/b*.ts'] },
-        { branch: 'agents/s-b2', stream: 's-b2', lease: ['other/**'] },
+        { branch: 'agents/busy', stream: 'busy', lease: ['src/b*.ts'], runId: null },
+        { branch: 'agents/s-b2', stream: 's-b2', lease: ['other/**'], runId: null },
       ],
       repoFiles: REPO_FILES,
     })
