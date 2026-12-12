@@ -126,6 +126,16 @@ function visit(
         ? null
         : { frameOrigin: ORIGIN, attestedAtMs: endedAtMs, frameUrl: attestOn },
     callbackCount: attestOn === null ? 0 : 1,
+    callbacks:
+      attestOn === null
+        ? []
+        : [{ frameUrl: attestOn, runtimeOrigin: ORIGIN, attestedAtMs: endedAtMs }],
+    documentLoad: {
+      url: urls[0],
+      finalUrl: urls.at(-1) ?? urls[0],
+      status: 200,
+      hops: [{ url: urls.at(-1) ?? urls[0], status: 200 }],
+    },
     rejectedAttempts: 0,
     shortAlias: { status: 'unattached' },
     startedAtMs,
@@ -155,6 +165,7 @@ function multiRouteRound() {
     state,
     { oracle: 'xss_stored', script: '' },
     { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+    () => 'low',
   )
   return { state, out }
 }

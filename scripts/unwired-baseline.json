@@ -117,7 +117,6 @@
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-    "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow"
   ],
   "ticketedAdditions": [
@@ -414,12 +413,6 @@
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
-      "owner": "c55-w0-priv",
-      "ticket": "C55-E8B-STORED-WRITER-CONSUMER",
-      "expires": "2027-01-11"
     },
     {
       "key": "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",

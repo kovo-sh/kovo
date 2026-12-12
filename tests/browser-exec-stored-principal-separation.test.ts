@@ -30,6 +30,8 @@ function nav(
     bindingInvoked: false,
     carriesNonce: false,
     witnesses: [],
+    // Clean-twin WireTap document load of the rendered page (ignored on the probe).
+    documentLoad: { finalUrl: `${ORIGIN}/docs/42`, status: 200 },
     ...over,
   }
 }
@@ -48,6 +50,10 @@ const probe = (over: Partial<BrowserNavigation> = {}): BrowserNavigation =>
         observedAtMs: 1_796_200_005_300,
       },
     ],
+    executingContexts: {
+      tuples: [{ frameUrl: `${ORIGIN}/docs/42`, runtimeOrigin: ORIGIN }],
+      omitted: 0,
+    },
     ...over,
   })
 
@@ -64,6 +70,7 @@ function stored(over: Partial<BrowserExecInput> = {}): BrowserExecInput {
       browserContextId: 'ctx:writer',
       persona: 'principal_a',
       completedAtMs: 1_796_200_004_000,
+      writerPrivilege: 'low',
     },
     ...over,
   }

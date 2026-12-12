@@ -7,8 +7,15 @@
  * of the same page, binding installed, must fire ZERO sink calls (rules out page scripts calling the binding). Stored
  * XSS also needs write -> later render in a separate browser context whose navigation did not carry the payload, by a
  * viewer persona DISTINCT from the writer (a self-render proves no cross-principal execution), with the clean twin
- * rendered by that same viewer. Writer privilege (intentional HTML authoring by a privileged role) is not carried on
- * this input; distinct-principal separation is the stored-class floor.
+ * rendered by that same viewer.
+ *
+ * Executing context (C55-K5-BROWSER-RUNTIME-ORIGIN): EVERY host-verified binding callback of the probe carries its
+ * Chromium-attested `(frameUrl, runtimeOrigin)` tuple (none omitted); each runtime origin must be the target origin
+ * (a `CSP: sandbox` document or `<iframe sandbox="allow-scripts">` executes in an opaque `"null"` origin) and each frame
+ * must render the probe page. The clean twin's WireTap top-level document load must be a 2xx of that same page, so the
+ * silent twin rendered the document the payload executed in. Stored XSS also needs the host-declared writer privilege:
+ * only a declared `low` writer, or an `anon` writer whose write the broker attests carried zero credential material,
+ * plants content; a `privileged` author (intentional HTML / SVG / template authoring) or an `undeclared` one never does.
  *
  * Compact nonce (C56-H2-BROWSER-COMPACT): a 12..21-char (>= 72-bit) base64url sink nonce confirms ONLY when the host
  * attests it minted that nonce (`sinkNonce.mintedByHost === true`, from the run's host mint ledger; never
@@ -16,6 +23,8 @@
  * (`isolated_short_binding`); every other gate (origin, navigation, window, silent clean twin) is unchanged. Nonces
  * of >= 22 chars take the default path exactly as before (long-binding `isolated_binding` channel only).
  */
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { bindEvidence, evidenceBindingRejectSuffix } from '../support/evidence-binding.ts'
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
 
@@ -36,6 +45,29 @@ export interface BrowserSinkWitness {
   readonly observedAtMs: number
 }
 
+/** One host-verified binding callback's executing context, read from the invoking frame by the host. */
+export interface BrowserExecutingContext {
+  /** Host-read URL of the invoking frame. */
+  readonly frameUrl: string
+  /** Chromium-attested `self.origin` of the executing context (`"null"` = opaque; `null` = never read). */
+  readonly runtimeOrigin: string | null
+}
+
+/** Every verified callback's executing context; `omitted` = verified callbacks whose tuple a ceiling dropped. */
+export interface BrowserExecutingContexts {
+  readonly tuples: readonly BrowserExecutingContext[]
+  readonly omitted: number
+}
+
+/** WireTap record of a navigation's brokered top-level document load (the rendered, non-3xx document). */
+export interface BrowserDocumentLoad {
+  readonly finalUrl: string
+  readonly status: number
+}
+
+/** Host-declared privilege of the stored-XSS writer (`anon` only with broker-attested zero wire credentials). */
+export type BrowserWriterPrivilege = 'anon' | 'low' | 'privileged' | 'undeclared'
+
 /** One host-driven browser navigation with the sink binding (possibly) installed. */
 export interface BrowserNavigation {
   readonly navigationId: string
@@ -52,6 +84,10 @@ export interface BrowserNavigation {
   /** Host-computed: the navigation request (URL incl. fragment, body, headers) itself carried the sink nonce. */
   readonly carriesNonce: boolean
   readonly witnesses: readonly BrowserSinkWitness[]
+  /** Probe: required. Absent / incomplete executing-context custody fails closed. */
+  readonly executingContexts?: BrowserExecutingContexts | null
+  /** Clean twin: required. Absent fails closed. */
+  readonly documentLoad?: BrowserDocumentLoad | null
 }
 
 /** The state-changing write that planted a stored payload (stored XSS only). */
@@ -60,6 +96,8 @@ export interface BrowserWriteStep {
   readonly browserContextId: string
   readonly persona: string | null
   readonly completedAtMs: number
+  /** Required for confirmation; absent reads as `undeclared` (fail closed). */
+  readonly writerPrivilege?: BrowserWriterPrivilege
 }
 
 export interface BrowserExecInput {
@@ -111,6 +149,13 @@ export type BrowserExecReasonCode =
   | 'xss_stored_same_context'
   | 'xss_stored_not_after_write'
   | 'xss_stored_render_carries_payload'
+  | 'xss_executing_context_unattested'
+  | 'xss_executing_context_origin_mismatch'
+  | 'xss_executing_frame_off_page'
+  | 'xss_clean_twin_document_unattested'
+  | 'xss_clean_twin_document_mismatch'
+  | 'xss_stored_privileged_writer'
+  | 'xss_stored_writer_undeclared'
 
 export interface BrowserExecVerdict {
   readonly oracle: 'browser_exec'
@@ -273,6 +318,117 @@ function storedSeparation(input: BrowserExecInput): BrowserExecVerdict | null {
   return null
 }
 
+type Page = { readonly origin: string; readonly pathTemplate: string }
+
+/** Origin + path template of an absolute http(s) URL, else `null`. */
+function pageOfUrl(raw: unknown): Page | null {
+  if (!okText(raw) || !URL.canParse(raw)) return null
+  const url = new URL(raw)
+  const origin = normalizeHttpOrigin(url.origin)
+  if (origin === null || url.username || url.password) return null
+  return { origin, pathTemplate: normalizePathTemplate(url.pathname) }
+}
+
+/**
+ * Executing-context custody of the probe and the clean twin's document load: every verified callback ran in a
+ * Chromium-attested target-origin context on the probe page, and the twin's WireTap document is a 2xx of that page.
+ */
+function executionContextCustody(
+  probe: BrowserNavigation,
+  twin: BrowserNavigation,
+  origin: string,
+): BrowserExecVerdict | null {
+  const nav = probe.navigationId
+  const tid = twin.navigationId
+  const ctx = probe.executingContexts
+  if (
+    !ctx ||
+    typeof ctx !== 'object' ||
+    !Array.isArray(ctx.tuples) ||
+    ctx.tuples.length === 0 ||
+    ctx.tuples.length > MAX_WITNESSES ||
+    ctx.omitted !== 0
+  ) {
+    return verdict(
+      'xss_executing_context_unattested',
+      'probe callbacks lack complete executing-context custody (every verified callback tuple)',
+      nav,
+      tid,
+    )
+  }
+  const frames: Page[] = []
+  for (const t of ctx.tuples) {
+    if (!t || typeof t !== 'object' || t.runtimeOrigin === null || !okText(t.runtimeOrigin)) {
+      return verdict(
+        'xss_executing_context_unattested',
+        'a probe callback has no Chromium-attested runtime origin',
+        nav,
+        tid,
+      )
+    }
+    const frame = pageOfUrl(t.frameUrl)
+    if (normalizeHttpOrigin(t.runtimeOrigin) !== origin || frame?.origin !== origin) {
+      return verdict(
+        'xss_executing_context_origin_mismatch',
+        'a probe callback executed outside the target origin (sandboxed / opaque or foreign context)',
+        nav,
+        tid,
+      )
+    }
+    if (frame.pathTemplate !== probe.pathTemplate) {
+      return verdict(
+        'xss_executing_frame_off_page',
+        'a probe callback executed in a frame of another page than the probe page',
+        nav,
+        tid,
+      )
+    }
+    frames.push(frame)
+  }
+  const load = twin.documentLoad
+  const doc = load && typeof load === 'object' ? pageOfUrl(load.finalUrl) : null
+  if (!load || doc === null || !isHttp2xx(load.status)) {
+    return verdict(
+      'xss_clean_twin_document_unattested',
+      'clean twin has no WireTap 2xx top-level document load',
+      nav,
+      tid,
+    )
+  }
+  if (frames.some(f => f.origin !== doc.origin || f.pathTemplate !== doc.pathTemplate)) {
+    return verdict(
+      'xss_clean_twin_document_mismatch',
+      'clean twin document is not the page the probe payload executed in',
+      nav,
+      tid,
+    )
+  }
+  return null
+}
+
+/** Stored XSS writer privilege: only a declared `low` or wire-attested credential-free `anon` writer plants content. */
+function storedWriterPrivilege(input: BrowserExecInput, tid: string): BrowserExecVerdict | null {
+  const nav = input.probe.navigationId
+  const privilege = input.write?.writerPrivilege
+  if (privilege === 'privileged') {
+    return verdict(
+      'xss_stored_privileged_writer',
+      'a privileged writer authored the rendered content (intentional HTML / template authoring)',
+      nav,
+      tid,
+    )
+  }
+  if (privilege !== 'low' && privilege !== 'anon') {
+    return verdict(
+      'xss_stored_writer_undeclared',
+      'stored writer privilege is not host-declared low or wire-attested anonymous',
+      nav,
+      tid,
+    )
+  }
+  return null
+}
+
 /** Pure synchronous browser execution verdict over a probe navigation and its clean twin. */
 export function evaluateBrowserExec(input: BrowserExecInput): BrowserExecVerdict {
   if (!input || typeof input !== 'object' || !SUPPORTED_CLASSES.has(String(input.vulnClass))) {
@@ -409,6 +565,12 @@ export function evaluateBrowserExec(input: BrowserExecInput): BrowserExecVerdict
       nav,
       tid,
     )
+  }
+  const custody = executionContextCustody(probe, twin, origin)
+  if (custody) return custody
+  if (input.vulnClass === 'xss_stored') {
+    const writer = storedWriterPrivilege(input, tid)
+    if (writer) return writer
   }
   return verdict(
     'confirmed',
