@@ -120,7 +120,9 @@ function fakeRuntime(llm: SwarmLlmPort | null, over: Partial<MinimalSwarmRuntime
   const proves: RuntimeProveInput[] = []
   const send = async (persona: string, req: { method: string; url: string }) => {
     sends.push(`${persona} ${req.method} ${req.url}`)
-    return { status: 200, headers: { 'x-kovo-exchange-id': `ex-${sends.length}` }, body: '{}' }
+    // Persona-scoped bodies: an anonymous-identical credentialed 2xx never reaches the floor's kernel differential.
+    const body = JSON.stringify({ persona })
+    return { status: 200, headers: { 'x-kovo-exchange-id': `ex-${sends.length}` }, body }
   }
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),

@@ -185,7 +185,8 @@ describe('coding swarm multi-origin persona scope', () => {
             }
           }
           seq += 1
-          return { status: 200, headers: { [EXCHANGE_ID_HEADER]: `x${seq}` }, body: '{}' }
+          const body = JSON.stringify({ persona })
+          return { status: 200, headers: { [EXCHANGE_ID_HEADER]: `x${seq}` }, body }
         },
       },
       kernel: {
