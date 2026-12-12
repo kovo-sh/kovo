@@ -14,7 +14,7 @@ import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-
 import { evaluateIdentityBindingOracle } from '../../kernel/oracles/identity-binding.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import { evidenceFactLog } from './prove-host-ports.ts'
+import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
@@ -41,20 +41,38 @@ export function roundFactExchanges(core: ProveHostCore, state: RoundState): RawF
   })
 }
 
-/** Host-attested principal digests of the run's login custody (`[]` when none was bound: the kernel fails closed). */
-function roundAttestedPrincipals(core: ProveHostCore): readonly string[] {
+/** Host principal custody of a round: the run's login-custody digests, or the host gap that leaves none to attest. */
+type RoundPrincipalCustody =
+  | { readonly kind: 'attested'; readonly digests: readonly string[] }
+  | { readonly kind: 'gap'; readonly code: string; readonly hint: string }
+
+/** Host-attested principal digests of the run's login custody. pmr-30c6ef062d23: an unbound fact log or an
+ * unobserved / digest-free custody is a host gap (fail closed, never handed to the kernel as an empty set it would read
+ * as a refuting `binding_not_identity_flow`). */
+function roundPrincipalCustody(core: ProveHostCore): RoundPrincipalCustody {
   const factLog = evidenceFactLog(core.evidence)
-  if (!factLog) return []
+  if (!factLog)
+    return {
+      kind: 'gap',
+      code: FACT_LOG_UNBOUND,
+      hint: 'identity_binding reads attested principals from the host fact log, which is unbound.',
+    }
   const custody = factLog.authCustody()
   switch (custody.kind) {
     case 'observed':
-      return custody.facts.attestedPrincipalValues
+      return custody.facts.attestedPrincipalValues.length > 0
+        ? { kind: 'attested', digests: custody.facts.attestedPrincipalValues }
+        : { kind: 'gap', code: PRINCIPAL_CUSTODY_UNATTESTED, hint: UNATTESTED_HINT }
     case 'unobserved':
-      return []
+      return { kind: 'gap', code: PRINCIPAL_CUSTODY_UNATTESTED, hint: UNATTESTED_HINT }
     default:
       return assertNever(custody, 'HostAuthCustody')
   }
 }
+const PRINCIPAL_CUSTODY_UNATTESTED = 'principal_custody_unattested'
+const UNATTESTED_HINT =
+  'identity_binding needs host-attested principals (vault login identifiers or an observed JWT `sub`); the run bound ' +
+  'none, so the self-read identity cannot be attested. Bind persona logins through the vault, then rerun.'
 
 /** One host-ledger canary mint bound to the round exchange that carried it (every field host-attested). */
 interface HostCanaryMint extends MintedCanaryInput {
@@ -125,6 +143,9 @@ export function settleIdentityBindingRound(
       'auth_state_machine',
     )
   }
+  const custody = roundPrincipalCustody(core)
+  if (custody.kind === 'gap')
+    return rejectedSettlement(pathTemplate, custody.code, custody.hint, 'auth_state_machine')
   const verdict = evaluateIdentityBindingOracle({
     graph: buildEvidenceFactGraph({ exchanges: roundFactExchanges(core, state), mintedCanaries }),
     claim: {
@@ -136,7 +157,7 @@ export function settleIdentityBindingRound(
       bindingExchangeId: probe.exchangeId,
       selfReadExchangeId: afterRead.exchangeId,
       victimIdentifiers: [],
-      attestedPrincipalDigests: roundAttestedPrincipals(core),
+      attestedPrincipalDigests: custody.digests,
     },
   })
   const resolvedPath = normalizePathTemplate(probe.path)

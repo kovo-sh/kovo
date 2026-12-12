@@ -296,3 +296,23 @@ main rejects it only when the selection route's wording misses `BINDING_RE`. mai
 needs the session-principal witness named above. Pin `r305-c55k2-session-selected-principal-fp` holds the near-misses
 that must keep rejecting: the attacker identity shown on a victim directory read, a traced selector, a canary write on
 another route, and custody attesting another identifier. It also holds the `/me` TP twin.
+
+## Post-merge review fix-forward (`pmr-0824aeea0bf1`, `pmr-30c6ef062d23`; `pmr-f1869044544c` open)
+
+- `pmr-0824aeea0bf1` (R3): `submittedCodes` / `walkIdents` used an unregistered local `MAX_ITEMS` (64) / `MAX_DEPTH`
+  (6) prefix, so the `handedCode` veto (`identity_binding` and `auth_state_machine`) never saw a code past array index
+  63. Both walks now run over the registered `walkJsonBounded` budget (no per-array prefix). If the budget runs out they
+  fail closed: `handedCode` vetoes, `bindingTargets` marks every exchange as on target, and `victimIdentifiers` rejects
+  with `json_walk_budget_exhausted` (`inconclusive`).
+- `pmr-30c6ef062d23` (R6): an unbound fact log or unobserved / digest-free auth custody used to reach the kernel as an
+  empty digest set. The kernel then refuted it as `binding_not_identity_flow`. The settlement now fails closed first,
+  with `fact_log_unbound` (glue) or `principal_custody_unattested` (`inconclusive` host code).
+- `pmr-f1869044544c` (R2, `IDENT_KEYS` principal-key gate in `identityDisplaced`): NOT closed. This needs a decision.
+  We tried a rule that reads no key names ("whole-root displacement": every changed root value is c or a host-attested
+  principal). It rejects the review #9 shared-context pins, but it also flips the pinned TPs whose `/me` root carries an
+  unattested `id` beside the attested `email` (e.g. `r305-identity-binding-bh94-*` TP twins). The pinned TP
+  `/me {id, email(attested), bio: c}` and the shared-context FP `/org {id, ownerEmail(attested), name: c}` are
+  identical on the wire apart from key names. So no rule over (control, R, mint) that ignores key names keeps 0 FP
+  without losing that TP class. The closure that ignores key names is the session-principal witness named in review
+  #8 (a credential-bound attested `sub`). For opaque-session apps it turns every current TP into
+  `confirmed: false`, and that coverage trade needs human sign-off.
