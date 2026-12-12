@@ -91,13 +91,20 @@ export interface ReviewStartedRecord extends ReviewRangeFields {
  * opus-diff-review DEFAULT_TIMEOUT_SEC 1800 + driver grace 30; pinned equal to REVIEW_BACKSTOP_SEC by test.
  */
 export const LEGACY_REVIEW_BACKSTOP_SEC = 1830
-export interface ReviewDoneRecord extends ReviewRangeFields {
+/**
+ * Reviewer escalation tier that produced a review outcome (post-merge-review.mts: `opus`, or `opus-cyber` after a
+ * safety stop). Absent when no reviewer ran (spawn failure, orphaned child, signal) and on rows written before tiers.
+ */
+interface ReviewTierField {
+  tier?: string
+}
+export interface ReviewDoneRecord extends ReviewRangeFields, ReviewTierField {
   kind: 'review_done'
   verdict: string
   findings: number
   openP0: number
 }
-export interface ReviewErrorRecord extends ReviewRangeFields {
+export interface ReviewErrorRecord extends ReviewRangeFields, ReviewTierField {
   kind: 'review_error'
   reason: string
   errorClass: ReviewErrorClass
@@ -224,6 +231,8 @@ export interface FoldedReview {
   errorClass: ReviewErrorClass | null
   reason?: string
   verdict?: string
+  /** Tier of the latest outcome (null while pending or when no reviewer tier ran). */
+  tier: string | null
 }
 /** Latest fix-forward owner state of one P0: `pid` is the dispatcher once dispatched, else the claimant. */
 export interface FoldedOwner {
@@ -316,16 +325,24 @@ export function foldLedger(records: readonly LedgerRecord[]): {
         outcomeAt: null,
         state: 'pending' as const,
         errorClass: null,
+        tier: null,
       }
       if (r.kind === 'review_started') cur.startedAt = r.ts
       else if (r.kind === 'review_done')
-        Object.assign(cur, { state: 'done', verdict: r.verdict, outcomeAt: r.ts, errorClass: null })
+        Object.assign(cur, {
+          state: 'done',
+          verdict: r.verdict,
+          outcomeAt: r.ts,
+          errorClass: null,
+          tier: r.tier ?? null,
+        })
       else
         Object.assign(cur, {
           state: 'error',
           reason: r.reason,
           outcomeAt: r.ts,
           errorClass: r.errorClass,
+          tier: r.tier ?? null,
         })
       reviews.set(r.reviewId, cur)
     }

@@ -40,12 +40,16 @@ import {
   objectBoundCanary,
   responseLeaf,
   subtreeContainsCanary,
+  tenantRefPathMatch,
+  tenantRefSegmentsMatch,
 } from './tenancy-context-swap.ts'
 import {
   PRG_STATIC_SEGMENT_RE,
   exchangeMentions,
   extractPrgRedirectId,
   extractServerMintedLocationId,
+  idSeenBefore,
+  isChildOfPostPath,
 } from './tenancy-location-id.ts'
 
 const STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
@@ -261,7 +265,7 @@ export interface CreatedObjectBinding {
 /**
  * R3-05 W10 created-object binding of the victim mint for `tenancy_canary`. `read`: the mint is the anchor create and the id is
  * `createdObjectIdForProbe`. `write`/`delete`: the victim before-read and the cross-tenant probe must address that created object
- * itself: one shared query-free path whose LAST segment (and only occurrence) is the id, directly after the created collection
+ * itself: one query-free path (J-N1 `tenant_ref`-equivalent, {@link tenantRefPathMatch}) whose LAST segment (and only occurrence) is the id, directly after the created collection
  * segment; the mint is the same persona + tenant as the before-read and precedes it; the before-read is a read whose root record
  * carries the id and the victim canary (`createdRecordHolds`). Sub-resource tails stay on `createdParentSubresourceId`. Callers
  * exclude peer / unauthenticated claims; every later `tenancy_canary` gate still runs on the bound id. A canary-ECHOING create
@@ -321,8 +325,7 @@ function nonEchoingCreatedBinding(
     normStr(mf.tenant) !== normStr(bf.tenant) ||
     !(mf.seq < bf.seq) ||
     !bf.isReadOperation ||
-    b.path !== p.path ||
-    /[?#]/.test(p.path) ||
+    !tenantRefPathMatch(b.path, p.path, bf, pf) ||
     [b, p].some(x => Object.keys(x.query ?? {}).length > 0)
   )
     return null
@@ -388,26 +391,6 @@ const isStaticTail = (segs: readonly string[]): boolean =>
   segs.every(s => PRG_STATIC_SEGMENT_RE.test(s))
 /** A digit-bearing, dot- and escape-free id path segment (the `extractPrgRedirectId` id shape). */
 const isIdSegment = (s: string): boolean => /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(s) && /\d/.test(s)
-/**
- * J-N1 declared `tenant_ref` path equivalence: owner and probe path segments match one-to-one, and a segment may differ ONLY
- * where the owner's segment spells the owner's declared `tenant_ref` and the probe's spells the probing persona's (named,
- * distinct) `tenant_ref` (the host-attested `actorTenant`, case-insensitive). A third tenant's prefix, any other differing
- * segment, or a same-tenant mismatch never matches. No vocabulary: only the two attested tenant refs may swap.
- */
-function tenantRefSegmentsMatch(
-  own: readonly string[],
-  prb: readonly string[],
-  owner: FactExchange,
-  prober: FactExchange,
-): boolean {
-  const ownT = normStr(owner.tenant),
-    prbT = normStr(prober.tenant),
-    swap = isNamedTenant(ownT) && isNamedTenant(prbT) && ownT !== prbT
-  return (
-    own.length === prb.length &&
-    own.every((s, i) => s === prb[i] || (swap && normStr(s) === ownT && normStr(prb[i]) === prbT))
-  )
-}
 /** A server-rendered PRG create's object: its id and the owner-readback path segments addressing it (`segments[index] === id`). */
 interface PrgObject {
   readonly id: string
@@ -469,7 +452,8 @@ function prgCreatedObject(
  * digit-free static segments). Binds the ONE distinct id among the owner's qualifying lineage readbacks of an id-addressed
  * show path below it (the `Location` segments, one digit-bearing id segment, then only digit-free static segments), under the
  * same whole-token custody as {@link extractPrgRedirectId}: the create request never names the id, and no exchange recorded at
- * or before the create mentions it (an existing object's page echoing the new canary in a sidebar is not the created object).
+ * or before the create mentions it ({@link idSeenBefore}: URL targets only when the collection is the `POST` path itself; an
+ * existing object's page echoing the new canary in a sidebar is not the created object).
  */
 function collectionLocationObject(
   graph: EvidenceFactGraph,
@@ -500,11 +484,11 @@ function collectionLocationObject(
   const hit = hits[0]
   if (!hit || new Set(hits.map(h => h.segs[n])).size !== 1) return null
   const id = hit.segs[n]!
-  const earlier = graph.exchanges.some(
-    p =>
-      p.exchangeId !== mf.exchangeId &&
-      p.seq <= mf.seq &&
-      exchangeMentions(p, id, 'all', boundedContains),
+  const earlier = idSeenBefore(
+    mf,
+    graph.exchanges,
+    id,
+    isChildOfPostPath(loc.request.pathname, hit.segs, n),
   )
   return earlier || exchangeMentions(mf, id, 'request', boundedContains)
     ? null

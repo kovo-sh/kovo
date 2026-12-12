@@ -446,8 +446,15 @@ describe('single settlement', () => {
     assert.equal(out.confirmed, true)
     assert.equal(out.receiptId, 'f-1')
     assert.deepEqual(
-      receipts.map(r => [r.oracle, r.vulnClass, r.exchangeIds, r.probeExchangeId]),
-      [['compute_expr', 'cmdi', ['r1-a', 'r1-p', 'r2-a', 'r2-p'], 'r2-p']],
+      receipts.map(r => [r.oracle, r.vulnClass, r.exchangeIds, r.target]),
+      [
+        [
+          'compute_expr',
+          'cmdi',
+          ['r1-a', 'r1-p', 'r2-a', 'r2-p'],
+          { kind: 'probe_exchange', exchangeId: 'r2-p' },
+        ],
+      ],
     )
   })
 })

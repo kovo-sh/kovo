@@ -27,7 +27,7 @@
  * CLI:
  *   node scripts/lib/merge-train-queue.mjs enqueue --branch <b> [--sha <s>] [--stream <id>] [--repo <dir>]
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
- *                                                  [--priority critical|normal] [--skip-check]
+ *                                                  [--priority critical|high|normal|low] [--skip-check]
  *     Runs the pre-enqueue check (pre-enqueue-check.mts: graph-selected tests + tsc on the branch merged with
  *     current main, placed on the pool) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for
  *     already-gated tickets; a same-SHA re-enqueue of a queued / in-flight ticket skips it (`same_sha_ticket`).
@@ -271,7 +271,7 @@ export function enqueueBranch(
 /**
  * Claim up to min(`max`, adaptive N <= SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), pass-rate size) queued
  * tickets oldest first for ONE rolling cycle (merge-train-batch-size.mts; BATCH_SIZE). Dead claims reclaimed first.
- * A ready critical ticket is claimed ALONE (merge-train-priority.mts lane rules). Returns copies of the claims.
+ * Only the highest ready lane is claimed (merge-train-priority.mts lane + starvation rules). Returns copies.
  * A queued `fix-p0-<id>` ticket whose P0 closed meanwhile is settled SUPERSEDED, never claimed.
  */
 export function dequeueReadyBatch({
@@ -297,7 +297,7 @@ export function dequeueReadyBatch({
     )
     if (ready.length) {
       q.lastLane = picked
-      if (picked === 'normal') log(size.formatBatchSizeLine(bound, ready.length, queued.length))
+      if (picked !== 'critical') log(size.formatBatchSizeLine(bound, ready.length, queued.length))
       log(
         `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}`,
       )
@@ -921,7 +921,7 @@ export async function cli(argv) {
   }
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
-      ' [--priority critical|normal] [--skip-check]' +
+      ' [--priority critical|high|normal|low] [--skip-check]' +
       ' | status | red-lock-fields --run <id> [--gh bin]\n',
   )
   return 2

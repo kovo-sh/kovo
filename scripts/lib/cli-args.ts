@@ -20,6 +20,21 @@ export const CLI_MAX_BUDGET_REQUESTS = 25_000
 export const CLI_DEFAULT_LAB_PORT = 8080
 export const CLI_DEFAULT_LAB_HEALTH_PATH = '/health'
 
+/** Typed retirement of a removed `kovo scan` flag (stable `code` + migration guidance; parse fails closed). */
+class CliRetiredFlagError extends Error {
+  readonly code: 'LAB_SEED_COMMAND_RETIRED'
+
+  constructor(code: 'LAB_SEED_COMMAND_RETIRED', guidance: string) {
+    super(`${code}: ${guidance}`)
+    this.name = 'CliRetiredFlagError'
+    this.code = code
+  }
+}
+
+const LAB_SEED_RETIRED_GUIDANCE =
+  '--lab-seed was retired. Seed the lab with "kovo seed apply --origin <url> ... --out-dir <generation-dir>", ' +
+  'then scan with "--seed-manifest <generation-dir>" (optionally "--seed-recipe <recipe>").'
+
 export type FailOnSeverity = 'critical' | 'high' | 'medium' | 'low'
 
 export interface CliOptions {
@@ -38,7 +53,10 @@ export interface CliOptions {
   composeFile?: string
   labPort?: number
   labHealthPath?: string
-  labSeedCommand?: string
+  /** `--seed-manifest <dir>`: a `kovo seed apply` generation whose verified personas this scan admits. */
+  seedManifestDir?: string
+  /** `--seed-recipe <path>`: the recipe the `--seed-manifest` generation must have been seeded from (sha256 pin). */
+  seedRecipePath?: string
   iast: boolean
   outputDir: string
   goal?: string
@@ -68,6 +86,7 @@ export function formatCliHelp(): string {
     '',
     'Usage:',
     '  kovo scan [options]',
+    '  kovo seed synthesize | apply | verify [options]   (see "kovo seed --help")',
     '',
     'Options:',
     '  --repo <path>              Local repository path to mount read-only into /repos (repeatable)',
@@ -87,7 +106,10 @@ export function formatCliHelp(): string {
     '  --compose <file>           Docker Compose file relative to --repo for --local-lab stack',
     `  --lab-port <n>             Internal port for --local-lab container (default: ${CLI_DEFAULT_LAB_PORT})`,
     `  --lab-health <path>        Health check path for --local-lab container (default: ${CLI_DEFAULT_LAB_HEALTH_PATH})`,
-    '  --lab-seed <cmd>           Deterministic persona seed command for --local-lab stack',
+    '  --seed-manifest <dir>      Admit every verified persona of a published "kovo seed apply" generation',
+    '                             (personas.json + seed-manifest.json) into the vault and the run scope',
+    '  --seed-recipe <path>       Recipe the --seed-manifest generation must have been seeded from (sha256 pin)',
+    '  --persona-bundle <file>    Multi-persona 0600 bundle (same loader as --persona @<file>; repeatable)',
     '  --iast                     Enable opt-in local-lab IAST & coverage telemetry side-channel',
     '  --output-dir <dir>         Output directory for SQLite state, Markdown & JSON reports',
     '  --goal <text>              Custom assessment goal prompt',
@@ -270,8 +292,15 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         i++
         break
       case '--lab-seed':
-        opts.labSeedCommand = nextValue(arg, i).trim()
-        i++
+        throw new CliRetiredFlagError('LAB_SEED_COMMAND_RETIRED', LAB_SEED_RETIRED_GUIDANCE)
+      case '--seed-manifest':
+        opts.seedManifestDir = resolve(nextValue(arg, i++))
+        break
+      case '--seed-recipe':
+        opts.seedRecipePath = resolve(nextValue(arg, i++))
+        break
+      case '--persona-bundle':
+        opts.personas.push(`@${resolve(nextValue(arg, i++))}`)
         break
       case '--iast':
         opts.iast = true
@@ -321,5 +350,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
   if (opts.knownAdvisoriesPath && !opts.advisoryOut)
     throw new Error('--known-advisories requires --advisory-out <dir>.')
+  if (opts.seedRecipePath && !opts.seedManifestDir)
+    throw new Error(
+      '--seed-recipe requires --seed-manifest <dir> (the recipe pins a published generation).',
+    )
   return opts
 }

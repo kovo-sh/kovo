@@ -121,6 +121,8 @@ import { proactiveCyberRefusal } from './lib/dispatch-proactive-cyber.mts'
 import { EXTERNAL_JOB_GATES, EXTERNAL_WORKER_EXEC_FLAG, REPO_FLAG, expandRepoDir, externalPinReason } from './lib/kovo-dispatch-repo.mts'
 import { externalRepoContext, externalRepoLine, externalSalvageSkip, resolveDispatchRepo, wtNewArgs } from './lib/kovo-dispatch-repo.mts'
 import { relayDispatchToHost, shouldRelayDispatchToHost } from './lib/dispatch-from-node.mts'
+import { AUDIT_BRANCH_FLAG, AUDIT_BRANCH_MODES, auditBranchProblem, auditBriefSection } from './lib/kovo-dispatch-target-branch.mts'
+import { openAuditMirror, syncTargetBranch } from './lib/kovo-dispatch-target-branch.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
 export const SELF_REL = 'scripts/kovo-dispatch.mjs'
@@ -161,7 +163,7 @@ const SHA_RE = /^[0-9a-f]{40}$/
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
 JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority').add('autoEscalate')
-JOB_KEYS.add(ALLOW_PROACTIVE_CYBER_KEY)
+JOB_KEYS.add(ALLOW_PROACTIVE_CYBER_KEY).add('auditBranch')
 for (const key of Object.values(GEMINI_OPT_IN_KEYS)) JOB_KEYS.add(key)
 
 export const USAGE = `Usage:
@@ -169,7 +171,7 @@ export const USAGE = `Usage:
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--hold]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>] [--effort <level>]
-      [--repo <dir>]
+      [--repo <dir>] [${AUDIT_BRANCH_FLAG} <ref>]
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--hold] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
       [--target-branch <ref> [--promote-main]] [--preflight-review] [--wave-title <str>] [${NO_AUTO_ESCALATE_FLAG}]
@@ -209,6 +211,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --out <path>           research/review/ops: write the worker's final result text here (local path).
   --target-mirror <dir>  research/review: run the read-only worker INSIDE this external repo mirror (e.g. a
                          $HOME/.cache/kovo/oss-mirrors/<slug>/<sha> checkout); pins the job local. Default kind code-audit.
+  ${AUDIT_BRANCH_FLAG} <ref>   research/review (DAG "auditBranch"): run the worker inside a detached read-only worktree of
+                         <ref> holding <ref>.diff (three-dot vs the newest of origin/main / main); removed on exit. Local only.
   --job-kind <kind>      Pool job kind for placement + quota (${DISPATCH_JOB_KINDS.join(' | ')}; default ${JOB_KIND}).
   --lane <lane>          Usage-quota lane: ${Object.keys(QUOTA_LANES).join(' | ')} (default: review -> r305-review,
                          else standard). ~/.config/kovo/usage-quota.json tiers: full (weekly > 25% and 5h > 20%) runs
@@ -236,8 +240,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --hold                 opt out of the auto-merge default: green implement branches stay on agents/<stream>
                          unlanded (start line prints hold=1). Not with --auto-merge or --promote-main.
   --auto-merge           accepted no-op (auto-merge is the default for implement jobs).
-  --merge-priority <p>   critical|normal (default normal): merge-train ticket lane for landing implement jobs
-                         (DAG job field "mergePriority"). critical = fix-forwards of main (P0 / ci-auto-heal).
+  --merge-priority <p>   critical|high|normal|low (default normal): merge-train ticket lane for landing implement
+                         jobs (DAG job field "mergePriority"). critical = fix-forwards of main (P0 / ci-auto-heal),
+                         high = council cutover streams, low = background recall / bug-hunt streams.
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
                          a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM), then a
                          PRE_ENQUEUE_CHECK (tsc + graph-selected tests on the branch merged with main; a failure
@@ -264,8 +269,10 @@ ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
   --red-lock-wait-sec <n> --dag: a job whose merge is blocked by main-red.lock waits up to n seconds
                          (default ${DEFAULT_RED_LOCK_WAIT_SEC}; DAG_WAIT_RED_MAIN) for the lock to clear, then
                          re-merges before its dependents are skipped.
-  --target-branch <ref>  Integration branch (e.g. agents/c25-int; created from main when absent). Jobs branch
-                         from its current HEAD; unless --hold, each green implement job fast-merges onto <ref>
+  --target-branch <ref>  Integration branch (e.g. agents/c25-int; created from main when absent). Before launch and
+                         before --promote-main, origin/main / main are merged into <ref> (TARGET_SYNC: fast-forward or a
+                         --no-edit merge in a temporary worktree; a conflict aborts).
+                         Jobs branch from its current HEAD; unless --hold, each green implement job fast-merges onto <ref>
                          (no main gate; serialized by a per-target lock), so --dag dependents start from the
                          updated <ref>. A conflicting landing fails the job (no auto-repair onto <ref>).
   --promote-main         With --target-branch (not --hold): once every job succeeded, ONE
@@ -355,8 +362,10 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
   if (raw.lane !== undefined) choice(`${where} (${stream}) lane`, raw.lane, Object.keys(QUOTA_LANES))
   const mirrorAt = { baseDir, where, stream }
   const targetMirror = raw.targetMirror === undefined ? undefined : normalizeTargetMirror(raw.targetMirror, mode, mirrorAt)
+  if (raw.auditBranch !== undefined) normalizeAuditBranch(raw, mode, `${where} (${stream})`)
   return {
     ...(targetMirror ? { targetMirror } : {}),
+    ...(raw.auditBranch !== undefined ? { auditBranch: raw.auditBranch } : {}),
     ...(raw.jobKind !== undefined ? { jobKind: raw.jobKind } : {}),
     ...(raw.lane !== undefined ? { lane: raw.lane } : {}),
     stream,
@@ -394,8 +403,17 @@ function normalizeTargetMirror(dir, mode, { baseDir, where, stream }) {
   }
 }
 
+/** `--audit-branch` / "auditBranch": research/review only, a valid ref, never with a target mirror. */
+function normalizeAuditBranch(raw, mode, where) {
+  const problem = auditBranchProblem(raw.auditBranch)
+  if (problem) throw new KovoDispatchUsageError(`${where}: auditBranch: ${problem}`)
+  if (!AUDIT_BRANCH_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where}: auditBranch only applies to research/review`)
+  if (raw.targetMirror !== undefined) throw new KovoDispatchUsageError(`${where}: auditBranch cannot be combined with targetMirror`)
+}
+
 const SINGLE_FLAGS = { '--stream': 'stream', '--prompt-file': 'promptFile', '--model': 'model', '--mode': 'mode', '--out': 'out' }
 Object.assign(SINGLE_FLAGS, { '--title': 'title', '--why': 'why' })
+SINGLE_FLAGS[AUDIT_BRANCH_FLAG] = 'auditBranch'
 Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane', '--service-tier': 'serviceTier' })
 const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview', '--allow-kernel': 'allowKernel' }
 Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble', '--json': 'jsonPlan' }, PREMERGE_FLAGS)
@@ -625,7 +643,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, eff
  */
 export function buildJobCommand({
   stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
-  effort = null, timeoutSec = null, external = false,
+  effort = null, timeoutSec = null, external = false, auditBranch = null,
 }) {
   const args = [
     'worker-exec',
@@ -639,6 +657,7 @@ export function buildJobCommand({
     // Bound at run time on the executing node (pool-remote-worktree): never a coordinator path on a pool node.
     ...(localWorktree ? ['--local-worktree', JOB_WORKTREE_ARG] : []),
     ...(targetMirror ? ['--target-mirror', targetMirror] : []),
+    ...(auditBranch ? [AUDIT_BRANCH_FLAG, auditBranch] : []),
     '--prompt-b64', promptB64,
   ]
   if (resumeTip && !SHA_RE.test(resumeTip)) throw new KovoDispatchUsageError(`resume tip must be a commit sha: ${resumeTip}`)
@@ -666,6 +685,7 @@ export function localPinReason(job, ctx, { pool } = {}) {
   if (ctx.external) return externalPinReason(ctx.repoRoot)
   if (!ctx.selfInHead) return `${SELF_REL} is not committed in HEAD (remote worktrees would lack it)`
   if (job.targetMirror) return `target mirror ${job.targetMirror} is a local read-only directory`
+  if (job.auditBranch) return `audit mirror of ${job.auditBranch} is a local worktree`
   if (job.mode === OPS_MODE) return OPS_LOCAL_PIN_REASON
   if (job.mode !== 'implement') return null
   const branch = `${BRANCH_PREFIX}${job.stream}`
@@ -723,7 +743,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const cmd = buildJobCommand({
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
     resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
-    effort, timeoutSec, external: Boolean(ctx.external),
+    effort, timeoutSec, external: Boolean(ctx.external), auditBranch: job.auditBranch ?? null,
   })
   return {
     stream: job.stream,
@@ -736,6 +756,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     kind,
     lane: job.lane ?? defaultQuotaLane(job.mode),
     ...(job.targetMirror ? { targetMirror: job.targetMirror } : {}),
+    ...(job.auditBranch ? { auditBranch: job.auditBranch } : {}),
     baseSha: ctx.headSha,
     branch,
     promptFile: job.promptFile,
@@ -845,8 +866,10 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     const rules = selectMatchingRuleFiles(ctx.repoRoot, { ...kernel, mode: job.mode, lease: leaseByStream.get(job.stream) })
     const injectedRules = rules.map((r) => r.relPath)
     const briefBytes = Buffer.byteLength(prompt)
-    const section = briefBytes ? formatInjectedRulesSection(rules, MAX_PROMPT_BYTES - briefBytes - 2) : ''
-    const suffix = section && `\n\n${section}`
+    const audit = job.auditBranch ? `\n\n${auditBriefSection(job.auditBranch)}` : ''
+    const room = MAX_PROMPT_BYTES - briefBytes - Buffer.byteLength(audit) - 2
+    const section = briefBytes ? formatInjectedRulesSection(rules, room) : ''
+    const suffix = (section && `\n\n${section}`) + audit
     if (injectedRules.length && !section && briefBytes > 0 && briefBytes <= MAX_PROMPT_BYTES) {
       process.stderr.write(
         `[kovo-dispatch] RULE_POINTERS_OMITTED job=${job.stream} reason=max-prompt-bytes files=${injectedRules.join(',')}\n`,
@@ -951,6 +974,7 @@ function parseWorkerExecArgs(argv) {
     else if (flag === '--prompt-b64') o.promptB64 = val()
     else if (flag === '--resume-tip') o.resumeTip = val()
     else if (flag === '--target-mirror') o.targetMirror = val()
+    else if (flag === AUDIT_BRANCH_FLAG) o.auditBranch = val()
     else if (flag === EXTERNAL_WORKER_EXEC_FLAG) o.externalRepo = true
     else throw new KovoDispatchUsageError(`worker-exec: unknown option ${flag}`)
   }
@@ -965,6 +989,7 @@ function parseWorkerExecArgs(argv) {
   }
   const mirrorAt = { baseDir: '/', where: 'worker-exec', stream: o.stream }
   if (o.targetMirror !== undefined) o.targetMirror = normalizeTargetMirror(o.targetMirror, o.mode, mirrorAt)
+  if (o.auditBranch !== undefined) normalizeAuditBranch(o, o.mode, 'worker-exec')
   return o
 }
 
@@ -1080,6 +1105,19 @@ export async function runWorkerExec(argv, deps = {}) {
     }
   }
 
+  // --audit-branch: the read-only worker runs inside a detached worktree of <ref> (+ <ref>.diff), removed below.
+  const mirrorOf = (ref) => openAuditMirror({ repoRoot: cwd, ref, git: deps.git ?? defaultGit, scratchRoot: resolveKovoTmpDir(env) })
+  const audit = o.auditBranch ? mirrorOf(o.auditBranch) : null
+  if (audit && !audit.ok) {
+    stderr.write(`[kovo-dispatch] AUDIT_MIRROR_FAILED job=${o.stream} ref=${o.auditBranch} reason=${audit.reason}\n`)
+    const done = `status=failed exit=1 stream=${o.stream} mode=${o.mode} model=${expectedModel} node=${node}`
+    stdout.write(`${DONE_PREFIX} ${done} reason=audit-mirror\n`)
+    return 1
+  }
+  if (audit) {
+    worktree = audit.dir
+    stderr.write(`[kovo-dispatch] AUDIT_MIRROR job=${o.stream} ref=${o.auditBranch} base=${audit.base} dir=${audit.dir}\n`)
+  }
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-prompt-'))
   const promptFile = join(tmp, 'prompt.md')
   writeFileSync(promptFile, Buffer.from(o.promptB64, 'base64').toString('utf8'), { mode: 0o600 })
@@ -1114,6 +1152,7 @@ export async function runWorkerExec(argv, deps = {}) {
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
     rmSync(tmp, { recursive: true, force: true })
+    audit?.close()
   }
 
   const exitCode = res.exitCode
@@ -1521,24 +1560,44 @@ async function executeDispatch(plan, opts, deps, planFor) {
 }
 
 /** --promote-main: ONE authoritative merge-stream.sh of the fully wired integration branch, only when all jobs are green. */
-function promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say }) {
+async function promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say }) {
   if (!opts.promoteMain) return exitCode
   const ref = opts.targetBranch
   if (exitCode !== 0) {
     say(`[kovo-dispatch] PROMOTE_MAIN_SKIPPED target=${ref} reason=not-all-jobs-green exit=${exitCode}`)
     return exitCode
   }
+  if (!(await syncTarget(ref, repoRoot, { git: deps.git ?? defaultGit, env, say })).ok) {
+    say(`[kovo-dispatch] PROMOTE_MAIN_SKIPPED target=${ref} reason=target-sync-failed`)
+    return 1
+  }
   const m = runMergeStream(ref, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say, label: `promote-main target=${ref}` })
   say(`[kovo-dispatch] PROMOTE_MAIN_DONE target=${ref} exit=${m.exit} ${m.line ?? ''}`)
   return m.exit
 }
 
-/** Create the integration branch from main when absent (never for --dry-run); false + a diagnostic on failure. */
-function ensureTarget(opts, repoRoot, deps, say) {
-  if (!opts.targetBranch) return true
-  const r = ensureTargetBranch({ repoRoot, ref: opts.targetBranch, git: deps.git ?? defaultGit })
+/**
+ * Create the integration branch from main when absent (never for --dry-run), then TARGET_SYNC it with upstream.
+ * `{ ok, moved }`; ok=false (with a diagnostic) on a creation failure or a genuine sync conflict.
+ */
+async function ensureTarget(opts, repoRoot, deps, say, env) {
+  if (!opts.targetBranch) return { ok: true, moved: false }
+  const git = deps.git ?? defaultGit
+  const r = ensureTargetBranch({ repoRoot, ref: opts.targetBranch, git })
   say(`[kovo-dispatch] ${r.ok ? 'TARGET_BRANCH' : 'TARGET_BRANCH_FAILED'} ${r.note}`)
-  return r.ok
+  if (!r.ok) return { ok: false, moved: false }
+  const s = await syncTarget(opts.targetBranch, repoRoot, { git, env, say })
+  return { ok: s.ok, moved: s.ok && s.status !== 'up-to-date' }
+}
+
+/** Merge origin/main / main into the integration branch under its per-target lock (kovo-dispatch-target-branch.mts). */
+async function syncTarget(ref, repoRoot, { git, env, say }) {
+  const ctx = resolveRepoContext(repoRoot, { env, git })
+  const input = { repoRoot, ref, git, scratchRoot: resolveKovoTmpDir(env), isDirty: (wt) => worktreeIsDirty(wt, git) }
+  input.targetWorktree = ctx.worktreeByBranch.get(ref) ?? null
+  const s = await withMergeLock(targetLockDir(ctx.commonDir, ref), () => syncTargetBranch(input))
+  say(`[kovo-dispatch] ${s.ok ? 'TARGET_SYNC' : 'TARGET_SYNC_FAILED'} status=${s.status} ${s.line}`)
+  return s
 }
 
 export async function runKovoDispatch(argv, deps = {}) {
@@ -1647,7 +1706,7 @@ export async function runKovoDispatch(argv, deps = {}) {
       stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
       return rejected('repo_context', { message: err.message })
     }
-    if (!ensureTarget(opts, repoRoot, deps, say)) return rejected('target_branch')
+    if (!(await ensureTarget(opts, repoRoot, deps, say, env)).ok) return rejected('target_branch')
     const appendWindowSec = opts.appendWindowSec ?? APPEND_WINDOW_SEC
     const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, say }
     live.UsageError = KovoDispatchUsageError
@@ -1660,7 +1719,9 @@ export async function runKovoDispatch(argv, deps = {}) {
   }
   deps.compactOutput?.arm()
   if (!poolConfigOk(env, deps, stderr)) return rejected('pool_config')
-  if (!ensureTarget(opts, plan.repoRoot, deps, say)) return rejected('target_branch')
+  const target = await ensureTarget(opts, plan.repoRoot, deps, say, env)
+  if (!target.ok) return rejected('target_branch')
+  if (target.moved) plan = planFor(opts) // the job branches from the synced tip
   const mergeTrain = mainMergeTrain(opts, plan.repoRoot, deps, say)
   const { exitCode, rows } = await executeRecorded(plan, opts, { ...deps, mergeTrain })
   stdout.write(formatSummary(rows, exitCode))

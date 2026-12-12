@@ -82,7 +82,10 @@ test('five ready criticals with max=4 claim the oldest four, then the fifth', t 
 
 test('an illegal priority throws and never writes a ticket', t => {
   const { file, enqueue } = queueFile(t)
-  assert.throws(() => enqueue('agents/x', 0, 'urgent'), /priority must be one of critical\|normal/)
+  assert.throws(
+    () => enqueue('agents/x', 0, 'urgent'),
+    /priority must be one of critical\|high\|normal\|low/,
+  )
   assert.equal(q.readQueue(file).entries.length, 0)
 })
 
@@ -129,11 +132,11 @@ test('CLI --priority critical round-trips through enqueue and status', t => {
     '--sha',
     sha(8),
     '--priority',
-    'high',
+    'urgent',
     '--skip-check',
   )
   assert.equal(bad.status, 1)
-  assert.match(bad.stderr, /priority must be one of critical\|normal \(got 'high'\)/)
+  assert.match(bad.stderr, /priority must be one of critical\|high\|normal\|low \(got 'urgent'\)/)
   const st = run('status')
   assert.equal(st.status, 0, st.stderr)
   const entries = JSON.parse(st.stdout).entries as Claim[]
