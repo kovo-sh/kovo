@@ -127,7 +127,9 @@ export async function dispatchBurst(
     }
     core.onCounter?.('coding_prove.burst.released')
     core.onCounter?.('coding_prove.burst.arms', prepared.length)
-    // The release barrier: every send starts here, in this one synchronous turn.
+    // The release barrier: every send starts here, in this one synchronous turn. Each arm re-enters the exclusive lease,
+    // so the broker admits the live arms together on bounded token debt instead of pacing them 1/rps apart (which would
+    // serialize the race at the target and read as a false `parallel_within_limit`).
     const settled = await Promise.allSettled(
       prepared.map(p => sendPreparedExchange(core, state, p, admission.get(p.resolvedUrl.origin)!)),
     )

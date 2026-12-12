@@ -62,6 +62,15 @@ export interface QuiesceEntry {
   readonly lockWaitMs: number
 }
 
+/** Live hops of one run's exclusive-lease holder on one origin, its burst debt admissions, and parked slot waiters. */
+interface HolderHopGroup {
+  hops: number
+  debtAdmissions: number
+  readonly wakers: Set<() => void>
+}
+
+const holderGroupKey = (runKey: string, origin: string): string => `${runKey}\n${origin}`
+
 /** Aggregate-bucket, origin quiesce, and circuit-breaker layer of `RequestBroker`. */
 export abstract class BrokerCircuitBase extends BrokerJarBase {
   /**
@@ -71,6 +80,8 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
   protected readonly originQuiesce = new BrokerOriginQuiesce()
   /** Live `EXCLUSIVE_PROVE` burst holds per origin; each entry is deleted when its last hold releases. */
   private readonly exclusiveOriginHolds = new Map<string, number>()
+  /** Live exclusive-lease holder hops per run + origin (`trackExclusiveHolderHop`); deleted when the last releases. */
+  private readonly holderHopGroups = new Map<string, HolderHopGroup>()
   /** The ONE in-flight half-open probe per expired origin breaker (cleared when that probe's slot settles). */
   private readonly halfOpenProbes = new WeakMap<OriginHealth, symbol>()
   /** Per-run subscription to the run's origin recovery gate (closes the breaker on `recovered`; dropped on dispose). */
@@ -286,6 +297,55 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
   }
 
   /**
+   * Count one live hop that re-entered its caller's `EXCLUSIVE_PROVE` hold (quiesce stamp `exclusive`) on `origin` until
+   * the returned idempotent release (its quiesce release). Two or more live holder hops are one host-synchronized burst
+   * (`kovo.burst` arms, released in one turn): every slot waiter parked on that origin is woken to re-check admission.
+   */
+  protected trackExclusiveHolderHop(runKey: string, origin: string): () => void {
+    const key = holderGroupKey(runKey, origin)
+    let group = this.holderHopGroups.get(key)
+    if (!group)
+      this.holderHopGroups.set(key, (group = { hops: 0, debtAdmissions: 0, wakers: new Set() }))
+    const live = group
+    live.hops += 1
+    if (live.hops >= 2) for (const wake of [...live.wakers]) wake()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      live.hops -= 1
+      if (live.hops <= 0 && this.holderHopGroups.get(key) === live) this.holderHopGroups.delete(key)
+    }
+  }
+
+  /**
+   * Burst admission on token debt: while >= 2 exclusive holder hops are live on `origin`, a slot is admitted without a
+   * whole pacing token (the bucket is still debited, so the debt is repaid before later traffic is paced through). One
+   * group never takes more debt admissions than it has live hops, and the bucket never sinks below `-inFlightCap` (the
+   * registered per-origin in-flight ceiling), so a sequential holder script is paced exactly as before.
+   */
+  protected claimHolderBurstDebt(
+    runKey: string,
+    origin: string,
+    tokens: number,
+    inFlightCap: number,
+  ): boolean {
+    const group = this.holderHopGroups.get(holderGroupKey(runKey, origin))
+    if (!group || group.hops < 2 || group.debtAdmissions >= group.hops) return false
+    if (tokens - 1 < -inFlightCap) return false
+    group.debtAdmissions += 1
+    return true
+  }
+
+  /** Park a slot waiter until a holder burst forms on `origin` (no-op without a live holder hop); returns unpark. */
+  protected parkForHolderBurst(runKey: string, origin: string, wake: () => void): () => void {
+    const group = this.holderHopGroups.get(holderGroupKey(runKey, origin))
+    if (!group) return () => {}
+    group.wakers.add(wake)
+    return () => void group.wakers.delete(wake)
+  }
+
+  /**
    * Origin-wide circuit (connection resets/timeouts/global 502–504 & 520–526/429 exhaustion). An expired breaker is
    * half-open: admissible for exactly ONE probe, open again while that probe is in flight (a pure read: the probe's
    * own outcome closes or re-opens it).
@@ -354,6 +414,9 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     const key = normalizeRunKey(runId)
     this.recoveryGateSubscriptions.get(key)?.unsubscribe()
     this.recoveryGateSubscriptions.delete(key)
+    for (const groupKey of [...this.holderHopGroups.keys()]) {
+      if (groupKey.startsWith(holderGroupKey(key, ''))) this.holderHopGroups.delete(groupKey)
+    }
   }
 
   /** Read-only breaker snapshot (tests/diagnostics); never contains request content. */
