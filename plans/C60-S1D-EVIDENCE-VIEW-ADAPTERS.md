@@ -95,5 +95,18 @@ and pinned in the `R3-05 review` suite of `tests/kernel-c60-s1d-evidence-view-ad
 | C60-S1D-R5 | The witnessed adapter ignored `responseBodyTruncated` when response text was also present.                                                                                             | `captureTruncated` follows the flag.                                                                                                                                                   |
 | C60-S1D-R6 | `wireHeaders` is only as faithful as the source record (the fact-graph builder already folds headers).                                                                                 | Documented on `EvidenceView.wireHeaders`.                                                                                                                                              |
 
+Second independent pass (fresh session, `claude-opus-5-5`): R1, R2, R4 and R5 are closed. R3 was only partly closed,
+and one smaller gap was found:
+
+- **C60-S1D-R7:** `delta` never checked the claim's header plane. It decoded the claim's transport from an
+  unrecorded plane as if it were empty. Fix: an unrecorded plane on the baseline, claim or citation is now
+  `unobserved_fact`.
+- **C60-S1D-R8:** repeated request header lines are joined with `, `. Two lines could then not be told apart from
+  one line holding the joined text (first-wins `Authorization`, `; `-joined `cookie`). Fix: `principal` and
+  `requestPlane` are `unobserved_fact` when either recorded plane repeats a case-insensitive name. A multi-value
+  carrier line counts as a repeat.
+
+Both fixes are pinned with a clean twin, and each pin fails with its fix removed.
+
 The reviewer's bypass pin is `r305-c60-s1d-review-walk-proof-reuse-public-control-fp`
 (`proof_receipt/impact:oracle_disagreement`).

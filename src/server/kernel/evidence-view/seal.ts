@@ -143,6 +143,15 @@ const wireText = (body: SealInputRequest['body']): string | undefined =>
 
 /** The carrier recorded no request header plane: no header-reading dimension or decode may treat it as empty. */
 const headersUnrecorded = (p: Placed): boolean => p.wire !== null && p.wire.requestHeaders === null
+/**
+ * The recorded request plane repeats a (case-insensitive) header name. Joined lines are indistinguishable from one
+ * line holding the joined text, and servers pick one copy (first-wins `Authorization`, `; `-joined `cookie`), so no
+ * principal or request plane binds over it.
+ */
+function repeatsHeaderName(p: Placed): boolean {
+  const lines = headerLinesOf(p, 'request') ?? []
+  return new Set(lines.map(([n]) => n.trim().toLowerCase())).size !== lines.length
+}
 
 const headerPlane = (r: SealInputRequest): HeaderPlane => ({
   requestHeaders: r.headers,
@@ -193,11 +202,13 @@ function requestDimensionReason(
       return operationsAgree(a, b) ? null : 'operation_mismatch'
     }
     case 'principal': {
+      if (repeatsHeaderName(claim) || repeatsHeaderName(cite)) return 'unobserved_fact'
       const [a, b] = [claim.req, cite.req].map(r => credentialHeaderEntries(headerPlane(r)))
       if (!a?.length || !b?.length) return 'anonymous_principal'
       return JSON.stringify(a) === JSON.stringify(b) ? null : 'principal_mismatch'
     }
     case 'requestPlane':
+      if (repeatsHeaderName(claim) || repeatsHeaderName(cite)) return 'unobserved_fact'
       return nonCredHeadersMatch(headerPlane(claim.req), headerPlane(cite.req))
         ? null
         : 'request_plane_mismatch'
@@ -381,6 +392,8 @@ function sealView(
     if (base === null || base === cite || base === claim) return 'absent_baseline_delta'
     if (!requested(claim) || !requested(cite) || !requested(base)) return 'unobserved_fact'
     if ([base, claim, cite].some(p => isLossy(p.req.body))) return 'unobserved_fact'
+    // R3-05: the claim's transport is decoded from its headers; an unrecorded plane is never an empty one.
+    if ([base, claim, cite].some(headersUnrecorded)) return 'unobserved_fact'
     if (!orderable([base, claim]) || !precedes(base.arm, claim.arm)) return 'readback_unbound'
     if (!orderable([claim, cite]) || !precedes(claim.arm, cite.arm)) return 'readback_unbound'
     if (!sameImpactTarget(bindingStep(base.x, base.req), bindingStep(cite.x, cite.req)))

@@ -545,4 +545,71 @@ describe('R3-05 review: minted walks, header planes, malformed stamps, truncatio
     assert.deepEqual(view.envelope(cut), { kind: 'truncated', cause: 'capture_flagged' })
     assert.equal(view.rawBodyText(cut, 'response'), null)
   })
+
+  it('delta never decodes a claim transport from an unrecorded header plane', () => {
+    // Single-line header planes: a multi-value line is a repeated name, so base and cite would not be one read.
+    const auth = { authorization: 'Bearer s1d-bob' }
+    const deltaBind = (claimHeaders: WitnessedWireExchange['requestHeaders']) => {
+      const view = sealLiveEvidenceView({
+        kind: 'witnessed_exchanges',
+        epoch,
+        custody: 'live_custody',
+        exchanges: [
+          witnessed('d-base', 1, {
+            path: '/api/items/1',
+            requestHeaders: auth,
+            responseBody: '{"v":"a"}',
+          }),
+          witnessed('d-claim', 2, {
+            method: 'POST',
+            path: '/api/items/1',
+            requestHeaders: claimHeaders,
+            requestBody: '[{"v":"b"}]',
+            responseBody: '{}',
+          }),
+          witnessed('d-cite', 3, {
+            path: '/api/items/1',
+            requestHeaders: auth,
+            responseBody: '{"v":"b"}',
+          }),
+        ],
+      })
+      return view.bind(refOf(view, 'd-claim'), refOf(view, 'd-cite'), ['delta'], {
+        baseline: refOf(view, 'd-base'),
+      })
+    }
+    const miss = deltaBind(undefined)
+    assert.ok('kind' in miss && miss.kind === 'miss')
+    assert.equal(miss.fact.kind, 'unobserved')
+    // Clean twin: the same delta with a recorded claim header plane still binds.
+    assert.ok(!('kind' in deltaBind(auth)))
+  })
+
+  it('a repeated request header name never binds principal or request plane', () => {
+    const exchanges = [
+      witnessed('r-claim', 1, {
+        requestHeaders: { Authorization: 'Bearer alice', authorization: 'Bearer bob' },
+      }),
+      witnessed('r-cite', 2, { requestHeaders: { authorization: 'Bearer alice, Bearer bob' } }),
+      witnessed('c-claim', 3, { requestHeaders: { cookie: ['sid=alice', 'sid=bob'] } }),
+      witnessed('c-cite', 4, { requestHeaders: { cookie: 'sid=alice, sid=bob' } }),
+    ]
+    const view = sealLiveEvidenceView({
+      kind: 'witnessed_exchanges',
+      epoch,
+      custody: 'live_custody',
+      exchanges,
+    })
+    for (const [claim, cite] of [
+      ['r-claim', 'r-cite'],
+      ['c-claim', 'c-cite'],
+    ] as const) {
+      for (const dimension of ['principal', 'requestPlane'] as const) {
+        const miss = view.bind(refOf(view, claim), refOf(view, cite), [dimension], {
+          baseline: null,
+        })
+        assert.ok('kind' in miss && miss.kind === 'miss', `${claim} ${dimension}`)
+      }
+    }
+  })
 })
