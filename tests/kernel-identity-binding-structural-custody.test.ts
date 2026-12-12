@@ -150,6 +150,64 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
     })
     expectReject(ib([mintEx(), seen, claim(), readEx()]), 'binding_not_identity_flow')
   })
+  test('nested self envelope binds only when it also swaps the attested attacker tenant for the victim tenant', () => {
+    const run = (ctlWs: Record<string, unknown>, readWs: Record<string, unknown>) =>
+      evaluateIdentityBindingOracle({
+        graph: buildEvidenceFactGraph({
+          exchanges: [
+            ex(
+              'mint',
+              1,
+              'alice',
+              'PATCH',
+              '/ws/ws_a_91',
+              200,
+              { note: C },
+              {
+                id: 'ws_a_91',
+                org_id: 'org_alice',
+                note: C,
+              },
+              { tenant: 'org_alice' },
+            ),
+            ex(
+              'ctl',
+              2,
+              'mallory',
+              'GET',
+              '/account/ws',
+              200,
+              undefined,
+              { workspace: ctlWs },
+              {
+                tenant: 'org_mallory',
+              },
+            ),
+            bindEx({ tenant: 'org_mallory' }),
+            readEx({
+              pathAndQuery: '/account/ws',
+              tenant: 'org_mallory',
+              responseJson: { workspace: readWs },
+            }),
+          ],
+          mintedCanaries: [{ ...MINT, objectId: 'ws_a_91', tenant: 'org_alice' }],
+        }),
+        claim: CLAIM,
+      })
+    const own = { id: 'ws_m_47', org_id: 'org_mallory', note: 'own' }
+    const res = run(own, { id: 'ws_a_91', org_id: 'org_alice', note: C })
+    assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+    // Nested feed-item swap without the attested tenant swap stays content-only.
+    expectReject(
+      run({ id: 'ws_m_47', note: 'own' }, { id: 'ws_a_91', note: C }),
+      'binding_not_identity_flow',
+    )
+    // The attacker tenant still named elsewhere in R: the self was not displaced.
+    expectReject(
+      run(own, { id: 'ws_a_91', org_id: 'org_alice', note: C, via: 'org_mallory' }),
+      'binding_not_identity_flow',
+    )
+  })
 })
 
 describe('C55-K2 identity_binding: wording-free consent custody', () => {
