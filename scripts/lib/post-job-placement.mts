@@ -6,7 +6,8 @@
  *   - `withPostJobPlacement`: ONE `pool-scheduler.mjs pick --job <kind> --exclude-node local` lease transaction
  *     (the load-aware `selectNode`), a `POST_JOB_PLACEMENT` log line, then the lease release.
  *   - Sessions (`runPostJobSession`): `pool-scheduler.mjs remote-exec` ships the branch head (git bundle), runs
- *     the SAME dispatch-worker argv + prompt in the isolated remote worktree, and REMOTE_PULLs any commit into a
+ *     the SAME dispatch-worker argv + prompt in the isolated remote worktree (its result carries the session's own
+ *     stdout, as a local run's does: the reviewer's final message), and REMOTE_PULLs any commit into a
  *     scratch branch that is fast-forwarded onto agents/<stream> in the local worktree, so every later
  *     dispatcher check (check-kernel-review, resolveRange, the note) runs on the pulled head.
  *   - Gates (`postJobGateSpec`): `pool-scheduler.mjs remote-gate` (head + merge-base shipped, the merge-base bound
@@ -492,12 +493,20 @@ function runRemoteSession(
   const res = lastJsonLine(r.stdout)
   const pulled =
     typeof res?.resultSha === 'string' && SHA_RE.test(res.resultSha) ? res.resultSha : null
+  // Mode parity: the caller reads the session's own stdout (e.g. a reviewer's final message), as from runLocal.
+  const stdout = res === null ? text(r.stdout) : withoutLastLine(text(r.stdout))
   // A failed run's pulled-back commits land too (as a failed local session's would); its exit still fails closed.
   const ffError = pulled ? fastForwardPulled(job, pulled, scratch, c) : null
-  if (ffError === null) return { result: r }
+  if (ffError === null) return { result: { status: r.status, stdout, stderr: r.stderr } }
   return {
-    result: { status: 1, stdout: r.stdout, stderr: `${text(r.stderr)}\npull-back: ${ffError}` },
+    result: { status: 1, stdout, stderr: `${text(r.stderr)}\npull-back: ${ffError}` },
   }
+}
+
+/** `remote-exec --json` stdout minus its result line (always the last one): the remote job's own stdout. */
+function withoutLastLine(out: string): string {
+  const body = out.endsWith('\n') ? out.slice(0, -1) : out
+  return body.slice(0, body.lastIndexOf('\n') + 1)
 }
 
 /**

@@ -1086,8 +1086,22 @@ Docker kinds need >= 25 GiB free disk + room under the container ceiling; status
 gc prunes builder cache + orphan dev.kovo.lab=1 networks/volumes on idle nodes below 45 GiB free disk.
 pick exit: 0 placed, ${WAIT_EXIT_CODE} wait (pool saturated / no eligible node / lease ledger unavailable), ${USAGE_EXIT_CODE} usage error.
 renew (lease heartbeat for long jobs) exit: 0 renewed, ${WAIT_EXIT_CODE} lease gone (expired / released: re-place, never run lease-less).
+remote-exec relays the job's stdout on stdout; --json adds the result object as the last stdout line.
 remote-gate / remote-exec exit: 0 pass, ${REMOTE_UNREACHABLE_EXIT_CODE} ssh/repo unreachable (fallback), non-zero fail-closed.
 `
+
+/** A write-through stream that knows whether its output so far ends at a line start (empty or `\n`-terminated). */
+function lineStartTracking(stream) {
+  let last = 0x0a
+  return {
+    write(chunk) {
+      const s = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+      if (s.length) last = s[s.length - 1]
+      return stream.write(chunk)
+    },
+    atLineStart: () => last === 0x0a,
+  }
+}
 
 const CLI_CMDS = new Set(['status', 'pick', 'release', 'renew', 'gc', 'remote-gate', 'remote-exec'])
 
@@ -1330,6 +1344,9 @@ async function main() {
     return
   }
   if (opts.cmd === 'remote-exec') {
+    // The job's stdout stays on stdout in both modes (a session's final message is its result, as in a local run);
+    // `--json` appends the result object as the LAST stdout line, on a line of its own.
+    const jobOut = lineStartTracking(process.stdout)
     const res = await runRemoteJob({
       host: opts.host,
       cmd: opts.execCmd,
@@ -1341,11 +1358,11 @@ async function main() {
       jobKind: opts.jobKind,
       nodeName: opts.nodeName,
       sshTimeoutMs: opts.sshTimeoutMs,
-      stdout: opts.json ? process.stderr : process.stdout,
+      stdout: jobOut,
       stderr: process.stderr,
       deps: { signalTarget: process }, // SIGTERM -> remote rescue grace + pull-back (C29 S1)
     })
-    if (opts.json) process.stdout.write(`${JSON.stringify(res)}\n`)
+    if (opts.json) process.stdout.write(`${jobOut.atLineStart() ? '' : '\n'}${JSON.stringify(res)}\n`)
     process.exitCode = res.exitCode
     return
   }
