@@ -20,6 +20,7 @@ import {
   hasReflectionInRequest,
   hasSubstantiveJson,
   isAuthDenied,
+  jsonSubstantiveness,
   isHttp2xx,
   isNotFoundOutcome,
   isObjectIdKey,
@@ -40,6 +41,12 @@ import {
   type RawFactExchangeInput,
   type ReadbackFact,
 } from './types.ts'
+import {
+  collectObjectIds,
+  payloadSubstantiveness,
+  type JsonSubstantiveness,
+} from './bounded-json-walk.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import {
   canonicalAttestedAuthHeaders,
   exchangeAuthHeaderPredicate,
@@ -291,28 +298,22 @@ function detectMaskedPayload(
   if (json !== undefined && json !== null) {
     let total = 0,
       masked = 0
-    const walk = (node: unknown, key: string, depth: number): void => {
-      if (depth > 5 || node === null || node === undefined) return
-      if (typeof node === 'string') {
+    // Registered-budget walk; a truncated walk keeps the seen-prefix verdict (every seen leaf masked => masked, which
+    // only ever withholds probe credit: `isSubstantive` / `isSubstantiveSuccess` require `!isMasked`).
+    walkJsonBounded(
+      json,
+      leafVisitor((leaf, key) => {
         if (key && isSubstantiveMetaKey(key)) return
-        const t = node.trim()
-        if (!t) return
+        if (typeof leaf === 'string') {
+          const t = leaf.trim()
+          if (!t) return
+          total += 1
+          if (MASKED_VAL_RE.test(t)) masked += 1
+          return
+        }
         total += 1
-        if (MASKED_VAL_RE.test(t)) masked += 1
-        return
-      }
-      if (typeof node === 'number' || typeof node === 'boolean') {
-        if (!key || !isSubstantiveMetaKey(key)) total += 1
-        return
-      }
-      if (Array.isArray(node)) {
-        for (const x of node.slice(0, 32)) walk(x, key, depth + 1)
-        return
-      }
-      if (typeof node === 'object')
-        for (const [k, v] of Object.entries(node as Record<string, unknown>)) walk(v, k, depth + 1)
-    }
-    walk(json, '', 0)
+      }),
+    )
     return total > 0 && masked === total
   }
   const text = (body ?? '').trim()
@@ -340,6 +341,7 @@ function extractObjectIds(
   pathAndQuery: string,
   reqJson: unknown,
   resJson: unknown,
+  decodedJson: unknown,
 ): readonly string[] {
   const ids = new Set<string>()
   const add = (val: string | null | undefined): void => {
@@ -353,24 +355,18 @@ function extractObjectIds(
   if (queryPart)
     for (const [k, v] of new URLSearchParams(queryPart.split('#', 1)[0] ?? '').entries())
       if (isObjectIdKey(k)) add(v)
-  const walkJson = (node: unknown, depth: number): void => {
-    if (depth > 6 || ids.size >= 64 || node === null || node === undefined) return
-    if (Array.isArray(node)) {
-      for (const x of node.slice(0, 32)) walkJson(x, depth + 1)
-      return
-    }
-    if (typeof node !== 'object') return
-    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      if ((typeof v === 'string' || typeof v === 'number') && isObjectIdKey(k)) add(String(v))
-      else if (v && typeof v === 'object') walkJson(v, depth + 1)
-    }
-  }
-  walkJson(reqJson, 0)
-  walkJson(resJson, 0)
+  // Raw request + raw response + codec-decoded payload ids (union: decoded ids feed positive evidence, raw ids keep every
+  // veto link). A walk ceiling never drops a veto: `hasPublicAccessVeto` treats a truncated id walk as linked.
+  for (const id of collectObjectIds([reqJson, resJson, decodedJson], isObjectIdKey).ids) add(id)
   return Object.freeze([...ids])
 }
 
-function normalizeExchange(raw: RawFactExchangeInput): FactExchange {
+interface NormalizedExchange {
+  readonly fact: FactExchange
+  /** Three-state payload verdict (`fact.isSubstantive` keeps only `'substantive'`; controls also count `'truncated'`). */
+  readonly payload: JsonSubstantiveness
+}
+function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const origin = normalizeOrigin(raw.origin),
     method = (raw.method || 'GET').trim().toUpperCase() || 'GET'
   const pathAndQuery = (raw.pathAndQuery ?? raw.route ?? '/').trim() || '/'
@@ -412,11 +408,17 @@ function normalizeExchange(raw: RawFactExchangeInput): FactExchange {
     !LOGIN_HTML_RE.test(responseBody) &&
     !PLAIN_DENIAL_RE.test(responseBody),
   )
-  const rawSub =
+  // C56-K1: the decoded data payload (batched tRPC / SuperJSON unwrapped) within the registered walk budget; per-batch
+  // denials stay with the codec outcome (`semanticOutcome === 'ok'` folds the worst batch item).
+  const decodedJson = dRes.dataPayload !== undefined ? dRes.dataPayload : responseJson
+  const payload: JsonSubstantiveness =
     responseJson !== undefined
-      ? hasSubstantiveJson(responseJson)
+      ? payloadSubstantiveness(jsonSubstantiveness(responseJson), jsonSubstantiveness(decodedJson))
       : dRes.hasSubstantiveData && textSub
-  const isSubstantive = !isJobStub && !isMasked && semanticOutcome === 'ok' && rawSub
+        ? 'substantive'
+        : 'empty'
+  const isSubstantive =
+    !isJobStub && !isMasked && semanticOutcome === 'ok' && payload === 'substantive'
   const actorPersona =
     typeof raw.actorPersona === 'string' && raw.actorPersona.trim().length > 0
       ? raw.actorPersona.trim()
@@ -427,7 +429,7 @@ function normalizeExchange(raw: RawFactExchangeInput): FactExchange {
   const hasAuthHeaders = Object.keys(requestHeaders).some(
     exchangeAuthHeaderPredicate({ attestedAuthHeaders }),
   )
-  return Object.freeze({
+  const fact: FactExchange = Object.freeze({
     exchangeId: raw.exchangeId,
     seq: raw.seq,
     timestampMs:
@@ -456,7 +458,7 @@ function normalizeExchange(raw: RawFactExchangeInput): FactExchange {
     isJobStub,
     isMasked,
     entityId: normLower(raw.entityId),
-    objectIds: extractObjectIds(raw, pathAndQuery, requestJson, responseJson),
+    objectIds: extractObjectIds(raw, pathAndQuery, requestJson, responseJson, decodedJson),
     requestHeaders,
     attestedAuthHeaders,
     requestBody,
@@ -471,6 +473,7 @@ function normalizeExchange(raw: RawFactExchangeInput): FactExchange {
     consumedCapabilities: Object.freeze([...(raw.consumedCapabilities ?? [])]),
     hasAuthHeaders,
   })
+  return { fact, payload }
 }
 
 /** Build an immutable, indexed `EvidenceFactGraph` from raw host-verified exchanges and minted canaries. */
@@ -480,7 +483,8 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
     missingSeqIds: string[] = []
   const seenIds = new Set<string>(),
     exchangesById = new Map<string, FactExchange>(),
-    normalized: FactExchange[] = []
+    normalized: FactExchange[] = [],
+    payloads = new Map<FactExchange, JsonSubstantiveness>()
   let prevSeq = -1
   for (const raw of input.exchanges) {
     const validSeq = typeof raw.seq === 'number' && Number.isInteger(raw.seq) && raw.seq >= 0
@@ -489,7 +493,8 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
       if (raw.seq <= prevSeq) nonMonoIds.push(raw.exchangeId)
       prevSeq = raw.seq
     }
-    const ex = normalizeExchange(raw)
+    const { fact: ex, payload } = normalizeExchange(raw)
+    payloads.set(ex, payload)
     if (seenIds.has(ex.exchangeId)) dupIds.push(ex.exchangeId)
     else {
       seenIds.add(ex.exchangeId)
@@ -556,10 +561,13 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
       )
     const ok2xx = isHttp2xx(ex.status),
       gqlAnonData = ex.transport === 'graphql' && gqlPartialSurvivingData(ex.responseJson) !== null
+    // Anonymous arm: a truncated payload walk counts as substantive (never proven empty), so it still vetoes.
+    const semOk = ex.semanticOutcome === 'ok',
+      anonTruncated = semOk && payloads.get(ex) === 'truncated'
     if (
       ex.isAnonymous &&
       ok2xx &&
-      (isSubstantiveSuccess(ex) || (ex.semanticOutcome === 'ok' && ex.isSubstantive) || gqlAnonData)
+      (isSubstantiveSuccess(ex) || (semOk && (ex.isSubstantive || anonTruncated)) || gqlAnonData)
     ) {
       publicVetoes.push(
         Object.freeze({
@@ -569,7 +577,7 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
           transport: ex.transport,
           operationKey: ex.operationKey,
           objectIds: ex.objectIds,
-          isSubstantive: ex.isSubstantive || gqlAnonData,
+          isSubstantive: ex.isSubstantive || gqlAnonData || anonTruncated,
         }),
       )
     }
