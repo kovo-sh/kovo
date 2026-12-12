@@ -23,8 +23,8 @@ import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { labBootSpecSchema } from '../src/shared/agent-contract/lab-boot.ts'
+import { LAB_BUILDKIT_SECCOMP_PROFILE_PATH } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
-  LAB_BUILDKIT_SECCOMP_PROFILE_PATH,
   assertUnprivilegedBuildArgv,
   buildLabImageBuildArgs,
   planLabImageBuild,
@@ -45,6 +45,9 @@ import type { PublicEgressEvent } from '../src/server/runtime/sandbox/public-egr
 const IMAGES = { buildkit: 'moby/buildkit:rootless', relay: 'node:24-bookworm-slim' } as const
 const NO_PROXY = { acceptStream: () => assert.fail('no stream expected') }
 const publicDns = async (_host: string): Promise<string[]> => ['93.184.216.34']
+/** Engine fake for the anonymous base pull + `.Config.OnBuild` inspect: every base declares no triggers. */
+const noOnBuildEngine = async (argv: string[]): Promise<string> =>
+  argv.includes('inspect') ? 'null\n' : ''
 
 function scratch(t: TestContext, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -95,6 +98,8 @@ async function plan(
     resolveHost,
     images: IMAGES,
     outDir: scratch(t, 'kovo-c58-build-out-'),
+    docker: noOnBuildEngine,
+    signal: AbortSignal.timeout(3_000),
   })
 }
 

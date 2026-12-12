@@ -14,6 +14,8 @@
  *   `.dockerignore` is never trusted. No build ever sees a secret, so the egress phase has nothing to leak.
  * - Base images are pulled anonymously (credential-free `DOCKER_CONFIG`) and every explicit registry host must be
  *   public: IP literals / `localhost` through the shared egress classifier, DNS names via every resolved answer.
+ * - Every pulled base image is vetoed when its `.Config.OnBuild` is non-empty: inherited triggers run in this build
+ *   (an `ONBUILD ADD http://10.x/...` fetches daemon-side on the host network despite `--network none`).
  */
 import {
   chmodSync,
@@ -27,7 +29,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { LabBuildEgress } from '../../../shared/agent-contract/lab-boot.ts'
 import { classifyHostLiteral, isPublicIpAddress } from '../../boundary/egress/gateway-address.ts'
@@ -36,14 +38,12 @@ import { LAB_CACHE_LABEL } from '../sandbox/container-supervisor-contract.ts'
 import type { PublicEgressProxy } from '../sandbox/public-egress-proxy.ts'
 import { validateLabRunId } from './lab-proxy-relay.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
 import { copyTreeCow, resolveKovoTmpDir } from './lab-runner-repo-sandbox.ts'
 import { LAB_RELAY_SCRIPT_HOST_PATH, labRelayCommand } from './lab-stdio-mux.ts'
 import type { LabStdioMuxRoleSpec } from './lab-stdio-mux.ts'
+import { LAB_BUILDKIT_SECCOMP_PROFILE_PATH } from './sandbox-rule.ts'
 
-/** Host path of the dedicated rootless BuildKit seccomp profile (Stage-1 egress builds only). */
-export const LAB_BUILDKIT_SECCOMP_PROFILE_PATH = fileURLToPath(
-  new URL('../../../../docker/buildkit-rootless-seccomp.json', import.meta.url),
-)
 /** In-network alias + port of the build relay's egress listener (the build's `HTTP(S)_PROXY`). */
 const BUILD_EGRESS_ALIAS = 'kovo-build-egress'
 const BUILD_EGRESS_PORT = 3128
@@ -207,6 +207,53 @@ export async function assertPublicLabBaseImageRegistries(
   }
 }
 
+/** Every external `FROM` base ref (earlier stage aliases and `scratch` excluded), global `ARG` defaults expanded. */
+function labBaseImageRefs(dockerfileText: string): string[] {
+  const refs = new Set<string>()
+  forEachLogicalInstruction(dockerfileText, (_line, text, stages) => {
+    const ref = fromImageRef(text, stages)
+    if (ref === null) return
+    const key = ref.toLowerCase()
+    if (key !== 'scratch' && !stages.aliases.has(key)) refs.add(ref)
+  })
+  return [...refs]
+}
+
+const onBuildTriggersSchema = z.array(z.string()).nullable()
+
+/**
+ * ONBUILD veto: pull every base image anonymously, then refuse the build when its `.Config.OnBuild` is non-empty.
+ * Inherited triggers execute inside THIS build, where the Dockerfile boundary never saw them, so the only safe answer
+ * is to refuse. A ref still variable after global `ARG` defaults cannot be inspected and fails closed as well.
+ */
+async function assertLabBaseImagesHaveNoOnBuild(
+  dockerfileText: string,
+  docker: DockerRunner,
+  signal: AbortSignal,
+): Promise<void> {
+  for (const ref of labBaseImageRefs(dockerfileText)) {
+    if (ref.includes('$')) {
+      throw new Error(
+        `Lab base image "${ref}" is variable; its ONBUILD triggers cannot be inspected.`,
+      )
+    }
+    const config = anonymousBuildDockerConfigDir()
+    await docker(['--config', config, 'pull', '--quiet', ref], signal, 'lab')
+    const raw = await docker(
+      ['--config', config, 'image', 'inspect', '--format', '{{json .Config.OnBuild}}', ref],
+      signal,
+      'lab',
+    )
+    const triggers = onBuildTriggersSchema.parse(JSON.parse(raw.trim()) as unknown) ?? []
+    if (triggers.length > 0) {
+      throw new Error(
+        `Lab base image "${ref}" declares ${triggers.length} ONBUILD trigger(s); inherited triggers run outside ` +
+          'the Dockerfile boundary, so the build is refused.',
+      )
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Build plans
 // ---------------------------------------------------------------------------
@@ -274,9 +321,10 @@ export type LabImageBuildPlan =
   | LabEgressBuildPlan
 
 /**
- * Plan one lab image build under its resolved egress grant. Both modes verify the sanitized context, refuse
- * non-public base-image registries (DNS answers included) and pull anonymously; only an `egress_proxy` grant yields
- * the Stage-1 rootless BuildKit plan routed through the host `PublicEgressProxy`.
+ * Plan one lab image build under its resolved egress grant. Both modes verify the sanitized context and Dockerfile
+ * statically first, then refuse non-public base-image registries (DNS answers included), then pull every base
+ * anonymously and veto any with inherited `ONBUILD` triggers; only an `egress_proxy` grant yields the Stage-1
+ * rootless BuildKit plan routed through the host `PublicEgressProxy`.
  */
 export async function planLabImageBuild(input: {
   readonly build: LabImageBuildInput
@@ -285,11 +333,18 @@ export async function planLabImageBuild(input: {
   readonly images: LabEgressBuildImages
   /** Writable host dir receiving the Stage-1 image tarball (ignored by air-gapped builds). */
   readonly outDir: string
+  /** SANDBOX-RULE engine port for the anonymous base pulls + `.Config.OnBuild` inspection. */
+  readonly docker: DockerRunner
+  readonly signal: AbortSignal
 }): Promise<LabImageBuildPlan> {
-  await assertPublicLabBaseImageRegistries(
-    readFileSync(input.build.dockerfile, 'utf8'),
-    input.resolveHost,
-  )
+  const plan = planForGrant(input)
+  const dockerfileText = readFileSync(input.build.dockerfile, 'utf8')
+  await assertPublicLabBaseImageRegistries(dockerfileText, input.resolveHost)
+  await assertLabBaseImagesHaveNoOnBuild(dockerfileText, input.docker, input.signal)
+  return plan
+}
+
+function planForGrant(input: Parameters<typeof planLabImageBuild>[0]): LabImageBuildPlan {
   const { egress } = input
   switch (egress.kind) {
     case 'none':

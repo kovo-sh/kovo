@@ -296,6 +296,8 @@ function launchFixture(t: TestContext, runId: string) {
       calls.push({ argv })
       return argv.at(-1) === 'db:16' ? '{"/var/lib/db":{},"/tmp":{}}\n' : 'null\n'
     }
+    // Early-exit check after an unanswered probe: the container is still running.
+    if (argv[0] === 'inspect') return '{"Status":"running","ExitCode":0,"OOMKilled":false}\n'
     const envPath = argv[argv.indexOf('--env-file') + 1]
     calls.push({
       argv,
@@ -327,7 +329,10 @@ function launchFixture(t: TestContext, runId: string) {
       ['db', 'db:16'],
       ['app', 'app:local'],
     ]),
-    env: new Map([['app', { DATABASE_URL: 'postgres://db/app', SECRET_KEY: 's3cret' }]]),
+    env: new Map<string, Record<string, string>>([
+      ['db', {}],
+      ['app', { DATABASE_URL: 'postgres://db/app', SECRET_KEY: 's3cret' }],
+    ]),
     user: '1000:1000',
     scratchDir: runScratch,
     resources: { memoryLimit: '512m', cpus: '1', pidsLimit: 256 },
@@ -426,7 +431,10 @@ test('service launcher fails closed: no boot claim, loose scratch, multi-line en
 
   const smuggled = await launchLabPlanServices(ports, {
     ...f.input,
-    env: new Map([['db', { POSTGRES_PASSWORD: 'x\nLD_PRELOAD=/evil.so' }]]),
+    env: new Map<string, Record<string, string>>([
+      ['db', { POSTGRES_PASSWORD: 'x\nLD_PRELOAD=/evil.so' }],
+      ['app', {}],
+    ]),
   })
   assert.equal(smuggled.ok, false)
   if (!smuggled.ok)

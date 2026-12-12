@@ -10,6 +10,9 @@
  *   `ContainerSupervisor` boot claim), so a crash mid-launch always leaves a record that recovery reaps.
  * - Readiness is a `TCP_PROBE` over the runtime `LabStdioMuxBridge` (the host never routes to the `--internal` network);
  *   each dependent launches only after its dependencies answered. The only bound is the caller's operator deadline signal.
+ *   An unanswered probe inspects the container: an early exit fails at once with its exit code and a bounded log tail.
+ * - Law 8: every plan service needs an explicit env entry and the owner labels must validate (`labOwnerLabelArgs`);
+ *   neither falls back silently (a container missing owner labels reads as ownerless and a sibling recovery reaps it).
  *
  * Failures are {@link LabServiceLaunchError} values rendered by the exhaustive {@link describeLabServiceLaunchError}.
  */
@@ -17,10 +20,12 @@ import { createHash } from 'node:crypto'
 import { closeSync, lstatSync, openSync, unlinkSync, writeSync } from 'node:fs'
 import { isAbsolute, join, posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
 import { lowerLabServiceRunArgs } from './lab-boot-plan.ts'
+import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabBootPlan } from './lab-boot-plan.ts'
 import { validateLabRunId } from './lab-proxy-relay.ts'
 import {
@@ -28,7 +33,6 @@ import {
   LAB_CONTAINER_USER_ENV,
   LAB_LABELS,
   SAFE_ENV_KEY,
-  SAFE_LABEL_VALUE,
   SAFE_SERVICE_NAME,
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
@@ -98,6 +102,8 @@ export type LabServiceLaunchError =
       readonly key: string
       readonly reason: string
     }
+  | { readonly kind: 'env_missing'; readonly service: string }
+  | { readonly kind: 'owner_labels_rejected'; readonly reason: string }
   | { readonly kind: 'config_volume_rejected'; readonly service: string; readonly path: string }
   | {
       readonly kind: 'engine_failed'
@@ -111,6 +117,15 @@ export type LabServiceLaunchError =
       readonly service: string
       readonly port: number
       readonly cause: string
+    }
+  | {
+      readonly kind: 'container_exited'
+      readonly service: string
+      readonly status: string
+      readonly exitCode: number
+      readonly oomKilled: boolean
+      /** Last `docker logs --tail` stdout, byte-bounded (a truncation note is appended when cut). */
+      readonly logs: string
     }
 
 export type LabServiceLaunchResult =
@@ -130,6 +145,10 @@ export function describeLabServiceLaunchError(error: LabServiceLaunchError): str
       return `lab launch: scratch dir ${error.scratchDir} refused (${error.reason})`
     case 'env_rejected':
       return `lab launch: service "${error.service}" env "${error.key}" rejected (${error.reason})`
+    case 'env_missing':
+      return `lab launch: service "${error.service}" has no resolved boot env entry`
+    case 'owner_labels_rejected':
+      return `lab launch: owner labels rejected (${error.reason})`
     case 'config_volume_rejected':
       return `lab launch: service "${error.service}" image volume "${error.path}" is not a safe tmpfs target`
     case 'engine_failed':
@@ -138,6 +157,11 @@ export function describeLabServiceLaunchError(error: LabServiceLaunchError): str
       return `lab launch: service "${error.service}" write-ahead record failed: ${error.message}`
     case 'not_ready':
       return `lab launch: service "${error.service}" port ${error.port} not ready (${error.cause})`
+    case 'container_exited':
+      return (
+        `lab launch: service "${error.service}" container ${error.status} before readiness ` +
+        `(exitCode=${error.exitCode} oomKilled=${error.oomKilled}); logs:\n${error.logs}`
+      )
     default:
       return assertNever(error, 'Unhandled lab service launch error')
   }
@@ -328,17 +352,22 @@ async function configVolumeTmpfs(
   return specs
 }
 
+/** Lab/run/service labels plus the owner labels, validated fail-closed by the shared `labOwnerLabelArgs`. */
 function labelArgs(input: LabServiceLaunchInput, service: string): string[] {
   const labels = [
     `${LAB_LABELS.lab}=1`,
     `${LAB_LABELS.run}=${input.runId}`,
     `${LAB_LABELS.service}=${service}`,
   ]
-  for (const [key, value] of Object.entries(input.ownerLabels)) {
-    if (!/^dev\.kovo\.[a-z-]{1,32}$/.test(key) || !SAFE_LABEL_VALUE.test(value)) continue
-    labels.push(`${key}=${value}`)
+  return [...labels.flatMap(label => ['--label', label]), ...ownerLabelArgs(input)]
+}
+
+function ownerLabelArgs(input: LabServiceLaunchInput): string[] {
+  try {
+    return labOwnerLabelArgs(input.ownerLabels)
+  } catch (err) {
+    throw new LaunchRefused({ kind: 'owner_labels_rejected', reason: messageOf(err) })
   }
-  return labels.flatMap(label => ['--label', label])
 }
 
 /** Pure `docker run` argv for one plan service; env rides only on `--env-file`. */
@@ -396,10 +425,72 @@ function buildLabServiceLaunchArgs(input: {
   ]
 }
 
+// kovo-cap: physical: crash-log lines requested from the engine (the CLI buffers the whole answer in memory).
+const LAB_CRASH_LOG_TAIL_LINES = 200
+/** Physical bound on the crash-log excerpt folded into a launch error (a truncation note marks the cut). */
+const LAB_CRASH_LOG_BYTES = 8_192
+
+const containerStateSchema = z.object({
+  Status: z.string(),
+  ExitCode: z.number(),
+  OOMKilled: z.boolean(),
+})
+
+function boundedLogTail(raw: string): string {
+  const bytes = Buffer.from(raw, 'utf8')
+  if (bytes.length <= LAB_CRASH_LOG_BYTES) return raw
+  const tail = bytes.subarray(bytes.length - LAB_CRASH_LOG_BYTES).toString('utf8')
+  return `[truncated: last ${LAB_CRASH_LOG_BYTES} of ${bytes.length} bytes]\n${tail}`
+}
+
+/** Fail at once (with exit code + bounded log tail) when the container already exited instead of waiting it out. */
+async function assertContainerStillRunning(
+  ports: LabServiceLauncherPorts,
+  input: LabServiceLaunchInput,
+  service: string,
+  containerId: string,
+): Promise<void> {
+  const raw = await engineStep(
+    ports,
+    service,
+    'inspect',
+    ['inspect', '--type', 'container', '--format', '{{json .State}}', containerId],
+    input.signal,
+  )
+  let state: z.infer<typeof containerStateSchema>
+  try {
+    state = containerStateSchema.parse(JSON.parse(raw.trim()) as unknown)
+  } catch (err) {
+    throw new LaunchRefused({
+      kind: 'engine_failed',
+      service,
+      step: 'inspect',
+      message: messageOf(err),
+    })
+  }
+  if (state.Status !== 'exited' && state.Status !== 'dead') return
+  const logs = await engineStep(
+    ports,
+    service,
+    'logs',
+    ['logs', '--tail', String(LAB_CRASH_LOG_TAIL_LINES), containerId],
+    input.signal,
+  )
+  throw new LaunchRefused({
+    kind: 'container_exited',
+    service,
+    status: state.Status,
+    exitCode: state.ExitCode,
+    oomKilled: state.OOMKilled,
+    logs: boundedLogTail(logs),
+  })
+}
+
 async function awaitTcpReady(
   ports: LabServiceLauncherPorts,
   input: LabServiceLaunchInput,
   service: LabServiceSpec,
+  containerId: string,
 ): Promise<LabServiceReadiness> {
   const port = service.internalPort
   if (port === undefined) return { kind: 'no_port' }
@@ -418,6 +509,7 @@ async function awaitTcpReady(
     }
     if (probe.reachable) return { kind: 'tcp_ready', port, probes }
     cause = probe.code
+    await assertContainerStillRunning(ports, input, service.name, containerId)
     try {
       await delay(input.probe.intervalMs, undefined, { signal: input.signal })
     } catch {
@@ -451,7 +543,9 @@ async function launchOne(
     envFile,
     configVolumeTmpfs: tmpfs,
   })
-  const envBody = serviceEnvLines(service, input.env.get(service.name) ?? {})
+  const planEnv = input.env.get(service.name)
+  if (planEnv === undefined) throw new LaunchRefused({ kind: 'env_missing', service: service.name })
+  const envBody = serviceEnvLines(service, planEnv)
   try {
     ports.ledger.writeAhead(input.runId, containerName)
   } catch (err) {
@@ -478,7 +572,7 @@ async function launchOne(
   }
   // Started containers are reported even when readiness fails, so the caller's teardown sees every one of them.
   launched.push({ ...record, readiness: { kind: 'unconfirmed' } })
-  const readiness = await awaitTcpReady(ports, input, service)
+  const readiness = await awaitTcpReady(ports, input, service, containerId)
   launched[launched.length - 1] = { ...record, readiness }
 }
 
@@ -494,6 +588,12 @@ export async function launchLabPlanServices(
   try {
     validateLabRunId(input.runId)
     assertOwnerOnlyScratch(input.scratchDir)
+    // Law 8 preconditions for EVERY service before the first container starts (no partial launch on a later miss).
+    ownerLabelArgs(input)
+    const missingEnv = input.plan.services.find(service => !input.env.has(service.name))
+    if (missingEnv !== undefined) {
+      throw new LaunchRefused({ kind: 'env_missing', service: missingEnv.name })
+    }
     for (const service of input.plan.services) await launchOne(ports, input, service, launched)
     return { ok: true, services: launched }
   } catch (err) {

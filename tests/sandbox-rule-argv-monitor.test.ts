@@ -377,7 +377,9 @@ describe('SANDBOX-RULE argv monitor: rejected verbs and per-verb grammars', () =
     rejects('container', ['container', 'cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)
     rejects('container', ['container', 'commit', '--change', 'USER 0', 'c'], 'lab', /unknown_verb/)
     rejects('image', ['image', 'import', 'https://example.test/rootfs.tar'], 'lab', /unknown_verb/)
-    rejects('image', ['image', 'load', '-i', '/tmp/x.tar'], 'lab', /unknown_verb/)
+    // `image load` is admitted only as a Stage-1 `--input <*.tar>` file (never a stdin stream or another file).
+    rejects('image', ['image', 'load'], 'lab', /missing_required/)
+    rejects('image', ['image', 'load', '-i', '/tmp/x.img'], 'lab', /forbidden_value/)
     rejects('volume', ['volume', 'prune', '-f'], 'lab', /unknown_verb/)
     rejects('network', ['network', 'connect', 'bridge', 'c'], 'lab', /unknown_verb/)
     rejects('network', ['network'], 'lab', /unknown_verb/)
