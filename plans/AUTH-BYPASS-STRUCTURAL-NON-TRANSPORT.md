@@ -122,3 +122,25 @@ The cutover above closes all four stream-1 residuals:
 - **Residual:**
   - A selector the response does not echo (for example `?view=published` returning a list) is still accepted.
   - An echoed impersonation value (for example `?as_user=alice` returning `user: alice`) is now an FN.
+
+## R3-05 independent review 4 (2026-12-11)
+
+- **FP found and fixed.** In the authenticated header path, the control and probe carry the same session. The anonymous
+  ablation never runs there, because the probe has host base auth. The header differential is now any non-transport
+  header. So a `403` control plus a probe that only adds a non-credential scope selector (for example a workspace header
+  naming the caller's own workspace) confirmed on the branch tip. `main` rejected it through its header wordlist.
+- **Fix:** `verifyAuthBypassReceipt` now applies the existing query/body rule to headers via
+  `authBypassControlPrincipal` (`control-legitimacy.ts`). Under an authenticated control, a header differential must add
+  or change a non-cookie principal credential header. That means the canonical `CREDENTIAL_HEADERS` vocabulary or the
+  control's attested custody names, with no wordlist. Any other added header is an ordinary request difference.
+  Anonymous controls keep the structural rule plus the bare-ablation backstop.
+- **Pins:**
+  - Parity corpus `r305-auth-bypass-session-scope-selector-header-fp`, signature
+    `proof_receipt/auth_bypass:oracle_disagreement`.
+  - Unit pin covering the session-cookie and bearer clean twins. The vulnerable twin (the probe adds a principal
+    credential header under the same session) still confirms.
+- **Residual:**
+  - Under an authenticated `403`, a probe adding a forwarding / proxy header (for example `x-forwarded-for`, an IP
+    allowlist) is now rejected as `auth_bypass`. Authenticated-principal header escalation is an access-control finding,
+    not authentication.
+  - An anonymous selector header that the response does not echo is still the stream-2 residual.

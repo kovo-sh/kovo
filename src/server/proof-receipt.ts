@@ -94,6 +94,7 @@ import {
 } from './proof-kernel/reflection.ts'
 import {
   assertLegitimateControl,
+  authBypassControlPrincipal,
   authBypassDenies,
   transcriptEntryToControlExchange,
 } from './proof-kernel/control-legitimacy.ts'
@@ -3592,20 +3593,17 @@ function verifyAuthBypassReceipt(
           'Control and probe requests carry no distinct auth header, forged token, bypass parameter, or request body differential.'
         continue
       }
-      const controlHeaders = canonicalRequestHeaderMap(control.step.requestHeaders)
-      const authenticatedControl =
-        normalizedAuthHandle(control.step.actor.handle) !== null ||
-        ['cookie', 'bearer', 'header'].includes(control.step.actor.auth) ||
-        Boolean(
-          controlHeaders.cookie ||
-          controlHeaders.authorization ||
-          control.sessionId ||
-          control.wireCredentialProvenance?.authenticated ||
-          control.wireCredentialProvenance?.session,
-        )
-      if (differential !== 'header' && (control.step.status !== 401 || authenticatedControl)) {
+      const principal = authBypassControlPrincipal(
+        transcriptEntryToControlExchange(control),
+        transcriptEntryToControlExchange(probe),
+        normalizedAuthHandle(control.step.actor.handle) !== null,
+      )
+      if (
+        (differential !== 'header' && control.step.status !== 401) ||
+        (principal.authenticated && (differential !== 'header' || !principal.probeChanges))
+      ) {
         lastRejection =
-          'Auth bypass rejected: an authenticated/forbidden control changing only a query or body field is an authorization or ordinary request difference, not an authentication bypass.'
+          'Auth bypass rejected: an authenticated/forbidden control changing only a query or body field, or a non-credential header under the unchanged principal, is an authorization or ordinary request difference, not an authentication bypass.'
         continue
       }
       const probeBodyRaw =

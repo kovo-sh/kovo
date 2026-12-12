@@ -837,6 +837,37 @@ function controlOmittedProbeHeaders(
     .sort()
 }
 
+/**
+ * `AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT` (R3-05 review 4), no header-name wordlist. `authenticated`: the control carries
+ * a principal (`persona`, caller auth, a session, or a non-empty principal credential header: the canonical vocabulary
+ * or the control's attested custody names), so no anonymous ablation backstops the pair. `probeChanges`: the probe adds
+ * or changes a non-empty non-cookie principal credential header. Under an unchanged principal any other added header
+ * (a scope / workspace selector) is an ordinary request difference, not an authentication bypass.
+ */
+export function authBypassControlPrincipal(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  persona: boolean,
+): { readonly authenticated: boolean; readonly probeChanges: boolean } {
+  const wp = control.wireCredentialProvenance
+  const attested = toLowerSet([
+    ...(wp?.callerAuthHeaderNames ?? []),
+    ...(wp?.vaultHeaderNames ?? []),
+  ])
+  const principal = (k: string): boolean => isPrincipalCredentialHeader(k, attested)
+  const ctl = canonicalHeaderMap(control.requestHeaders)
+  return {
+    authenticated:
+      persona ||
+      ['cookie', 'bearer', 'header'].includes((control.actorAuth ?? '').trim().toLowerCase()) ||
+      Boolean(control.sessionId || wp?.authenticated || wp?.session) ||
+      Object.entries(ctl).some(([k, v]) => v && principal(k)),
+    probeChanges: Object.entries(canonicalHeaderMap(probe.requestHeaders)).some(
+      ([k, v]) => k !== 'cookie' && v && v !== ctl[k] && principal(k),
+    ),
+  }
+}
+
 /** RFC 9110 §9 method tokens (exact upper-case wire grammar). */
 const HTTP_METHOD_TOKENS: ReadonlySet<string> = new Set(
   'GET HEAD POST PUT PATCH DELETE OPTIONS TRACE CONNECT QUERY'.split(' '),

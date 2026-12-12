@@ -373,3 +373,35 @@ test('auth_bypass review pin: a probe-added resource selector the response answe
   })
   assert.equal(flag.ok, true, flag.reason)
 })
+
+test('auth_bypass review pin: a non-credential header under an unchanged principal is no authentication bypass (0 FP)', () => {
+  const session = { cookie: 'sid=persona-session-fixture' }
+  const apiKey = { 'x-api-key': 'synthetic-principal-0001' }
+  const selector = { 'x-workspace-slug': 'ws-north' }
+  const cases: Record<string, readonly Ex[]> = {
+    'session cookie on both arms': [
+      ex('ctl', 'control', 403, { requestHeaders: session }),
+      ex('prb', 'probe', 200, { requestHeaders: { ...session, ...selector } }),
+    ],
+    'bearer session on both arms': [
+      ex('ctl', 'control', 401, { requestHeaders: { authorization: 'Bearer persona-fixture' } }),
+      ex('prb', 'probe', 200, {
+        requestHeaders: { authorization: 'Bearer persona-fixture', ...selector },
+      }),
+    ],
+  }
+  for (const [label, exchanges] of Object.entries(cases)) {
+    const v = receiptVerdict(exchanges)
+    assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
+  }
+  assert.match(
+    receiptVerdict(cases['session cookie on both arms']!).reason,
+    /non-credential header under the unchanged principal/,
+  )
+  // Vulnerable twin: the same session pair where the probe adds a principal credential carrier still confirms.
+  const forged = receiptVerdict([
+    ex('ctl', 'control', 403, { requestHeaders: session }),
+    ex('prb', 'probe', 200, { requestHeaders: { ...session, ...apiKey } }),
+  ])
+  assert.equal(forged.confirmed, true, forged.reason)
+})
