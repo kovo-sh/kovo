@@ -404,8 +404,9 @@ const CELLS: readonly MatrixCell[] = [
     id: 'timing_dose/mysql_sleep host-timed dose schedule',
     oracle: 'timing_dose',
     mode: 'mysql_sleep',
+    // 150 ms unit: one dose-0 trial stalled past every unit-dose trial already fails p < 0.01 at 6 samples/dose.
     script: `
-      const dose = kovo.mint('timingDose', { unitSeconds: 0.06 })
+      const dose = kovo.mint('timingDose', { unitSeconds: 0.15 })
       ${http(`'/items?id=1'`)}
       ${http(`'/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')')`)}
     `,
