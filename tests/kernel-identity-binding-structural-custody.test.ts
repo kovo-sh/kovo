@@ -361,6 +361,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-tenant-labelled-feed-item-follow-fp',
     'r305-c55k2-nested-self-read-item-fails-closed-fp',
     'r305-c55k2-rolling-session-follow-fp',
+    'r305-c55k2-root-latest-item-follow-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(
