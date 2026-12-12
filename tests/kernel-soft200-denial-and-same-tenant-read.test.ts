@@ -9,10 +9,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import {
-  LiveRoleDenialLedger,
-  type LiveRoleDenialExchange,
-} from '../src/server/engine/live-role-denial-ledger.ts'
+  type SequentialDenialExchange,
+  recordSequential,
+} from './helpers/live-denial-sequential.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
@@ -379,7 +380,7 @@ const roleOf = (p: string | null | undefined) =>
       ? { role: 'member', roleRank: 1, tenant: TENANT }
       : undefined
 let m = 0
-const live = (who: Who, path: string, res: unknown): LiveRoleDenialExchange => ({
+const live = (who: Who, path: string, res: unknown): SequentialDenialExchange => ({
   exchangeId: `lx_${(m += 1)}`,
   origin: O,
   method: 'GET',
@@ -420,15 +421,17 @@ function hostSpine(memberRes: (ref: string) => unknown, ownerExtra?: unknown) {
   const ledger = new LiveRoleDenialLedger({
     custodyOf: k => (k === 'member' ? ['member@example.test'] : ['owner@example.test']),
   })
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     live('owner', '/api/teams/t_9', { id: 't_9', name: 'Platform', budget: 1200 }),
   )
-  ledger.recordExchange(live('member', '/api/teams/t_9', memberRes('r-1111aaaa')))
-  ledger.recordExchange(
+  recordSequential(ledger, live('member', '/api/teams/t_9', memberRes('r-1111aaaa')))
+  recordSequential(
+    ledger,
     live('owner', '/api/projects/p_owner_99', { id: 'p_owner_99', title: 'seed' }),
   )
-  ledger.recordExchange(live('member', '/api/projects/p_owner_99', memberRes('r-2222bbbb')))
-  if (ownerExtra) ledger.recordExchange(live('owner', '/api/invoices', ownerExtra))
+  recordSequential(ledger, live('member', '/api/projects/p_owner_99', memberRes('r-2222bbbb')))
+  if (ownerExtra) recordSequential(ledger, live('owner', '/api/invoices', ownerExtra))
   const k = kernelInput(ref => json(REFUSAL(ref)))
   const alive = kx('member', {
     exchangeId: 'member_alive',
@@ -481,10 +484,11 @@ test('@kernel host spine soft-200 FP: owner-shared empty list never resolves a p
 
 test('ledger soft prefilter: one differing request alone never emits a soft witness', () => {
   const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-  ledger.recordExchange(
+  recordSequential(
+    ledger,
     live('owner', '/api/projects/p_owner_99', { id: 'p_owner_99', title: 'seed' }),
   )
-  ledger.recordExchange(live('member', '/api/projects/p_owner_99', REFUSAL('r-1')))
+  recordSequential(ledger, live('member', '/api/projects/p_owner_99', REFUSAL('r-1')))
   assert.equal(ledger.witnesses().length, 0)
   assert.equal(ledger.pairsRecorded, 0)
 })

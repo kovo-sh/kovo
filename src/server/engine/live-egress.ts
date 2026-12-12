@@ -548,13 +548,13 @@ function recordV9Exchange(
   sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery' | 'csrfBind'>,
   res: BrokerExchangeResult,
   raw: RawResponseCapture | null,
-  sentAtMs: number,
+  sent0: { readonly atMs: number; readonly ledgerOrder: number },
   dispatch: OriginDispatch | null,
 ): EngineHttpResponse {
   const { host, run, assignmentId, secrets } = e
   const sentBody = recordedRequestBody(req)
   // Read the host clock once, as the response lands: the fact log's startedAt/endedAt is the clock OOB custody binds to.
-  const clock = liveExchangeWallClock({ sentAtMs, durationMs: res.durationMs })
+  const clock = liveExchangeWallClock({ sentAtMs: sent0.atMs, durationMs: res.durationMs })
   e.metrics.probesSent += 1
   const saved = host.exchangeRecorder.record({
     assignmentId,
@@ -646,6 +646,7 @@ function recordV9Exchange(
     status: res.status,
     credKey: actorPersona,
     tenant: pRec?.tenantRef ?? null,
+    dispatchedAfter: sent0.ledgerOrder,
     requestHeaders: sent.headers ?? {},
     requestBody: sentBody ?? null,
     responseHeaders: traceHeaders,
@@ -769,12 +770,13 @@ export const createV9BrokerTransport =
         e.breaker.requestTimeoutMs,
       ),
     )
-    const sentAtMs = Date.now()
+    // n14: ledger host order read synchronously at send (before any quiesce park: earlier = conservative).
+    const sent0 = { atMs: Date.now(), ledgerOrder: e.liveRoleDenialLedger?.dispatchOrder() ?? 0 }
     // Dispatch-order mark: `queued` at send, re-stamped when the quiesce barrier admits the hop (parked = off the wire).
     const slot: { dispatch: OriginDispatch | null } = { dispatch: null }
     try {
       const res = await viaHostBreaker(e, req.origin, () => sendEgressDispatch(e, brokerReq, slot))
-      return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sentAtMs, slot.dispatch)
+      return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sent0, slot.dispatch)
     } finally {
       slot.dispatch?.settle()
     }

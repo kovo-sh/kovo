@@ -234,6 +234,7 @@ describe('BH83 intra_tenant_rbac: completion-order straddle of the readback wind
       o: Partial<Parameters<typeof ledger.recordExchange>[0]>,
     ) =>
       ledger.recordExchange({
+        dispatchedAfter: ledger.dispatchOrder(),
         exchangeId: id,
         origin: ORIGIN,
         method: 'GET',

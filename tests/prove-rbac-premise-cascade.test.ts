@@ -201,6 +201,7 @@ describe('RBAC premise cascade: a failing --guard-anchor is advisory, never an e
     })
     const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>) =>
       ledger.recordExchange({
+        dispatchedAfter: ledger.dispatchOrder(),
         exchangeId: id,
         origin: ORIGIN,
         method: 'GET',
