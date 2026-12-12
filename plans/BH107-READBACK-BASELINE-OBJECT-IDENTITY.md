@@ -40,6 +40,13 @@
   (`bh107-review4-query-key-case-object-baseline-fp`, confirms on base, rejects now). Residual (pre-existing, same class
   as the cookie residual): a scope held in server-side session state and switched by a same-actor request on an
   unrelated route between the baseline and the readback is not bound by an identical request target.
+- **Fifth review round.** A later hydrate commit moved the BH56 owner set (`baselineOwnerTenantId`, which feeds the
+  cross_org_transfer `persistedDelta`) onto `targetBaselines`. The owner set is single-valued, so it acts as a veto. On
+  that subset, a pre-transfer same-read baseline with one extra non-credential header that showed a third tenant (or no
+  owner) no longer blocked the claim, which confirmed where main rejected. Reverted: the owner set reads `baselines`
+  again. Unit pin: `tests/dual-tenant-cross-org-transfer-baseline.test.ts`. The composite path never reaches a
+  cross_org_transfer confirm (attacker provenance), so the corpus pins the same-class near-miss on the reachable path:
+  `bh107-review5-header-variant-zero-delta-baseline-fp`.
 - **Follow-up (separate predicate, pre-existing on main): readback-to-target object binding.** BH107 binds the baseline
   to the readback. The readback is still bound to the write target by `isReadbackBoundToTarget`, whose
   `routeFamilyBinds` compares `:id` slots lowercased, ignores the query and headers, and whose entity-id fallback

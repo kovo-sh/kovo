@@ -1685,7 +1685,7 @@ function hydrateDualTenant(h: HCtx): void {
       out.destTenantId = owner
       out.observedOwnerTenantId = owner
     }
-    // BH56: the owner change is a delta only against the bound (BH38) pre-transfer baseline read of the same object.
+    // BH56: owner delta vs the bound (BH38) pre-transfer read; BH107: owners read EVERY same-read baseline (a veto).
     const rbE = entryOf(h, 'postTransferReadback'),
       ownerFp = (e: HEntry) =>
         normLow(findStringField(parseJsonPayload(e.step.json, e.step.body), OWNER_TENANT_KEYS)) ||
@@ -1694,7 +1694,7 @@ function hydrateDualTenant(h: HCtx): void {
       rbE && isBoundReadbackDelta(rbE, xfer, idx.entriesById, ownerFp)
         ? preProbeBaselineFingerprints(rbE, xfer, idx.entriesById, ownerFp)
         : null
-    const bOwners = new Set(pre?.targetBaselines)
+    const bOwners = new Set(pre?.baselines)
     if (bOwners.size === 1 && !bOwners.has(null)) out.baselineOwnerTenantId = [...bOwners][0]
     const okEid = Boolean(
       eid &&
