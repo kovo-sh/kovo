@@ -889,6 +889,7 @@
           "responseBody": "{\"imported\":1}",
           "requestBody": "--kovofb\r\ncontent-disposition: form-data; name=\"file\"; filename=\"variant.zip\"\r\n\r\nkovo-variant-archive-slot\r\n--kovofb--"
         },
+        "roundExchanges": [],
         "snapshotAfterProbe": {
           "attested": true,
           "runId": "run-fb-9e4a",
@@ -974,6 +975,7 @@
           "responseBody": "{\"imported\":1}",
           "requestBody": "--kovofb\r\ncontent-disposition: form-data; name=\"file\"; filename=\"variant.zip\"\r\n\r\nkovo-variant-archive-slot\r\n--kovofb--"
         },
+        "roundExchanges": [],
         "snapshotAfterProbe": {
           "attested": true,
           "runId": "run-fb-9e4a",

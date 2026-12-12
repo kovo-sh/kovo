@@ -34,6 +34,7 @@
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::REPLAY_MODES",
+    "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
     "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
@@ -77,6 +78,7 @@
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
+    "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -115,6 +117,12 @@
       "owner": "bl-w10k-kernel-dead-exports",
       "ticket": "BL-W10K-REPLAY-MODES-UNEXPORT",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
+      "owner": "c58-w0-env-model-bootstrap",
+      "ticket": "c58-M5-2-wire-env-model-bootstrap",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -360,6 +368,12 @@
       "key": "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
       "owner": "c57-w0-supervisor-net",
       "ticket": "c57-w1-ext-sidecar-reaper",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
+      "owner": "c58-w0-env-model-bootstrap",
+      "ticket": "c58-M5-2-wire-env-model-bootstrap",
       "expires": "2026-12-25"
     },
     {

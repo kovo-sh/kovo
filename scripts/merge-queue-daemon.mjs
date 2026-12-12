@@ -64,9 +64,11 @@ import { fileURLToPath } from 'node:url'
 import { MERGE_STATUS } from './lib/merge-status.mts'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { runQueuedDaemon, spawnGroup } from './lib/merge-queue-consumer.mts'
+import { liveStandingConsumer, standingConsumerPath } from './lib/merge-train-standing-consumer.mts'
 import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-queue.mjs'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
+import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
 import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
 export { acquireQueueLock }
 
@@ -184,6 +186,7 @@ function paths() {
     dir,
     queueLock: join(dir, 'merge-queue.lock'),
     redLock: join(dir, 'main-red.lock'),
+    standing: standingConsumerPath(dir),
     state: join(dir, 'merge-queue-state.json'),
     briefs: join(dir, 'rework-briefs'),
     logs: join(dir, 'merge-queue-logs'),
@@ -893,6 +896,7 @@ export function collectStatus(opts) {
     redLock: existsSync(p.redLock),
     queueLockHeld: lockHolder !== null,
     queueLockOwner: lockHolder,
+    standingConsumer: liveStandingConsumer(p.standing),
     ready: slim(found.ready),
     skipped_dirty: slim(found.dirty),
     skipped_in_progress: slim(found.inProgress),
@@ -903,6 +907,7 @@ export function collectStatus(opts) {
     last_pass: state.last_pass ? { status: state.last_pass.status, startedAt: state.last_pass.startedAt,
       ...(state.last_pass.kind === 'fast_lane' ? { fast_lane: state.last_pass } : {}) } : null,
     postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
+    flakyTests: collectFlakyStatus(p.dir), // FLAKY-TESTS ledger: per test occurrences, quarantine, fix owner
     // fix-p0 tickets the train dropped because their P0 closed elsewhere (post-merge-p0-superseded.mts)
     superseded: entries.filter((e) => e.state === 'superseded').map((e) => ({ branch: e.branch, status: e.status, reason: e.reason })),
     ...silent,
@@ -915,6 +920,7 @@ function printStatus(s) {
   const names = (l) => (l.length ? l.map((e) => (typeof e === 'string' ? e : e.branch)).join(', ') : '-')
   const lines = [
     `merge-queue status (base=${s.base}${s.redLock ? ', MAIN RED LOCK PRESENT' : ''}${s.queueLockHeld ? `, pass running: ${s.queueLockOwner}` : ''})`,
+    `  standing_consumer:   ${s.standingConsumer ? `pid=${s.standingConsumer.pid} since ${s.standingConsumer.at}` : '-'}`,
     `  ready:               ${names(s.ready)}`,
     `  skipped_dirty:       ${names(s.skipped_dirty)}`,
     `  skipped_in_progress: ${names(s.skipped_in_progress)}`,
@@ -926,7 +932,8 @@ function printStatus(s) {
     ? `  last_train:          ${t.finishedAt} status=${t.status} merged=${names(t.merged)} failed=${names(t.failed)} conflict=${names(t.conflict)}`
     : '  last_train:          -')
   lines.push(`  superseded:          ${s.superseded.length ? s.superseded.map((e) => `${e.branch} [${e.status}]`).join(', ') : '-'}`)
-  lines.push(...p0StatusLines(s.postMergeP0), `  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
+  lines.push(...p0StatusLines(s.postMergeP0), ...flakyStatusLines(s.flakyTests))
+  lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
   const stallLine = trainStallLine(s.stall)
   if (stallLine) lines.push(stallLine)
   process.stdout.write(`${lines.join('\n')}\n`)
@@ -979,7 +986,7 @@ export async function main(argv) {
     const io = { lockPath: p.queueLock, redLock: p.redLock, acquireQueueLock, log, persist }
     return runFastLane(opts.branches, defaultFastLaneDeps(opts, io))
   }
-  if (opts.mode === 'daemon') return runQueuedDaemon(opts, { lockPath: p.queueLock, redLock: p.redLock, log })
+  if (opts.mode === 'daemon') return runQueuedDaemon(opts, { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log })
   // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }
   if (opts.mode !== 'once') return runRollingTrain(opts, rolling)

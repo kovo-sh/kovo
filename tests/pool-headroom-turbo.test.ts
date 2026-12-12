@@ -195,7 +195,7 @@ describe('(b) 45s decay-only launch reservation', () => {
     const now = 5_000_000
     const at = (ageMs: number) =>
       pool.leaseInflight([lease('kovo-worker-1', 'merge-gate', now - ageMs)], now)['kovo-worker-1']
-    assert.deepEqual(at(0), { cores: 8, ramGb: 10, jobs: 1 })
+    assert.deepEqual(at(0), { cores: 8, ramGb: 10, jobs: 1, gates: 1 })
     assert.equal(at(22_500).cores, 4)
     const settled = at(45_000)
     assert.equal(settled.cores, 0)

@@ -87,6 +87,11 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
      kill runaway test children by `pid`, never by pattern.
   4. **Oversized consumer batch:** stop by `pid`, killing only its own process session and sparing the detached
      post-merge review child.
+- **Emergency infra landing:**
+  - **Trigger:** train stalled `15+ min` with a critical ticket waiting, local load above 2× cores, or `main-red.lock` verified false.
+  - **Do:** merge every ready branch that fixes merge, pool, or gate infra (no kernel files, clean merge, its touched tests pass) into one `agents/emergency-<slug>`; land it with `scripts/merge-stream.sh <branch> --base main --remote-gate auto --json` (add `--clear-red-lock` only for a verified-false lock); `git push origin main`; run the landing verify.
+  - **Never:** skip the gate, include kernel or feature work, or force-push.
+  - **Report:** one update card listing the combined branches. Precedent: 53fcd52a8 and agents/emergency-load-relief.
 - **Diagnosis rule:** confirm the lock holder's process tree and gate stage before naming a cause — the post-merge
   review runs detached and is **not** a lock holder.
 - **Merge-train fixes land first:** always route merge-train / daemon fixes through the fast lane ahead of the backlog

@@ -20,6 +20,7 @@
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
+import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import {
   baselineIdIneligibility,
   baselineIdKeyKind,
@@ -87,6 +88,8 @@ export interface ProveCanaryMint {
   readonly format?: ProveCanaryFormat
   ownerPersona?: AuthenticatedPersona
   ownerTenant?: string
+  /** The bound owner exchange's configured role (peer-tier input of `bindMutationCanary`). */
+  ownerRole?: string | null
   mintedInExchangeId?: string
   mintedSeq?: number
 }
@@ -156,13 +159,18 @@ export function bindVictimCanary(
   return undefined
 }
 
-/** Only the selected authenticated cross-tenant probe can claim a transmitted mutation mint. */
+/**
+ * Only the selected authenticated probe can claim a transmitted mutation mint: a cross-tenant probe, or a same-tenant
+ * probe at the kernel's equal non-elevated peer tier ({@link assessPeerTier}) against a distinct persona owning the
+ * bound seed victim mint — the same rule settlement stamps `peerIsolation` with (the kernel re-judges both).
+ */
 export function bindMutationCanary(
   canaries: readonly ProveCanaryMint[],
   probe: RecordedProveExchange,
   victimTenant: string | null,
 ): ProveCanaryMint | undefined {
-  if (!isTenantAttributedActor(probe) || !victimTenant || probe.actorTenant === victimTenant)
+  if (!isTenantAttributedActor(probe) || !victimTenant) return undefined
+  if (probe.actorTenant === victimTenant && !canaries.some(c => isPeerSeedOwnerOf(c, probe)))
     return undefined
   const mint = canaries.find(
     c => c.kind === 'mutationCanary' && probe.usedHandles.includes(c.handle),
@@ -171,11 +179,22 @@ export function bindMutationCanary(
   return mint
 }
 
+/** A bound seed victim mint owned by a distinct persona of the probe's tenant at the probe's equal peer tier. */
+const isPeerSeedOwnerOf = (c: ProveCanaryMint, probe: RecordedProveExchange): boolean =>
+  c.kind === 'victimCanary' &&
+  !c.format &&
+  c.mintedInExchangeId !== undefined &&
+  c.ownerTenant === probe.actorTenant &&
+  c.ownerPersona !== undefined &&
+  norm(c.ownerPersona) !== norm(probe.actorPersona) &&
+  assessPeerTier(c.ownerRole, probe.actorRole)
+
 function bindMintToExchange(mint: ProveCanaryMint, ex: RecordedProveExchange): void {
   const owner = toAuthenticatedPersona(ex.actorPersona)
   if (owner === null || !isNamedTenant(ex.actorTenant) || ex.credentialFingerprint === null) return
   mint.ownerPersona = owner
   mint.ownerTenant = ex.actorTenant
+  mint.ownerRole = ex.actorRole
   mint.mintedInExchangeId = ex.exchangeId
   mint.mintedSeq = ex.seq
 }
@@ -715,7 +734,7 @@ export function strayMutationCanaryNote(
   const why = (e: RecordedProveExchange): string => {
     if (e !== probe) return `not the settlement probe ${probeStep}`
     if (!isTenantAttributedActor(e)) return 'the probe is not an authenticated named-tenant persona'
-    return `the probe's tenant equals the victim tenant ${victimTenant ?? 'none'}`
+    return `the probe's tenant equals the victim tenant ${victimTenant ?? 'none'} (no equal-rank peer seed owner)`
   }
   const lines = carriers.map(
     e => `${stepOf(exchanges, e)} ${e.actorPersona} (tenant ${e.actorTenant ?? 'none'}): ${why(e)}`,

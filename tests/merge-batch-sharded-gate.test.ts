@@ -94,7 +94,18 @@ function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?:
     },
     planShards: async (_req, total) => {
       planned.push(total)
-      return opts.plan ?? { kind: 'planned', files: 2 * total, total: 2 * total, expected, lists }
+      const n = 2 * total
+      return (
+        opts.plan ?? {
+          kind: 'planned',
+          lane: 'graph',
+          reason: `merge gate graph-scoped: ${n}/${n + 1} fast tests`,
+          files: n,
+          total: n + 1,
+          expected,
+          lists,
+        }
+      )
     },
     shardArgv: (req: ShardedGateRequest, shard: Shard) => {
       argvs.push(remoteShardArgv(req, shard))
@@ -161,13 +172,23 @@ test('3 healthy nodes fan out --shard 1/3, 2/3, 3/3 in parallel; only the worker
       a[a.indexOf('--sha') + 1],
       a.includes('--full'),
     ]),
-    [1, 2, 3].map(i => ['remote-gate', `w${i}`, SHA_B, true]),
+    [1, 2, 3].map(i => ['remote-gate', `w${i}`, SHA_B, false]),
+    'shards never re-force the full lane: the merged tree decided it once',
   )
   const log = readFileSync(h.req.logPath, 'utf8')
   assert.match(log, /\[sharded-gate\] PASS/)
   assert.match(
+    log.split('\n')[0],
+    /^\[sharded-gate\] FAST_LANE=graph selected=6\/7 \(merge gate graph-scoped: 6\/7 fast tests\)$/,
+    'the authoritative lane + selected/total head the gate log',
+  )
+  assert.match(
+    h.logs.join('\n'),
+    /sharded gate for batch: FAST_LANE=graph selected=6\/7 .*-> 1\/3@/,
+  )
+  assert.match(
     log,
-    /^GATE_TIMING phases=fast-behavioral-suites-quarantine-orphan-check:1\.0 selected=6\/6 shards=1000,1000,1000$/m,
+    /^GATE_TIMING phases=fast-behavioral-suites-quarantine-orphan-check:1\.0 selected=6\/7 shards=1000,1000,1000$/m,
   )
   assert.doesNotMatch(log, /barrier timeout/, 'every shard started before any finished')
   assert.deepEqual(h.released.sort(), ['L1', 'L2', 'L3'])
@@ -219,6 +240,8 @@ test('a shard that exits 0 without its planned fast-test count fails closed (agg
     nodes: 2,
     plan: {
       kind: 'planned',
+      lane: 'full',
+      reason: 'touches code/config path: tsconfig.json',
       files: 5,
       total: 5,
       expected: { '1/2': 2, '2/2': 3 },

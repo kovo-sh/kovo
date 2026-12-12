@@ -240,6 +240,10 @@ const SPAWNERS: Record<
     decision: 'none',
     reason: 'writes a DAG + dry-run hint; never spawns',
   },
+  'scripts/blueprint-to-dag.mts': {
+    decision: 'none',
+    reason: "imports the dispatcher's DAG parsers; prints a --dag command, never spawns",
+  },
   'scripts/check-worker-brief.mjs': {
     decision: 'none',
     reason: 'brief lint imported by the dispatcher',
@@ -270,6 +274,10 @@ const SPAWNERS: Record<
   'scripts/lib/merge-train-orphan-sweep.mts': {
     decision: 'auto-merge',
     reason: 'single-owner repairs of orphaned branches re-enter the merge train',
+  },
+  'scripts/lib/flaky-test-dispatch.mts': {
+    decision: 'auto-merge',
+    reason: 'flaky-test fix workers (P1 lane) land through the merge train',
   },
   'scripts/lib/post-merge-p0-dispatch.mts': {
     decision: 'auto-merge',

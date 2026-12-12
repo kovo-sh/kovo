@@ -27,7 +27,7 @@ import { streamKeyOf } from './merge-train-stream-key.mts'
 
 /** Default for KOVO_MERGE_LOCK_WAIT_SEC (merge-stream.sh's documented lock wait). */
 const LAND_WAIT_SEC = 3600
-/** Re-sweep interval while another consumer holds the train lock (kovo-dispatch's MERGE_LOCK_POLL_MS). */
+/** Ticket re-read interval and base kick backoff (kovo-dispatch's MERGE_LOCK_POLL_MS; merge-train-dag-wait.mts). */
 const LAND_POLL_MS = 2000
 const DIGEST_LINES = 15
 const BASE_REF = 'main'

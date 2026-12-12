@@ -23,6 +23,9 @@
  * repair worker on the same local worktree, up to N attempts. Red main and R3-05 kernel-review blocks
  * are never repaired. A BLOCKED_OPUS_REVIEW bounce is re-dispatched at most ONCE per row, and only with
  * structured P0 `opusFindings` attached (else AUTO_REPAIR_STOP).
+ *
+ * Timeout auto-resume: an implement node that timed out (124) after keeping >= 1 worker commit gets ONE
+ * verify-and-finish continuation pass (kovo-dispatch-timeout-rescue.mjs); opt out per node: `"autoResumeTimeout": false`.
  */
 
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from 'node:child_process'
@@ -37,6 +40,7 @@ import {
   classifyMergeResult,
   extractMergeErrorSummary,
   mergeFailureDetail,
+  parseJobLog,
 } from './kovo-dispatch-results.mjs'
 import {
   MERGE_LOCK_POLL_MS,
@@ -54,7 +58,7 @@ import {
   OPUS_REVIEW_REASON,
   buildOpusReviewRepairPrompt,
 } from './kovo-dispatch-velocity.mjs'
-import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
+import { defaultSalvageGit, opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease, branchTouchedFiles } from './kovo-dispatch-dag-lease.mjs'
 import { landWithLeaseGate, landingOverrun } from './kovo-dispatch-dag-lease.mjs'
@@ -71,6 +75,10 @@ import { preflightIndexLock } from './kovo-dispatch-stale-index-lock.mts'
 import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
 import { REPAIR_OWNED_DETAIL, awaitRepairOwnedLanding } from './kovo-dispatch-repair-claim.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
+import {
+  AUTO_RESUME_TIMEOUT_KEY,
+  runWithTimeoutAutoResume,
+} from './kovo-dispatch-timeout-rescue.mjs'
 import {
   LABEL_KEYS,
   labelLogFields,
@@ -95,6 +103,7 @@ export const DEFAULT_AUTO_REPAIR = 2
 export const MAX_AUTO_REPAIR = 10
 export { REPAIR_BASE_REF, buildRepairPrompt }
 const DAG_KEYS = new Set(['id', 'dependsOn', 'autoMerge', 'hold', 'cmd', 'lease', 'allowLedgers'])
+DAG_KEYS.add(AUTO_RESUME_TIMEOUT_KEY)
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** Reasons a clean rebase alone resolves (re-merge without a worker). */
 const REBASE_ONLY = new Set(['conflict', 'base-moved'])
@@ -128,9 +137,9 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
     throw new UsageError(`${where}: dependsOn must be an array of job ids`)
   }
   const autoMerge = resolveDagNodeAutoMerge(raw, where, UsageError)
-  if (raw.allowLedgers !== undefined && typeof raw.allowLedgers !== 'boolean') {
-    throw new UsageError(`${where}: allowLedgers must be a boolean`)
-  }
+  for (const k of ['allowLedgers', AUTO_RESUME_TIMEOUT_KEY])
+    if (raw[k] !== undefined && typeof raw[k] !== 'boolean')
+      throw new UsageError(`${where}: ${k} must be a boolean`)
   if (raw.cmd !== undefined) {
     if (typeof raw.cmd !== 'string' || !raw.cmd.trim())
       throw new UsageError(`${where}: cmd must be a non-empty string`)
@@ -141,7 +150,8 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
       Object.keys(jobFields).some(k => !LABEL_KEYS.includes(k)) ||
       autoMerge !== undefined ||
       raw.lease !== undefined ||
-      raw.allowLedgers !== undefined
+      raw.allowLedgers !== undefined ||
+      raw[AUTO_RESUME_TIMEOUT_KEY] !== undefined
     ) {
       throw new UsageError(
         `${where} (${raw.id}): a cmd job takes only id, dependsOn, cmd, title and why`,
@@ -169,6 +179,7 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
     dependsOn: deps,
     ...(lease ? { lease } : {}),
     ...(raw.allowLedgers === false ? { allowLedgers: false } : {}),
+    ...(raw[AUTO_RESUME_TIMEOUT_KEY] === false ? { [AUTO_RESUME_TIMEOUT_KEY]: false } : {}),
   }
 }
 
@@ -269,7 +280,8 @@ function describeNode(n, autoMerge) {
     return `${n.id} [cmd] ${first}${more.length ? ` (+${more.length} lines)` : ''}${labelLogFields(n)}`
   const merge = (n.autoMerge ?? autoMerge) && n.job.mode === 'implement' ? ' auto-merge' : ''
   const lease = n.lease ? ` lease=${n.lease.join(',')}` : ''
-  return `${n.id} [${n.job.mode}/${n.job.model}${merge}]${lease}${labelLogFields(n.job)}`
+  const noResume = n[AUTO_RESUME_TIMEOUT_KEY] === false ? ' no-auto-resume-timeout' : ''
+  return `${n.id} [${n.job.mode}/${n.job.model}${merge}${noResume}]${lease}${labelLogFields(n.job)}`
 }
 
 /** Human `--dag --dry-run` plan: one line per wave, then each job's dependencies. */
@@ -567,6 +579,7 @@ export async function repairMergeFailedRow(row, deps) {
     git,
     rebaseStream = rebaseStreamOntoMain,
     mergeDeps,
+    mergeTrain = null,
     dispatchRepair,
   } = deps
   const job = plan.jobs.find(j => j.stream === row.stream)
@@ -585,18 +598,16 @@ export async function repairMergeFailedRow(row, deps) {
     })
     return lastRebase
   }
-  // Every repair landing (merge-stream.sh re-merge, opus-review merge-batch.mjs) passes the one lease gate.
+  // Every repair landing (tip-keyed train re-merge, opus-review merge-batch.mjs) passes the one lease gate.
   const gate = { say, ...deps.landingGate }
   const remerge = (_row, { requireBatch = false } = {}) =>
     landWithLeaseGate(row, job, plan, gate, async () => {
-      const m = await runRepairMerge(row.branch, {
-        repoRoot,
-        lockDir: plan.mergeLock,
-        env,
-        say,
-        ...mergeDeps,
-        requireBatch,
-      })
+      // A rebased tip lands through the train it was first enqueued on (tip-keyed, never the stale pin).
+      const mergeOpts = { repoRoot, lockDir: plan.mergeLock, env, say, ...mergeDeps, requireBatch }
+      const m =
+        mergeTrain && !requireBatch
+          ? await mergeTrain.remerge(row.branch)
+          : await runRepairMerge(row.branch, mergeOpts)
       return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : mergeFailureDetail(m) }
     })
   const tipOf = () => {
@@ -855,8 +866,21 @@ export async function runDagDispatch(opts, host) {
     }
     if (abort.aborted) return { exit: ABORT_EXIT_CODE, detail: 'aborted' }
     const nodeOpts = { ...opts, jobs: [node.job], autoMerge: node.autoMerge ?? opts.autoMerge }
-    const plan = planFor(nodeOpts)
-    let { exitCode, rows } = await executePlan(plan, nodeOpts, { signalTarget: nodeSignals })
+    const logOf = r =>
+      `${r.log && existsSync(r.log) ? readFileSync(r.log, 'utf8') : ''}\n${r.tail ?? ''}`
+    const run = await runWithTimeoutAutoResume(nodeOpts, {
+      planFor,
+      execute: (p, o) => executePlan(p, o, { signalTarget: nodeSignals }),
+      git: defaultSalvageGit,
+      isTimeout: r => r.exit === TIMEOUT_EXIT_CODE,
+      rescueOf: r => parseJobLog(logOf(r)).rescue,
+      enabled: node[AUTO_RESUME_TIMEOUT_KEY] !== false,
+      isAborted: () => abort.aborted,
+      say,
+      env,
+    })
+    const { plan } = run
+    let { exitCode, rows } = run
     if (rows[0]?.detail === BLOCKED_RED_MAIN && remerge) {
       const gate = {
         say,

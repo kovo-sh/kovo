@@ -14,7 +14,8 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type WaitTicket, waitForRepairLanding } from './merge-train-dag-wait.mts'
+import type { WaitTicket } from './merge-train-dag-wait.mts'
+import { followFreshMergeWait } from './merge-train-fresh-wait.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
@@ -265,34 +266,43 @@ export async function awaitRepairOwnedLanding(
   if (!branch) return { status: 'failed', exit: 1, detail: REPAIR_OWNED_DETAIL }
   say(`[kovo-dispatch] DAG_WAIT_REPAIR id=${id} branch=${branch}`)
   const file = queuePath(env)
-  const result = await waitForRepairLanding<RepairLanding>(branch, REPAIR_NO_LANDING_DETAIL, {
-    ...deps,
-    readTicket: b => readQueue(file).entries.find(e => e.branch === b),
-    kick: async () => ({ status: 'IDLE' }),
-    redLock: () => null,
-    outcome: (b, status, exit, note = '') => {
-      if (exit === 0) return { status: 'ok', exit: 0, detail: `merge-train: ${status} ${b}` }
-      if (status === REPAIR_NO_LANDING_DETAIL) return { status: 'failed', exit: 1, detail: status }
-      return {
-        status: 'failed',
-        exit: 1,
-        detail: `merge-train: ${status} ${b}${note ? ` — ${note}` : ''}`,
-      }
-    },
-    tip: b => {
-      const r = spawnSync('git', ['rev-parse', '--verify', '-q', `refs/heads/${b}^{commit}`], {
-        cwd: repoRoot,
-        encoding: 'utf8',
-      })
-      return r.status === 0 ? r.stdout.trim() : null
-    },
-    claimReleased: () => {
-      const probe = probeRepairClaim(stream, { env })
-      if (!('claim' in probe)) return false
-      probe.claim.release()
-      return true
-    },
-  })
+  const ctx = { lockTimeoutMs: deps.lockTimeoutMs, now: deps.now, say }
+  const result = await followFreshMergeWait(ctx, step =>
+    step.impl.waitForRepairLanding<RepairLanding>(branch, REPAIR_NO_LANDING_DETAIL, {
+      ...deps,
+      lockTimeoutMs: step.lockTimeoutMs,
+      checkCode: step.checkCode,
+      readTicket: b => readQueue(file).entries.find(e => e.branch === b),
+      kick: async () => ({ status: 'IDLE' }),
+      redLock: () => null,
+      // passive: the owner's ticket waiter / standing consumer sweep, so this never kicks
+      sweepDriver: () => `repair owner of ${stream}`,
+      backoffCapMs: deps.lockPollMs,
+      outcome: (b, status, exit, note = '') => {
+        if (exit === 0) return { status: 'ok', exit: 0, detail: `merge-train: ${status} ${b}` }
+        if (status === REPAIR_NO_LANDING_DETAIL)
+          return { status: 'failed', exit: 1, detail: status }
+        return {
+          status: 'failed',
+          exit: 1,
+          detail: `merge-train: ${status} ${b}${note ? ` — ${note}` : ''}`,
+        }
+      },
+      tip: b => {
+        const r = spawnSync('git', ['rev-parse', '--verify', '-q', `refs/heads/${b}^{commit}`], {
+          cwd: repoRoot,
+          encoding: 'utf8',
+        })
+        return r.status === 0 ? r.stdout.trim() : null
+      },
+      claimReleased: () => {
+        const probe = probeRepairClaim(stream, { env })
+        if (!('claim' in probe)) return false
+        probe.claim.release()
+        return true
+      },
+    }),
+  )
   say(
     `[kovo-dispatch] DAG_REPAIR_RESOLVED id=${id} status=${result.status} detail=${result.detail}`,
   )

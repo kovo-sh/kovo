@@ -39,6 +39,7 @@ import {
 } from './cam-guard-php-structural.ts'
 import { roleConditionBypassable } from './policy-model-extractor.ts'
 import {
+  capabilityMiddlewareHits,
   hasAnyDenyExit,
   isFalsy,
   isStatementCall,
@@ -464,7 +465,18 @@ export function verifyCamGuardAnchor(
     const anchor = { policy, relPath, source, line, operationKey: opKey }
     const structural = php ? phpStructuralAnchorHits(anchor) : null
     if (structural?.kind === 'rejected') return fail(structural.reason)
-    const poly = structural?.kind === 'hits' ? structural : polyglotGuardHits(anchor)
+    const model = structural?.kind === 'hits' ? structural : polyglotGuardHits(anchor)
+    // No model rule binds the anchor: the route receiver's capability-flag middleware (`R.Use(F(pkg.Flag))`).
+    const flags =
+      model.kind === 'none' && model.reason === 'no_role_guard_ast'
+        ? capabilityMiddlewareHits(
+            policy,
+            { rel: relPath, lines: source.split('\n') },
+            line,
+            /^(\S+)\s/.exec(opKey)?.[1] ?? '',
+          )
+        : []
+    const poly = flags.length > 0 ? { kind: 'hits' as const, hits: flags } : model
     if (poly.kind === 'none') return fail(poly.reason)
     // A PHP guard inside a request-parameter dispatch branch binds only the operation selecting that branch.
     const served = poly.hits.filter(h => !php || phpGuardLineServes(source, h.line, opKey))

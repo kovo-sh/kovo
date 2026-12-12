@@ -19,7 +19,13 @@
  *    the final line.
  *  - Opt out: `--verbose` (stripped before parsing) or `KOVO_DISPATCH_VERBOSE=1`. A log that cannot be opened
  *    keeps full pass-through and says so (no transcript is ever lost).
+ *  - Inline root cause (TURN-KILLER-WAVE2 d): `rootCauseField` gives a failed summary row a 1-line
+ *    `cause="<tag>"` (failing test, `TS<code> <file>`, missing Fixes trailer, unwired export, lease violation,
+ *    kernel-review stop, ...) right after its status word, so the 256-byte row clip keeps it and a coordinator
+ *    never needs to open the log to learn why a job failed.
  */
+
+import { parseFailedPhases } from './merge-gate-phases.mts'
 
 export const DISPATCH_OUTPUT_CAP_BYTES = 2048
 /** kovo-cap: physical: one terminal line; the log keeps the full line. */
@@ -37,6 +43,10 @@ const DAG_RUN = /^\[kovo-dispatch\] DAG_RUN /
 const FINAL = /^\[kovo-dispatch\] (?:DAG_)?DONE exit=/
 const ROW = /^\S+ \| \S/
 const LAST_FIELD = ' | '
+/** The inline root-cause field of a summary row (`rootCauseField`; its tag never holds a `"`). */
+const CAUSE_FIELD = / cause="[^"]*"/
+/** `clipBytes` needs room for its `…` marker. */
+const ELLIPSIS_BYTES = 3
 
 type Stream = 'out' | 'err'
 interface Line {
@@ -72,7 +82,10 @@ export function terminalLine(line: string): string | null {
   return clipBytes(line)
 }
 
-/** A summary table row clipped in its middle so the trailing `| LOG` field (a parsed path) is never cut. */
+/**
+ * A summary table row clipped in its middle so the trailing `| LOG` field (a parsed path) is never cut; a
+ * `cause="..."` field outranks the status facts after it (merge / checks / branch / sha are cut first).
+ */
 export function clipSummaryRow(line: string, max: number = LINE_MAX_BYTES): string {
   const at = line.lastIndexOf(LAST_FIELD)
   if (byteLen(line) <= max || at < 0) return clipBytes(line, max)
@@ -80,7 +93,12 @@ export function clipSummaryRow(line: string, max: number = LINE_MAX_BYTES): stri
   const head = line.slice(0, at)
   // A tail longer than the line budget still ships whole; the head keeps at least its leading identity fields.
   const room = Math.max(max - byteLen(tail), Math.min(byteLen(head), LINE_MAX_BYTES / 4))
-  return `${clipBytes(head, room)}${tail}`
+  const cause = CAUSE_FIELD.exec(head)
+  const keep = cause ? head.slice(0, cause.index + cause[0].length) : ''
+  const left = room - byteLen(keep)
+  if (!cause || left < 0) return `${clipBytes(head, room)}${tail}`
+  const rest = head.slice(keep.length)
+  return `${keep}${left >= ELLIPSIS_BYTES ? clipBytes(rest, left) : ''}${tail}`
 }
 
 /** Strip `--verbose` and decide whether this coordinator invocation gets compact output. */
@@ -291,4 +309,88 @@ export function installCompactDispatchOutput(
       log.close()
     },
   }
+}
+
+/** kovo-cap: physical: the `cause=` tag inside one LINE_MAX_BYTES summary row; the log keeps the full failure. */
+export const ROOT_CAUSE_MAX_BYTES = 72
+
+/** The fields of a summary row that carry failure text (formatSummary's job row). */
+export interface RootCauseRow {
+  exit: number
+  merge?: { exit?: number; line?: string; summary?: string } | null
+  /** The job log tail, already stripped of RESULT / RESCUE marker lines. */
+  tail?: string | null
+}
+
+type RootCauseRule = readonly [RegExp, (m: RegExpExecArray) => string]
+/**
+ * One line each, priority order (the first rule with a hit wins): hard stops, then the provenance / lease /
+ * wiring checks, then compile errors, then failing tests. Tokens are the producers' own wire markers
+ * (check-fix-provenance, check-unwired, kovo-dispatch-dag-lease, pre-enqueue-check, merge-stream, tsc).
+ */
+const ROOT_CAUSE_RULES: readonly RootCauseRule[] = [
+  [
+    /\b(KERNEL_REVIEW_(?:REJECT|FAILED|REQUIRED)|BLOCKED_[A-Z_]+|MAIN_RED|LOCKED_RED)\b/,
+    m => m[1]!,
+  ],
+  // dispatch-worker's own exit reason (formatDispatchSummary) beats errors quoted in its result body.
+  [/^(?:handoff: \S+ reason=|reason: )(\S.*)$/, m => m[1]!],
+  [/\blease-violation \(\d+ file\(s\) outside lease\): (\S+)/, m => `lease-violation: ${m[1]}`],
+  [/\bLEASE_VIOLATION\b/, () => 'lease-violation'],
+  [/\bmissing_fixes_trailer: commit ([0-9a-f]+)/, m => `missing_fixes_trailer ${m[1]}`],
+  [/\[new-unwired-export\]: (\S+)/, m => `new-unwired-export: ${m[1]}`],
+  [/(?:^|\s)([^\s(]+)\(\d+,\d+\): error (TS\d+)/, m => `${m[2]} ${m[1]}`],
+  [/\berror (TS\d+)/, m => m[1]!],
+  [/\bfirst-failing-test: (\S+)/, m => `failed=${m[1]}`],
+  [/\bPRE_ENQUEUE_FAIL\b.*?\bfailed=(\S+)/, m => `failed=${m[1]}`],
+  [/^\s*(?:not ok \d+|✖|FAIL)\b.*?(tests\/\S+?\.test\.[cm]?[jt]s)/, m => `failed=${m[1]}`],
+  [/\bPRE_ENQUEUE_FAIL\b.*?\breason=(\S+)/, m => `pre-enqueue: ${m[1]}`],
+]
+/** Last resort after the gate phases: a merge conflict, then a thrown error / `fatal:` line. */
+const ROOT_CAUSE_FALLBACKS: readonly RootCauseRule[] = [
+  [/\bCONFLICT \([^)]*\): .*? in (\S+)/, m => `conflict ${m[1]}`],
+  [/(?:^|\s)((?:(?:[A-Z]\w*)?Error|fatal|FATAL): \S.*)$/, m => m[1]!],
+]
+
+function firstHit(rules: readonly RootCauseRule[], lines: readonly string[]): string | null {
+  for (const [re, tag] of rules)
+    for (const l of lines) {
+      const m = re.exec(l)
+      if (m) return tag(m)
+    }
+  return null
+}
+
+/**
+ * The deterministic 1-line root cause of a failed row, or null (a clean row, or no recognised marker). A failed
+ * merge reads ONLY its gate text (the worker's own log may hold errors it later fixed); otherwise the job log
+ * tail is scanned newest line first.
+ */
+export function failureRootCause(r: RootCauseRow): string | null {
+  const mergeFailed = Boolean(r.merge && r.merge.exit !== 0)
+  if (r.exit === 0 && !mergeFailed) return null
+  const text = mergeFailed
+    ? `${r.merge?.line ?? ''}\n${r.merge?.summary ?? ''}`
+    : String(r.tail ?? '')
+  const lines = text.split('\n').filter(l => l.trim())
+  if (!mergeFailed) lines.reverse()
+  const phases = () => {
+    const failed = parseFailedPhases(text)
+    const real = failed.filter(p => p.status === 'FAIL')
+    const shown = (real.length ? real : failed).map(p => p.label)
+    return shown.length ? `phase=${shown.join(';')}` : null
+  }
+  return firstHit(ROOT_CAUSE_RULES, lines) ?? phases() ?? firstHit(ROOT_CAUSE_FALLBACKS, lines)
+}
+
+/**
+ * The summary-row field `cause="<tag>"` ('' when there is none): whitespace collapsed, quote / column
+ * separators neutralised, `redact` (the merge-summary secret scrubber) applied BEFORE the byte clip so a
+ * clipped secret can never slip past it. A clipped tag ends in `…`; the full line stays in the dispatch log.
+ */
+export function rootCauseField(r: RootCauseRow, redact: (line: string) => string): string {
+  const cause = failureRootCause(r)
+  if (cause === null) return ''
+  const flat = cause.replace(/\s+/g, ' ').replaceAll('"', "'").replaceAll('|', '/').trim()
+  return `cause="${clipBytes(redact(flat), ROOT_CAUSE_MAX_BYTES)}"`
 }

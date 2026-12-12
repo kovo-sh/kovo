@@ -10,7 +10,7 @@
  *   - tests/r2-20-fixture-lint.test.ts
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   existsSync,
@@ -65,13 +65,18 @@ import { recordReportedFindingCoverage } from '../src/server/orchestration/exec-
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import type { WorkerBackend, WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { endpoints, findings } from '../src/server/storage/schema.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import { makeStore, setupApprovedRun, stopExecution, withEnv } from './v4-tier-helpers.ts'
 import { eq } from 'drizzle-orm'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
-describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-change (formerly r2-03-merge-gate)', () => {
+// Every R2-03 case owns its temp repo/dir and KOVO_GATE_STATE_DIR (no process.env/cwd writes), so the cases overlap.
+describe(
+  'R2-03 merged-tree merge queue, check-unwired, and check-contract-change (formerly r2-03-merge-gate)',
+  { concurrency: true },
+  () => {
   /**
    * R2-03 regression tests (`plans/claude_quality_2.md` §3):
    *  1. Merged-tree merge queue (`scripts/merge-stream.sh`) on temp git repos:
@@ -118,7 +123,7 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
   // 1. scripts/merge-stream.sh E2E tests on temp git repo
   // ============================================================================
 
-  test('merge-stream.sh fast-forwards passing branch, blocks failing branch without touching main, and supports --dry-run', (t) => {
+  test('merge-stream.sh fast-forwards passing branch, blocks failing branch without touching main, and supports --dry-run', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r203-merge-')
     const stateDir = makeTempDir(t, 'r203-lock-')
 
@@ -146,20 +151,20 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
 
     const gateCmd = 'test "$(cat app.txt)" = "ok" && ! grep -q FAIL_MARKER tests/only-test.test.ts 2>/dev/null'
     const runMerge = (args: string[]) =>
-      spawnSync('bash', [MERGE_STREAM_SH, ...args], {
+      spawnAsync(t, 'bash', [MERGE_STREAM_SH, ...args], {
         cwd: repo,
         env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
-        encoding: 'utf8',
+        timeout: 120_000,
       })
 
     // 1a. Failing branch: exits non-zero and leaves main untouched at baseSha.
-    const failRes = runMerge(['feat/fail', '--base', 'main', '--gate-cmd', gateCmd, '--json'])
+    const failRes = await runMerge(['feat/fail', '--base', 'main', '--gate-cmd', gateCmd, '--json'])
     assert.notEqual(failRes.status, 0, 'failing branch must fail merge-stream')
     assert.equal(git('rev-parse', 'main'), baseSha, 'main MUST remain untouched on gate failure')
     assert.equal(git('worktree', 'list', '--porcelain').split('worktree ').length - 1, 1, 'temp worktree must be cleaned up')
 
     // 1b. Dry-run on passing branch: exits 0, reports PASS_DRY_RUN, leaves main untouched.
-    const dryRes = runMerge(['feat/pass-tests-only', '--base', 'main', '--dry-run', '--gate-cmd', gateCmd, '--json'])
+    const dryRes = await runMerge(['feat/pass-tests-only', '--base', 'main', '--dry-run', '--gate-cmd', gateCmd, '--json'])
     assert.equal(dryRes.status, 0, `dry-run failed: ${dryRes.stderr}`)
     const dryParsed = JSON.parse(dryRes.stdout) as { ok: boolean; status: string; dryRun: boolean }
     assert.equal(dryParsed.ok, true)
@@ -168,7 +173,7 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     assert.equal(git('rev-parse', 'main'), baseSha, '--dry-run must not advance main')
 
     // 1c. Real merge of passing branch: fast-forwards main to passBranchSha and cleans temp worktree.
-    const passRes = runMerge(['feat/pass-tests-only', '--base', 'main', '--gate-cmd', gateCmd, '--json'])
+    const passRes = await runMerge(['feat/pass-tests-only', '--base', 'main', '--gate-cmd', gateCmd, '--json'])
     assert.equal(passRes.status, 0, `expected merge PASS: ${passRes.stderr}`)
     const passParsed = JSON.parse(passRes.stdout) as { ok: boolean; status: string; newSha: string }
     assert.equal(passParsed.ok, true)
@@ -179,7 +184,7 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     assert.equal(git('worktree', 'list', '--porcelain').split('worktree ').length - 1, 1, 'temp worktree must be cleaned up')
   })
 
-  test('merge-stream.sh blocks merges when external red-main lock exists and clears lock only after passing with --clear-red-lock', (t) => {
+  test('merge-stream.sh blocks merges when external red-main lock exists and clears lock only after passing with --clear-red-lock', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r203-redlock-')
     const stateDir = makeTempDir(t, 'r203-redlock-state-')
     const lockPath = join(stateDir, 'main-red.lock')
@@ -198,19 +203,19 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     git('checkout', 'main')
 
     const runMerge = (args: string[]) =>
-      spawnSync('bash', [MERGE_STREAM_SH, ...args], {
+      spawnAsync(t, 'bash', [MERGE_STREAM_SH, ...args], {
         cwd: repo,
         env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
-        encoding: 'utf8',
+        timeout: 120_000,
       })
 
     // Set external red-main lock.
-    const setRes = runMerge(['--set-red-lock', 'ci failure on main', '--json'])
+    const setRes = await runMerge(['--set-red-lock', 'ci failure on main', '--json'])
     assert.equal(setRes.status, 0, setRes.stderr)
     assert.ok(existsSync(lockPath), 'red-main lock file must exist')
 
     // Merge WITHOUT --clear-red-lock is refused immediately.
-    const blockedRes = runMerge(['feat/good', '--base', 'main', '--gate-cmd', 'true', '--json'])
+    const blockedRes = await runMerge(['feat/good', '--base', 'main', '--gate-cmd', 'true', '--json'])
     assert.notEqual(blockedRes.status, 0, 'red-main lock must block merge')
     const blockedParsed = JSON.parse(blockedRes.stdout) as { ok: boolean; status: string }
     assert.equal(blockedParsed.ok, false)
@@ -219,13 +224,13 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     assert.ok(existsSync(lockPath), 'lock must remain after blocked merge')
 
     // Merge WITH --clear-red-lock when gate FAILS must NOT clear the lock or advance main.
-    const failClearRes = runMerge(['feat/good', '--base', 'main', '--clear-red-lock', '--gate-cmd', 'false', '--json'])
+    const failClearRes = await runMerge(['feat/good', '--base', 'main', '--clear-red-lock', '--gate-cmd', 'false', '--json'])
     assert.notEqual(failClearRes.status, 0)
     assert.equal(git('rev-parse', 'main'), baseSha)
     assert.ok(existsSync(lockPath), 'lock must NOT be cleared if gate fails')
 
     // Merge WITH --clear-red-lock when gate PASSES advances main AND removes the lock.
-    const okClearRes = runMerge(['feat/good', '--base', 'main', '--clear-red-lock', '--gate-cmd', 'true', '--json'])
+    const okClearRes = await runMerge(['feat/good', '--base', 'main', '--clear-red-lock', '--gate-cmd', 'true', '--json'])
     assert.equal(okClearRes.status, 0, okClearRes.stderr)
     const okClearParsed = JSON.parse(okClearRes.stdout) as { ok: boolean; redLockCleared: boolean }
     assert.equal(okClearParsed.ok, true)
@@ -331,7 +336,7 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     ])
   })
 
-  test('check-unwired --write-baseline is removal-only by default and requires ticket metadata for additions', (t) => {
+  test('check-unwired --write-baseline is removal-only by default and requires ticket metadata for additions', async (t) => {
     const dir = makeTempDir(t, 'r203-monotone-')
     mkdirSync(join(dir, 'src/server'), { recursive: true })
     mkdirSync(join(dir, 'scripts'), { recursive: true })
@@ -352,10 +357,11 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     writeFileSync(baselinePath, initialContent)
 
     // 1. Default --write-baseline MUST refuse because `newlyAddedDead` would be added!
-    const refusedCli = spawnSync(
+    const refusedCli = await spawnAsync(
+      t,
       process.execPath,
       [CHECK_UNWIRED_TS, '--root', dir, '--baseline', baselinePath, '--write-baseline', '--now', '2026-11-26'],
-      { encoding: 'utf8' },
+      { cwd: process.cwd(), timeout: 120_000 },
     )
     assert.notEqual(refusedCli.status, 0, '--write-baseline must refuse additions by default')
     assert.ok(refusedCli.stderr.includes('removal-only'), `expected removal-only error, got: ${refusedCli.stderr}`)
@@ -373,7 +379,8 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     assert.equal(missingMeta.wrote, false)
 
     // 3. --allow-add-with-ticket WITH valid { owner, ticket, expires } succeeds, records metadata, and prunes stale entry!
-    const addedCli = spawnSync(
+    const addedCli = await spawnAsync(
+      t,
       process.execPath,
       [
         CHECK_UNWIRED_TS,
@@ -386,7 +393,7 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
         '--expires', '2026-12-10',
         '--now', '2026-11-26',
       ],
-      { encoding: 'utf8' },
+      { cwd: process.cwd(), timeout: 120_000 },
     )
     assert.equal(addedCli.status, 0, `expected ticketed add PASS: ${addedCli.stderr}`)
     const updated = JSON.parse(readFileSync(baselinePath, 'utf8')) as UnwiredBaseline
@@ -405,10 +412,11 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
       join(dir, 'src/server/a.ts'),
       'export function used(): number { return 1 }\nexport function oldDead(): number { return 2 }\n',
     )
-    const pruneCli = spawnSync(
+    const pruneCli = await spawnAsync(
+      t,
       process.execPath,
       [CHECK_UNWIRED_TS, '--root', dir, '--baseline', baselinePath, '--write-baseline', '--now', '2026-11-26'],
-      { encoding: 'utf8' },
+      { cwd: process.cwd(), timeout: 120_000 },
     )
     assert.equal(pruneCli.status, 0, `expected removal-only prune PASS: ${pruneCli.stderr}`)
     const pruned = JSON.parse(readFileSync(baselinePath, 'utf8')) as UnwiredBaseline
@@ -522,7 +530,7 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     assert.deepEqual(perIdPass.missingTrailerIds, [])
   })
 
-  test('check-contract-change CLI enforces per-ID trailers on multi-ID commits and handles CI all-zero --base gracefully', (t) => {
+  test('check-contract-change CLI enforces per-ID trailers on multi-ID commits and handles CI all-zero --base gracefully', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r203-contract-git-')
     mkdirSync(join(repo, 'src'), { recursive: true })
     mkdirSync(join(repo, 'tests'), { recursive: true })
@@ -541,10 +549,11 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     git('add', '.')
     git('commit', '-m', 'realign\n\nContract-change: one generic trailer for everything')
 
-    const failCli = spawnSync(
+    const failCli = await spawnAsync(
+      t,
       process.execPath,
       [CHECK_CONTRACT_TS, '--root', repo, '--base', 'HEAD~1'],
-      { encoding: 'utf8' },
+      { cwd: process.cwd(), timeout: 120_000 },
     )
     assert.equal(failCli.status, 1, 'generic trailer covering 2 IDs must FAIL CLI')
     assert.ok(failCli.stderr.includes('defaultMaxRpsPerOrigin'))
@@ -565,10 +574,11 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     const passRes = checkGitRepo({ rootDir: repo, baseRef: 'HEAD~1' })
     assert.equal(passRes.ok, true)
 
-    const zeroBaseCli = spawnSync(
+    const zeroBaseCli = await spawnAsync(
+      t,
       process.execPath,
       [CHECK_CONTRACT_TS, '--root', repo, '--base', '0000000000000000000000000000000000000000'],
-      { encoding: 'utf8' },
+      { cwd: process.cwd(), timeout: 120_000 },
     )
     assert.equal(zeroBaseCli.status, 0, `CI zero-SHA --base fallback should pass: ${zeroBaseCli.stderr}`)
   })
@@ -594,7 +604,8 @@ describe('R2-03 merged-tree merge queue, check-unwired, and check-contract-chang
     assert.equal(workerGate.includes('e2e-ui-journeys'), false, 'worker-gate.sh must NEVER run slow Playwright E2E')
     assert.equal(workerGate.includes('docker-smoke.sh'), false, 'worker-gate.sh must NEVER run slow Docker smoke')
   })
-})
+  },
+)
 
 describe('R2-14 truthful route-scoped coverage (formerly r2-14-coverage)', () => {
   /**
@@ -1310,6 +1321,11 @@ describe('R2-19 single-source assignment budget and token telemetry (formerly r2
       while (Date.now() < deadline) {
         const snap = engine.getRunTokenTelemetry(runId)
         if (snap && snap.providerCalls >= 1) liveTelemetry = snap
+        // The live snapshot already carries every asserted field: stop polling instead of idling to the deadline.
+        if (
+          snap && snap.providerCalls >= 1 && snap.inputTokens >= 500 && snap.cachedInputTokens >= 100 &&
+          snap.outputTokens >= 120 && snap.totalCostUsd > 0
+        ) break
         const steps = storage.listChainSteps(runId, run.goalRevision)
         const s1 = steps.find(x => x.id === step.id)
         const s2 = steps.find(x => x.id === holdStep.id)

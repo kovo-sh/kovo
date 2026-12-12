@@ -114,7 +114,7 @@ function runCycle(
     { base: 'main', repo: env.repo, remoteGate: 'off', stateDir: env.stateDir, opusReview },
     {
       kernelReview: () => ({ ok: true }),
-      rerunOnBase: async () => ({ ok: true, failed: [], error: '' }),
+      rerunOnBase: async () => ({ ok: true, failedCases: {}, error: '' }),
       skipSync: true,
       speculative: { pollMs: 2, log: (l: string) => logs.push(l) },
       ...deps,
