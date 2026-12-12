@@ -1,0 +1,154 @@
+/**
+ * Control legitimacy (`CONTROL-LEGITIMACY-BATCH-BINDING-AND-ROUND-SCOPE`):
+ *
+ * 1. A denied single-object read binds a collection-level mutation probe of the same principal only when the probe
+ *    body addresses the denied object's verbatim id and nothing else in the same target list (no route-name regex).
+ *    Clean twins reject: a filter without the id, another object id, a mixed id list, another principal, a deeper
+ *    route.
+ * 2. `auth_bypass` prior-issued credential check: a query/body value the denied control already addressed in its own
+ *    path is not a newly brought credential; the same value moved into a header, or an issued value the control
+ *    never sent, still rejects.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
+import {
+  assertLegitimateControl,
+  type ControlLegitimacyExchange,
+} from '../src/server/proof-kernel/control-legitimacy.ts'
+import {
+  addressedObjectId,
+  bodyTargetsOnlyObject,
+  isCollectionLevelRoute,
+} from '../src/server/proof-kernel/control-object-address.ts'
+
+const bfla = DEFAULT_ORACLE_SPEC_REGISTRY.get('impact:bfla')!
+const authBypass = DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!
+const DOC = 'doc_7f3a9c'
+
+const exch = (
+  id: string,
+  method: string,
+  pathAndQuery: string,
+  status: number,
+  more: Partial<ControlLegitimacyExchange> = {},
+): ControlLegitimacyExchange => ({
+  id,
+  origin: 'http://127.0.0.1:4100',
+  method,
+  route: pathAndQuery.split('?')[0]!,
+  pathAndQuery,
+  status,
+  actorHandle: 'member_a',
+  actorRole: 'member',
+  actorAuth: 'bearer',
+  requestHeaders: { accept: 'application/json' },
+  body: status < 300 ? '{"ok":true}' : '{"error":"forbidden"}',
+  ...more,
+})
+const deniedRead = exch('ctl', 'GET', `/api/v1/docs/${DOC}`, 403)
+const bulk = (path: string, requestJson: unknown, more: Partial<ControlLegitimacyExchange> = {}) =>
+  exch('prb', 'POST', path, 200, { requestJson, ...more })
+const bindVerdict = (probe: ControlLegitimacyExchange) =>
+  assertLegitimateControl({
+    spec: bfla,
+    control: deniedRead,
+    probe,
+    allEntries: [deniedRead, probe],
+  })
+
+test('collection mutation addressing only the denied object id binds the denied read', () => {
+  for (const probe of [
+    bulk('/api/v1/docs/archive', { ids: [DOC] }),
+    bulk('/api/v1/docs', { id: DOC, op: 'archive' }),
+    bulk('/api/v1/docs/batch', { items: [{ id: DOC, state: 'archived' }] }),
+    bulk('/api/v1/docs/archive', JSON.stringify({ ids: [DOC, DOC] })),
+  ]) {
+    const res = bindVerdict(probe)
+    assert.equal(res.ok, true, `${probe.pathAndQuery}: ${res.reason}`)
+  }
+})
+
+test('collection mutation not addressing exactly the denied object rejects (0 FP)', () => {
+  for (const probe of [
+    bulk('/api/v1/docs/archive', { filter: { status: 'draft' } }),
+    bulk('/api/v1/docs/archive', { ids: ['doc_000111'] }),
+    bulk('/api/v1/docs/archive', { ids: [DOC, 'doc_own_1'] }),
+    bulk('/api/v1/docs/batch', { items: [{ id: DOC }, { id: 'doc_own_1' }] }),
+    bulk('/api/v1/docs/archive/all', { ids: [DOC] }),
+    bulk('/api/v1/docs/archive', 'not-json'),
+    bulk('/api/v1/docs/archive', { ids: [DOC] }, { actorHandle: 'member_b' }),
+    bulk('/api/v1/docs/archive', { ids: [DOC] }, { sessionId: 'jar-other' }),
+  ]) {
+    const res = bindVerdict(probe)
+    assert.equal(res.ok, false, `${probe.pathAndQuery} ${JSON.stringify(probe.requestJson)}`)
+    assert.match(res.reason, /does not match probe route/)
+  }
+})
+
+test('object-address primitives are structural', () => {
+  assert.equal(addressedObjectId('/api/v1/docs/doc%5F1?x=1'), 'doc_1')
+  assert.equal(addressedObjectId('/api/v1/docs/:id'), null)
+  assert.equal(addressedObjectId('/api/v1/docs/%E0%A4%A'), null)
+  assert.equal(isCollectionLevelRoute('/api/v1/docs/:id', '/api/v1/docs'), true)
+  assert.equal(isCollectionLevelRoute('/api/v1/docs/:id', '/api/v1/docs/:id'), false)
+  assert.equal(isCollectionLevelRoute('/:id', '/batch'), false)
+  assert.equal(bodyTargetsOnlyObject({ ids: [7] }, '7'), true)
+  assert.equal(bodyTargetsOnlyObject({ ids: [7], folder: 9 }, '7'), true)
+  assert.equal(bodyTargetsOnlyObject({ ids: [7, 9] }, '7'), false)
+})
+
+// --- prior-issued credential check -------------------------------------------------------------------------------
+
+const LINK = 'lnk-5d1e0b9a77c24f03'
+const ISSUED = 'tok-0a9f3c5e7b1d2468'
+const anon = (
+  id: string,
+  pathAndQuery: string,
+  status: number,
+  more: Partial<ControlLegitimacyExchange> = {},
+) =>
+  exch(id, 'GET', pathAndQuery, status, {
+    actorHandle: null,
+    actorRole: null,
+    actorAuth: 'unknown',
+    route: '/s/:id',
+    ...more,
+  })
+const linkCreate = exch('mk', 'POST', '/api/links', 201, {
+  route: '/api/links',
+  body: JSON.stringify({ token: LINK, url: `/s/${LINK}` }),
+})
+const login = exch('login', 'POST', '/api/login', 200, {
+  route: '/api/login',
+  actorHandle: null,
+  actorRole: null,
+  body: JSON.stringify({ access_token: ISSUED }),
+})
+const linkCtl = anon('ctl', `/s/${LINK}`, 401)
+const priorCredVerdict = (probe: ControlLegitimacyExchange) =>
+  assertLegitimateControl({
+    spec: authBypass,
+    control: linkCtl,
+    probe,
+    allEntries: [linkCreate, login, linkCtl, probe],
+  })
+const PRIOR_ISSUED_RE = /issued by a prior 2xx/
+
+test('a link token the denied control already addressed in its path is not a prior-issued credential', () => {
+  const res = priorCredVerdict(anon('prb', `/s/${LINK}?share=${LINK}`, 200))
+  assert.doesNotMatch(res.reason, PRIOR_ISSUED_RE)
+})
+
+test('an issued value moved into a header, or never sent by the control, still rejects (0 FP)', () => {
+  for (const probe of [
+    anon('prb', `/s/${LINK}`, 200, {
+      requestHeaders: { accept: 'application/json', authorization: `Bearer ${LINK}` },
+    }),
+    anon('prb', `/s/${LINK}?access_token=${ISSUED}`, 200),
+  ]) {
+    const res = priorCredVerdict(probe)
+    assert.equal(res.ok, false)
+    assert.match(res.reason, PRIOR_ISSUED_RE)
+  }
+})

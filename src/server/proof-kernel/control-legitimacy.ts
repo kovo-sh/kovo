@@ -30,6 +30,12 @@ import {
   swapsQueryObjectId,
 } from './reflection.ts'
 import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
+import {
+  addressedObjectId,
+  bodyTargetsOnlyObject,
+  isCollectionLevelRoute,
+  requestPathSegments,
+} from './control-object-address.ts'
 
 export interface ControlLegitimacyExchange {
   readonly id: string
@@ -114,6 +120,16 @@ function normalizedAuthHandle(handle: string | null | undefined): string | null 
   return !trimmed || /^(?:anonymous|anon|unauthenticated|none|public)$/.test(trimmed)
     ? null
     : trimmed
+}
+
+/** Both arms ran as one principal: the same normalized persona handle and the same host session jar. */
+function isSamePrincipal(a: ControlLegitimacyExchange, b: ControlLegitimacyExchange): boolean {
+  const session = (e: ControlLegitimacyExchange) =>
+    e.sessionId ?? e.wireCredentialProvenance?.session ?? null
+  return (
+    normalizedAuthHandle(a.actorHandle) === normalizedAuthHandle(b.actorHandle) &&
+    session(a) === session(b)
+  )
 }
 
 function authRoleRank(role: string | null | undefined): number {
@@ -631,12 +647,19 @@ function checkPriorIssuedLoginToken(
     if (k !== 'cookie' && isNonTransportRequestHeader(k) && v !== ctlHeaders[k]) addCandidate(v)
   }
   for (const [, v] of differentialCookiePairs(ctlHeaders.cookie, prbHeaders.cookie)) addCandidate(v)
+  // A query/body value the denied control itself already addressed in its own path is the shared object address
+  // both arms presented (the control was denied holding it), never a credential the probe newly brought; a value
+  // the probe moves into a header or cookie stays a candidate.
+  const ctlPathSegs = new Set(requestPathSegments(control.pathAndQuery ?? control.route) ?? [])
+  const addRequestPlaneCandidate = (v: string) => {
+    if (!ctlPathSegs.has(v)) addCandidate(v)
+  }
   const ctlQuery = parseQueryMap(control.pathAndQuery)
   for (const [k, v] of Object.entries(parseQueryMap(probe.pathAndQuery)))
-    if (v !== ctlQuery[k]) addCandidate(v)
+    if (v !== ctlQuery[k]) addRequestPlaneCandidate(v)
   const ctlBody = collectBodyEntries(control.requestJson)
   for (const [k, v] of Object.entries(collectBodyEntries(probe.requestJson)))
-    if (v !== ctlBody[k]) addCandidate(v)
+    if (v !== ctlBody[k]) addRequestPlaneCandidate(v)
   if (candidateTokens.size === 0) return null
   for (const prior of allEntries) {
     if (prior.id === probe.id || prior.id === control.id || !is2xxStatus(prior.status)) continue
@@ -871,15 +894,17 @@ function checkControlContractParity(
       contract.role === 'denied_unauthenticated' ? normalizeRoutePath : normalizeRouteTemplate
     const ctlRoute = normR(ctlRouteRaw),
       prbRoute = normR(prbRouteRaw)
-    const isSameCollectionBatch =
+    // A collection-level mutation binds a denied single-object read of the same principal only by the verbatim id.
+    const deniedObjectId = addressedObjectId(control.pathAndQuery ?? control.route)
+    const isSameObjectBulkMutation =
       isLegitDeniedReadForMutatingProbe &&
-      ctlRoute.endsWith('/:id') &&
-      ctlRoute.length > 5 &&
-      prbRoute.startsWith(`${ctlRoute.slice(0, -4)}/`) &&
-      /^\/(?:batch|bulk)$/.test(prbRoute.slice(ctlRoute.length - 4))
+      deniedObjectId !== null &&
+      isSamePrincipal(control, probe) &&
+      isCollectionLevelRoute(ctlRoute, prbRoute) &&
+      bodyTargetsOnlyObject(probe.requestJson, deniedObjectId)
     const routeMatches =
       ctlRoute === prbRoute ||
-      isSameCollectionBatch ||
+      isSameObjectBulkMutation ||
       (isLegitDeniedReadForMutatingProbe &&
         ctlRoute.length > 1 &&
         prbRoute.startsWith(`${ctlRoute}/`))

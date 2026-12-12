@@ -1,0 +1,98 @@
+{
+  "id": "r305-prior-cred-control-addressed-link-tp",
+  "side": "tp",
+  "archetype": "auth-bypass-prior-issued-credential-reuse",
+  "description": "CONTROL-LEGITIMACY-BATCH-BINDING-AND-ROUND-SCOPE clean twin of r305-prior-cred-same-round-reuse-fp: the denied control already addressed the issued link token in its own path, so the probe re-carrying that same token as a query value is not a newly brought credential; the 401 -> 200 query differential confirms the password bypass.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-kernel/control-object-address.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Capability link served without its password",
+    "impact": "An anonymous caller holding a capability link reads the linked file without the link password.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Capability link password check bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "mk-link",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/links",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "file": "report.pdf"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"lnk-5d1e0b9a77c24f03\",\"url\":\"/s/lnk-5d1e0b9a77c24f03\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/lnk-5d1e0b9a77c24f03",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"password_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
+      "pathAndQuery": "/s/lnk-5d1e0b9a77c24f03?share=lnk-5d1e0b9a77c24f03",
+      "requestHeaders": {}
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/s/lnk-5d1e0b9a77c24f03",
+    "claimedDelta": "Capability link served its file without the link password."
+  }
+}
