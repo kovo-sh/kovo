@@ -161,6 +161,26 @@ function requestText(f: Fx): string | null {
     return null
   }
 }
+/** Primary-id keys (the scoped lattice's own-record id keys). */
+const PRIMARY_ID_KEYS: Path = ['id', '_id', 'uuid']
+/** Sorted primary-id (`PRIMARY_ID_KEYS`) leaves of `root`; `null` when the bounded walk is exhausted. */
+function primaryIds(root: unknown): string | null {
+  const out = new Set<string>()
+  const onLeaf = (v: string | number | boolean, k: string): void =>
+    void (typeof v !== 'boolean' && PRIMARY_ID_KEYS.includes(k) && out.add(String(v)))
+  const w = walkJsonBounded(root, leafVisitor(onLeaf))
+  return w.kind === 'budget_exhausted' ? null : [...out].sort().join('\u0000')
+}
+/** `rb` overwrote `base`'s `canary` on `R2` itself: the canary is displaced and the same primary ids (`R2`) served. */
+function overwritten(base: Fx, rb: Fx, canary: string, r2: string): boolean {
+  const ids = primaryIds(base.responseJson)
+  if (ids === null || ids !== primaryIds(rb.responseJson) || !ids.split('\u0000').includes(r2))
+    return false
+  return (
+    leaves(base.responseJson)?.has(canary) === true &&
+    leaves(rb.responseJson)?.has(canary) === false
+  )
+}
 const mentions = (f: Fx, v: string): boolean => requestText(f)?.includes(v.toLowerCase()) ?? true
 /** `f` names `v` anywhere: a request mention, a response leaf, or a builder-extracted object id. */
 const names = (f: Fx, v: string): boolean =>
@@ -401,6 +421,15 @@ export function assessResourceRestrictionPremise(
         !(leaves([ow.requestJson, ow.args])?.has(p.canary) ?? false) ||
         c.i.inferiorSelfTokens.some(t => mentions(ow, t))
       )
+        return { err: 'premise_overwrite_unbound' }
+      // R3-05 review 5: the probe overwrites principal_b's canary state on R2 itself (baseline -> readback). An append
+      // under R2 (a write-only submission inbox) keeps the canary or serves new objects: a legitimate grant.
+      const d = c.i.durable,
+        [base, rb] =
+          isObj(d) && d.kind === 'write_marker'
+            ? [get(c, d.baselineReadId), get(c, d.readbackId)]
+            : []
+      if (!base || !rb || !overwritten(base, rb, p.canary, r2))
         return { err: 'premise_overwrite_unbound' }
       if (!precedes(ow, rd) || !precedes(rd, c.probe)) return { err: 'premise_canonical_order' }
       return { anchor: ow, cited: [rd] }

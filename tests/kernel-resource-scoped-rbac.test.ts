@@ -378,6 +378,15 @@ describe('C59 M2 resource-scoped RBAC: rejecting twins', () => {
       rejected(k, { ...over, premise: { ...CANONICAL, canonicalReadDeniedId: 'a_share' } }),
       'premise_canonical_read_not_denied',
     )
+    // R3-05 review 5: the probe must displace principal_b's canary in its baseline -> readback of R2 itself.
+    const stale = {
+      kind: 'write_marker',
+      baselineReadId: 'b_read0',
+      readbackId: 'b_rb',
+      marker: MARK,
+    } as const
+    assert.equal(rejected(k, { ...over, durable: stale }), 'premise_overwrite_unbound')
+    assert.equal(rejected({ ...k, readbackTitle: CTL }, over), 'premise_overwrite_unbound')
   })
   test('malformed input rejects instead of throwing', () => {
     assert.equal(
@@ -399,6 +408,7 @@ const CORPUS = [
   'r305-c59-resource-rbac-folder-inheritance-fp',
   'r305-c59-resource-rbac-three-tier-editor-fp',
   'r305-c59-review4-unlisted-alias-grant-fp',
+  'r305-c59-review5-canonical-append-inbox-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {
