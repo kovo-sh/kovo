@@ -67,8 +67,8 @@ const holderTier = (keys: readonly string[]): 0 | 1 | 2 =>
  * it was moved to, QA-C56-M7B-FN-OVERTIGHTENING), and a destination field never names the owner by itself. Holder
  * fields of that tier naming two tenants name none (`''`); so does a destination naming another tenant than the owner
  * (a pending transfer). With `within` (the later read's owner keys), an earlier read names its owner only when every
- * key it carries is among them and its owner comes from the same holder tier: another owner field never stands in for
- * the one the other read named.
+ * key it carries is among them, its owner comes from the same holder tier and every holder field it carries (explicit
+ * owner and scope alike) names that one tenant: another owner field never stands in for the one the other read named.
  */
 export function soleOwnerTenant(
   fp: string | null | undefined,
@@ -77,7 +77,10 @@ export function soleOwnerTenant(
   const pairs = (fp ? JSON.parse(fp) : []) as Array<[string, string]>,
     keys = pairs.map(p => p[0]),
     tier = holderTier(keys),
-    owners = new Set(pairs.filter(p => tier < 2 && ownerTier(p[0]) === tier).map(p => p[1])),
+    // R3-05 review: a baseline (`within`) names its owner only when EVERY holder field (explicit owner and scope) names
+    // it. A pre-transfer record already scoped to another tenant beside a stale explicit owner is no source-owned record.
+    holds = (k: string) => (within === null ? ownerTier(k) === tier : ownerTier(k) < 2),
+    owners = new Set(pairs.filter(p => tier < 2 && holds(p[0])).map(p => p[1])),
     owner = owners.size === 1 ? [...owners][0]! : '',
     pending = pairs.some(p => ownerTier(p[0]) === 2 && p[1] !== owner),
     bound = within === null || (keys.every(k => within.includes(k)) && holderTier(within) === tier)

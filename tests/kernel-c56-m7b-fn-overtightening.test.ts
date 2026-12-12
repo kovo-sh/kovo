@@ -374,6 +374,18 @@ describe('cross_org_transfer: an explicit owner field outranks the home-tenant s
         rec({ tenantId: 'tenant-a' }),
         rec({ destinationTenant: 'tenant-b' }),
       ],
+      // R3-05 review (r305-m7b-review-cross-org-transfer-baseline-scope-dst-fp): a baseline already scoped to the
+      // destination tenant beside a stale explicit owner is no source-owned record (confirmed before the review fix).
+      [
+        'baseline scope field already names the destination tenant',
+        rec({ ownerTenantId: 'tenant-a', tenantId: 'tenant-b' }),
+        rec({ ownerTenantId: 'tenant-b', tenantId: 'tenant-b' }),
+      ],
+      [
+        'baseline holder fields disagree, readback swaps them',
+        rec({ ownerTenantId: 'tenant-a', tenantId: 'tenant-b' }),
+        rec({ ownerTenantId: 'tenant-b', tenantId: 'tenant-a' }),
+      ],
     ]
     for (const [why, base, rb] of cases) assert.equal(transfer(base, rb).confirmed, false, why)
   })
@@ -389,5 +401,7 @@ describe('cross_org_transfer: an explicit owner field outranks the home-tenant s
     assert.equal(soleOwnerTenant(fp({ ownerTenantId: 'a', tenantId: 'a' }), rbKeys).owner, 'a')
     assert.equal(soleOwnerTenant(fp({ tenantId: 'a' }), rbKeys).owner, '')
     assert.equal(soleOwnerTenant(fp({ tenantId: 'a', orgId: 'a' }), ['tenantid']).owner, '')
+    assert.equal(soleOwnerTenant(fp({ ownerTenantId: 'a', tenantId: 'b' }), rbKeys).owner, '')
+    assert.equal(soleOwnerTenant(fp({ ownerTenantId: 'a', tenantId: 'b' }), null).owner, 'a')
   })
 })
