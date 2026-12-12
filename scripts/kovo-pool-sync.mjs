@@ -34,6 +34,10 @@
  * `worker_deps_missing|stale`; a sync run installs them (`npm ci --prefix worker`, the lockfile-exact
  * `npm run worker:install`, under sandbox-dev when present) on a converged guardian checkout -> `synced` +
  * `worker_deps_installed`.
+ * Root deps (scripts/lib/pool-sync-deps.mts): when the synced commit has a root `package-lock.json`, a converged
+ * guardian checkout runs that module's CLI remotely: lockfile SHA-256 == the coordinator's (at the synced sha), the
+ * shared `node_modules/.kovo-pool-join-lock.sha256` stamp, and every declared root package installed. `--check` ->
+ * `drift` + `root_deps_<reason>`; a sync run repairs under flock (`npm ci --ignore-scripts`) -> `root_deps_installed`.
  *
  * `--check` never writes to a node (it reads, plus the product load check). Remote stderr and raw output are
  * never echoed; only structured state codes are reported.
@@ -76,6 +80,12 @@ import {
   parseCredsResult,
   readLocalProfiles,
 } from './lib/pool-sync-creds.mts'
+import {
+  buildRootDepsSyncCmd,
+  foldRootDeps,
+  parseRootDepsResult,
+  rootDepsSpec,
+} from './lib/pool-sync-deps.mts'
 
 export {
   CREDS_RESULT_MARKER,
@@ -499,6 +509,13 @@ export async function syncNode(node, ctx) {
         )
       : null
   }
+  const rootDepsRun = async mode => {
+    if (!ctx.local.rootDeps) return null
+    const cmd = { remoteRepoDir: node.repoDir, ...ctx.local.rootDeps, mode }
+    const script = buildRootDepsSyncCmd({ ...cmd, lowPrioritySh: REMOTE_LOW_PRIORITY_SH })
+    const r = await ctx.ssh(node, script, { keepalive: mode === 'repair' })
+    return parseRootDepsResult(r.stdout)
+  }
   const result = emptyResult(node, ctx.local)
   const before = await query()
   if (!before) return { ...result, error: 'ssh_unreachable' }
@@ -506,12 +523,16 @@ export async function syncNode(node, ctx) {
   let imageDetail = null
   let rebuilt = false
   let depsAttempt = null
+  let rootDeps = null
+  if (ctx.check && classifyRepo(before.repos.guardian, guardian.sha).state === 'ok')
+    rootDeps = await rootDepsRun('check')
   if (!ctx.check) {
     for (const repo of repos)
       if (classifyRepo(before.repos[repo.key], repo.sha).state === 'drift')
         details[repo.key] = await syncRepo(node, repo, ctx)
     const mid = Object.keys(details).length ? await query() : before
     const guardianOk = mid && classifyRepo(mid.repos.guardian, guardian.sha).state === 'ok'
+    if (guardianOk) rootDeps = await rootDepsRun('repair')
     if (guardianOk && WORKER_DEPS_DRIFT.has(mid.repos.guardian.workerDeps)) {
       const d = await ctx.ssh(node, buildWorkerDepsScript({ dir: node.repoDir }), {
         keepalive: true,
@@ -538,6 +559,7 @@ export async function syncNode(node, ctx) {
   }
   const depsNow = after.repos.guardian?.workerDeps ?? null
   result.guardian = foldWorkerDeps(result.guardian, depsNow, depsAttempt)
+  result.guardian = foldRootDeps(result.guardian, rootDeps, { check: ctx.check })
   const img = classifyImage(after.image, ctx.local.image.sourceHash)
   const imageState = img.state === 'ok' && rebuilt ? 'rebuilt' : img.state
   const detail = imageDetail ?? img.detail
@@ -604,6 +626,8 @@ export async function poolSync(opts, deps = {}) {
     deps.repoRoot ?? env.KOVO_SYNC_REPO ?? resolve(fileURLToPath(new URL('..', import.meta.url)))
   const guardian = await localRepo(run, guardianRoot, opts.branch)
   const foundryRoot = localFoundryRoot(env, home, guardianRoot)
+  const rootDeps = rootDepsSpec(guardian.root, guardian.sha)
+  if (rootDeps?.skipped) warnings.push(rootDeps.skipped)
   const dataDir = opts.dataDir ?? env.KOVO_DATA_DIR ?? join(home, 'guardian-data')
   const local = {
     guardian,
@@ -611,6 +635,7 @@ export async function poolSync(opts, deps = {}) {
     image: { name: image, sourceHash: await gitSha(run, guardian.root, `${guardian.sha}:worker`) },
     creds: opts.withCreds ? readLocalProfiles(dataDir, { home }) : null,
     cyberEnv: opts.withCreds ? readLocalCyberEnv(env) : null,
+    rootDeps: rootDeps?.skipped ? null : rootDeps,
   }
   const connectSec = DEFAULT_CONNECT_TIMEOUT_SEC
   const sshBase = sshOptions([`ConnectTimeout=${connectSec}`, 'BatchMode=yes'])

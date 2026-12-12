@@ -38,6 +38,7 @@
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
+    "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
     "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
@@ -88,6 +89,7 @@
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
+    "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -483,6 +485,18 @@
       "owner": "c59-w1-k3-resource-rbac-oracle",
       "ticket": "C59-W2-RESOURCE-RBAC-WIRING",
       "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/core/config/index.ts::readModelEnvBootstrapConfig",
+      "owner": "c58-w0-env-model-bootstrap",
+      "ticket": "c58-M5-2-wire-env-model-bootstrap",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/runtime/llm/env-model-bootstrap.ts::resolveInMemoryEnvModelProfile",
+      "owner": "c58-w0-env-model-bootstrap",
+      "ticket": "c58-M5-2-wire-env-model-bootstrap",
+      "expires": "2026-12-25"
     }
   ]
 }

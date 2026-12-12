@@ -4,10 +4,13 @@
  * Every arm's credential headers come from its fact-log wire record (never the script view), so a vault re-login that
  * re-minted the session after the revocation reaches the kernel as a different binding and is rejected there. The
  * distinct-surface `revoked_credential_reuse` mode and every other v8 mode keep the kernel v8 family path.
+ * `revocationKind` is validated against the kernel's closed `REVOCATION_KINDS` before any arm is sealed (an unknown
+ * kind fails closed); a `grant_revoke` / `share_revoke` round also seals its `role:'preGrantControl'` and
+ * `role:'grantEvent'` arms (optional here; the kernel requires them for those kinds).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type { RevocationKind } from '../../kernel/oracles/temporal-revocation.ts'
+import { isRevocationKind, REVOCATION_KINDS } from '../../kernel/oracles/temporal-revocation.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -32,7 +35,9 @@ const ROLES = [
   'anonControl',
   'postRevokeReplay',
 ] as const
-type TemporalRole = (typeof ROLES)[number]
+/** Grant witnesses (pre-grant refusal of the baseline request, the revoker's grant) for `grant_revoke` / `share_revoke`. */
+const GRANT_ROLES = ['preGrantControl', 'grantEvent'] as const
+type TemporalRole = (typeof ROLES)[number] | (typeof GRANT_ROLES)[number]
 
 /** True when a round settles through this shaper: the `temporal_revocation` v8 family in mode `same_surface_reuse`. */
 export function settlesTemporalSameSurface(
@@ -56,14 +61,30 @@ export function settleTemporalSameSurface(
       FACT_LOG_UNBOUND,
       `${MODE} reads credential bindings from the host fact log, which is unbound.`,
     )
+  const kind = effectiveProveArgs(state.bindings)['revocationKind']
+  if (typeof kind !== 'string' || kind.trim() === '') {
+    return reject(
+      'missing_revocation_kind',
+      "Name the revocation the role:'revocationEvent' performs: kovo.bind({ params: { revocationKind: " +
+        `'logout' } }) or --args revocationKind (${REVOCATION_KINDS.join(' | ')}).`,
+    )
+  }
+  const revocationKind = kind.trim()
+  if (!isRevocationKind(revocationKind)) {
+    return reject(
+      'unknown_revocation_kind', // the kernel's own code: never reaches the kernel as an unchecked cast
+      `revocationKind ${JSON.stringify(revocationKind)} is not settleable (fail closed); use one of ` +
+        `${REVOCATION_KINDS.join(' | ')}.`,
+    )
+  }
   const contracts = oracleModeContractsOf(input.oracle, MODE)
   const arms = new Map<TemporalRole, RecordedRoundExchange>()
-  for (const role of ROLES) {
+  for (const role of [...ROLES, ...GRANT_ROLES]) {
     const arm = firstRoleArm(state.exchanges, contracts, role)
     if (arm) arms.set(role, arm)
   }
   const missing = ROLES.filter(r => !arms.has(r))
-  if (missing.length > 0 || new Set(arms.values()).size !== ROLES.length) {
+  if (missing.length > 0 || new Set(arms.values()).size !== arms.size) {
     return reject(
       'missing_temporal_revocation_arms',
       `${MODE} needs 6 distinct exchanges tagged ${ROLES.map(r => `role:'${r}'`).join(', ')}` +
@@ -92,14 +113,6 @@ export function settleTemporalSameSurface(
         'credentials, so the replayed binding cannot be compared with the revoked one.',
     )
   }
-  const kind = effectiveProveArgs(state.bindings)['revocationKind']
-  if (typeof kind !== 'string' || kind.trim() === '') {
-    return reject(
-      'missing_revocation_kind',
-      "Name the revocation the role:'revocationEvent' performs: kovo.bind({ params: { revocationKind: " +
-        "'logout' } }) or --args revocationKind (logout | token_revoke | password_reset).",
-    )
-  }
   const arm = (role: TemporalRole): RecordedRoundExchange => arms.get(role)!
   const sealed = (role: TemporalRole) => sealRoundExchange(core, state, arm(role))
   const baseline = arm('baselineAuthRead')
@@ -107,8 +120,7 @@ export function settleTemporalSameSurface(
     oracle: FAMILY,
     input: {
       mode: MODE,
-      // The kernel validates the kind itself; an unknown kind is its own `unknown_revocation_kind` rejection.
-      revocationKind: kind.trim() as RevocationKind,
+      revocationKind,
       // The baseline exchange's own broker-attested credential (an unattested one recorded nothing: empty fails closed).
       revokedCredentialFingerprint: baseline.credentialFingerprint ?? '',
       baselineAuthRead: sealed('baselineAuthRead'),
@@ -116,6 +128,8 @@ export function settleTemporalSameSurface(
       postRevokeReplay: sealed('postRevokeReplay'),
       anonControl: sealed('anonControl'),
       revocationEffect: { before: sealed('effectBefore'), after: sealed('effectAfter') },
+      preGrantControl: arms.has('preGrantControl') ? sealed('preGrantControl') : null,
+      grantEvent: arms.has('grantEvent') ? sealed('grantEvent') : null,
     },
   })
   const replayPath = normalizePathTemplate(arm('postRevokeReplay').path)
@@ -131,6 +145,6 @@ export function settleTemporalSameSurface(
     oracle: verdict.oracleId,
     mode: verdict.subRule,
     evidence: verdict.evidence,
-    exchangeIds: ROLES.map(r => arm(r).exchangeId),
+    exchangeIds: [...arms.values()].map(a => a.exchangeId),
   })
 }

@@ -80,6 +80,52 @@ const LLM_RUNTIME_DESCRIPTORS = Object.fromEntries(
   ]),
 ) as { readonly [K in LlmRuntimeKnob]: ConfigKeyDescriptor }
 
+/**
+ * Provider API-key env names for the in-memory per-invocation model bootstrap (C58 M5). Declaration order IS the
+ * provider precedence when several keys are set (`MODEL_ENV_PROVIDER_PRECEDENCE`). Values are secrets: the built
+ * config wraps them in `EnvSecret` so they never serialize or inspect, and nothing here ever writes them to disk.
+ */
+export const MODEL_ENV_BOOTSTRAP_KEYS = Object.freeze({
+  openrouter: 'OPENROUTER_API_KEY',
+  anthropic: 'ANTHROPIC_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  gemini: 'GEMINI_API_KEY',
+} as const)
+
+export type ModelEnvProvider = keyof typeof MODEL_ENV_BOOTSTRAP_KEYS
+
+export const MODEL_ENV_PROVIDER_PRECEDENCE: readonly ModelEnvProvider[] = Object.freeze(
+  Object.keys(MODEL_ENV_BOOTSTRAP_KEYS) as ModelEnvProvider[],
+)
+
+/** Optional model-id override env name for the env bootstrap (also selects env over saved profiles). */
+export const MODEL_OVERRIDE_ENV = 'KOVO_MODEL'
+
+/**
+ * Schema-declared model-profile precedence, highest first (C58 M5-2):
+ *  1. `env_override`  — `KOVO_MODEL` set AND a provider key present: the operator explicitly asked for an env model.
+ *  2. `saved_default` — enabled saved profiles (`kovo model save`) win over ambient CI keys.
+ *  3. `env_bootstrap` — no saved profile: build an in-memory per-invocation profile from the first provider key.
+ */
+const MODEL_PROFILE_PRECEDENCE = Object.freeze([
+  'env_override',
+  'saved_default',
+  'env_bootstrap',
+] as const)
+
+export type ModelProfilePrecedence = (typeof MODEL_PROFILE_PRECEDENCE)[number]
+
+const MODEL_ENV_DESCRIPTORS = Object.fromEntries(
+  Object.entries(MODEL_ENV_BOOTSTRAP_KEYS).map(([provider, env]) => [
+    `${provider}ApiKey`,
+    {
+      env,
+      kind: 'safety',
+      summary: `\`${provider}\` API key for the in-memory per-invocation model bootstrap (never persisted).`,
+    },
+  ]),
+) as { readonly [K in ModelEnvProvider as `${K}ApiKey`]: ConfigKeyDescriptor }
+
 /** Declarative registry of every host env key this layer owns (`buildKovoConfig` + budget resolvers). */
 export const KOVO_CONFIG_KEYS = Object.freeze({
   allowLocalLab: {
@@ -132,6 +178,13 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
   },
   ...TARGET_LOAD_DESCRIPTORS,
   ...LLM_RUNTIME_DESCRIPTORS,
+  ...MODEL_ENV_DESCRIPTORS,
+  modelOverride: {
+    env: MODEL_OVERRIDE_ENV,
+    kind: 'operational',
+    summary:
+      'Model id for the env model bootstrap; with a provider key set it takes precedence over saved profiles.',
+  },
   llmTurnTimeoutMs: {
     env: 'KOVO_LLM_TURN_TIMEOUT_MS',
     kind: 'operational',
@@ -188,6 +241,45 @@ export interface EngineRunConfig {
   readonly llmCassettePlaybackPath: string
   /** Trimmed record path, or `''` when unset OR when playback is active (playback wins). */
   readonly llmCassetteRecordPath: string
+}
+
+/**
+ * A secret env value that never leaks through `JSON.stringify`, `String()`, template literals, or `util.inspect`.
+ * Only `reveal()` returns the raw value, so a caller must ask for it explicitly at the single use site.
+ */
+export class EnvSecret {
+  readonly #value: string
+  constructor(value: string) {
+    this.#value = value
+    Object.freeze(this)
+  }
+  reveal(): string {
+    return this.#value
+  }
+  toJSON(): string {
+    return '[redacted]'
+  }
+  toString(): string {
+    return '[redacted]'
+  }
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return 'EnvSecret [redacted]'
+  }
+}
+
+/** One present provider key, in `MODEL_ENV_PROVIDER_PRECEDENCE` order. */
+export interface ModelEnvProviderKey {
+  readonly provider: ModelEnvProvider
+  readonly envKey: (typeof MODEL_ENV_BOOTSTRAP_KEYS)[ModelEnvProvider]
+  readonly key: EnvSecret
+}
+
+/** Env model-bootstrap slice (C58 M5); read through `readModelEnvBootstrapConfig()` in `index.ts`. */
+export interface ModelEnvBootstrapConfig {
+  /** Provider keys that are set to a non-blank value, highest precedence first. */
+  readonly providerKeys: readonly ModelEnvProviderKey[]
+  /** Trimmed `KOVO_MODEL`, `null` when unset/blank. */
+  readonly modelOverride: string | null
 }
 
 // ---------------------------------------------------------------------------
@@ -271,5 +363,19 @@ export function buildKovoConfig(env: ConfigEnv): Readonly<KovoConfig> {
   return Object.freeze({
     safety: buildSafetyConfig(env),
     operational: Object.freeze({ targetLoad: buildTargetLoadOverrides(env) }),
+  })
+}
+
+/** Parse only the env model-bootstrap slice. Secrets stay wrapped in `EnvSecret`; nothing is persisted. */
+export function buildModelEnvBootstrapConfig(env: ConfigEnv): Readonly<ModelEnvBootstrapConfig> {
+  const providerKeys: ModelEnvProviderKey[] = []
+  for (const provider of MODEL_ENV_PROVIDER_PRECEDENCE) {
+    const envKey = MODEL_ENV_BOOTSTRAP_KEYS[provider]
+    const raw = env[envKey]?.trim()
+    if (raw) providerKeys.push(Object.freeze({ provider, envKey, key: new EnvSecret(raw) }))
+  }
+  return Object.freeze({
+    providerKeys: Object.freeze(providerKeys),
+    modelOverride: env[KOVO_CONFIG_KEYS.modelOverride.env]?.trim() || null,
   })
 }

@@ -13,7 +13,7 @@
  *     attests directory snapshots. The snapshot before the control is empty, and so is the one after the benign
  *     upload/extract control, whose request never carries the nonce. After the variant (same origin, method and route) a
  *     new entry appears whose content SHA-256 equals SHA-256(nonce). Order: mint < before < control < afterControl < variant
- *     < afterProbe.
+ *     < afterProbe. After the mint the round sends nothing else but exact replicas of the variant request.
  *
  * Sentinels and snapshots are host attestations: frozen data sealed with a module-private digest. Spread / JSON / mutated
  * copies never validate. Exchanges are sealed Plane-1 `WitnessedWireExchange`s.
@@ -99,6 +99,8 @@ export interface FileBoundaryWriteInput {
   readonly snapshotAfterControl: FileBoundaryDirSnapshotSpec
   readonly variant: WitnessedWireExchange
   readonly snapshotAfterProbe: FileBoundaryDirSnapshotSpec
+  /** BH98: every other exchange the round recorded; after the mint, only exact replicas of the variant request. */
+  readonly roundExchanges: readonly WitnessedWireExchange[]
 }
 /** Host-minted archive-entry canary (`kovo.mint('archiveEntryCanary')`); sealed like the sentinel. */
 export interface FileBoundaryArchiveCanarySpec {
@@ -169,6 +171,7 @@ export type FileBoundaryReasonCode =
   | 'archive_control_invalid_zip'
   | 'archive_uploaded_echo'
   | 'archive_self_download'
+  | 'foreign_activity_in_window'
 
 export interface FileBoundaryVerdict {
   readonly confirmed: boolean
@@ -541,6 +544,8 @@ const REASONS: Readonly<Record<FileBoundaryReasonCode, string>> = Object.freeze(
     'a request plane carries archive bytes, so the client may have built the archive',
   archive_self_download:
     'the downloader is not distinct from the uploader, or named the entry itself',
+  foreign_activity_in_window:
+    "another operation acted in the variant's write window or carried the nonce, so the write is unattributed",
 })
 
 type Evidence = Record<string, unknown>
@@ -643,6 +648,12 @@ const readbackProbes = (value: string): FileBoundaryReadbackProbes => {
   }
 }
 
+/** Request headers minus the broker-stamped trace id (the only header an exact replica may change). */
+const replicaHeaders = (e: WitnessedWireExchange): string =>
+  JSON.stringify(
+    [...wireHeaderValues(e.requestHeaders).values].filter(([k]) => k !== 'x-kovo-trace-id'),
+  )
+
 /** Wire arm as a host-recorded request (multi-valued headers joined) for the shared operation binding. */
 const recorded = (e: WitnessedWireExchange): RecordedRequest => ({
   origin: e.origin,
@@ -667,9 +678,11 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
   if (snaps.some(x => x.entries.length > MAX_SNAPSHOT_ENTRIES))
     return verdict(mode, 'snapshot_unattested', { detail: 'entries_over_cap' })
   const { benignControl: c, variant: v } = i
+  if (!Array.isArray(i.roundExchanges)) return verdict(mode, 'malformed_input')
   const exErr = witnessedExchangesError([
     [c, 'benign_control'],
     [v, 'variant'],
+    ...i.roundExchanges.map((x, n) => [x, `round_${n}`] as const),
   ])
   if (exErr) return verdict(mode, 'exchange_unattested', { detail: exErr })
   if (new Set([s, c, v].map(e => normalizeWireOrigin(e.origin))).size !== 1)
@@ -696,6 +709,22 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
     return verdict(mode, 'variant_identical_to_control')
   if (!requestRecorded(c)) return verdict(mode, 'request_unrecorded', { seq: c.seq })
   if (requestCarries(c, sentinelForms(s.value))) return verdict(mode, 'nonce_in_control_request')
+  // BH98: the readback binds to the variant request: after the mint, every other round exchange must be its exact
+  // replica (every header but the broker trace id, credentials included). Never a text screen: seq is completion-ordered
+  // and a foreign request can carry the nonce or name the sentinel dir in any encoding.
+  const foreign = i.roundExchanges.find(
+    x =>
+      x.seq >= s.mintedSeq &&
+      !(
+        requestRecorded(x) &&
+        exchangeSurface(x) === exchangeSurface(v) &&
+        x.requestBody === v.requestBody &&
+        binding(x) === binding(v) &&
+        replicaHeaders(x) === replicaHeaders(v) &&
+        bindEvidence([operationRequirement(recorded(v), recorded(x))]).bound
+      ),
+  )
+  if (foreign) return verdict(mode, 'foreign_activity_in_window', { seq: foreign.seq })
   if (before.entries.length !== 0)
     return verdict(mode, 'sentinel_dir_not_empty', { entries: before.entries.length })
   if (afterCtl.entries.length !== 0)

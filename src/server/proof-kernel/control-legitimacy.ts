@@ -30,6 +30,11 @@ import {
   swapsQueryObjectId,
 } from './reflection.ts'
 import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
+import {
+  addressedObjectId,
+  bodyTargetsOnlyObject,
+  isCollectionLevelRoute,
+} from './control-object-address.ts'
 
 export interface ControlLegitimacyExchange {
   readonly id: string
@@ -114,6 +119,16 @@ function normalizedAuthHandle(handle: string | null | undefined): string | null 
   return !trimmed || /^(?:anonymous|anon|unauthenticated|none|public)$/.test(trimmed)
     ? null
     : trimmed
+}
+
+/** Both arms ran as one principal: the same normalized persona handle and the same host session jar. */
+function isSamePrincipal(a: ControlLegitimacyExchange, b: ControlLegitimacyExchange): boolean {
+  const session = (e: ControlLegitimacyExchange) =>
+    e.sessionId ?? e.wireCredentialProvenance?.session ?? null
+  return (
+    normalizedAuthHandle(a.actorHandle) === normalizedAuthHandle(b.actorHandle) &&
+    session(a) === session(b)
+  )
 }
 
 function authRoleRank(role: string | null | undefined): number {
@@ -871,15 +886,21 @@ function checkControlContractParity(
       contract.role === 'denied_unauthenticated' ? normalizeRoutePath : normalizeRouteTemplate
     const ctlRoute = normR(ctlRouteRaw),
       prbRoute = normR(prbRouteRaw)
-    const isSameCollectionBatch =
+    // A collection-level mutation binds a denied single-object read of the same principal only by the verbatim id.
+    const deniedObjectId = addressedObjectId(control.pathAndQuery ?? control.route)
+    const isSameObjectBulkMutation =
       isLegitDeniedReadForMutatingProbe &&
-      ctlRoute.endsWith('/:id') &&
-      ctlRoute.length > 5 &&
-      prbRoute.startsWith(`${ctlRoute.slice(0, -4)}/`) &&
-      /^\/(?:batch|bulk)$/.test(prbRoute.slice(ctlRoute.length - 4))
+      deniedObjectId !== null &&
+      isSamePrincipal(control, probe) &&
+      isCollectionLevelRoute(ctlRoute, prbRoute) &&
+      bodyTargetsOnlyObject(
+        probe.requestJson,
+        deniedObjectId,
+        allowed.has('request_payload') ? 'allowed' : 'forbidden',
+      )
     const routeMatches =
       ctlRoute === prbRoute ||
-      isSameCollectionBatch ||
+      isSameObjectBulkMutation ||
       (isLegitDeniedReadForMutatingProbe &&
         ctlRoute.length > 1 &&
         prbRoute.startsWith(`${ctlRoute}/`))

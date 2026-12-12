@@ -211,7 +211,7 @@ function branchProgressed(repo: string, stream: string, head: string): boolean {
 }
 
 /** The per-id dispatch log is append-only across attempts: one attempt owns only the bytes past its spawn offset. */
-interface AttemptLog {
+export interface AttemptLog {
   file: string
   offset: number
 }
@@ -228,8 +228,9 @@ function logTail(log: AttemptLog): string {
   return oneLine(redact(text.slice(-MAX_DISPATCH_LOG_TAIL_CHARS))) || '(empty dispatch log)'
 }
 
-/** Resolve once THIS attempt's dispatcher printed its start marker / exited 0 (ok), or failed / timed out. */
-function awaitStart(
+/** Resolve once THIS attempt's dispatcher printed its start marker / exited 0 (ok), or failed / timed out.
+ * Shared with the flaky-test fix dispatch (scripts/lib/flaky-test-dispatch.mts). */
+export function awaitStart(
   child: ChildProcess,
   attempt: AttemptLog,
   { timeoutMs, pollMs }: { timeoutMs: number; pollMs: number },

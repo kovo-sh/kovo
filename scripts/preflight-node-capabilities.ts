@@ -23,6 +23,10 @@
  *   E worker deps — `worker/node_modules/just-bash` must exist in this checkout (`worker/bridge.ts` imports it; a
  *               synced node without it fails `tsc` with TS2307). Failure: WORKER_DEPS_MISSING, remediation
  *               `npm run worker:install`.
+ *   F root deps (advisory) — `scripts/lib/pool-sync-deps.mts` parity of root `node_modules` with this checkout's
+ *               `package-lock.json`: SHA-256 stamp `node_modules/.kovo-pool-join-lock.sha256` plus every declared
+ *               root package installed. Reports `pass` or `drift` (+ reason / missing packages); drift never gates
+ *               the exit code (kovo-pool-sync repairs it). An unreadable lockfile / package.json: ROOT_DEPS_UNVERIFIED.
  *
  * Usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser]
  *          [--playwright-exec <path>] [--shared-check-dir <dir>]
@@ -103,13 +107,17 @@ type FailCode =
   | 'PLAYWRIGHT_LAUNCH_FAILED'
   | 'WORKER_IMAGE_MISSING'
   | 'WORKER_DEPS_MISSING'
+  | 'ROOT_DEPS_UNVERIFIED'
 type Check =
   | ({ readonly status: 'pass' } & Readonly<Record<string, unknown>>)
   | ({ readonly status: 'fail'; readonly code: FailCode; readonly detail: string } & Readonly<
       Record<string, unknown>
     >)
   | { readonly status: 'skipped'; readonly reason: string }
-type CheckName = 'shared' | 'scratch' | 'browser' | 'node' | 'workerDeps'
+  | ({ readonly status: 'drift'; readonly reason: string; readonly detail: string } & Readonly<
+      Record<string, unknown>
+    >)
+type CheckName = 'shared' | 'scratch' | 'browser' | 'node' | 'workerDeps' | 'rootDeps'
 interface Ctx extends Options {
   readonly tmpRoot: string
   readonly image: string
@@ -436,6 +444,33 @@ function checkWorkerDeps(): Check {
   )
 }
 
+/** Advisory root `node_modules` parity (never gates the exit code; kovo-pool-sync / `npm ci` repair drift). */
+async function checkRootDeps(): Promise<Check> {
+  // Lazy import: a checkout (or fixture) without the helper skips this advisory check, naming why; others still run.
+  const helper = './lib/pool-sync-deps.mts'
+  if (!existsSync(join(import.meta.dirname, helper)))
+    return skipped(`${helper} absent in this checkout`)
+  const deps = await import('./lib/pool-sync-deps.mts')
+  const requiredSentinels = deps.declaredRootPackages(CHECKOUT_ROOT)
+  const parity = deps.checkRootDepsParity({
+    repoDir: CHECKOUT_ROOT,
+    expectedHash: null,
+    requiredSentinels,
+  })
+  if (parity.status === 'pass') return pass({ hash: parity.hash, sentinels: parity.sentinels })
+  const missing = parity.missing.length ? ` (missing: ${parity.missing.join(', ')})` : ''
+  const fix = deps.isRepairableDrift(parity.reason)
+    ? 'remediation: node scripts/kovo-pool-sync.mjs (pool nodes) or npm ci --ignore-scripts'
+    : 'remediation: sync the checkout (lockfile drift)'
+  return {
+    status: 'drift',
+    reason: parity.reason,
+    detail: `${parity.reason}${missing} in ${CHECKOUT_ROOT}; ${fix}`,
+    hash: parity.hash,
+    missing: parity.missing,
+  }
+}
+
 /** A check that throws fails closed under its own code (never an uncaught crash, never a silent pass). */
 const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   shared: 'SHARED_MOUNT_UNREADABLE',
@@ -443,6 +478,7 @@ const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   browser: 'PLAYWRIGHT_LAUNCH_FAILED',
   node: 'WORKER_IMAGE_MISSING',
   workerDeps: 'WORKER_DEPS_MISSING',
+  rootDeps: 'ROOT_DEPS_UNVERIFIED',
 }
 async function guarded(name: CheckName, fn: () => Check | Promise<Check>): Promise<Check> {
   try {
@@ -503,6 +539,7 @@ async function main(argv: readonly string[]): Promise<number> {
     : skipped('--no-browser')
   checks.node = await guarded('node', () => checkNode(ctx))
   checks.workerDeps = await guarded('workerDeps', checkWorkerDeps)
+  checks.rootDeps = await guarded('rootDeps', checkRootDeps)
   const codes = Object.values(checks).flatMap(c => (c.status === 'fail' ? [c.code] : []))
   const ok = codes.length === 0
   const report = {
@@ -521,7 +558,9 @@ async function main(argv: readonly string[]): Promise<number> {
           ? ` ${c.code}: ${c.detail}`
           : c.status === 'skipped'
             ? ` (${c.reason})`
-            : ''
+            : c.status === 'drift'
+              ? ` ${c.detail}`
+              : ''
       process.stdout.write(`preflight-node-capabilities: ${name} ${c.status.toUpperCase()}${why}\n`)
     }
     if (cleanupError)

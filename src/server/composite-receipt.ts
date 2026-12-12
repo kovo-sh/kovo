@@ -65,6 +65,9 @@ import {
   sha256Hex,
   signHostRecord,
   verifyDerivedCryptoBindingWitness,
+  edgeTargetEntries,
+  derivedCryptoEdgeTargets,
+  receiptTerminalExchange,
   verifyHostRecordSignature,
   verifyStateTransitionWitness,
   isAnonEquivalentEntry,
@@ -1305,10 +1308,7 @@ function verifyValueBinding(
           sealRec.emittedCapabilities?.includes(edge.capabilityHandle!)
         ? allOut.filter(o => o.capabilities.has(edge.capabilityHandle!))
         : directOut
-  const reqs = toHop.exchangeIds
-    .filter(id => !edge.targetExchangeId || id === edge.targetExchangeId)
-    .map(id => idx.entriesById.get(id)!)
-    .filter(r => isExecArm(r, isTermTo) && !isCtrlArm(r))
+  const reqs = edgeTargetEntries(toHop, idx.entriesById, isTermTo, edge.targetExchangeId)
   if (outputs.length === 0)
     return edgeFail(base, `fromHop "${fromHop.hopId}" has no timestamped host outputs.`)
   if (reqs.length === 0)
@@ -1554,11 +1554,11 @@ function verifyCausalEdge(
   knownCaps: StrSet,
   dagMintedDigests: StrSet,
   capIdx: CapOriginIndex,
-  termHopId: string,
+  receipt: CompositeProofReceipt,
   alias: AliasResolver,
   signingKey?: string,
 ): VerifiedEdgeResult {
-  const isTermTo = toHop.hopId === termHopId
+  const isTermTo = toHop.hopId === receipt.terminalImpact.terminalHopId
   if (edge.kind === 'value_binding')
     return verifyValueBinding(base, edge, fromHop, toHop, idx, capIdx, dagMintedDigests, isTermTo)
   if (edge.kind === 'derived_crypto_binding') {
@@ -1567,7 +1567,7 @@ function verifyCausalEdge(
       fromHop.hopId,
       toHop.hopId,
       collectHopOutputs(fromHop, idx).filter(o => o.capabilities.has(edge.sourceCapabilityId)),
-      toHop.exchangeIds.map(id => idx.entriesById.get(id)!),
+      derivedCryptoEdgeTargets(receipt, toHop, idx.entriesById, isTermTo),
     )
     return w.ok ? edgeOk(base, w.reason, w.evidence) : edgeFail(base, w.reason)
   }
@@ -1576,7 +1576,7 @@ function verifyCausalEdge(
       edge,
       fromHop,
       toHop,
-      termHopId,
+      termHopId: receipt.terminalImpact.terminalHopId,
       entriesById: idx.entriesById,
       dagDerivedCaps: knownCaps,
       actorOf,
@@ -1608,12 +1608,7 @@ function buildReceiptCtx(
     exMap = idx.entriesById
   const termHop = dag.hopsById.get(ti.terminalHopId)!,
     exOf = (id: string) => exMap.get(id)
-  const termEx = ti.terminalExchangeId
-    ? exOf(ti.terminalExchangeId)
-    : [...termHop.exchangeIds]
-        .reverse()
-        .map(id => exOf(id)!)
-        .find(e => e.step.arm === 'probe' && isSuccProbe(e))
+  const termEx = receiptTerminalExchange(ti, termHop, exMap)
   const chainIds = r.hops.flatMap(h => h.exchangeIds),
     chainExs = chainIds.map(id => exOf(id)!).filter(Boolean)
   const termHopSet = new Set(termHop.exchangeIds)
@@ -3752,7 +3747,7 @@ export function verifyCompositeReceipt(
         knownCaps,
         dagMintedDigests,
         capIdx,
-        receipt.terminalImpact.terminalHopId,
+        receipt,
         alias,
         options.signingKey,
       )

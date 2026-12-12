@@ -10,12 +10,15 @@
  *     naming none of its rows (settlement forwards only a registered mode to the kernel) is never `dry_run_ready`;
  *   - arm-method mismatch (route settlements whose kernel compares arm methods, e.g. `file_boundary`): two registry
  *     arms of the mode tagged literally on requests whose HTTP methods are statically known and differ, which the
- *     kernel rejects fail-closed as `arm_method_mismatch` before reading any response.
+ *     kernel rejects fail-closed as `arm_method_mismatch` before reading any response;
+ *   - unknown `revocationKind`: a `temporal_revocation` call whose `--args` or literal `revocationKind: '<kind>'`
+ *     names a kind outside the kernel's closed `REVOCATION_KINDS` (`unknown_revocation_kind`, fail closed).
  *
  * Static only (script text facts), never a verdict: a gap only names a call the kernel cannot confirm.
  */
 import ts from 'typescript'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { isRevocationKind, REVOCATION_KINDS } from '../../kernel/oracles/temporal-revocation.ts'
 import type { V8OracleFamilyId } from '../../oracle-spec.ts'
 import {
   type OracleModeSpec,
@@ -193,17 +196,48 @@ function armMethodGaps(input: Pick<ProofScriptInput, 'oracle' | 'mode' | 'script
   ]
 }
 
+/** `temporal_revocation` `revocationKind` values (`--args` + script literals) outside the kernel's closed kind set. */
+function unknownRevocationKindGaps(
+  input: Pick<ProofScriptInput, 'oracle' | 'script' | 'args'>,
+): string[] {
+  if (v8FamilySpecOf(input.oracle)?.canonicalName !== 'temporal_revocation') return []
+  const kinds: unknown[] = Object.hasOwn(input.args ?? {}, 'revocationKind')
+    ? [input.args!['revocationKind']]
+    : []
+  const sf = ts.createSourceFile('prove.ts', input.script, ts.ScriptTarget.Latest, true)
+  const visit = (n: ts.Node): void => {
+    if (
+      ts.isPropertyAssignment(n) &&
+      (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) &&
+      n.name.text === 'revocationKind' &&
+      ts.isStringLiteralLike(n.initializer)
+    )
+      kinds.push(n.initializer.text)
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  const bad = kinds.filter(k => !isRevocationKind(typeof k === 'string' ? k.trim() : k))
+  if (bad.length === 0) return []
+  return [
+    `settlement gap: unknown_revocation_kind — revocationKind ${bad.map(k => JSON.stringify(k)).join(', ')} is ` +
+      `not a kind the kernel settles (fail closed). Fix: revocationKind one of ${REVOCATION_KINDS.join(' | ')}, ` +
+      'then re-run --dry-run.',
+  ]
+}
+
 /**
  * The settlement gap lines of a `--dry-run` call (`[]` = none provable): v8 family composite-only / uncheckable /
- * control-less calls and same-method-arm route arm mismatches. `roleTags` = the script's literal `role` tags; a
+ * control-less calls, same-method-arm route arm mismatches and unknown revocation kinds. `roleTags` = the script's literal `role` tags; a
  * dynamic role tag never stands in for the denied control (the host cannot see it statically).
  */
 export function v8DryRunSettlementGaps(
-  input: Pick<ProofScriptInput, 'oracle' | 'mode' | 'script'>,
+  input: Pick<ProofScriptInput, 'oracle' | 'mode' | 'script' | 'args'>,
   roleTags: ReadonlySet<string>,
 ): readonly string[] {
   const armGaps = armMethodGaps(input)
   if (armGaps.length > 0) return armGaps
+  const kindGaps = unknownRevocationKindGaps(input)
+  if (kindGaps.length > 0) return kindGaps
   if (isCompositeOnly(input.oracle)) return [compositeOnlyGap(input.oracle, '--prove')]
   const spec = v8FamilySpecOf(input.oracle)
   if (spec === null) return []

@@ -1,0 +1,115 @@
+/**
+ * Remote placement of the MAIN_RED / FLAKY base re-run (FLAKY-TESTS rule a): the failing files re-run on a pool
+ * node (`pool-scheduler.mjs` runRemoteJob: base SHA bundled + checked out in a remote worktree) through the base's
+ * own scoped runner, so red confirmation never competes with the local merge gate for CPU.
+ *
+ * The remote command prints `KOVO_BASE_RERUN_EXIT=<rc>` after the scoped runner and always exits 0, so a test
+ * failure (runner rc 1) is told apart from a killed / timed-out run (no sentinel, or rc 124/137 from `timeout`):
+ * only a completed run is conclusive. No eligible pool node / an unreachable one (exit 75) falls back to the local
+ * worktree re-run (`rerunTestsOnBase`); every other remote fault is inconclusive (never memoized, never blame).
+ */
+import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
+import {
+  type BaseRerun,
+  type RerunOnBase,
+  onlyFiles,
+  reproducedFailures,
+} from './merge-batch-main-red.mts'
+import { shellQuote } from './pool-remote-run.mts'
+
+export const BASE_RERUN_SENTINEL = 'KOVO_BASE_RERUN_EXIT='
+const UNREACHABLE_EXIT = 75
+const KILLED_RCS = new Set([124, 137, 143])
+
+export interface RemoteJobResult {
+  readonly ok: boolean
+  readonly exitCode: number
+  readonly reason?: string
+  readonly error?: string
+}
+export type RunRemoteJob = (req: {
+  readonly host: string
+  readonly cmd: string
+  readonly repoDir: string
+  readonly baseRef: string
+  readonly jobName: string
+  readonly jobKind: string
+  readonly stdout: { write(chunk: string | Uint8Array): unknown }
+  readonly stderr: { write(chunk: string | Uint8Array): unknown }
+}) => Promise<RemoteJobResult>
+
+/** The remote shell command: wall-capped scoped runner, then the completion sentinel. Pure. */
+export function remoteRerunCmd(files: readonly string[]): string {
+  const wallSec = (files.length + 1) * SCOPED_FILE_TIMEOUT_SEC
+  const runner = `timeout -s KILL ${wallSec} bash scripts/run-fast-tests.sh --files ${shellQuote(files.join(','))} 2>&1`
+  return `${runner}; echo "${BASE_RERUN_SENTINEL}$?"; exit 0`
+}
+
+/** Parse one remote re-run's captured output into a conclusive / inconclusive BaseRerun. Pure. */
+export function parseRemoteRerun(out: string, files: readonly string[], host: string): BaseRerun {
+  const m = new RegExp(`^${BASE_RERUN_SENTINEL}(\\d+)$`, 'm').exec(out)
+  if (!m)
+    return {
+      ok: false,
+      failedCases: {},
+      error: `remote re-run @${host} ended without a completion sentinel`,
+    }
+  const rc = Number(m[1])
+  if (KILLED_RCS.has(rc))
+    return { ok: false, failedCases: {}, error: `remote re-run @${host} killed (rc=${rc})` }
+  return { ok: true, failedCases: onlyFiles(reproducedFailures(out), files), error: '' }
+}
+
+export function makeRemoteRerunOnBase(deps: {
+  /** Pool hosts for the re-run (first non-`local` wins); null / none = local re-run. */
+  readonly pickHosts: () => Promise<readonly string[] | null>
+  readonly runRemoteJob: RunRemoteJob
+  readonly local: RerunOnBase
+  readonly exists: (repo: string, baseSha: string, file: string) => boolean
+  readonly say: (line: string) => void
+}): RerunOnBase {
+  return async req => {
+    const host = (await deps.pickHosts())?.find(h => h !== 'local') ?? null
+    if (!host) return deps.local(req)
+    // A file absent on base (added by the batch) can never reproduce there.
+    const present = req.files.filter(f => deps.exists(req.repo, req.baseSha, f))
+    if (!present.length) return { ok: true, failedCases: {}, error: '' }
+    const chunks: string[] = []
+    const sink = {
+      write: (c: string | Uint8Array) =>
+        chunks.push(typeof c === 'string' ? c : Buffer.from(c).toString('utf8')),
+    }
+    let res: RemoteJobResult
+    try {
+      res = await deps.runRemoteJob({
+        host,
+        cmd: remoteRerunCmd(present),
+        repoDir: req.repo,
+        baseRef: req.baseSha,
+        jobName: `base-rerun-${req.baseSha.slice(0, 8)}`,
+        jobKind: 'merge-gate',
+        stdout: sink,
+        stderr: sink,
+      })
+    } catch (err) {
+      return {
+        ok: false,
+        failedCases: {},
+        error: `remote re-run @${host}: ${(err as Error)?.message ?? err}`,
+      }
+    }
+    if (res.exitCode === UNREACHABLE_EXIT) {
+      deps.say(
+        `merge-batch: base re-run host ${host} unreachable (${res.reason ?? res.error ?? 'exit 75'}); re-running locally`,
+      )
+      return deps.local(req)
+    }
+    if (!res.ok)
+      return {
+        ok: false,
+        failedCases: {},
+        error: `remote re-run @${host} ${res.reason ?? 'failed'}: ${res.error ?? ''}`,
+      }
+    return parseRemoteRerun(chunks.join(''), present, host)
+  }
+}

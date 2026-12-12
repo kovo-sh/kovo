@@ -49,7 +49,8 @@ interface Exchange {
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
-  consumedCapabilities?: string[]; actorCapability?: string
+  consumedCapabilities?: string[]; actorCapability?: string; cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
+  replayAttempt?: HostTranscriptEntry['replayAttempt']
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
   /** Broker-observed wire credential provenance (H-14) the host would sign onto this exchange. */
   wireCredentialProvenance?: WireCredentialProvenance
@@ -141,6 +142,8 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       actorRoleLabel: ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (p?.roleLabel ?? null), cleanSession: true,
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
+      ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
+      ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
   })
@@ -743,6 +746,38 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c26-fp-org-audience-broader-than-tenant': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
   'c26-fp-degraded-credential-outsider-decoy': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_stale_credential', 'attacker_stripped_credential'],
+  },
+  // BH111: post-probe owner delete / privatize voids the outsider denial that would strip the C26 server default.
+  'bh111-fp-tenancy-server-default-post-probe-delete-outsider-denial': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  'bh111-fp-tenancy-server-default-post-probe-privatize-outsider-denial': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 review: a third-tenant async job naming the object only by body id (202) voids the later outsider denial.
+  'bh111-r305-fp-tenancy-server-default-third-tenant-body-id-mutation': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 review: deep anchor id (depth 9) behind a shallow decoy token never confirms (binder rejects first today).
+  'bh111-r305-fp-tenancy-server-default-deep-id-shallow-decoy': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 delta review: literal `+` id behind a shallow decoy; any committed mutation in the window voids the control.
+  'bh111-r305b-fp-tenancy-server-default-plus-id-shallow-decoy': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 delta re-review: a third-tenant job naming the object only by its sibling uuid voids the later outsider denial.
+  'bh111-r305c-fp-tenancy-server-default-sibling-uuid-alias-mutation': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 final review: a pre-probe outsider 404 between an owner archive-by-uuid and restore-by-uuid never credits.
+  'bh111-r305d-fp-tenancy-server-default-pre-probe-control-alias-archive-restore': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+  },
+  // R3-05 independent review: an archive job straddling the probe (lower completion seq) still voids the later control.
+  'bh111-r305e-fp-tenancy-server-default-completion-order-straddle-archive': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'],
+    hostOrder: { setup: [1, 2], prb: [3, 6], owner_archive_job: [4, 5], outsider_same_object: [7, 8], anon_same_object: [9, 10] },
   },
   // C26 caller-relation role default (`link_role`): live-control-gated bypass; each pin drops one gate conjunct.
   'c26-fp-link-role-default-reach-public': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
