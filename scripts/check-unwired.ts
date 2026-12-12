@@ -9,6 +9,9 @@
  *   2. Unwired / test-only value export ratchet over `src/server/**`:
  *      - Finds declared value exports in `src/server/**` with zero external non-test callers
  *        (resolving direct imports and transitive re-exports across `src/`, `scripts/`, `worker/`).
+ *      - Orphan-chain closure: imports made by a `src/server/**` module with no production consumer of its own
+ *        (and not side-effect / dynamically loaded) never wire their targets, so baselining an orphan entry
+ *        point cannot hide the primitives reachable only through it.
  *      - Drops own-module-only noise (`usedInternallyInModule: true`, i.e. exports called internally
  *        by a production-consumed module) from the unwired metric so only true cross-module dead
  *        primitives are counted.
@@ -62,6 +65,7 @@ import {
 import type { PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 import { createUnwiredParser, type ParsedFileInfo, toRelPosix } from './lib/unwired-parse-cache.ts'
+import { computeLiveProdUsed } from './lib/unwired-prod-use.ts'
 
 export interface KeepUnwiredEntry {
   key: string
@@ -381,69 +385,7 @@ function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>, scopePrefix =
   declaredBySymbol: Map<string, string[]>
   testImportersByKey: Map<string, Set<string>>
 } {
-  // Build reverse index: for every (file, exportName), trace whether any non-test caller uses it,
-  // propagating backward through re-exports (`export { a as b } from './x'`, `export * from './x'`).
-  const prodUsed = new Set<string>() // key: `${file}::${exportName}`
-  const queue: Array<{ file: string; name: string }> = []
-
-  const markProdUsed = (file: string, name: string) => {
-    const key = `${file}::${name}`
-    if (prodUsed.has(key)) return
-    prodUsed.add(key)
-    queue.push({ file, name })
-  }
-
-  const markAllExportsProdUsed = (file: string) => {
-    const info = files.get(file)
-    if (!info) return
-    for (const exp of info.declaredValueExports) markProdUsed(file, exp)
-    for (const exp of info.reexports.keys()) markProdUsed(file, exp)
-    for (const starTarget of info.starReexports) markAllExportsProdUsed(starTarget)
-  }
-
-  // Seed prodUsed from every non-test file's real usages (and entrypoint exports).
-  for (const info of files.values()) {
-    if (info.isTest) continue
-    for (const [localName, imp] of info.namedImports) {
-      if (info.usedIdentifiers.has(localName)) {
-        markProdUsed(imp.from, imp.importedName)
-      }
-    }
-    for (const [nsLocal, target] of info.namespaceImports) {
-      if (info.wholeNamespacesUsed.has(nsLocal)) {
-        markAllExportsProdUsed(target)
-      } else {
-        for (const prop of info.namespaceProps.get(nsLocal) ?? []) {
-          markProdUsed(target, prop)
-        }
-      }
-    }
-    if (info.isEntrypoint) {
-      for (const [exp, target] of info.reexports) {
-        markProdUsed(info.relPath, exp)
-        markProdUsed(target.from, target.importedName)
-      }
-      for (const starTarget of info.starReexports) {
-        markAllExportsProdUsed(starTarget)
-      }
-    }
-  }
-
-  // Propagate backward across re-export chains.
-  while (queue.length > 0) {
-    const { file, name } = queue.shift()!
-    const info = files.get(file)
-    if (!info) continue
-    const reexp = info.reexports.get(name)
-    if (reexp) {
-      markProdUsed(reexp.from, reexp.importedName)
-    }
-    if (!info.declaredValueExports.has(name) && !reexp && info.starReexports.size > 0) {
-      for (const starTarget of info.starReexports) {
-        markProdUsed(starTarget, name)
-      }
-    }
-  }
+  const prodUsed = computeLiveProdUsed(files, scopePrefix)
 
   // Collect test importers (also resolving through re-exports).
   const testImportersByKey = new Map<string, Set<string>>()

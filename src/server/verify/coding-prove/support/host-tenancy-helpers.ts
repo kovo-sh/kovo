@@ -121,6 +121,8 @@ export function seedHostMintLedgerFromGrant(
       if (seen.has(key)) continue
       seen.add(key)
       if (!TENANCY_MUT_CANARY_RE.test(canary) && !HOST_MARKER_RE.test(canary)) {
+        // The vault auto-appends a login persona's own email (`withLoginEmailCanary`): never a seed, never an alarm.
+        if (ident.email !== '' && canary.toLowerCase() === ident.email) continue
         dropped.push({ persona: ident.handle, reason: 'seed_marker_not_host_minted' })
         continue
       }

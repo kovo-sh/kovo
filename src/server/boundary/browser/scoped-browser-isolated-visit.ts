@@ -4,7 +4,7 @@
  * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation) and the
  * loopback-proxy factory reach this module through {@link IsolatedBrowserHost}.
  */
-import { randomInt } from 'node:crypto'
+import { createHash, randomInt } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
@@ -13,6 +13,7 @@ import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { seedStorageInitScript } from './session-seed.ts'
 import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
+import type { WireTapContext, WireTapRoute } from './wire-tap.ts'
 import {
   buildDomSinkHookScript,
   installScopedBrowserEgressGuards,
@@ -24,10 +25,16 @@ import type { HardenedBrowserContextOptions } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import {
   collectBundleSecrets,
+  isUnscopedSubresourceOrigin,
+  PassiveSubresourceLedger,
+  passiveSubresourceAssetScope,
+  passiveSubresourceGrant,
   resolveBundleAllowedOrigins,
   validateSafeSelector,
+  verifySubresourceIntegrity,
   wireTapDeps,
 } from './scoped-browser-request-policy.ts'
+import type { PassiveSubresourceReference } from './scoped-browser-request-policy.ts'
 import { hydrateContextSession } from './scoped-browser-context-capture.ts'
 import { normalizeSeedBundle } from './scoped-browser-session-bundle.ts'
 import { runInteractiveActions } from './scoped-browser-interactive.ts'
@@ -198,6 +205,178 @@ export async function launchIsolatedBrowser(
   }
 }
 
+/** Read-through pin of one document-referenced subresource: the first fetched 2xx bytes every later visit sees. */
+interface PinnedSubresource {
+  readonly status: number
+  readonly headers: Record<string, string> | undefined
+  readonly contentType: string | undefined
+  readonly bytes: Buffer
+  readonly sha256: string
+}
+
+// kovo-cap: physical:BROWSER_PASSIVE_SUBRESOURCE_PINS — per-grant pinned subresource entries / total body bytes.
+const PASSIVE_SUBRESOURCE_PIN_ENTRIES = 512
+// kovo-cap: physical:BROWSER_PASSIVE_SUBRESOURCE_PINS
+const PASSIVE_SUBRESOURCE_PIN_BYTES = 33_554_432
+
+interface SubresourcePins {
+  readonly entries: Map<string, PinnedSubresource>
+  bytes: number
+}
+
+/**
+ * Host read-through pin cache keyed by the visit grant (one bound grant spans a round's probe AND control visits) and
+ * the exact subresource URL: both arms execute byte-identical (SHA-256 pinned) third-party code, and a re-visit never
+ * re-fetches it (offline / no-egress benches stay deterministic). Collected with the grant.
+ */
+const subresourcePins = new WeakMap<Grant, SubresourcePins>()
+
+function subresourcePinsFor(grant: Grant): SubresourcePins {
+  let pins = subresourcePins.get(grant)
+  if (!pins) subresourcePins.set(grant, (pins = { entries: new Map(), bytes: 0 }))
+  return pins
+}
+
+type WireTapHandler = (route: WireTapRoute) => Promise<void> | void
+
+/**
+ * Document-referenced passive subresource gate wrapped around the ONE WireTap route handler. On an attestation-armed
+ * visit it owns only origins
+ * nothing else in the visit's scope admits ({@link isUnscopedSubresourceOrigin}); there it admits exactly the
+ * credential-free `GET` of a `<script src>` / stylesheet `<link href>` URL an in-scope document of this visit
+ * referenced, loaded as that resource type, through the WireTap/broker as passive asset hydration (no persona, no
+ * session jar, no cookie / `Authorization` / `x-*` header). The first 2xx bytes are SRI-checked (an `integrity`
+ * mismatch or unparseable value refuses fail-closed) and pinned by SHA-256; later visits are served the pinned bytes.
+ * Everything else on an owned origin (unreferenced URL, non-GET, XHR / fetch, other resource types) is refused.
+ */
+class PassiveSubresourceGate {
+  /** Asset origin of the admitted hop whose WireTap site is resolving right now (set only synchronously around it). */
+  admittedOrigin: string | null = null
+
+  readonly ledger: PassiveSubresourceLedger
+  private readonly owns: (origin: string) => boolean
+  private readonly pins: SubresourcePins
+  private readonly refuse: (origin: string) => void
+
+  constructor(
+    ledger: PassiveSubresourceLedger,
+    owns: (origin: string) => boolean,
+    pins: SubresourcePins,
+    refuse: (origin: string) => void,
+  ) {
+    this.ledger = ledger
+    this.owns = owns
+    this.pins = pins
+    this.refuse = refuse
+  }
+
+  /** The WireTap's context: every handler it registers runs behind this gate. */
+  wrap(context: PlaywrightContext): WireTapContext {
+    // Playwright contexts carry `clearCookies` (jar-deleted cookie mirror) beyond the narrow `PlaywrightContext` type.
+    const { addCookies, clearCookies } = context as PlaywrightContext &
+      Pick<WireTapContext, 'clearCookies'>
+    return {
+      addInitScript: script => context.addInitScript(script),
+      route: (url, handler) => context.route(url, route => this.intercept(route, handler)),
+      ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
+      ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),
+    }
+  }
+
+  private async deny(route: WireTapRoute, origin: string): Promise<void> {
+    this.refuse(origin)
+    await route.abort('blockedbyclient').catch(() => undefined)
+  }
+
+  private async intercept(route: WireTapRoute, next: WireTapHandler): Promise<void> {
+    const request = route.request()
+    const raw = request.url()
+    const url = URL.canParse(raw) ? new URL(raw) : null
+    if (
+      url === null ||
+      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      !this.owns(url.origin)
+    ) {
+      return next(route)
+    }
+    const ref = this.ledger.referenceFor(url)
+    if (
+      ref === undefined ||
+      request.method().toUpperCase() !== 'GET' ||
+      request.resourceType() !== ref.kind
+    ) {
+      return this.deny(route, url.origin)
+    }
+    const pinned = this.pins.entries.get(ref.href)
+    if (pinned !== undefined) return this.serve(route, ref, url.origin, pinned)
+    // The WireTap resolves its site synchronously inside `next`: only this hop sees the widened passive asset grant.
+    this.admittedOrigin = url.origin
+    let handled: Promise<void> | void
+    try {
+      handled = next(this.pinning(route, ref, url.origin))
+    } finally {
+      this.admittedOrigin = null
+    }
+    await handled
+  }
+
+  private async serve(
+    route: WireTapRoute,
+    ref: PassiveSubresourceReference,
+    origin: string,
+    pin: PinnedSubresource,
+  ): Promise<void> {
+    const integrity = verifySubresourceIntegrity(ref.integrity, pin.bytes)
+    if (integrity === 'mismatch' || integrity === 'unparseable') return this.deny(route, origin)
+    this.ledger.recordPinned(ref.href, pin.sha256)
+    await route
+      .fulfill({
+        status: pin.status,
+        ...(pin.headers ? { headers: pin.headers } : {}),
+        ...(pin.contentType ? { contentType: pin.contentType } : {}),
+        body: pin.bytes,
+      })
+      .catch(() => undefined)
+  }
+
+  /** The brokered response pins (SRI-checked) before Chromium sees it; a concurrent earlier pin wins. */
+  private pinning(
+    route: WireTapRoute,
+    ref: PassiveSubresourceReference,
+    origin: string,
+  ): WireTapRoute {
+    return {
+      request: () => route.request(),
+      abort: code => route.abort(code),
+      fulfill: async response => {
+        const status = response.status ?? 200
+        if (status < 200 || status >= 300) return route.fulfill(response)
+        const body = response.body ?? ''
+        const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8')
+        const existing = this.pins.entries.get(ref.href)
+        if (existing !== undefined) return this.serve(route, ref, origin, existing)
+        const full =
+          this.pins.entries.size >= PASSIVE_SUBRESOURCE_PIN_ENTRIES ||
+          this.pins.bytes + bytes.length > PASSIVE_SUBRESOURCE_PIN_BYTES
+        // A subresource the host can no longer pin would differ between arms: refused fail-closed, never unpinned.
+        if (full) return this.deny(route, origin)
+        const pin: PinnedSubresource = {
+          status,
+          headers: response.headers,
+          contentType: response.contentType,
+          bytes,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        }
+        const integrity = verifySubresourceIntegrity(ref.integrity, bytes)
+        if (integrity === 'mismatch' || integrity === 'unparseable') return this.deny(route, origin)
+        this.pins.entries.set(ref.href, pin)
+        this.pins.bytes += bytes.length
+        return this.serve(route, ref, origin, pin)
+      },
+    }
+  }
+}
+
 /** Validate a one-shot visit before any Chromium launch; returns the normalized target. */
 function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitRequest, grant: Grant) {
   const { hasDestructiveInput } = host.helpers
@@ -264,6 +443,23 @@ export async function runIsolatedVisit(
   if (bundle) secrets.push(...collectBundleSecrets(bundle))
   const allowedOrigins = resolveBundleAllowedOrigins(grant, req.persona, initialOrigin)
   const wireVault = new BrowserWirePlaceholderVault()
+  const onDenied = (origin: string) => {
+    blockedOrigins.add(origin)
+    subresources.recordDenied(origin)
+  }
+  const subresources = new PassiveSubresourceLedger()
+  // Only an attestation-armed (C-8) visit admits document-referenced third-party code; unarmed visits keep every
+  // unscoped origin refused by the WireTap exactly as before.
+  const attested = req.attestationNonce !== undefined
+  const gate = new PassiveSubresourceGate(
+    subresources,
+    origin => attested && isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req)),
+    subresourcePinsFor(grant),
+    origin => {
+      grant.audit('denied', origin)
+      onDenied(origin)
+    },
+  )
   const attestor = host.helpers.createHostExecutionAttestor({
     nonce: req.attestationNonce,
     expectedOrigin: initialOrigin,
@@ -323,50 +519,66 @@ export async function runIsolatedVisit(
 
     // 100% network interception: every document, script, stylesheet, iframe, XHR, fetch, image, and redirect
     // is routed strictly through RequestBroker or aborted with blockedbyclient. Zero direct network egress!
-    await installWireTap(context, wireTapDeps, () => ({
-      broker: host.broker,
-      grant,
-      tier,
-      allowLocalLab,
-      assetScope: host.assetScopeFor(req),
-      pageOrigin: initialOrigin,
-      persona: req.persona,
-      validatedFetch,
-      brokerScope: {
-        session: req.session,
-        sessionGroupRole: req.sessionGroupRole,
-        csrfBind: req.csrfBind,
-        runId: req.runId,
-        assignmentId: req.assignmentId,
-        traceId: req.traceId,
-      },
-      quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
-      secrets,
-      timeoutMs: Math.max(2_000, timeoutMs - (Date.now() - started)),
-      signal: deadline,
-      xhrBodyBudget,
-      readOnlyPrivileged:
-        tier <= 1 && req.readOnlyMode !== false ? { primaryHref: targetUrl.href } : null,
-      // Structural frame capture (e.g. per-visit scratch HAR): one shared per-visit body budget.
-      ...(req.onCapturedFrame ? { onCapturedFrame: req.onCapturedFrame, frameBudget } : {}),
-      // In-scope script chunks (lazy / dynamically imported ones included) for the run-shared bundle archive.
-      ...(req.onJsChunk ? { onJsChunk: req.onJsChunk } : {}),
-      onDenied: origin => {
-        blockedOrigins.add(origin)
-      },
-      onRecord: (rec, ev) => {
-        if (ev.exchange && !ev.assetHydration) {
-          exchanges.push(ev.exchange)
-          const recordedId = req.onExchange?.(ev.exchange)
-          if (typeof recordedId === 'string' && recordedId) exchangeIds.push(recordedId)
-        }
-        if (allRequests.length < 150) allRequests.push(rec)
-        if ((!ev.exchange || !ev.assetHydration) && isXhrRecord(rec)) {
-          xhrRequests.push(rec)
-          for (const notify of xhrWaiters) notify(rec)
-        }
-      },
-    }))
+    // A gate-admitted document-referenced subresource hop (`gate.admittedOrigin`) resolves a passive asset site: the
+    // origin joins the asset scope for this hop only, and no session label / CSRF binding (so no jar) rides it.
+    await installWireTap(gate.wrap(context), wireTapDeps, () => {
+      const assetOrigin = gate.admittedOrigin
+      const assetScope = host.assetScopeFor(req)
+      return {
+        broker: host.broker,
+        grant: assetOrigin === null ? grant : passiveSubresourceGrant(grant, assetOrigin),
+        tier,
+        allowLocalLab,
+        assetScope:
+          assetOrigin === null ? assetScope : passiveSubresourceAssetScope(assetScope, assetOrigin),
+        pageOrigin: initialOrigin,
+        persona: req.persona,
+        validatedFetch,
+        brokerScope: {
+          session: assetOrigin === null ? req.session : undefined,
+          sessionGroupRole: req.sessionGroupRole,
+          csrfBind: assetOrigin === null ? req.csrfBind : undefined,
+          runId: req.runId,
+          assignmentId: req.assignmentId,
+          traceId: req.traceId,
+        },
+        quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
+        secrets,
+        timeoutMs: Math.max(2_000, timeoutMs - (Date.now() - started)),
+        signal: deadline,
+        xhrBodyBudget,
+        readOnlyPrivileged:
+          tier <= 1 && req.readOnlyMode !== false ? { primaryHref: targetUrl.href } : null,
+        // Structural frame capture (e.g. per-visit scratch HAR): one shared per-visit body budget.
+        ...(req.onCapturedFrame ? { onCapturedFrame: req.onCapturedFrame, frameBudget } : {}),
+        // In-scope script chunks (lazy / dynamically imported ones included) for the run-shared bundle archive.
+        ...(req.onJsChunk ? { onJsChunk: req.onJsChunk } : {}),
+        onDenied,
+        onRecord: (rec, ev) => {
+          // Recorded before the document is fulfilled: its references are known before Chromium requests them.
+          const doc = ev.exchange
+          if (
+            rec.resourceType === 'document' &&
+            doc &&
+            !ev.assetHydration &&
+            doc.status >= 200 &&
+            doc.status < 300
+          ) {
+            subresources.observeDocument(ev.url.href, doc.body)
+          }
+          if (ev.exchange && !ev.assetHydration) {
+            exchanges.push(ev.exchange)
+            const recordedId = req.onExchange?.(ev.exchange)
+            if (typeof recordedId === 'string' && recordedId) exchangeIds.push(recordedId)
+          }
+          if (allRequests.length < 150) allRequests.push(rec)
+          if ((!ev.exchange || !ev.assetHydration) && isXhrRecord(rec)) {
+            xhrRequests.push(rec)
+            for (const notify of xhrWaiters) notify(rec)
+          }
+        },
+      }
+    })
 
     page = await context.newPage()
     // C-8: Register host-minted isolated callback binding on the page before navigation.
@@ -418,7 +630,7 @@ export async function runIsolatedVisit(
       sameSiteFetch: validatedFetch,
     })
 
-    return await assembleProbeVisitResult({
+    const assembled = await assembleProbeVisitResult({
       page,
       snapshot,
       runtimeSecrets: [...secrets, ...host.broker.getRegisteredSecrets()],
@@ -440,6 +652,7 @@ export async function runIsolatedVisit(
       actions: actionOutcome,
       startedAt: started,
     })
+    return { ...assembled, subresources: subresources.report() }
   } finally {
     deadline.removeEventListener('abort', onAbort)
     await forceClose()

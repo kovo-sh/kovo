@@ -156,10 +156,9 @@ test('bundle login persona: 24 canaries intact, capture slot resolved, needles r
     assert.ok(needles.has(value), 'resolved header is a needle')
 
   const ledger = seedHostMintLedgerFromGrant(grant)
-  // The appended login email is a canary marker but not a host-minted seed: reported as dropped, never seeded.
-  assert.deepEqual(ledger.dropped, [
-    { persona: 'org_a_owner', reason: 'seed_marker_not_host_minted' },
-  ])
+  // The appended login email is a canary marker but not a host-minted seed: skipped silently, never seeded.
+  assert.deepEqual(ledger.dropped, [])
+  assert.ok(!ledger.mints.some(record => record.canary.toLowerCase() === 'owner@org-a.example'))
   assert.equal(ledger.mints.length, CANARIES.length)
   for (const record of ledger.mints) {
     assert.ok(HOST_MARKER_RE.test(record.canary))

@@ -81,6 +81,7 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
         scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
+        hostOrder: () => ({ sentOrder: null, doneOrder: null }),
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       exchanges,

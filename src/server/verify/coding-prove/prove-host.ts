@@ -84,6 +84,7 @@ import {
   tenantCountOf,
   type OracleCapabilityStatus,
 } from './prove-preflight-linter.ts'
+import { peerPairTenantCountOf } from './prove-peer-tier-topology.ts'
 import {
   fileBoundaryModeCapability,
   fileBoundaryOracleCapability,
@@ -415,6 +416,7 @@ export class CodingProveHost {
       routesOracle: name => this.routesOracle(name),
       oracleCapabilityStatus: (name, mode) => this.oracleCapabilityStatus(name, mode),
       tenantCount: tenantCountOf(this.core.personaMap.values()),
+      peerPairTenantCount: peerPairTenantCountOf(this.core.personaMap.values()),
     })
     if (lint) {
       const { diagnostic: d } = lint

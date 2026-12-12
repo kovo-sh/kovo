@@ -3,7 +3,9 @@
  * the untouched kernel's intra-tenant ladder (`kernel/oracles/intra-tenant-rbac-helpers.ts` `ROLE_RANK`): higher number
  * = more privilege, an undeclared / opaque role ranks `-1` and never orders anything. Parity with the kernel table is
  * pinned by `tests/persona-rank-and-guard-anchor-soundness.test.ts` (core cannot import the kernel). Every host role
- * order (persona order, principal topology) reads THIS table.
+ * order (persona order, principal topology) reads THIS table. Every declared persona `privilege` tier
+ * (`viewer < member < editor < admin < owner`, `domain/persona.ts`) is a canonical role here, so a declared mid-tier
+ * `editor` ranks strictly between `member` and `admin` and never collapses into `member`.
  *
  * Persona order (`createPersonaRankPort`) is SUBTRACTIVE over declared ranks: a declared rank may only VETO a pair, and
  * only host-recorded behavioral evidence (`LiveRoleDenialLedger` same-tenant denial witnesses) ever promotes one. An

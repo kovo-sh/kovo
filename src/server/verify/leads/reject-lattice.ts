@@ -40,6 +40,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   invalid_dynamic_sibling_scope: P,
   invalid_causal_escalation_mode: P,
   unknown_premise_kind: P,
+  // S-N2: a same-tenant probe that missed the equal-rank peer tier (or the peer seed/anchor) never tested the claim.
+  same_tenant_not_cross_tenant: P,
   canary_unminted: U,
   unminted_or_untrusted_canary: U,
   canary_mint_unbound: U,
@@ -50,6 +52,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   oob_unsupported_class: T,
   xss_unsupported_class: T,
   timing_dose_mechanism_unknown: T,
+  // S-N2: a custody / follow-up step sent by a non-attacker persona is outside the oracle's actor model, not a refutation.
+  actor_not_attacker: T,
   unknown_tamper_kind: T,
   tenant_missing: F,
   invalid_tenant_attribution: F,
@@ -80,6 +84,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   missing_same_object_anon_control: F,
   missing_same_operation_anon_control: F,
   missing_same_operation_denied_control: F,
+  // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control.
+  collection_audience_unscoped: F,
   missing_attacker_baseline_control: F,
   missing_before_readback: F,
   missing_publicness_control: F,

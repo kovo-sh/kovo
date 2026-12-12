@@ -151,7 +151,7 @@ describe('structural PHP principal guards', () => {
     assert.equal(rule.language, 'php')
     assert.equal(rule.enclosingSymbol, 'handleGroups')
     const v = verify('modules/groups.php', '@fn-admin-guard', 'GET /modules/groups.php?mode=save')
-    assert.equal(v.verified && v.requiredRole, 'admin', JSON.stringify(v))
+    assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
     const entity = lineOf('modules/profile.php', '@entity-guard')
     assert.ok(
       !model.rules.some(
@@ -170,7 +170,22 @@ describe('structural PHP principal guards', () => {
       'GET /modules/preferences.php?mode=save',
     )
     assert.equal(v.verified, true, JSON.stringify(v))
-    assert.equal(v.verified && v.requiredRole, 'admin')
+    assert.equal(v.verified && v.requiredRole, 'isadministrator')
+  })
+
+  it('R2 pin: the host-verified role is the opaque member token, never a word-list role guess', () => {
+    const at = `modules/preferences.php:${lineOf('modules/preferences.php', '@admin-guard')}`
+    const operationKey = 'GET /modules/preferences.php?mode=save'
+    const v = verifyCamGuardAnchor(root, { anchor: at, operationKey })
+    assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
+    // `isAdministrator` contains `admin`, yet a name confers no vocabulary role on the 0-FP anchor gate.
+    assert.deepEqual(
+      verifyCamGuardAnchor(root, { anchor: at, operationKey, requiredRole: 'admin' }),
+      {
+        verified: false,
+        reason: 'role_not_guarded',
+      },
+    )
   })
 
   it('binds a capability predicate as its opaque member token inside its own dispatch branch', () => {

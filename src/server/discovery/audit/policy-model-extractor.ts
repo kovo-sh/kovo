@@ -76,8 +76,8 @@ const rolesInName = (name: string): string[] => {
   return rankRoles(hits.includes('superadmin') ? hits.filter(h => h !== 'admin') : hits)
 }
 export const privRoles = (roles: readonly string[]): string[] => roles.filter(r => PRIVILEGED_ROLES.has(r))
-/** Privileged roles a PHP principal predicate member names (`isAdministrator` -> `admin`); `editUsers` names none. */
-export const phpPredicateRoles = (member: string): string[] => privRoles(rolesInName(member))
+/** Advisory-model roles a PHP principal predicate member names (`isAdministrator` -> `admin`); never host-verified. */
+const phpPredicateRoles = (member: string): string[] => privRoles(rolesInName(member))
 /** Boolean privilege flag (`admin`, `isAdmin`, `is_staff`, `is_superuser`) -> its tier; `isOwner` flags bind a resource, never a tier. */
 const flagRoles = (flag: string): string[] =>
   privRoles(rolesInArgs(flag.replace(/^(?:is|has)_?(?=[A-Za-z])/i, ''))).filter(r => r !== 'owner')

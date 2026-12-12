@@ -36,6 +36,7 @@ import {
 import {
   attachFormCompanions,
   type FormTokenConsumedFact,
+  rejectedFormSubmit,
   harvestFormCompanions,
   lookupFormCompanions,
 } from './broker-jar-csrf.ts'
@@ -60,6 +61,8 @@ interface H1HopState extends ExchangeHopState {
   cookies: HopCookieBinding
   hopBody: string | Buffer | undefined
   injectedCsrfHeaderName: string | undefined
+  /** Form companions this hop attached; surfaced only when the app rejects the submit. */
+  formConsumed: FormTokenConsumedFact | null
   readonly redirectPaths: string[]
   stripSensitiveHeaders: boolean
   stripEntityHeaders: boolean
@@ -83,6 +86,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       ...this.newExchangeHopState(grant),
       isCrossOriginHop: false,
       redirectPaths: [],
+      formConsumed: null,
       stripSensitiveHeaders: false,
       stripEntityHeaders: false,
       redirect: 0,
@@ -394,12 +398,16 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.injectedCsrfHeaderName = lower
   }
 
-  /** Surface a spent form render (`broker.form_token_consumed`): the next submit needs a fresh GET of the form. */
-  private noteFormTokenConsumed(s: H1HopState, grant: Grant, fact: FormTokenConsumedFact): void {
+  /** Surface a REJECTED submit's spent form render (`broker.form_token_consumed`): re-GET the form first. */
+  private noteFormTokenConsumed(
+    s: H1HopState,
+    grant: Grant,
+    fact: FormTokenConsumedFact & { readonly status: number },
+  ): void {
     const storage = this.options.storage ?? grant.storage
     const message = fact.replayedSpentRender
-      ? `Re-submitted already-spent form tokens to ${fact.action}; re-GET the form before submitting again.`
-      : `Submit to ${fact.action} spent its form tokens; re-GET the form before the next submit.`
+      ? `Re-submitted already-spent form tokens to ${fact.action} (rejected ${fact.status}); re-GET the form first.`
+      : `Submit to ${fact.action} was rejected (${fact.status}) after spending its form tokens; re-GET the form.`
     storage?.event?.(s.telemetryRunId, 'broker.form_token_consumed', message, {
       ...fact,
       fieldNames: [...fact.fieldNames],
@@ -413,6 +421,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.hopBody = s.activeBody
     let hopContentType: string | undefined
     s.injectedCsrfHeaderName = undefined
+    s.formConsumed = null
     if (jar && req.csrfBind && !s.isCrossOriginHop) {
       const cfg = req.csrfBind === true ? {} : req.csrfBind
       const csrfToken = this.resolveHopCsrfToken(jar, url, cfg.cookieName, s.vaultCookies)
@@ -468,7 +477,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
             // Script-supplied fields (even empty) stay verbatim; only absent same-form siblings are attached.
             const consumed = form ? attachFormCompanions(params, form.record) : null
             if (bindField || consumed) s.hopBody = params.toString()
-            if (consumed) this.noteFormTokenConsumed(s, grant, consumed)
+            s.formConsumed = consumed
           } else if (
             ct.includes('application/json') &&
             (cfg.fieldName || csrfToken.sourceKind === 'json')
@@ -654,6 +663,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         s.response = httpResponse(ctx)
         this.checkH1Hop(s, req, grant)
         this.observeExchangeResponse(s, req, grant)
+        const rejected = rejectedFormSubmit(s.formConsumed, s.response.status)
+        if (rejected) this.noteFormTokenConsumed(s, grant, rejected)
       },
       'session-refresh': async ctx => {
         // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 session-expired, Clerk signed-out):

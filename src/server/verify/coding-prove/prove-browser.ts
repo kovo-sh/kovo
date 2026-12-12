@@ -27,6 +27,7 @@ import type {
   RuntimeBrowserExchange,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
+  RuntimeBrowserSubresources,
   RuntimeBrowserVisitResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
@@ -75,6 +76,15 @@ export interface ProveBrowserVisitOptions {
 }
 
 /**
+ * One armed navigation as `kovo.browser` hands it to round custody: the attestation record plus the visit's passive
+ * subresource gate facts (`null` when the port reported none), which the `browser_exec` settlement's
+ * `xss_no_sink_witness` diagnostics name.
+ */
+export type ProveBrowserNavigation = Omit<BrowserAttestationRecord, 'navigationId'> & {
+  readonly subresources: RuntimeBrowserSubresources | null
+}
+
+/**
  * Round custody of `kovo.browser` navigations: mint handles resolve to host plaintext before any lease opens, and
  * every attestation-armed navigation is recorded on the round (`recordBrowserAttestation`).
  */
@@ -85,7 +95,7 @@ export interface ProveBrowserCustody {
   readonly resolveText: (text: string) => string
   /** Recorded round exchanges so far: only these completed before a navigation that starts now. */
   readonly exchangeCount: () => number
-  readonly recordNavigation: (nav: Omit<BrowserAttestationRecord, 'navigationId'>) => void
+  readonly recordNavigation: (nav: ProveBrowserNavigation) => void
 }
 
 export interface ProveBrowserApi {
@@ -272,6 +282,14 @@ function plainDocumentLoad(d: RuntimeBrowserDocumentLoad): RuntimeBrowserDocumen
   })
 }
 
+function plainSubresources(s: RuntimeBrowserSubresources): RuntimeBrowserSubresources {
+  return Object.freeze({
+    documentBytes: s.documentBytes,
+    denied: Object.freeze(s.denied.map(d => Object.freeze({ origin: d.origin, count: d.count }))),
+    pinned: Object.freeze(s.pinned.map(p => Object.freeze({ href: p.href, sha256: p.sha256 }))),
+  })
+}
+
 /**
  * HTML raw-text elements: the spec serializer never escapes their text, so text there is still live markup. Matched
  * against the opening tag that precedes a nonce occurrence in the serialized DOM.
@@ -316,6 +334,7 @@ const VISIT_FIELD_COPIERS: {
   c8Attested: v => v === true,
   c8Attestation: v => (v === null ? null : plainAttestation(v)),
   documentLoad: v => (v ? plainDocumentLoad(v) : undefined),
+  subresources: v => (v ? plainSubresources(v) : undefined),
   har: v =>
     v ? Object.freeze({ path: v.path, frames: v.frames, wireIndex: v.wireIndex }) : undefined,
 }
@@ -451,6 +470,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         startedAtMs,
         endedAtMs: Date.now(),
         priorExchangeCount,
+        subresources: result.subresources ?? null,
       })
       emitCounter('coding_prove.browser.attestation_recorded')
     }

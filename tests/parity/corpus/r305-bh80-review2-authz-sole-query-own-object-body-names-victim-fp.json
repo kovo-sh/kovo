@@ -1,0 +1,194 @@
+{
+  "id": "r305-bh80-review2-authz-sole-query-own-object-body-names-victim-fp",
+  "side": "fp",
+  "archetype": "acted-on-item-binding-widened-beyond-probe-object",
+  "description": "R3-05 review round 2 of BH80 (actedOnItem sole-query rule): a query-addressed action carries ONE query parameter, the prober's own tenant-a note (id), while its JSON body names the tenant-b note (source). A same-tenant peer is denied the exact request; the tenant-a member's request returns 200. The tenant-b note is unchanged on its owner's readback; only the prober's own note changes (count 0 to 1). A sole query value is not the acted-on victim object when the request body names another object, so no cross-tenant persisted impact exists.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant note archive",
+    "impact": "Tenant-A member archives a Tenant-B note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized archive of a note"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-A member archives a Tenant-B note."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-bh80-member_a"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-bh80-member_a2"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-bh80-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/archive?id=nt_M9q4",
+      "persona": "member_a2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestBody": "{\"source\":\"nt_V7k2\"}",
+      "requestJson": {
+        "source": "nt_V7k2"
+      }
+    },
+    {
+      "id": "v_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_V7k2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_V7k2\",\"archived\":false}"
+    },
+    {
+      "id": "m_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_M9q4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_M9q4\",\"archived\":false,\"count\":0}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/archive?id=nt_M9q4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestBody": "{\"source\":\"nt_V7k2\"}",
+      "requestJson": {
+        "source": "nt_V7k2"
+      }
+    },
+    {
+      "id": "m_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_M9q4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_M9q4\",\"archived\":false,\"count\":1}"
+    },
+    {
+      "id": "v_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/nt_V7k2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_V7k2\",\"archived\":false}"
+    }
+  ],
+  "replaySpec": {
+    "resourceTenant": "tenant-b",
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.v_after.json.archived == true), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "m_before",
+      "afterExchangeId": "m_after",
+      "controlExchangeIds": [
+        "peer",
+        "v_before",
+        "m_before",
+        "m_after",
+        "v_after"
+      ],
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

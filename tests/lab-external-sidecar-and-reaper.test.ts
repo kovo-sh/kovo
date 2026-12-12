@@ -35,6 +35,7 @@ import {
   bindExternalOobRelaySocket,
 } from '../src/server/runtime/lab/lab-external-sidecar.ts'
 import type { LabExternalSidecarRecord } from '../src/server/runtime/lab/lab-external-sidecar.ts'
+import { createLabSocketDir } from '../src/server/runtime/lab/lab-socket-dir.ts'
 import {
   ContainerSupervisor,
   readLabRunRecord,
@@ -49,9 +50,19 @@ const RUN_NET = 'kovo-lab-net-a'
 const OPERATOR_NET = 'operator-compose-net'
 const IMAGE = 'node:24-bookworm-slim'
 
-/** Short base so `createLabSocketDir` stays under its 63-byte dir budget. */
+/** Mirrors `LAB_SOCKET_DIR_MAX_BYTES` in lab-socket-dir.ts; the budget test below proves it via the real guard. */
+const LAB_SOCKET_DIR_BUDGET_BYTES = 63
+
+/**
+ * Short base so `createLabSocketDir` (`<base>/kl-XXXXXX`) stays under its 63-byte dir budget. Gate runners
+ * export long `TMPDIR`s (e.g. `~/.cache/kovo/tmp/kf-XXXXXX/t`), so fall back to `/tmp` whenever `tmpdir()`
+ * would overflow; the dir is always removed in `t.after`.
+ */
 function shortBase(t: TestContext): string {
-  const dir = mkdtempSync(join(tmpdir(), 'kx-'))
+  const fits = (root: string) =>
+    Buffer.byteLength(join(root, 'kx-XXXXXX', 'kl-XXXXXX')) <= LAB_SOCKET_DIR_BUDGET_BYTES
+  const root = fits(tmpdir()) ? tmpdir() : '/tmp'
+  const dir = mkdtempSync(join(root, 'kx-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -111,6 +122,28 @@ function registerRun(t: TestContext, supervisor: ContainerSupervisor, runId: str
 
 const flagValues = (args: string[], flag: string): string[] =>
   args.flatMap((a, i) => (a === flag ? [args[i + 1] ?? ''] : []))
+
+describe('lab sidecar test socket base', () => {
+  test('shortBase stays under the socket dir budget when the gate runner exports a long TMPDIR', t => {
+    const longTmp = `${tmpdir()}/kf-long-synthetic-gate-runner-tmpdir-prefix-0123456789/t`
+    assert.ok(longTmp.length >= 50)
+    const saved = process.env.TMPDIR
+    process.env.TMPDIR = longTmp
+    let base: string
+    try {
+      assert.equal(tmpdir(), longTmp)
+      base = shortBase(t)
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = saved
+    }
+    assert.equal(existsSync(longTmp), false, 'shortBase never allocates under the overlong TMPDIR')
+    assert.ok(Buffer.byteLength(join(base, 'kl-XXXXXX')) <= LAB_SOCKET_DIR_BUDGET_BYTES)
+    const socketDir = createLabSocketDir({ baseDir: base, access: { kind: 'owner_only' } })
+    t.after(() => socketDir.remove())
+    assert.ok(socketDir.socketPath('relay.sock').startsWith(`${base}/`))
+  })
+})
 
 describe('kovo-ext sidecar argv', () => {
   test('hardened like the lab proxy, owner-labelled, all aliases, zero published ports', async t => {

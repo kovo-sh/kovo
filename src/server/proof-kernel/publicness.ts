@@ -5,10 +5,11 @@
 
 import type { OracleSpec } from '../oracle-spec.ts'
 import { isBodilessReadMethod } from '../core/http/method-semantics.ts'
+import { isPrincipalCredentialHeader } from '../core/http/credential-headers.ts'
 import {
-  AUTH_OR_BYPASS_HEADER_RE,
   flattenJson,
   hasTraversalOrSeparatorDifferential,
+  isNonTransportRequestHeader,
   normalizeRequestCarrier,
 } from './reflection.ts'
 import {
@@ -793,14 +794,28 @@ export class PublicnessReplayBudgetLedger {
   }
 }
 
+const NO_ATTESTED_HEADERS: ReadonlySet<string> = new Set()
 const SIGNED_OR_BYPASS_QUERY_RE =
   /[?&](?:sig|signature|hmac|mac|token|jwt|auth|access_token|id_token|api_key|apikey|x-amz-signature|x-goog-signature|bypass|impersonate|as_user)=/i
 
-function stepCarriesAuthOrSignatureArtifact(step: ImpactStep): boolean {
+const lowerHeaderMap = (step: ImpactStep): Map<string, string> =>
+  new Map(
+    Object.entries(step.requestHeaders ?? {}).map(([k, v]) => [k.trim().toLowerCase(), v.trim()]),
+  )
+
+/**
+ * Not a bare anonymous witness (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`, no bypass-name wordlist): it carries a principal
+ * credential (canonical custody vocabulary), or replays a non-empty non-transport header byte-identical to the probe's
+ * (its 2xx may be the probe's own credential / bypass artifact working, not public access).
+ */
+function stepCarriesAuthOrSignatureArtifact(step: ImpactStep, probe: ImpactStep): boolean {
   if (!isAnonymousActor(step.actor)) return true
   if (['cookie', 'bearer', 'header'].includes(step.actor.auth)) return true
-  for (const [k, v] of Object.entries(step.requestHeaders ?? {})) {
-    if (AUTH_OR_BYPASS_HEADER_RE.test(k.trim()) && v.trim().length > 0) return true
+  const probeHeaders = lowerHeaderMap(probe)
+  for (const [k, v] of lowerHeaderMap(step)) {
+    if (!v) continue
+    if (isPrincipalCredentialHeader(k, NO_ATTESTED_HEADERS)) return true
+    if (isNonTransportRequestHeader(k) && probeHeaders.get(k) === v) return true
   }
   if (step.pathAndQuery && SIGNED_OR_BYPASS_QUERY_RE.test(step.pathAndQuery)) return true
   return false
@@ -839,7 +854,7 @@ function hasAnonymousSameRoutePublicAccess(
     const stepReq = decodeStepRequest(step)
     if (!isAnonPublicCandidateSuccess(step, stepReq)) continue
     if (!anonOverlapsProbeOperation(step, probe, stepReq, probeReq)) continue
-    if (stepCarriesAuthOrSignatureArtifact(step)) continue
+    if (stepCarriesAuthOrSignatureArtifact(step, probe)) continue
     if (!hasPayload(step)) continue
     const sameVerb = step.method.toUpperCase() === probe.method.toUpperCase()
     const stepIsRead = isStepReadOp(step, stepReq)

@@ -61,7 +61,7 @@ import {
   createCountersCheckpoint,
 } from './seam-counters-checkpoint.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
-import { createSeamSurface } from './seam-surface.ts'
+import { createSeamSurface, publishPlanePersonas } from './seam-surface.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
 import type { SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { mirrorCoverageToFrontier, resumeCoverageFromFrontier } from './seam-coverage-frontier.ts'
@@ -314,11 +314,10 @@ export function buildCodingSwarmRuntimeFromSeam(
     bump: st.bump,
     externalReport: seam.swarmRuntime?.externalReport ?? null, // operator `--report` (never benchmark-eligible)
   })
-  const workspace = bindSeamWorkspace(
-    st,
-    resolveRunWorkspacePort(seam.swarmRuntime),
-    surface.seedSharedPlane,
-  )
+  const workspace = bindSeamWorkspace(st, resolveRunWorkspacePort(seam.swarmRuntime), sharedDir => {
+    surface.seedSharedPlane(sharedDir)
+    publishPlanePersonas(sharedDir, personas.prove) // every run: the `kovo.personas` views (sanitized labels)
+  })
   const factLog = seam.swarmRuntime!.factLog!
   const startedAtMs = Date.now()
   // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).

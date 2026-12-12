@@ -520,14 +520,19 @@ export interface ProvePreflightOracles {
   ) => OracleCapabilityStatus
   /** Distinct tenants the run's personas belong to (`tenantCountOf`). */
   readonly tenantCount: number
+  /** Tenants holding an equal-rank, non-elevated authenticated persona pair (`peerPairTenantCountOf`). */
+  readonly peerPairTenantCount: number
 }
 
 /** Distinct non-null tenants of the run's personas (an unlabelled persona is never a tenant). */
 export const tenantCountOf = (personas: Iterable<{ readonly tenant: string | null }>): number =>
   new Set([...personas].flatMap(p => (p.tenant === null ? [] : [p.tenant]))).size
 
-/** Tenancy kernel modes whose premise is a victim object owned by a tenant other than the prober's. */
-const MODE_NEEDS_SECOND_TENANT: Readonly<Record<TenancyCanaryMode, boolean>> = {
+/**
+ * Tenancy kernel modes whose premise is a victim object owned by another principal than the prober: a second tenant, or
+ * (horizontal peer isolation) an equal-rank non-elevated peer of the prober's own tenant.
+ */
+const MODE_NEEDS_SECOND_PRINCIPAL: Readonly<Record<TenancyCanaryMode, boolean>> = {
   read: false,
   write: true,
   delete: true,
@@ -540,22 +545,28 @@ const TENANCY_READ_ORACLE = describeOracles().find(
 )!.canonical
 
 /**
- * `topology_incompatible_oracle` when a tenancy mode needing a second tenant runs on a < 2-tenant topology (the
- * settlement could never bind a cross-tenant probe); `read` (anonymous disclosure included) is never refused here.
+ * `topology_incompatible_oracle` when a tenancy mode needing a victim principal runs on a < 2-tenant topology with no
+ * same-tenant equal-rank peer pair (the settlement could bind neither a cross-tenant nor a peer probe); `read`
+ * (anonymous disclosure included) is never refused here.
  */
-function topologyRejection(input: ProofScriptInput, tenantCount: number): ProveDiagnostic | null {
+function topologyRejection(
+  input: ProofScriptInput,
+  oracles: ProvePreflightOracles,
+): ProveDiagnostic | null {
+  const { tenantCount, peerPairTenantCount } = oracles
   const route = resolveOracleRoute(input.oracle)
   const mode = input.mode ?? route?.defaultMode ?? 'read'
-  if (route?.settlement !== 'tenancy' || tenantCount >= 2) return null
-  if (!Object.hasOwn(MODE_NEEDS_SECOND_TENANT, mode)) return null
-  if (!MODE_NEEDS_SECOND_TENANT[mode as TenancyCanaryMode]) return null
+  if (route?.settlement !== 'tenancy' || tenantCount >= 2 || peerPairTenantCount > 0) return null
+  if (!Object.hasOwn(MODE_NEEDS_SECOND_PRINCIPAL, mode)) return null
+  if (!MODE_NEEDS_SECOND_PRINCIPAL[mode as TenancyCanaryMode]) return null
   return {
     code: 'topology_incompatible_oracle',
     observed:
-      `preflight: --prove ${input.oracle} (mode ${mode}) needs a victim object in a second tenant, but the run's ` +
-      `personas span ${tenantCount} tenant(s); no request sent`,
+      `preflight: --prove ${input.oracle} (mode ${mode}) needs a victim object owned by another principal, but ` +
+      `the run's personas span ${tenantCount} tenant(s) with no equal-rank peer pair; no request sent`,
     expected:
-      'cross-tenant write / delete / secondary_fk_write proofs: personas in >= 2 distinct tenants',
+      'write / delete / secondary_fk_write proofs: personas in >= 2 distinct tenants, or >= 2 authenticated ' +
+      'personas of one tenant at the same non-elevated role rank (<= member) for a horizontal peer proof',
     fix: [
       wrongOraclePivotOf(`a ${tenantCount}-tenant run cannot host a cross-tenant ${mode}`),
       `single-tenant disclosure still settles: kovo-run --prove ${TENANCY_READ_ORACLE} (anonymous probe)`,
@@ -625,7 +636,7 @@ export function lintProofScriptBeforeRun(
     }
     return { diagnostic, scriptError: false }
   }
-  const topology = topologyRejection(input, oracles.tenantCount)
+  const topology = topologyRejection(input, oracles)
   if (topology) return { diagnostic: topology, scriptError: false }
   try {
     compileProveScript(input.script, LINT_FILENAME, false)
