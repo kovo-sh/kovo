@@ -158,7 +158,8 @@ export function deathMapSignals(report, manifest) {
       clusters.set(r.reasonCode, c)
     }
   }
-  const withCeiling = live.filter(t => ceilingOf(t) !== null && ceilingOf(t) > 0)
+  // Fleet recall sums tunable targets only; an uncohorted top-level `recallPct` is never trusted (fail closed).
+  const withCeiling = tunable.filter(t => ceilingOf(t) !== null && ceilingOf(t) > 0)
   const ceilingSum = withCeiling.reduce((a, t) => a + ceilingOf(t), 0)
   const hitSum = withCeiling.reduce((a, t) => a + Math.min(t.confirmed ?? 0, ceilingOf(t)), 0)
   return {
@@ -166,9 +167,7 @@ export function deathMapSignals(report, manifest) {
     cleanTwinFp: twins.length
       ? twins.reduce((a, t) => a + (finiteOrNull(t.confirmed) ?? 0), 0)
       : null,
-    recallPct:
-      finiteOrNull(report?.recallPct) ??
-      (ceilingSum > 0 ? round1((100 * hitSum) / ceilingSum) : null),
+    recallPct: ceilingSum > 0 ? round1((100 * hitSum) / ceilingSum) : null,
     rejectionClusters: [...clusters.values()]
       .map(c => ({ reasonCode: c.reasonCode, total: c.total, apps: [...c.apps].sort() }))
       .sort((a, b) => b.total - a.total || cmpStr(a.reasonCode, b.reasonCode)),
