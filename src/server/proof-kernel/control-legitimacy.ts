@@ -422,10 +422,39 @@ const isStrictAnonymousAblation = (
 ): boolean =>
   isBareAnonymousAblationExchange(e, method, route, probe) && dropsProbeElement(e, probe)
 
+const filledCarrier = (v: unknown): boolean =>
+  v !== null &&
+  v !== undefined &&
+  (typeof v !== 'object' || Object.keys(v).length > 0) &&
+  String(v).trim().length > 0
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+/** `w` holds a filled JSON key at a path where `p` holds none (recursing only through shared plain objects). */
+const bodyAddsCarrier = (w: unknown, p: unknown): boolean =>
+  isPlainObject(w) &&
+  (p === undefined || p === null || p === '' || isPlainObject(p)) &&
+  Object.entries(w).some(([k, v]) => {
+    const pv = isPlainObject(p) ? p[k] : undefined
+    return filledCarrier(pv) ? bodyAddsCarrier(v, pv) : filledCarrier(v)
+  })
+/** `e` sends a filled carrier `probe` never sent: a non-transport header, a query key, or a JSON body key (structural). */
+function addsCarrierBeyondProbe(
+  e: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+): boolean {
+  const ph = nonTransportHeaders(probe)
+  if (Object.entries(nonTransportHeaders(e)).some(([k, v]) => v !== '' && !Object.hasOwn(ph, k)))
+    return true
+  const pk = new Set(queryPairs(probe).map(p => p.split('\u0000')[0]))
+  if (queryPairs(e).some(p => !pk.has(p.split('\u0000')[0]))) return true
+  return bodyAddsCarrier(e.requestJson, probe.requestJson)
+}
+
 /**
- * Permit-all witness: a credential-free request that drops >= 1 probe element (loose on purpose, extra headers / params
- * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all. A request
- * re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`).
+ * Permit-all witness: a credential-free request that drops >= 1 probe element (extra values for the probe's own
+ * carriers allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all.
+ * A request re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`), and
+ * one adding a filled carrier the probe never sent (`addsCarrierBeyondProbe`) is a sibling differential, not permit-all.
  */
 const isAnonymousAblationWitness = (
   e: ControlLegitimacyExchange,
@@ -436,6 +465,7 @@ const isAnonymousAblationWitness = (
 ): boolean =>
   isCredentialFreeOn(e, method, route) &&
   !recarriesProbeDifferentialValue(e, differential) &&
+  !addsCarrierBeyondProbe(e, probe) &&
   (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route))
 
 const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
