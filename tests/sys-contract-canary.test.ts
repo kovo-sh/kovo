@@ -217,7 +217,8 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(head.split(PREMISE_GAP_PIVOT_LINE).length, 2, kind)
     // The peer-tier pivot rides every live-proving head once, naming the routing table's tenancy write route.
     assert.equal(head.split(PEER_TIER_PIVOT_LINE).length, 2, kind)
-    assert.match(PEER_TIER_PIVOT_LINE, /owner_does_not_outrank_probe .*cross_tenant_write \(mode write or delete\)/)
+    assert.ok(PEER_TIER_PIVOT_LINE.startsWith('An owner_does_not_outrank_probe miss between equal-rank'))
+    assert.ok(PEER_TIER_PIVOT_LINE.includes('with cross_tenant_write (mode write or delete) peer isolation.'))
     assert.equal(head.split(NON_DESTRUCTIVE_SAFETY_RULES).length, 2, kind)
     assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /mint your own disposable fixture/)
     assert.match(PREMISE_GAP_PIVOT_LINE, /single typedDenial=false/)
