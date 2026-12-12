@@ -3,8 +3,8 @@
 Council `c59` Move M6 (`C59-HIGH-STAR-RBAC-EXEC: a`), Wave 3a, kernel lane (R3-05). Stream
 `c59-w3-k4b-premises-cleanup`, target `agents/c59-cutover`.
 
-| ID                            | Scope                                                                                  |
-| ----------------------------- | -------------------------------------------------------------------------------------- |
+| ID                            | Scope                                                                                     |
+| ----------------------------- | ----------------------------------------------------------------------------------------- |
 | `C59-W3-K4B-PREMISES-CLEANUP` | Delete retired `causal_escalation` premise; drop `isShareOrGrant` wordlist read; firewall |
 
 ## What landed
