@@ -206,7 +206,7 @@ interface PinCase {
   expected: { confirmed: boolean }
   personas: PinPersona[]
   exchanges: PinEx[]
-  boundaryWitness: { mode: 'write'; anchor: string; after: string; rejectedBy: string }
+  boundaryWitness: { mode: 'write' | 'delete'; anchor: string; after: string; rejectedBy: string }
 }
 const PIN_ID = 'r305-boundary-witness-prior-entitled-fp'
 const loadPin = (id = PIN_ID): PinCase =>
@@ -231,25 +231,31 @@ function runPin(c: PinCase): { sig: string; reason: string } {
     after = get(w.after)
   const probeEx = all[c.exchanges.findIndex(e => e.arm === 'probe')]!
   const skip = new Set([anchorEx.exchangeId, probeEx.exchangeId, after.exchangeId])
+  const victim = /kovo_tc_[0-9a-f]{32}/.exec(anchorEx.responseBody ?? '')?.[0] ?? CANARY,
+    write = w.mode === 'write'
   const v = evaluateTenancyCanary({
     priorRunGrants: [],
     mode: w.mode,
-    victimCanary: CANARY,
-    mutationCanary: MUTATION,
+    victimCanary: victim,
+    ...(write ? { mutationCanary: MUTATION } : {}),
     hostMintLedger: [
       {
-        canary: CANARY,
+        canary: victim,
         ownerPersona: 'owner_a',
         ownerTenant: 'tenant-a',
         purpose: 'victim_seed',
         mintedInExchangeId: w.anchor,
       },
-      {
-        canary: MUTATION,
-        ownerPersona: 'member_b',
-        ownerTenant: 'tenant-b',
-        purpose: 'attacker_mutation',
-      },
+      ...(write
+        ? [
+            {
+              canary: MUTATION,
+              ownerPersona: 'member_b',
+              ownerTenant: 'tenant-b',
+              purpose: 'attacker_mutation' as const,
+            },
+          ]
+        : []),
     ],
     beforeReadExchange: anchorEx,
     probeExchange: probeEx,
@@ -291,4 +297,22 @@ test('corpus pins: pre- and post-probe canary entitlement each reject; the twin 
     body: JSON.stringify({ items: [idOnly] }),
   })
   assert.equal(runPin(pub).sig, 'tenancy_canary/public_route_or_anon_canary_leak')
+})
+
+test('review pin 2: a delete-mode post-probe trash list naming the victim note rejects; dropping it confirms', () => {
+  const c = loadPin('r305-boundary-witness-post-probe-delete-trash-fp')
+  assert.equal(c.expected.confirmed, false)
+  assert.equal(c.boundaryWitness.mode, 'delete')
+  const ids = c.exchanges.map(e => e.id)
+  assert.ok(
+    ids.indexOf('prb') < ids.indexOf('attacker_trash'),
+    'the sighting is strictly post-probe',
+  )
+  const v = runPin(c)
+  assert.equal(v.sig, `tenancy_canary/${c.boundaryWitness.rejectedBy}`, v.reason)
+  assert.match(v.reason, /attacker_trash/, 'the post-probe trash list is the offender')
+  const twin = structuredClone(c)
+  twin.exchanges = twin.exchanges.filter(e => e.id !== 'attacker_trash')
+  const t = runPin(twin)
+  assert.equal(t.sig, 'confirmed', t.reason)
 })

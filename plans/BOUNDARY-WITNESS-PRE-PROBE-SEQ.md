@@ -55,3 +55,11 @@ had, which produced 14 false rejects.
   that the post-probe read addresses an object the probe created. That is out of this lease and stays OPEN.
 - Pin: `r305-boundary-witness-post-probe-inplace-write-fp` (corpus + pin-signature + `TENANCY_PINS`), rejects with
   `attacker_already_entitled` on `attacker_readback`. Removing that exchange confirms.
+
+## Independent R3-05 review, round 2 (2026-12-11)
+
+- Net kernel diff vs `main` is comment-only on `attackerEntitledExchange`, with no behavior change. E2 is fail-closed at any seq.
+- Pin: `r305-boundary-witness-post-probe-delete-trash-fp` (corpus + pin-signature + `TENANCY_PINS`) is the delete-mode
+  twin of the reverted skip. A soft-delete app's attacker trash list, recorded after the probe, names the victim note,
+  and the case rejects `attacker_already_entitled` on `attacker_trash`. Dropping the trash list confirms. Re-applying
+  the `588cf946d` skip flips it to confirmed.
