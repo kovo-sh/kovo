@@ -1072,6 +1072,14 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     readbackMarker: 'kovo_rb_c10f0e1d2c3b4a59687766554433221100', readbackField: 'label',
     fingerprints: { owner_a: 'fp:owner-a', member_a: 'fp:member-a' },
   },
+  // R3-05 review (H-P0-2): one shared anti-forgery value never launders two bearer sessions into one readback pair.
+  'c49-fp-rbac-shaping-header-credential-launder': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
+      effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
+    },
+  },
   'c10-tp-rbac-role-change-capability-unlock': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
     premise: {

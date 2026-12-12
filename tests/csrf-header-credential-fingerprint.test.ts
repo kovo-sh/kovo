@@ -55,6 +55,9 @@ describe('csrf header credential fingerprint', () => {
     const a = fingerprint({ Cookie: 'sid=session-a', ...csrf }, 'owner')
     const b = fingerprint({ Cookie: 'sid=session-b', ...csrf }, 'owner')
     assert.notEqual(a, b)
+    const bearerA = fingerprint({ Authorization: 'Bearer session-a', ...csrf }, 'owner')
+    const bearerB = fingerprint({ Authorization: 'Bearer session-b', ...csrf }, 'owner')
+    assert.notEqual(bearerA, bearerB)
     assert.notEqual(
       fingerprint({ Cookie: 'sid=session-a' }, 'owner'),
       fingerprint({ Cookie: 'sid=session-a' }, 'member'),
