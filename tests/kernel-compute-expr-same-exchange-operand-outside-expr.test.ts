@@ -129,6 +129,7 @@ describe('compute_expr same_exchange operand-outside-expression guard (@kernel)'
 const CASE_IDS = [
   'bh89-compute-expr-same-exchange-operand-outside-expr-fp',
   'bh89-r305-review7-stored-eval-word-operands-fp',
+  'bh89-r305-review8-same-exchange-shared-factor-sibling-fp',
 ]
 type Pin = {
   id: string

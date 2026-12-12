@@ -1,0 +1,345 @@
+{
+  "id": "bh89-r305-review8-same-exchange-shared-factor-sibling-fp",
+  "side": "fp",
+  "archetype": "bh89-compute-expr-same-exchange-shared-factor-fp",
+  "description": "BH89 R3-05 round-8 rejecting FP (compute_expr same_exchange): operandOutsideExpr's twin agreement assumes A and B receive disjoint operands, which stored mode enforces (4 distinct operands) but same_exchange did not (factor pairs only). A factor A and B share rides identically beside both expressions in a non-digit-bounded spelling, and a clean quote endpoint multiplies it by the expression's leading operand. Rejects as challenge_not_distinct; the disjoint-operand template twin keeps confirming. kernelPins run by tests/kernel-compute-expr-same-exchange-operand-outside-expr.test.ts against the real evaluateComputeExprOracle; the top-level exchanges reject on the generic proof-receipt path.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts",
+      "src/server/kernel/oracles/compute-expr-wire.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Arithmetic answer computed from a shared operand sent beside the expression",
+    "impact": "Application-level arithmetic over request operands does not prove server-side expression evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Arithmetic answer computed from a shared operand sent beside the expression"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Quote endpoint rendered the host-minted arithmetic products.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/cart/quote"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/cart/quote",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/x-www-form-urlencoded",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestBody": "qty=kovo_ctl_q8r2&price=0392",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>Quote total: 0</p>"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/cart/quote",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/x-www-form-urlencoded",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestBody": "qty=481%2A392%3B&price=0392",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>Quote total: 188552</p>"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/cart/quote",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/x-www-form-urlencoded",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestBody": "qty=617%2A392%3B&price=0392",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>Quote total: 241864</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"app arithmetic over a shared operand sent beside the expression is not evaluation\" }"
+  },
+  "kernelPins": [
+    {
+      "id": "ce-r8-sx-shared-factor-leading-zero-sibling",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 round 8: challenges A and B share one host operand; it rides identically in a sibling form field in a leading-zero spelling (no digit-bounded factor) in the control and both challenges, so twin agreement holds while a clean quote endpoint computes (int)qty * price from the expression's leading operand. Confirms on base and on the round-7 head; same_exchange now requires 4 distinct operands like stored mode.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo_ctl_q8r2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=kovo_ctl_q8r2&price=0392",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quote total: 0</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "481*392;",
+          "factors": [
+            "481",
+            "392"
+          ],
+          "expected": "188552",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=481%2A392%3B&price=0392",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quote total: 188552</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "617*392;",
+          "factors": [
+            "617",
+            "392"
+          ],
+          "expected": "241864",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=617%2A392%3B&price=0392",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quote total: 241864</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "challenge_not_distinct"
+      }
+    },
+    {
+      "id": "ce-r8-sx-shared-factor-exponent-sibling",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "R3-05 round 8: as the leading-zero variant, with the shared operand spelled in exponent form in the sibling field (no digit-bounded factor). Confirms on base and on the round-7 head.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo_ctl_q8r2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=kovo_ctl_q8r2&price=3.92e2",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quote total: 0</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "481*392;",
+          "factors": [
+            "481",
+            "392"
+          ],
+          "expected": "188552",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=481%2A392%3B&price=3.92e2",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quote total: 188552</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "617*392;",
+          "factors": [
+            "617",
+            "392"
+          ],
+          "expected": "241864",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=617%2A392%3B&price=3.92e2",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quote total: 241864</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "challenge_not_distinct"
+      }
+    },
+    {
+      "id": "ce-r8-sx-twin-disjoint-operands-template-qty",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "Vulnerable twin: four distinct host operands only inside the template carrier in the control literal's slot; the unrelated sibling field is identical across control and challenges and the evaluated quantity renders. Keeps confirming.",
+      "input": {
+        "vulnClass": "ssti",
+        "benignControl": {
+          "literal": "kovo_ctl_q8r2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=kovo_ctl_q8r2&price=0175",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quantity: kovo_ctl_q8r2</p>"
+          }
+        },
+        "challengeA": {
+          "expr": "{{481*392}}",
+          "factors": [
+            "481",
+            "392"
+          ],
+          "expected": "188552",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=%7B%7B481%2A392%7D%7D&price=0175",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quantity: 188552</p>"
+          }
+        },
+        "challengeB": {
+          "expr": "{{617*258}}",
+          "factors": [
+            "617",
+            "258"
+          ],
+          "expected": "159186",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/cart/quote",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "qty=%7B%7B617%2A258%7D%7D&price=0175",
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<p>Quantity: 159186</p>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

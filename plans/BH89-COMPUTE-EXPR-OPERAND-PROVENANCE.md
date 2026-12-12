@@ -115,7 +115,7 @@
   confirms a clean dimension field (`"4817x3923"` -> pixels) on base and HEAD alike.
 - **Round 7 R3-05 review (`claude-opus-5-5`, fresh session): APPROVE after one fix.** The diff only adds rejections.
   The one loosening, strict `&#…;` decoding, applies to request carriage and response echo alike. The minted-id
-  allowance accepted any numeral-free read token that held *any* store-response token, so twin eval reads could
+  allowance accepted any numeral-free read token that held _any_ store-response token, so twin eval reads could
   differ by per-challenge text. For example, operands spelled as words beside `ok` from `{"id":102,"ok":true}`
   confirmed on base and on the round-6 head. Twin read tokens now have to match once each one's own minted id is
   masked out, and each id must be one only its own store response returned (`sameMintedSlot`). That also closes
@@ -124,6 +124,15 @@
   `ce-r7-stored-eval-shared-token-choice`, plus the `n<id>.ok` in-frame twin). New fail-closed residual: an eval
   read whose id also appears in the twin's store response (for example a store response that lists earlier notes)
   no longer confirms. Root causes 2 and 3 from round 6 stay open for the host-attested grammar follow-up.
+- **Round 8 R3-05 review (`claude-opus-5-5`, fresh session): APPROVE after one fix.** `operandOutsideExpr` assumes A
+  and B receive disjoint operands. Stored mode enforces that (4 distinct operands), but same_exchange only required
+  distinct factor pairs. A factor shared by A and B could therefore ride identically beside both expressions in a
+  non-digit-bounded spelling (`price=0392`, `price=3.92e2`). Twin agreement held, and a clean quote endpoint computing
+  `(int)qty * price` from the expression's leading operand confirmed on base and on the round-7 head. Same_exchange
+  now requires 4 distinct operands (`challenge_not_distinct`). Pin:
+  `bh89-r305-review8-same-exchange-shared-factor-sibling-fp`. Host follow-up, outside this lease: the same_exchange
+  second mint in `prove-host-settlement.ts` passes no `disjointFrom`. About 0.45% of 3-digit mints share a factor and
+  now fail closed.
 - **Corpus reach.** The parity harness does not feed compute_expr inputs from top-level corpus exchanges, so the
   top-level case rejects on the generic proof-receipt path on both base and HEAD. The discriminating pins are the
   `kernelPins`, which `tests/kernel-compute-expr-same-exchange-operand-outside-expr.test.ts` runs against the real

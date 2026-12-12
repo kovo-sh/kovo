@@ -475,9 +475,11 @@ export function evaluateComputeExprOracle(
     const d = challengeDefect(c)
     if (d) return no(d, c.exchange)
   }
-  const factorKey = (c: ComputeExprChallenge): string => [...c.factors].sort().join('*')
   const [eA, eB] = [A.expected, B.expected]
-  if (A.expr === B.expr || factorKey(A) === factorKey(B) || eA.includes(eB) || eB.includes(eA))
+  // 4 distinct operands (as stored mode): a factor A and B share can ride identically outside both expressions
+  // (`price=0392`), so twin agreement no longer pins one product per request (operandOutsideExpr's premise).
+  const operands = new Set([...A.factors, ...B.factors])
+  if (A.expr === B.expr || operands.size !== 4 || eA.includes(eB) || eB.includes(eA))
     return no('challenge_not_distinct', B.exchange)
   const offRoute = exs.find(e => routeKey(e) !== routeKey(C.exchange) || !sameAction(e, C.exchange))
   if (offRoute) return no('route_mismatch', offRoute)
