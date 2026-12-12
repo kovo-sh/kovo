@@ -450,3 +450,44 @@ describe('prove host: `--` identical_error_envelopes auto-replays the quote-bala
     assert.match(out.hint ?? '', /single_quote quote_balanced -> /)
   })
 })
+
+describe('quote-balanced frame independent review pin', () => {
+  const REVIEW_CASE = 'r305-quote-balanced-frame-reflected-coercion-fp'
+  const read = <T>(dir: string) =>
+    JSON.parse(readFileSync(join(ROOT, 'tests', 'parity', dir, `${REVIEW_CASE}.json`), 'utf8')) as T
+  it('genuine quote-balanced arms reflected by a coercing clean twin never confirm', () => {
+    const c = read<{
+      side: string
+      expected: { confirmed: boolean }
+      exchanges: { id: string; pathAndQuery: string }[]
+      qdiffPins: {
+        id: string
+        input: QueryDiffInput
+        expected: { confirmed: boolean; reasonCode: string }
+      }[]
+    }>('corpus')
+    assert.equal(c.side, 'fp')
+    assert.equal(c.expected.confirmed, false)
+    assert.equal(read<{ id: string }>('pin-signatures').id, REVIEW_CASE)
+    const q = (id: string) =>
+      new URL(c.exchanges.find(e => e.id === id)!.pathAndQuery, 'http://x').searchParams.get('q')
+    for (const [key, t, f] of [
+      ['rv-a', 't1', 'f1'],
+      ['rv-b', 't2', 'f2'],
+    ] as const) {
+      const p = buildBooleanPairChallengeBase('7', {
+        style: 'single_quote',
+        sqlBreakout: { commentTail: '' },
+        param: 'q',
+        deterministicKey: key,
+      })
+      assert.deepEqual([q(t), q(f)], [p.trueValue, p.falseValue])
+      assert.equal(verifyHostBooleanPairShape(p).ok, true)
+    }
+    for (const p of c.qdiffPins) {
+      const v = evaluateQueryDifferentialOracle(p.input)
+      assert.equal(v.confirmed, p.expected.confirmed, p.id)
+      assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
+    }
+  })
+})
