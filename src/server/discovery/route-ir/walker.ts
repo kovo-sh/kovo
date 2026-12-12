@@ -45,9 +45,29 @@ export const NOISE_DIRS: ReadonlySet<string> = new Set([
   '__fixtures__', '__mocks__', '__snapshots__', '.docusaurus', 'storybook-static', '.storybook',
 ])
 
+/**
+ * Why a walk retained zero files (`null` when it retained any). Kind-generic and value-free, so an empty route IR is
+ * distinguishable from a repo whose files of the requested kind declared nothing:
+ * - `no_eligible_files`: the walk reached no file of the requested kind (e.g. a repo written in another language, or
+ *   one with no JSON / YAML documents); `ineligibleFiles` counts the other files it did reach.
+ * - `no_retained_files`: files of the kind were read, but none passed the kind's content test (no spec version marker).
+ * - `truncated`: files of the kind were found, but every one was dropped by a ceiling or an unreadable entry.
+ */
+export type RouteIRWalkEmptyReason = 'no_eligible_files' | 'no_retained_files' | 'truncated'
+
+/** Counts-only coverage of one walk (never paths or content). */
+export interface RouteIRWalkCoverage {
+  /** Files of the requested kind the walk reached (before budget and content filters). */
+  readonly eligibleFiles: number
+  /** Non-ignored files outside pruned / noise directories that are not of the requested kind. */
+  readonly ineligibleFiles: number
+  readonly emptyReason: RouteIRWalkEmptyReason | null
+}
+
 export interface RouteIRWalkResult {
   readonly files: RouteIRSourceFile[]
   readonly truncated: RouteIRTruncation[]
+  readonly coverage: RouteIRWalkCoverage
 }
 
 /**
@@ -68,8 +88,10 @@ const SPEC_VERSION_MARKER_RE = /(?:^|[{,\s])["']?(?:openapi|swagger)["']?\s*:\s*
 const retainsContent = (kind: RouteIRFileKind, content: string): boolean =>
   kind === 'source' || SPEC_VERSION_MARKER_RE.test(content)
 
+const inPrunedDir = (path: string): boolean => path.split('/').some(seg => PRUNED_DIRS.has(seg))
+
 function isRouteIRPath(path: string, kind: RouteIRFileKind): boolean {
-  if (path.includes('.min.') || path.split('/').some(seg => PRUNED_DIRS.has(seg))) return false
+  if (path.includes('.min.') || inPrunedDir(path)) return false
   switch (kind) {
     case 'source':
       return !/\.d\.[mc]?ts$/.test(path) && SOURCE_EXTS.some(ext => path.endsWith(ext))
@@ -196,6 +218,10 @@ class WalkBudget {
   readonly budget: RouteIRBudget
   constructor(budget: RouteIRBudget) { this.budget = budget }
 
+  /** Coverage counts: files of the walk's kind reached, and other non-ignored files reached. */
+  eligible = 0
+  ineligible = 0
+
   /** Unreadable entries by fs error code; bounded by distinct causes. */
   readonly unreadable = new Map<string, number>()
   noteUnreadable(cause: string): void { this.unreadable.set(cause, (this.unreadable.get(cause) ?? 0) + 1) }
@@ -208,6 +234,16 @@ class WalkBudget {
     if (this.totalBytes + size > this.budget.maxTotalBytes) { this.dropped.maxTotalBytes++; return false }
     this.totalBytes += size
     return true
+  }
+
+  /** The walk result: retained files, truncation telemetry, and counts-only coverage. */
+  result(): RouteIRWalkResult {
+    const truncated = this.truncations()
+    const emptyReason: RouteIRWalkEmptyReason | null = this.files.length > 0
+      ? null
+      : this.eligible === 0 ? 'no_eligible_files' : truncated.length > 0 ? 'truncated' : 'no_retained_files'
+    const coverage = { eligibleFiles: this.eligible, ineligibleFiles: this.ineligible, emptyReason }
+    return { files: this.files, truncated, coverage }
   }
 
   truncations(): RouteIRTruncation[] {
@@ -252,12 +288,14 @@ export function walkRouteIRFiles(
         visit(rel, depth + 1, local)
         continue
       }
-      if (!entry.isFile() || isIgnored(local, rel, false) || !isRouteIRPath(rel, kind)) continue
+      if (!entry.isFile() || isIgnored(local, rel, false)) continue
+      if (!isRouteIRPath(rel, kind)) { acc.ineligible++; continue }
+      acc.eligible++
       readAdmitted(acc, join(abs, entry.name), rel, kind)
     }
   }
   visit('', 0, [])
-  return { files: acc.files, truncated: acc.truncations() }
+  return acc.result()
 }
 
 /**
@@ -298,13 +336,15 @@ export function readRouteIRPaths(
   const rels = [...paths].map(p => p.replace(/\\/g, '/').replace(/^\.\//, '')).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
   for (const rel of rels) {
     if (signal?.aborted) throw signal.reason ?? new DOMException('route-ir path read aborted', 'AbortError')
-    if (rel.length === 0 || !isRouteIRPath(rel, kind)) continue
+    if (rel.length === 0) continue
     const segs = rel.split('/')
-    if (segs.some(seg => seg === '' || seg === '..' || NOISE_DIRS.has(seg))) continue
+    if (segs.some(seg => seg === '' || seg === '..' || NOISE_DIRS.has(seg) || PRUNED_DIRS.has(seg))) continue
+    if (!isRouteIRPath(rel, kind)) { acc.ineligible++; continue }
+    acc.eligible++
     if (segs.length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
     readAdmitted(acc, join(root, rel), rel, kind)
   }
-  return { files: acc.files, truncated: acc.truncations() }
+  return acc.result()
 }
 
 /** Apply the walker's eligibility + budget rules to in-memory sources (deterministic path order). */
@@ -320,10 +360,12 @@ export function selectRouteIRFiles(
   const acc = new WalkBudget(budget)
   for (const file of all) {
     const path = file.path.replace(/\\/g, '/').replace(/^\.\//, '')
-    if (!isRouteIRPath(path, kind)) continue
+    if (inPrunedDir(path)) continue
+    if (!isRouteIRPath(path, kind)) { acc.ineligible++; continue }
+    acc.eligible++
     if (path.split('/').length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
     if (!retainsContent(kind, file.content)) continue
     if (acc.admit(file.content.length)) acc.files.push({ path, content: file.content })
   }
-  return { files: acc.files, truncated: acc.truncations() }
+  return acc.result()
 }
