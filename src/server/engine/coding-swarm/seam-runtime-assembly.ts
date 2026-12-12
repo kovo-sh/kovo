@@ -117,7 +117,9 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     const p = principals.get(id)
     const tenant = p && p.tenantId !== 'unresolved' ? p.tenantId : null
     const handle = grantPersonas?.get(id)?.handle
-    const seedMarkers = tenant ? seeds.filter(m => m.ownerPersona === handle).map(m => m.canary) : []
+    const seedMarkers = tenant
+      ? seeds.filter(m => m.ownerPersona === handle).map(m => m.canary)
+      : []
     return {
       id,
       tenant,

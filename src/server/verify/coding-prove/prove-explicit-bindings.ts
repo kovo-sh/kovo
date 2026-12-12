@@ -671,7 +671,9 @@ function textSpanValue(
   const usage = (msg: string): ProveSandboxApiMisuseError =>
     new ProveSandboxApiMisuseError(`kovo.adopt: ${msg}`, KOVO_ADOPT_USAGE)
   if (typeof before !== 'string' || before.length === 0)
-    throw usage("{ from: 'text' } needs the pointer argument to be the non-empty literal text right before the value")
+    throw usage(
+      "{ from: 'text' } needs the pointer argument to be the non-empty literal text right before the value",
+    )
   const body = ex.responseBody
   const at = body.indexOf(before)
   if (at < 0) {
@@ -683,12 +685,17 @@ function textSpanValue(
     )
   }
   if (body.indexOf(before, at + 1) >= 0)
-    throw usage(`the text before the value occurs more than once in ${ex.exchangeId}; lengthen it to name one value`)
+    throw usage(
+      `the text before the value occurs more than once in ${ex.exchangeId}; lengthen it to name one value`,
+    )
   const start = at + before.length
   const end = body.indexOf(until, start)
-  if (end < 0) throw usage(`until does not occur after the text before the value in ${ex.exchangeId}`)
+  if (end < 0)
+    throw usage(`until does not occur after the text before the value in ${ex.exchangeId}`)
   const value = body.slice(start, end).trim()
   if (value.length === 0 || TEXT_SPAN_BREAKS.some(c => value.includes(c)))
-    throw usage(`the span in ${ex.exchangeId} is empty or crosses markup / lines; tighten before / until`)
+    throw usage(
+      `the span in ${ex.exchangeId} is empty or crosses markup / lines; tighten before / until`,
+    )
   return value
 }

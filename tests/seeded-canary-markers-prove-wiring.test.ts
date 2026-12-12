@@ -178,7 +178,10 @@ describe('a) grant seed markers: host marker grammar drops are structured teleme
     const grant = grantOf('http://127.0.0.1:9')
     const { mints, dropped } = seedHostMintLedgerFromGrant(grant.personas)
     assert.deepEqual(dropped, [{ persona: 'victim', reason: 'seed_marker_not_host_minted' }])
-    assert.ok(!JSON.stringify(dropped).includes(MALFORMED_MARKER), 'drop telemetry never carries the marker')
+    assert.ok(
+      !JSON.stringify(dropped).includes(MALFORMED_MARKER),
+      'drop telemetry never carries the marker',
+    )
     assert.deepEqual(
       mints.map(m => [m.canary, m.ownerPersona, m.ownerTenant, m.purpose]),
       [
@@ -196,13 +199,24 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
   it('vulnerable twin confirms (1/1) via the grant seed; clean twin rejects (0/1 FP)', async () => {
     const vulnOrigin = await startSeededApp('vulnerable')
     const vuln = brokeredProveHost(vulnOrigin, grantOf(vulnOrigin))
-    const out = await vuln.host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: SEEDED_READ })
+    const out = await vuln.host.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: SEEDED_READ,
+    })
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.ok((vuln.counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0) >= 1, 'settled through the grant seed')
+    assert.ok(
+      (vuln.counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0) >= 1,
+      'settled through the grant seed',
+    )
 
     const cleanOrigin = await startSeededApp('clean')
     const clean = brokeredProveHost(cleanOrigin, grantOf(cleanOrigin))
-    const twin = await clean.host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: SEEDED_READ })
+    const twin = await clean.host.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: SEEDED_READ,
+    })
     assert.equal(twin.confirmed, false, JSON.stringify(twin))
     // The kernel judges the bound seed: the clean twin's denied probe, never a missing-mint diagnosis.
     assert.equal(twin.reasonCode, 'probe_not_ok_or_empty_data')
@@ -211,7 +225,11 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
   it('a malformed-only grant seeds nothing: the vulnerable read still reports the missing victim canary', async () => {
     const origin = await startSeededApp('vulnerable')
     const { host, counters } = brokeredProveHost(origin, grantOf(origin, [MALFORMED_MARKER]))
-    const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: SEEDED_READ })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: SEEDED_READ,
+    })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0, 0)
   })
@@ -242,11 +260,27 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
 
 function htmlExchange(body: string, status = 200): RecordedProveExchange {
   return {
-    exchangeId: 'page', seq: 1, origin: 'http://app.test', method: 'GET', path: '/records/4711/page',
-    pathAndQuery: '/records/4711/page', query: {}, rawRequestUrl: '/records/4711/page', rawRequestHeaders: {},
-    rawRequestBody: undefined, requestHeaders: {}, requestBody: undefined, requestJson: undefined, status,
-    responseHeaders: { 'content-type': 'text/html' }, responseBody: body, responseJson: undefined,
-    actorPersona: 'victim', actorTenant: TENANTS.victim, actorRole: 'member', credentialFingerprint: 'fp-v',
+    exchangeId: 'page',
+    seq: 1,
+    origin: 'http://app.test',
+    method: 'GET',
+    path: '/records/4711/page',
+    pathAndQuery: '/records/4711/page',
+    query: {},
+    rawRequestUrl: '/records/4711/page',
+    rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    requestHeaders: {},
+    requestBody: undefined,
+    requestJson: undefined,
+    status,
+    responseHeaders: { 'content-type': 'text/html' },
+    responseBody: body,
+    responseJson: undefined,
+    actorPersona: 'victim',
+    actorTenant: TENANTS.victim,
+    actorRole: 'member',
+    credentialFingerprint: 'fp-v',
     usedHandles: [],
   }
 }
@@ -271,21 +305,42 @@ describe("c) kovo.adopt(res, before, { from: 'text', until }) over HTML bodies",
       { value: '4711', exchangeId: 'page', pointer: '<article data-id="' },
     ])
     assert.deepEqual(attr.counters, ['prove.adopt.text_span'])
-    assert.equal(adopt(htmlExchange(PAGE), '<p class="note">', { from: 'text', until: '</p>' }).value, 'hello')
+    assert.equal(
+      adopt(htmlExchange(PAGE), '<p class="note">', { from: 'text', until: '</p>' }).value,
+      'hello',
+    )
   })
 
   it('custody refusals stay intact: minted value, ambiguous / missing / markup-crossing span, non-2xx, bad options', () => {
     const minted = htmlExchange(`<b data-ref="${MINT}">`)
-    assert.throws(() => adopt(minted, 'data-ref="', { from: 'text', until: '"' }), /reflects a host-minted value/)
-    assert.throws(() => adopt(htmlExchange(PAGE), 'data-id="', { from: 'text', until: '"' }), /more than once/)
-    assert.throws(() => adopt(htmlExchange(PAGE), 'data-slug="', { from: 'text', until: '"' }), /does not occur/)
-    assert.throws(() => adopt(htmlExchange(PAGE), '<article ', { from: 'text', until: '</p>' }), /crosses markup/)
+    assert.throws(
+      () => adopt(minted, 'data-ref="', { from: 'text', until: '"' }),
+      /reflects a host-minted value/,
+    )
+    assert.throws(
+      () => adopt(htmlExchange(PAGE), 'data-id="', { from: 'text', until: '"' }),
+      /more than once/,
+    )
+    assert.throws(
+      () => adopt(htmlExchange(PAGE), 'data-slug="', { from: 'text', until: '"' }),
+      /does not occur/,
+    )
+    assert.throws(
+      () => adopt(htmlExchange(PAGE), '<article ', { from: 'text', until: '</p>' }),
+      /crosses markup/,
+    )
     assert.throws(
       () => adopt(htmlExchange(PAGE, 403), '<article data-id="', { from: 'text', until: '"' }),
       /not 2xx/,
     )
-    assert.throws(() => adopt(htmlExchange(PAGE), '<article data-id="', { from: 'text' }), /options must be/)
-    assert.throws(() => adopt(htmlExchange(PAGE), '/id', { from: 'body', until: '"' }), /options must be/)
+    assert.throws(
+      () => adopt(htmlExchange(PAGE), '<article data-id="', { from: 'text' }),
+      /options must be/,
+    )
+    assert.throws(
+      () => adopt(htmlExchange(PAGE), '/id', { from: 'body', until: '"' }),
+      /options must be/,
+    )
   })
 
   it('a proof script adopts from the owner HTML page through the sandbox and probes with it', async () => {

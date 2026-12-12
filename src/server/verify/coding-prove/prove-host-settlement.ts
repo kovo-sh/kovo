@@ -275,7 +275,10 @@ async function settleTenancy(
         e.exchangeId !== victimSetup?.exchangeId),
   )
 
-  const hostMintLedger = hostMintLedgerOf(grantSeed ? [...state.canaries, grantSeed] : state.canaries, baseline)
+  const hostMintLedger = hostMintLedgerOf(
+    grantSeed ? [...state.canaries, grantSeed] : state.canaries,
+    baseline,
+  )
   // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
   // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
   const peerAnchor = mode === 'read' ? victimSetup : beforeRead
