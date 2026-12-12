@@ -35,10 +35,7 @@ import {
 } from '../../runtime/lab/seed-apply.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { dockerEnv } from '../../runtime/sandbox/worker-backend.ts'
-import {
-  CAPTURED_WIRE_VAULT_MAX_BYTES,
-  SEED_LAB_MOCK_IDP_TOKEN_LIFETIME_MS,
-} from '../../run-safety-budgets.ts'
+import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { SeedCliDeps, SeedLabExec, SeedLabPort, SeedLabStack } from './seed-cli.ts'
 import { type SeedComposeTarget, SeedCliUsageError } from './seed-cli-args.ts'
 
@@ -54,6 +51,9 @@ export interface SeedDockerCli {
 export interface SeedLabRunner {
   startLabTarget(params: StartLabTargetParams): Promise<LabTargetHandle>
 }
+
+/** Lifetime of the tokens the lab's mock IdP issues during a `kovo seed` apply (fixture token clock, not a run cap). */
+const SEED_LAB_MOCK_IDP_TOKEN_LIFETIME_MS = 3_600_000
 
 const SEED_BROWSER_UNAVAILABLE: SeedBrowserPort = {
   kind: 'unavailable',
@@ -95,11 +95,11 @@ async function runHostTool(
   try {
     const code = await new Promise<number>((resolveCode, reject) => {
       child.once('error', reject)
-      child.once('close', (status, signal) =>
-        status === null
-          ? reject(new Error(`${cmd} terminated by ${signal ?? 'a signal'}`))
-          : resolveCode(status),
-      )
+      child.once('close', (status, signal) => {
+        if (opts.signal.aborted) reject(opts.signal.reason)
+        else if (status === null) reject(new Error(`${cmd} terminated by ${signal ?? 'a signal'}`))
+        else resolveCode(status)
+      })
     })
     opts.signal.throwIfAborted()
     return { code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString('utf8').trim() }

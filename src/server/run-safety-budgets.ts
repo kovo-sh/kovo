@@ -306,10 +306,6 @@ export function resolveMaxActiveJarsPerRun(explicit?: number, env?: Readonly<Rec
   return resolveBoundedBudgetCap(explicit, ORIGIN_ISOLATION_BUDGET_ENV_KEYS[key], fallback, hard, env)
 }
 
-// ---- c57 `kovo seed` lab mock IdP (`app/cli/seed-cli-ports.ts` -> `LabExternalServicesHost`) ----
-/** Lifetime of the tokens the lab's mock IdP issues during a `kovo seed` apply (fixture token clock, not a run cap). */
-export const SEED_LAB_MOCK_IDP_TOKEN_LIFETIME_MS = 3_600_000
-
 // ---- Target-origin restart grace (`boundary/transport/origin-recovery-probe.ts`, `coding-swarm/origin-liveness.ts`) ----
 /**
  * One anonymous recovery-probe attempt's timeout and the pause between attempts (lab health checks reuse both), and the
