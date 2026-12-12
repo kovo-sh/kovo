@@ -9,9 +9,10 @@
  *      any doubt (non-zero exit, unparseable verdict, a behavioral file) runs the full review.
  *   2. A fresh independent Claude Opus 5.5 session (`scripts/dispatch-worker.mjs`, pinned
  *      `--expected-model claude-opus-5-5`, no fallback) reviews the raw diff + oracle spec on the
- *      branch worktree, authors >= 1 rejecting FP corpus pin and writes the `.kovo-review-verdict.json` verdict;
- *      the HOST owns the git bookkeeping (`kovo-dispatch-review-commit.mts`): on `pass` it validates the pin and
- *      commits the exact `Reviewed-by:` trailer (skipped when the reviewer's own trailer already passes the range
+ *      branch worktree, COMMITS >= 1 rejecting FP corpus pin and ends its final message with the single-line
+ *      `KERNEL_REVIEW_VERDICT {...}` (commits + stdout are the only channels a pool-node session returns);
+ *      the HOST owns the trailer bookkeeping (`kovo-dispatch-review-commit.mts`): on `pass` it validates the
+ *      committed pin and adds the exact `Reviewed-by:` trailer commit (skipped when the reviewer's own trailer already passes the range
  *      checker); `reject` feeds the auto-revise flow below; a malformed verdict fails closed.
  *      It runs on a pool node (`post-job-placement.mts`: remote-exec + pull-back onto the branch), on the
  *      dispatcher host only when no remote is eligible; step 3 always runs here on the pulled head.
@@ -46,10 +47,9 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { lookupKernelReviewMemo, recordKernelReviewPass } from './kernel-review-memo.mts'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
 import {
-  clearReviewVerdict,
   commitReviewVerdict,
-  consumeReviewVerdict,
-  REVIEW_VERDICT_FILE,
+  REVIEW_VERDICT_MARKER,
+  reviewVerdictFromStdout,
   reviewVerdictRejectionText,
 } from './kovo-dispatch-review-commit.mts'
 import { runPostJobSession } from './post-job-placement.mts'
@@ -195,21 +195,23 @@ export function buildKernelReviewPrompt({
     '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
     '   tests for the touched oracle(s) and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
     `   After committing, \`node --experimental-strip-types scripts/check-fix-provenance.ts --base ${base}\` must pass.`,
-    `5. Write your verdict to \`${REVIEW_VERDICT_FILE}\` at the worktree root (NEVER commit or stage it):`,
-    '   `{ "verdict": "pass" | "reject", "bypassCaseId": "<case-id>", "summary": "<one paragraph>",',
-    '     "counterexample": "<required on reject; probes by class only>" }`.',
-    '   On `pass` you may leave the pin / test files under `tests/**` (and a regenerated manifest) UNCOMMITTED:',
-    `   the host validates the pin, stages only those paths and commits them on \`${branch}\` with the exact`,
-    '   trailers below, then re-runs the R3-05 checker. Commit any kernel fix yourself (the host never stages',
-    '   non-test paths). If you commit the review yourself (never push / merge / touch main) use BOTH trailers:',
+    '5. COMMIT everything you author (pin, pin signature, tests, any regenerated manifest, kernel fix) yourself,',
+    `   every commit carrying \`Author-model: ${KERNEL_REVIEW_MODEL}\` (never push / merge / touch main): this`,
+    '   session may run on a pool node that returns ONLY your commits and your final message; uncommitted files',
+    '   are lost there, and the host fails closed on any uncommitted path.',
+    `   End your final message with ONE single-line verdict: \`${REVIEW_VERDICT_MARKER} {"verdict": "pass" | "reject",`,
+    '   "bypassCaseId": "<case-id>", "summary": "<one paragraph>", "counterexample": "<required on reject;',
+    '   probes by class only>"}`.',
+    `   On \`pass\` the host validates your committed pin and adds the \`Reviewed-by:\` commit on \`${branch}\``,
+    '   with the exact trailers below, then re-runs the R3-05 checker. To write it yourself, use BOTH trailers:',
     `   \`Reviewed-by: ${KERNEL_REVIEW_MODEL} <case-id>\``,
     `   \`Author-model: ${KERNEL_REVIEW_MODEL}\``,
     ...fixesProvenanceLines(fixesTrailers),
     `   The review commit + trailers must cover ALL ${n} listed files: the merge train re-runs the R3-05`,
     '   checker on exactly this kernel-lane list and bounces any path left outside the review.',
     '',
-    'If the diff is unsafe and cannot be fixed minimally, commit NO `Reviewed-by:` trailer, write the verdict',
-    `with \`"verdict": "reject"\` and make the FIRST line of your final message exactly \`${KERNEL_REVIEW_REJECT}\`,`,
+    'If the diff is unsafe and cannot be fixed minimally, commit NO `Reviewed-by:` trailer, end with a `"reject"`',
+    `verdict line and make the FIRST line of your final message exactly \`${KERNEL_REVIEW_REJECT}\`,`,
     'followed by the concrete counterexample or test mismatch (files, oracle, the rejecting case you expect;',
     'probes by class only), at most ~20 lines.',
     'The dispatcher may hand that excerpt to the author for one revision, then runs a brand-new review;',
@@ -438,13 +440,13 @@ function trainParityGap(job, kernelFiles, kernel, { say, spawnSync, opts }) {
 
 /** One dispatch-worker session on the branch worktree, placed like a coding worker (POST-JOB-PLACEMENT). */
 function runPlacedSession(job, prompt, tmpPrefix, { repoRoot, env, say, spawnSync, opts }) {
-  clearReviewVerdict(job.localWorktree) // a stale verdict from an earlier round never speaks for this session
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), tmpPrefix))
   try {
     const promptFile = join(tmp, 'prompt.md')
     writeFileSync(promptFile, prompt, { mode: 0o600 })
     // A remote session's commits are pulled back onto the branch before any later check runs on the pulled
-    // head; local only when no remote is eligible.
+    // head, and its stdout (the verdict line) crosses as the remote stdout frame; local only when no remote is
+    // eligible. Nothing uncommitted ever survives a remote session, so the protocol never relies on it.
     const session = {
       prompt,
       argv: buildReviewerArgv,
@@ -496,7 +498,6 @@ function runReviewPass(job, prompt, passDeps, headMoved, fixesTrailers) {
   const { say } = passDeps
   const failed = detail => ({ detail, rejection: null })
   const rev = runPlacedSession(job, prompt, 'kovo-kernel-review-', passDeps)
-  const verdict = consumeReviewVerdict(job.localWorktree)
   if (rev.status !== 0) return failed(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
   const moved = headMoved()
   if (moved) return failed(`branch moved during the review: ${moved}`)
@@ -510,6 +511,7 @@ function runReviewPass(job, prompt, passDeps, headMoved, fixesTrailers) {
   }
   const rejection = reviewerRejection(rev, truncated)
   if (rejection) return rejected(rejection)
+  const verdict = reviewVerdictFromStdout(rev.stdout)
   if (verdict.kind === 'invalid') return failed(verdict.detail)
   if (verdict.kind === 'verdict' && verdict.verdict.verdict === 'reject') {
     const text = reviewVerdictRejectionText(KERNEL_REVIEW_REJECT, verdict.verdict)
@@ -542,9 +544,8 @@ function hostReviewCommit(job, verdict, fixesTrailers, { say, spawnSync, opts },
     )
     return null
   }
-  const staged = outcome.staged.length
   say(
-    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)} staged=${staged}`,
+    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)}`,
   )
   const moved = headMoved()
   return moved ? `host review commit failed attestation: ${moved}` : null

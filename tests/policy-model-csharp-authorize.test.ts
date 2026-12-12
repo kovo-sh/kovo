@@ -253,3 +253,33 @@ test('the policy source walk indexes .cs files from a repo root', () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('role-defining mutation uses the shared exact `.role =` predicate: a member merely ending in "role" is not one', () => {
+  const m = modelOf({
+    'Controllers/GroupsController.cs': controller(
+      '',
+      [
+        action(['[Authorize(Roles = "Admin")]', '[HttpDelete("{id}")]'], 'DeleteGroup(int id)'),
+        action(['[Authorize(Roles = "Admin")]', '[HttpPut("{id}")]'], 'RenameGroup(int id)'),
+        action(
+          ['[HttpPost("{id}/label")]'],
+          'Relabel(int id)',
+          'group.ParentRole = "x"; _db.SaveChanges(); return Ok();',
+        ),
+        action(
+          ['[HttpPost("{id}/grant")]'],
+          'Grant(int id)',
+          'member.Role = "Admin"; _db.Update(member); return Ok();',
+        ),
+      ].join('\n'),
+      'GroupsController',
+    ),
+  })
+  const reasonOf = (sym: string): string | undefined =>
+    m.missingGuardLeads.find(l => l.enclosingSymbol === sym)?.reason
+  assert.notEqual(reasonOf('Relabel'), 'role_defining_mutation')
+  const grant = m.missingGuardLeads.find(l => l.enclosingSymbol === 'Grant')
+  assert.ok(grant, JSON.stringify(m.missingGuardLeads.map(l => l.enclosingSymbol)))
+  assert.equal(grant.reason, 'role_defining_mutation')
+  assert.equal(grant.confidence, 'high')
+})

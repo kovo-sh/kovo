@@ -107,11 +107,11 @@ describe('pool-leases: cross-process ledger', () => {
     const active = snap.leases
     assert.equal(active.length, 1)
     assert.deepEqual(leases.leasesToInflight(active, now), {
-      'kovo-worker-1': { cores: 14, ramGb: 10, jobs: 1 },
+      'kovo-worker-1': { cores: 14, ramGb: 10, jobs: 1, gates: 1 },
     })
     // Shared turbo fold: the CPU launch reservation decays to 0 (load1 carries it), RAM keeps the ramp residual.
     const faded = leases.leasesToInflight(active, now + 10 * pool.INFLIGHT_RAMP_MS)
-    assert.deepEqual(faded['kovo-worker-1'], { cores: 0, ramGb: 5, jobs: 1 })
+    assert.deepEqual(faded['kovo-worker-1'], { cores: 0, ramGb: 5, jobs: 1, gates: 1 })
     assert.equal(leases.releasePlacementLease(lease.id, { path, now: now + 2 }), true)
     assert.equal(leases.releasePlacementLease(lease.id, { path, now: now + 3 }), false)
     assert.deepEqual(leases.readLeaseSnapshot({ path, now: now + 4 }).leases, [])
