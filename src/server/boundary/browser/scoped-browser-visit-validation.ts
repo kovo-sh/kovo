@@ -115,7 +115,11 @@ export function validateVisitActions(
           `Browser ${action.type} value blocked by destructive-payload denylist or length limit.`,
         )
       }
-    } else if (action.type === 'click' || action.type === 'wait_for_selector') {
+    } else if (
+      action.type === 'click' ||
+      action.type === 'hover' ||
+      action.type === 'wait_for_selector'
+    ) {
       validateSafeSelector(action.selector, origin, grant)
     } else if (action.type === 'navigate') {
       validateNavigateTarget(action.url, origin, grant)

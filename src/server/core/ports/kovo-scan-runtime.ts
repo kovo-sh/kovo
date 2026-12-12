@@ -474,6 +474,8 @@ export interface RuntimeCoveragePort {
 /** One interactive step of a rendered browser session (selectors are CSS; values never leave the browser). */
 export type RuntimeBrowserStep =
   | { readonly kind: 'click'; readonly selector: string }
+  /** Pointer hover over the element (tooltip / mouseover-rendered DOM). */
+  | { readonly kind: 'hover'; readonly selector: string }
   | { readonly kind: 'fill'; readonly selector: string; readonly value: string }
   | { readonly kind: 'waitForSelector'; readonly selector: string; readonly timeoutMs?: number }
   | { readonly kind: 'selectOption'; readonly selector: string; readonly value: string }
