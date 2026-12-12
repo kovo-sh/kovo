@@ -23,7 +23,7 @@ The anchor publicness veto (`victim_anchor_public_or_shared`, via `isShareOrGran
    compare lowercased. Other enum values (`INTERNAL`, `Restricted`) were already case-uniform and still fail closed.
 3. **Read publicness vetoed write probes.** `isShareOrGrantFact` gains a trailing `probe: 'read' | 'write' = 'read'`
    argument. The default keeps every existing caller byte-for-byte on read semantics. In `write` mode it strips
-   *read-audience pairs* before every scan: a key made only of visibility stems plus aux/negation tokens (`isPublic`,
+   _read-audience pairs_ before every scan: a key made only of visibility stems plus aux/negation tokens (`isPublic`,
    `public`, `visibility`, `privacy`, `isPrivate`, `listed`, `discoverable`), on a boolean or a single-token
    public/private/boolean value (`true`, `PUBLIC`, `everyone`, `private`). Write grants and open-collaboration markers
    still veto: `publicWritable`, `publicAccess`, `sharedWith`, `collaborators`, `acl`, multi-token values
@@ -42,5 +42,5 @@ The anchor publicness veto (`victim_anchor_public_or_shared`, via `isShareOrGran
   `isPublic: true` still rejects. `tests/tenancy-visibility-publicness-fixes.test.ts` shows that each marker vetoes
   on its own, and that the twin with `PRIVATE` + `isPublic: false` (with `published_at` kept) confirms.
 - Residual risk, accepted by the judge pack: a pure `published_at` timestamp no longer vetoes a read by itself. A
-  post that is publicly readable *only* because it carries a publish timestamp (no boolean or enum audience marker)
+  post that is publicly readable _only_ because it carries a publish timestamp (no boolean or enum audience marker)
   must now be refuted by anon/outsider wire controls instead of by the lexical veto.
