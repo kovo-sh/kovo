@@ -95,7 +95,6 @@
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-    "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveFieldRestrictionPremise",
     "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
     "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
@@ -126,6 +125,30 @@
       "owner": "bl-w10k-kernel-dead-exports",
       "ticket": "BL-W10K-REPLAY-MODES-UNEXPORT",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/auth/scoped-persona-rank.ts::createScopedPersonaRankPort",
+      "owner": "c59-w0-h1-scoped-rank-witnesses",
+      "ticket": "c59-cutover",
+      "expires": "2027-01-12"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -222,6 +245,24 @@
       "owner": "bl-w12-k2-delete-evaluate-claims-engine",
       "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/support/scoped-capability-lattice.ts::assessScopedCapabilityDominance",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/kernel/support/scoped-capability-lattice.ts::KERNEL_MAX_SCOPE_CELLS",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/kernel/support/scoped-capability-lattice.ts::KERNEL_MAX_SLOTS_PER_FACT",
+      "owner": "c59-w0-k1-scoped-lattice",
+      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential",
@@ -386,6 +427,12 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
+      "owner": "c59-w1-h2-field-and-guard-verifiers",
+      "ticket": "C59-M4-FIELD-PREMISE-SHAPE-MASS-ASSIGN-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
       "key": "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
       "owner": "c55-w0-priv",
       "ticket": "C55-E8B-STORED-WRITER-CONSUMER",
@@ -398,24 +445,6 @@
       "expires": "2027-01-10"
     },
     {
-      "key": "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveFieldRestrictionPremise",
-      "owner": "c59-w1-h2-field-and-guard-verifiers",
-      "ticket": "C59-M4-FIELD-PREMISE-SHAPE-MASS-ASSIGN-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-field-restriction-premises.ts::resolveSelfGrantAuthorityPremise",
-      "owner": "c59-w1-h2-field-and-guard-verifiers",
-      "ticket": "C59-M4-FIELD-PREMISE-SHAPE-MASS-ASSIGN-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/auth/scoped-persona-rank.ts::createScopedPersonaRankPort",
-      "owner": "c59-w0-h1-scoped-rank-witnesses",
-      "ticket": "c59-cutover",
-      "expires": "2027-01-12"
-    },
-    {
       "key": "src/server/verify/inline/live-resource-scoped-witnesses.ts::extractResourceScopedWitnesses",
       "owner": "c59-w0-h1-scoped-rank-witnesses",
       "ticket": "c59-cutover",
@@ -426,42 +455,6 @@
       "owner": "c59-w0-h1-scoped-rank-witnesses",
       "ticket": "c59-cutover",
       "expires": "2027-01-12"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_REFRESH_CHAIN_HOPS",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/kernel/support/scoped-capability-lattice.ts::assessScopedCapabilityDominance",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/kernel/support/scoped-capability-lattice.ts::KERNEL_MAX_SCOPE_CELLS",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/kernel/support/scoped-capability-lattice.ts::KERNEL_MAX_SLOTS_PER_FACT",
-      "owner": "c59-w0-k1-scoped-lattice",
-      "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
-      "expires": "2026-12-25"
     }
   ]
 }
