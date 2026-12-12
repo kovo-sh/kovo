@@ -1,5 +1,6 @@
 /**
- * Local-lab target primitives shared by `LabRunner`: the air-gapped (`--network none`) image build argv, the per-run
+ * Local-lab target primitives shared by `LabRunner`: the air-gapped (`--network none`) image build argv (behind a
+ * fail-closed Dockerfile host-fetch boundary and an anonymous Docker CLI config), the per-run
  * out-of-root FS sentinels (256-bit read secret + writable dir, never under `/app`), and the image-agnostic HTTP
  * endpoint discovery that replaces the fixed `:8080` + `/health` assumption.
  */
@@ -7,6 +8,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,6 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { toMountArg } from '../sandbox/mount-manifest.ts'
@@ -46,13 +49,27 @@ export interface LabHttpEndpoint {
 // Image build argv
 // ---------------------------------------------------------------------------
 
-/** Image build argv: the ONE build argv builder; builds are always air-gapped (`--network none`). */
+/**
+ * Image build argv: the ONE build argv builder. Builds are air-gapped (`--network none`), run under an anonymous Docker
+ * CLI config (`--config`), and the Dockerfile must first pass {@link validateLabDockerfileForAirgappedBuild}:
+ * `--network none` only isolates `RUN` steps, while frontend images, remote `ADD` sources, and `--from` / `FROM`
+ * images are fetched daemon-side on the host network with whatever registry credentials the CLI config holds.
+ */
 export function buildLabImageBuildArgs(input: {
   dockerfile: string
   imageName: string
   contextDir: string
 }): string[] {
+  const violations = validateLabDockerfileForAirgappedBuild(readFileSync(input.dockerfile, 'utf8'))
+  if (violations.length > 0) {
+    const detail = violations.map(v => `line ${v.line}: ${v.rule}`).join('; ')
+    throw new Error(
+      `Lab Dockerfile rejected: it would fetch on the host network during build (${detail}).`,
+    )
+  }
   return [
+    '--config',
+    anonymousBuildDockerConfigDir(),
     'build',
     '--pull=false',
     '--network',
@@ -64,6 +81,323 @@ export function buildLabImageBuildArgs(input: {
     '--',
     input.contextDir,
   ]
+}
+
+// ---------------------------------------------------------------------------
+// Dockerfile host-fetch boundary
+// ---------------------------------------------------------------------------
+
+export type LabDockerfileRule =
+  | 'syntax_directive'
+  | 'escape_directive'
+  | 'remote_add_source'
+  | 'variable_add_source'
+  | 'non_local_from_ref'
+  | 'credential_mount'
+  | 'non_isolated_run_network'
+
+export interface LabDockerfileViolation {
+  /** 1-based physical line where the offending directive / instruction starts. */
+  readonly line: number
+  readonly rule: LabDockerfileRule
+}
+
+interface BuildStages {
+  count: number
+  readonly aliases: Set<string>
+}
+
+/** Trailing `\` (plus optional blanks) continues an instruction onto the next physical line. */
+const LINE_CONTINUATION = /\\[ \t]*$/
+/** Lenient parser-directive shape (`# key = value`); stricter than the daemon is fail-closed here. */
+const PARSER_DIRECTIVE = /^#\s*([A-Za-z][A-Za-z0-9]*)\s*=\s*(.*?)\s*$/
+/** Any URL scheme (`http`, `https`, `ftp`, `git`, `ssh`, ...): the daemon fetches it on the host network. */
+const URL_SCHEME_SOURCE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//
+/** scp-like git remote (`git@host:repo`, `user@host:path`). */
+const SCP_LIKE_SOURCE = /^[^/]*@[^/]*:/
+const GIT_REPO_SOURCE = /\.git(?:#.*)?$/i
+const GITHUB_SHORTHAND_SOURCE = /^github\.com\//i
+const STAGE_INDEX = /^\d+$/
+
+/**
+ * Fail-closed pre-build boundary for an untrusted Dockerfile: every directive or instruction that makes the daemon
+ * fetch on the HOST network (bypassing the build's `--network none`) or mounts host credentials is a violation.
+ * Continuation-joined logical instructions are checked (a split `ADD \` + URL cannot hide), as are `ONBUILD` payloads.
+ * `FROM` bases stay allowed (pulled anonymously); every `--from` must name an earlier-declared local stage.
+ */
+export function validateLabDockerfileForAirgappedBuild(text: string): LabDockerfileViolation[] {
+  const violations: LabDockerfileViolation[] = []
+  const stages: BuildStages = { count: 0, aliases: new Set() }
+  let pending: { line: number; text: string } | null = null
+  let seenInstruction = false
+  const lines = text.replace(/^\uFEFF/, '').split('\n')
+  for (const [index, rawLine] of lines.entries()) {
+    const raw = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    const trimmed = raw.trim()
+    // Blank and comment lines never terminate (nor join into) a continued instruction.
+    if (trimmed === '') continue
+    if (trimmed.startsWith('#')) {
+      if (!seenInstruction) checkParserDirective(trimmed, index + 1, violations)
+      continue
+    }
+    seenInstruction = true
+    pending ??= { line: index + 1, text: '' }
+    if (LINE_CONTINUATION.test(raw)) {
+      pending.text += raw.replace(LINE_CONTINUATION, '')
+      continue
+    }
+    checkInstruction(pending.line, pending.text + raw, stages, violations)
+    pending = null
+  }
+  if (pending !== null) checkInstruction(pending.line, pending.text, stages, violations)
+  return violations
+}
+
+function checkParserDirective(
+  comment: string,
+  line: number,
+  violations: LabDockerfileViolation[],
+): void {
+  const match = PARSER_DIRECTIVE.exec(comment)
+  if (!match) return
+  const key = (match[1] ?? '').toLowerCase()
+  // `# syntax=` makes the daemon pull a frontend image; a non-`\` escape would desync continuation parsing.
+  if (key === 'syntax') violations.push({ line, rule: 'syntax_directive' })
+  else if (key === 'escape' && match[2] !== '\\')
+    violations.push({ line, rule: 'escape_directive' })
+}
+
+function checkInstruction(
+  line: number,
+  text: string,
+  stages: BuildStages,
+  violations: LabDockerfileViolation[],
+): void {
+  const match = /^\s*([A-Za-z]+)(?:\s+([\s\S]*))?$/.exec(text)
+  if (!match) return
+  const keyword = (match[1] ?? '').toUpperCase()
+  const rest = match[2] ?? ''
+  if (keyword === 'ONBUILD') {
+    // The trigger runs in a child build; it is checked too but never declares a stage of THIS build.
+    checkInstruction(
+      line,
+      rest,
+      { count: stages.count, aliases: new Set(stages.aliases) },
+      violations,
+    )
+    return
+  }
+  if (keyword === 'FROM') {
+    const { args } = lexInstructionWords(rest)
+    stages.count += 1
+    const alias = args[1]?.toLowerCase() === 'as' ? args[2] : undefined
+    if (alias !== undefined) stages.aliases.add(alias.toLowerCase())
+    return
+  }
+  // Union of the quote-aware lex and a naive whitespace split: a lexer divergence can only over-reject.
+  for (const words of [lexInstructionWords(rest), naiveInstructionWords(rest)]) {
+    checkFetchingWords(keyword, words, line, stages, violations)
+  }
+}
+
+interface InstructionWords {
+  readonly flags: ReadonlyArray<{ readonly name: string; readonly value: string }>
+  readonly args: readonly string[]
+  /** Raw text from the first non-flag word (exec-form JSON detection). */
+  readonly argsText: string
+}
+
+function checkFetchingWords(
+  keyword: string,
+  words: InstructionWords,
+  line: number,
+  stages: BuildStages,
+  violations: LabDockerfileViolation[],
+): void {
+  const push = (rule: LabDockerfileRule) => {
+    if (!violations.some(v => v.line === line && v.rule === rule)) violations.push({ line, rule })
+  }
+  if (keyword === 'COPY' || keyword === 'ADD') {
+    for (const flag of words.flags) {
+      if (flag.name === 'from' && !isLocalStageRef(flag.value, stages)) push('non_local_from_ref')
+    }
+  }
+  if (keyword === 'ADD') {
+    const sources = words.argsText.startsWith('[')
+      ? jsonFormWords(words.argsText, words.args)
+      : words.args
+    for (const source of sources) {
+      if (source.includes('$')) push('variable_add_source')
+      else if (isRemoteAddSource(source)) push('remote_add_source')
+    }
+  }
+  if (keyword === 'RUN') {
+    for (const flag of words.flags) {
+      if (flag.name === 'mount') {
+        for (const rule of runMountViolations(flag.value, stages)) push(rule)
+      }
+      const network = flag.value.toLowerCase()
+      if (flag.name === 'network' && network !== 'none' && network !== 'default')
+        push('non_isolated_run_network')
+    }
+  }
+}
+
+/**
+ * Quote-aware word lex (quotes removed, `\` escapes the next char, like the daemon's word lexer: `h"ttps"://` is
+ * `https://`, `--mount="id=x, type=secret"` is ONE flag word).
+ */
+function lexInstructionWords(rest: string): InstructionWords {
+  const words: Array<{ word: string; start: number }> = []
+  let current: { word: string; start: number } | null = null
+  let quote: string | null = null
+  for (let i = 0; i < rest.length; i += 1) {
+    const ch = rest.charAt(i)
+    if (quote === null && /\s/.test(ch)) {
+      if (current !== null) words.push(current)
+      current = null
+      continue
+    }
+    current ??= { word: '', start: i }
+    if (ch === '\\') {
+      i += 1
+      current.word += rest.charAt(i)
+    } else if (quote === null && (ch === '"' || ch === "'")) quote = ch
+    else if (ch === quote) quote = null
+    else current.word += ch
+  }
+  if (current !== null) words.push(current)
+  return toInstructionWords(rest, words)
+}
+
+/** Plain whitespace split with every quote / backslash dropped. */
+function naiveInstructionWords(rest: string): InstructionWords {
+  const words: Array<{ word: string; start: number }> = []
+  for (const match of rest.matchAll(/\S+/g)) {
+    words.push({ word: match[0].replace(/["'\\]/g, ''), start: match.index })
+  }
+  return toInstructionWords(rest, words)
+}
+
+/** Leading `--name[=value]` words become flags (lower-cased names); the rest are args. */
+function toInstructionWords(
+  rest: string,
+  words: ReadonlyArray<{ word: string; start: number }>,
+): InstructionWords {
+  const flags: Array<{ name: string; value: string }> = []
+  let index = 0
+  for (; index < words.length; index += 1) {
+    const word = words[index]?.word ?? ''
+    if (!word.startsWith('--')) break
+    const eq = word.indexOf('=')
+    flags.push({
+      name: (eq === -1 ? word.slice(2) : word.slice(2, eq)).toLowerCase(),
+      value: eq === -1 ? '' : word.slice(eq + 1),
+    })
+  }
+  const firstArg = words[index]
+  return {
+    flags,
+    args: words.slice(index).map(w => w.word),
+    argsText: firstArg === undefined ? '' : rest.slice(firstArg.start).trim(),
+  }
+}
+
+/** Exec-form words decoded like the daemon (`\u003a` escapes included); invalid JSON is shell form to it too. */
+function jsonFormWords(argsText: string, shellWords: readonly string[]): readonly string[] {
+  try {
+    const parsed: unknown = JSON.parse(argsText)
+    if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) return parsed
+    return shellWords
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return shellWords
+  }
+}
+
+function isRemoteAddSource(source: string): boolean {
+  return (
+    URL_SCHEME_SOURCE.test(source) ||
+    SCP_LIKE_SOURCE.test(source) ||
+    GIT_REPO_SOURCE.test(source) ||
+    GITHUB_SHORTHAND_SOURCE.test(source)
+  )
+}
+
+/** A `--from` / mount `from=` ref is local only when it names an already-declared stage alias or stage index. */
+function isLocalStageRef(rawRef: string, stages: BuildStages): boolean {
+  const ref = rawRef.toLowerCase()
+  if (ref === '') return false
+  if (STAGE_INDEX.test(ref)) return Number(ref) < stages.count
+  return stages.aliases.has(ref)
+}
+
+function runMountViolations(spec: string, stages: BuildStages): LabDockerfileRule[] {
+  const rules: LabDockerfileRule[] = []
+  for (const field of spec.split(',')) {
+    const eq = field.indexOf('=')
+    const key = (eq === -1 ? field : field.slice(0, eq)).trim().toLowerCase()
+    const value = eq === -1 ? '' : field.slice(eq + 1).trim()
+    // ssh / secret mounts hand host credentials to the build; `from=` on bind/cache mounts pulls like `--from`.
+    if (key === 'type' && (value.toLowerCase() === 'ssh' || value.toLowerCase() === 'secret')) {
+      rules.push('credential_mount')
+    }
+    if (key === 'from' && !isLocalStageRef(value, stages)) rules.push('non_local_from_ref')
+  }
+  return rules
+}
+
+// ---------------------------------------------------------------------------
+// Anonymous Docker CLI config
+// ---------------------------------------------------------------------------
+
+const ANONYMOUS_DOCKER_CONFIG_JSON = `${JSON.stringify({ auths: {} })}\n`
+
+export interface AnonymousDockerConfig {
+  /** Mode-0700 `DOCKER_CONFIG` directory whose `config.json` is exactly `{"auths":{}}`. */
+  readonly dir: string
+  readonly dispose: () => void
+}
+
+/**
+ * Ephemeral, credential-free Docker CLI config dir: untrusted builds never see the operator's `~/.docker/config.json`
+ * (registry auths, credential helpers), so daemon-side pulls they trigger are anonymous.
+ */
+export function createAnonymousDockerConfig(): AnonymousDockerConfig {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-anon-docker-config-'))
+  chmodSync(dir, 0o700)
+  writeFileSync(join(dir, 'config.json'), ANONYMOUS_DOCKER_CONFIG_JSON, { mode: 0o600 })
+  return { dir, dispose: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+let buildDockerConfig: AnonymousDockerConfig | undefined
+
+/**
+ * The anonymous config every lab build runs under. One process-scoped dir (the `DockerRunner` port takes argv only,
+ * so a per-build `finally` cannot wrap the spawn here); it is re-verified pristine before each build, re-minted when
+ * anything (a `docker login`, a swapped symlink) changed it, and removed on process exit.
+ */
+function anonymousBuildDockerConfigDir(): string {
+  if (buildDockerConfig !== undefined && isPristineAnonymousDockerConfig(buildDockerConfig.dir)) {
+    return buildDockerConfig.dir
+  }
+  if (buildDockerConfig === undefined) process.once('exit', () => buildDockerConfig?.dispose())
+  buildDockerConfig?.dispose()
+  buildDockerConfig = createAnonymousDockerConfig()
+  return buildDockerConfig.dir
+}
+
+function isPristineAnonymousDockerConfig(dir: string): boolean {
+  const configPath = join(dir, 'config.json')
+  if (!existsSync(dir) || !existsSync(configPath)) return false
+  const dirStat = lstatSync(dir)
+  const fileStat = lstatSync(configPath)
+  return (
+    dirStat.isDirectory() &&
+    (dirStat.mode & 0o777) === 0o700 &&
+    fileStat.isFile() &&
+    readFileSync(configPath, 'utf8') === ANONYMOUS_DOCKER_CONFIG_JSON
+  )
 }
 
 // ---------------------------------------------------------------------------
