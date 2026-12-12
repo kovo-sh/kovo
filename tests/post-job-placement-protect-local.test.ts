@@ -11,11 +11,12 @@
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, type SpawnSyncOptions } from 'node:child_process'
+import type { SpawnSyncOptions } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PJP = join(REPO_ROOT, 'scripts/lib/post-job-placement.mts')
@@ -256,14 +257,19 @@ describe('(c) local serializes heavy post-job gates (real processes)', () => {
     const env = { ...ledger.env, KOVO_POOL_OFF: '1' }
     const run = () =>
       new Promise<{ status: number | null; out: string; err: string }>(done => {
-        const c = spawn(process.execPath, ['--input-type=module', '-e', code], {
-          cwd: REPO_ROOT,
-          env,
-        })
+        const { child: c } = spawnDisposable(
+          t,
+          process.execPath,
+          ['--input-type=module', '-e', code],
+          {
+            cwd: REPO_ROOT,
+            env,
+          },
+        )
         let out = ''
         let err = ''
-        c.stdout.on('data', b => (out += b))
-        c.stderr.on('data', b => (err += b))
+        c.stdout?.on('data', b => (out += b))
+        c.stderr?.on('data', b => (err += b))
         c.on('close', status => done({ status, out, err }))
       })
     const results = await Promise.all([run(), run(), run()])
