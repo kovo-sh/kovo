@@ -505,7 +505,7 @@
             "seq": 1,
             "origin": "https://app.test",
             "method": "PATCH",
-            "pathAndQuery": "/workspaces/ws_a_63",
+            "pathAndQuery": "/account/workspace",
             "actorPersona": "alice",
             "status": 200,
             "requestHeaders": {

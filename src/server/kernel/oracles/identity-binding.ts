@@ -302,11 +302,16 @@ function namesVictim(ex: FactExchange, idents: ReadonlySet<string>): boolean {
  * (IDENT_KEYS / `*id`), a victim identifier where the pre-F control's root held a different non-empty value that is no
  * victim identifier, is gone from R, and appears on no non-attacker exchange. R3-05 c55-k2 review #5: root only. A nested
  * object (`{workspace: {...}}` envelope or a `{latest: {...}}` feed item) is wire-identical to a tenant-labelled item a
- * follow or a victim-opened join surfaces, even with an attested tenant swap, so it never displaces the self. */
+ * follow or a victim-opened join surfaces, even with an attested tenant swap, so it never displaces the self.
+ * R3-05 c55-k2 review #7: a root-shaped single-item read (latest post / top notification) swaps its root identifier after a
+ * follow too, so the victim's identity is host-attested: the ledger mint of c is an in-place update (PUT / PATCH) of R's
+ * own selector-free REST route, the caller's self, whose root holds c and `now` at the displaced key. Other transports fail
+ * closed (one endpoint serves every operation). */
 function identityDisplaced(
   graph: EvidenceFactGraph,
   ctl: FactExchange,
   r: FactExchange,
+  mintEx: FactExchange,
   idents: ReadonlySet<string>,
   c: string,
   attacker: string,
@@ -316,8 +321,14 @@ function identityDisplaced(
   const rText = responseText(r)
   const foreign = graph.exchanges.filter(x => x.canonicalActor !== attacker)
   const b = ctl.responseJson,
-    a = r.responseJson
-  if (!isRec(b) || !isRec(a) || !Object.values(a).some(v => v === c)) return false
+    a = r.responseJson,
+    m = mintEx.responseJson
+  const holdsC = (o: unknown): o is Readonly<Record<string, unknown>> =>
+    isRec(o) && Object.values(o).some(v => v === c)
+  if (!isRec(b) || !holdsC(a) || !holdsC(m)) return false
+  if (mintEx.transport !== 'rest' || r.transport !== 'rest') return false
+  if (!['PUT', 'PATCH'].includes(mintEx.method) || mintEx.pathAndQuery !== r.pathAndQuery)
+    return false
   return Object.entries(a).some(([k, v]) => {
     const kn = keyNorm(k),
       now = leaf(v),
@@ -327,6 +338,7 @@ function identityDisplaced(
       now.length >= MIN_IDENT_LEN &&
       now !== c &&
       idents.has(now) &&
+      leaf(m[k]) === now &&
       was.length >= MIN_IDENT_LEN &&
       was !== now &&
       !idents.has(was) &&
@@ -619,7 +631,7 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   // Last, so every consent / hand-off veto keeps its code.
   if (
     !(rotated || untracedArtifact(graph, f)) ||
-    !identityDisplaced(graph, ctl, r, idents, c, attacker)
+    !identityDisplaced(graph, ctl, r, mintEx, idents, c, attacker)
   )
     return reject(
       'binding_not_identity_flow',

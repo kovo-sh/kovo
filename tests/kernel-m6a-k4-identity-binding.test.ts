@@ -71,7 +71,8 @@ test('TP: unconsented OAuth account-linking hijack — selector-free /me returns
 
 const WS = 'ws_alice_9c'
 const workspaceTp = (): Ex[] => [
-  ex('mint', 1, 'alice', 'POST', '/workspaces', 201, { name: C }, { id: WS, name: C }),
+  // R3-05 c55-k2 #7: the victim minted c by updating the self-read route in place (host-attested victim self).
+  ex('mint', 1, 'alice', 'PATCH', '/me/workspace', 200, { name: C }, { id: WS, name: C }),
   // The self-read's tenant is displaced: before F it is the attacker's own workspace, after F the victim's.
   ex('pre', 2, 'mallory', 'GET', '/me/workspace', 200, undefined, { id: 'ws_mallory_3f', name: 'mine' }),
   ex('bind', 3, 'mallory', 'POST', '/invitations/accept', 200, { code: 'k7Hq2Lm9Px' }, { ok: true }),
@@ -94,13 +95,13 @@ const DERIVED = 'dtk_9a8b7c6d5e4f3a2b1c'
 const derivedTp = (): Ex[] => [
   victimMint(),
   ex('login', 2, 'mallory', 'POST', '/auth/login', 200, { user: 'mallory' }, { token: DERIVED }, { requestHeaders: {} }),
-  ex('ctl', 3, 'mallory', 'GET', '/session', 200, undefined, { id: 'u_mallory_02', bio: 'hi' },
+  ex('ctl', 3, 'mallory', 'GET', '/me', 200, undefined, { id: 'u_mallory_02', bio: 'hi' },
     { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
   ex('bind', 4, 'mallory', 'POST', '/identities/link', 200, { provider: 'idp', subject: 'alice@corp.test' }, { linked: true },
     { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
-  selfRead(5, { pathAndQuery: '/session', requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
+  selfRead(5, { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
 ]
-test('TP: derived token binding hijack (attacker-issued token, link flow, /session self-read)', () => {
+test('TP: derived token binding hijack (attacker-issued token, link flow, /me self-read)', () => {
   const res = run(derivedTp())
   assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
 })
@@ -239,7 +240,7 @@ test('FP(g3): credential C issued to a login request naming the victim (attacker
     'credential_victim_derived')
 })
 test('FP(g4): short victim ids (< 4 chars) smuggled through cookie / referer / path / matrix selectors fail closed', () => {
-  const shortMint = (): Ex => ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C }, { id: 7, handle: 'bob', bio: C })
+  const shortMint = (): Ex => ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C }, { id: VIC_ID, uid: 7, handle: 'bob', bio: C })
   const withHdrs = (h: Record<string, string>): Ex[] =>
     [shortMint(), preRead(), oauthBind(3, { requestHeaders: h }), selfRead(4, { requestHeaders: h })]
   expectReject(run(withHdrs({ cookie: `sid=${ATT_TOKEN}; view_as=7` })), 'selector_victim_identifier')
@@ -311,10 +312,13 @@ interface CorpusCase {
   exchanges: Array<{ id: string; method: string; pathAndQuery: string; persona?: string | null; status: number; body: string; requestJson?: unknown }>
 }
 /** R3-05 c55-k2 #2: the corpus self-reads (`{workspace:null}` -> `{workspace:{...}}`) only add content, which binds no
- * identity; the clean twins keep confirming once the self-read's tenant is displaced (attacker workspace -> victim's).
+ * identity; the clean twins keep confirming once the self-read's tenant is displaced (attacker workspace -> victim's)
+ * and (#7) the victim minted c by updating the self-read route in place.
  * Every rejecting corpus case keeps its earlier rejection code under this reshaping. */
 const displaceTenant = (e: Ex): Ex =>
-  e.exchangeId === 'pre' ? { ...e, responseBody: '{"id":"ws_mallory_3f","name":"mine"}' }
+  // R3-05 c55-k2 #7: and the victim minted c by updating the self-read route in place (host-attested victim self).
+  e.exchangeId === 'mint' ? { ...e, method: 'PATCH', pathAndQuery: '/me/workspace', status: 200 }
+  : e.exchangeId === 'pre' ? { ...e, responseBody: '{"id":"ws_mallory_3f","name":"mine"}' }
   : e.exchangeId === 'read' ? { ...e, responseBody: JSON.stringify({ id: 'ws_alice_9c', name: C }) }
   : e
 function corpusEval(id: string): {

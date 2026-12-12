@@ -164,7 +164,7 @@ describe('C55-K2 identity_binding: structural post-setup binding', () => {
               1,
               'alice',
               'PATCH',
-              '/ws/ws_a_91',
+              '/account/ws',
               200,
               { note: C },
               {
@@ -362,6 +362,7 @@ describe('C55-K2 rejecting FP parity pin', () => {
     'r305-c55k2-nested-self-read-item-fails-closed-fp',
     'r305-c55k2-rolling-session-follow-fp',
     'r305-c55k2-root-latest-item-follow-fp',
+    'r305-c55k2-self-route-mint-witness-fp',
   ])
     test(`${id}: rejecting cases reject, TP twins confirm`, () => {
       const doc = JSON.parse(

@@ -188,3 +188,28 @@ pre-fix branch. No existing TP flips.
 Advisory (not changed): `auth_state_machine` now treats an argument-free attacker GET in the B..R window as inert,
 whatever its route wording. main confounded on action-verb GETs. This relies on RFC 9110 GET safety, so a server that
 changes authorization state on an argument-free GET is outside the oracle's model.
+
+## R3-05 review #7: a root latest-item read is no self-read without a host-attested victim self
+
+The reviewer found that `identityDisplaced` accepted any root identifier swap from an unseen non-victim value to a
+victim identifier. A selector-free root-shaped single-item read (latest post / top notification) does that after a
+plain follow: the control shows the attacker's own latest item (or an unseen third party's), and R then shows the
+followed victim's post. Its post id and author id are victim identifiers walked from the mint response. Three
+wording-free variants that main rejects all confirmed. Pin (reviewer): `r305-c55k2-root-latest-item-follow-fp`.
+
+Fix: the victim's displacing identity must be host-attested as the caller-resolved self of R's route. The host-ledger
+mint of c must be an in-place update (PUT / PATCH, RFC 9110 target-state semantics) of R's exact selector-free REST
+route. The mint response root must hold c and, at the displaced key, the very identifier R now shows. A create (POST)
+on the route, an update of another route (an object by id), a mint root without that identifier, or a mint that nests
+c all fail closed at `binding_not_identity_flow`. Non-REST transports fail closed, because one endpoint serves every
+operation there, so route equality attests nothing. Author pin: `r305-c55k2-self-route-mint-witness-fp` has 4
+rejecting variants plus a TP twin. Mutation-checked: each guard is load-bearing for exactly one variant.
+
+TP impact: the golden `account-link-unverified-email-merge-tp` (victim `PATCH /api/v1/account`, attacker
+`GET /api/v1/account`) still confirms. Synthetic TPs that minted c on a different route than R (`POST /workspaces`
+then `/me/workspace`, `PATCH /me` then `/session`, `PATCH /ws/<id>` then `/account/ws`) now mint via an in-place
+update of R's route. The nested-pin TP twins are reshaped the same way.
+
+Model assumption (advisory, like the RFC 9110 GET-safety note above): a server whose selector-free route serves a
+caller's PUT / PATCH but answers GET with another principal's object (for example, a followed principal's status) is
+outside the oracle's model. Such a server breaks resource identity on that route.
