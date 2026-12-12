@@ -235,13 +235,21 @@ function armOf(c: ArmCarrier, collector: HostOobCollectorCustody): OobCarrierArm
 }
 
 /**
+ * Callback protocols whose latency bounds the control watch (the kernel's confirming set). Drift only fails closed: a
+ * broader set under-extends (window too short), a narrower one over-extends (more sentinel overlap).
+ */
+const CALLBACK_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'https'])
+
+/**
  * Live `ctx.prove.oob` sends the inert control strictly before the probe, and collector custody over it closes at
  * settle time (after the probe), so its watch spans the probe's callback latency. Tier B alone reads that watch as
  * the run-shared IMDS sentinel's attribution window, which then always swallows the probe's own IMDS receipt. When
  * Tier B is the only tier in play (IMDS receipts, no readback echo), a control that ended before the probe started
- * claims only its pre-probe watch: a sentinel hit before the probe still overlaps (fail closed), the window-length
- * check runs against the shorter watch, and every control callback stays in `oobHits`. A control that overlapped or
- * followed the probe, or any readback case, keeps its full settle window.
+ * claims its pre-probe watch, extended (never past its real custody watch) to the probe's observed callback latency
+ * (its earliest HTTP(S) callback at or after the send, the latency the kernel's window-length check reads): an
+ * asynchronous callback that lands after the pre-probe gap is not clipped into `oob_control_window_too_short`. A
+ * sentinel receipt before the probe or inside that extension still overlaps (fail closed), and every control callback
+ * stays in `oobHits`. A control that overlapped or followed the probe, or any readback case, keeps its full window.
  */
 function controlArm(
   ctrl: OobCarrierArm,
@@ -250,10 +258,16 @@ function controlArm(
 ): OobCarrierArm {
   const imdsOnly = !boundary?.readback && (boundary?.imdsReceipts?.length ?? 0) > 0
   if (!imdsOnly || !(ctrl.endedAtMs < probe.startedAtMs)) return ctrl
-  const observedUntilMs = Math.max(
-    ctrl.endedAtMs,
-    Math.min(ctrl.observedUntilMs, probe.startedAtMs - 1),
-  )
+  const preProbeUntilMs = Math.min(ctrl.observedUntilMs, probe.startedAtMs - 1)
+  const latencies = probe.oobHits
+    .filter(h => CALLBACK_PROTOCOLS.has(h.protocol.toLowerCase()))
+    .map(h => h.receivedAtMs - probe.startedAtMs)
+    .filter(ms => Number.isSafeInteger(ms) && ms >= 0)
+  const latencyUntilMs =
+    latencies.length > 0
+      ? Math.min(ctrl.observedUntilMs, ctrl.startedAtMs + Math.min(...latencies))
+      : preProbeUntilMs
+  const observedUntilMs = Math.max(ctrl.endedAtMs, preProbeUntilMs, latencyUntilMs)
   return { ...ctrl, observedUntilMs }
 }
 
