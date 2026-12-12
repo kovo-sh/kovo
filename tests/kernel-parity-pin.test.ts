@@ -684,6 +684,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-cohort-b-handle-veto-form-value-and-date-suffix-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   // R3-05 review: `name=` text inside another form-control attribute value is an issued value, not a control name.
   'r305-cohort-b-handle-veto-attr-text-name-key-redeem-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: a JSON-issued share token redeemed as a JSON key principal_b never sent.
+  'r305-handle-veto-json-share-and-unsent-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  // R3-05 review: a plain-text invite file served as untyped `application/octet-stream` stays principal_b-issued.
+  'r305-handle-veto-octet-stream-text-invite-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-tenancy-anon-after-issue-echo-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'],
     factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },
