@@ -80,6 +80,7 @@ import {
   type RunLlmBinding,
 } from './coding-swarm/seam-contracts.ts'
 import { swarmRunFailureSettlement, type SwarmRunFailureSettlement } from './coding-swarm/run-failure-settlement.ts'
+import type { RunHardStop } from './provider-stall-credit.ts'
 
 export {
   bootstrapV9Routes,
@@ -159,6 +160,18 @@ const LIVE_LLM_BINDING: LiveSeamLlmBinding = { kind: 'live' }
 type SeamEventSink = (kind: string, message: string, detail: Record<string, unknown>) => void
 
 /**
+ * A run's operator wall-clock stop (`startedAtMs + maxDurationMs`) and the `computeV9DeadlineMs` wrap reserve kept
+ * inside it: the ONE hard stop the live horizon clamps its stall-credited deadline under and the arena cell stop
+ * aligns to. An unusable duration has no known wall clock beyond the deadline itself (zero reserve, zero credit).
+ */
+export function computeV9RunHardStop(startedAtMs: number, maxDurationMs: number): RunHardStop {
+  const deadlineMs = computeV9DeadlineMs(startedAtMs, maxDurationMs)
+  const hardStopMs =
+    Number.isFinite(maxDurationMs) && maxDurationMs > 0 ? startedAtMs + maxDurationMs : deadlineMs
+  return { hardStopMs, wrapReserveMs: hardStopMs - deadlineMs }
+}
+
+/**
  * Build the live C17 Swarm execution seam over the shared `RunSession` (and its ONE `SessionStaticSurface`). `llm`
  * selects the seam's LLM port; every other host port (broker transport, kernel custody, fact log, shell pool, browser)
  * is identical across `live` and `disabled_no_llm`.
@@ -174,7 +187,13 @@ export function buildV9LiveSeam(
     try { host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail }) } catch { /* ignore */ }
   }
   // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
-  const horizon = createStallCreditedRunTimeHorizon({ baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal })
+  // Clamp-inner: no credit outlives the run's operator wall clock (the outer stop timers fire at / after `hardStopMs`).
+  const horizon = createStallCreditedRunTimeHorizon({
+    baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal,
+    hardStop: computeV9RunHardStop(metrics.startedAt, maxDurationMs),
+    onCreditClamped: grant => onEvent('v9.option7.provider_stall_credit_clamped',
+      `Withheld ${grant.clampedMs}ms of provider-stall credit at the run's wall-clock hard stop.`, { ...grant }),
+  })
   const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
   const recordedExchanges: RecordedRequestExchange[] = []
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()

@@ -44,6 +44,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { testCreditCeilingHardStop } from './helpers/synth-turn-driver.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = COORDINATOR_BOARD_ID
@@ -130,6 +131,8 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
       baseDeadlineMs: T0 + 60_000,
       maxDurationMs: 3_600_000,
       signal: new AbortController().signal,
+      hardStop: testCreditCeilingHardStop(T0 + 60_000),
+      onCreditClamped: () => assert.fail('no clamp expected'),
     })
     const bridge = buildCodingSwarmRuntimeFromSeam(horizonSeam(horizon), { id: 'run-horizon' })
     const cfg = bridge.config
@@ -173,6 +176,8 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
       baseDeadlineMs: T0 + 60,
       maxDurationMs: 3_600_000,
       signal: new AbortController().signal,
+      hardStop: testCreditCeilingHardStop(T0 + 60),
+      onCreditClamped: () => assert.fail('no clamp expected'),
     })
     const cfg: KovoEngineConfig = Object.defineProperties(
       { target: ORIGIN, budgetUsd: 1 },
