@@ -30,6 +30,7 @@
     }
   ],
   "baselinedExports": [
+    "src/server/app/cli/agent-envelope.ts::emitAgentEnvelope",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/custody/vault-login-headers.ts::loginRequestHeaders",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
@@ -92,6 +93,12 @@
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/app/cli/agent-envelope.ts::emitAgentEnvelope",
+      "owner": "c58-w0-agent-envelope-skill",
+      "ticket": "C58-W1-AGENT-JSON-COMMANDS",
+      "expires": "2026-12-26"
+    },
     {
       "key": "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
       "owner": "c51-w0-custody-facts",
