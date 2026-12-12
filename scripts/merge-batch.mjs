@@ -89,39 +89,16 @@ import { formatSoloFanoutLine, partitionSolo, runRollingFanout, soloFanoutSlots 
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
+import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { isManifestOnlyConflict, mergeTreeConflictPaths, resolveManifestConflict, resolveManifestConflictDetached }
   from './lib/merge-train-manifest-conflict.mts'
-export { DEFAULT_GATE_CMD, buildReusable, fastForward, runPostLandingHooks }
+import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
+export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 export const REMOTE_UNREACHABLE = 75
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/
 
-export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...] [--base main]
-         [--remote-gate auto|force|off] [--clear-red-lock] [--push] [--sync-warm-farm] [--dry-run]
-         [--no-opus-review] [--integration] [--json]
-
-Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
-runs ONE gate, fast-forwards <base> on PASS, and on FAIL gates every member solo in parallel
-(one gate per eligible pool node; local only when < 2 remotes are eligible), landing solo passers
-in rolling groups as slots free up (binary bisect over a group's passers if that group fails).
-
-  --base <ref>          branch to fast-forward (default: main)
-  --remote-gate <mode>  auto (pool node, local fallback) | force (remote only) | off (local only)
-  --clear-red-lock      allow running while main-red.lock exists; removed after a PASS landing
-  --push                push every landing to origin <base> right as it lands (also KOVO_MERGE_AUTO_PUSH=1;
-                        origin moved -> re-gate on its tip; other push failures warn, end-of-run push retries)
-  --sync-warm-farm      bash scripts/sync-warm-farm.sh --ref <base> after a PASS landing (also
-                        KOVO_MERGE_AUTO_SYNC_FARM=1; offline host / sync failure only warns)
-  --dry-run             gate + bisect, but never stamp notes or move <base>
-  --no-opus-review      skip the detached post-merge 8-Rule Opus seam review (also KOVO_NO_OPUS_REVIEW=1)
-  --integration         integration promotion: an engine/budgets tip also runs the early Layer-1 flip gate
-                        before landing (as for agents/c*-cutover refs; scripts/lib/merge-early-layer1.sh)
-  --json                machine-readable result on stdout
-
-Statuses: MERGED WOULD_MERGE NOOP MISSING BLOCKED_RED_MAIN BLOCKED_KERNEL_REVIEW
-          CONFLICT_DEFERRED GATE_FAILED GATE_UNAVAILABLE BASE_MOVED FF_FAILED
-`
 
 function git(cwd, args, { env, allowFail = false } = {}) {
   const childEnv = ensureKovoTmpEnv(env ? { ...process.env, ...env } : process.env)
@@ -351,12 +328,16 @@ export function makeDefaultGate(opts, io = {}) {
       process.stderr.write(`merge-batch: gate-cache hit (tree ${short(key.tree)}, base tree ${short(key.baseTree)}); skipping ${gateCmd}\n`)
       return { ok: true, host: 'cache', cached: true, rc: 0, logPath: '' }
     }
-    const r = await placedGate(req)
+    const t = Date.now()
+    let placeMs = 0 // LANDING_TIMING gate_place: gate call -> first single-node placement header (pick waits, rescue)
+    const started = () => { if (req.onStarted) setImmediate(req.onStarted) } // after this tick's gate child spawn
+    const r = await placedGate(req, { placed: () => { placeMs ||= Date.now() - t; started() }, started })
     harvestGateLogTimings(r.logPath, timingsPath) // per-file GATE_FILE_MS -> shard balancing (placement only)
     if (r.ok && !opts.dryRun) recordGatePass(git, opts.repo, key, { host: r.host, env: idEnv })
-    return r
+    return { ...r, placeMs }
   }
-  async function placedGate({ baseSha, tipSha, label, hint, host: pinned }) {
+  /** hooks.placed(): a single-node gate child spawns this tick; hooks.started(): a sharded attempt began. */
+  async function placedGate({ baseSha, tipSha, label, hint, host: pinned }, hooks) {
     mkdirSync(logDir, { recursive: true })
     const logPath = join(logDir, `${slug(label)}-${Date.now()}.log`)
     const mode = customCmd ? 'off' : opts.remoteGate
@@ -369,11 +350,16 @@ export function makeDefaultGate(opts, io = {}) {
       return pick
     }
     const drop = (id) => { if (leases.delete(id)) releasePoolLease(opts.repo, id, runSync) }
-    const sharded = io.shardedGate && mode !== 'off' && !pinned && hint !== 'local'
-      ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd, timingsPath }) : null
+    const shardedRun = io.shardedGate && mode !== 'off' && !pinned && hint !== 'local'
+      ? io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd, timingsPath }) : null
+    // Its shards spawn only after async placement: the post-gate checks' blocking work may overlap that wait, and any
+    // delay it adds to the shards is bounded by the post-gate time it takes off the critical path.
+    if (shardedRun) hooks.started()
+    const sharded = shardedRun ? await shardedRun : null
     // Every gate log starts with its GATE_PLACEMENT header (newest placement first: a sibling retry sits above).
-    const mark = (node, host, reason, p) => writeGateLogPlacement(logPath, { node, host, reason, scores: p?.scores ?? [] })
-    if (sharded) return (mark(sharded.host, sharded.host, 'sharded', null), sharded)
+    const header = (node, host, reason, p) => writeGateLogPlacement(logPath, { node, host, reason, scores: p?.scores ?? [] })
+    const mark = (node, host, reason, p) => (hooks.placed(), header(node, host, reason, p))
+    if (sharded) return (header(sharded.host, sharded.host, 'sharded', null), sharded)
     let host = ''
     let placedVia = ''
     let pick = null
@@ -463,7 +449,8 @@ export function consumeMergeHookEnv(env = process.env) {
 
 /**
  * Programmatic entry. deps (all optional, injectable for hermetic tests):
- *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local' }) => Promise<{ ok, unavailable?, host?, logPath? }>
+ *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local', onStarted }) => Promise<{ ok, unavailable?, host?, logPath?,
+ *     placeMs? }> (onStarted(): the gate child is running -> the tip's post-gate checks start beside it)
  *   kernelReview({ repo, worktree, base, branch }) => { ok, note? } (preflight per branch + every landing tip)
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
@@ -476,12 +463,16 @@ export function consumeMergeHookEnv(env = process.env) {
  *   runHook(cmd, args, { cwd, timeoutMs }) => { status, stderr, error? } (push/fetch/post-landing hooks; landingGitTimeoutMs)
  *   onLanded({ branches, sha }) (settle tickets once their landing is pushed; runQueuedBatch: queue markLanded)
  *   startSync() (pool sync after each pushed landing; default sync-remote-main.mjs --async, off with skipSync)
+ *   claimedAt: { [branch]: ms } (merge-train claim times -> LANDING_TIMING `claim`; lib/merge-batch-landing-timing.mts)
  *   now() => ms
  */
 export async function runMergeBatch(rawOpts, deps = {}) {
   const repo = resolve(rawOpts.repo || git(process.cwd(), ['rev-parse', '--show-toplevel']).out)
   const buildCache = createBuildCache(repo, (m) => process.stderr.write(`${m}\n`))
-  const run = async () => { try { return await runBatch({ ...rawOpts, repo }, deps, buildCache) } finally { buildCache.dispose() } }
+  const startedAt = (deps.now || Date.now)() // LANDING_TIMING: the merge-lock wait starts here
+  const run = async () => {
+    try { return await runBatch({ ...rawOpts, repo }, deps, buildCache, startedAt) } finally { buildCache.dispose() }
+  }
   // The merge lock is held across gate + landing so merge-stream.sh never lands underneath us (dry-runs never land).
   const held = rawOpts.dryRun ? { acquired: true, value: await run() } : await withBatchMergeLock(repo, run, buildCache.log)
   return held.acquired ? held.value : lockUnavailableSummary(repo, rawOpts, held.reason)
@@ -489,7 +480,7 @@ export async function runMergeBatch(rawOpts, deps = {}) {
 
 const stateDirOf = (o) => o.stateDir || process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo')
 
-async function runBatch(rawOpts, deps, buildCache) {
+async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const envHooks = consumeMergeHookEnv()
   const repo = rawOpts.repo
   const opts = {
@@ -511,6 +502,8 @@ async function runBatch(rawOpts, deps, buildCache) {
   const soloHosts = soloHostPicker(deps, opts.remoteGate)
   const kernelReview = deps.kernelReview || defaultKernelReview
   const say = (m) => process.stderr.write(`${m}\n`)
+  const timing = createLandingTiming({ now, startedAt, claimedAt: deps.claimedAt || {}, logDir: join(opts.stateDir, 'merge-logs'), say })
+  timing.shared.lock = t0 - startedAt
   const isKernelTest = (f) => isKernelOrCriticalTestFileWithTags(f, repo) // kernel/FP-corpus: lock red, never FLAKY
   const rerunOnBase = deps.rerunOnBase || makeRemoteRerunOnBase({ pickHosts: soloHosts, runRemoteJob, local: rerunTestsOnBase, say,
     exists: (r, sha, f) => git(r, ['cat-file', '-e', `${sha}:${f}`], { allowFail: true }).ok })
@@ -527,7 +520,9 @@ async function runBatch(rawOpts, deps, buildCache) {
   const publisher = createLandingPublisher({ repo, base: opts.base, push: opts.push && !opts.dryRun, now, say, warn,
     timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
     run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
-    startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)), onLanded: deps.onLanded || (() => {}) })
+    startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)),
+    onLanded: (l) => timing.time(publishing, 'queue_write', () => deps.onLanded?.(l)) })
+  let publishing = {} // LANDING_TIMING phases of the landing publisher.land() is publishing (sync: never interleaved)
   const branchNames = [...new Set(rawOpts.branches || [])]
   const order = branchNames // summary rows follow input order, not landing order
   const results = new Map()
@@ -582,7 +577,8 @@ async function runBatch(rawOpts, deps, buildCache) {
           set(b.name, 'CONFLICT_DEFERRED', b.sha, 'conflicts with an earlier batch branch; re-queue after this batch')
           continue
         }
-        const kr = await kernelReview({ repo, worktree: wt, base: pre, branch: b.name })
+        const kr = await timing.timeAsync(timing.shared, 'preflight_review',
+          () => kernelReview({ repo, worktree: wt, base: pre, branch: b.name }))
         if (!kr.ok) {
           git(wt, ['reset', '--hard', '-q', pre])
           set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, kr.note || 'independent kernel review lane (R3-05) required')
@@ -595,6 +591,7 @@ async function runBatch(rawOpts, deps, buildCache) {
       rmSync(wt, { recursive: true, force: true })
     }
   }
+  timing.shared.preflight = now() - t0
 
   // A tree+base-bound premerge note skips ONLY the seam review, and only for a SOLO landing on the exact base it binds.
   const clearNote = ([b, ...rest], baseSha) => opts.opusReview && !rest.length && !b.carry && verifyPremergeReview({ repo,
@@ -605,18 +602,37 @@ async function runBatch(rawOpts, deps, buildCache) {
   const label = (group) => `merge-batch-${group.length}-${slug(group[0].name)}`
   async function test(group, hint, host) {
     const baseSha = state.base
-    const built = buildTip(repo, baseSha, group, idEnv)
+    const rec = {} // LANDING_TIMING compose + gate of this group
+    const built = timing.time(rec, 'compose', () => buildTip(repo, baseSha, group, idEnv))
     for (const c of built.conflicts) set(c.name, 'CONFLICT_DEFERRED', c.sha, `conflicts on ${short(baseSha)}`)
     if (!built.included.length) return { group: [], pass: false }
     if (built.tip === baseSha) { for (const b of built.included) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`); return { group: [], pass: false } }
     gateCalls += 1
-    const g = await gate({
-      baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}),
-      branches: built.included.map((b) => b.name),
-    })
+    const names = built.included.map((b) => b.name)
+    let onStarted
+    const started = new Promise((res) => { onStarted = res })
+    const gated = timing.timeAsync(rec, 'gate', () => gate({
+      baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}), branches: names, onStarted }))
+    // The tip's post-gate checks start once the gate child runs (off the critical path; land() awaits them) — never
+    // before it, so their blocking spawns cannot delay the gate. A gate that never signals start: after it settles.
+    const checks = Promise.race([started, gated.catch(() => {})])
+      .then(() => postGateChecks(baseSha, built.tip, names, rec)).catch(() => null)
+    const g = await gated
+    rec.gate_place = (rec.gate_place ?? 0) + (g.placeMs ?? 0)
     // gatedTip: a reused speculative verdict lands its exact gated commit (same base + tree, checked by the wrapper).
     return { group: built.included, baseSha, tip: g.gatedTip || built.tip, pass: !!g.ok, passedAt: now(),
-      unavailable: !!g.unavailable, logPath: g.logPath || '', host: g.host || '' }
+      unavailable: !!g.unavailable, logPath: g.logPath || '', host: g.host || '', timing: rec, checks }
+  }
+  /** Pre-landing checks of the exact (base, tip, members): the merge-stream.sh parity lanes (Docker boundary fidelity +
+   *  `--integration` early Layer-1; started first: an async child) and R3-05 bound to the tip (manifest + kernel range
+   *  read from tip's tree on baseSha; its checker is a blocking spawnSync). Both only read the tip. */
+  const postGateChecks = async (baseSha, tip, refs, rec) => {
+    const lc = timing.timeAsync(rec, 'landing_checks', () => landingChecks({ repo, baseSha, tipSha: tip, refs,
+      integration: opts.integration, stateDir: opts.stateDir }))
+    const kr = timing.timeAsync(rec, 'kernel_review', () => reviewLandingTip({ repo, base: baseSha, tip,
+      review: (worktree) => kernelReview({ repo, worktree, base: baseSha, branch: refs.join(',') }) }))
+    const [k, l] = await Promise.all([kr, lc])
+    return { baseSha, tip, refs: refs.join(','), kr: k, lc: l }
   }
   const opusNote = (b) => {
     const v = opusCleared.get(b.sha)
@@ -634,10 +650,15 @@ async function runBatch(rawOpts, deps, buildCache) {
       return solve(res.group, externalRetries - 1)
     }
     const branches = res.group.map((b) => b.name)
-    if (!opts.dryRun) res = { ...res, tip: flaky.quarantineOnto(res.tip) } // FLAKY auto-quarantine rides this landing
-    // R3-05 bound to the exact landing tip: manifest + kernel range read from res.tip's tree on res.baseSha.
-    const kr = await reviewLandingTip({ repo, base: res.baseSha, tip: res.tip,
-      review: (worktree) => kernelReview({ repo, worktree, base: res.baseSha, branch: branches.join(',') }) })
+    const rec = res.timing
+    if (!opts.dryRun) res = { ...res, tip: timing.time(rec, 'quarantine', () => flaky.quarantineOnto(res.tip)) } // FLAKY rides along
+    // The checks started beside the gate count only for this exact (base, tip, members); a quarantine commit, a reused
+    // speculative tip or a failed pre-start re-runs them here. The kernel review verdict is consulted first.
+    const { kr, lc } = await timing.timeAsync(rec, 'post_gate', async () => {
+      const pre = await res.checks
+      const same = pre && pre.baseSha === res.baseSha && pre.tip === res.tip && pre.refs === branches.join(',')
+      return same ? pre : postGateChecks(res.baseSha, res.tip, branches, rec)
+    })
     if (!kr.ok) { // block only kernel-lane members (solo or group alike); the rest are not to blame and re-gate solo
       const tickets = res.group.filter((b) => !b.carry)
       const iso = partitionKernelMembers({ repo, baseSha: res.baseSha, tip: res.tip, members: tickets })
@@ -648,9 +669,6 @@ async function runBatch(rawOpts, deps, buildCache) {
       for (const b of blame.value) set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, iso.failClosed ? `${note}; ${iso.failClosed}` : note)
       return iso.clean.length ? soloFanout(iso.clean, externalRetries) : undefined
     }
-    // merge-stream.sh parity: Docker boundary fidelity + `--integration` early Layer-1 on the gated tip, pre-landing.
-    const lc = await landingChecks({ repo, baseSha: res.baseSha, tipSha: res.tip, refs: branches,
-      integration: opts.integration, stateDir: opts.stateDir })
     // A landing fault takes the gate-failure path (MAIN_RED / transient classification), then splits down to solo
     // runs; bisect (not the rolling fan-out, which re-groups passers) so every re-landing group strictly shrinks.
     if (!lc.ok) return settleFail({ ...res, group: res.group.filter((b) => !b.carry), unavailable: lc.fault === 'infra',
@@ -667,8 +685,9 @@ async function runBatch(rawOpts, deps, buildCache) {
     // Flocked prepare (red lock / CAS / ff-feasibility / stamp) -> push -> local follow: origin never moves on a refusal.
     const tickets = res.group.filter((b) => !b.carry)
     const landing = { group: landings + 1, sha: res.tip, branches: tickets.map((b) => b.name), passedAt: res.passedAt }
-    const out = publisher.land(landing, (stage) =>
-      fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${branches.join(',')}]`, lockFile, waivedRedLock, stage))
+    publishing = rec
+    const out = timing.time(rec, 'publish', () => publisher.land(landing, (stage) => timing.time(rec, 'ff', () =>
+      fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${branches.join(',')}]`, lockFile, waivedRedLock, stage))))
     if (out.kind === 'rejected') {
       const carry = { name: `origin/${opts.base}`, sha: out.originTip, carry: true } // origin's landings ride first
       if (externalRetries > 0) return solve([carry, ...tickets], externalRetries - 1)
@@ -678,6 +697,7 @@ async function runBatch(rawOpts, deps, buildCache) {
     if (out.kind === 'landed') {
       state.base = res.tip
       landings += 1
+      timing.landed({ group: landings, sha: res.tip, branches: landing.branches, phases: rec, logPath: res.logPath })
       flaky.confirmLanded(res.tip)
       buildCache.promote(res.tip); clearNote(res.group, res.baseSha)
       const note = `${res.host ? `gate@${res.host}` : 'gated'}; batch of ${res.group.length}${res.flakyNote ? `; ${res.flakyNote}` : ''}`
@@ -800,43 +820,6 @@ function startLandedReview({ opts, repo, startBase, candidates, results, opusCle
   }
 }
 
-export function formatTable(s) {
-  const rows = [['BRANCH', 'STATUS', 'SHA', 'ELAPSED', 'NOTE'], ...s.results.map((r) => [r.branch, r.status, short(r.sha), `${(r.elapsedMs / 1000).toFixed(1)}s`, r.note])]
-  const w = [0, 1, 2, 3].map((i) => Math.max(...rows.map((r) => r[i].length)))
-  const lines = rows.map((r) => r.map((c, i) => (i < 4 ? c.padEnd(w[i]) : c)).join(' | ').trimEnd())
-  const pm = s.postMergeReview
-  const pmState = pm?.started ? `started ${pm.reviewId} (${pm.logPath})` : `not started (${pm?.skipped || pm?.error})`
-  if (pm) lines.push(`merge-batch: post-merge review ${pmState}`)
-  if (s.hooks) lines.push(`merge-batch: post-landing ${Object.entries(s.hooks).map(([k, v]) => `${k}=${v}`).join(' ')}`)
-  lines.push(`merge-batch: ${s.merged.length}/${s.results.length} landed on ${s.base}@${short(s.baseSha)} with ${s.gateCalls} gate run(s) in ${(s.elapsedMs / 1000).toFixed(1)}s${s.dryRun ? ' (dry-run)' : ''}`)
-  return `${lines.join('\n')}\n`
-}
-
-export function parseArgs(argv) {
-  const o = { branches: [], base: 'main', remoteGate: 'auto', clearRedLock: false, push: false, dryRun: false, json: false, help: false }
-  for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i]
-    const val = () => { const v = argv[++i]; if (!v || v.startsWith('--')) throw new Error(`${a} requires a value`); return v }
-    if (a === '-h' || a === '--help') o.help = true
-    else if (a === '--base') o.base = val()
-    else if (a.startsWith('--base=')) o.base = a.slice(7)
-    else if (a === '--remote-gate') o.remoteGate = val()
-    else if (a.startsWith('--remote-gate=')) o.remoteGate = a.slice(14)
-    else if (a === '--clear-red-lock') o.clearRedLock = true
-    else if (a === '--push') o.push = true
-    else if (a === '--sync-warm-farm') o.syncWarmFarm = true
-    else if (a === '--dry-run') o.dryRun = true
-    else if (a === '--no-opus-review') o.opusReview = false
-    else if (a === '--json') o.json = true
-    else if (a === '--integration') o.integration = true
-    else if (a.startsWith('-')) throw new Error(`unknown flag: ${a}`)
-    else o.branches.push(a)
-  }
-  if (!['auto', 'force', 'off'].includes(o.remoteGate)) throw new Error(`invalid --remote-gate '${o.remoteGate}' (expected auto|force|off)`)
-  if (!o.help && !o.branches.length) throw new Error('at least one branch is required')
-  return o
-}
-
 /** Rolling-train consumer: claim every ready ticket, run ONE batch pinned to the claimed SHAs, settle each claim from its
  * verdict, and speculatively gate the next batch on this batch's tip (lib/merge-train-speculative.mts). A crash before
  * verdicts returns unlanded claims to the queue (lib/merge-train-settle.mts). */
@@ -849,9 +832,11 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const treeOf = (r, sha) => git(r, ['rev-parse', '--verify', '--quiet', `${sha}^{tree}`], { allowFail: true }).out
   // A pushed landing is final: early settle errors are deferred; release-on-throw settles contained claims landed.
   const settle = { markLanded, log: (l) => process.stderr.write(`${l}\n`), ...deps.settle }
-  const queue = { applyBatchResults, claimableCount, dequeueReadyBatch, releaseClaims: landedAwareRelease({ ...settle,
+  const claimedAt = {} // branch -> claim ms (this consume cycle only) -> LANDING_TIMING `claim`
+  const claim = (qo) => { const c = dequeueReadyBatch(qo); for (const x of c) claimedAt[x.branch] = (deps.now || Date.now)(); return c }
+  const queue = { applyBatchResults, claimableCount, dequeueReadyBatch: claim, releaseClaims: landedAwareRelease({ ...settle,
     releaseClaims, isAncestor: (a, b) => isAncestor(repo, a, b), baseRef: base }) }
-  const settleEarly = (po, pd) => runMergeBatch(po, { ...pd, onLanded: deferringOnLanded(po.pins, queueOpts.file, settle) })
+  const settleEarly = (po, pd) => runMergeBatch(po, { ...pd, claimedAt, onLanded: deferringOnLanded(po.pins, queueOpts.file, settle) })
   const io = { runMergeBatch: settleEarly, gate, buildTip, revParse, treeOf, queue, redLockPath: join(stateDir, 'main-red.lock'),
     ...deps.speculative }
   // Adaptive batch ceiling = SOLO_ROUNDS_BUDGET x the solo fan-out slots a red batch splits across (merge-train-batch-size.mts).
