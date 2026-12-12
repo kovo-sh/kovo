@@ -1,8 +1,10 @@
 /**
  * Root `node_modules` parity (scripts/lib/pool-sync-deps.mts) end to end, real processes, loopback only, $0:
  *   - the primitive: lockfile SHA-256 (working tree and committed blob), declared-package sentinels, parity reasons;
- *   - its CLI in a temp checkout: hash match is a no-op, drift is repaired by `npm ci --ignore-scripts` under flock
- *     (an `npm` PATH shim; `sandbox-dev` kept off PATH), lockfile drift is refused, the lockfile is never touched;
+ *   - its CLI in a temp checkout: hash match is a no-op, drift is repaired by `npm ci --ignore-scripts` (an `npm` PATH
+ *     shim; `sandbox-dev` kept off PATH), lockfile drift is refused, the lockfile is never touched;
+ *   - one installer per tree: repair waits on sync-remote-main's install lock, re-checks parity under it (no second
+ *     `npm ci` after a peer install converged the tree), and runs the same command (`sandbox-dev` wraps it);
  *   - `kovo-pool-sync.mjs` through an ssh PATH-less shim: `--check` reports `drift` + `root_deps_modules_missing`,
  *     a sync run installs (`root_deps_installed`), a re-check is converged;
  *   - `preflight-node-capabilities.ts` in a fake checkout: `rootDeps` pass, then advisory `drift` (exit code kept).
@@ -17,6 +19,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -24,11 +27,16 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { spawnDisposable } from './helpers/disposable.ts'
 import {
   checkRootDepsParity,
   computeRootLockHash,
   declaredRootPackages,
   foldRootDeps,
+  NPM_INSTALL_LOCK,
+  REMOTE_NPM_CI_SH,
   ROOT_DEPS_RESULT_MARKER,
   ROOT_DEPS_STAMP,
   rootDepsSpec,
@@ -38,6 +46,10 @@ import {
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const DEPS_CLI = join(REPO_ROOT, 'scripts', 'lib', 'pool-sync-deps.mts')
 const POOL_SYNC = join(REPO_ROOT, 'scripts', 'kovo-pool-sync.mjs')
+const SYNC_MAIN = join(REPO_ROOT, 'scripts', 'sync-remote-main.mjs')
+const { buildApplyScript } = (await import(pathToFileURL(SYNC_MAIN).href)) as {
+  buildApplyScript: (args: Record<string, unknown>) => string
+}
 const PREFLIGHT = join(REPO_ROOT, 'scripts', 'preflight-node-capabilities.ts')
 const PKG = { name: 'fx', dependencies: { 'left-pad': '1.0.0' }, devDependencies: { '@x/y': '1' } }
 const LOCK = '{"lockfileVersion":3,"name":"fx"}\n'
@@ -111,7 +123,7 @@ function pathEnv(root: string): { PATH: string; npmLog: string } {
     join(bin, 'docker'),
     '#!/bin/sh\n[ "$1" = image ] && [ -s "$FAKE_DOCKER_LABEL_FILE" ] && exec cat "$FAKE_DOCKER_LABEL_FILE"\nexit 1\n',
   )
-  for (const tool of ['sh', 'git', 'flock', 'mkdir', 'cat', 'cut', 'grep', 'sha256sum', 'rm']) {
+  for (const tool of ['sh', 'git', 'mkdir', 'cat', 'cut', 'grep', 'sha256sum', 'rm']) {
     const which = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim()
     assert.ok(which, `${tool} on PATH`)
     symlinkSync(which, join(tools, tool))
@@ -190,7 +202,7 @@ describe('pool-sync-deps primitive', () => {
 })
 
 describe('pool-sync-deps CLI (real process)', () => {
-  test('hash match is a no-op; drift repairs under flock with npm ci --ignore-scripts; lock drift is refused', t => {
+  test('hash match is a no-op; drift repairs with npm ci --ignore-scripts; lock drift is refused', t => {
     const root = tempDir(t)
     const repo = checkout(join(root, 'repo'))
     const { PATH, npmLog } = pathEnv(root)
@@ -227,6 +239,91 @@ describe('pool-sync-deps CLI (real process)', () => {
     })
     assert.deepEqual([usage.status, usage.stdout], [2, ''])
     assert.ok(usage.stderr.includes('unknown argument: --bogus'), usage.stderr)
+  })
+})
+
+/** Run `--repair` while `$G/<NPM_INSTALL_LOCK>` is held (a sync's detached install), then let `peer` finish. */
+async function repairBehindHeldLock(
+  t: TestContext,
+  repo: string,
+  PATH: string,
+  npmLog: string,
+  peer: () => void,
+) {
+  const lock = join(repo, '.git', NPM_INSTALL_LOCK)
+  const npmBefore = npmCalls(npmLog)
+  mkdirSync(lock)
+  const args = [
+    '--repair',
+    '--expected-hash',
+    LOCK_HASH,
+    '--sentinel',
+    'left-pad',
+    '--sentinel',
+    '@x/y',
+  ]
+  const { child } = spawnDisposable(t, process.execPath, [DEPS_CLI, ...args], {
+    cwd: repo,
+    env: { ...GIT_ENV, PATH },
+  })
+  let stdout = ''
+  child.stdout?.on('data', (b: Buffer) => (stdout += b.toString()))
+  const exited = new Promise<number | null>(res => child.on('exit', res))
+  await delay(700)
+  assert.equal(child.exitCode, null, 'repair waits while the install lock is held')
+  assert.deepEqual(npmCalls(npmLog), npmBefore, 'no second npm ci beside the in-flight install')
+  peer()
+  rmdirSync(lock)
+  const status = await exited
+  const line = stdout.split('\n').find(l => l.startsWith(ROOT_DEPS_RESULT_MARKER)) ?? ''
+  return {
+    status,
+    result: JSON.parse(line.slice(ROOT_DEPS_RESULT_MARKER.length)) as RootDepsResult,
+  }
+}
+
+describe('pool-sync-deps one installer per tree (real process)', () => {
+  test('repair waits on the sync install lock and skips npm ci once the peer converged the tree', async t => {
+    const root = tempDir(t)
+    const repo = checkout(join(root, 'repo'))
+    const { PATH, npmLog } = pathEnv(root)
+    const apply = buildApplyScript({
+      repoDir: '/r',
+      branch: 'main',
+      remoteBundle: null,
+      bundleRef: null,
+      oldSha: 'a'.repeat(40),
+      targetSha: 'b'.repeat(40),
+      checkedOut: 'refs/heads/main',
+      drift: [true, false],
+      stamp: ['a', 'b'],
+    })
+    assert.ok(apply.includes(`$G/${NPM_INSTALL_LOCK}`), 'sync install takes the same lock')
+    assert.ok(
+      apply.includes(REMOTE_NPM_CI_SH.replaceAll("'", "'\\''")),
+      'sync install runs the same command',
+    )
+
+    const converged = await repairBehindHeldLock(t, repo, PATH, npmLog, () => installed(repo))
+    assert.equal(converged.status, 0)
+    assert.deepEqual([converged.result.action, converged.result.after.status], ['none', 'pass'])
+    assert.deepEqual(npmCalls(npmLog), [], 'peer install converged the tree: no npm ci')
+
+    rmSync(join(repo, 'node_modules'), { recursive: true })
+    const repaired = await repairBehindHeldLock(t, repo, PATH, npmLog, () => {})
+    assert.deepEqual([repaired.status, repaired.result.action], [0, 'installed'])
+    assert.deepEqual(npmCalls(npmLog), ['npm ci --ignore-scripts --no-audit --no-fund'])
+    assert.ok(!existsSync(join(repo, '.git', NPM_INSTALL_LOCK)), 'repair releases the lock')
+
+    const sandboxLog = join(root, 'sandbox.log')
+    writeExec(
+      join(root, 'bin', 'sandbox-dev'),
+      `#!/bin/sh\necho "sandbox-dev $*" >> ${JSON.stringify(sandboxLog)}\nexec "$@"\n`,
+    )
+    rmSync(join(repo, 'node_modules'), { recursive: true })
+    const sandboxed = await repairBehindHeldLock(t, repo, PATH, npmLog, () => {})
+    assert.deepEqual([sandboxed.status, sandboxed.result.action], [0, 'installed'])
+    assert.equal(readFileSync(sandboxLog, 'utf8'), 'sandbox-dev npm ci --no-audit --no-fund\n')
   })
 })
 
