@@ -25,8 +25,6 @@ const CAPTURE_REF_RE = /\$ref\(capture:([A-Za-z0-9_.-]{1,64})\)/g
 const REF_OPEN_MARKER = '$ref('
 /** Credential headers a login session may occupy; extras never supply them. */
 const LOGIN_CREDENTIAL_HEADER_NAMES: readonly string[] = ['cookie', 'authorization']
-/** Frame-time captures: extras arrive pre-resolved by {@link resolveLoginPersonaExtraHeaders}; any slot left fails closed. */
-const NO_LOGIN_CAPTURES: Readonly<Record<string, string>> = Object.freeze({})
 
 export type LoginHeaderRefErrorCode =
   | 'malformed_capture_ref'
@@ -149,10 +147,11 @@ export function resolvePostLoginHeaders(input: {
 }
 
 /**
- * Credential frame for a login persona: the minted session frame with the operator's post-login extra headers
- * resolved and framed through {@link resolvePostLoginHeaders}. The session's credential headers stay primary; an
- * extra header replaces a same-named (case-insensitive) captured non-credential session header. No session frame
- * means no extras either.
+ * Credential frame for a login persona: the minted session frame with the operator's post-login extra-header
+ * templates resolved against THIS session's captures and framed through {@link resolvePostLoginHeaders}. Resolving at
+ * frame time binds every `$ref(capture:...)` slot to the live session (refreshed, rotated, or a worker clone's pool
+ * session), never to a stale one. The session's credential headers stay primary; an extra header replaces a
+ * same-named (case-insensitive) captured non-credential session header. No session frame means no extras either.
  */
 export function loginPersonaFrame(
   persona: {
@@ -179,7 +178,7 @@ export function loginPersonaFrame(
   }
   const { headers } = resolvePostLoginHeaders({
     extraHeaders,
-    captures: NO_LOGIN_CAPTURES,
+    captures: loginSessionCaptures(session),
     primaryHeaders,
   })
   const framed = new Set(Object.keys(headers).map(name => name.toLowerCase()))
@@ -286,11 +285,62 @@ function sessionPrimaryHeaders(session: MintedPersonaSession): Record<string, st
   }
 }
 
+interface BoundLoginExtraHeaders extends ResolvedLoginHeaders {
+  /** Slot-bearing templates held back because no session exists yet (never sent as a literal `$ref(...)`). */
+  deferredCaptureHeaders: number
+  /** Templates considered for the wire (all of them with a session; the slot-free ones without). */
+  considered: number
+}
+
 /**
- * Post-login extra headers for one login persona: its 0600 `.headers` templates resolved against the captures of the
- * minted session ({@link resolvePostLoginHeaders}; an unresolved slot throws `LoginHeaderRefError`). Without a minted
- * session only slot-free headers resolve (no session frame attaches extras anyway); slot-bearing headers are counted
- * as `deferredCaptureHeaders` in the `vault.login_extra_headers.attached` telemetry, never sent as literal `$ref(...)`.
+ * A login persona's extra-header templates bound to one session: every slot resolves against that session's captures
+ * (an unresolved slot throws `LoginHeaderRefError`). Without a session only slot-free headers bind; slot-bearing ones
+ * are counted as deferred until a session exists.
+ */
+function bindLoginExtraHeaders(
+  templates: Readonly<Record<string, string>>,
+  session: MintedPersonaSession | null,
+): BoundLoginExtraHeaders {
+  const slotted = new Set(
+    Object.entries(templates)
+      .filter(([name, value]) => captureRefNames(name, value).length > 0)
+      .map(([name]) => name),
+  )
+  const considered = session
+    ? templates
+    : Object.fromEntries(Object.entries(templates).filter(([name]) => !slotted.has(name)))
+  const resolved = resolvePostLoginHeaders({
+    extraHeaders: considered,
+    captures: session ? loginSessionCaptures(session) : {},
+    primaryHeaders: session ? sessionPrimaryHeaders(session) : {},
+  })
+  return {
+    ...resolved,
+    deferredCaptureHeaders: session ? 0 : slotted.size,
+    considered: Object.keys(considered).length,
+  }
+}
+
+/**
+ * Exact-secret needle input for a persona's extra headers: static sidecar values as stored; login templates bound to
+ * the persona's current session through {@link bindLoginExtraHeaders}, so needles track the values the frame sends.
+ */
+export function personaExtraHeaderSecrets(persona: {
+  readonly authKind: string
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined
+  readonly session?: MintedPersonaSession | null | undefined
+}): Pick<ResolvedLoginHeaders, 'secretHeaders'> {
+  const extraHeaders = persona.extraHeaders ?? {}
+  if (persona.authKind !== 'login') return { secretHeaders: { ...extraHeaders } }
+  return bindLoginExtraHeaders(extraHeaders, persona.session ?? null)
+}
+
+/**
+ * Post-login extra-header TEMPLATES for one login persona, read from its 0600 `.headers` sidecar. The templates (not
+ * resolved values) ride on `ResolvedPersona.extraHeaders`: {@link loginPersonaFrame} resolves them against the live
+ * session on every frame, so a session minted, refreshed, or rotated after this call is never paired with stale or
+ * missing slot values. Binding against the session on disk now validates every slot up front (an unresolved slot
+ * throws `LoginHeaderRefError`) and feeds the `vault.login_extra_headers.attached` telemetry.
  */
 export function resolveLoginPersonaExtraHeaders(
   storage: PersonaTelemetrySink,
@@ -300,20 +350,8 @@ export function resolveLoginPersonaExtraHeaders(
 ): Record<string, string> | undefined {
   const templates = readPersonaExtraHeadersFile(credentialPath)
   if (!templates) return undefined
-  const slotted = Object.entries(templates).filter(
-    ([name, value]) => captureRefNames(name, value).length > 0,
-  )
-  const resolvable = session
-    ? templates
-    : Object.fromEntries(
-        Object.entries(templates).filter(([name]) => !slotted.some(([s]) => s === name)),
-      )
-  const { secretHeaders } = resolvePostLoginHeaders({
-    extraHeaders: resolvable,
-    captures: session ? loginSessionCaptures(session) : {},
-    primaryHeaders: session ? sessionPrimaryHeaders(session) : {},
-  })
-  const attached = Object.keys(secretHeaders).length
+  const bound = bindLoginExtraHeaders(templates, session)
+  const attached = Object.keys(bound.secretHeaders).length
   storage.event(
     null,
     'vault.login_extra_headers.attached',
@@ -322,9 +360,9 @@ export function resolveLoginPersonaExtraHeaders(
       personaId: persona.id,
       handle: persona.handle,
       attached,
-      shadowedByPrimary: Object.keys(resolvable).length - attached,
-      deferredCaptureHeaders: session ? 0 : slotted.length,
+      shadowedByPrimary: bound.considered - attached,
+      deferredCaptureHeaders: bound.deferredCaptureHeaders,
     },
   )
-  return attached > 0 ? secretHeaders : undefined
+  return templates
 }

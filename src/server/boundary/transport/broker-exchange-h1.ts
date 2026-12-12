@@ -33,6 +33,12 @@ import {
   type SessionJar,
   type StoredCsrfToken,
 } from './broker-jar.ts'
+import {
+  attachFormCompanions,
+  type FormTokenConsumedFact,
+  harvestFormCompanions,
+  lookupFormCompanions,
+} from './broker-jar-csrf.ts'
 import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { shouldBlockSessionDestructiveLogout } from './session-destructive-path.ts'
@@ -107,6 +113,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     const sinceGeneration = this.csrfGeneration
     super.captureExchangeJar(s, grant, method, body)
     if (!s.jar) return
+    // Same-`<form>` hidden-input custody rides the form-field token this capture wrote (multi-token / nonce forms).
+    harvestFormCompanions(
+      ...[s.jar, sinceGeneration, s.url, s.response.body ?? ''],
+      (tag, attrName) => this.readHtmlAttr(tag, attrName),
+      raw => this.decodeCsrfToken(raw),
+    )
     const storage = this.options.storage ?? grant.storage
     this.settleCapturedCsrfPairs(s.jar, s.url, sinceGeneration, storage, s.extraSecrets)
   }
@@ -382,6 +394,19 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.injectedCsrfHeaderName = lower
   }
 
+  /** Surface a spent form render (`broker.form_token_consumed`): the next submit needs a fresh GET of the form. */
+  private noteFormTokenConsumed(s: H1HopState, grant: Grant, fact: FormTokenConsumedFact): void {
+    const storage = this.options.storage ?? grant.storage
+    const message = fact.replayedSpentRender
+      ? `Re-submitted already-spent form tokens to ${fact.action}; re-GET the form before submitting again.`
+      : `Submit to ${fact.action} spent its form tokens; re-GET the form before the next submit.`
+    storage?.event?.(s.telemetryRunId, 'broker.form_token_consumed', message, {
+      ...fact,
+      fieldNames: [...fact.fieldNames],
+      session: s.jar?.session ?? null,
+    })
+  }
+
   /** Automatic CSRF token binding (same-origin only) + the hop's wire credential provenance. */
   private bindH1HopCsrf(s: H1HopState, req: BrokerHttpRequest, grant: Grant): void {
     const { jar, url, outboundHeaders } = s
@@ -423,8 +448,10 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
               .find(([k]) => k.toLowerCase() === 'content-type')?.[1]
               ?.toLowerCase() ?? ''
           if (ct.includes('application/x-www-form-urlencoded')) {
-            // The hidden `<input>` keeps its own custody: a `<meta>` header token never renames or re-values it.
-            const field = this.lookupCsrfFormField(jar, url)
+            // The hidden `<input>` keeps its own custody: a `<meta>` header token never renames or re-values it. A
+            // rendered POST `<form>` whose action is this hop's path supplies its own CSRF field + sibling tokens.
+            const form = lookupFormCompanions(jar, url)
+            const field = form?.token ?? this.lookupCsrfFormField(jar, url)
             const fieldName =
               cfg.fieldName ?? field?.detectedName ?? csrfToken.detectedName ?? '_csrf'
             const fieldToken = field?.detectedName === fieldName ? field : csrfToken
@@ -436,10 +463,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
                 this.options.storage ?? grant.storage,
               )
             const params = new URLSearchParams(typeof s.hopBody === 'string' ? s.hopBody : '')
-            if (!params.has(fieldName)) {
-              params.set(fieldName, fieldToken.value)
-              s.hopBody = params.toString()
-            }
+            const bindField = !params.has(fieldName)
+            if (bindField) params.set(fieldName, fieldToken.value)
+            // Script-supplied fields (even empty) stay verbatim; only absent same-form siblings are attached.
+            const consumed = form ? attachFormCompanions(params, form.record) : null
+            if (bindField || consumed) s.hopBody = params.toString()
+            if (consumed) this.noteFormTokenConsumed(s, grant, consumed)
           } else if (
             ct.includes('application/json') &&
             (cfg.fieldName || csrfToken.sourceKind === 'json')

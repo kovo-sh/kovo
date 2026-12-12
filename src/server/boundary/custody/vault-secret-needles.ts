@@ -9,7 +9,7 @@ import {
 } from './vault-types.ts'
 import type { PersonaCredentialBundle, PersonaStorageSnapshot } from './vault-bundle.ts'
 import { refreshPersonaSecret, refreshPersonaSession } from './vault-credential-files.ts'
-import { registerLoginHeaderNeedles } from './vault-login-headers.ts'
+import { personaExtraHeaderSecrets, registerLoginHeaderNeedles } from './vault-login-headers.ts'
 
 /** Minimum length for exact-scrub heuristic/derived persona secret needles (R3-H-10; raised from 4 to 8). */
 export const MIN_PERSONA_SECRET_NEEDLE_LENGTH = 8
@@ -507,10 +507,8 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
       }
     }
     addBundle(placeholder, persona.session?.bundle, 'heuristic_derived')
-    // 5. Operator extra headers (static sidecar values, or login extras resolved post-login): primary credentials.
-    registerLoginHeaderNeedles({ addHeader }, placeholder, {
-      secretHeaders: persona.extraHeaders ?? {},
-    })
+    // 5. Operator extra headers (static sidecar values, or login templates bound to the current session): primary.
+    registerLoginHeaderNeedles({ addHeader }, placeholder, personaExtraHeaderSecrets(persona))
   }
 
   const finalize = (): NamedSecret[] =>

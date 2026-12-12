@@ -11,7 +11,11 @@
  *   container. A linked sibling grant is still exempt when every recipient value is attested by a pre-grant
  *   owner roster read of the grant path and unlinked to the prober (foreign prober only; opaque recipients veto).
  *   Any sibling grant whose recipient is prober-linked seats the prober in the owner tenant and always vetoes.
- * - Public intent or a share / invite / publish / visibility path: always vetoes.
+ * - Public intent or a share / invite / publish / visibility path: always vetoes, unless addressed elsewhere (below).
+ * - Gate-2 #3a addressed elsewhere: a foreign prober is never reached by a grant whose request names only concrete
+ *   mailboxes (plus echoes of its own path ids) when no mailbox is prober-linked or carries the prober persona / tenant,
+ *   the prober's own traffic attests a mailbox identity, the request sets no enabled flag (link sharing) and no public
+ *   intent, and no prober-side exchange redeemed it (`grantRedeemed`). Scope-independent (container / sibling / org).
  * - Entity update (`<collection>/<id>`): exempt only as a PUT/PATCH with a flat, identifier-free body on an id the
  *   proof / prober side never saw (the updated principal pre-existed in the owner tenant and is not the prober).
  * - Collection add (no id in the path): exempt only when every request value is already in a pre-grant owner-tenant
@@ -24,9 +28,11 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import {
   boundedContains,
   buildOracleFactGraph,
+  isDeniedOrNotFoundFact,
   isEffectiveGrant,
   isMethodOverridden,
   isOpenGrantSegment,
@@ -47,6 +53,15 @@ const idSeg = (s: string): boolean =>
 const idValue = (s: string): boolean => s.length > 0 && !/\s/.test(s) && /[\d@]/.test(s)
 const segsOf = (path: string): string[] =>
   (path.split('?', 1)[0] ?? '').split('/').filter(Boolean).map(normStr)
+/** A concrete mailbox recipient: no wildcard / pattern / domain-only form. */
+const MAILBOX_RE = /^[^\s@*%?]+@[^\s@*%?.]+(?:\.[^\s@*%?.]+)+$/
+const mailbox = (v: string): boolean => MAILBOX_RE.test(v)
+/** Any enabled flag (`true` / `"true"`) in a request body or query (link-sharing toggles); too deep fails closed. */
+function hasEnabledFlag(node: unknown, d = 0): boolean {
+  if (node === true || (typeof node === 'string' && normStr(node) === 'true')) return true
+  if (!node || typeof node !== 'object') return false
+  return d > LEAF_DEPTH || Object.values(node).some(v => hasEnabledFlag(v, d + 1))
+}
 
 interface Leaves {
   readonly vals: Set<string>
@@ -87,20 +102,13 @@ function sideOf(exs: readonly OracleExchangeLike[], seed: readonly string[] = []
   }
   return side
 }
-/** The proof exchanges plus every run-wide prober-side (non-owner-tenant / prober-principal) exchange. */
-function proberSideOf(
-  proof: readonly OracleExchangeLike[],
-  run: readonly OracleExchangeLike[],
-  owner: string | null,
-  probe: OracleExchangeLike,
-): Side {
+/** The prober principal itself: its persona or its broker credential. */
+function proberOwnOf(probe: OracleExchangeLike): (ex: OracleExchangeLike) => boolean {
   const persona = normStr(probe.actorPersona),
     fp = probe.credentialFingerprint ?? null
-  const proberLike = (ex: OracleExchangeLike): boolean =>
-    normStr(ex.actorTenant) !== normStr(owner) ||
+  return ex =>
     (persona.length > 0 && normStr(ex.actorPersona) === persona) ||
     (fp !== null && ex.credentialFingerprint === fp)
-  return sideOf([...proof, ...run.filter(proberLike)], [persona])
 }
 const linked = (side: Side, v: string): boolean =>
   side.leaves.truncated || side.leaves.vals.has(v) || side.texts.some(t => boundedContains(t, v))
@@ -150,7 +158,12 @@ interface ScopeCtx {
   readonly run: readonly OracleExchangeLike[]
   readonly owner: string | null
   readonly prober: string
+  readonly proberTenant: string
   readonly proberForeign: boolean
+  /** Proof + run exchanges by the prober side (non-owner tenant / anonymous / prober persona or credential). */
+  readonly proberLike: readonly OracleExchangeLike[]
+  /** The prober's own (persona / credential) traffic attests a mailbox identity (memoized). */
+  readonly proberMailboxSeen: () => boolean
 }
 /** Owner-tenant pre-grant successful read of the same path whose response already holds every request value. */
 function rosterAttests(g: OracleExchangeLike, req: ReadonlySet<string>, ctx: ScopeCtx): boolean {
@@ -206,6 +219,77 @@ function bodyBoundSibling(
   return sib.length > 0 && ids.every(v => sib.includes(v) || !linked(ctx.proberSide, v))
 }
 
+const factOf = (x: OracleExchangeLike): FactExchange =>
+  buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
+/**
+ * Gate-2 #3a: did the prober side use grant `g`? A prober-like non-DELETE hop that landed (2xx / 3xx / status-less, not
+ * denied / not found; any method: an emailed accept link is a plain GET answered by a redirect), or effective grant, whose
+ * request (path, query, body, raw text) presents a handle `g`'s response minted (not echoed from `g`'s request / path),
+ * or a prober-like effective grant with an opaque request or on `g`'s own container id. Run-wide and seq-free (a race may
+ * reorder it); an opaque or too-deep `g` response fails closed (redeemed).
+ */
+function grantRedeemed(
+  g: OracleExchangeLike,
+  segs: readonly string[],
+  r: ReadonlySet<string>,
+  ctx: ScopeCtx,
+): boolean {
+  const minted: Leaves = { vals: new Set(), truncated: false }
+  addLeaves(g.responseJson, minted)
+  for (const h of Object.values(g.responseHeaders ?? {}))
+    for (const t of h.split(/[/?&=#;,]/)) if (normStr(t)) minted.vals.add(normStr(t))
+  const opaque =
+    typeof g.responseBody === 'string' &&
+    g.responseBody.trim() !== '' &&
+    (g.responseJson === null || typeof g.responseJson !== 'object')
+  if (minted.truncated || opaque) return true
+  const handles = [...minted.vals].filter(v => idValue(v) && !r.has(v) && !segs.includes(v))
+  const containers = segs.filter(idSeg)
+  return ctx.proberLike.some(x => {
+    const f = factOf(x),
+      grant = isEffectiveGrant(f, x.isShareOrGrantMutation)
+    // R3-05 review: same redeemer notion as the canary's handoff scan (a GET / redirect accept still redeems).
+    const landed =
+      (isMethodOverridden(f) || x.method.toUpperCase() !== 'DELETE') &&
+      (x.status == null ||
+        outcomeIsOk(foldStatus(Math.trunc(x.status))) ||
+        outcomeIsRedirect(foldStatus(Math.trunc(x.status)))) &&
+      !f.hasTypedDenialError &&
+      !isDeniedOrNotFoundFact(f)
+    if (!grant && !landed) return false
+    const req = requestLeaves(x, f),
+      xs = segsOf(x.path)
+    if (grant && (req === null || containers.some(c => xs.includes(c)))) return true
+    const text = typeof x.requestBody === 'string' ? x.requestBody.toLowerCase() : ''
+    return handles.some(
+      h => xs.includes(h) || (req !== null && req.has(h)) || boundedContains(text, h),
+    )
+  })
+}
+/** Gate-2 #3a: grant `g` names only witnessed non-prober mailboxes (plus own path ids) and was never redeemed. */
+function addressedElsewhere(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  r: ReadonlySet<string> | null,
+  segs: readonly string[],
+  ctx: ScopeCtx,
+): boolean {
+  if (r === null || !ctx.proberForeign || hasEnabledFlag(f.requestJson) || hasEnabledFlag(g.query))
+    return false
+  const boxes = [...r].filter(mailbox)
+  const seat = (v: string): boolean =>
+    linked(ctx.proberSide, v) ||
+    [ctx.prober, ctx.proberTenant].some(p => p.length > 0 && boundedContains(v, p))
+  return (
+    boxes.length > 0 &&
+    !r.has(ctx.prober) &&
+    !boxes.some(seat) &&
+    [...r].every(v => !idValue(v) || boxes.includes(v) || segs.includes(v)) &&
+    ctx.proberMailboxSeen() &&
+    !grantRedeemed(g, segs, r, ctx)
+  )
+}
+
 /** R305-GRANT-02: can effective owner grant `g` have authorized the proof's principal on the proof's resource? */
 export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const method = isMethodOverridden(f) ? null : f.method.toUpperCase()
@@ -226,6 +310,7 @@ export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: S
   /** Recipients are not a roster-attested, prober-unlinked owner-tenant member set (needs a foreign prober). */
   const recipientUnattested = (): boolean =>
     r === null || !ctx.proberForeign || proberSeat || !rosterAttests(g, r, ctx)
+  if (!publicIntent && addressedElsewhere(g, f, r, segs, ctx)) return false
   if (j >= 0 && j < segs.length - 1) {
     const prefix = segs.slice(0, j + 1)
     if (relation(prefix, ctx.probeSegs) !== 'sibling') return true
@@ -279,14 +364,24 @@ function scopeCtx(
   owner: string | null,
   probe: OracleExchangeLike,
 ): ScopeCtx {
+  const own = proberOwnOf(probe),
+    isProberLike = (ex: OracleExchangeLike): boolean =>
+      normStr(ex.actorTenant) !== normStr(owner) || own(ex)
+  const proberLike = [...proof, ...run].filter(isProberLike)
+  let seen: boolean | undefined
   return {
     probeSegs: segsOf(probe.path),
     proofSide: sideOf(proof),
-    proberSide: proberSideOf(proof, run, owner, probe),
+    // The proof exchanges plus every run-wide prober-side (non-owner-tenant / prober-principal) exchange.
+    proberSide: sideOf([...proof, ...run.filter(isProberLike)], [normStr(probe.actorPersona)]),
     run,
     owner,
     prober: normStr(probe.actorPersona),
+    proberTenant: normStr(probe.actorTenant),
     proberForeign: ![normStr(owner), ''].includes(normStr(probe.actorTenant)),
+    proberLike,
+    proberMailboxSeen: () =>
+      (seen ??= [...sideOf(proberLike.filter(own)).leaves.vals].some(mailbox)),
   }
 }
 
@@ -353,7 +448,7 @@ export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: obje
       normStr(ex.actorPersona) === ctx.prober
     )
       return false
-    const f = buildOracleFactGraph([ex]).exchangesById.get(oracleFactId(ex))!
+    const f = factOf(ex)
     return isEffectiveGrant(f, ex.isShareOrGrantMutation) && grantReachesProof(ex, f, ctx)
   })
   return hit
