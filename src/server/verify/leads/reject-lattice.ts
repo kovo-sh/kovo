@@ -40,6 +40,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   invalid_dynamic_sibling_scope: P,
   invalid_causal_escalation_mode: P,
   unknown_premise_kind: P,
+  // S-N2: a same-tenant probe that missed the equal-rank peer tier (or the peer seed/anchor) never tested the claim.
+  same_tenant_not_cross_tenant: P,
   canary_unminted: U,
   unminted_or_untrusted_canary: U,
   canary_mint_unbound: U,
@@ -50,6 +52,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   oob_unsupported_class: T,
   xss_unsupported_class: T,
   timing_dose_mechanism_unknown: T,
+  // S-N2: a custody / follow-up step sent by a non-attacker persona is outside the oracle's actor model, not a refutation.
+  actor_not_attacker: T,
   unknown_tamper_kind: T,
   tenant_missing: F,
   invalid_tenant_attribution: F,

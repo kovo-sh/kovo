@@ -518,41 +518,8 @@ export function literalIdLintOf(
   return out
 }
 
-/** Configured run persona metadata the fix hint may name (ids + tenants only, never credentials). */
-export interface ProvePersonaView {
-  readonly id: string
-  readonly tenant: string | null
-  readonly authenticated: boolean
-}
-
-/**
- * Append the configured authenticated persona roster (ids + tenants) to every rejected tenancy round, plus whether the
- * round's `probe`-tagged exchange carried a credential. Facts only: the role-slot contract lives in `expectedRoles`;
- * never carries tokens, cookies, or header values.
- */
-export function withTenantPersonaHint<
-  R extends {
-    readonly confirmed: boolean
-    readonly reasonCode: string
-    readonly hint?: string | undefined
-  },
->(result: R, exchanges: readonly RecordedProveExchange[], personas: Iterable<ProvePersonaView>): R {
-  if (result.confirmed) return result
-  const probe = exchanges.find(e => e.roleTag === 'probe')
-  const probeAuth =
-    probe === undefined
-      ? 'none'
-      : probe.credentialFingerprint === null
-        ? 'unauthenticated'
-        : 'authenticated'
-  const authed = [...personas].filter(p => p.authenticated && p.tenant)
-  const listed = authed.map(p => `${p.id} (tenant ${p.tenant})`).join(', ') || 'none'
-  const tenants = new Set(authed.map(p => p.tenant)).size
-  const line =
-    `personas (${result.reasonCode}): authenticated=[${listed}] distinctTenants=${tenants} ` +
-    `probeCredential=${probeAuth}`
-  return { ...result, hint: result.hint ? `${result.hint}\n${line}` : line }
-}
+/** Rejected tenancy round roster + peer tier hint (sibling module; re-exported for existing importers). */
+export { type ProvePersonaView, withTenantPersonaHint } from './prove-peer-tier-topology.ts'
 
 /** One round's host-recorded facts the rejection diagnostics read. */
 export interface RejectedRoundRecord {

@@ -143,6 +143,19 @@ const SCRIPT_SHAPE_MOVES: Readonly<Record<string, string>> = Object.freeze({
 })
 
 /**
+ * Actor-model preconditions the round missed (lattice `premise_gap` / `taxonomy_unclassified`, never `refuted`): the
+ * claim was never tested, so coach the actor fix instead of a pivot that would retire a live lead.
+ */
+const ACTOR_PRECONDITION_MOVES: Readonly<Record<string, string>> = Object.freeze({
+  same_tenant_not_cross_tenant:
+    'the probe persona shares the victim tenant but the peer precondition failed (see the peer tier line); probe ' +
+    'from an equal-rank non-elevated peer that did not create the host-minted victim seed, or from another tenant',
+  actor_not_attacker:
+    'a step the oracle attributes to the attacker was sent by another persona; send every custody / follow-up ' +
+    'step as the attacker persona, then re-run',
+})
+
+/**
  * Kernel refutations that the probe's data lacked the owner's seeded canary: a refutation only when the host saw the
  * owner seed persist. An owner seed write that returned 2xx (e.g. a form re-render) with no later owner exchange
  * echoing its canary never put the canary in the target, so the probe could not have read it.
@@ -215,6 +228,9 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     return deniedOr(facts, move('evidence_gap', `${code}: ${PRIVILEGED_CONTROL_MOVES[c]}`))
   if (Object.hasOwn(SCRIPT_SHAPE_MOVES, c))
     return deniedOr(facts, move('evidence_gap', `${code}: ${SCRIPT_SHAPE_MOVES[c]}`))
+  // The probe's status never decides these: the kernel refused the actor model before judging the response.
+  if (Object.hasOwn(ACTOR_PRECONDITION_MOVES, c))
+    return move('evidence_gap', `${code}: ${ACTOR_PRECONDITION_MOVES[c]}`)
   if (STATE_READBACK_CODES.has(c)) return deniedOr(facts, stateReadbackMoveOf(code, facts.round))
   switch (cls) {
     case 'flash_suppliable':

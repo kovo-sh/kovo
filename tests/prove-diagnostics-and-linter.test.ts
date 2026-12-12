@@ -27,6 +27,7 @@ const stubOracles = {
   routesOracle: (o: string) => ORACLES.includes(o),
   oracleCapabilityStatus: () => ({ available: true as const }),
   tenantCount: 2,
+  peerPairTenantCount: 0,
 }
 const lint = (script: string, extra: Partial<ProofScriptInput> = {}) =>
   lintProofScriptBeforeRun({ oracle: 'tenancy_canary', script, ...extra }, stubOracles)
