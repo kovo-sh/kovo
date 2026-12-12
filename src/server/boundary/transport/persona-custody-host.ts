@@ -71,7 +71,9 @@ function firstHopOf(
   res: { readonly status: number; readonly respHeaders: Record<string, string> },
 ): LivenessFirstHop {
   const { status } = res
-  const location = Object.entries(res.respHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
+  const location = Object.entries(res.respHeaders).find(
+    ([k]) => k.toLowerCase() === 'location',
+  )?.[1]
   const base = `${liveness.origin}${liveness.pathAndQuery}`
   if (status < 300 || status >= 400 || !location || !URL.canParse(location, base))
     return { status, redirect: null }
@@ -84,10 +86,7 @@ function firstHopOf(
  * with the same status as the control is the login redirect of a dead session (the persona answered as anonymous);
  * every other answer is {@link livenessProbeOutcome} on the known-good template.
  */
-function firstHopOutcome(
-  hop: LivenessFirstHop,
-  control: LivenessFirstHop,
-): LivenessProbeOutcome {
+function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
   const anonymousRedirect =
     hop.redirect !== null && hop.status === control.status && hop.redirect === control.redirect
   return anonymousRedirect ? 'dead' : livenessProbeOutcome(hop.status, true)

@@ -64,10 +64,12 @@ function harness() {
       const live = token === TOKEN && !state.dead
       const html = { 'content-type': 'text/html' }
       const json = { 'content-type': 'application/json' }
-      if (url.pathname === '/login') return { status: 200, headers: html, body: '<form>login</form>' }
+      if (url.pathname === '/login')
+        return { status: 200, headers: html, body: '<form>login</form>' }
       if (url.pathname === '/app' && live && state.appMovedTo)
         return { status: 302, headers: { ...html, location: state.appMovedTo }, body: '' }
-      if (url.pathname === '/app' && live) return { status: 200, headers: html, body: '<main>app</main>' }
+      if (url.pathname === '/app' && live)
+        return { status: 200, headers: html, body: '<main>app</main>' }
       if (url.pathname === '/app')
         return { status: 302, headers: { ...html, location: '/login?next=%2Fapp' }, body: '' }
       if (url.pathname === '/api/feed' && live)
@@ -125,6 +127,9 @@ test('moved twin: a live template redirecting away from the control target is ne
   h.state.appMovedTo = '/app/onboarding'
   await h.send({ method: 'GET', pathAndQuery: '/api/admin' })
   assert.ok(h.wire.includes(`GET /app ${TOKEN}`), 'the persona probe ran on the template')
-  assert.ok(!h.wire.some(w => w.startsWith('GET /app/onboarding')), 'the probe never follows a redirect')
+  assert.ok(
+    !h.wire.some(w => w.startsWith('GET /app/onboarding')),
+    'the probe never follows a redirect',
+  )
   assert.equal(h.kinds().includes('broker.persona_dead'), false)
 })

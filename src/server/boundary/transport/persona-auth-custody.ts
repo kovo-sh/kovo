@@ -465,7 +465,8 @@ export class PersonaAuthCustody {
     const sx = { personaKey: shared, handle: x.handle }
     const liveness = await this.gatedLiveness(sx, host)
     if (!liveness) return
-    const mode = classifySessionConcurrency(await this.gate.probe(sx, liveness, null, host), host.now())
+    const verdict = await this.gate.probe(sx, liveness, null, host)
+    const mode = classifySessionConcurrency(verdict, host.now())
     if (mode.kind === 'unknown') return
     this.concurrency.set(shared, mode)
     host.event(
