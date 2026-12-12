@@ -66,8 +66,8 @@ export function roundJarMayAttach(
  * ({@link credentialPieces}) occurs as a whole token in a response the host recorded earlier in the round, for any
  * persona: a header value (also percent-decoded), the raw body (also with `\/` unescaped), or a parsed JSON response's
  * string / number leaves and object keys. Replaying an issued credential (an API key the app hands out, a login token,
- * a session id) is genuine authentication, never a forged one, whatever header carries it; only `authorization` has a
- * broker-observed check (`observedValid`).
+ * a session id) is genuine authentication, never a forged one, whatever carrier holds it; only `authorization` has a
+ * broker-observed check (`observedValid`). The per-carrier, per-piece entry point is {@link replaysRoundIssuedCredential}.
  */
 export function presentsRoundIssuedCredential(
   round: readonly Pick<
@@ -75,16 +75,83 @@ export function presentsRoundIssuedCredential(
     'seq' | 'responseHeaders' | 'responseBody' | 'responseJson'
   >[],
   arm: Pick<RecordedProveExchange, 'seq'>,
-  creds: ProtocolWireCredentials,
+  creds: Pick<ProtocolWireCredentials, 'presented'>,
 ): boolean {
   const pieces = creds.presented.flatMap(credentialPieces)
   return round.some(ex => {
     if (ex.seq >= arm.seq) return false
     const raw = ex.responseBody
-    const body = [raw, raw.replaceAll('\\/', '/'), ...jsonTokens(ex.responseJson, [])]
+    const body = [raw, raw.replaceAll('\\/', '/'), ...jsonTokens(ex.responseJson, [], true)]
     const headers = Object.values(ex.responseHeaders).flatMap(h => [h, decodeURIComponentSafe(h)])
     return [...body, ...headers].some(text => pieces.some(v => occursAsToken(text, v)))
   })
+}
+
+/** The script-built request plane of one recorded exchange (resolved, before the broker attaches any credential). */
+type ScriptRequest = Pick<
+  RecordedProveExchange,
+  'seq' | 'pathAndQuery' | 'requestHeaders' | 'requestBody' | 'requestJson'
+>
+type RoundExchange = ScriptRequest &
+  Pick<RecordedProveExchange, 'responseHeaders' | 'responseBody' | 'responseJson'>
+
+/**
+ * BH109 carrier scan, host-observed: whether `arm` replays a value the target issued earlier in the round, wherever the
+ * script put it on the wire. Carriers ({@link requestCarriersOf}): the principal-credential headers the broker attests
+ * (`creds.presented`), every query value, and the body (JSON leaves, form values, else the raw text), all split into
+ * {@link credentialPieces}; no script-declared carrier or parameter flag is read. A piece counts as issued only when a
+ * response carried it before any script request did ({@link presentsRoundIssuedCredential} up to the first request
+ * that sent it): a value the script sent and the server echoed back (a write body, a search term) is the script's,
+ * never the target's. Script requests are read before broker attachment, so a persona or jar credential the broker
+ * put on an earlier hop never makes a later response's copy look script-originated.
+ */
+export function replaysRoundIssuedCredential(
+  round: readonly RoundExchange[],
+  arm: ScriptRequest,
+  creds: Pick<ProtocolWireCredentials, 'presented'>,
+): boolean {
+  const pieces = new Set(requestCarriersOf(arm, creds).flatMap(credentialPieces))
+  const sent = round
+    .filter(ex => ex.seq < arm.seq)
+    .map(ex => [ex.seq, scriptRequestTexts(ex)] as const)
+  return [...pieces].some(piece => {
+    const sentAt = sent
+      .filter(([, texts]) => texts.some(t => occursAsToken(t, piece)))
+      .map(([seq]) => seq)
+    const issuedBefore = { seq: Math.min(arm.seq, ...sentAt) }
+    return presentsRoundIssuedCredential(round, issuedBefore, { presented: [`carried:${piece}`] })
+  })
+}
+
+/**
+ * Every credential carrier of one script request as `carrier:value`: the attested principal-credential headers, each
+ * query value, and the body's JSON string / number leaves or form values (the raw body when it is neither). Keys are
+ * the API's names, never a credential the target issued, so they are not carriers.
+ */
+function requestCarriersOf(
+  ex: ScriptRequest,
+  creds: Pick<ProtocolWireCredentials, 'presented'>,
+): string[] {
+  const q = ex.pathAndQuery.indexOf('?')
+  const query = q < 0 ? [] : [...new URLSearchParams(ex.pathAndQuery.slice(q + 1)).values()]
+  const raw = ex.requestBody ?? ''
+  const body =
+    ex.requestJson !== undefined
+      ? jsonTokens(ex.requestJson, [], false)
+      : [...new URLSearchParams(raw).values(), raw]
+  return [
+    ...creds.presented,
+    ...query.map(v => `query:${v}`),
+    ...body.map(v => `body:${v}`),
+  ].filter(c => c.slice(c.indexOf(':') + 1).trim().length > 0)
+}
+
+/** Texts of a script request a value it sent occurs in: path + query, every script-set header, body (also decoded). */
+function scriptRequestTexts(ex: ScriptRequest): string[] {
+  const body = ex.requestBody ?? ''
+  const texts = [ex.pathAndQuery, ...Object.values(ex.requestHeaders), body]
+  const form = ex.requestJson === undefined ? [...new URLSearchParams(body).values()] : []
+  return [...texts, ...texts.map(decodeURIComponentSafe), body.replaceAll('\\/', '/'), ...form]
 }
 
 /**
@@ -107,14 +174,14 @@ function credentialPieces(nameValue: string): string[] {
   return [...new Set([...pieces, ...pieces.map(decodeURIComponentSafe)])].filter(t => /\w/.test(t))
 }
 
-/** String and number leaves plus object keys of a parsed JSON value (literals `null` / booleans carry no token). */
-function jsonTokens(v: unknown, out: string[]): string[] {
+/** String and number leaves (plus object keys when `withKeys`) of a parsed JSON value (`null` / booleans: no token). */
+function jsonTokens(v: unknown, out: string[], withKeys: boolean): string[] {
   if (typeof v === 'string' || typeof v === 'number') out.push(String(v))
-  else if (Array.isArray(v)) for (const x of v) jsonTokens(x, out)
+  else if (Array.isArray(v)) for (const x of v) jsonTokens(x, out, withKeys)
   else if (v !== null && typeof v === 'object')
     for (const [k, x] of Object.entries(v)) {
-      out.push(k)
-      jsonTokens(x, out)
+      if (withKeys) out.push(k)
+      jsonTokens(x, out, withKeys)
     }
   return out
 }
@@ -156,4 +223,5 @@ export const FORGED_ARM_CUSTODY_GAP =
   'refuses a forged arm sent as an authenticated persona, one the broker attached a persona or session-jar ' +
   'credential to, one sent after any response of the round set a cookie (the round jar may carry it), or one the ' +
   'host never recorded; send the forged arms before any other request that may set a cookie. The probe must not ' +
-  'present a credential value the target issued earlier in the round (an issued key or token is genuine, not forged)'
+  'present a credential value the target issued earlier in the round in any header, query parameter or body field (an ' +
+  'issued key or token is genuine, not forged)'
