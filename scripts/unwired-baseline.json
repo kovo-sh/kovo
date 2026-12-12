@@ -53,6 +53,20 @@
     "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/core/text/unicode-tokens.ts::hunkTokens",
     "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
+    "src/server/discovery/syntax/flow.ts::alwaysExits",
+    "src/server/discovery/syntax/flow.ts::bypassedBefore",
+    "src/server/discovery/syntax/flow.ts::conditionFormula",
+    "src/server/discovery/syntax/flow.ts::dominatingConds",
+    "src/server/discovery/syntax/flow.ts::literalBindings",
+    "src/server/discovery/syntax/flow.ts::walkDecl",
+    "src/server/discovery/syntax/flow.ts::walkStmts",
+    "src/server/discovery/syntax/index.ts::createPolyglotSyntaxIndex",
+    "src/server/discovery/syntax/index.ts::definitionsOf",
+    "src/server/discovery/syntax/index.ts::enclosingDecl",
+    "src/server/discovery/syntax/index.ts::referencesOf",
+    "src/server/discovery/syntax/index.ts::resolveImport",
+    "src/server/discovery/syntax/index.ts::syntaxCacheKey",
+    "src/server/discovery/syntax/lower.ts::lowerSyntaxTree",
     "src/server/discovery/syntax/specs/csharp.ts::CSHARP_SYNTAX_SPEC",
     "src/server/discovery/syntax/specs/go.ts::GO_SYNTAX_SPEC",
     "src/server/discovery/syntax/specs/java.ts::JAVA_SYNTAX_SPEC",
@@ -574,6 +588,90 @@
       "owner": "c61",
       "ticket": "C61-W1-SPECS",
       "expires": "2026-12-20"
+    },
+    {
+      "key": "src/server/discovery/syntax/flow.ts::alwaysExits",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/flow.ts::bypassedBefore",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/flow.ts::conditionFormula",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/flow.ts::dominatingConds",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/flow.ts::literalBindings",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/flow.ts::walkDecl",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/flow.ts::walkStmts",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/index.ts::createPolyglotSyntaxIndex",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/index.ts::definitionsOf",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/index.ts::enclosingDecl",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/index.ts::referencesOf",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/index.ts::resolveImport",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/index.ts::syntaxCacheKey",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
+    },
+    {
+      "key": "src/server/discovery/syntax/lower.ts::lowerSyntaxTree",
+      "owner": "c61-w1-flow-index",
+      "ticket": "C61-W1-FLOW-INDEX",
+      "expires": "2026-12-26"
     }
   ]
 }
