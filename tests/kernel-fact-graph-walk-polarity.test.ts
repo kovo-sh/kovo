@@ -16,6 +16,7 @@ import {
   hasShareOrGrantInput,
 } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { isShareOrGrantFact } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
   codecRequestBody,
   readRequestWireBody,
@@ -110,11 +111,24 @@ test('foldWalkForVeto: only a walk that saw every node is silent', () => {
 })
 
 test('connModeStripped strips only after an exhaustive principal-free walk (ceiling keeps the veto)', () => {
-  const deep = { access: 'proxy', ...(nestAt(12, 'label', 'draft') as Record<string, unknown>) }
+  const shallow = { access: 'proxy', ...(nestAt(8, 'label', 'draft') as Record<string, unknown>) }
   assert.deepEqual(
-    connModeStripped({ requestJson: deep, requestBody: null }),
-    nestAt(12, 'label', 'draft'),
+    connModeStripped({ requestJson: shallow, requestBody: null }),
+    nestAt(8, 'label', 'draft'),
   )
+  // R3-05 review: past the downstream share-key scanners' reach a strip would hide a deep grant, so the body is kept.
+  const deep = { access: 'proxy', ...(nestAt(9, 'label', 'draft') as Record<string, unknown>) }
+  assert.equal(connModeStripped({ requestJson: deep, requestBody: null }), deep)
+  const deepGrant = {
+    access: 'proxy',
+    ...(nestAt(9, 'publiclyAccessible', true) as Record<string, unknown>),
+  }
+  const fact = factOf({
+    method: 'PATCH',
+    pathAndQuery: '/api/notes/n1',
+    requestBody: JSON.stringify(deepGrant),
+  })
+  assert.equal(isShareOrGrantFact(fact), true)
   const wide: Record<string, unknown> = { access: 'proxy' }
   for (let i = 0; i < WITNESS_FLIGHT_MAX_STRUCTURAL_NODES; i += 1) wide[`k${i}`] = 'x'
   assert.equal(connModeStripped({ requestJson: wide, requestBody: null }), wide)

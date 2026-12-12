@@ -322,6 +322,7 @@ function decodedCarriesNeedle(
 type ShareGrantKind = 'visibility' | 'public_bool' | 'private_bool' | 'share_list'
 // kovo-cap: physical:WITNESS_FLIGHT_MAX_STRUCTURAL_NODES — payload nodes one share/grant walk visits before it vetoes.
 const SHARE_GRANT_WALK_CEILING_NODES = 131_072
+const CONN_MODE_STRIP_REACH_DEPTH = 9 // R305-GRANT-04: deepest body level a connection-mode strip may cover.
 const WALK_UNOBSERVED: UnobservedFact = Object.freeze({
   kind: 'unobserved',
   suffix: 'walk_ceiling',
@@ -521,12 +522,17 @@ export function connModeStripped({
 }: Pick<FactExchange, 'requestJson' | 'requestBody'>): unknown {
   // C60-S3B: unpruned principal-free walk. Stripping drops a share veto, so only a walk that saw every node may strip:
   // the registered ceiling or a container it cannot enumerate folds to a veto (keep the body), never a silent cut.
-  const principalFree = (root: unknown): PayloadWalkPolarity | 'principal_bound' => {
-    const stack: unknown[] = [root]
+  // R3-05 review: the downstream share-key scanners (tenancy-visibility) stop at their own depth, so a body reaching
+  // `CONN_MODE_STRIP_REACH_DEPTH` keeps its connection-mode veto (main's `d < 9`) instead of hiding a deep grant.
+  const principalFree = (
+    root: unknown,
+  ): PayloadWalkPolarity | 'principal_bound' | 'beyond_reach' => {
+    const stack: [unknown, number][] = [[root, 0]]
     for (let visited = 1; stack.length > 0; visited += 1) {
       if (visited > SHARE_GRANT_WALK_CEILING_NODES)
         return { kind: 'unwalked', cause: 'walk_budget_exhausted', fact: WALK_UNOBSERVED }
-      const n = stack.pop()
+      const [n, d] = stack.pop()!
+      if (d >= CONN_MODE_STRIP_REACH_DEPTH) return 'beyond_reach'
       if (n === null || typeof n !== 'object') {
         if (typeof n === 'number' || String(n).includes('@')) return 'principal_bound'
       } else if (Array.isArray(n)) return 'principal_bound'
@@ -535,14 +541,14 @@ export function connModeStripped({
       else
         for (const [k, v] of Object.entries(n)) {
           if (/ids?$/.test(normKey(k))) return 'principal_bound'
-          stack.push(v)
+          stack.push([v, d + 1])
         }
     }
     return { kind: 'walked' }
   }
   const freeWalk = principalFree(json)
   if (
-    freeWalk === 'principal_bound' ||
+    typeof freeWalk === 'string' ||
     foldWalkForVeto(freeWalk) !== null ||
     (raw && raw.replace(/\s/g, '') !== (JSON.stringify(json) ?? '').replace(/\s/g, ''))
   )
