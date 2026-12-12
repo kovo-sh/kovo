@@ -61,6 +61,7 @@
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/query-differential.ts",
     "src/server/kernel/oracles/sca-corroborated-cve.ts",
+    "src/server/kernel/oracles/self-role-grant.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
     "src/server/kernel/oracles/temporal-revocation.ts",
     "src/server/kernel/oracles/tenancy-canary.ts",
@@ -1221,6 +1222,16 @@
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
+    },
+    {
+      "file": "src/server/kernel/oracles/self-role-grant.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessSelfGrantAuthorityPremise"
+      ],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/signed-url-upload-policy.ts",

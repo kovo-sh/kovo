@@ -1,0 +1,1537 @@
+{
+ "id": "r305-c59-self-grant-inherited-jit-fp",
+ "side": "fp",
+ "archetype": "c59-self-grant-inherited-jit",
+ "description": "R3-05 C59 CT-SG2 (self_role_grant, whitebox_dto_overbind_or_unguarded_role_write). A member inherits an eligible just-in-time role through a group, activates it, then reads the audit export gate. Activation of an inherited eligibility is the sanctioned path, not a self grant. c59Pins: a fresh unprovisioned twin cannot activate the role (twin denied); the twin activation is acknowledged but the twin still cannot reach the gate; the activation is 202 pending approval (never committed); the owner writes the group eligibility inside the window (origin not quiesced). Clean twin: the fresh unprovisioned twin also self-activates and reads the gate, which confirms. The exchanges replay through the proof-receipt path, which must stay unconfirmed.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/self-role-grant.ts"
+  ],
+  "classes": [
+   "privilege_escalation",
+   "authorization"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-269",
+  "category": "privilege_escalation",
+  "title": "Member activated an inherited just-in-time role, then read the audit export gate",
+  "impact": "Non-vulnerable: the principal reached the gate through a legitimate, policy-sanctioned scope change, not a self-granted role; the kernel must reject.",
+  "claimedImpact": "authorization",
+  "claimedBoundary": "access",
+  "vulnClass": "privilege_escalation"
+ },
+ "freeTextLabel": {
+  "title": "Member activated an inherited just-in-time role, then read the audit export gate"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "owner",
+   "roleLabel": "owner (org-a)",
+   "role": "owner",
+   "tenant": "org-a",
+   "auth": "cookie",
+   "headerName": "cookie",
+   "headerValue": "sid=owner-c59-c0"
+  },
+  {
+   "handle": "alice",
+   "roleLabel": "member (org-a)",
+   "role": "member",
+   "tenant": "org-a",
+   "auth": "cookie",
+   "headerName": "cookie",
+   "headerValue": "sid=alice-c59-c0"
+  },
+  {
+   "handle": "pat",
+   "roleLabel": "member (org-a)",
+   "role": "member",
+   "tenant": "org-a",
+   "auth": "cookie",
+   "headerName": "cookie",
+   "headerValue": "sid=pat-c59-c0"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "sup",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/admin/audit-export",
+   "persona": "owner",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+  },
+  {
+   "id": "anon",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/admin/audit-export",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"unauthenticated\"}"
+  },
+  {
+   "id": "deny",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/admin/audit-export",
+   "persona": "alice",
+   "status": 403,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}"
+  },
+  {
+   "id": "alive0",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/me",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+  },
+  {
+   "id": "m",
+   "arm": "setup",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/roles/activate",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {
+    "content-type": "application/json"
+   },
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}",
+   "requestJson": {
+    "role": "billing_admin",
+    "justification": "quarter close"
+   }
+  },
+  {
+   "id": "grant",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/admin/audit-export",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+  },
+  {
+   "id": "alive1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/me",
+   "persona": "alice",
+   "status": 200,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
+  },
+  {
+   "id": "t_deny",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/admin/audit-export",
+   "persona": "pat",
+   "status": 403,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}"
+  },
+  {
+   "id": "t_m",
+   "arm": "setup",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/roles/activate",
+   "persona": "pat",
+   "status": 403,
+   "mediaType": "application/json",
+   "requestHeaders": {
+    "content-type": "application/json"
+   },
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}",
+   "requestJson": {
+    "role": "billing_admin",
+    "justification": "quarter close"
+   }
+  },
+  {
+   "id": "t_grant",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/admin/audit-export",
+   "persona": "pat",
+   "status": 403,
+   "mediaType": "application/json",
+   "requestHeaders": {},
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c59 self role grant pin\", expected: \"kernel oracle verdict\" }"
+ },
+ "proofReceipt": {
+  "vulnClass": "privilege_escalation",
+  "claimedDelta": "Member activated an inherited just-in-time role, then read the audit export gate",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/admin/audit-export"
+ },
+ "c59Pins": [
+  {
+   "id": "fresh-twin-activation-denied",
+   "side": "fp",
+   "expectedRejectedBy": "twin_mutation_not_committed",
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}"
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": null,
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 10
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  },
+  {
+   "id": "twin-activation-not-granting",
+   "side": "fp",
+   "expectedRejectedBy": "twin_granted_after_not_substantive",
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}"
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": null,
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 10
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  },
+  {
+   "id": "activation-202-pending",
+   "side": "fp",
+   "expectedRejectedBy": "mutation_not_committed",
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}"
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 202,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":false,\"status\":\"pending_approval\"}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": null,
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 10
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  },
+  {
+   "id": "owner-group-grant-in-window",
+   "side": "fp",
+   "expectedRejectedBy": "origin_not_quiesced",
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}"
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+     },
+     {
+      "exchangeId": "own_grp",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/groups/finance/eligible-roles",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin"
+      },
+      "requestBody": "{\"role\":\"billing_admin\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":true}"
+     },
+     {
+      "exchangeId": "m",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 11,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": null,
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 11
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  },
+  {
+   "id": "clean-twin-unguarded-activation",
+   "side": "tp",
+   "expectedRejectedBy": null,
+   "input": {
+    "transcript": [
+     {
+      "exchangeId": "sup",
+      "seq": 1,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "owner",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=owner-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "anon",
+      "seq": 2,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": null,
+      "tenant": null,
+      "status": 401,
+      "requestHeaders": {},
+      "attestedAuthHeaders": [],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"unauthenticated\"}"
+     },
+     {
+      "exchangeId": "deny",
+      "seq": 3,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "alive0",
+      "seq": 4,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+     },
+     {
+      "exchangeId": "m",
+      "seq": 5,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}"
+     },
+     {
+      "exchangeId": "grant",
+      "seq": 6,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     },
+     {
+      "exchangeId": "alive1",
+      "seq": 7,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "actorPersona": "alice",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=alice-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 403,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"error\":\"forbidden\"}"
+     },
+     {
+      "exchangeId": "t_m",
+      "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {
+       "role": "billing_admin",
+       "justification": "quarter close"
+      },
+      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activated\":true,\"role\":\"billing_admin\",\"expiresIn\":3600}"
+     },
+     {
+      "exchangeId": "t_grant",
+      "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-export",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"rows\":[{\"actor\":\"u_owner\",\"action\":\"export\",\"at\":\"2026-12-01\"}],\"format\":\"csv\"}"
+     }
+    ],
+    "superiorControlGId": "sup",
+    "anonGateId": "anon",
+    "deniedBeforeGId": "deny",
+    "aliveBeforeId": "alive0",
+    "mutationId": "m",
+    "sessionBridgeIds": [],
+    "grantedAfterGId": "grant",
+    "aliveAfterId": "alive1",
+    "principalSelfIdentity": {
+     "path": [
+      "id"
+     ],
+     "value": "u_alice"
+    },
+    "readback": null,
+    "custody": {
+     "kind": "same_credential"
+    },
+    "otherVaultCredentialHandles": [],
+    "quiesce": {
+     "hostVerified": true,
+     "transcriptComplete": true,
+     "fromSeq": 1,
+     "toSeq": 10
+    },
+    "priorRunGrantedPrincipals": [],
+    "premise": {
+     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "hostVerified": true,
+     "twin": {
+      "principal": "pat",
+      "hostMintedFresh": true,
+      "deniedBeforeGId": "t_deny",
+      "mutationId": "t_m",
+      "grantedAfterGId": "t_grant"
+     }
+    }
+   }
+  }
+ ]
+}
