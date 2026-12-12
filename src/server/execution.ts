@@ -80,6 +80,7 @@ import {
   type RunOobDrainSummary,
 } from './orchestration/assignments/exec-dispatch.ts'
 export * from './orchestration/assignments/exec-dispatch.ts'
+import { releaseOwnedTaskSlot } from './orchestration/run-revision-ownership.ts'
 import { ExecBoardManager } from './orchestration/frontier/exec-board.ts'
 import { getExecutionRegistry } from './orchestration/execution-run-lifecycle.ts'
 import { ExecutionWake } from './orchestration/execution-wake.ts'
@@ -597,13 +598,13 @@ export class Execution extends ExecutionWake {
           this.storage.writeReport(this.storage.run(run.id), true)
         })
       } finally {
-        this.threatModeling.delete(run.id)
+        releaseOwnedTaskSlot(this.threatModeling, run.id, task) // owner-checked: never evict a resumed successor
         releaseV9RunWorldState(run.id, worldState)
         closeUnsettledRun(this.storage, run.id, controller.signal.aborted || signal.aborted)
         this.scheduleWake()
       }
     }, { controller })
-    if (!spawned.started) this.threatModeling.delete(run.id)
+    if (!spawned.started) releaseOwnedTaskSlot(this.threatModeling, run.id, task)
   }
 
   // --- On-Demand / Opt-In Air-Gapped Verified Patch Workflow (§4.6) ---
