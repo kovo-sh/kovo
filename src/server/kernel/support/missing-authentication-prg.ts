@@ -10,10 +10,13 @@
  *      http(s) origin), and the anonymous target equals the authenticated control's target (path and query);
  *   2. the anonymous request carries a high-entropy host canary (`kovo.mint` grammar) that no other recorded exchange
  *      ever sends (nobody else could have planted it) and that no exchange before the probe ever returned (fresh);
- *   3. an authenticated, same-origin, non-soft-denied 2xx `GET` before the probe (`beforeRead`) and a later one of the
- *      SAME target (`afterRead`) exist, and only `afterRead` returns the canary as a whole token. The reader is a
- *      credentialed session distinct from the credential-free probe, so one-shot session flash of the anonymous
- *      submission can never reach it (mirrors `prove-redirect-create.ts`, whose flash rule guards same-session reads).
+ *   3. an authenticated, non-soft-denied 2xx `GET` before the probe (`beforeRead`) and a later one (`afterRead`)
+ *      exist whose recorded `pathAndQuery` resolves to EXACTLY the PRG `Location` target (origin, path and query; a
+ *      template `route` never counts), and only `afterRead` returns the canary as a whole token. A read of any other
+ *      page (an audit / activity log recording the refused anonymous attempt) is never a persistence witness. The
+ *      reader is a credentialed session distinct from the credential-free probe, so one-shot session flash of the
+ *      anonymous submission can never reach it (mirrors `prove-redirect-create.ts`, whose flash rule guards
+ *      same-session reads).
  * Any failed condition fails closed (`mutation_not_persisted`).
  */
 import type { ImpactStep } from '../../oracle-invariants.ts'
@@ -34,7 +37,30 @@ export type PrgPersistence =
     }
   | { readonly kind: 'not_persisted'; readonly reason: string }
 
+/** Resolved PRG `Location` target: origin, path and query (never a fragment, never a route template). */
+export interface PrgTarget {
+  readonly origin: string
+  readonly pathname: string
+  readonly search: string
+}
+
 const originOf = (e: ReceiptTranscriptEntry): string | undefined => e.origin ?? e.step.origin
+
+/** The read's recorded concrete `pathAndQuery`, resolved on its own origin, is exactly `target`. */
+function readsPrgTarget(e: ReceiptTranscriptEntry, target: PrgTarget): boolean {
+  const pathAndQuery = e.step.pathAndQuery,
+    origin = originOf(e)
+  if (typeof pathAndQuery !== 'string' || !pathAndQuery.startsWith('/') || !origin) return false
+  let url: URL
+  try {
+    url = new URL(pathAndQuery, new URL(origin.trim()))
+  } catch {
+    return false // unparseable read target: fail closed (never a witness)
+  }
+  return (
+    url.origin === target.origin && url.pathname === target.pathname && url.search === target.search
+  )
+}
 
 /** The created-object `Location` of a redirect (the shared primitive admits only `302` / `303`; never a `201`), else null. */
 function prgLocationOf(e: ReceiptTranscriptEntry): CreatedLocation | null {
@@ -58,12 +84,14 @@ function prgLocationOf(e: ReceiptTranscriptEntry): CreatedLocation | null {
 export function prgRedirectPair(
   control: ReceiptTranscriptEntry,
   probe: ReceiptTranscriptEntry,
-): { readonly location: string } | null {
+): { readonly location: string; readonly target: PrgTarget } | null {
   const c = prgLocationOf(control),
     p = prgLocationOf(probe)
   if (!c || !p || c.target.origin !== p.target.origin) return null
   const target = (l: CreatedLocation): string => `${l.target.pathname}${l.target.search}`
-  return target(c) === target(p) ? { location: target(p) } : null
+  if (target(c) !== target(p)) return null
+  const { origin, pathname, search } = p.target
+  return { location: target(p), target: { origin, pathname, search } }
 }
 
 /** Everything the request plane sent: target, raw and JSON body, every header value. */
@@ -92,17 +120,19 @@ function hasToken(text: string, value: string): boolean {
 }
 
 /**
- * Rules 2-3 of the module header. `isAuthenticatedRead` is the oracle's authenticated, non-soft-denied 2xx predicate;
- * this module adds the same-origin `GET` and before/after target pairing.
+ * Rules 2-3 of the module header. `location` is the PRG pair's resolved `Location` target ({@link prgRedirectPair});
+ * `isAuthenticatedRead` is the oracle's authenticated, non-soft-denied 2xx predicate. This module adds the `GET` of
+ * exactly that target and the before/after pairing.
  */
 export function prgPersistenceWitness(
   entries: readonly ReceiptTranscriptEntry[],
   probe: ReceiptTranscriptEntry,
+  location: PrgTarget,
   isAuthenticatedRead: (e: ReceiptTranscriptEntry) => boolean,
 ): PrgPersistence {
-  const at = entries.indexOf(probe),
-    origin = originOf(probe)
-  if (at < 0 || !origin) return { kind: 'not_persisted', reason: 'the probe is not host-recorded.' }
+  const at = entries.indexOf(probe)
+  if (at < 0 || !originOf(probe))
+    return { kind: 'not_persisted', reason: 'the probe is not host-recorded.' }
   const canaries = [...new Set(requestPlane(probe.step).split(/[^A-Za-z0-9_-]+/))].filter(
     isHighEntropyTenancyCanary,
   )
@@ -114,10 +144,10 @@ export function prgPersistenceWitness(
     }
   const reads = entries.flatMap((e, i) =>
     e !== probe &&
-    originOf(e) === origin &&
     e.step.method.toUpperCase() === 'GET' &&
+    readsPrgTarget(e, location) &&
     isAuthenticatedRead(e)
-      ? [{ e, i, target: e.step.pathAndQuery ?? e.step.route ?? '' }]
+      ? [{ e, i }]
       : [],
   )
   for (const canary of canaries) {
@@ -126,15 +156,15 @@ export function prgPersistenceWitness(
     if (planted || stale) continue
     for (const after of reads) {
       if (after.i < at || !hasToken(responsePlane(after.e.step), canary)) continue
-      const before = reads.find(r => r.i < at && r.target === after.target)
+      const before = reads.find(r => r.i < at)
       if (before) return { kind: 'persisted', beforeRead: before.e, afterRead: after.e }
     }
   }
   return {
     kind: 'not_persisted',
     reason:
-      'no later authenticated same-origin 2xx GET echoes the anonymous host canary that only the probe sent, after ' +
-      'a pre-probe authenticated GET of the same target that did not (a redirect alone, a flash-only error or a ' +
-      'pre-existing value is not persisted state).',
+      'no later authenticated 2xx GET of the exact PRG Location target echoes the anonymous host canary that only ' +
+      'the probe sent, after a pre-probe authenticated GET of that target that did not (a redirect alone, a ' +
+      'flash-only error, a pre-existing value or an echo on any other page is not persisted state).',
   }
 }

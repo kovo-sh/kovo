@@ -574,7 +574,7 @@ export function assessMissingAuthenticationDifferential(
   if (prg) {
     const authedRead = (e: ReceiptTranscriptEntry): boolean =>
       isAuthenticated(e) && isHttp2xx(e.step.status) && !isSoftDenied(e.step)
-    const w = prgPersistenceWitness(input.entries, probe, authedRead)
+    const w = prgPersistenceWitness(input.entries, probe, prg.target, authedRead)
     if (w.kind !== 'persisted')
       return reject('mutation_not_persisted', w.reason, { ...base, prgLocation: prg.location })
     persisted = {

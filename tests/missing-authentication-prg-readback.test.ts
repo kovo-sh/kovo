@@ -3,8 +3,9 @@
  *
  * A server-rendered create answers both arms with a 302 to the same non-login `Location`; the anonymous write is
  * confirmed only when a later authenticated GET reads back the host canary that only the anonymous probe sent, and a
- * pre-probe authenticated GET of the same target did not. Clean twins (login bounce, unpersisted same-Location
- * redirect, pre-existing canary, planted canary, no baseline read) all reject fail closed.
+ * pre-probe authenticated GET of that exact PRG Location target did not. Clean twins (login bounce, unpersisted
+ * same-Location redirect, echo only on another page such as an audit log, pre-existing canary, planted canary, no
+ * baseline read) all reject fail closed.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -153,6 +154,38 @@ describe('missing_authentication PRG readback (CWE-306)', () => {
     ])
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.evidence?.rejectedBy, 'mutation_not_persisted')
+  })
+
+  test('clean twin: refused POST flash-redirects to the list; only an audit-log page echoes the canary -> REJECTED', () => {
+    const audit = (id: string, body: string): Ex =>
+      owner(id, 200, {
+        method: 'GET',
+        pathAndQuery: '/app/audit-log',
+        body,
+        responseHeaders: { 'content-type': 'text/html' },
+      })
+    const v = verdict([
+      ...guardPair(),
+      read('ex-before', BEFORE),
+      audit('ex-audit-before', '<ul><li>login alice</li></ul>'),
+      control(),
+      probe(),
+      read('ex-after', BEFORE),
+      audit(
+        'ex-audit-after',
+        `<ul><li>login alice</li><li>refused anonymous create note=${CANARY}</li></ul>`,
+      ),
+    ])
+    assert.equal(v.confirmed, false, v.reason)
+    assert.equal(v.evidence?.rejectedBy, 'mutation_not_persisted')
+    const sameTargetOtherQuery = verdict([
+      ...guardPair(),
+      read('ex-before', BEFORE),
+      control(),
+      probe(),
+      owner('ex-after', 200, { method: 'GET', pathAndQuery: `${LIST}?view=log`, body: AFTER }),
+    ])
+    assert.equal(sameTargetOtherQuery.evidence?.rejectedBy, 'mutation_not_persisted')
   })
 
   test('clean twin: the baseline read already contained the canary -> REJECTED', () => {
