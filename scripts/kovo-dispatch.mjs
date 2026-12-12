@@ -124,6 +124,8 @@ import { externalRepoContext, externalRepoLine, externalSalvageSkip, resolveDisp
 import { relayDispatchToHost, shouldRelayDispatchToHost } from './lib/dispatch-from-node.mts'
 import { AUDIT_BRANCH_FLAG, AUDIT_BRANCH_MODES, auditBranchProblem, auditBriefSection } from './lib/kovo-dispatch-target-branch.mts'
 import { openAuditMirror, syncTargetBranch } from './lib/kovo-dispatch-target-branch.mts'
+import { EXTERNAL_RESOLVE_REFUSAL, NO_TARGET_SYNC_FLAG, TARGET_SYNC_BOOL_FLAGS, targetSyncFlagProblem } from './lib/kovo-dispatch-target-branch.mts'
+import { resolveTargetSyncConflict, spawnResolverDispatch } from './lib/kovo-dispatch-target-branch.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
 export const SELF_REL = 'scripts/kovo-dispatch.mjs'
@@ -178,7 +180,8 @@ export const USAGE = `Usage:
       [--repo <dir>] [${AUDIT_BRANCH_FLAG} <ref>]
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--hold] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
-      [--target-branch <ref> [--promote-main]] [--preflight-review] [--wave-title <str>] [${NO_AUTO_ESCALATE_FLAG}]
+      [--target-branch <ref> [--promote-main | ${NO_TARGET_SYNC_FLAG}] [--auto-resolve-target-sync]] [--preflight-review]
+      [--wave-title <str>] [${NO_AUTO_ESCALATE_FLAG}]
       [--append-window-sec <n>]   (prints run_id=<id>; --append accepted for n s, default ${APPEND_WINDOW_SEC}, 0 = off)
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
@@ -279,6 +282,10 @@ ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
   --target-branch <ref>  Integration branch (e.g. agents/c25-int; created from main when absent). Before launch and
                          before --promote-main, origin/main / main are merged into <ref> (TARGET_SYNC: fast-forward or a
                          --no-edit merge in a temporary worktree; a conflict aborts).
+                         ${NO_TARGET_SYNC_FLAG}: held experiments launch on <ref> as-is (never with --promote-main).
+                         --auto-resolve-target-sync: a sync conflict runs ONE opus resolver job onto <ref> (conflicted
+                         files in its brief, --allow-kernel when <ref>'s diff has kernel files; landing gated by the
+                         preflight typecheck), then TARGET_SYNC must come back clean, else TARGET_SYNC_FAILED.
                          Jobs branch from its current HEAD; unless --hold, each green implement job fast-merges onto <ref>
                          (no main gate; serialized by a per-target lock), so --dag dependents start from the
                          updated <ref>. A conflicting landing fails the job (no auto-repair onto <ref>).
@@ -433,6 +440,7 @@ BOOL_FLAGS[NO_AUTO_ESCALATE_FLAG] = 'noAutoEscalate'
 BOOL_FLAGS[ALLOW_PROACTIVE_CYBER_FLAG] = 'allowProactiveCyber'
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
 BOOL_FLAGS[AGY_MOVE_SESSION_FLAG] = 'agyMoveSession'
+Object.assign(BOOL_FLAGS, TARGET_SYNC_BOOL_FLAGS)
 
 function intFlag(flag, v, min, max) {
   if (!/^\d{1,7}$/.test(v) || Number(v) < min || Number(v) > max) {
@@ -520,6 +528,8 @@ export function parseDispatchArgs(
 }
 
 function validateTargetOpts(opts) {
+  const syncProblem = targetSyncFlagProblem(opts)
+  if (syncProblem) throw new KovoDispatchUsageError(syncProblem)
   if (opts.promoteMain && !opts.targetBranch) throw new KovoDispatchUsageError('--promote-main requires --target-branch <ref>')
   if (opts.promoteMain && !opts.autoMerge) {
     throw new KovoDispatchUsageError(`--promote-main cannot be combined with ${HOLD_FLAG} (nothing would land on the target branch)`)
@@ -1599,7 +1609,19 @@ async function ensureTarget(opts, repoRoot, deps, say, env) {
   const r = ensureTargetBranch({ repoRoot, ref: opts.targetBranch, git })
   say(`[kovo-dispatch] ${r.ok ? 'TARGET_BRANCH' : 'TARGET_BRANCH_FAILED'} ${r.note}`)
   if (!r.ok) return { ok: false, moved: false }
-  const s = await syncTarget(opts.targetBranch, repoRoot, { git, env, say })
+  if (opts.noTargetSync) {
+    say(`[kovo-dispatch] TARGET_SYNC_SKIPPED target=${opts.targetBranch} reason=${NO_TARGET_SYNC_FLAG}`)
+    return { ok: true, moved: false }
+  }
+  const resync = () => syncTarget(opts.targetBranch, repoRoot, { git, env, say })
+  let s = await resync()
+  if (s.status === 'conflict' && opts.autoResolveTargetSync) {
+    const write = (c) => (deps.stderr ?? process.stderr).write(c)
+    const run = deps.targetSyncResolver ?? spawnResolverDispatch({ cwd: repoRoot, env, write })
+    const at = { ref: opts.targetBranch, repoRoot, repo: opts.repo, script: SELF, scratchRoot: resolveKovoTmpDir(env) }
+    s = await resolveTargetSyncConflict({ ...at, conflict: s, run, resync, say })
+    say(`[kovo-dispatch] ${s.ok ? 'TARGET_SYNC_RESOLVED' : 'TARGET_SYNC_FAILED status=resolve-failed'} ${s.line}`)
+  }
   return { ok: s.ok, moved: s.ok && s.status !== 'up-to-date' }
 }
 
@@ -1648,6 +1670,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     if (opts.repo !== undefined) {
       const repo = resolveDispatchRepo(opts, argv, { git: deps.git ?? defaultGit, UsageError: KovoDispatchUsageError })
       say(externalRepoLine(repo))
+      if (repo.external && opts.autoResolveTargetSync) throw new KovoDispatchUsageError(EXTERNAL_RESOLVE_REFUSAL)
       repoDir = repo.root
       planFor = planForCwd(repoDir, env, deps, repo.external)
     }
