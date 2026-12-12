@@ -23,6 +23,7 @@ import type {
 } from '../../src/server/boundary/browser/scoped-browser-types.ts'
 import { validateVisitActions } from '../../src/server/boundary/browser/scoped-browser-visit-validation.ts'
 import type { Grant } from '../../src/server/boundary/transport/broker.ts'
+import { assertLayoutGates } from './_gates.ts'
 
 const ORIGIN = 'http://127.0.0.1:13190'
 const MARKER = 'kovo-canary-set-input-files-7f3a'
@@ -168,6 +169,7 @@ async function runOnForm(t: TestContext, files: BrowserInputFile[]) {
   t.after(() => context.close())
   const page = await context.newPage()
   await page.setContent(FORM)
+  await assertLayoutGates(page, { label: 'set_input_files form', cta: '#upload' })
   const scoped = page as unknown as PlaywrightPage
   const actions: BrowserInteractiveAction[] = [
     { type: 'set_input_files', selector: '#upload', files },
@@ -175,6 +177,7 @@ async function runOnForm(t: TestContext, files: BrowserInputFile[]) {
   const { actionResults } = await runInteractiveActions(scoped, actions, ctx())
   await page.waitForFunction(() => (window as unknown as { __seen: unknown }).__seen !== null)
   const seen = await page.evaluate(() => (window as unknown as { __seen: unknown }).__seen)
+  await assertLayoutGates(page, { label: 'set_input_files form after change' })
   return { outcome: actionResults[0], seen }
 }
 
