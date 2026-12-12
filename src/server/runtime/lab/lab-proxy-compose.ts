@@ -81,16 +81,16 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
     throw new Error(`Unsafe dockerfile path "${dockerfile}" rejected on lab service "${name}".`)
   }
 
-  if (normalized.user !== undefined) {
-    const userValue = normalized.user.trim()
-    const [uidPart = '', gidPart] = userValue.split(':')
+  const user = normalized.user?.trim() || undefined
+  if (user !== undefined) {
+    const [uidPart = '', gidPart] = user.split(':')
     if (
       /^0+$/.test(uidPart) ||
       uidPart.toLowerCase() === 'root' ||
       (gidPart !== undefined && (/^0+$/.test(gidPart) || gidPart.toLowerCase() === 'root'))
     ) {
       throw new Error(
-        `Forbidden root user "${userValue}" rejected on lab service "${name}"; lab containers must run as non-root.`,
+        `Forbidden root user "${user}" rejected on lab service "${name}"; lab containers must run as non-root.`,
       )
     }
   }
@@ -133,6 +133,7 @@ export function validateComposeServiceSource(source: ComposeServiceSource): LabS
     env,
     dependsOn,
     networkAliases,
+    ...(user !== undefined ? { user } : {}),
     ...(namedVolumes.length > 0 ? { namedVolumes } : {}),
   }
 }
