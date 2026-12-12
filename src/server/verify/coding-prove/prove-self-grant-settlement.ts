@@ -31,9 +31,9 @@ import {
 } from './prove-field-restriction-premises.ts'
 import type { ProveSourceRepoPort } from './prove-host-core.ts'
 
-export const SELF_GRANT_KERNEL_EVALUATED = 'coding_prove.self_grant.kernel_evaluated'
-export const SELF_GRANT_SESSION_BRIDGE_VERIFIED = 'coding_prove.self_grant.session_bridge_verified'
-export const PRINCIPAL_EPOCH_INVALIDATED = 'rbac.live_denial_ledger.principal_epoch_invalidated'
+const SELF_GRANT_KERNEL_EVALUATED = 'coding_prove.self_grant.kernel_evaluated'
+const SELF_GRANT_SESSION_BRIDGE_VERIFIED = 'coding_prove.self_grant.session_bridge_verified'
+const PRINCIPAL_EPOCH_INVALIDATED = 'rbac.live_denial_ledger.principal_epoch_invalidated'
 export type SelfGrantSettlementCounter =
   | typeof SELF_GRANT_KERNEL_EVALUATED
   | typeof SELF_GRANT_SESSION_BRIDGE_VERIFIED

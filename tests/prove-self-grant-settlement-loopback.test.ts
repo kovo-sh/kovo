@@ -14,9 +14,6 @@ import { fileURLToPath } from 'node:url'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import type { SelfRoleGrantInput } from '../src/server/kernel/oracles/self-role-grant.ts'
 import {
-  PRINCIPAL_EPOCH_INVALIDATED,
-  SELF_GRANT_KERNEL_EVALUATED,
-  SELF_GRANT_SESSION_BRIDGE_VERIFIED,
   settleSelfRoleGrant,
   type PrincipalCustodyAnchor,
   type SelfGrantObservations,
@@ -26,6 +23,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-self-grant-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
+const SELF_GRANT_KERNEL_EVALUATED = 'coding_prove.self_grant.kernel_evaluated'
+const SELF_GRANT_SESSION_BRIDGE_VERIFIED = 'coding_prove.self_grant.session_bridge_verified'
+const PRINCIPAL_EPOCH_INVALIDATED = 'rbac.live_denial_ledger.principal_epoch_invalidated'
 const BILLING = '{"plan":"enterprise","seats":40}'
 const DENIED = '{"error":"forbidden"}'
 const WRITE = { profile: { role: 'admin' } }
