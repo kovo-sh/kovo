@@ -86,7 +86,8 @@ export abstract class ContainerSupervisorRegistry {
    * Claim a boot AND write ahead its crash-recovery record BEFORE any staging, network, or image
    * build side effect, so a crash mid-boot always leaves a record naming the run (recovery then reaps
    * the union of that record, SQLite rows, and `dev.kovo.run` labels). A prior record's resources are
-   * carried forward; an existing but unreadable record refuses the boot rather than being clobbered.
+   * carried forward (folded into the live state by `absorbBootRecord`); an existing but unreadable
+   * record refuses the boot rather than being clobbered.
    */
   markBooting(runId: string): void {
     validateLabRunId(runId)
@@ -126,6 +127,21 @@ export abstract class ContainerSupervisorRegistry {
     const state = this.active.get(runId)
     this.active.delete(runId)
     return state
+  }
+
+  /**
+   * Fold the run's write-ahead record into the state about to go live, BEFORE `persistState` rewrites
+   * that record from the state alone. A relaunch's stop of the previous stack (or a prior record
+   * carried by `markBooting`) may have left residual images/volumes there; once folded into the state,
+   * every later path (record, `stopRun`, exit reap) keeps draining them. Images carry no
+   * `dev.kovo.run` label, so the record is their only recovery handle. Containers and networks are
+   * not folded: they stay label-discoverable, and `containerNames`/`containerIds` are index-paired.
+   */
+  protected absorbBootRecord(runId: string, state: SupervisedTargetState): void {
+    const record = readLabRunRecord(this.stateDir, runId)
+    if (!record) return
+    state.builtImages = [...new Set([...state.builtImages, ...(record.images ?? [])])]
+    state.volumes = [...new Set([...state.volumes, ...record.volumes])]
   }
 
   private recordFor(runId: string, state: SupervisedTargetState): LabRunRecord {
