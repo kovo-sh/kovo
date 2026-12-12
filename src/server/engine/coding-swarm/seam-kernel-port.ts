@@ -84,7 +84,7 @@ import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold, V9WsQuiesce } from '../live-egress.ts'
 import { brokerSessionHandle } from '../live-wire-body.ts'
-import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
+import { hostReceiptTargetOf, type HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 import { assertNever, horizonEngineBounds, resolveRunTimeHorizon } from './seam-contracts.ts'
 import type { VerifySettlementSource } from './swarm-floor.ts'
 
@@ -623,7 +623,7 @@ export function createSeamKernelPort(
       reasonCode: result.reasonCode,
       exchangeIds: settled.exchangeIds,
       oobEventIds: [], // a single-hop `kernel.prove` receipt cites no OOB event (buildSingleHopProof)
-      probeExchangeId: null,
+      target: { kind: 'last_cited_exchange' },
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'single_hop',
     })
@@ -768,7 +768,7 @@ export function createSeamKernelPort(
       reasonCode: outcome.reasonCode ?? 'kernel_confirmed',
       exchangeIds: allRoundIds(outcome, 'exchangeIds'),
       oobEventIds: allRoundIds(outcome, 'oobEventIds'),
-      probeExchangeId,
+      target: hostReceiptTargetOf(confirmingRound(outcome), probeExchangeId),
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'two_round',
     })

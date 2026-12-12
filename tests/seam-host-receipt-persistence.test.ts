@@ -372,7 +372,7 @@ test('relays the prove host verdict: a non-confirmed receipt never reaches the s
     reasonCode: 'kernel_confirmed',
     exchangeIds: ['r1-probe'],
     oobEventIds: [],
-    probeExchangeId: 'r1-probe',
+    target: { kind: 'probe_exchange', exchangeId: 'r1-probe' },
     settlement: 'two_round',
   } as const
   assert.equal(persist({ ...receipt, confirmed: false }), null)
