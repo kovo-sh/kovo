@@ -281,6 +281,9 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 })
 
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
+  'c60-s3b-review-conn-mode-strip-deep-grant-veto-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, ds: 2, prb: 3, denied: 4 },
+  },
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
