@@ -1,7 +1,8 @@
 {
   "version": 1,
-  "description": "Council #31 brand owner registry: each brand is produced only inside its ownerFile (scripts/check-brand-casts.ts).",
+  "description": "Council #31 brand owner registry: each brand is produced only inside its ownerFile (scripts/check-brand-casts.ts). Top-level `files` is the allowed-callers manifest of test-only minters: empty, so no src/** or scripts/** file but the owner may reference them (tests/** is unscanned).",
   "brandsFile": "src/shared/brands.ts",
+  "files": [],
   "brands": {
     "RunId": {
       "ownerFile": "src/server/core/ids/custody-ids.ts"
@@ -34,6 +35,29 @@
       "ownerFile": "src/server/kernel/spi.ts",
       "minter": "mintKernelConfirmedVerdict",
       "allowedCallersManifest": "scripts/kernel-manifest.json"
+    },
+    "EvidenceViewSeal": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts",
+      "minter": "sealOfflineSnapshotForTests",
+      "allowedCallersManifest": "scripts/brand-registry.json"
+    },
+    "AttestedExchangeRef": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "BoundEvidenceBrand": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "Attested": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "Claimed": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "ExhaustiveWalkProof": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
+    },
+    "RegisteredWireCheck": {
+      "ownerFile": "src/server/kernel/evidence-view/seal.ts"
     }
   }
 }

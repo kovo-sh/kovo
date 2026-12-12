@@ -22,6 +22,13 @@ declare const scopedArtifactPathTag: unique symbol
 declare const exchangeIdTag: unique symbol
 declare const kernelConfirmedVerdictTag: unique symbol
 declare const redactedWireBodyTag: unique symbol
+declare const evidenceViewSealTag: unique symbol
+declare const attestedExchangeRefTag: unique symbol
+declare const boundEvidenceTag: unique symbol
+declare const attestedTag: unique symbol
+declare const claimedTag: unique symbol
+declare const exhaustiveWalkProofTag: unique symbol
+declare const registeredWireCheckTag: unique symbol
 
 /** Custody identifiers that become filesystem segments: pairwise non-assignable string brands. */
 export type RunId = string & { readonly [runIdTag]: true }
@@ -54,3 +61,24 @@ export type ScopedArtifactPath = ScopedPath & { readonly [scopedArtifactPathTag]
  * plain `string`; only `src/server/core/redact/redact-heuristic.ts` mints this brand.
  */
 export type RedactedWireBody = string & { readonly [redactedWireBodyTag]: true }
+
+/*
+ * C60 typed-kernel EvidenceView brands (value-less). The single owner and minter is
+ * `src/server/kernel/evidence-view/seal.ts`. None of these types has a readable property: each is a bare unique-symbol
+ * tag, so the only way to reach the wire value behind one is through the view that sealed it.
+ */
+
+/** Seal of an `EvidenceView`: no structural object literal can pose as a sealed view. */
+export type EvidenceViewSeal = { readonly [evidenceViewSealTag]: true }
+/** Opaque handle to one sealed host exchange. It has no `seq`, stamps or raw request; only its view can order it. */
+export type AttestedExchangeRef = { readonly [attestedExchangeRefTag]: true }
+/** Invariant in `D`: evidence bound for one descriptor never widens or narrows into another. */
+export type BoundEvidenceBrand<D> = { readonly [boundEvidenceTag]: (descriptor: D) => D }
+/** A wire value attested by its sealing view. It has no `.value`; read it with `view.read(att)` only. */
+export type Attested<T> = { readonly [attestedTag]: T }
+/** A caller- or LLM-asserted value (taint box). It can veto or be corroborated against the wire, never read. */
+export type Claimed<T> = { readonly [claimedTag]: T }
+/** Proof that a payload walk visited every node under the registered ceiling, so an absence is credited. */
+export type ExhaustiveWalkProof = { readonly [exhaustiveWalkProofTag]: true }
+/** A seal-registered claim-versus-wire comparator. Only `seal.ts` mints the registered set. */
+export type RegisteredWireCheck<T> = { readonly [registeredWireCheckTag]: (claimed: T) => T }
