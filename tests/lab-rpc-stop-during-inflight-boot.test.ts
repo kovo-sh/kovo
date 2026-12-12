@@ -126,12 +126,26 @@ test(
       'launch profile (FS sentinel) is set before the stop',
     )
 
-    const stopResult = await labRpc.stopRunLab(ctx, { runId })
+    let stopSettled = false
+    const stopping = labRpc.stopRunLab(ctx, { runId }).finally(() => (stopSettled = true))
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(stopSettled, false, 'the stop waits for the cancelled boot to finish its teardown')
 
     docker.releasePrimary()
+    const stopResult = await stopping
+    assert.equal(stopResult.stopped, true)
+    assert.equal(
+      docker.live.size,
+      0,
+      'the acknowledged stop resolves only after the boot tore its containers down',
+    )
+    assert.equal(
+      runner.supervisor.isBooting(runId),
+      false,
+      'the stop resolves only after the boot settled',
+    )
     const outcome = await bootOutcome
 
-    assert.equal(stopResult.stopped, true)
     assert.equal(
       runner.getTarget(runId),
       undefined,

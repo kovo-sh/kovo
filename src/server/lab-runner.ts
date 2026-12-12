@@ -236,18 +236,21 @@ export class LabRunner extends LabRunnerBase {
     if (!this.launchProfiles.has(runId)) this.launchProfiles.set(runId, { fsSentinelMount, bootOrigins: new Map() })
   }
 
-  /** Per-run cancel handle of the in-flight `startLabTarget` boot; deleted when that boot settles. */
-  private readonly bootCancels = new Map<string, AbortController>()
+  /** Per-run in-flight `startLabTarget` boot: its cancel handle and a never-rejecting settle signal. */
+  private readonly inflightBoots = new Map<string, { cancel: AbortController; settled: Promise<void> }>()
 
   /**
-   * Stop the run's lab. A boot still in flight is cancelled: it aborts before registering the run active and its
-   * own failure path tears down everything it launched (and drops its launch profile), so no lab outlives the stop.
+   * Stop the run's lab. A boot still in flight is cancelled and awaited first: it aborts before registering the run
+   * active and its own failure path tears down everything it launched, so the stop resolves only once that teardown
+   * (and the run record removal) has finished — never while the boot is still launching containers.
    */
   override async stopLabTarget(runId: string): Promise<void> {
-    const boot = this.bootCancels.get(runId)
-    if (!boot) return this.stopActiveStack(runId)
-    boot.abort(new Error(`Lab run ${runId} boot was cancelled by a stop request.`))
-    await super.stopLabTarget(runId)
+    const boot = this.inflightBoots.get(runId)
+    if (boot) {
+      boot.cancel.abort(new Error(`Lab run ${runId} boot was cancelled by a stop request.`))
+      await boot.settled
+    }
+    await this.stopActiveStack(runId)
   }
 
   private async stopActiveStack(runId: string): Promise<void> {
@@ -260,7 +263,9 @@ export class LabRunner extends LabRunnerBase {
   }
 
   override async stopAll(): Promise<void> {
-    for (const [runId, boot] of this.bootCancels) boot.abort(new Error(`Lab run ${runId} boot was cancelled by stopAll.`))
+    const boots = [...this.inflightBoots]
+    for (const [runId, boot] of boots) boot.cancel.abort(new Error(`Lab run ${runId} boot was cancelled by stopAll.`))
+    await Promise.all(boots.map(([, boot]) => boot.settled))
     const runIds = [...this.launchProfiles.keys()]
     try {
       await super.stopAll()
@@ -452,7 +457,8 @@ export class LabRunner extends LabRunnerBase {
       throw new Error(`Lab run ${params.runId} is already booting; a concurrent startLabTarget is refused.`)
     }
     this.supervisor.markBooting(params.runId)
-    this.bootCancels.set(params.runId, bootCancel)
+    const bootSettled = Promise.withResolvers<void>()
+    this.inflightBoots.set(params.runId, { cancel: bootCancel, settled: bootSettled.promise })
     const labConfig: LabConfig = params.labConfig ?? {}
     const containerUser = resolveLabContainerUser(this.env)
     // Run-scoped cleanup only once any previous stack for this runId is stopped (never reap a live run's resources).
@@ -671,13 +677,14 @@ export class LabRunner extends LabRunnerBase {
       forgetLabProvisioning(params.runId)
       throw err
     } finally {
-      this.bootCancels.delete(params.runId)
+      this.inflightBoots.delete(params.runId)
       if (bootCancel.signal.aborted) {
         // A cancelled boot owes the stop its launch-profile drop, even when it aborted before the stack started.
         this.launchProfiles.delete(params.runId)
         forgetLabProvisioning(params.runId)
       }
       this.supervisor.clearBooting(params.runId)
+      bootSettled.resolve()
     }
   }
 }
