@@ -177,8 +177,19 @@
     {
       "identifier": "evaluateOwnOrgTerminalGuard",
       "reason": "own-org-terminal-guard re-export shim deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): import the universal primitives from v8-oracle-families / v8-oracle-hydrate directly; do not resurrect"
-    }
-,
+    },
+    {
+      "identifier": "withPolicySyntax",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
+    {
+      "identifier": "withPhpSyntax",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
+    {
+      "identifier": "scanCsharpFiles",
+      "reason": "per-call polyglot syntax index retired (C61-AUDIT-FIX-2): policy callers read one deadline-bound index through an injected PolicySyntaxOf / RepoPolicyContext.syntax, opened only by policy-syntax-phase.ts; do not resurrect"
+    },
     {
       "identifier": "phpDispatchAt",
       "reason": "PHP regex statement walker retired (C61-POLYGLOT-TREESITTER-EXEC): guard dominance, request-parameter dispatch binding, session tracing and callee exits read the polyglot syntax IR in cam-guard-php-structural; do not resurrect"

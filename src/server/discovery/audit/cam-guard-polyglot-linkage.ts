@@ -50,6 +50,7 @@ import type { RepoSourceIndex } from './data-access-obligations.ts'
 import { isPolicyClassName, policyClassStem } from './policy-class-scope.ts'
 import { repoTsImportGraph } from './policy-callee-guards.ts'
 import { extractPolicyModel, type PolicyModel, type PolicyRule } from './policy-model-extractor.ts'
+import type { PolicySyntaxSource } from './policy-model-types.ts'
 import { buildPolicySourceIndex, withUnifiedPolicyWalk } from './policy-source-walk.ts'
 import { sameOperation } from './sibling-role-attestation.ts'
 import type { ImportGraph } from '../route-ir/import-graph.ts'
@@ -73,20 +74,25 @@ export interface RepoPolicyContext {
    * bind nothing (fail closed).
    */
   readonly importGraph: () => ImportGraph
+  /** The owner's deadline-bound syntax source the model was extracted through (structural verifiers read the same IR). */
+  readonly syntax: PolicySyntaxSource
 }
 
-/** Extract the whole-repo policy context of `repoRoot` under the operator's policy-walk budget. */
-export function repoPolicyContextOf(repoRoot: string): RepoPolicyContext {
+/** Extract the whole-repo policy context of `repoRoot` under the operator's policy-walk budget, through `syntax`. */
+export function repoPolicyContextOf(
+  repoRoot: string,
+  syntax: PolicySyntaxSource,
+): RepoPolicyContext {
   const { env } = defaultRuntimeEnv()
   const walk = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env }), env).walk
   const index = buildPolicySourceIndex(repoRoot, walk)
-  return policyContextOver(extractPolicyModel({ repoRoot, index, env }), index, repoRoot)
+  return policyContextOver(extractPolicyModel({ repoRoot, index, env, syntax }), index, syntax)
 }
 
 function policyContextOver(
   model: PolicyModel,
   index: RepoSourceIndex,
-  repoRoot: string,
+  syntax: PolicySyntaxSource,
 ): RepoPolicyContext {
   const byRel = new Map(index.files.map(f => [f.rel, f]))
   const lines = new Map<string, readonly string[]>(),
@@ -120,9 +126,9 @@ function policyContextOver(
     if (graph) return graph
     const fileText = new Map(index.files.map(f => [f.rel, f.text] as const))
     const tsDirs = ancestorDirs(index.files.filter(f => TS_EXT_RE.test(f.ext)).map(f => f.rel))
-    return (graph = repoTsImportGraph(new Set(), fileText, repoRoot, tsDirs).graph)
+    return (graph = repoTsImportGraph(new Set(), fileText, syntax.repoRoot, tsDirs).graph)
   }
-  return { model, linesOf, declarationsOf, importGraph }
+  return { model, linesOf, declarationsOf, importGraph, syntax }
 }
 
 /** One polyglot role guard bound to the anchor; `crossFile` when its role is attested by another file's definition. */

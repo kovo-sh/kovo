@@ -23,18 +23,15 @@
  *
  * Residual Heuristic (Debt): the IR keeps no attribute target specifier, so a `[return: X]` / `[assembly: X]` target is
  * read from the source character before the attribute span (`[` opens a target-less group, `<id>:` names the group's
- * target, `,` continues the previous attribute's group). Retire once `Annotation` carries its target. Each call opens
- * its own polyglot index (disposed on return) until `parseCsharpFiles` receives the run-scoped syntax reader (ticket
- * C61-W2-PHP-CS-CONTEXT-SYNTAX).
+ * target, `,` continues the previous attribute's group). Retire once `Annotation` carries its target. Files are read
+ * through the extraction's injected syntax reader (`PolicySyntaxOf`), never a call-scoped index.
  */
 import { identifiersIn, type RepoSourceFile } from './data-access-obligations.ts'
 import { lineGuardContext } from './policy-role-sets.ts'
 import { joinPath } from './policy-surface-cohorts.ts'
-import type { Guard, ParsedFile, Unit } from './policy-model-types.ts'
+import type { Guard, ParsedFile, PolicySyntaxOf, Unit } from './policy-model-types.ts'
 import { bodyMutatesRole, type PolicyUnitParseHost } from './policy-unit-parse.ts'
 import { walkDecl, walkStmts } from '../syntax/flow.ts'
-import { createPolyglotSyntaxIndex } from '../syntax/index.ts'
-import { createPolyglotLowerFn } from '../syntax/polyglot-client.ts'
 import type {
   Annotation,
   Arg,
@@ -484,21 +481,6 @@ function routeHintOf(cls: CsClass, classAttrs: readonly CsAttr[], m: CsMethod): 
   return `${verb} ${joinPath(path)}`
 }
 
-/** Parsed IR of every `.cs` file through one call-scoped polyglot index (disposed on return); unparsed files drop. */
-function scanCsharpFiles(files: readonly RepoSourceFile[]): CsFile[] {
-  const index = createPolyglotSyntaxIndex(
-    createPolyglotLowerFn({ deadlineAtMs: Number.POSITIVE_INFINITY }),
-  )
-  try {
-    return files.flatMap(f => {
-      const sf = index.syntaxOf({ rel: f.rel, realpath: f.rel, text: f.text })
-      return sf.kind === 'parsed' ? [scanFile(f, sf)] : []
-    })
-  } finally {
-    index.dispose()
-  }
-}
-
 /**
  * Parse every `.cs` file of the index into policy units. Attribute guards (class chain + action) are folded into each
  * unit here, so `classGuards` stays empty and `[AllowAnonymous]` cleanly removes them; body lines keep the shared
@@ -508,8 +490,12 @@ export function parseCsharpFiles(
   host: PolicyUnitParseHost,
   allowSet: (argsText: string) => string[],
   files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
 ): ParsedFile[] {
-  const csFiles = scanCsharpFiles(files.filter(f => f.ext === '.cs'))
+  const csFiles = files.flatMap(f => {
+    const sf = f.ext === '.cs' ? syntaxOf(f) : null
+    return sf === null ? [] : [scanFile(f, sf)] // unparsed files drop (fail closed)
+  })
   const classesByName = new Map<string, CsClass[]>()
   for (const c of csFiles.flatMap(x => x.classes))
     classesByName.set(c.name, [...(classesByName.get(c.name) ?? []), c])

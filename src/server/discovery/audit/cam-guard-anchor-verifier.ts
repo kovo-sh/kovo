@@ -39,6 +39,11 @@ import {
 } from './cam-guard-php-structural.ts'
 import { roleConditionBypassable } from './policy-model-extractor.ts'
 import {
+  openPolicySyntaxPhase,
+  type PolicySyntaxPhase,
+  policySyntaxDeadlineAtMs,
+} from './policy-syntax-phase.ts'
+import {
   capabilityMiddlewareHits,
   hasAnyDenyExit,
   isFalsy,
@@ -440,12 +445,33 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler, importer: TsGuardImpor
 
 /**
  * Host-verify one `file:line` role-guard anchor in the mounted repository. A polyglot anchor reads `policyContext` (the
- * run's lazily cached whole-repo policy context; a one-off caller without a run cache extracts the whole repo once).
+ * run's lazily cached whole-repo policy context); a one-off caller without a run cache extracts the whole repo once
+ * through one bounded syntax phase (`openPolicySyntaxPhase`) that closes when this verification returns.
  */
 export function verifyCamGuardAnchor(
   repoRoot: string,
   input: CamGuardAnchorInput,
   opts: { readonly count?: CountCamGuard; readonly policyContext?: () => RepoPolicyContext } = {},
+): CamGuardAnchorVerification {
+  const shared = opts.policyContext
+  if (shared !== undefined) return verifyAnchorWith(repoRoot, input, opts.count, () => shared())
+  const owned: PolicySyntaxPhase[] = []
+  try {
+    return verifyAnchorWith(repoRoot, input, opts.count, realRoot => {
+      const phase = openPolicySyntaxPhase(realRoot, policySyntaxDeadlineAtMs())
+      owned.push(phase)
+      return repoPolicyContextOf(realRoot, phase.source)
+    })
+  } finally {
+    for (const phase of owned) phase.close()
+  }
+}
+
+function verifyAnchorWith(
+  repoRoot: string,
+  input: CamGuardAnchorInput,
+  count: CountCamGuard | undefined,
+  policyOf: (realRoot: string) => RepoPolicyContext,
 ): CamGuardAnchorVerification {
   const m = ANCHOR_RE.exec(input.anchor.trim()),
     opKey = input.operationKey.trim()
@@ -476,6 +502,8 @@ export function verifyCamGuardAnchor(
     return fail('file_unreadable')
   }
   if (line > source.split('\n').length) return fail('line_out_of_range')
+  // The whole-repo policy context is extracted lazily, only once a named import or a polyglot anchor needs it.
+  const policy = memo(() => policyOf(realRoot))
   let hits: readonly GuardHit[], symbol: string
   if (TS_EXTS.has(extname(relPath).toLowerCase())) {
     const sf = ts.createSourceFile(
@@ -487,8 +515,6 @@ export function verifyCamGuardAnchor(
     )
     const handler = findHandlerAt(sf, line)
     if (!handler) return fail('no_exported_handler')
-    // The run's whole-repo policy context is extracted lazily, only once a named import needs resolving.
-    const policy = opts.policyContext ?? memo(() => repoPolicyContextOf(realRoot))
     const found = findRoleGuardHits(sf, handler, tsGuardImporter(policy))
     if (found.hits.length === 0) return fail(missReason(found.misses, line))
     // A `target` guard binds the probed operation's own chain; a `sibling` guard is the kernel's router-bound C20 shape.
@@ -500,9 +526,9 @@ export function verifyCamGuardAnchor(
     hits = found.hits
     symbol = handler.symbol
   } else {
-    const policy = opts.policyContext?.() ?? repoPolicyContextOf(realRoot)
     const php = isPhpSource(relPath)
-    const anchor = { policy, relPath, source, line, operationKey: opKey }
+    const ctx = policy()
+    const anchor = { policy: ctx, relPath, source, line, operationKey: opKey }
     const structural = php ? phpStructuralAnchorHits(anchor) : null
     if (structural?.kind === 'rejected') return fail(structural.reason)
     const model = structural?.kind === 'hits' ? structural : polyglotGuardHits(anchor)
@@ -510,7 +536,7 @@ export function verifyCamGuardAnchor(
     const flags =
       model.kind === 'none' && model.reason === 'no_role_guard_ast'
         ? capabilityMiddlewareHits(
-            policy,
+            ctx,
             { rel: relPath, lines: source.split('\n') },
             line,
             /^(\S+)\s/.exec(opKey)?.[1] ?? '',
@@ -519,7 +545,7 @@ export function verifyCamGuardAnchor(
     const poly = flags.length > 0 ? { kind: 'hits' as const, hits: flags } : model
     if (poly.kind === 'none') return fail(poly.reason)
     // A PHP guard inside a request-parameter dispatch branch binds only the operation selecting that branch.
-    const served = poly.hits.filter(h => !php || phpGuardLineServes(source, h.line, opKey))
+    const served = poly.hits.filter(h => !php || phpGuardLineServes(anchor, h.line))
     if (served.length === 0) return fail('operation_unbound')
     // An entity / ownership operand beside the role check (`owner == u or u.access_role == ADMIN`) admits any role.
     const srcLines = source.split('\n')
@@ -533,7 +559,7 @@ export function verifyCamGuardAnchor(
             flags.length > 0
               ? routeStatementServes(srcLines, line, opKey)
               : polyglotHandlerServes(
-                  policy.model,
+                  ctx.model,
                   relPath,
                   { symbol: h.symbol, chained: 'chained' in h && h.chained === true },
                   opKey,
@@ -564,8 +590,8 @@ export function verifyCamGuardAnchor(
     .includes(requiredRole)
     ? best.pattern
     : `${best.pattern} (${requiredRole})`
-  opts.count?.(CAM_GUARD_ANCHOR_HOST_VERIFIED)
-  if (best.crossFile) opts.count?.(CAM_GUARD_CROSS_FILE_POLICY_VERIFIED)
+  count?.(CAM_GUARD_ANCHOR_HOST_VERIFIED)
+  if (best.crossFile) count?.(CAM_GUARD_CROSS_FILE_POLICY_VERIFIED)
   const premise: VerifiedCamGuardPremise = {
     kind: 'whitebox_guard',
     hostVerified: true,
@@ -693,17 +719,31 @@ export function camGuardAnchorPortOf(
   | { readonly kind: 'unavailable'; readonly reason: string } {
   const root = repoDir?.trim() ?? ''
   if (!root) return { kind: 'unavailable', reason: 'no_source_repo' }
+  // One syntax index per port (i.e. per run), bounded by the run wall-clock budget from the port's creation; each
+  // synchronous verify / resolve call is one grammar phase whose worker retires when the call returns.
+  const deadlineAtMs = policySyntaxDeadlineAtMs()
+  let phase: PolicySyntaxPhase | undefined
   let policy: RepoPolicyContext | undefined
   const policyOf = (): RepoPolicyContext => {
     if (policy === undefined) {
-      policy = repoPolicyContextOf(root)
+      phase = openPolicySyntaxPhase(root, deadlineAtMs)
+      policy = repoPolicyContextOf(root, phase.source)
       count(CAM_GUARD_POLICY_MODEL_EXTRACTED)
     }
     return policy
   }
+  const inPhase = <T>(run: () => T): T => {
+    try {
+      return run()
+    } finally {
+      phase?.endPhase()
+    }
+  }
   return {
     kind: 'mounted',
-    verify: input => verifyCamGuardAnchor(root, input, { count, policyContext: policyOf }),
-    resolve: input => resolveCamGuardAnchor(root, policyOf, input.operationKey, count),
+    verify: input =>
+      inPhase(() => verifyCamGuardAnchor(root, input, { count, policyContext: policyOf })),
+    resolve: input =>
+      inPhase(() => resolveCamGuardAnchor(root, policyOf, input.operationKey, count)),
   }
 }

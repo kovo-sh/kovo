@@ -19,9 +19,8 @@
  * middleware yields none.
  */
 import type { RepoSourceFile } from './data-access-obligations.ts'
+import type { PolicySyntaxOf } from './policy-model-types.ts'
 import { walkStmts } from '../syntax/flow.ts'
-import { createPolyglotSyntaxIndex } from '../syntax/index.ts'
-import { createPolyglotLowerFn } from '../syntax/polyglot-client.ts'
 import type { Decl, Expr, ParsedSyntaxFile, Stmt } from '../syntax/polyglot-ir.ts'
 
 /** One Go route registration with its joined path and the privileged roles its group / route middleware requires. */
@@ -67,31 +66,6 @@ const joinPath = (...parts: readonly string[]): string =>
     .flatMap(p => p.split('/'))
     .filter(Boolean)
     .join('/')}`
-
-/** IR of one indexed file, or `null` when it did not lower (unsupported, budget-bounded, or a parse fault). */
-export type PolicySyntaxOf = (f: RepoSourceFile) => ParsedSyntaxFile | null
-let activeSyntax: PolicySyntaxOf | null = null
-/**
- * Extraction-scoped IR lookup over the grammar worker (the `extractPolicyModel` default lane), disposed when the
- * outermost call returns; nested calls (route table inside route binding, JAX-RS) share the one content-keyed cache.
- */
-export function withPolicySyntax<T>(run: (syntaxOf: PolicySyntaxOf) => T): T {
-  if (activeSyntax !== null) return run(activeSyntax)
-  const host = createPolyglotSyntaxIndex(
-    createPolyglotLowerFn({ deadlineAtMs: Number.POSITIVE_INFINITY }),
-  )
-  const syntaxOf: PolicySyntaxOf = f => {
-    const sf = host.syntaxOf({ rel: f.rel, realpath: f.rel, text: f.text })
-    return sf.kind === 'parsed' ? sf : null
-  }
-  activeSyntax = syntaxOf
-  try {
-    return run(syntaxOf)
-  } finally {
-    activeSyntax = null
-    host.dispose()
-  }
-}
 
 /** Method name of a `recv.Method(...)` call, else `null`. */
 const methodOf = (c: CallExpr): string | null =>
@@ -418,17 +392,16 @@ function handlerRef(e: Expr): string[] | null {
 /** Route table over every `.go` file in the index. */
 export function collectGoRouteTable(
   files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
   rolesOf: GoRolesOf,
   lowerRole: GoLowerRole,
 ): GoRouteBinding[] {
-  const routed = files.filter(f => f.ext === '.go' && ROUTE_CALL_TOKEN_RE.test(f.text))
-  if (!routed.length) return []
-  return withPolicySyntax(syntaxOf =>
-    routed.flatMap(f => {
+  return files
+    .filter(f => f.ext === '.go' && ROUTE_CALL_TOKEN_RE.test(f.text))
+    .flatMap(f => {
       const sf = syntaxOf(f)
       return sf === null ? [] : fileRoutes(sf, f.text, rolesOf, lowerRole)
-    }),
-  )
+    })
 }
 
 // ---- binding onto extractor handler units ---------------------------------------------------------------------
@@ -513,11 +486,12 @@ function receiverAt(
 export function applyGoRouteTable<U extends GoUnitShape>(
   units: readonly U[],
   files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
   rolesOf: GoRolesOf,
   lowerRole: GoLowerRole,
 ): Set<U> {
   if (!files.some(f => f.ext === '.go' && ROUTE_CALL_TOKEN_RE.test(f.text))) return new Set<U>()
-  return withPolicySyntax(syntaxOf => bindGoRoutes(units, files, syntaxOf, rolesOf, lowerRole))
+  return bindGoRoutes(units, files, syntaxOf, rolesOf, lowerRole)
 }
 
 function bindGoRoutes<U extends GoUnitShape>(
@@ -528,7 +502,7 @@ function bindGoRoutes<U extends GoUnitShape>(
   lowerRole: GoLowerRole,
 ): Set<U> {
   const bound = new Set<U>()
-  const table = collectGoRouteTable(files, rolesOf, lowerRole)
+  const table = collectGoRouteTable(files, syntaxOf, rolesOf, lowerRole)
   if (!table.length) return bound
   const fileOf = new Map(files.map(f => [f.rel, f]))
   const recvOf = (u: U): ReturnType<typeof receiverAt> => {

@@ -11,7 +11,7 @@
  *     annotations on the bound method head and on the class. App-specific body checks are never interpreted.
  */
 import type { RepoSourceFile } from './data-access-obligations.ts'
-import { type PolicySyntaxOf, withPolicySyntax } from './policy-go-routes.ts' // extraction-scoped IR lookup
+import type { PolicySyntaxOf } from './policy-model-types.ts' // the extraction's injected IR reader
 import type { Annotation, Decl, Expr, ParsedSyntaxFile } from '../syntax/polyglot-ir.ts'
 
 /** One JAX-RS resource method bound to its implementing body. */
@@ -124,11 +124,14 @@ function pathValue(a: Annotation, consts: ReadonlyMap<string, string>): string |
 }
 
 /** Every JAX-RS resource method in the index bound to its implementing body (interface methods via `implements`). */
-export function collectJaxRsRoutes(files: readonly RepoSourceFile[]): JaxRsMethodBinding[] {
+export function collectJaxRsRoutes(
+  files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
+): JaxRsMethodBinding[] {
   const javaFiles = files.filter(f => f.ext === '.java')
   const resourceFiles = javaFiles.filter(f => PATH_TOKEN_RE.test(f.text))
   if (!resourceFiles.length) return []
-  return withPolicySyntax(syntaxOf => jaxRsRoutes(javaFiles, resourceFiles, syntaxOf))
+  return jaxRsRoutes(javaFiles, resourceFiles, syntaxOf)
 }
 
 function jaxRsRoutes(

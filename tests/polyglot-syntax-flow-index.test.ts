@@ -6,10 +6,8 @@
  *     included), and returns frozen plain data with no grammar handle — driven by a scripted cursor, then by the
  *     pinned in-process tree-sitter grammars (a hard dependency: a missing install fails the suite); the snapshot
  *     stops at `maxCstNodes` and clips past `maxSyntaxDepth` to `Opaque`;
- * (b) `alwaysExits` / `dominatingConds` / `bypassedBefore` over hand-built IR, fail-closed on `Opaque`;
- * (c) De Morgan condition formulas, including bitwise masks that fail closed unless in exact capability-flag form;
- * (d) the run-scoped `(realpath, byteLength, sha256)` cache plus `enclosingDecl` / `definitionsOf` / `referencesOf`
- *     / `resolveImport`.
+ * (b) `alwaysExits` over hand-built IR, fail-closed on `Opaque`;
+ * (d) the run-scoped `(realpath, byteLength, sha256)` cache.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -20,20 +18,10 @@ import { deserialize, serialize } from 'node:v8'
 
 import {
   alwaysExits,
-  bypassedBefore,
-  conditionFormula,
-  dominatingConds,
   type CallExpr,
   type TerminalCallPredicate,
 } from '../src/server/discovery/syntax/flow.ts'
-import {
-  createPolyglotSyntaxIndex,
-  definitionsOf,
-  enclosingDecl,
-  referencesOf,
-  resolveImport,
-  syntaxCacheKey,
-} from '../src/server/discovery/syntax/index.ts'
+import { createPolyglotSyntaxIndex, syntaxCacheKey } from '../src/server/discovery/syntax/index.ts'
 import {
   lowerSyntaxTree,
   type PolyglotSyntaxSpec,
@@ -325,11 +313,9 @@ describe('lowerer: fail-closed Opaque projection (scripted cursor)', () => {
     )
   })
 
-  test('flow never reads an Opaque guard as an exit or a dominating condition', () => {
+  test('flow never reads an Opaque guard as an exit', () => {
     assert.equal(alwaysExits(body, halts), false)
-    assert.deepEqual(dominatingConds(body, 5, halts), { kind: 'reached', conds: [] })
-    const bypass = bypassedBefore(body, 5, halts)
-    assert.equal(bypass.kind === 'bypassed' && bypass.reason, 'opaque')
+    assert.equal(alwaysExits(body.slice(0, 1), halts), false)
   })
 
   test('output is frozen plain data with exact UTF-16 positions', () => {
@@ -414,31 +400,21 @@ describe('lowerer: pinned tree-sitter grammars', () => {
     ].join('\n')
     const file = lowerReal(GO_SYNTAX_SPEC, 'go', 'h.go', text)
     assert.equal(file.namespace, 'h')
-    assert.deepEqual(resolveImport(file, 'ac'), {
-      kind: 'explicit',
-      fact: file.imports[0],
-      imported: null,
-    })
+    assert.deepEqual(
+      file.imports.map(i => [i.source, i.alias]),
+      [['example.com/acl', 'ac']],
+    )
     const fn = file.decls[0]
     assert.ok(fn?.kind === 'function' && fn.body !== null && fn.receiver?.name === 's')
-    const dom = dominatingConds(fn.body, 8, halts)
-    assert.equal(dom.kind, 'reached')
-    if (dom.kind !== 'reached') return
-    assert.equal(dom.conds.length, 1)
-    assert.equal(dom.conds[0]?.holds, false)
-    const formula = conditionFormula(dom.conds[0]!.test, false)
-    assert.equal(formula.kind, 'all')
-    if (formula.kind === 'all') {
-      assert.deepEqual(
-        formula.terms.map(t => (t.kind === 'compare' ? t.op : t.kind === 'truthy' && t.holds)),
-        [true, '=='],
-      )
-    }
+    const guard = fn.body[1]
+    assert.ok(guard?.kind === 'if' && guard.test.kind === 'binary' && guard.test.op === '||')
+    assert.equal(alwaysExits(guard.then, halts), true)
+    assert.equal(alwaysExits(guard.otherwise, halts), false)
     const drop = fn.body[2]
     assert.ok(drop?.kind === 'expr')
     assert.equal(text.slice(drop.span.startOffset, drop.span.endOffset), 's.db.Drop(msg)')
     assert.equal(drop.span.startLine, 8)
-    assert.equal(enclosingDecl(file, 6)?.qualifiedName, 'Del')
+    assert.deepEqual([fn.name, fn.span.startLine, fn.span.endLine], ['Del', 3, 9])
   })
 
   test('a CST deeper than maxSyntaxDepth clips to Opaque; the shallow part and siblings still lower', () => {
@@ -494,8 +470,7 @@ describe('lowerer: pinned tree-sitter grammars', () => {
     assert.ok(ok?.kind === 'function' && ok.body !== null)
     assert.equal(ok.body[0]?.kind, 'if', '`assert` lowers to a conditional raise, not an exit')
     assert.equal(alwaysExits(ok.body.slice(0, 1), halts), false)
-    const imported = resolveImport(file, 'b')
-    assert.equal(imported.kind === 'explicit' && imported.imported?.name, 'a')
+    assert.deepEqual(file.imports[0]?.names, [{ name: 'a', alias: 'b' }])
   })
 
   test('PHP: a tag-less fragment maps row-0 columns and offsets back by the open-tag shift', () => {
@@ -524,14 +499,15 @@ describe('lowerer: pinned tree-sitter grammars', () => {
       file.consts.map(c => [c.scope, c.name]),
       [['A', 'FLAG']],
     )
-    const del = enclosingDecl(file, 5)
-    assert.equal(del?.qualifiedName, 'A.del')
-    assert.ok(del?.decl.kind === 'function' && del.decl.body !== null)
-    assert.equal(del.decl.annotations[0]?.name, 'Delete')
-    const dom = dominatingConds(del.decl.body, 5, halts)
-    assert.ok(dom.kind === 'reached' && dom.conds[0] !== undefined)
-    const formula = conditionFormula(dom.conds[0].test, dom.conds[0].holds)
-    assert.equal(formula.kind === 'flag' && formula.set, true)
+    const cls = file.decls[0]
+    assert.ok(cls?.kind === 'type')
+    const del = cls.members.find(m => m.kind === 'function' && m.name === 'del')
+    assert.ok(del?.kind === 'function' && del.body !== null)
+    assert.equal(del.annotations[0]?.name, 'Delete')
+    const guard = del.body[0]
+    assert.ok(guard?.kind === 'if' && guard.test.kind === 'binary' && guard.test.op === '==')
+    assert.ok(guard.test.left.kind === 'binary' && guard.test.left.op === '&')
+    assert.equal(alwaysExits(guard.then, halts), true)
   })
 })
 
@@ -562,142 +538,6 @@ describe('flow: alwaysExits', () => {
     for (const [name, stmts, expected] of cases) {
       assert.equal(alwaysExits(stmts, halts), expected, name)
     }
-  })
-})
-
-describe('flow: dominatingConds', () => {
-  const guard = ifs(not(id('allowed', 1)), [ret(2)], [], 1, 3)
-  const body = [guard, ifs(id('x', 4), [work(5)], [], 4, 6), work(7)]
-
-  test('early-exit guards and enclosing branches dominate the target', () => {
-    const dom = dominatingConds(body, 5, halts)
-    assert.equal(dom.kind, 'reached')
-    if (dom.kind !== 'reached') return
-    assert.deepEqual(
-      dom.conds.map(c => [c.test.kind, c.holds]),
-      [
-        ['unary', false],
-        ['ident', true],
-      ],
-    )
-  })
-
-  test('only arms that always exit contribute; an exiting else contributes the true test', () => {
-    const logOnly = ifs(id('c', 1), [work(2)], [], 1, 3)
-    assert.deepEqual(dominatingConds([logOnly, work(4)], 4, halts), { kind: 'reached', conds: [] })
-    const elseExit = ifs(id('c', 1), [work(2)], [run(call('halt', 3), 3)], 1, 3)
-    const dom = dominatingConds([elseExit, work(4)], 4, halts)
-    assert.ok(dom.kind === 'reached')
-    assert.deepEqual(
-      dom.conds.map(c => c.holds),
-      [true],
-    )
-  })
-
-  test('unreachable, not found, ambiguous line, and fresh conditions inside a function literal', () => {
-    assert.equal(dominatingConds([ret(1), work(2)], 2, halts).kind, 'unreachable')
-    assert.equal(dominatingConds(body, 99, halts).kind, 'not_found')
-    assert.equal(dominatingConds([work(3), work(3)], 3, halts).kind, 'ambiguous_line')
-    const literal: Expr = { kind: 'func', params: [], body: [work(10)], span: sp(9, 11) }
-    const register = run(call('register', 9, literal), 9, 11)
-    assert.deepEqual(dominatingConds([guard, register], 10, halts), {
-      kind: 'reached',
-      conds: [],
-    })
-  })
-})
-
-describe('flow: bypassedBefore', () => {
-  test('earlier exits, Opaque statements, and conditional positions bypass; finally does not', () => {
-    const reason = (stmts: Stmt[], line: number) => {
-      const r = bypassedBefore(stmts, line, halts)
-      return r.kind === 'bypassed' ? r.reason : r.kind
-    }
-    const tryOf = (body: Stmt[], handlers: Stmt[][], finalizer: Stmt[]): Stmt => ({
-      kind: 'try',
-      body,
-      handlers,
-      finalizer,
-      span: sp(1, 5),
-    })
-    const literal: Expr = { kind: 'func', params: [], body: [work(3)], span: sp(2, 4) }
-    assert.equal(reason([ifs(id('c'), [ret(2)], [], 1, 3), work(4)], 4), 'may_exit')
-    assert.equal(reason([work(1), work(2)], 2), 'unbypassed')
-    assert.equal(reason([opaque(1), work(2)], 2), 'opaque')
-    assert.equal(reason([ifs(id('c'), [work(2)], [], 1, 3)], 2), 'conditional')
-    assert.equal(reason([{ kind: 'loop', head: null, body: [work(2)], span: sp(1, 3) }], 2), 'loop')
-    assert.equal(reason([tryOf([ret(2)], [], [work(4)])], 4), 'unbypassed')
-    assert.equal(reason([tryOf([work(2)], [[work(3)]], [])], 3), 'handler')
-    assert.equal(reason([run(call('register', 1, literal), 1, 5)], 3), 'nested_function')
-  })
-})
-
-// ---- (c) condition formulas -------------------------------------------------------------------------------------
-
-describe('flow: De Morgan condition formulas', () => {
-  const a = id('a')
-  const b = id('b')
-  const role = id('role')
-  const flag = id('FLAG')
-  const mask = bin('&', role, flag)
-  const opaqueExpr: Expr = { kind: 'opaque', grammarType: 'x', span: sp(1) }
-
-  test('negation pushes through and/or and flips comparisons', () => {
-    assert.deepEqual(conditionFormula(not(bin('&&', a, b)), true), {
-      kind: 'any',
-      terms: [
-        { kind: 'truthy', expr: a, holds: false },
-        { kind: 'truthy', expr: b, holds: false },
-      ],
-    })
-    assert.deepEqual(conditionFormula(bin('or', a, b), false), {
-      kind: 'all',
-      terms: [
-        { kind: 'truthy', expr: a, holds: false },
-        { kind: 'truthy', expr: b, holds: false },
-      ],
-    })
-    const eq = conditionFormula(not(bin('==', role, id('x'))), true)
-    assert.equal(eq.kind === 'compare' && eq.op, '!=')
-    const lt = conditionFormula(bin('<', a, b), false)
-    assert.equal(lt.kind === 'compare' && lt.op, '>=')
-    const pyIn = conditionFormula(bin('in', a, b), false)
-    assert.equal(pyIn.kind === 'compare' && pyIn.op, 'not in')
-  })
-
-  test('Opaque operands: a disjunction collapses, a conjunction keeps its known terms', () => {
-    assert.equal(conditionFormula(bin('||', a, opaqueExpr), true).kind, 'opaque')
-    const all = conditionFormula(bin('&&', a, opaqueExpr), true)
-    assert.ok(all.kind === 'all')
-    assert.deepEqual(
-      all.terms.map(t => t.kind),
-      ['truthy', 'opaque'],
-    )
-    assert.equal(conditionFormula(bin('==', opaqueExpr, a), true).kind, 'opaque')
-  })
-
-  test('bitwise masks fail closed unless in exact capability-flag form', () => {
-    const flagSet = (e: Expr, holds: boolean) => {
-      const f = conditionFormula(e, holds)
-      return f.kind === 'flag' ? f.set : f.kind === 'opaque' ? f.reason : f.kind
-    }
-    assert.equal(flagSet(mask, true), true)
-    assert.equal(flagSet(mask, false), false)
-    assert.equal(flagSet(not(mask), true), false)
-    assert.equal(flagSet(bin('&', role, num('4')), true), true)
-    assert.equal(flagSet(bin('&', role, num('0b100')), true), true)
-    assert.equal(flagSet(bin('!=', mask, num('0')), true), true)
-    assert.equal(flagSet(bin('>', mask, num('0')), true), true)
-    assert.equal(flagSet(bin('==', mask, num('0')), true), false)
-    assert.equal(flagSet(bin('==', mask, id('FLAG')), true), true)
-    assert.equal(flagSet(bin('==', mask, num('0')), false), true)
-    assert.equal(flagSet(bin('&', role, num('6')), true), 'bitwise', 'multi-bit literal mask')
-    assert.equal(flagSet(bin('==', mask, id('OTHER')), true), 'bitwise')
-    assert.equal(flagSet(bin('|', role, flag), true), 'bitwise')
-    assert.equal(flagSet(bin('&', role, bin('|', flag, id('G'))), true), 'bitwise')
-    assert.equal(flagSet(bin('^', role, flag), true), 'bitwise')
-    assert.equal(flagSet(call('allowed', 1, bin('>>', role, num('1'))), true), 'bitwise')
-    assert.equal(flagSet({ kind: 'unary', op: '~', operand: role, span: sp(1) }, true), 'bitwise')
   })
 })
 
@@ -776,89 +616,5 @@ describe('index: run-scoped (realpath, byteLength, sha256) cache', () => {
       () => index.syntaxOf({ rel: 'a.go', realpath: '/repo/a.go', text: 'package a' }),
       /different content key/,
     )
-  })
-
-  test('definitionsOf / referencesOf / enclosingDecl walk every cached parsed file', () => {
-    const typeDecl: Decl = {
-      kind: 'type',
-      form: 'class',
-      name: 'Svc',
-      bases: [],
-      annotations: [],
-      modifiers: [],
-      members: [fnDecl('drop', 2, 4, [run(call('drop', 3), 3)])],
-      nameSpan: sp(1),
-      span: sp(1, 5),
-    }
-    const files: Record<string, SyntaxFile> = {
-      '/repo/a.py': parsedFile('a.py', 'python', [typeDecl]),
-      '/repo/b.py': parsedFile('b.py', 'python', [fnDecl('drop', 1, 2, [work(2)])]),
-    }
-    const index = createPolyglotSyntaxIndex((source, key) => {
-      const file = files[source.realpath]
-      assert.ok(file && file.kind === 'parsed')
-      return { ...file, key }
-    })
-    for (const realpath of Object.keys(files)) {
-      index.syntaxOf({ rel: realpath.slice(6), realpath, text: realpath })
-    }
-    assert.deepEqual(
-      definitionsOf(index, 'drop').map(d => `${d.rel}:${d.qualifiedName}`),
-      ['a.py:Svc.drop', 'b.py:drop'],
-    )
-    assert.deepEqual(
-      referencesOf(index, 'drop').map(r => `${r.rel}:${r.form}:${r.span.startLine}`),
-      ['a.py:ident:3'],
-    )
-    const a = index.parsedFiles()[0]
-    assert.ok(a)
-    assert.equal(enclosingDecl(a, 3)?.qualifiedName, 'Svc.drop')
-    assert.equal(enclosingDecl(a, 1)?.qualifiedName, 'Svc')
-    assert.equal(enclosingDecl(a, 9), null)
-  })
-})
-
-describe('index: resolveImport', () => {
-  const fact = (
-    source: string,
-    alias: string | null,
-    wildcard = false,
-    names: { name: string; alias: string | null }[] = [],
-  ) => ({
-    source,
-    alias,
-    names,
-    wildcard,
-    span: sp(1),
-  })
-
-  test('explicit names and aliases win; language defaults bind module names; wildcards are candidates', () => {
-    const go = parsedFile(
-      'a.go',
-      'go',
-      [],
-      [fact('net/http', null), fact('example.com/acl', 'ac'), fact('example.com/dot', null, true)],
-    )
-    assert.equal(resolveImport(go, 'http').kind, 'explicit')
-    const ac = resolveImport(go, 'ac')
-    assert.equal(ac.kind === 'explicit' && ac.fact.source, 'example.com/acl')
-    const dot = resolveImport(go, 'Thing')
-    assert.equal(dot.kind === 'wildcard' && dot.facts[0]?.source, 'example.com/dot')
-
-    const py = parsedFile(
-      'a.py',
-      'python',
-      [],
-      [fact('os.path', null), fact('m', null, false, [{ name: 'a', alias: 'b' }])],
-    )
-    assert.equal(resolveImport(py, 'os').kind, 'explicit')
-    assert.equal(resolveImport(py, 'path').kind, 'unresolved')
-    const b = resolveImport(py, 'b')
-    assert.equal(b.kind === 'explicit' && b.imported?.name, 'a')
-
-    const cs = parsedFile('a.cs', 'csharp', [], [fact('System', null), fact('My.Auth', 'Auth')])
-    assert.equal(resolveImport(cs, 'Console').kind, 'wildcard')
-    assert.equal(resolveImport(cs, 'Auth').kind, 'explicit')
-    assert.equal(resolveImport(parsedFile('a.rb', 'ruby', []), 'X').kind, 'unresolved')
   })
 })

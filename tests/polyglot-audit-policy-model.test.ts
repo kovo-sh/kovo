@@ -51,12 +51,6 @@ const viaIr = (root: string): PolicyModel =>
     env: {},
     syntax: { kind: 'syntax_index', host: index, repoRoot: root },
   })
-const viaLines = (root: string): PolicyModel =>
-  extractPolicyModel({
-    repoRoot: root,
-    env: {},
-    syntax: { kind: 'line_grammar', reason: 'parity baseline' },
-  })
 const ruleRows = (m: PolicyModel): string[] =>
   m.rules
     .map(
@@ -130,15 +124,28 @@ const PARITY: Files = {
   ],
 }
 
+/** The retired line-grammar source's rules on `PARITY`, pinned when the `line_grammar` variant was deleted. */
+const LINE_GRAMMAR_ROWS = [
+  'app/Http/Controllers/WorkspaceController.php:7 destroy policy delete policy_authorize -',
+  'app/controllers/teams_controller.rb:2 destroy admin manage role_call -',
+  'app/controllers/teams_controller.rb:2 destroy admin require_admin! before_action -',
+  'app/controllers/teams_controller.rb:5 destroy owner manage role_call -',
+  'app/views/projects.py:4 destroy admin IsOrgAdmin permission_class -',
+  'app/views/projects.py:4 destroy admin manage role_flag -',
+  'app/views/projects.py:4 list admin IsOrgAdmin permission_class -',
+  'app/views/projects.py:4 list admin manage role_flag -',
+  'app/views/projects.py:7 destroy superadmin manage role_flag -',
+  'internal/handlers/plugins.go:4 Delete admin manage role_call -',
+  'src/main/java/com/acme/web/ProjectController.java:6 delete admin delete role_decorator DELETE /api/projects/{id}',
+]
+
 test('IR path reproduces the line grammar rules on mainstream polyglot handlers', () => {
   const root = repoOf(PARITY)
   const ir = viaIr(root)
   // Java stays on the line grammar until its JAX-RS body-guard contract is settled (policy-unit-parse.ts).
   assert.equal(ir.syntaxCoverage.parsed, 4, JSON.stringify(ir.syntaxCoverage))
   assert.equal(ir.syntaxCoverage.lineGrammar, 1)
-  assert.ok(ir.rules.length >= 5, JSON.stringify(ruleRows(ir)))
-  assert.deepEqual(ruleRows(ir), ruleRows(viaLines(root)))
-  assert.equal(viaLines(root).syntaxCoverage.lineGrammar, 5)
+  assert.deepEqual(ruleRows(ir), LINE_GRAMMAR_ROWS)
 })
 
 test('run-scoped IR index: each polyglot file lowers once per run, a second extraction is all cache hits', () => {
@@ -171,7 +178,7 @@ test('`.kt` sources are counted as unparsed.unsupported_language and never parse
       '}',
     ],
   })
-  for (const m of [viaIr(root), viaLines(root)]) {
+  for (const m of [viaIr(root)]) {
     assert.equal(m.syntaxCoverage['unparsed.unsupported_language'], 1)
     assert.deepEqual(
       [...m.rules, ...m.rolePremises, ...m.missingGuardLeads, ...m.guardLevelLeads].map(
@@ -214,7 +221,7 @@ test('Laravel Gate::define callback longer than 600 chars still resolves the abi
     ],
   })
   assert.ok(filler.join('\n').length > 600)
-  for (const m of [viaIr(root), viaLines(root)]) {
+  for (const m of [viaIr(root)]) {
     const rule = m.rules.find(
       r => r.enclosingSymbol === 'purge' && r.guardKind === 'policy_authorize',
     )

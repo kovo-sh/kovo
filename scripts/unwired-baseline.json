@@ -53,13 +53,6 @@
     "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/core/text/unicode-tokens.ts::hunkTokens",
     "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
-    "src/server/discovery/syntax/flow.ts::bypassedBefore",
-    "src/server/discovery/syntax/flow.ts::conditionFormula",
-    "src/server/discovery/syntax/flow.ts::dominatingConds",
-    "src/server/discovery/syntax/index.ts::definitionsOf",
-    "src/server/discovery/syntax/index.ts::enclosingDecl",
-    "src/server/discovery/syntax/index.ts::referencesOf",
-    "src/server/discovery/syntax/index.ts::resolveImport",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
@@ -518,48 +511,6 @@
       "owner": "c58-w0-public-egress-proxy",
       "ticket": "c58-w1-repo-exec-mux",
       "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/discovery/syntax/flow.ts::bypassedBefore",
-      "owner": "c61-w1-flow-index",
-      "ticket": "C61-W1-FLOW-INDEX",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/discovery/syntax/flow.ts::conditionFormula",
-      "owner": "c61-w1-flow-index",
-      "ticket": "C61-W1-FLOW-INDEX",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/discovery/syntax/flow.ts::dominatingConds",
-      "owner": "c61-w1-flow-index",
-      "ticket": "C61-W1-FLOW-INDEX",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/discovery/syntax/index.ts::definitionsOf",
-      "owner": "c61-w1-flow-index",
-      "ticket": "C61-W1-FLOW-INDEX",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/discovery/syntax/index.ts::enclosingDecl",
-      "owner": "c61-w1-flow-index",
-      "ticket": "C61-W1-FLOW-INDEX",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/discovery/syntax/index.ts::referencesOf",
-      "owner": "c61-w1-flow-index",
-      "ticket": "C61-W1-FLOW-INDEX",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/discovery/syntax/index.ts::resolveImport",
-      "owner": "c61-w1-flow-index",
-      "ticket": "C61-W1-FLOW-INDEX",
-      "expires": "2026-12-26"
     }
   ]
 }

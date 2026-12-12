@@ -14,9 +14,15 @@ import {
   type GoUnitShape,
 } from '../src/server/discovery/audit/policy-go-routes.ts'
 import { collectJaxRsRoutes } from '../src/server/discovery/audit/policy-java-routes.ts'
-import { closePolyglotParseClient } from '../src/server/discovery/syntax/polyglot-client.ts'
+import {
+  openPolicySyntaxPhase,
+  policySyntaxDeadlineAtMs,
+  policySyntaxOf,
+} from '../src/server/discovery/audit/policy-syntax-phase.ts'
 
-after(() => closePolyglotParseClient())
+const phase = openPolicySyntaxPhase('/', policySyntaxDeadlineAtMs())
+after(() => phase.close())
+const syntaxOf = policySyntaxOf(phase.source)
 
 const ADMIN_ROLES = (ids: readonly string[]): string[] =>
   ids.some(i => /Admin/.test(i)) ? ['admin'] : []
@@ -28,9 +34,12 @@ const goFile = (rel: string, lines: readonly string[]): RepoSourceFile => ({
 })
 const hintsOf = (lines: readonly string[]): Record<string, string> =>
   Object.fromEntries(
-    collectGoRouteTable([goFile('internal/http/routes.go', lines)], ADMIN_ROLES, LOWER_ROLE).map(
-      b => [b.symbol, `${b.method} ${b.path} [${b.roles.join('|')}]`],
-    ),
+    collectGoRouteTable(
+      [goFile('internal/http/routes.go', lines)],
+      syntaxOf,
+      ADMIN_ROLES,
+      LOWER_ROLE,
+    ).map(b => [b.symbol, `${b.method} ${b.path} [${b.roles.join('|')}]`]),
   )
 
 test('Go: an outer receiver inside a group closure never inherits the group (closure-parameter shadowing)', () => {
@@ -152,7 +161,7 @@ test('Go: a struct-field method expression binds through the IR struct field typ
     unit('Handle', 'pkg/pushhttp/gateway.go', 2),
     unit('Handle', 'pkg/other/other.go', 2),
   ]
-  const bound = applyGoRouteTable(units, files, ADMIN_ROLES, LOWER_ROLE)
+  const bound = applyGoRouteTable(units, files, syntaxOf, ADMIN_ROLES, LOWER_ROLE)
   assert.deepEqual([...bound], [units[0]])
   assert.equal(units[0]!.routeHint, 'POST /api/push')
   assert.deepEqual(
@@ -203,7 +212,7 @@ test('JAX-RS: interface resources bind Allman implementing bodies; constants res
       `}`,
     ]),
   ]
-  const routes = collectJaxRsRoutes(files)
+  const routes = collectJaxRsRoutes(files, syntaxOf)
   assert.deepEqual(
     routes.map(r => [
       r.method,
@@ -233,7 +242,7 @@ test('JAX-RS: interface resources bind Allman implementing bodies; constants res
   )
   const withoutConsts = files.filter(f => !f.rel.endsWith('/Paths.java'))
   assert.deepEqual(
-    collectJaxRsRoutes(withoutConsts),
+    collectJaxRsRoutes(withoutConsts, syntaxOf),
     [],
     'an unresolvable resource @Path binds no route',
   )

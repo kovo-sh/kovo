@@ -40,8 +40,12 @@ import {
   trpcRouterName,
 } from './policy-surface-cohorts.ts'
 import type { Guard, ParsedFile, PolicyLanguage, Unit } from './policy-model-types.ts'
-import type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
-import { resolve as resolveRealpath } from 'node:path'
+import type {
+  PolicySyntaxCoverage,
+  PolicySyntaxOf,
+  PolicySyntaxSource,
+} from './policy-model-types.ts'
+import { syntaxFileOf } from './policy-syntax-phase.ts'
 import { alwaysExits, walkDecl, walkStmts } from '../syntax/flow.ts'
 import type { Decl, Expr, ParsedSyntaxFile, Stmt, TypeForm } from '../syntax/polyglot-ir.ts'
 
@@ -289,10 +293,36 @@ function syntaxStructure(sf: ParsedSyntaxFile, text: string): SyntaxStructure {
     }
   }
   walk([...sf.decls, ...stmtDecls(sf.topLevel)], undefined, undefined)
-  deadStmtLines(sf.topLevel, deadLines)
+  // PHP hoists top-level `function` / `class` declarations (lowered into `decls`, interleaved with `topLevel`): they
+  // exist before any top-level statement runs, so an always-exiting top-level statement never masks them.
+  const hoisted = new Set(
+    sf.lang === 'php'
+      ? sf.decls
+          .filter(d => d.kind === 'function' || d.kind === 'type')
+          .flatMap(d => lineSpan(d.span.startLine, d.span.endLine).map(l => l - 1))
+      : [],
+  )
+  const topDead = new Set<number>()
+  deadStmtLines(sf.topLevel, topDead)
+  for (const l of topDead) if (!hoisted.has(l)) deadLines.add(l)
   stringInteriorLines(sf.decls, sf.topLevel, deadLines)
   sites.sort((a, b) => a.i - b.i)
   return { classes, sites, deadLines }
+}
+/**
+ * PHP text with its top-level `return` / `throw` statements blanked, so the text mask never reads the hoisted
+ * declarations after them as dead (the IR dead lines still mask the non-hoisted top-level statements that follow).
+ */
+function hoistingExitsHidden(sf: ParsedSyntaxFile, text: string): string {
+  if (sf.lang !== 'php') return text
+  const exits = sf.topLevel.filter(s => s.kind === 'return' || s.kind === 'throw')
+  return exits.reduce(
+    (t, s) =>
+      t.slice(0, s.span.startOffset) +
+      t.slice(s.span.startOffset, s.span.endOffset).replace(/[^\n]/g, ' ') +
+      t.slice(s.span.endOffset),
+    text,
+  )
 }
 /** Live-code lines of a parsed non-TS file: IR dead lines blanked; C-family languages also keep the brace-aware mask. */
 function syntaxLiveLines(
@@ -301,7 +331,7 @@ function syntaxLiveLines(
   deadLines: ReadonlySet<number>,
 ): string[] {
   const indentOnly = sf.lang === 'python' || sf.lang === 'ruby' // `"""` / `=begin` / `#` lexing is not C-family
-  const lines = (indentOnly ? text : maskDeadCode(text)).split('\n')
+  const lines = (indentOnly ? text : maskDeadCode(hoistingExitsHidden(sf, text))).split('\n')
   return lines.map((l, k) => (deadLines.has(k) || (indentOnly && /^\s*#/.test(l)) ? '' : l))
 }
 
@@ -581,17 +611,19 @@ export function applyJaxRsRoutes(
   host: PolicyUnitParseHost,
   parsed: ParsedFile[],
   files: readonly RepoSourceFile[],
+  syntaxOf: PolicySyntaxOf,
 ): void {
   const { detectGuards, normRes, opaqueDeny } = host
   const textOf = new Map(files.map(f => [f.rel, f.text]))
-  for (const b of collectJaxRsRoutes(files)) {
+  for (const b of collectJaxRsRoutes(files, syntaxOf)) {
     let p = parsed.find(x => x.file === b.file)
     if (!p) parsed.push((p = { file: b.file, lang: 'java', units: [], classGuards: [] }))
     // Java class-level guards are annotations ABOVE the class; body lines the class scan saw (Allman members) are member guards.
     const cg = p.classGuards
     for (let k = cg.length - 1; k >= 0; k -= 1)
       if (cg[k]!.cls === b.cls && cg[k]!.g.line > b.classLine) cg.splice(k, 1)
-    let u = p.units.find(x => x.name === b.symbol && x.cls === b.cls)
+    // Overloads share `(name, cls)`: a binding names its own declaration line, never a sibling overload's unit.
+    let u = p.units.find(x => x.name === b.symbol && x.cls === b.cls && x.start === b.start)
     if (u?.routeHint) continue // one route per handler unit (first binding wins)
     if (!u) {
       const lines = maskDeadCode(textOf.get(b.file) ?? '').split('\n'),
@@ -624,7 +656,7 @@ export function applyJaxRsRoutes(
 
 /** One extraction's view of its `PolicySyntaxSource`: each file is looked up (and tallied) once, never per call site. */
 export interface PolicySyntaxReader {
-  /** IR of a non-TS, non-C# file under a `syntax_index` source; `null` for TS, line-grammar sources and unparsed files. */
+  /** IR of a non-TS, non-C#, non-Java file; `null` for TS, C#, Java (line grammar) and unparsed files. */
   readonly syntaxOf: (f: RepoSourceFile) => ParsedSyntaxFile | null
   readonly coverage: () => PolicySyntaxCoverage
 }
@@ -647,21 +679,14 @@ export function policySyntaxReader(
     if (lang === undefined || lang === 'typescript' || lang === 'csharp') return null
     // Java stays on the line grammar: IR units span Allman bodies the line grammar never reads, and the pinned JAX-RS
     // body-guard contracts (annotation-only vs. body rights checks) disagree there until review settles one contract.
-    if (source.kind === 'line_grammar' || lang === 'java') {
+    if (lang === 'java') {
       tally.lineGrammar += 1
       return null
     }
-    switch (source.kind) {
-      case 'syntax_index': {
-        const realpath = resolveRealpath(source.repoRoot, f.rel)
-        const sf = source.host.syntaxOf({ rel: f.rel, realpath, text: f.text })
-        if (sf.kind === 'parsed') tally.parsed += 1
-        else tally[`unparsed.${sf.reason}`] += 1
-        return sf.kind === 'parsed' ? sf : null
-      }
-      default:
-        return assertNeverSource(source)
-    }
+    const sf = syntaxFileOf(source, f.rel, f.text)
+    if (sf.kind === 'parsed') tally.parsed += 1
+    else tally[`unparsed.${sf.reason}`] += 1
+    return sf.kind === 'parsed' ? sf : null
   }
   return {
     syntaxOf: f => {
@@ -677,8 +702,4 @@ export function policySyntaxReader(
         files.filter(f => langOf(f.ext) === undefined).length,
     }),
   }
-}
-
-function assertNeverSource(value: never): never {
-  throw new Error(`unhandled policy syntax source: ${JSON.stringify(value)}`)
 }

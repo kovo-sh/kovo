@@ -29,17 +29,15 @@
  *     loop), with function / file scope ends terminal and `try` blocks fail closed.
  *   - A guard line inside an `Opaque` statement (a `switch` arm the lowering cannot express) never verifies.
  *
- * Residual Heuristic (Debt): `RepoPolicyContext` carries no syntax host, so each exported call opens its own polyglot
- * index (one parse per file per call, disposed on return). Retire once the run-scoped index is threaded through the
- * policy context (ticket C61-W2-PHP-CS-CONTEXT-SYNTAX).
+ * Syntax: every file is read through the policy context's own deadline-bound syntax source (`RepoPolicyContext.syntax`,
+ * the index the whole-repo model was extracted through), so a file lowers once per owner, never per call.
  */
 import { posix } from 'node:path'
 
 import type { RepoPolicyContext } from './cam-guard-polyglot-linkage.ts'
 import { opaqueRole } from './cam-guard-role-operands.ts'
+import { syntaxFileOf } from './policy-syntax-phase.ts'
 import { walkStmts } from '../syntax/flow.ts'
-import { createPolyglotSyntaxIndex } from '../syntax/index.ts'
-import { createPolyglotLowerFn } from '../syntax/polyglot-client.ts'
 import type { Decl, Expr, ParsedSyntaxFile, Span, Stmt } from '../syntax/polyglot-ir.ts'
 import { PHP_INCLUDE_DIR, PHP_SWITCH_DISPATCH, PHP_SYNTAX_SPEC } from '../syntax/specs/php.ts'
 
@@ -95,22 +93,15 @@ const WORD_RE = /^\w+$/
 /** Query string of an operation key (`POST /p?mode=delete`), up to whitespace or a fragment. */
 const OPERATION_QUERY_RE = /\?([^\s#]*)/
 
-// ---- per-call syntax --------------------------------------------------------------------------------------------
+// ---- context syntax ---------------------------------------------------------------------------------------------
 
 type ParseFile = (rel: string, text: string) => ParsedSyntaxFile | null
 
-/** Runs `fn` over one call-scoped polyglot index (disposed on return); unparsed files read as `null` (fail closed). */
-function withPhpSyntax<T>(fn: (parse: ParseFile) => T): T {
-  const index = createPolyglotSyntaxIndex(
-    createPolyglotLowerFn({ deadlineAtMs: Number.POSITIVE_INFINITY }),
-  )
-  try {
-    return fn((rel, text) => {
-      const sf = index.syntaxOf({ rel, realpath: rel, text })
-      return sf.kind === 'parsed' ? sf : null
-    })
-  } finally {
-    index.dispose()
+/** The anchor's reader over its policy context's syntax source; unparsed files read as `null` (fail closed). */
+function parserOf(ctx: PhpAnchorCtx): ParseFile {
+  return (rel, text) => {
+    const sf = syntaxFileOf(ctx.policy.syntax, rel, text)
+    return sf.kind === 'parsed' ? sf : null
   }
 }
 
@@ -641,13 +632,48 @@ const calleesSatisfy = (
     return decls.length > 0 && decls.every(d => d.body !== null && body(d.body))
   })
 
-/** A body that always exits at its own top level (`exit` / `die` / `throw`; never a bare `return`). */
-const bodyExits = (stmts: readonly Stmt[]): boolean =>
-  stmts.some(s => s.kind !== 'return' && catchExits(s))
+/** True when some path through `s` may return, or hide control flow in an `Opaque` statement (closures excluded). */
+function mayReturn(s: Stmt): boolean {
+  switch (s.kind) {
+    case 'return':
+      return true
+    case 'opaque':
+      return !INERT_OPAQUE.has(s.grammarType)
+    case 'if':
+      return [...s.then, ...s.otherwise].some(mayReturn)
+    case 'loop':
+      return s.body.some(mayReturn)
+    case 'try':
+      return [...s.body, ...s.handlers.flat(), ...s.finalizer].some(mayReturn)
+    case 'expr':
+    case 'assign':
+    case 'throw':
+    case 'decl':
+      return false
+    default:
+      return assertNever(s)
+  }
+}
 
-/** A top-level literal redirect / deny-status `header(...)` call among `stmts`. */
+/**
+ * Path dominance: a top-level statement satisfying `hit` is reached on every path through `stmts` that does not exit
+ * the process first, i.e. no earlier statement may return or hide control flow (an earlier exit still denies).
+ */
+function dominatedBy(stmts: readonly Stmt[], hit: (s: Stmt) => boolean): boolean {
+  for (const s of stmts) {
+    if (hit(s)) return true
+    if (mayReturn(s)) return false
+  }
+  return false
+}
+
+/** A body every path of which exits (`exit` / `die` / `throw`): `if ($soft) return; exit;` never does. */
+const bodyExits = (stmts: readonly Stmt[]): boolean =>
+  dominatedBy(stmts, s => s.kind !== 'return' && catchExits(s))
+
+/** A literal redirect / deny-status `header(...)` call every path of `stmts` reaches at its top level. */
 const redirects = (stmts: readonly Stmt[]): boolean =>
-  stmts.some(s => {
+  dominatedBy(stmts, s => {
     if (s.kind !== 'expr' || !isCallTo(s.expr, new Set([HEADER_CALL]))) return false
     const v = s.expr.args[0]?.value
     const text =
@@ -773,49 +799,45 @@ function principalTraced(repo: Repo, s: PhpStructure, g: PhpGuard): boolean {
 
 /** Structural PHP principal guard verification of one anchor (see module doc). */
 export function phpStructuralAnchorHits(ctx: PhpAnchorCtx): PhpStructuralOutcome {
-  return withPhpSyntax(parse => {
-    const repo: Repo = { ctx, parse }
-    const sf = fileOf(repo, ctx.relPath)
-    if (sf === null) return { kind: 'rejected', reason: 'no_role_guard_ast' }
-    const s = structureOf(sf, ctx.source)
-    const g = guardAtLine(s, ctx.line)
-    if (!g)
-      return inOpaque(s, ctx.line)
-        ? { kind: 'rejected', reason: 'no_role_guard_ast' }
-        : { kind: 'not_structural' }
-    if (!g.literalArgs) return { kind: 'rejected', reason: 'entity_binding_guard' }
-    if (!guardDenies(repo, g) && !elseArmGuards(repo, g))
-      return { kind: 'rejected', reason: 'vacuous_guard' }
-    if (!g.dominates || !principalTraced(repo, s, g))
-      return { kind: 'rejected', reason: 'no_role_guard_ast' }
-    if (!dispatchServes(g.dispatch, ctx.operationKey))
-      return { kind: 'rejected', reason: 'operation_unbound' }
-    const role = opaqueRole(g.member)
-    if (role === undefined) return { kind: 'rejected', reason: 'no_role_guard_ast' }
-    const line = g.placed.stmt.span.startLine
-    const hit = {
-      roles: [role],
-      line,
-      pattern: g.text,
-      symbol: g.receiver ?? g.member,
-      crossFile: false,
-    }
-    return { kind: 'hits', hits: [hit] }
-  })
+  const repo: Repo = { ctx, parse: parserOf(ctx) }
+  const sf = fileOf(repo, ctx.relPath)
+  if (sf === null) return { kind: 'rejected', reason: 'no_role_guard_ast' }
+  const s = structureOf(sf, ctx.source)
+  const g = guardAtLine(s, ctx.line)
+  if (!g)
+    return inOpaque(s, ctx.line)
+      ? { kind: 'rejected', reason: 'no_role_guard_ast' }
+      : { kind: 'not_structural' }
+  if (!g.literalArgs) return { kind: 'rejected', reason: 'entity_binding_guard' }
+  if (!guardDenies(repo, g) && !elseArmGuards(repo, g))
+    return { kind: 'rejected', reason: 'vacuous_guard' }
+  if (!g.dominates || !principalTraced(repo, s, g))
+    return { kind: 'rejected', reason: 'no_role_guard_ast' }
+  if (!dispatchServes(g.dispatch, ctx.operationKey))
+    return { kind: 'rejected', reason: 'operation_unbound' }
+  const role = opaqueRole(g.member)
+  if (role === undefined) return { kind: 'rejected', reason: 'no_role_guard_ast' }
+  const line = g.placed.stmt.span.startLine
+  const hit = {
+    roles: [role],
+    line,
+    pattern: g.text,
+    symbol: g.receiver ?? g.member,
+    crossFile: false,
+  }
+  return { kind: 'hits', hits: [hit] }
 }
 
 /**
- * True when a polyglot guard at `line` of a PHP source sits in no request-parameter dispatch branch the probed
- * operation key does not select (a `mode=delete` guard never binds `mode=save`); an unparsed source or a line inside an
- * `Opaque` statement never serves.
+ * True when a polyglot guard at `line` of the anchored PHP source sits in no request-parameter dispatch branch the
+ * probed operation key does not select (a `mode=delete` guard never binds `mode=save`); an unparsed source or a line
+ * inside an `Opaque` statement never serves.
  */
-export function phpGuardLineServes(source: string, line: number, operationKey: string): boolean {
-  return withPhpSyntax(parse => {
-    const sf = parse('anchored.php', source)
-    if (sf === null) return false
-    const s = structureOf(sf, source)
-    return !inOpaque(s, line) && dispatchServes(dispatchAt(s, line), operationKey)
-  })
+export function phpGuardLineServes(ctx: PhpAnchorCtx, line: number): boolean {
+  const sf = parserOf(ctx)(ctx.relPath, ctx.source)
+  if (sf === null) return false
+  const s = structureOf(sf, ctx.source)
+  return !inOpaque(s, line) && dispatchServes(dispatchAt(s, line), ctx.operationKey)
 }
 
 function assertNever(value: never): never {

@@ -49,8 +49,7 @@ import type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-ty
 export type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
 import { alwaysExits, walkDecl, walkStmts } from '../syntax/flow.ts'
 import type { Decl, Expr, ParsedSyntaxFile, Stmt } from '../syntax/polyglot-ir.ts'
-import { createPolyglotSyntaxIndex } from '../syntax/index.ts'
-import { createPolyglotLowerFn } from '../syntax/polyglot-client.ts'
+import { policySyntaxDeadlineAtMs, policySyntaxOf, withPolicySyntaxPhase } from './policy-syntax-phase.ts' // bounded IR phases
 import { fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
 import { parseCsharpFiles } from './policy-csharp-attributes.ts' // ASP.NET `[Authorize]` / `[AllowAnonymous]` attribute grammar
 // ---- role vocabulary ------------------------------------------------------------------------------------------
@@ -303,16 +302,26 @@ const UNIT_HOST: PolicyUnitParseHost = Object.freeze({ detectGuards, normRes, op
 // ---- IR guard facts (PHP principal guards, Python inline arms) ---------------------------------------------------
 
 type IfStmt = Extract<Stmt, { kind: 'if' }>
-/** Every `if` of a parsed file: nested blocks, function / method bodies and closures (`Set`: decls may also sit in `topLevel`). */
-function ifStatements(sf: ParsedSyntaxFile): IfStmt[] {
+/**
+ * Every `if` of a parsed file: nested blocks and function / method bodies; closure bodies only with `intoClosures` (a
+ * closure's `if` guards the closure, never the handler enclosing it). `Set`: decls may also sit in `topLevel`.
+ */
+function ifStatements(sf: ParsedSyntaxFile, intoClosures: boolean): IfStmt[] {
   const out = new Set<IfStmt>()
+  const decl = (d: Decl): void => {
+    if (d.kind === 'function' && d.body) block(d.body)
+    else if (d.kind === 'type') d.members.forEach(decl)
+  }
   const block = (ss: readonly Stmt[]): void => ss.forEach(s => {
     if (s.kind === 'if') { out.add(s); block(s.then); block(s.otherwise) } else if (s.kind === 'loop') block(s.body)
     else if (s.kind === 'try') [s.body, ...s.handlers, s.finalizer].forEach(block)
+    else if (s.kind === 'decl') decl(s.decl)
   })
+  block(sf.topLevel)
+  sf.decls.forEach(decl)
+  if (!intoClosures) return [...out]
   const visit = { expr: (e: Expr) => (e.kind === 'func' ? block(e.body) : undefined),
     decl: (d: Decl) => (d.kind === 'function' && d.body ? block(d.body) : undefined) }
-  block(sf.topLevel)
   walkStmts(sf.topLevel, visit)
   for (const d of sf.decls) walkDecl(d, visit)
   return [...out]
@@ -345,7 +354,7 @@ interface IrGuardSite { readonly line: number; readonly col: number; readonly me
 /** Structural PHP principal guards `if (!<predicate>) { <exit / call> }` by header line (advisory model; host-verified elsewhere). */
 function phpPrincipalGuards(sf: ParsedSyntaxFile): Map<number, IrGuardSite[]> {
   const out = new Map<number, IrGuardSite[]>()
-  for (const s of ifStatements(sf)) {
+  for (const s of ifStatements(sf, false)) {
     const member = phpPredicateMember(s.test)
     if (!member || !s.then.some(phpLeaves)) continue
     out.set(s.span.startLine, [...(out.get(s.span.startLine) ?? []), { line: s.span.startLine, col: s.span.startCol, member }])
@@ -362,7 +371,7 @@ const phpGuardsAt = (sites: ReadonlyMap<number, readonly IrGuardSite[]>, text: s
  */
 function pyNonDenyingInlineTests(sf: ParsedSyntaxFile, text: string): Map<number, Array<readonly [number, number]>> {
   const out = new Map<number, Array<readonly [number, number]>>()
-  for (const s of ifStatements(sf)) {
+  for (const s of ifStatements(sf, true)) {
     const arm = s.then[0], t = s.test.span
     if (!arm || arm.span.startLine !== t.endLine || alwaysExits(s.then, () => false)) continue
     if (deniesOnMatch('', '', text.slice(arm.span.startOffset, arm.span.endOffset))) continue
@@ -373,17 +382,40 @@ function pyNonDenyingInlineTests(sf: ParsedSyntaxFile, text: string): Map<number
 }
 const blankSpans = (text: string, spans: readonly (readonly [number, number])[] = []): string =>
   spans.reduce((t, [a, z]) => t.slice(0, a) + ' '.repeat(Math.max(0, Math.min(z, t.length) - a)) + t.slice(Math.min(z, t.length)), text)
-/** File-scoped unit host: the line grammar plus the file's IR guard facts (none without a parsed IR). */
-function unitHostFor(text: string, sf: ParsedSyntaxFile | null): PolicyUnitParseHost {
+/** 1-based lines inside `Opaque` statements / declarations of a parsed file (no IR structure to read there). */
+function opaqueLines(sf: ParsedSyntaxFile): Set<number> {
+  const out = new Set<number>(), mark = (a: number, z: number): void => { for (let k = a; k <= z; k += 1) out.add(k) }
+  const block = (ss: readonly Stmt[]): void => ss.forEach(s => {
+    if (s.kind === 'opaque') mark(s.span.startLine, s.span.endLine)
+    else if (s.kind === 'if') { block(s.then); block(s.otherwise) } else if (s.kind === 'loop') block(s.body)
+    else if (s.kind === 'try') [s.body, ...s.handlers, s.finalizer].forEach(block)
+  })
+  const visit = { expr: (e: Expr) => (e.kind === 'func' ? block(e.body) : undefined), decl: (d: Decl) =>
+    (d.kind === 'opaque' ? mark(d.span.startLine, d.span.endLine) : d.kind === 'function' && d.body ? block(d.body) : undefined) }
+  block(sf.topLevel)
+  walkStmts(sf.topLevel, visit)
+  for (const d of sf.decls) walkDecl(d, visit)
+  return out
+}
+/** Python inline `if <cond>: <arm>` header (greedy: the arm follows the line's last `:`). */
+const PY_INLINE_IF_RE = /^\s*(?:el)?if\b.*:\s*([^\s#].*)$/
+/** A line with no IR (unparsed file, `Opaque` node) holding an inline `if` whose arm neither exits nor denies: fail closed. */
+const pyUnprovenInlineIf = (t: string): boolean => {
+  const arm = PY_INLINE_IF_RE.exec(t)?.[1]
+  return arm !== undefined && !/^(?:return|raise)\b/.test(arm) && !deniesOnMatch('', '', arm)
+}
+/** File-scoped unit host: the line grammar plus the file's IR guard facts (Python without IR fails closed per line). */
+function unitHostFor(text: string, lang: PolicyLanguage, sf: ParsedSyntaxFile | null): PolicyUnitParseHost {
   if (sf?.lang === 'php') {
     const sites = phpPrincipalGuards(sf)
     return sites.size === 0 ? UNIT_HOST : { ...UNIT_HOST,
       detectGuards: (t, lang, line, pre, post) => [...detectGuards(t, lang, line, pre, post), ...phpGuardsAt(sites, t, line)] }
   }
-  if (sf?.lang !== 'python') return UNIT_HOST
-  const blanks = pyNonDenyingInlineTests(sf, text)
-  return blanks.size === 0 ? UNIT_HOST
-    : { ...UNIT_HOST, detectGuards: (t, lang, line, pre, post) => detectGuards(blankSpans(t, blanks.get(line)), lang, line, pre, post) }
+  if (lang !== 'python') return UNIT_HOST
+  const blanks = sf ? pyNonDenyingInlineTests(sf, text) : new Map<number, Array<readonly [number, number]>>()
+  const opaque = sf ? opaqueLines(sf) : null, noIr = (line: number): boolean => opaque === null || opaque.has(line)
+  return opaque !== null && blanks.size === 0 && opaque.size === 0 ? UNIT_HOST : { ...UNIT_HOST, detectGuards: (t, l, line, pre, post) =>
+    detectGuards(noIr(line) && pyUnprovenInlineIf(t) ? '' : blankSpans(t, blanks.get(line)), l, line, pre, post) }
 }
 
 // ---- assembly ---------------------------------------------------------------------------------------------------
@@ -447,20 +479,15 @@ interface PolicyModelInput {
   readonly limits?: PolicyModelScanOverrides
   /** Optional Phase-0 Next.js Server Actions (`pageRoute` + `Next-Action` ID) to bind onto matching `'use server'` leads & premises. */
   readonly runtimeServerActions?: readonly NextServerActionBinding[]
-  /** The run's shared polyglot IR index; absent = an extraction-scoped index over the grammar worker, disposed on return. */
+  /** The run's shared polyglot IR index; absent = one bounded extraction-scoped phase (`withPolicySyntaxPhase`). */
   readonly syntax?: PolicySyntaxSource
 }
 /** Extract the whole-app policy model (rules, role premises, sibling RBAC divergence leads) from a repo root or a prebuilt index. */
 export function extractPolicyModel(input: PolicyModelInput): PolicyModel {
   if (input.syntax) return extractPolicyModelWith(input, input.syntax)
-  // No run deadline reaches this caller: every grammar call stays bounded by `POLYGLOT_PARSE_BUDGETS.callTimeoutMs`.
-  const host = createPolyglotSyntaxIndex(createPolyglotLowerFn({ deadlineAtMs: Number.POSITIVE_INFINITY }))
-  try {
-    // Index-only callers have no repo root; realpaths are then only the index's per-extraction cache keys.
-    return extractPolicyModelWith(input, { kind: 'syntax_index', host, repoRoot: input.repoRoot ?? '/' })
-  } finally {
-    host.dispose()
-  }
+  // No run deadline reaches this caller: the phase is bounded by the operator's run wall-clock budget. Index-only
+  // callers have no repo root; realpaths are then only the phase index's per-extraction cache keys.
+  return withPolicySyntaxPhase(input.repoRoot ?? '/', policySyntaxDeadlineAtMs(), s => extractPolicyModelWith(input, s))
 }
 function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSource): PolicyModel {
   const env = input.env ?? process.env, overrides = input.limits ? { overrides: input.limits } : {}
@@ -471,6 +498,7 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
       truncated: false, filesScanned: 0, syntaxCoverage: NO_SYNTAX_COVERAGE }
   }
   const syntax = policySyntaxReader(source, index.files, ext => LANG_BY_EXT[ext])
+  const routeSyntaxOf = policySyntaxOf(source) // route tables / C# attributes: same index, untallied (Java included)
   const parsed: ParsedFile[] = [], routes = new Map<string, RouteEntry<Guard>[]>()
   let truncated = index.truncated
   const trpcKeys = collectTrpcRouterKeys(index.files)
@@ -480,15 +508,19 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
     const lang = LANG_BY_EXT[f.ext]
     if (!lang || lang === 'csharp') continue // C# units come from the structural attribute scan below
     const unitFile = hasGuardWords(f.text) || isHandlerPath(f.rel) || declaresPolicyClass(f.text)
-    const sf = unitFile ? syntax.syntaxOf(f) : null, host = unitHostFor(f.text, sf) // IR guard facts of a unit file
+    const sf = unitFile ? syntax.syntaxOf(f) : null, host = unitHostFor(f.text, lang, sf) // IR guard facts of a unit file
     if (ROUTE_FILE_RE.test(f.text)) collectRoutes(f, (t, n) => host.detectGuards(t, lang, n), normRes, routes)
     if (unitFile) parsed.push(parseFile(host, f, lang, sf, trpcKeys))
   }
-  parsed.push(...parseCsharpFiles(UNIT_HOST, callArgs, index.files)) // every `.cs` file: class chain + action attributes folded per unit
+  // every `.cs` file: class chain + action attributes folded per unit
+  parsed.push(...parseCsharpFiles(UNIT_HOST, callArgs, index.files, routeSyntaxOf))
   const helperLang = (ext: string): PolicyLanguage | undefined => (LANG_BY_EXT[ext] === 'csharp' ? undefined : LANG_BY_EXT[ext])
   expandCalleeHelperFiles(index.files, parsed, privRoles,
-    f => helperLang(f.ext) && parseFile(unitHostFor(f.text, syntax.syntaxOf(f)), f, helperLang(f.ext)!, syntax.syntaxOf(f), trpcKeys))
-  applyJaxRsRoutes(UNIT_HOST, parsed, index.files)
+    f => {
+      const lang = helperLang(f.ext)
+      return lang && parseFile(unitHostFor(f.text, lang, syntax.syntaxOf(f)), f, lang, syntax.syntaxOf(f), trpcKeys)
+    })
+  applyJaxRsRoutes(UNIT_HOST, parsed, index.files, routeSyntaxOf)
   const units = parsed.flatMap(p => p.units)
   const callArgTools = { rolesInArgs, privRoles, deniesAuthz: (t: string) => DENY_SIGNAL_RE.test(t) }
   for (const [u, gs] of collectCallArgRoleGuards(index.files, units, callArgTools)) {
@@ -569,7 +601,8 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
         .filter((g, k, all) => all.findIndex(o => o.line === g.line && o.roles.join() === g.roles.join() && (o.action ?? '') === (g.action ?? '')) === k)
     }
   }
-  const goBound = applyGoRouteTable(units, index.files, (ids, a) => privRoles(rankRoles([...ids.flatMap(rolesInName), ...rolesInArgs(a)])),
+  const goBound = applyGoRouteTable(units, index.files, routeSyntaxOf,
+    (ids, a) => privRoles(rankRoles([...ids.flatMap(rolesInName), ...rolesInArgs(a)])),
     w => { const r = roleOf(w); return r !== undefined && !PRIVILEGED_ROLES.has(r) })
   for (const u of applyRailsRouteTable(units, index.files, n => privRoles(rolesInName(n)))) goBound.add(u) // Rails route-bound units
   // Rules.
