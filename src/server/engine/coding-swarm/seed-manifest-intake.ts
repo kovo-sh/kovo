@@ -14,7 +14,7 @@ import { personaAuthKinds, personaPrivileges } from '../../../domain/persona.ts'
 import type { SeedManifest as LabSeedManifest } from '../../runtime/lab/lab-seed-orchestrator.ts'
 import type { Store } from '../../store.ts'
 import {
-  countHostMarkers,
+  assertSeedManifestCanaryFree,
   projectSeedManifest,
   type SeedManifest,
   SeedManifestRefusal,
@@ -88,27 +88,10 @@ function planeSeedManifestOf(manifest: LabSeedManifest): SeedManifest {
   })
 }
 
-/** Refuses a projection that would carry a host canary marker or host-only telemetry (nothing is stamped). */
-function assertCanaryFree(manifest: SeedManifest): string {
-  const body = JSON.stringify(manifest)
-  const markers = countHostMarkers(body)
-  if (markers > 0)
-    throw new SeedManifestRefusal(
-      'SEED_MANIFEST_CANARY_LEAK',
-      `${markers} host canary marker(s) in the seed manifest intake; nothing stamped`,
-    )
-  if (body.includes('"foreignReadAtSeed"'))
-    throw new SeedManifestRefusal(
-      'SEED_MANIFEST_HOST_FIELD_LEAK',
-      'foreignReadAtSeed in the seed manifest intake; nothing stamped',
-    )
-  return body
-}
-
 /** The verified generation manifest as its canary-free plane projection; refuses before any run row is written. */
 export function projectSeedManifestIntake(manifest: LabSeedManifest): SeedManifest {
   const plane = planeSeedManifestOf(manifest)
-  assertCanaryFree(plane)
+  assertSeedManifestCanaryFree(JSON.stringify(plane), 'nothing stamped')
   return plane
 }
 
@@ -118,7 +101,7 @@ export function stampSeedManifestIntake(
   runId: string,
   plane: SeedManifest,
 ): void {
-  assertCanaryFree(plane)
+  assertSeedManifestCanaryFree(JSON.stringify(plane), 'nothing stamped')
   storage.event(
     runId,
     SEED_MANIFEST_INTAKE_EVENT,
@@ -142,6 +125,6 @@ export function readSeedManifestIntake(
     .safeParse(JSON.parse(row.detail ?? 'null') as unknown)
   if (!detail.success)
     throw new Error(`${SEED_MANIFEST_INTAKE_EVENT}: malformed seed manifest stamp for run ${runId}`)
-  assertCanaryFree(detail.data.manifest)
+  assertSeedManifestCanaryFree(JSON.stringify(detail.data.manifest), 'stamp refused')
   return detail.data.manifest
 }

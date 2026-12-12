@@ -38,13 +38,26 @@ import { type DockerRunner, type LabConfig, LabRunner } from '../src/server/lab-
 import * as labProxy from '../src/server/lab-proxy.ts'
 import * as vault from '../src/server/boundary/custody/vault.ts'
 import { parseCliArgs } from '../scripts/lib/cli-args.ts'
-import { readSeedManifest } from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
+import {
+  type LabPatchRebuildPlan,
+  readSeedManifest,
+} from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
 import { toClientProject } from '../src/server/storage/store-projects-core.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CANARY = 'kovo_tc_a1b2c3d4e5f6a7b8c9d0'
+
+// Compile-time tombstone: the patch-rebuild plan regrows no snapshot / recipe re-apply arm.
+type PatchRebuildPlanKind = LabPatchRebuildPlan['kind']
+const patchRebuildPlanKindsAreLive: [PatchRebuildPlanKind] extends [
+  'volume_clone' | 'container_swap',
+]
+  ? ['volume_clone' | 'container_swap'] extends [PatchRebuildPlanKind]
+    ? true
+    : false
+  : false = true
 
 // Compile-time tombstone: the typecheck fails if the lab config regrows a shell seed command.
 const labConfigHasNoSeedCommand: 'seedCommand' extends keyof LabConfig ? false : true = true
@@ -567,8 +580,6 @@ test('a seed-bound lab puts its primary DB on a volume by default; KOVO_LAB_DB_V
 })
 
 test('rebuildLabWithPatch has exactly one volume arm: the dead snapshot / recipe re-apply plans stay deleted', () => {
-  const source = readFileSync(join(ROOT, 'src/server/runtime/lab/lab-seed-orchestrator.ts'), 'utf8')
-  for (const dead of ['volume_snapshot', 'recipe_reapply', 'recipe_reapplied', 'volume_restored'])
-    assert.equal(source.includes(`'${dead}'`), false, `${dead} plan/outcome arm is gone`)
+  assert.equal(patchRebuildPlanKindsAreLive, true)
   assert.equal(existsSync(join(ROOT, 'src/server/runtime/lab/lab-seed-reset.ts')), false)
 })
