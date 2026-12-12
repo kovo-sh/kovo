@@ -1,7 +1,6 @@
 /**
- * Agent-facing `kovo` subcommand dispatch (c58 Wave 2c): `kovo doctor --json`, `kovo auth capture <url> --json`,
- * `kovo retest --wait --json` and `kovo agent-help`. `scripts/cli.ts` routes these here ahead of the `kovo scan`
- * parser; each prints exactly ONE redacted `kovo.agent/v1` envelope (`emitAgentEnvelope`) and its exit code is the
+ * Agent-facing `kovo` subcommand dispatch (c58 Wave 2c): `kovo doctor --json` and `kovo agent-help`. `scripts/cli.ts`
+ * routes these here ahead of the `kovo scan` parser; each prints exactly ONE redacted `kovo.agent/v1` envelope (`emitAgentEnvelope`) and its exit code is the
  * envelope's `exitCode`. A failure while binding the host ports is itself an `error` envelope, never a bare stack.
  *
  * This module is the composition root for the commands' injected ports: the container engine goes through the
@@ -17,23 +16,20 @@ import { parseArgs } from 'node:util'
 import type { AgentExitCode } from '../../../shared/agent-contract/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { readModelEnvBootstrapConfig, runtimeConfigEnv } from '../../core/config/index.ts'
-import { kovoCredentialsDir, resolveKovoDataDir } from '../../core/config/kovo-paths.ts'
+import { resolveKovoDataDir } from '../../core/config/kovo-paths.ts'
 import type { ConfigEnv } from '../../core/config/schema.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { loadGate6ProveArtifact } from '../../remediation/patch-workflow-gate6-prove.ts'
 import { runEngineArgv } from '../../runtime/lab/container-engine-runner.ts'
 import { resolveInMemoryEnvModelProfile } from '../../runtime/llm/env-model-bootstrap.ts'
 import { privateModelProfiles } from '../../runtime/llm/model-settings.ts'
 import { Store } from '../../store.ts'
 import { type AgentEnvelopeSink, emitAgentEnvelope } from './agent-envelope.ts'
-import { detectAuthCaptureDisplay, runAuthCaptureCli } from './auth-capture-cli.ts'
 import {
   createDoctorProbes,
   type DoctorFinding,
   type DoctorProbe,
   runDoctorCli,
 } from './doctor-cli.ts'
-import { runRetestCli } from './retest-cli.ts'
 
 /** Wall-clock budget for each `kovo doctor` probe (the engine `info` round trip dominates). */
 const DOCTOR_PROBE_TIMEOUT_MS = 15_000
@@ -42,8 +38,6 @@ const AGENT_SKILL_REL = 'docs/agent/SKILL.md'
 
 const AGENT_COMMANDS = Object.freeze({
   doctor: 'kovo doctor',
-  auth: 'kovo auth capture',
-  retest: 'kovo retest',
   'agent-help': 'kovo agent-help',
 } as const)
 type AgentCommand = keyof typeof AGENT_COMMANDS
@@ -176,59 +170,6 @@ async function runDoctor(
   })
 }
 
-async function runAuth(
-  argv: readonly string[],
-  io: AgentCliIo,
-  sink: AgentEnvelopeSink,
-  env: ConfigEnv,
-) {
-  return runAuthCaptureCli(argv, {
-    display: detectAuthCaptureDisplay(env, process.platform),
-    browser: {
-      // The hardened Chromium launcher is headless + egress-proxied only; a headed capture never bypasses it.
-      capture: async () => {
-        throw new Error(
-          'headed browser capture is not available from the CLI in this build; capture the persona from the ' +
-            'dashboard auth-capture flow instead',
-        )
-      },
-    },
-    credentialsDir: kovoCredentialsDir(resolveKovoDataDir(env)),
-    signal: io.signal,
-    sink,
-    now: Date.now,
-  })
-}
-
-async function runRetest(
-  argv: readonly string[],
-  io: AgentCliIo,
-  sink: AgentEnvelopeSink,
-  env: ConfigEnv,
-) {
-  const dataDir = resolveKovoDataDir(env)
-  return runRetestCli(argv, {
-    artifactOrigin: async (runId, findingId) => {
-      if (!existsSync(join(dataDir, 'kovo.sqlite'))) return null
-      const store = new Store(dataDir, { autoRecover: false })
-      try {
-        return loadGate6ProveArtifact(store, runId, findingId)?.targetOrigin ?? null
-      } finally {
-        store.close()
-      }
-    },
-    retest: async () => {
-      throw new Error(
-        'single-finding $0 retest is not exposed to the CLI in this build; run Verify Fix for the finding from ' +
-          'the dashboard',
-      )
-    },
-    signal: io.signal,
-    sink,
-    now: Date.now,
-  })
-}
-
 /** `kovo agent-help`: the canonical agent guide verbatim (markdown), or wrapped in an envelope with `--json`. */
 async function runAgentHelp(argv: readonly string[], io: AgentCliIo, sink: AgentEnvelopeSink) {
   const startedAt = Date.now()
@@ -282,10 +223,6 @@ async function runAgentCommand(
   switch (command) {
     case 'doctor':
       return (await runDoctor(argv, io, sink, env)).exitCode
-    case 'auth':
-      return (await runAuth(argv, io, sink, env)).exitCode
-    case 'retest':
-      return (await runRetest(argv, io, sink, env)).exitCode
     case 'agent-help':
       return runAgentHelp(argv, io, sink)
     default:
@@ -295,7 +232,7 @@ async function runAgentCommand(
 
 /**
  * Route `argv` to an agent-facing subcommand; `null` when `argv[0]` is not one (the caller falls through to
- * `kovo scan`). `auth` keeps its `capture` positional so the command module validates the full subcommand.
+ * `kovo scan`).
  */
 export async function dispatchAgentCli(
   argv: readonly string[],

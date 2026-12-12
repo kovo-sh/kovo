@@ -1703,14 +1703,11 @@ function envelopeOf(r: { code: number | null; stdout: string; stderr: string }) 
   return env
 }
 
-test('Check 25: unified agent CLI — doctor/auth/retest/agent-help print one envelope whose exitCode is the process exit', async t => {
+test('Check 25: unified agent CLI — doctor/agent-help print one envelope whose exitCode is the process exit', async t => {
   const engine = { engineUp: true }
-  const [up, down, auth, wait, remap, help, helpJson] = await Promise.all([
+  const [up, down, help, helpJson] = await Promise.all([
     runAgentCli(t, ['doctor', '--json'], { engineUp: true, extraEnv: { ANTHROPIC_API_KEY: FAKE_PROVIDER_KEY } }),
     runAgentCli(t, ['doctor', '--json'], { engineUp: false }),
-    runAgentCli(t, ['auth', 'capture', 'https://app.example.test/login', '--json'], engine),
-    runAgentCli(t, ['retest', '--run', 'r1', '--finding', 'f1', '--json'], engine),
-    runAgentCli(t, ['retest', '--run', 'r1', '--finding', 'f1', '--wait', '--lab-origin', 'http://127.0.0.1:9', '--json'], engine),
     runAgentCli(t, ['agent-help'], engine),
     runAgentCli(t, ['agent-help', '--json'], engine),
   ])
@@ -1732,27 +1729,17 @@ test('Check 25: unified agent CLI — doctor/auth/retest/agent-help print one en
   const missing = envelopeOf(down)
   assert.deepEqual([missing.status, missing.exitCode], ['env_missing', 4])
   assert.equal(missing.remediation.find(r => r.code === 'container_engine')?.command, 'docker info')
-  // auth capture without a display never launches a browser: needs_human (3) with the exact re-run command.
-  const capture = envelopeOf(auth)
-  assert.deepEqual([capture.status, capture.remediation[0]?.command], [
-    'needs_human',
-    'kovo auth capture https://app.example.test --json',
-  ])
-  // retest: --wait is mandatory (usage 8); a remap onto a lab origin needs the finding's prove artifact (inconclusive 7).
-  assert.equal(envelopeOf(wait).status, 'usage')
-  const remapped = envelopeOf(remap)
-  assert.deepEqual([remapped.status, (remapped.data as { reasonCode: string }).reasonCode], [
-    'inconclusive',
-    'no_prove_artifact',
-  ])
   // agent-help: the canonical guide verbatim, or wrapped in an envelope with --json.
   const skill = readFileSync(fileURLToPath(new URL('../docs/agent/SKILL.md', import.meta.url)), 'utf8')
   assert.deepEqual([help.code, help.stdout], [0, skill])
   assert.equal((envelopeOf(helpJson).data as { markdown: string }).markdown, skill)
   // The scan help advertises every agent subcommand the dispatcher routes.
   const cliHelp = formatCliHelp()
-  for (const cmd of ['kovo doctor --json', 'kovo auth capture <url> --json', 'kovo retest --run', 'kovo agent-help'])
+  for (const cmd of ['kovo doctor --json', 'kovo agent-help'])
     assert.ok(cliHelp.includes(cmd), `kovo --help lists ${cmd}`)
+  // A command with no real host port behind it is never advertised (R1: no always-throwing CLI stub).
+  for (const cmd of ['kovo auth capture', 'kovo retest'])
+    assert.equal(cliHelp.includes(cmd), false, `kovo --help does not list ${cmd}`)
 })
 
 test('Check 26: C58 legacy bans — raw container-engine spawns and retired lab symbols fail closed outside their owners', t => {

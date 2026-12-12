@@ -310,7 +310,7 @@ async function runCliSeed(argv: readonly string[]): Promise<0 | 1 | 2> {
   }
 }
 
-/** `kovo doctor | auth capture | retest --wait | agent-help`: one agent envelope; SIGINT / SIGTERM abort the command. */
+/** `kovo doctor | agent-help`: one agent envelope; SIGINT / SIGTERM abort the command. */
 async function runCliAgentCommand(argv: readonly string[]): Promise<AgentExitCode | null> {
   const operator = new AbortController()
   const abort = () => operator.abort(new Error('kovo command interrupted by the operator'))

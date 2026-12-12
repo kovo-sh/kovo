@@ -5,10 +5,9 @@
  * result shape. `null` means the record has no prove artifact (every pre-C42 record); the caller settles it
  * `inconclusive`, never `fixed`.
  *
- * c58 M6: a retest grant may carry a grant-scoped loopback `originRemap` (the restarted lab's new port). The remap must
- * be bound to the artifact's own recorded origin, else the retest is refused. A `fixed` refutation additionally needs a
- * passing control leg (the target answered at least one replayed hop): a transcript the target never answered (dead
- * lab, every hop a 5xx) is indistinguishable from an outage and settles `inconclusive`.
+ * A `fixed` refutation additionally needs a passing control leg (the target answered at least one replayed hop): a
+ * transcript the target never answered (dead lab, every hop a 5xx) is indistinguishable from an outage and settles
+ * `inconclusive`.
  */
 import { createHash } from 'node:crypto'
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
@@ -257,15 +256,6 @@ export async function retestPersistedProveArtifact(
       { origin },
     )
   }
-  const remap = params.grant.originRemap
-  if (remap && remap.logicalOrigin !== origin) {
-    params.grant.audit('denied', remap.logicalOrigin)
-    return refusal(
-      'origin_remap_unbound',
-      `Retest origin remap is bound to ${remap.logicalOrigin}, not the prove artifact origin ${origin}.`,
-      { origin, logicalOrigin: remap.logicalOrigin },
-    )
-  }
   if ((params.grant.tier ?? 1) === 0) {
     return refusal('live_retest_disabled', 'Live prove-script retest is disabled in Tier 0.', {
       origin,
@@ -308,9 +298,6 @@ export async function retestPersistedProveArtifact(
     kernelReasonCode: settled.reasonCode,
     round: settled.settled?.round ?? null,
     controlLeg,
-    originRemap: remap
-      ? { logicalOrigin: remap.logicalOrigin, physicalOrigin: remap.physicalOrigin }
-      : null,
   }
   const replay: ReplayVerificationResult = {
     verdict,
