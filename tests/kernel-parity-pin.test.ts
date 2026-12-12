@@ -247,6 +247,8 @@ interface TenancyPin {
   seq?: Readonly<Record<string, number>>
   /** C53 R3-05 review: host fact-log stamps (`TenancyCanaryExchange.factLogSeq`) per exchange id. */
   factLogSeq?: Readonly<Record<string, number>>
+  /** BH90 R3-05 review: prove-host send/done stamps (`sentOrder` / `doneOrder`) per exchange id. */
+  hostOrder?: Readonly<Record<string, readonly [number, number]>>
   /** TENANCY-HTML-PRG-CREATED-ID: broker credential fingerprints (`TenancyCanaryExchange.credentialFingerprint`) per exchange id. */
   fingerprints?: Readonly<Record<string, string>>
   /** pmr-23f69465a817 R3-05 review: a stray runtime `format` key on the victim mint record (the deleted formatted-seed trigger). */
@@ -511,6 +513,27 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-bh58-review4-fp-tenancy-json-escaped-id-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'r305-bh58-review5-fp-tenancy-json-body-content-type-swap-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'r305-bh58-review6-fp-tenancy-json-batch-superset-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  // BH90: a read-mode control is bound to the probe state (no target / owner mutation between probe and control) and
+  // the wire self-denial is bound to the probed body-addressed object.
+  'bh90-fp-tenancy-post-probe-owner-delete-before-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'bh90-fp-tenancy-wire-self-denial-off-object-body': {
+    mode: 'read', anchor: 'setup', anon: ['pre_anon_same_object', 'anon_same_object'],
+  },
+  // BH90 R3-05 review: a non-owner PRG archive voids both post-probe controls; the unauth private witness is bound too.
+  'r305-bh90-review-tenancy-post-probe-coworker-prg-archive-before-controls-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['third_same_object'],
+  },
+  'r305-bh90-review-tenancy-unauth-post-probe-owner-privatize-before-third-tenant-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_setup_denied'], controls: ['third_same_object'],
+  },
+  'r305-bh90-review2-tenancy-unauth-post-probe-workspace-lockdown-before-anon-parent-list-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_setup_denied', 'anon_parent_list'],
+  },
+  // BH90 R3-05 review 3: an owner lockdown whose 200 lands before the probe's (seq) but overlaps it (host order).
+  'r305-bh90-review3-tenancy-owner-lockdown-overlaps-probe-before-anon-control-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
+    hostOrder: { setup: [1, 2], owner_lockdown: [4, 5], prb: [3, 6], anon_same_object: [7, 8] },
+  },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
@@ -1139,7 +1162,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
     const t = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1), fl = cfg.factLogSeq?.[ex.id]
     const fp = cfg.fingerprints?.[ex.id], tf = fp === undefined ? t : { ...t, credentialFingerprint: fp }
-    return fl === undefined ? tf : { ...tf, factLogSeq: fl }
+    const ho = cfg.hostOrder?.[ex.id], th = ho === undefined ? tf : { ...tf, sentOrder: ho[0], doneOrder: ho[1] }
+    return fl === undefined ? th : { ...th, factLogSeq: fl }
   })
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
   const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
