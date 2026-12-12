@@ -51,6 +51,8 @@
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
+    "src/server/kernel/oracles/self-role-grant.ts::assessSelfGrantAuthorityPremise",
+    "src/server/kernel/oracles/self-role-grant.ts::evaluateSelfRoleGrant",
     "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
     "src/server/kernel/support/evidence-binding.ts::recordsBindDifferential",
     "src/server/kernel/support/missing-authentication.ts::assessMissingAuthenticationClaim",
@@ -462,6 +464,18 @@
       "owner": "c59-w0-k1-scoped-lattice",
       "ticket": "C59-W2-SCOPED-LATTICE-WIRING",
       "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/kernel/oracles/self-role-grant.ts::assessSelfGrantAuthorityPremise",
+      "owner": "c59-cutover",
+      "ticket": "C59-W1-SELF-ROLE-GRANT-CUTOVER-WIRING",
+      "expires": "2027-01-15"
+    },
+    {
+      "key": "src/server/kernel/oracles/self-role-grant.ts::evaluateSelfRoleGrant",
+      "owner": "c59-cutover",
+      "ticket": "C59-W1-SELF-ROLE-GRANT-CUTOVER-WIRING",
+      "expires": "2027-01-15"
     }
   ]
 }

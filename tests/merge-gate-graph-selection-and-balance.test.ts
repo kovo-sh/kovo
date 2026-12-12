@@ -399,13 +399,15 @@ test('worker-gate --shard k/K --shard-files runs exactly the coordinator-balance
     env,
   )
   assert.match(res.output, /worker-gate shard: 2\/2/)
+  assert.match(res.output, /FAST_LANE=coordinator-shard \(tests=2; lane in the merge gate log\)/)
+  assert.doesNotMatch(res.output, /forced full gate/, 'a shard never forces the full lane itself')
   const argv = readFileSync(join(repo, 'fast-argv.txt'), 'utf8')
   assert.doesNotMatch(argv, /--shard/, 'the shard never re-partitions with the checked-in seed')
   assert.match(argv, /--file tests\/a\.test\.ts --file tests\/b\.test\.ts|--files-from /)
   assert.match(res.output, /Fast-test summary \(0\.1s\): 2\/2 files passed/)
 })
 
-test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -> exact cover; docs-only stays 1 node', async t => {
+test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -> exact cover; protected -> full; docs-only stays 1 node', async t => {
   const { repo, git, put } = graphRepo(t)
   // Runnable-inventory stub (run-fast-tests.sh --check-only --json --shard 1/1): every fast test is runnable.
   const all = ['alpha', 'beta', 'delta', 'eps', 'gamma', 'kernel-spine', 'opaque'].map(
@@ -445,6 +447,26 @@ test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -
     '2/2': ['tests/alpha.test.ts', 'tests/kernel-spine.test.ts'],
   })
   assert.deepEqual(plan.expected, { '1/2': 1, '2/2': 2 })
+  assert.equal(
+    plan.lane,
+    'graph',
+    'the merged tree decides the graph lane once; shards run only its subset',
+  )
+  assert.match(plan.reason, /graph-scoped: 3\/7 fast tests/)
+
+  // A protected (config) path fails closed to the full lane: every runnable fast test is sharded.
+  put('tsconfig.json', JSON.stringify({ files: ['source.ts'], compilerOptions: {} }))
+  git('add', '-A')
+  git('commit', '-qm', 'config')
+  const full = await defaultShardedGateDeps().planShards(
+    { ...req, baseSha: git('rev-parse', 'HEAD~1'), tipSha: git('rev-parse', 'HEAD') },
+    2,
+  )
+  assert.equal(full.kind, 'planned', JSON.stringify(full))
+  if (full.kind !== 'planned') return
+  assert.deepEqual([full.lane, full.files, full.total], ['full', 7, 7])
+  assert.match(full.reason, /touches code\/config path: tsconfig\.json/)
+  assert.deepEqual(Object.values(full.lists).flat().sort(), all)
 
   put('docs/notes.md', '# notes\n')
   git('add', '-A')

@@ -182,6 +182,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   followup_xff_mismatch: true,
   foreign_activity_after_control: true,
   future_dated: true,
+  // C59-W0-K2A self_role_grant: G served a self-owned scope, not the superior's object (no grant over the gate).
+  granted_object_not_superior: true,
   graphql_null_delete_unproven: true,
   guess_not_varied: true,
   handle_commit_not_denied: true,
@@ -358,6 +360,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   probe_target_object_mismatch: true,
   probe_token_not_bypassed: true,
   probe_victim_fk_not_submitted: true,
+  // C59-W0-K2A self_role_grant: the granted read is publicly reachable (no privilege boundary was crossed).
+  public_access_veto: true,
   public_operation_veto: true,
   public_resource: true,
   public_route_or_anon_canary_leak: true,

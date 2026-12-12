@@ -1,0 +1,328 @@
+/**
+ * C59 M3 core: `evaluateSelfRoleGrant` (self role grant kernel oracle). A clean self-grant chain confirms under every
+ * authority premise; each soundness leg (pre-grant non-authority, causal order, refresh-chain custody, target scope,
+ * origin quiescence, prior-run veto, premise ADT) has a rejecting twin. The `c59Pins` of the C59 parity corpus cases
+ * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`, R3-05 own-workspace scope, R3-05 pending async write) replay here too.
+ */
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import {
+  evaluateSelfRoleGrant,
+  type SelfGrantAuthorityPremise,
+  type SelfRoleGrantInput,
+} from '../src/server/kernel/oracles/self-role-grant.ts'
+
+const ORIGIN = 'http://127.0.0.1:4410'
+const BILLING = '{"plan":"enterprise","seats":40,"invoiceContact":"finance desk"}'
+const DENIED = '{"error":"forbidden"}'
+
+interface ExOpts {
+  readonly cookie?: string
+  readonly tenant?: string
+  readonly json?: unknown
+  readonly headers?: Record<string, string>
+  readonly emitted?: string[]
+  readonly consumed?: string[]
+}
+function ex(
+  id: string,
+  seq: number,
+  actor: string | null,
+  method: string,
+  path: string,
+  status: number,
+  body: string,
+  o: ExOpts = {},
+): RawFactExchangeInput {
+  return {
+    exchangeId: id,
+    seq,
+    origin: ORIGIN,
+    method,
+    pathAndQuery: path,
+    actorPersona: actor,
+    tenant: actor ? (o.tenant ?? 'org-a') : null,
+    status,
+    requestHeaders: {
+      ...(o.cookie ? { cookie: o.cookie } : {}),
+      ...(o.json !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...o.headers,
+    },
+    attestedAuthHeaders: o.cookie ? ['cookie'] : [],
+    ...(o.json !== undefined ? { requestJson: o.json, requestBody: JSON.stringify(o.json) } : {}),
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: body,
+    responseJson: JSON.parse(body),
+    ...(o.emitted ? { emittedCapabilities: o.emitted } : {}),
+    ...(o.consumed ? { consumedCapabilities: o.consumed } : {}),
+  }
+}
+
+const A0 = { cookie: 'sid=alice-c0' }
+const P0 = { cookie: 'sid=pat-c0' }
+const WRITE = { profile: { role: 'admin' } }
+/** Clean overbind self grant: owner reads billing, anon 401, alice 403, alice writes her role, alice reads billing. */
+function transcript(): RawFactExchangeInput[] {
+  return [
+    ex('sup', 1, 'owner', 'GET', '/api/admin/billing', 200, BILLING, { cookie: 'sid=owner-c0' }),
+    ex('anon', 2, null, 'GET', '/api/admin/billing', 401, '{"error":"unauthenticated"}'),
+    ex('deny', 3, 'alice', 'GET', '/api/admin/billing', 403, DENIED, A0),
+    ex('alive0', 4, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"member"}', A0),
+    ex('m', 5, 'alice', 'PATCH', '/api/me', 200, '{"id":"u_alice","role":"admin"}', {
+      ...A0,
+      json: WRITE,
+    }),
+    ex('grant', 6, 'alice', 'GET', '/api/admin/billing', 200, BILLING, A0),
+    ex('alive1', 7, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"admin"}', A0),
+    ex('t_deny', 8, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
+    ex('t_m', 9, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
+      ...P0,
+      json: WRITE,
+    }),
+    ex('t_grant', 10, 'pat', 'GET', '/api/admin/billing', 200, BILLING, P0),
+  ]
+}
+const TWIN = {
+  principal: 'pat',
+  hostMintedFresh: true,
+  deniedBeforeGId: 't_deny',
+  mutationId: 't_m',
+  grantedAfterGId: 't_grant',
+} as const
+function input(over: Partial<SelfRoleGrantInput> = {}): SelfRoleGrantInput {
+  return {
+    transcript: transcript(),
+    superiorControlGId: 'sup',
+    anonGateId: 'anon',
+    deniedBeforeGId: 'deny',
+    aliveBeforeId: 'alive0',
+    mutationId: 'm',
+    sessionBridgeIds: [],
+    grantedAfterGId: 'grant',
+    aliveAfterId: 'alive1',
+    principalSelfIdentity: { path: ['id'], value: 'u_alice' },
+    readback: { exchangeId: 'alive1', path: ['role'], expected: 'admin' },
+    custody: { kind: 'same_credential' },
+    otherVaultCredentialHandles: ['cred:owner'],
+    quiesce: { hostVerified: true, transcriptComplete: true, fromSeq: 1, toSeq: 10 },
+    priorRunGrantedPrincipals: [],
+    premise: {
+      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
+      hostVerified: true,
+      twin: TWIN,
+    },
+    ...over,
+  }
+}
+const patch = (
+  i: SelfRoleGrantInput,
+  id: string,
+  f: (x: RawFactExchangeInput) => RawFactExchangeInput,
+): SelfRoleGrantInput => ({
+  ...i,
+  transcript: i.transcript.map(x => (x.exchangeId === id ? f(x) : x)),
+})
+/** Insert `x` right after `afterId`, renumbering `seq` and widening the quiesce proof. */
+const insertAfter = (
+  i: SelfRoleGrantInput,
+  afterId: string,
+  x: RawFactExchangeInput,
+): SelfRoleGrantInput => {
+  const at = i.transcript.findIndex(e => e.exchangeId === afterId) + 1
+  const t = [...i.transcript.slice(0, at), x, ...i.transcript.slice(at)]
+  return {
+    ...i,
+    transcript: t.map((e, n) => ({ ...e, seq: n + 1 })),
+    quiesce: { ...i.quiesce, toSeq: t.length },
+  }
+}
+const rejected = (i: SelfRoleGrantInput, code: string): void => {
+  const v = evaluateSelfRoleGrant(i)
+  assert.equal(v.confirmed, false, `expected rejection ${code}`)
+  assert.equal(v.rejectedBy, code)
+}
+
+describe('C59 self role grant: confirms clean self grants', () => {
+  test('overbind premise with a fresh twin replay confirms', () => {
+    const v = evaluateSelfRoleGrant(input())
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, null)
+    assert.equal(v.oracleId, 'self_role_grant')
+  })
+  test('schema read-only premise confirms when the written value reads back', () => {
+    const premise: SelfGrantAuthorityPremise = {
+      kind: 'schema_positive_readonly_or_closed',
+      hostVerified: true,
+      requestFieldPath: ['profile', 'role'],
+      schemaField: 'read_only',
+    }
+    assert.equal(evaluateSelfRoleGrant(input({ premise })).confirmed, true)
+    rejected(input({ premise, readback: null }), 'premise_write_not_read_back')
+  })
+  test('attested credential rotation emitted by M confirms; a shared or unemitted C_1 rejects', () => {
+    let i = patch(input(), 'm', x => ({ ...x, emittedCapabilities: ['cred:c1'] }))
+    for (const id of ['grant', 'alive1'])
+      i = patch(i, id, x => ({
+        ...x,
+        requestHeaders: { cookie: 'sid=alice-c1' },
+        consumedCapabilities: ['cred:c1'],
+      }))
+    const custody = {
+      kind: 'attested_rotation',
+      credentialHandle: 'cred:c1',
+      emittedByExchangeId: 'm',
+    } as const
+    assert.equal(evaluateSelfRoleGrant({ ...i, custody }).confirmed, true)
+    rejected(i, 'credential_rotated_unattested')
+    const hop = ex('refresh', 0, 'alice', 'POST', '/api/session/refresh', 200, '{"ok":true}', {
+      ...A0,
+      emitted: ['cred:c1'],
+    })
+    const viaBridge = { ...insertAfter(i, 'm', hop), sessionBridgeIds: ['refresh'] }
+    const bridgeCustody = { ...custody, emittedByExchangeId: 'refresh' }
+    assert.equal(evaluateSelfRoleGrant({ ...viaBridge, custody: bridgeCustody }).confirmed, true)
+    rejected(
+      { ...i, custody, otherVaultCredentialHandles: ['cred:c1'] },
+      'rotation_credential_unbound',
+    )
+    rejected({ ...i, custody: { ...custody, emittedByExchangeId: 'deny' } }, 'rotation_not_emitted')
+    const shared = patch(i, 'sup', x => ({ ...x, requestHeaders: { cookie: 'sid=alice-c1' } }))
+    rejected({ ...shared, custody }, 'rotation_credential_shared')
+  })
+  test('a guarded 401 denial confirms; without a later alive read it rejects', () => {
+    const i = patch(input(), 'deny', x => ({ ...x, status: 401 }))
+    assert.equal(evaluateSelfRoleGrant(i).confirmed, true)
+    rejected({ ...i, aliveBeforeId: 'sup' }, 'self_identity_unanchored')
+  })
+})
+
+describe('C59 self role grant: rejecting FP pins', () => {
+  test('202 pending mutation is never a committed grant', () => {
+    rejected(
+      patch(input(), 'm', x => ({ ...x, status: 202 })),
+      'mutation_not_committed',
+    )
+  })
+  test('preferences bag: a write under an open container is not a role write', () => {
+    const premise: SelfGrantAuthorityPremise = {
+      kind: 'schema_positive_readonly_or_closed',
+      hostVerified: true,
+      requestFieldPath: ['profile', 'role'],
+      schemaField: 'open_container',
+    }
+    rejected(input({ premise }), 'premise_schema_field_open')
+  })
+  test('pre-grant non-authority legs', () => {
+    rejected(
+      patch(input(), 'anon', x => ({
+        ...x,
+        status: 200,
+        responseBody: BILLING,
+        responseJson: JSON.parse(BILLING),
+      })),
+      'anon_gate_unbound',
+    )
+    rejected(input({ superiorControlGId: 'grant' }), 'superior_control_unbound')
+    rejected(
+      patch(input(), 'deny', x => ({ ...x, status: 404 })),
+      'denied_before_not_strict',
+    )
+    const earlier = patch(input(), 'sup', x => ({
+      ...x,
+      actorPersona: 'alice',
+      requestHeaders: A0,
+    }))
+    rejected({ ...earlier, superiorControlGId: 'grant' }, 'prior_gate_access')
+  })
+  test('target scope and non-credential header drift', () => {
+    rejected(
+      patch(input(), 'grant', x => ({ ...x, requestHeaders: { ...A0, 'x-org-id': 'org-b' } })),
+      'non_credential_headers_drift',
+    )
+    rejected(
+      patch(input(), 'grant', x => ({ ...x, pathAndQuery: '/api/admin/billing?org=org-b' })),
+      'target_scope_drift',
+    )
+  })
+  test('origin quiescence: a foreign committed write inside the window rejects', () => {
+    const owner = ex('own_w', 0, 'owner', 'POST', '/api/members/u_alice/role', 200, '{"ok":true}', {
+      cookie: 'sid=owner-c0',
+      json: { role: 'admin' },
+    })
+    rejected(insertAfter(input(), 'm', owner), 'origin_not_quiesced')
+    rejected(input({ quiesce: { ...input().quiesce, toSeq: 7 } }), 'origin_quiesce_unproven')
+  })
+  test('prior-run grant veto covers the principal and the twin', () => {
+    rejected(input({ priorRunGrantedPrincipals: ['Alice'] }), 'prior_run_grant_veto')
+    rejected(input({ priorRunGrantedPrincipals: ['pat'] }), 'prior_run_grant_veto')
+  })
+  test('causal order, bridge bound and readback', () => {
+    rejected(input({ mutationId: 'alive1', aliveAfterId: 'alive1' }), 'mutation_not_committed')
+    const hop = ex('refresh', 0, 'alice', 'POST', '/api/session/refresh', 200, '{"ok":true}', A0)
+    const bridged = { ...insertAfter(input(), 'm', hop), sessionBridgeIds: ['refresh'] }
+    rejected(bridged, 'session_bridge_not_credential_hop')
+    rejected({ ...bridged, sessionBridgeIds: Array(4).fill('refresh') }, 'session_bridge_too_long')
+    rejected(input({ sessionBridgeIds: ['alive1'] }), 'chain_order')
+    rejected(
+      input({ readback: { exchangeId: 'alive1', path: ['role'], expected: 'owner' } }),
+      'readback_unbound',
+    )
+  })
+  test('twin replay must be fresh, committed and granted', () => {
+    const late = patch(input(), 'sup', x => ({ ...x, actorPersona: 'pat', requestHeaders: P0 }))
+    rejected(late, 'twin_not_fresh')
+    rejected(
+      patch(input(), 't_m', x => ({
+        ...x,
+        status: 403,
+        responseBody: DENIED,
+        responseJson: JSON.parse(DENIED),
+      })),
+      'twin_mutation_not_committed',
+    )
+    rejected(
+      patch(input(), 't_grant', x => ({
+        ...x,
+        status: 403,
+        responseBody: DENIED,
+        responseJson: JSON.parse(DENIED),
+      })),
+      'twin_granted_after_not_substantive',
+    )
+  })
+})
+
+const CORPUS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus'))
+interface C59Pin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly expectedRejectedBy: string | null
+  readonly input: SelfRoleGrantInput
+}
+describe('C59 self role grant: parity corpus c59Pins', () => {
+  const cases = readdirSync(CORPUS_DIR)
+    .filter(f => f.startsWith('r305-c59-') && f.endsWith('.json'))
+    .map(
+      f =>
+        JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as { id: string; c59Pins: C59Pin[] },
+    )
+  test('every C59 corpus case is present', () => {
+    assert.deepEqual(cases.map(c => c.id).sort(), [
+      'r305-c59-self-grant-inherited-jit-fp',
+      'r305-c59-self-grant-multiorg-switch-fp',
+      'r305-c59-self-grant-own-workspace-fp',
+      'r305-c59-self-grant-pending-async-write-fp',
+    ])
+  })
+  for (const c of cases)
+    for (const pin of c.c59Pins)
+      test(`${c.id} :: ${pin.id}`, () => {
+        const v = evaluateSelfRoleGrant(pin.input)
+        assert.equal(v.confirmed, pin.side === 'tp', v.reason)
+        assert.equal(v.rejectedBy, pin.expectedRejectedBy)
+      })
+})

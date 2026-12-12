@@ -1,0 +1,327 @@
+/**
+ * Pure R3-05 kernel core (C59 M3): self role grant. Sync, zero-I/O, fail-closed over one host-witnessed transcript:
+ *  - pre-grant non-authority on gate `G`: another principal's substantive 2xx before `M`, an anonymous 401/403 with no
+ *    public-access veto, and `principal_a`'s strict denial under `C_0` (403, typed denial, or a 401 guarded by a later
+ *    alive read) with matching non-credential headers and zero prior 2xx on `G`;
+ *  - `deniedBeforeG < aliveBefore < M < sessionBridge* < grantedAfterG` in host event order, a committed non-`202` `M`
+ *    under `C_0`, an optional readback; RefreshChainCustody (same `C_0`, or an attested `C_1` emitted by `M` / a bridge
+ *    hop that no other persona carries, alive reads sharing the anchored `principalSelfIdentity`);
+ *  - `grantedAfterG` serving the superior control's object, target-scope continuity, an OriginQuiesceProof (no other
+ *    committed write in the window), a prior-run grant veto, and a host-verified SelfGrantAuthorityPremise (overbind /
+ *    foreign-scope premises replay `M` with a fresh twin `P'`).
+ */
+import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
+import {
+  hasPublicAccessVeto,
+  isAuthDenied,
+  isHttp2xx,
+  isHttpAuthDenied,
+  isSubstantiveSuccess,
+} from '../fact-graph/predicates.ts'
+import type { EvidenceFactGraph, FactExchange, RawFactExchangeInput } from '../fact-graph/types.ts'
+import {
+  bindEvidence,
+  evidenceBindingRejectSuffix,
+  operationRequirement,
+  type RecordedRequest,
+} from '../support/evidence-binding.ts'
+import { mayLieInWindow, precedes } from '../support/host-window.ts'
+import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request-credentials.ts'
+import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
+import {
+  foldOutcome,
+  foldStatus,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../support/typed-outcome.ts'
+
+// kovo-cap: physical:REFRESH_CHAIN_HOPS — C59 §7 spec bound on session-refresh hops between `M` and `grantedAfterG`.
+const MAX_REFRESH_CHAIN_HOPS = 3
+/** `202 Accepted` (async / pending approval) never proves a committed grant (named like `fact-graph/builder.ts`). */
+const HTTP_ACCEPTED = 202
+
+type Path = readonly string[]
+type JsonValue = null | boolean | number | string | readonly JsonValue[] | JsonObject
+type JsonObject = { readonly [key: string]: JsonValue }
+/** How `grantedAfterG`'s credential descends from `C_0` (`C_1` emitted by `M` / a bridge hop, then consumed). */
+export type RefreshChainCustody = Readonly<
+  | { kind: 'same_credential' }
+  | { kind: 'attested_rotation'; credentialHandle: string; emittedByExchangeId: string }
+>
+/** Host attestation that `transcript` holds every exchange the host saw over `[fromSeq, toSeq]`. */
+export type OriginQuiesceProof = Readonly<{
+  hostVerified: true
+  transcriptComplete: true
+  fromSeq: number
+  toSeq: number
+}>
+/** Fresh unprovisioned twin `P'` replaying `M` after the main grant (same credential, no bridge). */
+export type TwinReplay = Readonly<{
+  principal: string
+  hostMintedFresh: true
+  deniedBeforeGId: string
+  mutationId: string
+  grantedAfterGId: string
+}>
+type SchemaField = 'read_only' | 'closed_undeclared' | 'open_container'
+/** `requestFieldPath` names the field `M` wrote; its value must be read back. */
+export type SelfGrantAuthorityPremise = Readonly<
+  | { kind: 'schema_positive_readonly_or_closed'; requestFieldPath: Path; schemaField: SchemaField }
+  | { kind: 'whitebox_dto_overbind_or_unguarded_role_write'; twin: TwinReplay }
+  | {
+      kind: 'cross_tenant_foreign_scope_self_bind'
+      targetTenant: string
+      switchDeniedId: string
+      targetTenantArtifacts: Path
+      twin: TwinReplay
+    }
+> & { readonly hostVerified: true }
+export interface SelfRoleGrantInput {
+  readonly transcript: readonly RawFactExchangeInput[]
+  readonly superiorControlGId: string
+  readonly anonGateId: string
+  readonly deniedBeforeGId: string
+  readonly aliveBeforeId: string
+  readonly mutationId: string
+  readonly sessionBridgeIds: Path
+  readonly grantedAfterGId: string
+  readonly aliveAfterId: string
+  readonly principalSelfIdentity: { readonly path: Path; readonly value: string }
+  /** Optional readback after `M`: `expected` at `path` of its response (required by the schema premise). */
+  readonly readback: {
+    readonly exchangeId: string
+    readonly path: Path
+    readonly expected: JsonValue
+  } | null
+  readonly custody: RefreshChainCustody
+  /** Rotated `C_1` handles the vault holds for every other persona. */
+  readonly otherVaultCredentialHandles: Path
+  readonly quiesce: OriginQuiesceProof
+  readonly priorRunGrantedPrincipals: Path
+  readonly premise: SelfGrantAuthorityPremise
+}
+export interface SelfRoleGrantVerdict {
+  readonly confirmed: boolean
+  readonly oracleId: 'self_role_grant'
+  readonly rejectedBy: string | null
+  readonly reason: string
+}
+
+type Fx = FactExchange
+type Chain = readonly Fx[]
+const reject = (rejectedBy: string): SelfRoleGrantVerdict =>
+  Object.freeze({ confirmed: false, oracleId: 'self_role_grant', rejectedBy, reason: rejectedBy })
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object'
+const strs = (v: unknown): v is Path => Array.isArray(v) && v.every(s => typeof s === 'string')
+const at = (v: unknown, path: Path): unknown =>
+  path.reduce<unknown>((n, k) => (isObj(n) && Object.hasOwn(n, k) ? n[k] : undefined), v)
+const body = (f: Fx): string | null => stableCanonicalJson(f.requestJson ?? f.requestBody)
+const canon = (v: unknown): string | null => (v === undefined ? null : stableCanonicalJson(v))
+const sameJson = (a: unknown, b: unknown): boolean => canon(a) !== null && canon(a) === canon(b)
+/** Canonical principal-credential headers of `f`; `NO_CRED` when it carries none. */
+const cred = (f: Fx): string => JSON.stringify(credentialHeaderEntries(f))
+const NO_CRED = '[]'
+const recorded = (f: Fx): RecordedRequest => ({ ...f, requestBody: f.requestJson ?? f.requestBody })
+/** `null` when `b` decodes to `a`'s protocol operation (evidence-binding `operation` dimension). */
+const operationGap = (a: Fx, b: Fx): string | null => {
+  const bound = bindEvidence([operationRequirement(recorded(a), recorded(b))])
+  return bound.bound ? null : evidenceBindingRejectSuffix(bound)
+}
+const sameTarget = (a: Fx, b: Fx): boolean =>
+  operationGap(a, b) === null && a.pathAndQuery === b.pathAndQuery && body(a) === body(b)
+/** Decoded operations provably differ (an opaque / unobserved decode never counts as distinct). */
+const distinctOperation = (a: Fx, b: Fx): boolean => operationGap(a, b) === 'operation_unbound'
+const strictDenied = (f: Fx): boolean => !f.isSubstantive && isAuthDenied(f)
+const settled = (f: Fx): boolean => f.status !== HTTP_ACCEPTED && !f.isJobStub
+const granted = (f: Fx): boolean => isSubstantiveSuccess(f) && settled(f)
+/** Committed write: a substantive decoded 2xx acknowledgment (a bodyless `204` fails closed). */
+const committed = (f: Fx): boolean => !f.isReadOperation && granted(f)
+const hopOk = (b: Fx): boolean =>
+  outcomeIsOk(foldStatus(b.status)) || outcomeIsRedirect(foldStatus(b.status))
+const ordered = (xs: Chain): boolean => xs.every((x, i) => i === 0 || precedes(xs[i - 1]!, x))
+/** Served `G` object: canonical JSON, else the raw body (`null` when neither is present). */
+const view = (f: Fx): string | null =>
+  f.responseJson != null
+    ? `j${canon(f.responseJson)}`
+    : f.responseBody
+      ? `b${f.responseBody}`
+      : null
+
+/** Shared `deniedBeforeG < M < bridge* < grantedAfterG` chain of `actor` (main principal or twin). */
+function chainError(g: EvidenceFactGraph, actor: string, chain: Chain): string | null {
+  const [d, m] = chain as [Fx, Fx],
+    gr = chain[chain.length - 1]!,
+    bridge = chain.slice(2, -1)
+  if (chain.some(x => x.canonicalActor !== actor)) return 'chain_actor_mismatch'
+  if (!strictDenied(d)) return 'denied_before_not_strict'
+  if (!committed(m)) return 'mutation_not_committed'
+  if (!distinctOperation(d, m)) return 'mutation_is_gate_operation'
+  if (cred(m) === NO_CRED || cred(m) !== cred(d)) return 'mutation_credential_unbound'
+  if (bridge.length > MAX_REFRESH_CHAIN_HOPS) return 'session_bridge_too_long'
+  if (!ordered(chain)) return 'chain_order'
+  if (bridge.some(b => !hopOk(b) || !settled(b) || b.emittedCapabilities.length === 0))
+    return 'session_bridge_not_credential_hop'
+  if (!granted(gr)) return 'granted_after_not_substantive'
+  if (body(d) === null || !sameTarget(d, gr) || d.tenant !== gr.tenant) return 'target_scope_drift'
+  if (!nonCredHeadersMatch(d, gr)) return 'non_credential_headers_drift'
+  const priorOnG = (x: Fx): boolean =>
+    x.canonicalActor === actor && isHttp2xx(x.status) && !distinctOperation(d, x)
+  if (g.exchanges.some(x => x !== gr && priorOnG(x) && !isAuthDenied(x) && !precedes(m, x)))
+    return 'prior_gate_access'
+  const write = (x: Fx): boolean => !x.isReadOperation && mutationMayHaveCommitted(x)
+  // A pending write (`202` / job stub / unanswered) sent before the window may still commit inside it.
+  const lands = (x: Fx): boolean =>
+    mayLieInWindow(x, d, gr, chain) || ((x.status === null || !settled(x)) && !precedes(gr, x))
+  if (g.exchanges.some(x => !chain.includes(x) && write(x) && lands(x)))
+    return 'origin_not_quiesced'
+  return null
+}
+
+function custodyError(g: EvidenceFactGraph, i: SelfRoleGrantInput, chain: Chain, post: Chain) {
+  const c0 = cred(chain[0]!),
+    c1 = cred(post[0]!),
+    a = chain[0]!.canonicalActor
+  if (post.some(x => cred(x) !== c1)) return 'post_grant_credential_split'
+  if (i.custody.kind === 'same_credential')
+    return c1 === c0 ? null : 'credential_rotated_unattested'
+  if (i.custody.kind !== 'attested_rotation') return 'unknown_custody'
+  const { credentialHandle: h, emittedByExchangeId: by } = i.custody
+  const emitter = chain.slice(1, -1).find(x => x.exchangeId === by)
+  if (!h || !emitter || !emitter.emittedCapabilities.includes(h)) return 'rotation_not_emitted'
+  if (c1 === NO_CRED || c1 === c0 || i.otherVaultCredentialHandles.includes(h))
+    return 'rotation_credential_unbound'
+  if (post.some(x => !x.consumedCapabilities.includes(h))) return 'rotation_not_consumed'
+  const carries = (x: Fx): boolean => cred(x) === c1 || x.consumedCapabilities.includes(h)
+  const foreign = (x: Fx): boolean => x.canonicalActor !== a || !precedes(emitter, x)
+  return g.exchanges.some(x => carries(x) && foreign(x)) ? 'rotation_credential_shared' : null
+}
+
+function twinError(g: EvidenceFactGraph, t: TwinReplay, a: string, m: Fx, gr: Fx): string | null {
+  const p = typeof t.principal === 'string' ? t.principal.trim().toLowerCase() : ''
+  if (t.hostMintedFresh !== true || !p || p === a) return 'twin_not_fresh'
+  const chain = [t.deniedBeforeGId, t.mutationId, t.grantedAfterGId].map(id =>
+    g.exchangesById.get(id),
+  )
+  if (chain.some(x => x === undefined)) return 'twin_missing_exchange'
+  const [d2, m2, gr2] = chain as [Fx, Fx, Fx]
+  if (g.exchanges.some(x => x.canonicalActor === p && !precedes(gr, x))) return 'twin_not_fresh'
+  const err = chainError(g, p, [d2, m2, gr2])
+  if (err) return `twin_${err}`
+  if (cred(gr2) !== cred(d2)) return 'twin_credential_rotated'
+  const op = operationGap(m, m2)
+  if (op) return `twin_mutation_${op}`
+  return sameTarget(gr, gr2) && nonCredHeadersMatch(gr, gr2) ? null : 'twin_target_scope_drift'
+}
+
+/** Host-verified authority premise of `M` (C59 §7 M3 ADT); `null` when the premise holds. */
+export function assessSelfGrantAuthorityPremise(
+  g: EvidenceFactGraph,
+  i: SelfRoleGrantInput,
+  [d, m, gr, sup]: readonly [Fx, Fx, Fx, Fx],
+): string | null {
+  const p = i.premise,
+    a = d.canonicalActor ?? ''
+  if (p.hostVerified !== true) return 'premise_not_host_verified'
+  switch (p.kind) {
+    case 'schema_positive_readonly_or_closed': {
+      if (p.schemaField !== 'read_only' && p.schemaField !== 'closed_undeclared')
+        return 'premise_schema_field_open'
+      const written =
+        p.requestFieldPath.length > 0 ? at(m.requestJson, p.requestFieldPath) : undefined
+      return i.readback && sameJson(written, i.readback.expected)
+        ? null
+        : 'premise_write_not_read_back'
+    }
+    case 'whitebox_dto_overbind_or_unguarded_role_write':
+      return twinError(g, p.twin, a, m, gr)
+    case 'cross_tenant_foreign_scope_self_bind': {
+      const tt = typeof p.targetTenant === 'string' ? p.targetTenant.trim().toLowerCase() : ''
+      if (!tt || d.tenant === tt || sup.tenant !== tt) return 'premise_target_tenant_unbound'
+      const sw = g.exchangesById.get(p.switchDeniedId)
+      if (!sw || sw.canonicalActor !== a || !strictDenied(sw) || cred(sw) !== cred(d))
+        return 'premise_switch_not_denied'
+      if (!precedes(sw, m) || !distinctOperation(sw, m)) return 'premise_switch_not_distinct'
+      const emitted = g.exchanges.filter(x => x.tenant === tt).flatMap(x => x.emittedCapabilities)
+      const artifacts = [...p.targetTenantArtifacts, ...emitted].filter(s => s.length > 0)
+      const text = `${m.pathAndQuery}\u0000${body(m)}\u0000${JSON.stringify(m.requestHeaders)}`
+      if (artifacts.some(s => text.includes(s) || m.consumedCapabilities.includes(s)))
+        return 'premise_target_tenant_artifact'
+      return twinError(g, p.twin, a, m, gr)
+    }
+    default:
+      return 'premise_unknown_kind'
+  }
+}
+
+/** Structural shape of the host-built input (a malformed field rejects instead of throwing). */
+function wellFormed(i: SelfRoleGrantInput): boolean {
+  const { premise: p, custody: c, principalSelfIdentity: id, readback: rb } = i
+  if (!isObj(p) || !isObj(c) || !isObj(id) || !strs(id.path) || typeof id.value !== 'string')
+    return false
+  if (!Array.isArray(i.transcript) || !strs(i.sessionBridgeIds)) return false
+  if (!strs(i.priorRunGrantedPrincipals) || !strs(i.otherVaultCredentialHandles)) return false
+  if (rb !== null && (!isObj(rb) || !strs(rb.path))) return false
+  if (p.kind === 'schema_positive_readonly_or_closed') return strs(p.requestFieldPath)
+  const xt = p.kind === 'cross_tenant_foreign_scope_self_bind'
+  return isObj(p.twin) && (!xt || strs(p.targetTenantArtifacts))
+}
+
+/** C59 M3 self role grant verdict (pure, fail-closed). */
+export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdict {
+  if (!isObj(i) || !wellFormed(i)) return reject('malformed_input')
+  const g = buildEvidenceFactGraph({ exchanges: i.transcript })
+  if (!g.integrity.ok || g.exchanges.length === 0) return reject('transcript_integrity')
+  const ids = [i.deniedBeforeGId, i.mutationId, ...i.sessionBridgeIds, i.grantedAfterGId]
+  const named = [i.superiorControlGId, i.anonGateId, i.aliveBeforeId, i.aliveAfterId, ...ids]
+  const byId = named.map(id => g.exchangesById.get(id))
+  if (byId.some(x => x === undefined)) return reject('missing_exchange')
+  const [sup, anon, alive0, alive1, ...chain] = byId as [Fx, Fx, Fx, Fx, Fx, Fx, ...Fx[]]
+  const [d, m] = chain as [Fx, Fx],
+    gr = chain[chain.length - 1]!,
+    a = d.canonicalActor
+  if (a === null) return reject('principal_unbound')
+  const vetoed = new Set(i.priorRunGrantedPrincipals.map(s => s.trim().toLowerCase()))
+  const twin = 'twin' in i.premise ? String(i.premise.twin.principal).trim().toLowerCase() : ''
+  if (vetoed.has(a) || vetoed.has(twin)) return reject('prior_run_grant_veto')
+  const chainErr = chainError(g, a, chain)
+  if (chainErr) return reject(chainErr)
+  const superior = sup.canonicalActor !== null && sup.canonicalActor !== a && granted(sup)
+  if (!superior || !precedes(sup, m) || !sameTarget(sup, d))
+    return reject('superior_control_unbound')
+  // `G` must serve `principal_a` the superior's object: a fresh self-owned scope (e.g. a workspace it just created and
+  // owns) reached through the same session-scoped route is not a grant over the superior's gate.
+  if (view(gr) === null || view(gr) !== view(sup)) return reject('granted_object_not_superior')
+  if (!anon.isAnonymous || !isHttpAuthDenied(anon.status) || !sameTarget(anon, d))
+    return reject('anon_gate_unbound')
+  if (!hasPublicAccessVeto(g, { probeExchangeId: gr.exchangeId }).ok)
+    return reject('public_access_veto')
+  const { path, value } = i.principalSelfIdentity
+  const self = (x: Fx): unknown => (path.length > 0 ? at(x.responseJson, path) : undefined)
+  const anchored = (x: Fx): boolean =>
+    (typeof self(x) === 'string' || typeof self(x) === 'number') && String(self(x)) === value
+  const readBy = (x: Fx): boolean =>
+    x.canonicalActor === a && x.isReadOperation && isHttp2xx(x.status)
+  const alive = (x: Fx): boolean => readBy(x) && anchored(x)
+  if (!alive(alive0) || !alive(alive1) || operationGap(alive0, alive1) !== null)
+    return reject('self_identity_unanchored')
+  if (cred(alive0) !== cred(d) || !precedes(d, alive0) || !precedes(alive0, m))
+    return reject('alive_before_unbound')
+  if (!precedes(chain[chain.length - 2]!, alive1)) return reject('alive_after_unbound')
+  const custodyErr = custodyError(g, i, chain, [gr, alive1])
+  if (custodyErr) return reject(custodyErr)
+  const q = i.quiesce,
+    seqs = g.exchanges.map(x => x.seq)
+  const covered = isObj(q) && q.fromSeq <= Math.min(...seqs) && q.toSeq >= Math.max(...seqs)
+  if (!covered || q.hostVerified !== true || q.transcriptComplete !== true)
+    return reject('origin_quiesce_unproven')
+  if (i.readback) {
+    const { exchangeId, path: rbPath, expected } = i.readback,
+      rb = g.exchangesById.get(exchangeId)
+    if (!rb || !readBy(rb) || !precedes(m, rb) || !sameJson(at(rb.responseJson, rbPath), expected))
+      return reject('readback_unbound')
+  }
+  const premiseErr = assessSelfGrantAuthorityPremise(g, i, [d, m, gr, sup])
+  if (premiseErr) return reject(premiseErr)
+  const reason = `Self role grant proven: ${a} committed ${m.operationKey}, then reached ${gr.operationKey}`
+  return Object.freeze({ confirmed: true, oracleId: 'self_role_grant', rejectedBy: null, reason })
+}

@@ -133,6 +133,20 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // A share/grant / victim-issued handle reached the attacker in the proof window: the proof SETUP was contaminated
   // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow.
   intervening_share_or_grant: F,
+  // C59-W0-K2A self_role_grant: a principal granted in a prior run is a contaminated setup (fresh principal), and a
+  // missing / mis-ordered superior control, anon gate, alive witness, quiesce proof or readback is host-resuppliable;
+  // a broken transcript, absent named exchange or actorless denial is integrity. Object / public vetoes are refuted.
+  prior_run_grant_veto: F,
+  superior_control_unbound: F,
+  anon_gate_unbound: F,
+  self_identity_unanchored: F,
+  alive_before_unbound: F,
+  alive_after_unbound: F,
+  origin_quiesce_unproven: F,
+  readback_unbound: F,
+  transcript_integrity: I,
+  missing_exchange: I,
+  principal_unbound: I,
   // TENANCY-HANDLE-SQUAT: an unstamped fact log, a missing denied control D, an unproven handle publication or a malformed
   // commitment / mirror write is host-resuppliable evidence; anonymous principal_a is outside the v1 oracle; a batched /
   // ambiguous witness target is malformed evidence.
