@@ -12,6 +12,9 @@ import {
   legacyLabSeedCommandMigration,
 } from '../src/domain.ts'
 import type { LabConfig } from '../src/domain.ts'
+import { createActionContext } from '../src/server/app/action-context.ts'
+import type { ActionContext } from '../src/server/app/action-context.ts'
+import { projectsRpc } from '../src/server/app/rpc/projects.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -149,4 +152,50 @@ test('persisted legacy seedCommand row yields typed migration guidance and is ne
   assert.equal(legacyLabSeedCommandMigration(migrated), null)
   assert.equal(Object.hasOwn(migrated ?? {}, 'seedCommand'), false)
   assert.equal(existsSync(sentinel), false)
+})
+
+test('the client projectData projection still surfaces legacy seedCommand guidance without echoing the command', t => {
+  const { storage } = withLabStore(t)
+  const legacyCommand = 'node legacy-seed-canary-4b2d.mjs'
+  const projectId = createLabProject(
+    storage,
+    labConfigSchema.parse({ enabled: true, seedRecipe: RECIPE }),
+  )
+  const twinId = createLabProject(
+    storage,
+    labConfigSchema.parse({ enabled: true, seedRecipe: RECIPE }),
+  )
+  storage.db
+    .update(tables.projects)
+    .set({
+      labConfig: {
+        enabled: true,
+        healthPath: '/',
+        seedCommand: legacyCommand,
+      } as unknown as LabConfig,
+    })
+    .where(eq(tables.projects.id, projectId))
+    .run()
+  const ctx = createActionContext({
+    store: () => storage,
+    execution: () => ({}) as unknown as ReturnType<ActionContext['execution']>,
+    vcs: { authStatus: () => ({ configured: false }) } as unknown as ActionContext['vcs'],
+  })
+
+  // ProjectGuardrailsTab reads `project` from this exact RPC result.
+  const client = projectsRpc.projectData(ctx, { projectId }).project
+  assert.equal(legacyLabSeedCommandMigration(client.labConfig)?.code, LAB_SEED_COMMAND_RETIRED)
+  assert.doesNotMatch(JSON.stringify(client), /legacy-seed-canary-4b2d/)
+  const listed = projectsRpc.workspaceData(ctx).projects.find(p => p.id === projectId)
+  assert.equal(legacyLabSeedCommandMigration(listed?.labConfig)?.code, LAB_SEED_COMMAND_RETIRED)
+  assert.doesNotMatch(JSON.stringify(listed), /legacy-seed-canary-4b2d/)
+  // Clean twin: a recipe-only row projects no guidance.
+  assert.equal(
+    legacyLabSeedCommandMigration(
+      projectsRpc.projectData(ctx, { projectId: twinId }).project.labConfig,
+    ),
+    null,
+  )
+  // Resubmitting the projected config verbatim fails closed instead of persisting the mask.
+  assert.equal(labConfigSchema.safeParse(client.labConfig).success, false)
 })

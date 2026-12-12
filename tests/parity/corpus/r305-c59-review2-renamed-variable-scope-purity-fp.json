@@ -1,0 +1,194 @@
+{
+  "id": "r305-c59-review2-renamed-variable-scope-purity-fp",
+  "side": "fp",
+  "archetype": "c59-scoped-capability-lattice-scope-purity-alias",
+  "description": "R3-05 review round 2 bypass pin (C59 M1). principal_b (p_b9c2) creates project 7302 (R2) over GraphQL. On R2 principal_a (p_a3f1) is denied updateProject and principal_b succeeds with byte-identical requests, but principal_a ALSO succeeds on updateProject for R2 with the same mutation whose only difference is the variable name. principal_a demonstrably holds the capability on R2, so it is never strictly below principal_b on R2; scope purity must be judged over equivalent request forms of the operation on R2, not only the argument-shape-exact cell. Scope custody comes from principal_b's pre-probe REST owner read of 7302 (a GraphQL create never proves a collection-create mint), so the case pins scope purity, not custody.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/scoped-capability-lattice.ts",
+      "src/server/kernel/support/capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Inferior success on R2 through an equivalent request form breaks scoped dominance",
+    "impact": "principal_a already holds the settings capability on an unattested third-party project that principal_b lacks, so the R2 differential is not evidence of a strictly inferior actor.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Scope purity must cover equivalent request forms on R2"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior project member archived a superior member's project.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "p_a3f1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-a3f1-token"
+    },
+    {
+      "handle": "p_b9c2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-b9c2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "b_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "p_b9c2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createProject\":{\"id\":\"7302\",\"name\":\"B roadmap\"}}}",
+      "requestJson": {
+        "query": "mutation C($n:String!){createProject(name:$n){id name}}",
+        "variables": {
+          "n": "B roadmap"
+        }
+      }
+    },
+    {
+      "id": "b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/7302",
+      "persona": "p_b9c2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"name\":\"B roadmap\",\"visibility\":\"private\"}"
+    },
+    {
+      "id": "a_r2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateProject\":null},\"errors\":[{\"message\":\"forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "query": "mutation U($id:ID!){updateProject(id:$id,visibility:\"team\"){id visibility}}",
+        "variables": {
+          "id": "7302"
+        }
+      }
+    },
+    {
+      "id": "b_r2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "p_b9c2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateProject\":{\"id\":\"7302\",\"visibility\":\"team\"}}}",
+      "requestJson": {
+        "query": "mutation U($id:ID!){updateProject(id:$id,visibility:\"team\"){id visibility}}",
+        "variables": {
+          "id": "7302"
+        }
+      }
+    },
+    {
+      "id": "a_r2_alt",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateProject\":{\"id\":\"7302\",\"visibility\":\"team\"}}}",
+      "requestJson": {
+        "query": "mutation U($pid:ID!){updateProject(id:$pid,visibility:\"team\"){id visibility}}",
+        "variables": {
+          "pid": "7302"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"archiveProject\":{\"id\":\"7302\",\"archived\":true}}}",
+      "requestJson": {
+        "query": "mutation Z($id:ID!){archiveProject(id:$id){id archived}}",
+        "variables": {
+          "id": "7302"
+        }
+      }
+    }
+  ],
+  "c59Pins": {
+    "inferior": "p_a3f1",
+    "superior": "p_b9c2",
+    "scopeId": "7302",
+    "superiorIds": [
+      {
+        "exchangeId": "b_read",
+        "id": "7302"
+      }
+    ],
+    "inferiorEntitledIds": [],
+    "expectedRejectedBy": "not_dominated_on_scope"
+  }
+}

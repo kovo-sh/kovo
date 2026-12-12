@@ -28,11 +28,14 @@ import {
 } from './kernel/oracles/effect-typing.ts'
 import { boundedContains } from './kernel/oracles/tenancy-visibility.ts'
 import { protocolOperationsAgree } from './kernel/invariants/victim-setup-idor.ts'
+import { sameEntryOperation, sameRecordOperation } from './kernel/support/observed-operation.ts'
 import { nextActionHeadersAgree } from './core/http/next-flight.ts'
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import {
   allHeaderStrings,
+  balanceSnapshotSums,
   credHeaderPairs,
+  differentialReadings,
   evaluateOriginParity,
   normalizeExchangeOrigin,
   originsAgree,
@@ -1166,7 +1169,7 @@ type ReqView = Pick<
 const reqOf = ({ requestHeaders: h, pathAndQuery: p, route, ...r }: ReqView) =>
   decodeProtocolRequest({ ...r, path: p ?? route ?? '/', headers: h ?? {}, body: r.requestBody })
 const opMismatch = (c: HRec, v: HRec, a = reqOf(c), b = reqOf(v)): boolean =>
-  !protocolOperationsAgree(a, b) || (!isDenied(c.status) && a.opId !== b.opId)
+  !(sameRecordOperation(c, v) && (isDenied(c.status) || a.opId === b.opId)) // BH87: one observed operation
 /** BH56: same method, concrete target (path + query) and decoded operation (`a` is the baseline arm). */
 const sameRequest = (a: HRec, b: HRec): boolean =>
   normKey(a.method) === normKey(b.method) &&
@@ -1443,7 +1446,7 @@ function wireControlError(input: WireFramingCacheDifferentialInput): string | nu
   return isOk(c.status) ? null : 'invalid_clean_control_status'
 }
 function wireBindingError(input: WireFramingCacheDifferentialInput): string | null {
-  const { control: c, variant: v, prime: p } = input
+  const { control: c, variant: v, prime: p, property: k } = input
   if (c.id === v.id || (p && (p.id === c.id || p.id === v.id)))
     return 'wire_differential_reuses_exchange_id'
   const wOrigErr = originErr(c, v) ?? (p ? originErr(p, v) : null)
@@ -1453,9 +1456,9 @@ function wireBindingError(input: WireFramingCacheDifferentialInput): string | nu
     vAct = normKey(v.actorId)
   if (input.bindRequest && cAct !== vAct && (cAct || vAct))
     return 'control_and_variant_actor_mismatch'
-  const pn = input.property === 'path_normalization'
+  const pn = k === 'path_normalization' // BH87: each parser reading is the control's operation
   if (
-    (!pn && (routeMismatch(c, v) || opMismatch(c, v))) ||
+    (!pn && (routeMismatch(c, v) || differentialReadings(k, v).some(r => opMismatch(c, r)))) ||
     ((pn || input.bindRequest) && concreteTarget(c) !== concreteTarget(v))
   )
     return 'control_and_variant_route_mismatch'
@@ -1962,6 +1965,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
         isChronoBefore(cr, c) &&
         isChronoBefore(c, term) &&
         entryFam(c) === tFam &&
+        sameEntryOperation(c, term) && // BH87: a denial of the terminal's own decoded operation
         (normKey(c.entityId) === cid || idSegsOf(c).includes(cid)),
     )
     if (!deniedAfter) return SELF_OWNED_LIFECYCLE_ERR
@@ -2241,14 +2245,14 @@ function selectAblationControls<T extends GuardChronoEntry>(
     .filter(c => {
       if (!pred(c) || !isCleanDeniedControl(c, all, eid)) return false
       if (
-        c.step.method.toUpperCase() !== toEx.step.method.toUpperCase() ||
-        !originsCompat(c.origin, toEx.origin)
-      )
-        return false
-      if (
-        h.canonicalNonAuthQuery(stepPq(c)) !== toQ ||
-        !isChronoBefore(c, mutEx) ||
-        h.normRouteFam(stepRt(c), c.entityId ?? eid) !== toFam
+        !(
+          c.step.method.toUpperCase() === toEx.step.method.toUpperCase() &&
+          originsCompat(c.origin, toEx.origin) &&
+          h.canonicalNonAuthQuery(stepPq(c)) === toQ &&
+          isChronoBefore(c, mutEx) &&
+          h.normRouteFam(stepRt(c), c.entityId ?? eid) === toFam &&
+          sameEntryOperation(c, toEx) // BH87: the ablation is the read's decoded operation
+        )
       )
         return false
       const cRaw = guardActorOf(c)
@@ -2345,7 +2349,8 @@ export function findPreMutationDeniedControl<T extends GuardChronoEntry>(
                 isOk(m.step.status) &&
                 isChronoBefore(c, m) &&
                 isChronoBefore(m, c2) &&
-                params.normRouteFam(stepRt(m), m.entityId ?? eid) === mutFam,
+                params.normRouteFam(stepRt(m), m.entityId ?? eid) === mutFam &&
+                sameEntryOperation(m, mutEx), // BH87: an intervening write of the mutation's operation
             ),
           )),
     )[0] ?? null
@@ -2693,12 +2698,14 @@ function isStaleGenSplit(
 ): boolean {
   const { primaryDeniedCheck: prim, secondarySuccess: sec, preRevocationBaseline: base } = input
   if (
-    !actor ||
-    !base ||
-    !pRt ||
-    !sRt ||
-    pRt !== sRt ||
-    normKey(prim.method) !== normKey(sec.method)
+    !(
+      actor &&
+      base &&
+      pRt &&
+      pRt === sRt &&
+      normKey(prim.method) === normKey(sec.method) &&
+      sameRecordOperation(prim, sec) // BH87: the denied operation is the accepted one
+    )
   )
     return false
   const pCred = credHeaderPairs(prim),
@@ -2894,17 +2901,6 @@ export type EconomicConservationInput =
   | UnderpaidFulfillmentInput
   | IneligibleDiscountInput
   | QuantityConservationInput
-function sumFiniteMap(map: Readonly<Record<string, number>> | null | undefined): number | null {
-  if (!isObj(map)) return null
-  const es = Object.entries(map)
-  if (es.length === 0) return null
-  let sum = 0
-  for (const [k, v] of es) {
-    if (PROTO_KEY_RE.test(k) || !Number.isFinite(v)) return null
-    sum += v
-  }
-  return sum
-}
 type EconOps = {
   before: number
   after: number
@@ -2941,11 +2937,11 @@ function economicOperands(input: EconomicConservationInput): EconOps | string {
     )
   }
   if (input.equation === 'balance_minting') {
-    const bSum = sumFiniteMap(input.balancesBefore),
-      aSum = sumFiniteMap(input.balancesAfter)
+    const sums = balanceSnapshotSums(input.balancesBefore, input.balancesAfter) // BH87: one account set
+    if (typeof sums === 'string') return sums
+    const [bSum, aSum] = sums
     const dep = input.authorizedDeposits,
       wd = input.authorizedWithdrawals ?? 0
-    if (bSum === null || aSum === null) return 'invalid_balance_snapshot'
     if (!allPos(dep, wd)) return 'invalid_deposit_or_withdrawal'
     return econOp(
       bSum,

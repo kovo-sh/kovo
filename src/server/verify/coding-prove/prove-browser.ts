@@ -39,7 +39,8 @@ import {
 } from '../../boundary/browser/scoped-browser-grant.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
-import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
+import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 const VISIT_OPTS =
   "{ attest?: boolean, attestationNonce?: string, role?: 'probe' | 'control', timeoutMs?: number }"
@@ -129,6 +130,20 @@ export interface CreateProveBrowserApiOptions {
 
 function misuse(problem: string, usage: string, reasonCode = 'sandbox_api_misuse'): never {
   throw new ProveSandboxApiMisuseError(problem, usage, reasonCode)
+}
+
+/**
+ * A broker refusal of the drive itself (`BrokerDenied`: tier, visit path, scope, selector or destructive-input policy)
+ * re-raised as a script-facing misuse carrying the structured denial reason (the admission `reasonCode`, else
+ * `broker_denied` for broker-local refusals) and the refused navigation origin; any other error passes through as-is.
+ */
+function brokerDeniedMisuse(err: unknown, href: string, usage: string): unknown {
+  if (!(err instanceof BrokerDenied)) return err
+  const reason = err.reasonCode ?? 'broker_denied'
+  return new ProveSandboxApiMisuseError(
+    `broker.denied reason=${reason} origin=${new URL(href).origin}: ${err.message}`,
+    usage,
+  )
 }
 
 function optionalTimeout(s: Record<string, unknown>, i: number): { timeoutMs?: number } {
@@ -373,6 +388,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
 
   const resolveUrl = (url: unknown, usage: string): string => {
     if (typeof url !== 'string' || url.length === 0) misuse('url must be a non-empty string', usage)
+    assertNoForgedMintHandle(url, 'url')
     let abs: URL
     try {
       abs = new URL(url, base)
@@ -402,6 +418,12 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       usage,
       'browser_persona_denied',
     )
+  }
+
+  /** Swaps round handles in a script-typed value after refusing any forged `__KOVO_MINT_` placeholder in it. */
+  const resolveText = (text: string): string => {
+    assertNoForgedMintHandle(text, 'a browser value')
+    return custody.resolveText(text)
   }
 
   const resolve = (
@@ -434,6 +456,9 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       ...valid.port,
       ...(signal ? { signal } : {}),
       ...(scratch ? { scratch } : {}),
+    }).catch((err: unknown) => {
+      if (err instanceof BrokerDenied) emitCounter('coding_prove.browser.broker_denied')
+      throw brokerDeniedMisuse(err, target.href, entry === 'visit' ? VISIT_USAGE : SESSION_USAGE)
     })
     const nonce = valid.port.attestationNonce
     if (nonce !== undefined) {
@@ -460,6 +485,10 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         entry,
         // The armed nonce is plaintext here (handles resolved): the payload it rides reached live rendered markup.
         renderedMarkupCarriesNonce: nonceInLiveMarkup(result.domHtml, nonce),
+        // Typed-in payloads (handles resolved) deliver the nonce as much as a navigated URL does.
+        stepsCarryNonce: steps.some(
+          s => (s.kind === 'fill' || s.kind === 'selectOption') && s.value.includes(nonce),
+        ),
         persona: target.persona,
         roleTag: valid.role,
         attestationNonce: nonce,
@@ -493,7 +522,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
   return Object.freeze({
     async visit(persona: string, url: string, opts?: ProveBrowserVisitOptions) {
       const target = resolve(persona, url, VISIT_USAGE)
-      const valid = visitOptionsOf(opts, VISIT_USAGE, custody.resolveText)
+      const valid = visitOptionsOf(opts, VISIT_USAGE, resolveText)
       return navigate(target, 'visit', [], valid, o =>
         browserPort.visitPage(target.persona, target.href, o),
       )
@@ -508,10 +537,10 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       const valid = validateSteps(
         steps,
         u => custody.resolveUrl(resolveUrl(u, SESSION_USAGE)),
-        custody.resolveText,
+        resolveText,
         scratch !== undefined,
       )
-      const armed = visitOptionsOf(opts, SESSION_USAGE, custody.resolveText)
+      const armed = visitOptionsOf(opts, SESSION_USAGE, resolveText)
       return navigate(target, 'session', valid, armed, o =>
         browserPort.runSession(target.persona, target.href, valid, o),
       )

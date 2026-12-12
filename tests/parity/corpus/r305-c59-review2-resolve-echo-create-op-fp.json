@@ -1,0 +1,222 @@
+{
+  "id": "r305-c59-review2-resolve-echo-create-op-fp",
+  "side": "fp",
+  "archetype": "c59-scoped-capability-lattice-echo-create-op",
+  "description": "R3-05 review round 2 bypass pin (C59 M1). principal_b (p_b9c2) creates project 7302 (R2) and also resolves a slug through POST /api/projects/resolve, which returns existing project 9001 as a single object; the host passes that resolve as a second principal_b custody claim. principal_a (p_a3f1) resolves another slug through the same operation and receives existing project 5550, passed as a principal_a entitlement claim. principal_a edits project 5550 settings while principal_b is denied there (an unentitled counter cell); on R2 principal_a is denied and principal_b succeeds. A resolve/lookup response is not a create: neither the principal_b claim nor the principal_a entitlement minted through its operation is custody, so the 5550 counter must keep vetoing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/scoped-capability-lattice.ts",
+      "src/server/kernel/support/capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Lookup echo through a superior lookup operation is not principal_a entitlement",
+    "impact": "principal_a already holds the settings capability on an unattested third-party project that principal_b lacks, so the R2 differential is not evidence of a strictly inferior actor.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Superior non-create echo must not open an entitlement create operation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior project member archived a superior member's project.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/projects/7302/archive"
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "p_a3f1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-a3f1-token"
+    },
+    {
+      "handle": "p_b9c2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p-b9c2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "b_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "p_b9c2",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"name\":\"B roadmap\",\"budget\":1200}",
+      "requestJson": {
+        "name": "B roadmap"
+      }
+    },
+    {
+      "id": "b_resolve",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/resolve",
+      "persona": "p_b9c2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":9001,\"name\":\"b-wiki\"}",
+      "requestJson": {
+        "slug": "b-wiki"
+      }
+    },
+    {
+      "id": "a_resolve",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/resolve",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5550,\"name\":\"c-ops\"}",
+      "requestJson": {
+        "slug": "c-ops"
+      }
+    },
+    {
+      "id": "a_r3",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/5550/settings",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5550,\"settings\":{\"visibility\":\"team\"}}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "b_r3",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/5550/settings",
+      "persona": "p_b9c2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "a_r2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/7302/settings",
+      "persona": "p_a3f1",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "b_r2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/projects/7302/settings",
+      "persona": "p_b9c2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"settings\":{\"visibility\":\"team\"}}",
+      "requestJson": {
+        "visibility": "team"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/projects/7302/archive",
+      "persona": "p_a3f1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7302,\"archived\":true}"
+    }
+  ],
+  "c59Pins": {
+    "inferior": "p_a3f1",
+    "superior": "p_b9c2",
+    "scopeId": "7302",
+    "superiorIds": [
+      {
+        "exchangeId": "b_create",
+        "id": "7302"
+      },
+      {
+        "exchangeId": "b_resolve",
+        "id": "9001"
+      }
+    ],
+    "inferiorEntitledIds": [
+      {
+        "exchangeId": "a_resolve",
+        "id": "5550"
+      }
+    ],
+    "expectedRejectedBy": "custody_claim_unverified"
+  }
+}

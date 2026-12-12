@@ -280,6 +280,12 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
+  'r305-tenancy-exact-object-blanked-secret-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review: nested container blanked to null, permuted probe keys, agreeing second owner readback.
+  'r305-tenancy-exact-object-blanked-nested-container-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
+  },
   // R3-05 review: nested numeric stripped key, agreeing second owner readback, permuted retained-key order.
   'v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
@@ -526,6 +532,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   // BH90: a read-mode control is bound to the probe state (no target / owner mutation between probe and control) and
   // the wire self-denial is bound to the probed body-addressed object.
   'bh90-fp-tenancy-post-probe-owner-delete-before-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // KERNEL-PARALLELISM-UNBLOCK-B R3-05 review: a non-delete owner update between probe and control voids the control too.
+  'r305-tenancy-stage-split-owner-privatize-patch-before-anon-control-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'bh90-fp-tenancy-wire-self-denial-off-object-body': {
     mode: 'read', anchor: 'setup', anon: ['pre_anon_same_object', 'anon_same_object'],
   },

@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { z } from 'zod'
-import { shortText } from '../../domain.ts'
+import { legacyLabSeedCommandMigration, shortText } from '../../domain.ts'
 import type { importProjectSpec, LabConfig } from '../../domain.ts'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
 import { redact } from '../redact.ts'
@@ -71,18 +71,22 @@ function maskEnv(env: Readonly<Record<string, string>>): Record<string, string> 
 
 /**
  * The one client-facing project projection (RPC results, idempotency records): masks every write-only lab env
- * value, top-level and per-service, and drops a legacy row's retired `seedCommand`. Internal consumers (LabRunner
- * launch) read the stored row instead.
+ * value, top-level and per-service, and masks a legacy row's retired `seedCommand` to the typed
+ * `LAB_SEED_COMMAND_RETIRED` code (presence survives so `legacyLabSeedCommandMigration` can surface guidance on the
+ * client; the shell string never leaves the server). Internal consumers (LabRunner launch) read the stored row instead.
  */
 export function toClientProject<T extends { readonly labConfig: LabConfig | null }>(project: T): T {
   const lab = project.labConfig
   if (!lab) return project
-  // A legacy row may still hold a retired shell `seedCommand`; it is never echoed to a client.
+  // A legacy row may still hold a retired shell `seedCommand`: mask it (like env values) instead of dropping it, so
+  // client migration guidance stays reachable without echoing the command.
   const { seedCommand: _retiredSeedCommand, ...clientLab } = lab
+  const retired = legacyLabSeedCommandMigration(lab)
   return {
     ...project,
     labConfig: {
       ...clientLab,
+      ...(retired ? { seedCommand: retired.code } : {}),
       ...(lab.env ? { env: maskEnv(lab.env) } : {}),
       ...(lab.services
         ? { services: lab.services.map(svc => (svc.env ? { ...svc, env: maskEnv(svc.env) } : svc)) }
