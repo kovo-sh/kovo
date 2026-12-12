@@ -220,7 +220,12 @@ test('64 concurrent labs get collision-free, non-overlapping /28 slots that rele
   const names = Array.from({ length: 64 }, (_, i) => `kovo-lab-cidr-${i}`)
   const allocations = await Promise.all(
     names.map(networkName =>
-      createLabNetworkOnSubnetSlot({ docker: docker.runner, runId: 'run-cidr', networkName }),
+      createLabNetworkOnSubnetSlot({
+        docker: docker.runner,
+        runId: 'run-cidr',
+        networkName,
+        serviceCount: 1,
+      }),
     ),
   )
 
@@ -244,6 +249,7 @@ test('64 concurrent labs get collision-free, non-overlapping /28 slots that rele
     docker: docker.runner,
     runId: 'run-cidr',
     networkName: names[0],
+    serviceCount: 1,
   })
   assert.equal(again.subnet, allocations[0].subnet, 'slot choice is deterministic per network name')
   assert.equal(again.slotsInUse, 1)
@@ -256,6 +262,7 @@ test('daemon overlap rejections probe onward; other docker failures release the 
     docker: probe.runner,
     runId: 'run-ov',
     networkName: 'kovo-lab-overlap',
+    serviceCount: 1,
   })
   releaseLabNetworkSubnet('kovo-lab-overlap')
 
@@ -264,6 +271,7 @@ test('daemon overlap rejections probe onward; other docker failures release the 
     docker: overlapping.runner,
     runId: 'run-ov',
     networkName: 'kovo-lab-overlap',
+    serviceCount: 1,
   })
   assert.equal(moved.attempts, 2)
   assert.notEqual(moved.subnet, first.subnet)
@@ -275,6 +283,7 @@ test('daemon overlap rejections probe onward; other docker failures release the 
       docker: down.runner,
       runId: 'run-ov',
       networkName: 'kovo-lab-down',
+      serviceCount: 1,
     }),
     /Cannot connect to the Docker daemon/,
   )
@@ -289,13 +298,19 @@ test('a full 1,024-slot pool fails fast with an actionable error until a slot is
   const docker = subnetDocker()
   const names = Array.from({ length: 1024 }, (_, i) => `kovo-lab-full-${i}`)
   for (const networkName of names)
-    await createLabNetworkOnSubnetSlot({ docker: docker.runner, runId: 'run-full', networkName })
+    await createLabNetworkOnSubnetSlot({
+      docker: docker.runner,
+      runId: 'run-full',
+      networkName,
+      serviceCount: 1,
+    })
   assert.equal(new Set(docker.subnets).size, 1024)
   await assert.rejects(
     createLabNetworkOnSubnetSlot({
       docker: docker.runner,
       runId: 'run-full',
       networkName: 'kovo-lab-full-extra',
+      serviceCount: 1,
     }),
     /subnet pool 10\.220\.0\.0\/18 exhausted \(1024\/1024/,
   )
@@ -304,6 +319,7 @@ test('a full 1,024-slot pool fails fast with an actionable error until a slot is
     docker: docker.runner,
     runId: 'run-full',
     networkName: 'kovo-lab-full-extra',
+    serviceCount: 1,
   })
   assert.equal(reused.subnet, docker.subnets[7])
   for (const name of [...names, 'kovo-lab-full-extra']) releaseLabNetworkSubnet(name)
