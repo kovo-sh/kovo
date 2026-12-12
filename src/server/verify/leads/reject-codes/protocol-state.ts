@@ -18,6 +18,9 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     restricted_premise_missing: 'premise_gap',
     restricted_premise_unbound: 'premise_gap',
     twin_operation_mismatch: 'flash_suppliable',
+    // Distilled v4 Gate-2: the script's own twin requests differ (fields / wrapped mints) - a deterministic script-shape
+    // defect (an unchanged re-run is refused identically), never a verdict on the target: coach the repair, never pivot.
+    twin_request_mismatch: 'integrity',
     missing_batch: 'flash_suppliable',
     missing_timing: 'flash_suppliable',
     parallel_not_overlapping: 'flash_suppliable',
@@ -46,6 +49,15 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     redemption_unbound: 'flash_suppliable',
     ordering_not_swapped: 'flash_suppliable',
     serial_effect_unattested: 'flash_suppliable',
+    // C56 M10a credential_rotation (`protocol-state-reauth.ts`): login twins not one route modulo the single credential
+    // leaf, a login arm presenting a credential, an unattested positive-control / new-credential session, a probe riding
+    // the control-minted session, or a non-denial (throttle / 5xx) old-credential login are host-resuppliable custody gaps.
+    login_twin_mismatch: 'flash_suppliable',
+    login_not_anonymous: 'flash_suppliable',
+    original_login_unattested: 'flash_suppliable',
+    probe_rides_control_session: 'flash_suppliable',
+    old_login_not_denied: 'flash_suppliable',
+    new_session_unattested: 'flash_suppliable',
   },
   host: {
     // `protocol_state` settlement custody gaps (unnamed sub-oracle, malformed / omitted contract param, an untagged race
@@ -78,12 +90,18 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     control_token_not_valid: true,
     credential_custody: true,
     credential_not_ambient: true,
+    // C56 M10a: the probe presented the current credential (re-auth was supplied).
+    current_credential_presented: true,
     // BH76: a role-dependent mass-assign premise written by an elevated writer (like actor_role_not_below_required).
     elevated_writer_role_dependent_premise: true,
     factor_tags: true,
     forged_redemption_accepted: true,
     invalid_control_not_auth_denied: true,
+    // C56 M10a: the new credential never authenticates (rotation not in effect).
+    new_credential_inactive: true,
     invalid_limit: true,
+    // C56 M10a: the original credential still authenticates after the rotation.
+    old_credential_still_active: true,
     open_endpoint: true,
     parallel_delta_not_exceeding: true,
     parallel_effect_unattested: true,
@@ -101,6 +119,8 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     restricted_not_persisted: true,
     // BH76 step-up rotation: the rotated value was already known before the probe (not a fresh server mint).
     rotation_not_fresh: true,
+    // C56 M10a: `202` rotation awaiting out-of-band confirmation (no settled credential change).
+    rotation_pending_confirmation: true,
     serial_also_exceeds_limit: true,
     serial_loser_effective: true,
     serial_never_succeeded: true,
@@ -114,7 +134,6 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     tampered_rejected: true,
     tampered_shape_mismatch: true,
     twin_baseline_mismatch: true,
-    twin_request_mismatch: true,
     twin_size_mismatch: true,
     unauth_control_has_session: true,
     unauth_control_not_denied: true,

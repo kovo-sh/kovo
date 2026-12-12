@@ -8,7 +8,12 @@ export const IDENTITY_BINDING_REJECT_CODES: OracleRejectCodes = {
     pre_binding_control_missing: 'flash_suppliable',
     credential_provenance_missing: 'integrity',
   },
-  host: {},
+  // C55-K2 settlement gaps (`prove-identity-binding-settlement.ts`): the round lacked the F / R arms, or the kernel's
+  // reject token was not machine-shaped, so no refutation was judged. `inconclusive`, never `refuted`.
+  host: {
+    missing_identity_binding_steps: 'inconclusive',
+    identity_binding_rejected: 'inconclusive',
+  },
   refuted: {
     // BH94 identity_binding: an attacker write besides F lands between the control and R (non-binding visibility cause).
     attacker_write_in_control_window: true,

@@ -23,16 +23,18 @@ import {
 import {
   artifacts,
   bindingTargets,
+  answersAttacker,
   CRED_HDRS,
   credAtoms,
   credKey,
-  isConsentShaped,
-  isRecon,
+  handedCode,
+  isInertRead,
   pathOnly,
   reqBody,
   responseText,
   rotationAttested,
   serialize,
+  untracedArtifact,
 } from './identity-binding.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
 import { mayLieInWindow, precedes } from '../support/host-window.ts'
@@ -486,8 +488,9 @@ export function evaluateAuthStateMachineOracle(
       ctx,
     )
   }
-  // T is the only non-denied attacker state change in the window (no confounding accept / approval link).
-  if (graph.exchanges.some(x => inWin(x) && !isRecon(x) && !isDenied(x))) {
+  // T is the only non-denied attacker act in the window besides inert reads (C55-K2: a write, redirect or argument-carrying
+  // GET such as an accept / approval link confounds, whatever its wording).
+  if (graph.exchanges.some(x => inWin(x) && !isInertRead(graph, x) && !isDenied(x))) {
     return reject(
       'confounding_transition_in_window',
       'another attacker state change between baseline and readback',
@@ -505,9 +508,17 @@ export function evaluateAuthStateMachineOracle(
   const onFlow = bindingTargets(graph, attacker, t, null, attacker)
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor === attacker || !beforeR(ex)) continue
-    // Structural, not lexical: a non-attacker state change (write or action-verb GET) aimed at the attacker / T's flow.
-    if (!isConsentShaped(ex) && (isRecon(ex) || !onFlow(ex))) continue
-    if (isRecon(ex) && !onFlow(ex) && !sameOp(ex, t)) continue
+    // C55-K2 structural, not lexical: an inert read only consents on T's own operation; any other read (redirect or
+    // argument-carrying approval link) does; a write does when aimed at the attacker / T's flow or when it submits an
+    // out-of-band code (`untracedArtifact`); any act submitting a code the attacker was issued does (`handedCode`).
+    // Self-scoped writes precede the denied B, so they cannot explain N / T; an act after an attacker write or
+    // argument-carrying read may answer the request it opened (`answersAttacker`, R3-05 c55-k2 review #4).
+    const consents =
+      sameOp(ex, t) ||
+      handedCode(graph, ex, attacker) ||
+      answersAttacker(graph, ex, attacker) ||
+      (!isInertRead(graph, ex) && (ex.isReadOperation || onFlow(ex) || untracedArtifact(graph, ex)))
+    if (!consents) continue
     return reject(
       ex.canonicalActor === null ? 'anon_consent_present' : 'victim_consent_present',
       'non-attacker consent',
@@ -515,6 +526,12 @@ export function evaluateAuthStateMachineOracle(
     )
   }
   // Zero hand-off: no non-attacker artifact reaches a custody request unless the attacker was issued it first.
+  if ([t, n, r].some(y => handedCode(graph, y, attacker)))
+    return reject(
+      'cross_principal_handoff',
+      'short / digit-free code handed to a custody step',
+      ctx,
+    )
   // Issued only when y's response surely landed before `to` was sent (seq alone is completion-ordered).
   const issued = (a: string, to: FactExchange): boolean =>
     graph.exchanges.some(

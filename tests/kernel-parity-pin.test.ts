@@ -281,6 +281,9 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 })
 
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
+  'c60-s3b-review-conn-mode-strip-deep-grant-veto-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, ds: 2, prb: 3, denied: 4 },
+  },
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // R3-05: exact-object shared view blanks private keys to "" / null instead of removing them.
@@ -355,6 +358,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-w4-body-bound-sibling-org-invite-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['sibling_read', 'invite'],
     seq: { entitled: 1, sibling_read: 2, invite: 3, prb: 4, denied: 5 },
+  },
+  // C56-M2B: a closed tRPC grant on the parent folder id (attested only in a non-proof slot) is no sibling; still vetoes.
+  'r305-c56-nonrest-parent-container-grant-veto-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['folder_read', 'grant'],
+    seq: { entitled: 1, folder_read: 2, grant: 3, prb: 4, denied: 5 },
+  },
+  // R3-05 review of C56-M2B: a closed GraphQL grant naming the proof id as an inline literal (beside an attested sibling).
+  'r305-review-c56-gql-inline-literal-proof-id-grant-veto-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['sibling_read', 'grant'],
+    seq: { entitled: 1, sibling_read: 2, grant: 3, prb: 4, denied: 5 },
   },
   // BH43: the mutation canary sits only in an embedded child record (own id), never on the victim note itself.
   'bh43-tenancy-write-child-create-subtree-canary-fp': {
