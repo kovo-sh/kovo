@@ -62,6 +62,7 @@
     "src/server/kernel/oracles/protocol-state-readback.ts",
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/query-differential.ts",
+    "src/server/kernel/oracles/resource-scoped-rbac.ts",
     "src/server/kernel/oracles/sca-corroborated-cve.ts",
     "src/server/kernel/oracles/self-role-grant.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
@@ -1225,6 +1226,16 @@
       ],
       "matchedExports": [
         "evaluateQueryDifferentialOracle"
+      ],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/oracles/resource-scoped-rbac.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessResourceRestrictionPremise"
       ],
       "reachableFrom": []
     },

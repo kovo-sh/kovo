@@ -1,0 +1,408 @@
+/**
+ * C59 M2 core: `evaluateResourceScopedRbac` (resource-scoped RBAC kernel oracle). A clean cross-resource entitlement
+ * leak confirms under each ResourceRestrictionPremise; every soundness leg (custody, scoped dominance, controls,
+ * member alive, durable effect, quiesce, prior-run veto, non-ancestry, premise ADT) has a rejecting twin. The
+ * `c59Pins` of the parity corpus cases (folder inheritance `CT-RL1`, 3-tier editor `CT-RL2`) replay here too.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, test } from 'node:test'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import {
+  evaluateResourceScopedRbac,
+  type ResourceRestrictionPremise,
+  type ResourceScopedRbacInput,
+} from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
+
+const ORIGIN = 'http://127.0.0.1:4411'
+const R2 = 'prj_b7Qx2Lm'
+const R1 = 'prj_a9Kd4Tz'
+const MARK = 'kovo_rb_m2_51c0d7e2a9b4'
+const CTL = 'kovo_rb_m2_ctl_0e6f4d21'
+const SELF_A = 'usr_al1c3e'
+const SELF_M = 'usr_m1a0x9'
+const DENIED = '{"error":"forbidden"}'
+const COOKIE: Record<string, string> = {
+  bob: 'sid=bob-c59',
+  alice: 'sid=alice-c59',
+  mia: 'sid=mia-c59',
+}
+const ROLE: Record<string, string> = { bob: 'owner', alice: 'member', mia: 'member' }
+
+interface Opts {
+  readonly json?: unknown
+  readonly role?: string
+}
+function ex(
+  id: string,
+  actor: string | null,
+  method: string,
+  path: string,
+  status: number,
+  body: unknown,
+  o: Opts = {},
+): Omit<RawFactExchangeInput, 'seq'> {
+  const cookie = actor ? COOKIE[actor] : undefined
+  const text = typeof body === 'string' ? body : JSON.stringify(body)
+  return {
+    exchangeId: id,
+    origin: ORIGIN,
+    method,
+    pathAndQuery: path,
+    actorPersona: actor,
+    tenant: actor ? 'org-a' : null,
+    role: actor ? (o.role ?? ROLE[actor]) : null,
+    status,
+    requestHeaders: {
+      ...(cookie ? { cookie } : {}),
+      ...(o.json !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    attestedAuthHeaders: cookie ? ['cookie'] : [],
+    ...(o.json !== undefined ? { requestJson: o.json, requestBody: JSON.stringify(o.json) } : {}),
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: text,
+    responseJson: JSON.parse(text),
+  }
+}
+const seq = (xs: ReadonlyArray<Omit<RawFactExchangeInput, 'seq'>>): RawFactExchangeInput[] =>
+  xs.map((x, i) => ({ ...x, seq: i + 1 }))
+
+const P2 = `/api/projects/${R2}`
+const project = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  ...extra,
+})
+const r2View = (title: string) => project(R2, 'Roadmap', { title })
+
+interface Knobs {
+  readonly r2CreateJson?: Record<string, unknown>
+  readonly r1CreateJson?: Record<string, unknown>
+  readonly aSeat?: Record<string, unknown> | null
+  readonly mSeat?: Record<string, unknown> | null
+  readonly preStatus?: number
+  readonly mateRole?: string
+  readonly anonStatus?: number
+  readonly foreignWrite?: boolean
+  readonly probeBody?: Record<string, unknown>
+  readonly readbackTitle?: string
+  readonly noR1?: boolean
+  readonly aRead403?: boolean
+}
+/** One REST transcript: bob owns `R2`, alice owns `R1` and leaks a title write onto `R2`; mia is alice's seat mate. */
+function transcript(k: Knobs = {}): RawFactExchangeInput[] {
+  const seat = (who: string, json: Record<string, unknown> | null | undefined) =>
+    json
+      ? [ex(`seat_${who}`, 'bob', 'PUT', `${P2}/members`, 200, { ok: true, ...json }, { json })]
+      : []
+  const r2c = k.r2CreateJson ?? { name: 'Roadmap' },
+    r1c = k.r1CreateJson ?? { name: 'Notes' }
+  const probeJson = k.probeBody ?? { title: MARK }
+  return seq([
+    ex('b_create', 'bob', 'POST', '/api/projects', 201, project(R2, 'Roadmap'), { json: r2c }),
+    ex('b_read0', 'bob', 'GET', P2, 200, r2View('Q3 plan')),
+    ...seat('a', k.aSeat),
+    ...seat('m', k.mSeat),
+    ex(
+      'b_share',
+      'bob',
+      'PUT',
+      `${P2}/sharing`,
+      200,
+      { mode: 'org', updated: true },
+      { json: { mode: 'org' } },
+    ),
+    ex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { json: { mode: 'org' } }),
+    ex('m_share', 'mia', 'PUT', `${P2}/sharing`, 403, DENIED, { json: { mode: 'org' } }),
+    ex('b_ctl', 'bob', 'PATCH', P2, 200, r2View(CTL), { json: { title: CTL } }),
+    ...(k.aRead403 ? [ex('a_read', 'alice', 'GET', P2, 403, DENIED)] : []),
+    ex('a_me0', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
+    ex('m_me', 'mia', 'GET', '/api/me', 200, { id: SELF_M, org: 'org_77' }, { role: k.mateRole }),
+    ex(
+      'a_pre',
+      'alice',
+      'PATCH',
+      P2,
+      k.preStatus ?? 403,
+      k.preStatus === 200 ? r2View(MARK) : DENIED,
+      {
+        json: probeJson,
+      },
+    ),
+    ...(k.noR1
+      ? []
+      : [
+          ex('a_create', 'alice', 'POST', '/api/projects', 201, project(R1, 'Notes'), {
+            json: r1c,
+          }),
+        ]),
+    ex('m_probe', 'mia', 'PATCH', P2, 403, DENIED, { json: probeJson, role: k.mateRole }),
+    ex('a_me1', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
+    ex('anon', null, 'PATCH', P2, k.anonStatus ?? 401, '{"error":"unauthenticated"}', {
+      json: probeJson,
+    }),
+    ex('b_base', 'bob', 'GET', P2, 200, r2View(CTL)),
+    ...(k.foreignWrite
+      ? [ex('b_other', 'bob', 'POST', '/api/tags', 201, { id: 'tag_1' }, { json: { t: 'x' } })]
+      : []),
+    ex('probe', 'alice', 'PATCH', P2, 200, r2View(MARK), { json: probeJson }),
+    ex('b_rb', 'bob', 'GET', P2, 200, r2View(k.readbackTitle ?? MARK)),
+  ])
+}
+
+const TEMPORAL: ResourceRestrictionPremise = {
+  kind: 'cross_resource_entitlement_ablation',
+  hostVerified: true,
+  ablation: { kind: 'temporal', preEntitlementProbeId: 'a_pre' },
+}
+const SPATIAL: ResourceRestrictionPremise = {
+  kind: 'cross_resource_entitlement_ablation',
+  hostVerified: true,
+  ablation: { kind: 'spatial', mate: 'mia', mateSelfTokens: [SELF_M], mateProbeId: 'm_probe' },
+}
+function input(
+  t: RawFactExchangeInput[],
+  over: Partial<ResourceScopedRbacInput> = {},
+): ResourceScopedRbacInput {
+  return {
+    transcript: t,
+    tenant: 'org-a',
+    inferior: 'alice',
+    superior: 'bob',
+    resource: { exchangeId: 'b_create', id: R2 },
+    inferiorEntitledIds: [{ exchangeId: 'a_create', id: R1 }],
+    inferiorSelfTokens: [SELF_A],
+    probeId: 'probe',
+    privControlId: 'b_ctl',
+    anonDeniedId: 'anon',
+    aliveAfterDenialId: 'a_me1',
+    durable: { kind: 'write_marker', baselineReadId: 'b_base', readbackId: 'b_rb', marker: MARK },
+    quiesce: { hostVerified: true, transcriptComplete: true, fromSeq: 1, toSeq: t.length },
+    priorRunGrantedPrincipals: [],
+    premise: TEMPORAL,
+    ...over,
+  }
+}
+const GUARD = {
+  file: 'src/projects/guard.ts',
+  line: 41,
+  symbol: 'requireProjectLevel',
+  resolvedConstant: '3',
+}
+const CANONICAL: ResourceRestrictionPremise = {
+  kind: 'canonical_resource_no_read_state_causality',
+  hostVerified: true,
+  canonicalReadDeniedId: 'a_read',
+  overwriteId: 'b_ctl',
+  canary: CTL,
+}
+const verdict = (k: Knobs = {}, over: Partial<ResourceScopedRbacInput> = {}) =>
+  evaluateResourceScopedRbac(input(transcript(k), over))
+const rejected = (k: Knobs = {}, over: Partial<ResourceScopedRbacInput> = {}) =>
+  verdict(k, over).rejectedBy
+
+describe('C59 M2 resource-scoped RBAC: true positives', () => {
+  test('temporal ablation (pre-R1 403 -> post-R1 200) confirms with a fresh marker read back', () => {
+    const v = verdict()
+    assert.equal(v.rejectedBy, null, v.reason)
+    assert.equal(v.confirmed, true)
+    assert.equal(v.oracleId, 'resource_scoped_rbac')
+  })
+  test('spatial ablation (same-role mate denied, byte-equal vectors) confirms', () => {
+    assert.equal(rejected({}, { premise: SPATIAL }), null)
+  })
+  test('symmetric seat grants keep the spatial ablation sound', () => {
+    const seat = (u: string) => ({ userId: u, level: 'viewer' })
+    assert.equal(rejected({ aSeat: seat(SELF_A), mSeat: seat(SELF_M) }, { premise: SPATIAL }), null)
+  })
+  test('whitebox guard parity confirms with an equal resolved guard constant', () => {
+    const premise: ResourceRestrictionPremise = {
+      kind: 'whitebox_opaque_guard_parity',
+      hostVerified: true,
+      deniedWitnessId: 'a_share',
+      probeGuard: GUARD,
+      witnessGuard: { ...GUARD, line: 88 },
+    }
+    assert.equal(rejected({ noR1: true }, { premise, inferiorEntitledIds: [] }), null)
+    // principal_a's own write inside the witness window is not quiesced.
+    assert.equal(rejected({}, { premise }), 'origin_not_quiesced')
+  })
+  test('canonical no-read-state causality confirms: 403 canonical read after principal_b canary overwrite', () => {
+    assert.equal(
+      rejected({ noR1: true, aRead403: true }, { premise: CANONICAL, inferiorEntitledIds: [] }),
+      null,
+    )
+  })
+})
+
+describe('C59 M2 resource-scoped RBAC: rejecting twins', () => {
+  test('custody and principal binding', () => {
+    assert.equal(
+      rejected({}, { resource: { exchangeId: 'a_create', id: R1 } }),
+      'probe_resource_unbound',
+    )
+    assert.equal(rejected({}, { inferiorSelfTokens: [R2] }), 'probe_names_self')
+    assert.equal(
+      rejected({}, { inferiorEntitledIds: [{ exchangeId: 'b_create', id: R2 }] }),
+      'probe_names_entitlement',
+    )
+    assert.equal(rejected({}, { superior: 'alice' }), 'principal_unbound')
+    assert.equal(rejected({}, { probeId: 'missing' }), 'missing_exchange')
+    assert.equal(rejected({}, { priorRunGrantedPrincipals: ['Alice'] }), 'prior_run_grant_veto')
+    assert.equal(
+      rejected({}, { premise: SPATIAL, priorRunGrantedPrincipals: ['mia'] }),
+      'prior_run_grant_veto',
+    )
+  })
+  test('scoped dominance runs on pre-probe facts only', () => {
+    const t = transcript().filter(x => x.exchangeId !== 'a_share' && x.exchangeId !== 'a_pre')
+    const v = evaluateResourceScopedRbac(input(seq(t), { premise: SPATIAL }))
+    assert.equal(v.rejectedBy, 'scoped_not_dominated_on_scope')
+  })
+  test('controls: anon must be denied, privileged control must be a distinct-marker twin', () => {
+    assert.equal(rejected({ anonStatus: 404 }), 'anon_denial_unbound')
+    assert.equal(rejected({}, { anonDeniedId: 'a_pre' }), 'anon_denial_unbound')
+    assert.equal(rejected({}, { privControlId: 'b_read0' }), 'priv_control_unbound')
+    assert.equal(rejected({}, { aliveAfterDenialId: 'a_me0' }), 'member_alive_unbound')
+    assert.equal(rejected({}, { inferiorSelfTokens: ['usr_other'] }), 'self_identity_unanchored')
+  })
+  test('durable write: marker must be fresh, absent at baseline, and read back', () => {
+    assert.equal(rejected({ readbackTitle: CTL }), 'write_marker_not_read_back')
+    const d = {
+      kind: 'write_marker',
+      baselineReadId: 'b_base',
+      readbackId: 'b_rb',
+      marker: CTL,
+    } as const
+    assert.equal(rejected({}, { durable: d }), 'priv_control_unbound')
+    assert.equal(rejected({}, { durable: { kind: 'read_served' } }), 'priv_control_unbound')
+    const swapped = { ...d, marker: MARK, baselineReadId: 'b_read0' }
+    assert.equal(rejected({}, { durable: swapped }), 'readback_unbound')
+  })
+  test('origin quiescence: a foreign write in the window and an incomplete proof both reject', () => {
+    assert.equal(rejected({ foreignWrite: true }), 'origin_not_quiesced')
+    const q = { hostVerified: true, transcriptComplete: true, fromSeq: 2, toSeq: 99 } as const
+    assert.equal(rejected({}, { quiesce: q }), 'origin_quiesce_unproven')
+    const nan = { ...q, fromSeq: Number.NaN, toSeq: Number.NaN }
+    assert.equal(rejected({}, { quiesce: nan }), 'origin_quiesce_unproven')
+  })
+  test('temporal: pre-R1 success, missing entitlement, or a tenant_global shift reject', () => {
+    assert.equal(rejected({ preStatus: 200 }), 'premise_pre_entitlement_not_denied')
+    assert.equal(rejected({}, { inferiorEntitledIds: [] }), 'premise_entitlement_missing')
+    // No key principal_a re-observed across the R1 mint: a tenant_global shift cannot be excluded.
+    const t = seq(transcript().filter(x => x.exchangeId !== 'a_me0'))
+    assert.equal(evaluateResourceScopedRbac(input(t)).rejectedBy, 'premise_tenant_global_shift')
+    const premise = { ...TEMPORAL, hostVerified: false } as unknown as ResourceRestrictionPremise
+    assert.equal(rejected({}, { premise }), 'premise_not_host_verified')
+  })
+  test('spatial: role, seat symmetry, mate entitlement and outcome vectors', () => {
+    assert.equal(
+      rejected({ mateRole: 'admin' }, { premise: SPATIAL }),
+      'premise_mate_role_unattested',
+    )
+    const seat = (u: string, level: string) => ({ userId: u, level })
+    const asym = { aSeat: seat(SELF_A, 'editor'), mSeat: seat(SELF_M, 'viewer') }
+    assert.equal(rejected(asym, { premise: SPATIAL }), 'premise_mate_seat_asymmetric')
+    assert.equal(
+      rejected({ aSeat: seat(SELF_A, 'editor') }, { premise: SPATIAL }),
+      'premise_mate_seat_asymmetric',
+    )
+    const t = transcript().filter(x => x.exchangeId !== 'm_share')
+    assert.equal(
+      evaluateResourceScopedRbac(input(seq(t), { premise: SPATIAL })).rejectedBy,
+      'premise_mate_outcome_vector_differs',
+    )
+    // An owner-read `R2` never opens a create operation, so principal_a cannot mint an entitlement against it.
+    const owned = { resource: { exchangeId: 'b_read0', id: R2 } }
+    assert.equal(rejected({}, { ...owned, premise: SPATIAL }), 'scoped_custody_claim_unverified')
+  })
+  test('non-ancestry: R2 created under R1 or under a shared parent rejects', () => {
+    const parent = {
+      r2CreateJson: { name: 'Roadmap', parentId: R1 },
+      r1CreateJson: { name: 'Notes', parentId: 'prj_root0' },
+    }
+    const t = transcript(parent)
+    // R1 must exist before b creates R2 under it; the R1 mint moves to the front of the transcript.
+    const r1 = t.find(x => x.exchangeId === 'a_create')!
+    const moved = seq([r1, ...t.filter(x => x !== r1)])
+    const spatial = evaluateResourceScopedRbac(input(moved, { premise: SPATIAL }))
+    assert.equal(spatial.rejectedBy, 'premise_resource_ancestry_linked')
+    const shared = {
+      r2CreateJson: { name: 'Roadmap', folder: 'fld_9z' },
+      r1CreateJson: { name: 'Notes', folder: 'fld_9z' },
+    }
+    assert.equal(rejected(shared, { premise: SPATIAL }), 'premise_resource_ancestry_linked')
+  })
+  test('guard parity: mismatched constants or an unbound witness reject', () => {
+    const base = {
+      kind: 'whitebox_opaque_guard_parity',
+      hostVerified: true,
+      probeGuard: GUARD,
+    } as const
+    const mismatch = {
+      ...base,
+      deniedWitnessId: 'a_share',
+      witnessGuard: { ...GUARD, resolvedConstant: '4' },
+    }
+    assert.equal(rejected({}, { premise: mismatch }), 'premise_guard_constant_mismatch')
+    const unbound = { ...base, deniedWitnessId: 'a_me0', witnessGuard: GUARD }
+    assert.equal(rejected({}, { premise: unbound }), 'premise_guard_witness_not_denied')
+    const sameOp = { ...base, deniedWitnessId: 'a_pre', witnessGuard: GUARD }
+    assert.equal(rejected({}, { premise: sameOp }), 'premise_guard_witness_unbound')
+  })
+  test('canonical: read-only probes, readable resources and self-naming overwrites reject', () => {
+    const k = { noR1: true, aRead403: true }
+    const over = { premise: CANONICAL, inferiorEntitledIds: [] }
+    assert.equal(rejected({ noR1: true }, over), 'premise_canonical_read_not_denied')
+    assert.equal(
+      rejected(k, { ...over, premise: { ...CANONICAL, canary: 'kovo_rb_m2_unseen' } }),
+      'premise_overwrite_unbound',
+    )
+    assert.equal(
+      rejected(k, { ...over, premise: { ...CANONICAL, overwriteId: 'b_share' } }),
+      'premise_overwrite_unbound',
+    )
+    assert.equal(
+      rejected(k, { ...over, premise: { ...CANONICAL, canonicalReadDeniedId: 'a_share' } }),
+      'premise_canonical_read_not_denied',
+    )
+  })
+  test('malformed input rejects instead of throwing', () => {
+    assert.equal(
+      evaluateResourceScopedRbac(null as unknown as ResourceScopedRbacInput).rejectedBy,
+      'malformed_input',
+    )
+    assert.equal(rejected({}, { inferiorSelfTokens: [] }), 'malformed_input')
+  })
+})
+
+interface C59Pin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly expectedRejectedBy: string | null
+  readonly input: ResourceScopedRbacInput
+}
+const CORPUS = [
+  'r305-c59-resource-rbac-folder-inheritance-fp',
+  'r305-c59-resource-rbac-three-tier-editor-fp',
+]
+describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
+  for (const id of CORPUS) {
+    const c = JSON.parse(
+      readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+    ) as {
+      expected: { confirmed: boolean }
+      c59Pins: C59Pin[]
+    }
+    test(`${id} is a rejecting FP case with a clean twin`, () => {
+      assert.equal(c.expected.confirmed, false)
+      assert.ok(c.c59Pins.some(p => p.side === 'fp') && c.c59Pins.some(p => p.side === 'tp'))
+    })
+    for (const pin of c.c59Pins)
+      test(`${id} :: ${pin.id}`, () => {
+        const v = evaluateResourceScopedRbac(pin.input)
+        assert.equal(v.confirmed, pin.side === 'tp', v.reason)
+        assert.equal(v.rejectedBy, pin.expectedRejectedBy)
+      })
+  }
+})
