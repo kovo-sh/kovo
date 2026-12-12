@@ -60,7 +60,7 @@ function fakeHost(verdicts: Verdict[], anon: Record<string, number | null> = ANO
 const exchange = (template: string, status: number, startedAt: number): CustodyExchange => ({
   ...{ runKey: RUN, personaKey: `${RUN}\0m\0shared`, handle: 'm', persona: P },
   ...{ origin: ORIGIN, pathAndQuery: template, template, method: 'GET' },
-  ...{ mutating: false, status, startedAt, wireCookies: NO_JAR },
+  ...{ mutating: false, status, startedAt, wireCookies: NO_JAR, callerAuthHeaders: [] },
 })
 
 const recover = (c: PersonaAuthCustody, x: CustodyExchange, host: CustodyHost) =>

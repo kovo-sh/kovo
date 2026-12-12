@@ -68,7 +68,7 @@ function exchange(
   return {
     ...{ runKey: RUN, personaKey: `${RUN}\0${handle}\0shared`, handle, persona: p },
     ...{ origin: ORIGIN, pathAndQuery: template, template, method },
-    ...{ mutating: method !== 'GET', status, startedAt, wireCookies },
+    ...{ mutating: method !== 'GET', status, startedAt, wireCookies, callerAuthHeaders: [] },
   }
 }
 

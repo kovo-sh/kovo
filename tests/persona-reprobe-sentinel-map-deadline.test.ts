@@ -104,6 +104,7 @@ function exchange(
     status,
     startedAt,
     wireCookies: { sent: new Map(), jarAdopts: false },
+    callerAuthHeaders: [],
   }
 }
 
