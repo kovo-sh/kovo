@@ -15,7 +15,11 @@
 import { isRegExp } from 'node:util/types'
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
-import { scopedBrowserHref, type BrowserUrlScope, type ProveBrowserCustody } from './prove-browser.ts'
+import {
+  scopedBrowserHref,
+  type BrowserUrlScope,
+  type ProveBrowserCustody,
+} from './prove-browser.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   holdsSecretPlaceholder,
@@ -35,12 +39,10 @@ const SECRET_FILLED_COUNTER = 'coding_prove.live_page.secret_filled'
 /** Live counter prefix: a `user.secret` placeholder refused on a page (suffix = the carrier that held it). */
 const SECRET_REFUSED_COUNTER = 'coding_prove.live_page.secret_refused'
 
-export const misuse = (problem: string, usage = PAGE_USAGE, code = 'sandbox_api_misuse'): never => {
-  throw new ProveSandboxApiMisuseError(`live page: ${problem}`, usage, code)
+export const stringArg = (v: unknown, what: string): string => {
+  if (typeof v === 'string') return v
+  throw new ProveSandboxApiMisuseError(`live page: ${what} must be a string`, PAGE_USAGE)
 }
-
-export const stringArg = (v: unknown, what: string): string =>
-  typeof v === 'string' ? v : misuse(`${what} must be a string`)
 
 /** The round deps the page text projections read (`RoundUserPagesDeps` extends it). */
 export interface PageIoDeps {
@@ -106,7 +108,11 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
   const mask = (t: string): string => redactExactValues(deps.mask(t), [...revealed.values()])
   const refuse = (carrier: string, problem: string): never => {
     deps.emitCounter(`${SECRET_REFUSED_COUNTER}.${carrier}`)
-    return misuse(`user.secret: ${problem}`, SECRET_USAGE, 'secret_foreign_origin')
+    throw new ProveSandboxApiMisuseError(
+      `live page: user.secret: ${problem}`,
+      SECRET_USAGE,
+      'secret_foreign_origin',
+    )
   }
   const minted = (v: unknown, what: string): string => {
     const s = stringArg(v, what)
@@ -136,7 +142,8 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
       }
       throw err
     }
-    if (originOf(target.url()) !== origin) refuse('origin', 'the page left the login origin during fill')
+    if (originOf(target.url()) !== origin)
+      refuse('origin', 'the page left the login origin during fill')
     deps.emitCounter(SECRET_FILLED_COUNTER)
   }
   return {
@@ -144,7 +151,8 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
     textOrRegExp: (v, what) => (isRegExp(v) ? v : text(v, what)),
     url: (v, usage) => {
       const href = deps.custody.resolveUrl(scopedBrowserHref(v, scope, usage))
-      if (holdsSecretPlaceholder(deps.secrets, href)) refuse('url', 'a page url never carries a secret')
+      if (holdsSecretPlaceholder(deps.secrets, href))
+        refuse('url', 'a page url never carries a secret')
       return href
     },
     fill,

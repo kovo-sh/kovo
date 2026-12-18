@@ -51,7 +51,6 @@ import { browserInputFilesOf } from './prove-browser.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import {
-  misuse,
   PAGE_USAGE,
   pageIoOf,
   stringArg,
@@ -149,6 +148,10 @@ interface RoundUserPagesDeps extends PageIoDeps {
   readonly dialogNonces: () => readonly string[]
   /** Round cancellation: its abort tears every open page (and its Chromium lease) down. */
   readonly signal: AbortSignal
+}
+
+const misuse = (problem: string, usage = PAGE_USAGE, code = 'sandbox_api_misuse'): never => {
+  throw new ProveSandboxApiMisuseError(`live page: ${problem}`, usage, code)
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

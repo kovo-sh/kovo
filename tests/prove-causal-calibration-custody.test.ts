@@ -130,7 +130,12 @@ function round(
   const calAfter = ex(5, owner, 'GET /items/2')
   const baseline = ex(6, owner, 'GET /items/1')
   const reRead = ex(7, owner, 'GET /items/1')
-  const probe = ex(8, opts.prober ?? 'clerk', 'POST /review', opts.probeBody ?? { text: 'id=1&action=approve' })
+  const probe = ex(
+    8,
+    opts.prober ?? 'clerk',
+    'POST /review',
+    opts.probeBody ?? { text: 'id=1&action=approve' },
+  )
   const readback = ex(9, owner, 'GET /items/1')
   const again = ex(10, owner, 'GET /items/1')
   const exchanges = [create, calCreate, calBefore, calSubmit]
@@ -149,7 +154,12 @@ function round(
 }
 
 const plan = (r: Round) =>
-  probeIntentCustodyOf(r.exchanges, r.claim, TARGET, e => r.docs.get(e.exchangeId) ?? { kind: 'unobserved' })
+  probeIntentCustodyOf(
+    r.exchanges,
+    r.claim,
+    TARGET,
+    e => r.docs.get(e.exchangeId) ?? { kind: 'unobserved' },
+  )
 
 describe('Move 6 host calibration custody of an HTML action-button probe', () => {
   it('cites the owner calibration cycle on an independent entity and the readback re-read', () => {

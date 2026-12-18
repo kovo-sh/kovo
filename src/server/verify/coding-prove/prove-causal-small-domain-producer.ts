@@ -95,7 +95,8 @@ export type SmallDomainPlanResult =
   | { readonly kind: 'planned'; readonly plan: SmallDomainPlan }
 
 /** Live counter: an HTML action-button probe's owner calibration custody held (awaiting the kernel bridge). */
-const CALIBRATED_SUBMITTER_CUSTODY_COUNTER = 'coding_prove.small_domain.calibrated_submitter_custody'
+const CALIBRATED_SUBMITTER_CUSTODY_COUNTER =
+  'coding_prove.small_domain.calibrated_submitter_custody'
 
 const unarmed = (reason: string): SmallDomainPlanResult => ({ kind: 'unarmed', reason })
 

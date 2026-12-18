@@ -146,8 +146,7 @@ async function run(script: string, counters: string[] = []) {
       kind: 'bound',
       loginPersona: async () => ({ kind: 'mint_fault', fault: 'test_unused' }),
       personaLoginOrigins: persona => new Set(persona === 'alice' ? [ORIGIN] : []),
-      vaultSecret: (persona, slot) =>
-        persona === 'alice' && slot === 'password' ? SECRET : null,
+      vaultSecret: (persona, slot) => (persona === 'alice' && slot === 'password' ? SECRET : null),
     },
     runId: `playwright-secrets-${randomUUID()}`,
     targetOrigin: ORIGIN,
@@ -183,7 +182,10 @@ describe('owner.secret(...) in user.newPage() fills', () => {
       url: `${ORIGIN}/dashboard`,
       html: `<input value="${LABEL}">`,
     })
-    assert.ok(fake.log.includes(`fill label=Password ${SECRET} @${ORIGIN}/login`), fake.log.join('\n'))
+    assert.ok(
+      fake.log.includes(`fill label=Password ${SECRET} @${ORIGIN}/login`),
+      fake.log.join('\n'),
+    )
     assert.ok(fake.log.includes(`click role=button ${ORIGIN}/login`))
     assert.deepEqual(fake.transcripts, [
       [
@@ -240,7 +242,10 @@ describe('owner.secret(...) in user.newPage() fills', () => {
     const [, brokenMessage, driftCode, driftMessage, text] = out.returnValue as string[]
     assert.equal(driftCode, 'secret_foreign_origin')
     assert.match(driftMessage!, /left the login origin/)
-    assert.match(brokenMessage!, /cannot type ".*redacted:kovo\.secret:alice:password.*" into #broken/)
+    assert.match(
+      brokenMessage!,
+      /cannot type ".*redacted:kovo\.secret:alice:password.*" into #broken/,
+    )
     assert.equal(text, `welcome ${LABEL}`)
   })
 })
