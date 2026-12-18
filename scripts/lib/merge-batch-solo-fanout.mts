@@ -206,3 +206,47 @@ export async function runBlameEjection<M, R>(
       return assertNever(own)
   }
 }
+
+export interface SoloFanoutIo<M, R extends SoloGateResult> {
+  /** Resolved pool hosts for the fan-out (null: the pool offers no eligible remote). */
+  readonly hosts: () => Promise<readonly string[] | null>
+  readonly local: () => LocalGate
+  readonly gateOne: (member: M, slot: FanoutSlot) => Promise<R>
+  readonly roll: (passers: readonly R[], slot: FanoutSlot) => Promise<void>
+  readonly isLanded: (result: R) => boolean
+  /** Today's settle path for one failed solo gate (its exact solo log, or MAIN_RED). */
+  readonly settle: (result: R) => Promise<void>
+  readonly now: () => number
+  readonly say: (line: string) => void
+}
+
+/**
+ * merge-batch.mjs red batch: every member solo (one gate per placement slot); passers land in rolling groups as slots
+ * free up; one SOLO_FANOUT line; then each failed solo gate settles in member order.
+ */
+export async function runSoloFanout<M, R extends SoloGateResult>(
+  group: readonly M[],
+  io: SoloFanoutIo<M, R>,
+): Promise<void> {
+  const t = io.now()
+  const slots = soloFanoutSlots(await io.hosts(), io.local())
+  const solos = await runRollingFanout(group, slots, {
+    now: io.now,
+    say: io.say,
+    gateOne: io.gateOne,
+    isPass: res => res.group.length > 0 && res.pass,
+    roll: io.roll,
+    isLanded: io.isLanded,
+  })
+  const { passed, failed } = partitionSolo(solos)
+  io.say(
+    formatSoloFanoutLine({
+      batch: group.length,
+      nodes: slots.length,
+      passed: passed.length,
+      failed: failed.length,
+      wallMs: io.now() - t,
+    }),
+  )
+  for (const res of failed) await io.settle(res)
+}
