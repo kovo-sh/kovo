@@ -21,7 +21,7 @@
  * Merge-log lines arrive already windowed by their producer time (merge-log-clock.mts); lines no producer clock dates
  * are passed apart and never counted: only their counted-token total is reported (`unclockedTokenLines`).
  *
- * Fail closed per metric: `layerViolations` / `mergeTrainViolations` check every reduced layer against invariants (a
+ * Fail closed per metric: `measuredSingle` / `mergeTrainViolations` check every reduced layer against invariants (a
  * pct within 0..100, reuse hits <= gates, landings <= 2x the window's first-parent `main` commits); each violation
  * names its inputs, and every metric built on one of them (`MERGE_TRAIN_INPUTS`) is `invalid` with the reason and
  * evaluates no threshold. Metrics on other inputs (e.g. `trainTimeoutFlakePct` from the ledgers) still alert.
@@ -151,28 +151,22 @@ export interface Violation<I extends string> {
 }
 
 /** Every `*Pct` field (nested objects included) must be `null` or a finite number within 0..100. */
-function layerViolations<T extends object, I extends string>(
-  value: T,
-  inputs: MetricInputs<T, I>,
-): Violation<I>[] {
-  const out: Violation<I>[] = []
-  const walk = (v: object, on: readonly I[]) => {
-    for (const [k, x] of Object.entries(v)) {
-      if (typeof x === 'object' && x !== null) walk(x, on)
-      else if (k.endsWith('Pct') && x !== null && !(typeof x === 'number' && x >= 0 && x <= 100))
-        out.push({ inputs: on, reason: `${k}=${String(x)} outside 0..100` })
-    }
+function pctViolations(value: object): string[] {
+  const out: string[] = []
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === 'object' && v !== null) out.push(...pctViolations(v))
+    else if (k.endsWith('Pct') && v !== null && !(typeof v === 'number' && v >= 0 && v <= 100))
+      out.push(`${k}=${String(v)} outside 0..100`)
   }
-  for (const k of Object.keys(value) as (keyof T & string)[])
-    walk({ [k]: value[k] }, inputs[k])
   return out
 }
 
-/** Single-input layers: every metric is built from the same source. */
-const singleInput = <T extends object>(value: T): MetricInputs<T, 'source'> =>
-  Object.fromEntries(Object.keys(value).map(k => [k, ['source']])) as MetricInputs<T, 'source'>
-
-export type MergeTrainInput = 'mergeLogs' | 'mainLandings' | 'flakeLedger' | 'queueFile' | 'mainCommits'
+export type MergeTrainInput =
+  | 'mergeLogs'
+  | 'mainLandings'
+  | 'flakeLedger'
+  | 'queueFile'
+  | 'mainCommits'
 
 const LOGS = ['mergeLogs'] as const
 /** What each merge-train metric is read from (perf-telemetry-digest.mts sources). */
@@ -208,7 +202,10 @@ export function mergeTrainViolations(
   h: MergeTrainHealth,
   firstParentCommits: number | null,
 ): Violation<MergeTrainInput>[] {
-  const out = layerViolations(h, MERGE_TRAIN_INPUTS)
+  const out: Violation<MergeTrainInput>[] = []
+  for (const k of Object.keys(MERGE_TRAIN_INPUTS) as (keyof MergeTrainHealth)[])
+    for (const reason of pctViolations({ [k]: h[k] }))
+      out.push({ inputs: MERGE_TRAIN_INPUTS[k], reason })
   if (h.gateReuseHits > h.gates)
     out.push({ inputs: LOGS, reason: `gateReuseHits=${h.gateReuseHits} > gates=${h.gates}` })
   if (firstParentCommits !== null && h.landings > 2 * Math.max(firstParentCommits, 1))
@@ -240,10 +237,12 @@ export const measured = <T, I extends string>(
   violations: readonly Violation<I>[],
 ): Layer<T> => ({ status: 'ok', value, invalid: invalidMetrics(inputs, violations) })
 
-/** A single-input layer: any violation invalidates all of its metrics. */
-export const measuredSingle = <T extends object>(value: T): Layer<T> => {
-  const inputs = singleInput(value)
-  return measured(value, inputs, layerViolations(value, inputs))
+/** A single-input layer (one source feeds every metric): any violation invalidates all of its metrics. */
+export function measuredSingle<T extends object>(value: T): Layer<T> {
+  const why = pctViolations(value).join('; ')
+  const invalid: Partial<Record<keyof T & string, string>> = {}
+  if (why) for (const k of Object.keys(value) as (keyof T & string)[]) invalid[k] = why
+  return { status: 'ok', value, invalid }
 }
 
 /** A metric's value for the breach evaluator: `null` when its layer is unavailable or the metric is invalid. */

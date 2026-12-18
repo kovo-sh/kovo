@@ -26,7 +26,7 @@
  * `resolveMergeTrainQueueDir()`); an explicit `--state-dir` is all three.
  *   4 warmFarm    `<runs>/proof-gt-rep12-latest.json`, else `<runs>/proof-gt-latest.json`
  *   5 alert       `status: ok | alert` + `breaches[]` (PERF_THRESHOLDS) over valid metrics only: an invariant break
- *                 (lib/perf-telemetry-layers.mts `layerViolations`) names its inputs, and each metric built on one of
+ *                 (lib/perf-telemetry-layers.mts `mergeTrainViolations`) names its inputs, and each metric built on one of
  *                 them is listed in its layer's `invalid` with the reason, never a breach; other metrics still alert
  * Dispatch logs stay mtime-windowed: each is one run's log (dispatch-worker `resolveWorkerLogPath`), never a stream.
  * Writes `<runs>/perf-telemetry-latest.{md,json}` atomically (tmp + rename, mode 0600). Only counts, percentages and
@@ -345,7 +345,9 @@ export function renderPerfTelemetryMarkdown(d: PerfTelemetryDigest): string {
     out.push('| metric | value |', '| --- | --- |')
     for (const [k, v] of Object.entries(layer.value)) {
       const why = invalid[k]
-      out.push(`| ${k} | ${cell(v)}${why === undefined ? '' : ` _(invalid, not thresholded: ${why})_`} |`)
+      out.push(
+        `| ${k} | ${cell(v)}${why === undefined ? '' : ` _(invalid, not thresholded: ${why})_`} |`,
+      )
     }
     out.push('')
   }

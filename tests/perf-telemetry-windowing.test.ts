@@ -131,7 +131,10 @@ test('CLI (real process): unclocked lines are never counted; a merge-log invaria
     [
       // A long-lived log's history before its first clock line (a daemon started before clocks): never counted.
       ...Array.from({ length: 40 }, (_, i) => landing(`pre${i}`)),
-      ...Array.from({ length: 20 }, (_, i) => `[merge-batch] ${GATE_TREE_CACHE_HIT_TAG} tree=p${i} lane=s`),
+      ...Array.from(
+        { length: 20 },
+        (_, i) => `[merge-batch] ${GATE_TREE_CACHE_HIT_TAG} tree=p${i} lane=s`,
+      ),
       `merge-queue: ${formatMergeLogClockLine(now - HOUR)}`,
       // 3 reuse hits over 1 started gate (300%), 5 landings over 1 first-parent commit, and gateDeltaReusePct
       // 0 (< 1 threshold) that would otherwise breach.
@@ -157,7 +160,11 @@ test('CLI (real process): unclocked lines are never counted; a merge-log invaria
   )
   writeFileSync(
     join(f.state, 'flake-ledger.jsonl'),
-    JSON.stringify({ ts: at, sha: 's1', reason: 'contention_fail_isolated_pass: x — TIMEOUT (>55s)' }),
+    JSON.stringify({
+      ts: at,
+      sha: 's1',
+      reason: 'contention_fail_isolated_pass: x — TIMEOUT (>55s)',
+    }),
   )
   const { d, md } = f.run()
   const m = d.layers.mergeTrain
