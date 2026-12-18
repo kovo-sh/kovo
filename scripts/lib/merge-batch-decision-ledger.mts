@@ -31,7 +31,11 @@ export type BatchDecision =
       readonly reason: string
       readonly reach: readonly MemberReachSummary[]
     }
-  | { readonly kind: 'solo_fanout'; readonly members: readonly string[]; readonly nodes: readonly string[] }
+  | {
+      readonly kind: 'solo_fanout'
+      readonly members: readonly string[]
+      readonly nodes: readonly string[]
+    }
   | {
       readonly kind: 'solo_result'
       readonly branch: string
@@ -39,7 +43,11 @@ export type BatchDecision =
       readonly gateMs: number
       readonly failingTests: readonly string[]
     }
-  | { readonly kind: 'rolling_land'; readonly branches: readonly string[]; readonly landedSha: string }
+  | {
+      readonly kind: 'rolling_land'
+      readonly branches: readonly string[]
+      readonly landedSha: string
+    }
   | {
       readonly kind: 'bisect'
       readonly group: readonly string[]
@@ -76,7 +84,11 @@ export function blameDecision(own: TestOwnership<{ readonly name: string }>): Ba
     case 'eject':
       return {
         kind: 'blame_eject',
-        owners: own.owners.map(o => ({ branch: o.member.name, tests: o.tests, exclusive: o.exclusive })),
+        owners: own.owners.map(o => ({
+          branch: o.member.name,
+          tests: o.tests,
+          exclusive: o.exclusive,
+        })),
         tests: own.tests,
       }
     case 'ambiguous':
@@ -101,7 +113,9 @@ function logFailing(logPath: string | undefined): string[] {
   try {
     return failingTestFilesFromGateLog(readFileSync(logPath, 'utf8'))
   } catch (err) {
-    process.stderr.write(`BATCH_DECISION_LEDGER_WRITE_FAILED log=${logPath}: ${(err as Error)?.message ?? err}\n`)
+    process.stderr.write(
+      `BATCH_DECISION_LEDGER_WRITE_FAILED log=${logPath}: ${(err as Error)?.message ?? err}\n`,
+    )
     return []
   }
 }
@@ -127,25 +141,42 @@ export function createBatchDecisionLedger(o: BatchDecisionLedgerOpts) {
     appendBatchDecision(o.stateDir, { ...decision, at, batchId: o.batchId, baseSha })
   }
   return {
-    blame: (own: TestOwnership<{ readonly name: string }>, baseSha?: string) => record(blameDecision(own), baseSha),
+    blame: (own: TestOwnership<{ readonly name: string }>, baseSha?: string) =>
+      record(blameDecision(own), baseSha),
     batchFail: (res: LedgerGateResult, baseRed: readonly string[]) =>
       record(
-        { kind: 'batch_fail', members: names(res.group), failingTests: logFailing(res.logPath), baseRed },
+        {
+          kind: 'batch_fail',
+          members: names(res.group),
+          failingTests: logFailing(res.logPath),
+          baseRed,
+        },
         res.baseSha,
       ),
     soloFanout: (members: readonly { readonly name: string }[], slots: readonly FanoutSlot[]) =>
-      record({ kind: 'solo_fanout', members: names(members), nodes: slots.map(s => s.host || s.hint) }),
+      record({
+        kind: 'solo_fanout',
+        members: names(members),
+        nodes: slots.map(s => s.host || s.hint),
+      }),
     /** One solo gate settled (conflict / NOOP drops gated nothing: no row); returns `res` for chaining. */
     solo: <R extends LedgerGateResult>(res: R): R => {
       const b = res.group[0]
       if (!b) return res
       const failingTests = res.pass ? [] : logFailing(res.logPath)
       const gateMs = gateRunMs(res.timing ?? {})
-      record({ kind: 'solo_result', branch: b.name, passed: res.pass, gateMs, failingTests }, res.baseSha)
+      record(
+        { kind: 'solo_result', branch: b.name, passed: res.pass, gateMs, failingTests },
+        res.baseSha,
+      )
       return res
     },
     rollingLand: (landed: readonly LedgerGateResult[]) =>
-      record({ kind: 'rolling_land', branches: landed.flatMap(r => names(r.group)), landedSha: o.base() }),
+      record({
+        kind: 'rolling_land',
+        branches: landed.flatMap(r => names(r.group)),
+        landedSha: o.base(),
+      }),
     bisect: (group: readonly Named[], halves: readonly [readonly Named[], readonly Named[]]) =>
       record({ kind: 'bisect', group: names(group), halves: [names(halves[0]), names(halves[1])] }),
   }

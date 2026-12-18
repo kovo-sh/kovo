@@ -425,8 +425,7 @@ export function attributeFailingTests<B extends OwnedBranch>(
   if (owners.length === group.length)
     return ambiguous('every member reaches a failing test', summary())
   const carried = owners.find(b => b.carry)
-  if (carried)
-    return ambiguous(`failing tests owned by the carried ${carried.name}`, summary())
+  if (carried) return ambiguous(`failing tests owned by the carried ${carried.name}`, summary())
   const testsOf = (b: B, only: boolean) =>
     [...claims]
       .filter(([, o]) => o.includes(b) && (!only || (o.length === 1 && !candidates.has(b))))

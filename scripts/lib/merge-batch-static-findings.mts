@@ -145,10 +145,15 @@ function findingOwnership<B extends OwnedBranch>(
     ownerOfFile.set(f.file, (ownerOfFile.get(f.file) ?? new Set()).add(e.owner.name))
   }
   const plan = planOpusEjection(o.group, findings, { byBranch, unattributed: [] })
-  if (!plan.rest.length) return { kind: 'ambiguous', reason: 'every member owns a finding', reach: [] }
+  if (!plan.rest.length)
+    return { kind: 'ambiguous', reason: 'every member owns a finding', reach: [] }
   const carried = plan.ejected.find(e => e.branch.carry)
   if (carried)
-    return { kind: 'ambiguous', reason: `findings owned by the carried ${carried.branch.name}`, reach: [] }
+    return {
+      kind: 'ambiguous',
+      reason: `findings owned by the carried ${carried.branch.name}`,
+      reach: [],
+    }
   const owners = plan.ejected.map(e => {
     const files = unique(byBranch.get(e.branch.name)!.map(f => f.file))
     return {
