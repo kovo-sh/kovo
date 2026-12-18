@@ -99,14 +99,28 @@ function run(f: ReturnType<typeof setup>, args: readonly string[], lane: string)
  * CLI here) then sweeps the newest owed head. Returns the ledger.
  */
 function settled(f: ReturnType<typeof setup>, sha: string): string {
-  assert.equal(existsSync(join(f.stateDir, 'merge-logs', `post-merge-full-sweep-runner-${sha.slice(0, 12)}.log`)), false)
+  assert.equal(
+    existsSync(
+      join(f.stateDir, 'merge-logs', `post-merge-full-sweep-runner-${sha.slice(0, 12)}.log`),
+    ),
+    false,
+  )
   assert.doesNotMatch(f.ledger(), /"event":"(started|passed)"/, 'no runner spawned by the landing')
-  const r = spawnSync(process.execPath, [SWEEP_RUNNER, 'run', '--repo', f.repo, '--base', 'main', '--state-dir', f.stateDir], {
-    cwd: f.repo,
-    encoding: 'utf8',
-    env: { ...process.env, KOVO_TMPDIR: join(f.dir, 'tmp'), KOVO_POST_MERGE_SWEEP_CMD: 'true', KOVO_COMPUTE_POOL: '' },
-    timeout: 30_000,
-  })
+  const r = spawnSync(
+    process.execPath,
+    [SWEEP_RUNNER, 'run', '--repo', f.repo, '--base', 'main', '--state-dir', f.stateDir],
+    {
+      cwd: f.repo,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        KOVO_TMPDIR: join(f.dir, 'tmp'),
+        KOVO_POST_MERGE_SWEEP_CMD: 'true',
+        KOVO_COMPUTE_POOL: '',
+      },
+      timeout: 30_000,
+    },
+  )
   assert.match(r.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/, r.stderr)
   return f.ledger()
 }

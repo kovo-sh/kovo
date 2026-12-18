@@ -247,7 +247,10 @@ test('admitted p0 tip gates on --shard-files-from; its landing owes a full sweep
   assert.equal(ran.status, 0, ran.stderr)
   assert.equal((await waitFor(fx.stateDir, 'passed')).sha, fx.tip)
   assert.ok(!existsSync(join(fx.stateDir, 'main-red.lock')))
-  assert.ok(!existsSync(join(fx.stateDir, 'post-merge-full-sweep.lock')), 'the runner released its lock')
+  assert.ok(
+    !existsSync(join(fx.stateDir, 'post-merge-full-sweep.lock')),
+    'the runner released its lock',
+  )
 })
 
 test('an unmarked landing schedules nothing', t => {

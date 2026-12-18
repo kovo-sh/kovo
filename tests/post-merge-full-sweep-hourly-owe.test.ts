@@ -68,11 +68,15 @@ function fixture(t: TestContext) {
       .map(l => JSON.parse(l) as { event: string; sha: string })
   }
   const run = () =>
-    spawnSync(process.execPath, [RUNNER, 'run', '--repo', repo, '--base', 'main', '--state-dir', stateDir], {
-      cwd: repo,
-      encoding: 'utf8',
-      env: process.env,
-    })
+    spawnSync(
+      process.execPath,
+      [RUNNER, 'run', '--repo', repo, '--base', 'main', '--state-dir', stateDir],
+      {
+        cwd: repo,
+        encoding: 'utf8',
+        env: process.env,
+      },
+    )
   return { repo, stateDir, base, tip1, tip2, ledger, run }
 }
 
@@ -88,7 +92,10 @@ test('two landings ledger two scheduled rows and spawn no runner; one timer run 
     ],
   )
   assert.ok(!existsSync(join(fx.stateDir, 'merge-logs')), 'no per-landing runner log')
-  assert.ok(!existsSync(join(fx.stateDir, 'post-merge-full-sweep.lock')), 'no runner holds the lock')
+  assert.ok(
+    !existsSync(join(fx.stateDir, 'post-merge-full-sweep.lock')),
+    'no runner holds the lock',
+  )
 
   const ran = fx.run()
   assert.equal(ran.status, 0, ran.stderr)
