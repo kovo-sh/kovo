@@ -51,6 +51,7 @@ import {
   type SmallDomainTargetResult,
 } from './prove-causal-codec-paths.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
+import { probeIntentCustodyOf } from './prove-causal-calibration-custody.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -92,6 +93,9 @@ export type SmallDomainPlanResult =
   | { readonly kind: 'not_applicable' }
   | { readonly kind: 'unarmed'; readonly reason: string }
   | { readonly kind: 'planned'; readonly plan: SmallDomainPlan }
+
+/** Live counter: an HTML action-button probe's owner calibration custody held (awaiting the kernel bridge). */
+const CALIBRATED_SUBMITTER_CUSTODY_COUNTER = 'coding_prove.small_domain.calibrated_submitter_custody'
 
 const unarmed = (reason: string): SmallDomainPlanResult => ({ kind: 'unarmed', reason })
 
@@ -154,6 +158,15 @@ export function planSmallDomainTransition(
   const readback = decode(claim.readback)
   const derived = smallDomainTargetOf(decode(claim.baseline), readback, decode(reRead))
   if (!derived.ok) return unarmed(`target_${derived.reason}`)
+  // Move 6: an HTML action-button probe cites the owner's calibration cycle. The kernel's id-addressed effect has no
+  // calibration arms yet (its `probeIntent` never mints `calibrated_form_submitter`), so complete custody is a named
+  // miss: the kernel would reject the field-less body (`probe_value_absent`) it would otherwise be sent.
+  const intent = probeIntentCustodyOf(exchanges, claim, derived.target, decode)
+  if (intent.kind === 'refused') return unarmed(intent.reason)
+  if (intent.kind === 'calibrated_submitter') {
+    core.onCounter?.(CALIBRATED_SUBMITTER_CUSTODY_COUNTER)
+    return unarmed('calibrated_submitter_kernel_bridge_pending')
+  }
   let custody: SmallDomainPlan['custody'] = { kind: 'cross_tenant' }
   if (peer !== undefined) {
     const scopeTwin = latestRecorded(
