@@ -48,9 +48,20 @@ export function modelOutcome(result) {
       data: { signInUrl: result.url },
     }
   }
+  if (result.kind === 'remote') {
+    return {
+      ...needsHuman(result.reason, result.action),
+      fixes: [
+        remediation('Check again after adding OPENROUTER_API_KEY and restarting the agent', 'kovo setup --json'),
+        remediation('Use the browser sign-in anyway (port forwarded)', 'kovo setup --json --browser-signin'),
+        SKIP_MODEL_KEY,
+      ],
+      data: { signInUrl: null, remote: true },
+    }
+  }
   // Its own envelope: the recorded failure first, then the fresh listener's URL.
   if (result.kind === 'retry') {
-    const reason = `${signInFailureMessage(result.failure)} Sign in again at ${result.url} (a browser window may already be open).`
+    const reason = `${signInFailureMessage(result.failure)} Sign in again at ${result.url} (a browser tab may already be open).`
     return {
       ...needsHuman(reason, result.action),
       fixes: modelKeyFixes,
@@ -63,6 +74,7 @@ export function modelOutcome(result) {
 /**
  * Staged Windows key > piped key or OPENROUTER_API_KEY (synchronous) > background browser sign-in (never blocks).
  * @returns {Promise<{kind:'ready'} | {kind:'needs_human', reason:string, action:string, url:string|null}
+ *   | {kind:'remote', reason:string, action:string}
  *   | {kind:'blocked', reason:string, remediation:object[]}>}
  */
 export async function connectModel(ctx, home, flags, deps) {
@@ -76,6 +88,7 @@ export async function connectModel(ctx, home, flags, deps) {
     sink: 'save',
     conn: { url: conn.url, origin: conn.origin },
     openUrl,
+    forceBrowser: Boolean(flags['browser-signin']),
   })
   if (signed.kind === 'staged') throw new CliError('Unexpected staged OpenRouter sign-in.')
   return signed
