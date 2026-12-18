@@ -180,7 +180,10 @@ describe('pass-rate-sized merge-train batches', () => {
       ...Array.from({ length: 5 }, (_, i) => queued(i)),
       queued(9, 'critical'),
     ])
-    assert.deepEqual(dequeue(file).branches, [9, 0, 1, 2, 3, 4].map(i => queued(i).branch))
+    assert.deepEqual(
+      dequeue(file).branches,
+      [9, 0, 1, 2, 3, 4].map(i => queued(i).branch),
+    )
     assert.deepEqual(dequeue(file).branches, [], 'no normal ticket waits behind the critical claim')
   })
 

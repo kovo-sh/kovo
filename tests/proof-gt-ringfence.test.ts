@@ -174,7 +174,13 @@ test('merge-train claim order p0_fp > proof_gt > background (real enqueue CLI)',
   // background rides last, never ahead of proof_gt.
   assert.deepEqual(
     claim(),
-    ['agents/fix-p0-zz', 'agents/qa-old', 'agents/pgt-feature', 'agents/bh-hunt', 'agents/docs-high'],
+    [
+      'agents/fix-p0-zz',
+      'agents/qa-old',
+      'agents/pgt-feature',
+      'agents/bh-hunt',
+      'agents/docs-high',
+    ],
     'p0_fp, its oldest-normal rider, then proof_gt, then background last',
   )
   assert.deepEqual(claim(), [])
