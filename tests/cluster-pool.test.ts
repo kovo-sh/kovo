@@ -160,7 +160,9 @@ HOST="\${1:-}"
 SCRIPT="\${2:-}"
 if [[ -n "$TRACE" ]]; then printf 'ssh:%s\\n' "$HOST" >> "$TRACE"; fi
 if [[ "$MODE" == "unreachable" ]]; then exit 255; fi
-HOME="$REMOTE_HOME" /bin/sh -c "$SCRIPT"
+# Real ssh starts the remote command in a fresh login env: never leak the caller's env (e.g. a gate's KOVO_TMPDIR
+# would point the remote gate-slot lease at the host's live kovo-gate-slot-* dirs and contend with running gates).
+exec env -i HOME="$REMOTE_HOME" PATH="$PATH" /bin/sh -c "$SCRIPT"
 `
   const scpScript = `#!/usr/bin/env bash
 set -euo pipefail
