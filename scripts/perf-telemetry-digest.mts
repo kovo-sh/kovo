@@ -13,7 +13,9 @@
  *   1 worker      `<state>/worker-logs/{kovo-dispatch,batch}-*.log` (mtime in window) + `<train>/merge-logs/r305-*`
  *   2 preEnqueue  PRE_ENQUEUE_* lines of the same dispatch logs + `scripts/fast-test-timings.json` vs `tests/*.test.ts`
  *   3 mergeTrain  `<train>/merge-logs/*` lines whose producer time is in the window (lib/merge-log-clock.mts: a
- *                 `MERGE_LOG_CLOCK` line or the file-name start; never mtime), `<queue>/main-landings.jsonl`,
+ *                 `MERGE_LOG_CLOCK` line or the file-name start; never mtime; a line with no producer time, e.g. a
+ *                 long-lived log's lines before its first clock line, is never counted, only reported as
+ *                 `unclockedTokenLines`), `<queue>/main-landings.jsonl`,
  *                 `<queue>/flake-ledger.jsonl` (timeout rows: run-fast-tests.mjs `isTimeoutFlakeRow`, joined to the
  *                 windowed landings' SHAs: rate = landed batches with a timeout flake / landed batches),
  *                 `<queue>/merge-train-queue.json` (queue wait: landed `updatedAt` - `enqueuedAt` per ticket landed in
@@ -23,8 +25,9 @@
  * use (scripts/lib/kovo-state-dir.mts `resolveKovoStateDir()` / `resolveKovoStatePath('gate')` /
  * `resolveMergeTrainQueueDir()`); an explicit `--state-dir` is all three.
  *   4 warmFarm    `<runs>/proof-gt-rep12-latest.json`, else `<runs>/proof-gt-latest.json`
- *   5 alert       `status: ok | alert` + `breaches[]` (PERF_THRESHOLDS) over `ok` layers only: a layer breaking an
- *                 invariant (lib/perf-telemetry-layers.mts `layerViolations`) is `invalid` with its reason, never a breach
+ *   5 alert       `status: ok | alert` + `breaches[]` (PERF_THRESHOLDS) over valid metrics only: an invariant break
+ *                 (lib/perf-telemetry-layers.mts `layerViolations`) names its inputs, and each metric built on one of
+ *                 them is listed in its layer's `invalid` with the reason, never a breach; other metrics still alert
  * Dispatch logs stay mtime-windowed: each is one run's log (dispatch-worker `resolveWorkerLogPath`), never a stream.
  * Writes `<runs>/perf-telemetry-latest.{md,json}` atomically (tmp + rename, mode 0600). Only counts, percentages and
  * metric names are emitted: no paths, branches, streams or log text. Exit: 0 written, 1 read/write failure, 2 usage.
@@ -45,11 +48,12 @@ import { dateMergeLogLines, mergeLogFileStartMs } from './lib/merge-log-clock.mt
 import { readQueue } from './lib/merge-train-queue.mjs'
 import {
   type Breach,
-  checkLayer,
   evaluateBreaches,
   type Layer,
-  layerViolations,
+  MERGE_TRAIN_INPUTS,
   type MergeTrainHealth,
+  measured,
+  measuredSingle,
   mergeTrainViolations,
   type PerfMetrics,
   type PreEnqueueHealth,
@@ -60,6 +64,7 @@ import {
   reduceWarmFarm,
   reduceWorkerLogs,
   type WarmFarmHealth,
+  validMetric,
   type WorkerEfficiency,
 } from './lib/perf-telemetry-layers.mts'
 // run-fast-tests.mjs is untyped JS; import it through a typed dynamic import (no ambient .d.ts).
@@ -101,7 +106,6 @@ interface Sources {
 }
 
 const unavailable = (reason: string) => ({ status: 'unavailable', reason }) as const
-const ok = <T,>(value: T) => ({ status: 'ok', value }) as const
 
 /** Name + text of `dir`'s regular files accepted by `keep` whose mtime is inside the window (null: dir missing). */
 function windowedFiles(
@@ -228,14 +232,14 @@ export function computePerfTelemetry(s: Sources): PerfTelemetryDigest {
       .map(r => String(r.sha)),
   )
   const worker: Layer<WorkerEfficiency> = dispatch?.length
-    ? ok(reduceWorkerLogs(dispatch))
+    ? measuredSingle(reduceWorkerLogs(dispatch))
     : unavailable('no dispatch logs in window')
   const r305: Layer<R305Health> = r305Texts?.length
-    ? ok(reduceR305Logs(r305Texts))
+    ? measuredSingle(reduceR305Logs(r305Texts))
     : unavailable('no r305 merge logs in window')
   const preEnqueue: Layer<PreEnqueueHealth> =
     dispatch?.length || isRecord(timings)
-      ? ok(
+      ? measuredSingle(
           reducePreEnqueue(
             dispatch ?? [],
             isRecord(timings) ? numRecord(timings) : null,
@@ -247,7 +251,7 @@ export function computePerfTelemetry(s: Sources): PerfTelemetryDigest {
   const mergeTrain: Layer<MergeTrainHealth> =
     mergeLines === null && !existsSync(landingsPath)
       ? unavailable('no merge logs or main-landings ledger')
-      : ok(
+      : measuredMergeTrain(
           reduceMergeTrain({
             mergeLogTexts: mergeLines ? [mergeLines.dated] : [],
             unclockedLogTexts: mergeLines ? [mergeLines.unclocked] : [],
@@ -263,37 +267,33 @@ export function computePerfTelemetry(s: Sources): PerfTelemetryDigest {
             ),
             commitSubjects: mainCommitSubjects(s.repo, sinceMs, false),
           }),
+          firstParent?.length ?? null,
         )
   const farmSnap =
     readJsonFile(join(s.runsDir, 'proof-gt-rep12-latest.json')) ??
     readJsonFile(join(s.runsDir, 'proof-gt-latest.json'))
   const farm = reduceWarmFarm(farmSnap)
-  const warmFarmRaw: Layer<WarmFarmHealth> = farm
-    ? ok(farm)
+  const warmFarm: Layer<WarmFarmHealth> = farm
+    ? measuredSingle(farm)
     : unavailable('no warm-farm phase telemetry in proof-gt snapshots')
-  const layers = {
-    worker: checkLayer(worker, layerViolations),
-    r305: checkLayer(r305, layerViolations),
-    preEnqueue: checkLayer(preEnqueue, layerViolations),
-    mergeTrain: checkLayer(mergeTrain, h => mergeTrainViolations(h, firstParent?.length ?? null)),
-    warmFarm: checkLayer(warmFarmRaw, layerViolations),
-  }
-  return assembleDigest(s, layers)
+  return assembleDigest(s, { worker, r305, preEnqueue, mergeTrain, warmFarm })
 }
 
-/** Thresholds run over `ok` layers only: an `invalid` or `unavailable` layer contributes `null` metrics. */
+const measuredMergeTrain = (h: MergeTrainHealth, firstParentCommits: number | null) =>
+  measured(h, MERGE_TRAIN_INPUTS, mergeTrainViolations(h, firstParentCommits))
+
+/** Thresholds run over valid metrics only: an invalid metric or an `unavailable` layer contributes `null`. */
 function assembleDigest(s: Sources, layers: PerfTelemetryDigest['layers']): PerfTelemetryDigest {
   const { worker, r305, preEnqueue, mergeTrain, warmFarm } = layers
   const metrics: PerfMetrics = {
-    implementRun1PassPct: worker.status === 'ok' ? worker.value.implementRun1PassPct : null,
-    r305TtlExpiryPct: r305.status === 'ok' ? r305.value.r305TtlExpiryPct : null,
-    preEnqueueSingleNodeFallbackPct:
-      preEnqueue.status === 'ok' ? preEnqueue.value.preEnqueueSingleNodeFallbackPct : null,
-    gateTreeCacheHitPct: mergeTrain.status === 'ok' ? mergeTrain.value.gateTreeCacheHitPct : null,
-    trainTimeoutFlakePct: mergeTrain.status === 'ok' ? mergeTrain.value.trainTimeoutFlakePct : null,
-    regenCommitSharePct: mergeTrain.status === 'ok' ? mergeTrain.value.regenCommitSharePct : null,
-    gateDeltaReusePct: mergeTrain.status === 'ok' ? mergeTrain.value.gateDeltaReusePct : null,
-    warmFarmReseedSharePct: warmFarm.status === 'ok' ? warmFarm.value.warmFarmReseedSharePct : null,
+    implementRun1PassPct: validMetric(worker, 'implementRun1PassPct'),
+    r305TtlExpiryPct: validMetric(r305, 'r305TtlExpiryPct'),
+    preEnqueueSingleNodeFallbackPct: validMetric(preEnqueue, 'preEnqueueSingleNodeFallbackPct'),
+    gateTreeCacheHitPct: validMetric(mergeTrain, 'gateTreeCacheHitPct'),
+    trainTimeoutFlakePct: validMetric(mergeTrain, 'trainTimeoutFlakePct'),
+    regenCommitSharePct: validMetric(mergeTrain, 'regenCommitSharePct'),
+    gateDeltaReusePct: validMetric(mergeTrain, 'gateDeltaReusePct'),
+    warmFarmReseedSharePct: validMetric(warmFarm, 'warmFarmReseedSharePct'),
   }
   const breaches = evaluateBreaches(metrics)
   return {
@@ -341,10 +341,12 @@ export function renderPerfTelemetryMarkdown(d: PerfTelemetryDigest): string {
       out.push(`_unavailable: ${layer.reason}_`, '')
       continue
     }
-    if (layer.status === 'invalid')
-      out.push(`_invalid (no thresholds evaluated): ${layer.reason}_`, '')
+    const invalid: Readonly<Record<string, string | undefined>> = layer.invalid
     out.push('| metric | value |', '| --- | --- |')
-    for (const [k, v] of Object.entries(layer.value)) out.push(`| ${k} | ${cell(v)} |`)
+    for (const [k, v] of Object.entries(layer.value)) {
+      const why = invalid[k]
+      out.push(`| ${k} | ${cell(v)}${why === undefined ? '' : ` _(invalid, not thresholded: ${why})_`} |`)
+    }
     out.push('')
   }
   out.push('## 5. Alert evaluator', '', `status: ${d.status}`, '')

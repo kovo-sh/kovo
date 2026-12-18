@@ -1,7 +1,7 @@
 /**
  * perf-telemetry-digest windowing + fail-closed invariants (SYSTEMATIC-PERF-CADENCE a): merge-log lines count by
- * their producer time (lib/merge-log-clock.mts), never by file mtime, and a layer breaking an invariant is `invalid`
- * with its reason and trips no threshold.
+ * their producer time (lib/merge-log-clock.mts), never by file mtime (a line with none is dropped, only reported),
+ * and an invariant break invalidates only the metrics built on the inputs it implicates: they trip no threshold.
  *
  * Landings invariant (from the 2026-12-18 07:35Z digest: 2,453 counted landings vs 63 first-parent `main` commits in a
  * 4h window): distinct landings must stay <= 2x the window's first-parent `main` commits (floor 1).
@@ -74,7 +74,7 @@ function fixture(t: { after: (fn: () => void) => void }, commits: number) {
       md: readFileSync(join(root, 'runs', 'perf-telemetry-latest.md'), 'utf8'),
     }
   }
-  return { logs: join(state, 'merge-logs'), run }
+  return { state, logs: join(state, 'merge-logs'), run }
 }
 
 test('CLI (real process): an old log touched inside the window counts only its in-window lines', t => {
@@ -109,7 +109,8 @@ test('CLI (real process): an old log touched inside the window counts only its i
   )
   const { d } = f.run()
   const m = d.layers.mergeTrain
-  assert.equal(m.status, 'ok', m.reason)
+  assert.equal(m.status, 'ok')
+  assert.deepEqual(m.invalid, {})
   assert.equal(
     m.value.landings,
     1,
@@ -122,15 +123,17 @@ test('CLI (real process): an old log touched inside the window counts only its i
   assert.equal(m.value.unclockedTokenLines, 0)
 })
 
-test('CLI (real process): a broken invariant marks the layer invalid, shows why, and emits no breach', t => {
+test('CLI (real process): unclocked lines are never counted; a merge-log invariant break leaves flake rate alerting', t => {
   const f = fixture(t, 1)
   const now = Date.now()
   writeFileSync(
     join(f.logs, 'merge-queue-daemon-standing.log'),
     [
-      landing('pre'), // before an in-window clock: maybe in window, so unknown
+      // A long-lived log's history before its first clock line (a daemon started before clocks): never counted.
+      ...Array.from({ length: 40 }, (_, i) => landing(`pre${i}`)),
+      ...Array.from({ length: 20 }, (_, i) => `[merge-batch] ${GATE_TREE_CACHE_HIT_TAG} tree=p${i} lane=s`),
       `merge-queue: ${formatMergeLogClockLine(now - HOUR)}`,
-      // 3 reuse hits over 1 started gate (156%-class), 5 landings over 1 first-parent commit, and gateDeltaReusePct
+      // 3 reuse hits over 1 started gate (300%), 5 landings over 1 first-parent commit, and gateDeltaReusePct
       // 0 (< 1 threshold) that would otherwise breach.
       ...['t1', 't2', 't3'].map(
         x => `[merge-batch] ${GATE_TREE_CACHE_HIT_TAG} tree=${x} lane=scoped`,
@@ -139,20 +142,51 @@ test('CLI (real process): a broken invariant marks the layer invalid, shows why,
       ...['l1', 'l2', 'l3', 'l4', 'l5'].map(landing),
     ].join('\n'),
   )
-  // An appended log with no producer clock holding a counted token: its window membership is unknown.
+  // An appended log with no producer clock holding a counted token: dropped and reported, never counted.
   writeFileSync(join(f.logs, 'docs-lane-agents_x.log'), start('unclocked'))
+  // Ledger inputs: 2 landed batches, one with a timeout flake (50% > 15% threshold).
+  const at = new Date(now - HOUR / 2).toISOString()
+  writeFileSync(
+    join(f.state, 'main-landings.jsonl'),
+    [
+      { sha: 's1', batchId: 'b1', mergedAt: at },
+      { sha: 's2', batchId: 'b2', mergedAt: at },
+    ]
+      .map(r => JSON.stringify(r))
+      .join('\n'),
+  )
+  writeFileSync(
+    join(f.state, 'flake-ledger.jsonl'),
+    JSON.stringify({ ts: at, sha: 's1', reason: 'contention_fail_isolated_pass: x — TIMEOUT (>55s)' }),
+  )
   const { d, md } = f.run()
   const m = d.layers.mergeTrain
-  assert.equal(m.status, 'invalid')
+  assert.equal(m.status, 'ok')
+  assert.equal(m.value.landings, 5, 'only the 5 clocked landings; 40 pre-clock lines dropped')
+  assert.equal(m.value.gateReuseHits, 3, 'only the 3 clocked reuse hits')
+  assert.equal(m.value.gates, 1, 'the unclocked GATE_START is not a gate')
+  assert.equal(m.value.unclockedTokenLines, 61, 'dropped lines are reported')
   assert.equal(m.value.gateTreeCacheHitPct, 300)
-  for (const why of [
-    'gateTreeCacheHitPct=300 outside 0..100',
-    'gateReuseHits=3 > gates=1',
-    'landings=5 > 2x first-parent main commits=1',
-    '2 merge-log token line(s) carry no producer time',
-  ])
-    assert.ok(m.reason.includes(why), `${why} in ${m.reason}`)
-  assert.deepEqual(d.breaches, [])
-  assert.equal(d.status, 'ok')
-  assert.match(md, /_invalid \(no thresholds evaluated\): .*gateReuseHits=3 > gates=1/)
+  for (const metric of ['gateTreeCacheHitPct', 'gateDeltaReusePct', 'landings', 'gates'])
+    for (const why of [
+      'gateTreeCacheHitPct=300 outside 0..100',
+      'gateReuseHits=3 > gates=1',
+      'landings=5 > 2x first-parent main commits=1',
+    ])
+      assert.ok(m.invalid[metric]?.includes(why), `${metric}: ${why} in ${m.invalid[metric]}`)
+  for (const metric of ['trainTimeoutFlakePct', 'timeoutFlakeBatches', 'regenCommitSharePct'])
+    assert.equal(m.invalid[metric], undefined, `${metric} is not built on merge logs`)
+  assert.ok(!JSON.stringify(m.invalid).includes('producer time'), 'unclocked lines break nothing')
+  assert.equal(m.value.trainTimeoutFlakePct, 50)
+  assert.deepEqual(
+    d.breaches.map((b: { metric: string }) => b.metric),
+    ['trainTimeoutFlakePct'],
+    'merge-log metrics are skipped, the ledger flake rate still breaches',
+  )
+  assert.equal(d.status, 'alert')
+  assert.match(
+    md,
+    /\| gateTreeCacheHitPct \| 300 _\(invalid, not thresholded: .*gateReuseHits=3 > gates=1.*\)_ \|/,
+  )
+  assert.match(md, /\| trainTimeoutFlakePct \| 50 \|\n/)
 })
