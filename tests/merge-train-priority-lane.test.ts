@@ -62,7 +62,11 @@ test('a waiting true critical always takes the next batch; normals follow once n
     'the oldest normal rides; the next fills a spare slot',
   )
   enqueue('agents/c2', 4, 'critical')
-  assert.deepEqual(dequeue(), ['agents/c2'], 'rotation never hands a waiting true P0 turn to a lower lane')
+  assert.deepEqual(
+    dequeue(),
+    ['agents/c2'],
+    'rotation never hands a waiting true P0 turn to a lower lane',
+  )
   assert.deepEqual(dequeue(), [])
 })
 
