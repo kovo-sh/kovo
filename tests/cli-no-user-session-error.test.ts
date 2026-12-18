@@ -9,7 +9,9 @@ import { pathToFileURL } from 'node:url'
 
 const PKG_DIR = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const stack: any = await import(pathToFileURL(join(PKG_DIR, 'src/stack.mjs')).href)
-const session: any = await import(pathToFileURL(join(PKG_DIR, 'src/runtime/linux-session.mjs')).href)
+const session: any = await import(
+  pathToFileURL(join(PKG_DIR, 'src/runtime/linux-session.mjs')).href
+)
 
 const kvmFs = (code: string | null) => ({
   async open() {
@@ -25,7 +27,10 @@ test('no user session with /dev/kvm denied: plain message, the kvm-group route t
   assert.equal(err.name, 'CliError')
   assert.match(err.message, /no systemd user session .*`su`/)
   assert.doesNotMatch(err.message, /cgroup\/user\.slice/, 'no raw compose text')
-  assert.match(err.hint, /^Use the Kovo VM .*`sudo usermod -aG kvm kovo` once.*`su - kovo`.*`kovo setup --runtime vm --json`\. Or log in as kovo/)
+  assert.match(
+    err.hint,
+    /^Use the Kovo VM .*`sudo usermod -aG kvm kovo` once.*`su - kovo`.*`kovo setup --runtime vm --json`\. Or log in as kovo/,
+  )
 })
 
 test('no user session without a denied /dev/kvm: only the direct-login route', async () => {
@@ -33,6 +38,9 @@ test('no user session without a denied /dev/kvm: only the direct-login route', a
     const kvm = await session.kvmGroupRoute({ fs: kvmFs(code) }, 'kovo')
     assert.deepEqual(kvm, { kind: 'none' })
     const err = stack.noUserSessionError('kovo', kvm)
-    assert.equal(err.hint, 'Log in as kovo directly (SSH or the desktop session), then run `kovo setup --json`.')
+    assert.equal(
+      err.hint,
+      'Log in as kovo directly (SSH or the desktop session), then run `kovo setup --json`.',
+    )
   }
 })
