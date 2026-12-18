@@ -21,13 +21,20 @@ function home(t: TestContext) {
   t.after(() => rmSync(dir, { force: true, recursive: true }))
   return dir
 }
-const ctx = (env: Record<string, string>) => util.createContext({ env, homedir: '/nonexistent', now: () => 1_000 })
+const ctx = (env: Record<string, string>) =>
+  util.createContext({ env, homedir: '/nonexistent', now: () => 1_000 })
 
 test('SSH_CONNECTION or SSH_TTY marks a remote session; blank values do not', async t => {
   const kind = async (env: Record<string, string>) =>
-    (await signin.browserSignIn(ctx(env), home(t), {
-      sink: 'save', conn: null, openUrl: async () => {}, forceBrowser: false, spawnListener: () => 2 ** 30,
-    })).kind
+    (
+      await signin.browserSignIn(ctx(env), home(t), {
+        sink: 'save',
+        conn: null,
+        openUrl: async () => {},
+        forceBrowser: false,
+        spawnListener: () => 2 ** 30,
+      })
+    ).kind
   assert.equal(await kind({ SSH_CONNECTION: '10.0.0.2 5000 10.0.0.3 22' }), 'remote')
   assert.equal(await kind({ SSH_TTY: '/dev/pts/1' }), 'remote')
   assert.equal(await kind({ SSH_CONNECTION: '  ' }), 'blocked') // local: the (dead) listener path runs
@@ -51,7 +58,11 @@ test('a remote session starts no listener and leads with the key route in a remo
   const outcome = recovery.modelOutcome(result)
   assert.equal(outcome.kind, 'needs_human')
   assert.deepEqual(outcome.data, { signInUrl: null, remote: true })
-  assert.ok(outcome.fixes.some((f: { command: string }) => f.command === 'kovo setup --json --browser-signin'))
+  assert.ok(
+    outcome.fixes.some(
+      (f: { command: string }) => f.command === 'kovo setup --json --browser-signin',
+    ),
+  )
 })
 
 test('--browser-signin forces the browser flow over SSH and the link is in message and action', async t => {
@@ -67,7 +78,13 @@ test('--browser-signin forces the browser flow over SSH and the link is in messa
       mkdirSync(signin.runDir(dir), { recursive: true })
       writeFileSync(
         join(signin.runDir(dir), 'openrouter-signin.json'),
-        JSON.stringify({ kind: 'waiting', pid: process.pid, sink: 'save', url, expiresAt: 10_000_000 /* far past for the real clock: teardown never signals this pid */ }),
+        JSON.stringify({
+          kind: 'waiting',
+          pid: process.pid,
+          sink: 'save',
+          url,
+          expiresAt: 10_000_000 /* far past for the real clock: teardown never signals this pid */,
+        }),
       )
       return process.pid
     },
