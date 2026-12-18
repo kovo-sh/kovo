@@ -1,6 +1,7 @@
 /**
  * scripts/lib/merge-train-queue.mjs priority lane: ready criticals are claimed first as one batch (up to the
- * normal-lane cap; a spare slot carries the oldest normal/high ticket as the rider, NORMAL-LANE-STARVE: a), critical and normal batches round-robin, illegal priorities throw, re-enqueue keeps the priority, and the real CLI
+ * normal-lane cap; a spare slot carries the oldest normal/high ticket as the rider, NORMAL-LANE-STARVE: a, and the
+ * remaining spare slots the oldest normals, E2L-NORMAL-STARVE a), critical and normal batches round-robin, illegal priorities throw, re-enqueue keeps the priority, and the real CLI
  * round-trips `--priority critical`. Hermetic: temp queue file (temp git repos for the train-tooling admission cases), no gate.
  */
 import { test, type TestContext } from 'node:test'
@@ -36,13 +37,16 @@ function queueFile(t: TestContext) {
   return { dir, file, enqueue, dequeue }
 }
 
-test('a critical ticket enqueued after 10 normals is dequeued first, with only the oldest normal as rider', t => {
+test('a critical ticket enqueued after 10 normals leads a batch whose spare slots fill with the oldest normals', t => {
   const { enqueue, dequeue } = queueFile(t)
   for (let i = 0; i < 10; i++) enqueue(`agents/n${i}`, i)
   enqueue('agents/crit', 99, 'critical')
-  assert.deepEqual(dequeue(), ['agents/crit', 'agents/n0'])
-  assert.equal(dequeue().length, 8, 'adaptive normal-lane N starts at 8 (ceiling 2 x 4 solo slots)')
-  assert.equal(dequeue().length, 1)
+  assert.deepEqual(
+    dequeue(),
+    ['agents/crit', ...Array.from({ length: 7 }, (_, i) => `agents/n${i}`)],
+    'adaptive N starts at 8 (ceiling 2 x 4 solo slots): the critical, then the 7 oldest normals',
+  )
+  assert.deepEqual(dequeue(), ['agents/n7', 'agents/n8', 'agents/n9'])
   assert.deepEqual(dequeue(), [])
 })
 
@@ -52,13 +56,13 @@ test('a waiting true critical always takes the next batch; normals follow once n
   enqueue('agents/c0', 1, 'critical')
   enqueue('agents/n1', 2)
   enqueue('agents/c1', 3, 'critical')
-  assert.deepEqual(dequeue(), ['agents/c0', 'agents/c1', 'agents/n0'], 'the oldest normal rides')
-  enqueue('agents/c2', 4, 'critical')
   assert.deepEqual(
     dequeue(),
-    ['agents/c2', 'agents/n1'],
-    'rotation never hands a waiting true P0 turn to a lower lane; the next normal rides it',
+    ['agents/c0', 'agents/c1', 'agents/n0', 'agents/n1'],
+    'the oldest normal rides; the next fills a spare slot',
   )
+  enqueue('agents/c2', 4, 'critical')
+  assert.deepEqual(dequeue(), ['agents/c2'], 'rotation never hands a waiting true P0 turn to a lower lane')
   assert.deepEqual(dequeue(), [])
 })
 

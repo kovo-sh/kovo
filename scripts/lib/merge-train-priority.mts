@@ -267,7 +267,11 @@ export function selectPriorityBatch<T extends LaneClassified>(
     const rider = spare > 0 ? (ready.find(isRiderTicket) ?? null) : null
     const highs = ready.filter(e => entryPriority(e) === 'high' && e !== rider)
     const feeders = highs.filter(e => feedsActiveDrum(e, activeDrum))
-    const riders = [...(rider ? [rider] : []), ...feeders, ...highs.filter(e => !feeders.includes(e))]
+    const riders = [
+      ...(rider ? [rider] : []),
+      ...feeders,
+      ...highs.filter(e => !feeders.includes(e)),
+    ]
     const piggybacked = [...riders, ...spareFill(ready, own, riders)].slice(0, spare)
     return { kind: 'priority', lane, picked: [...own, ...piggybacked], piggybacked, rider }
   }

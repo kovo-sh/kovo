@@ -36,7 +36,13 @@ type T = {
   nonKernel: boolean
   gateLane?: string
 }
-const ticket = (branch: string, i: number, priority: string, minAgo: number, nonKernel = true): T => ({
+const ticket = (
+  branch: string,
+  i: number,
+  priority: string,
+  minAgo: number,
+  nonKernel = true,
+): T => ({
   branch,
   sha: sha(i),
   priority,
@@ -86,7 +92,11 @@ test('normal tickets fill before low tickets; criticals keep every slot', () => 
     'n2',
     'low1',
   ])
-  assert.deepEqual(names(selectPriorityBatch(ready, null, 3, NO_BOOST, null).picked), ['c1', 'n1', 'n2'])
+  assert.deepEqual(names(selectPriorityBatch(ready, null, 3, NO_BOOST, null).picked), [
+    'c1',
+    'n1',
+    'n2',
+  ])
   const sixCritical = [
     ...Array.from({ length: 6 }, (_, i) => ticket(`c${i}`, 10 + i, 'critical', 60 - i)),
     ticket('n1', 1, 'normal', 400),
@@ -185,5 +195,8 @@ test('dequeueReadyBatch claims the filled normals and logs normal_fill in the cl
   }
   assert.deepEqual(claimed, ['agents/c1', 'agents/n1', 'agents/n2'])
   const claimLine = lines.find(l => l.startsWith('merge-train-queue: claimed '))
-  assert.match(String(claimLine), /lane=critical n=3 \(\+2 normal\) rider=agents\/n1 normal_fill=1 /)
+  assert.match(
+    String(claimLine),
+    /lane=critical n=3 \(\+2 normal\) rider=agents\/n1 normal_fill=1 /,
+  )
 })
