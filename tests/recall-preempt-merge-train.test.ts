@@ -1,7 +1,7 @@
 /**
  * P0-RECALL-PREEMPT: a — queue order only, never a gate skip. A ready ticket enqueued `critical` (`p0`) is claimed
- * ahead of every earlier p1/p2 ticket (only the oldest p1/p2 rides as the batch's rider, NORMAL-LANE-STARVE: a; the
- * rest of the age-boosted backlog never rides along), a lone
+ * ahead of every earlier p1/p2 ticket (the oldest p1/p2 rides as the batch's rider, NORMAL-LANE-STARVE: a; the
+ * remaining spare slots fill with p1s, then p2s by their OWN priority, E2L-NORMAL-STARVE a), a lone
  * ticket's coalesce wait ends the moment a P0 becomes claimable, and p1/p2 tickets batch normally once no P0 waits.
  * The coord-backlog drainer leaves p1/p2/p3 rows open while they overlap an unlanded P0 stream's lease or (kernel
  * rows) while a critical kernel train ticket has not landed; non-overlapping work keeps flowing. Hermetic: temp queue / state.
@@ -45,7 +45,7 @@ const claim = (file: string, env: NodeJS.ProcessEnv): string[] =>
     .map(c => c.branch)
     .sort()
 
-test('a later p0 ticket jumps every earlier p1/p2 ticket; the oldest rider + p1s ride its spare slots (real CLI)', t => {
+test('a later p0 ticket jumps every earlier p1/p2 ticket; the rider, p1s and p2s fill its spare slots (real CLI)', t => {
   const { dir, env, file } = stateDir(t)
   const enqueue = (branch: string, i: number, priority: string) => {
     const r = spawnSync(
@@ -60,17 +60,16 @@ test('a later p0 ticket jumps every earlier p1/p2 ticket; the oldest rider + p1s
   enqueue('agents/hygiene', 3, 'p1')
   enqueue('agents/recall-fix', 4, 'P0')
   // ACCELERATE-WAVE2: b: the p1 piggybacks on the p0 batch's spare slots; NORMAL-LANE-STARVE: a: the oldest p1/p2
-  // (refactor-a) rides as the rider; every other p2 waits for the next claim.
+  // (refactor-a) rides as the rider; E2L-NORMAL-STARVE a: the other p2 fills a remaining spare slot.
   assert.deepEqual(
     claim(file, env),
-    ['agents/hygiene', 'agents/recall-fix', 'agents/refactor-a'],
-    'the p0 batch mixes in only its oldest-normal rider',
+    ['agents/hygiene', 'agents/recall-fix', 'agents/refactor-a', 'agents/refactor-b'],
+    'the p0 batch carries its rider, then fills spare slots with p1s and p2s',
   )
-  // No P0 waits: the remaining p2 batches.
-  assert.deepEqual(claim(file, env), ['agents/refactor-b'])
+  assert.deepEqual(claim(file, env), [])
 })
 
-test('age-boosted p1/p2 tickets share the P0 lane; only the oldest rides a true P0 batch, the rest batch after', t => {
+test('age-boosted p1/p2 tickets share the P0 lane; the oldest rides a true P0 batch, the rest fill its spare slots', t => {
   const { env, file } = stateDir(t)
   const at = (minute: number) => () => new Date(Date.UTC(2026, 11, 14) + minute * MIN).toISOString()
   // Boost = 10 min/lane: after 60 min both refactors have climbed to the P0 lane.
@@ -86,10 +85,10 @@ test('age-boosted p1/p2 tickets share the P0 lane; only the oldest rides a true 
   )
   assert.deepEqual(
     claim(file, env),
-    ['agents/old-p2-a', 'agents/p0-a', 'agents/p0-b'],
-    'several P0s still batch, with the oldest p2 as their one rider',
+    ['agents/old-p2-a', 'agents/old-p2-b', 'agents/p0-a', 'agents/p0-b'],
+    'several P0s still batch, with the oldest p2 as rider and the next p2 in a spare slot',
   )
-  assert.deepEqual(claim(file, env), ['agents/old-p2-b'])
+  assert.deepEqual(claim(file, env), [])
 })
 
 test('a lone p2 coalesce wait ends the moment a p0 becomes claimable; no wait for non-p0 feeders', async t => {
