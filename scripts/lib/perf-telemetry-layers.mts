@@ -151,7 +151,7 @@ export interface Violation<I extends string> {
 }
 
 /** Every `*Pct` field (nested objects included) must be `null` or a finite number within 0..100. */
-export function layerViolations<T extends object, I extends string>(
+function layerViolations<T extends object, I extends string>(
   value: T,
   inputs: MetricInputs<T, I>,
 ): Violation<I>[] {
@@ -220,7 +220,7 @@ export function mergeTrainViolations(
 }
 
 /** The metrics built on an input some violation implicates, each with the joined reasons that hit it. */
-export function invalidMetrics<T, I extends string>(
+function invalidMetrics<T, I extends string>(
   inputs: MetricInputs<T, I>,
   violations: readonly Violation<I>[],
 ): InvalidMetrics<T> {
