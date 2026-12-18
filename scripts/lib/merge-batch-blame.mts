@@ -321,8 +321,27 @@ export interface TestOwner<B> {
 }
 
 /**
+ * One member's reach as attribution saw it (merge-batch-decision-ledger `blame_ambiguous`): `full` (unknown reach:
+ * a candidate for every failing file) or the closure's test count, plus the failing files it claimed.
+ */
+export type MemberReachSummary =
+  | {
+      readonly branch: string
+      readonly kind: 'full'
+      readonly reason: string
+      readonly claimed: readonly string[]
+    }
+  | {
+      readonly branch: string
+      readonly kind: 'closure'
+      readonly tests: number
+      readonly claimed: readonly string[]
+    }
+
+/**
  * Failing-test ownership of a red batch gate: `eject` carries every member that reaches a failing test file (the
- * owner set, ejected together; the rest re-gates as one group), `ambiguous` keeps the solo fan-out.
+ * owner set, ejected together; the rest re-gates as one group), `ambiguous` keeps the solo fan-out. `reach` holds the
+ * per-member reach computed before the doubt (empty when attribution stopped before any reach was computed).
  */
 export type TestOwnership<B> =
   | {
@@ -330,7 +349,11 @@ export type TestOwnership<B> =
       readonly owners: readonly TestOwner<B>[]
       readonly tests: readonly string[]
     }
-  | { readonly kind: 'ambiguous'; readonly reason: string }
+  | {
+      readonly kind: 'ambiguous'
+      readonly reason: string
+      readonly reach: readonly MemberReachSummary[]
+    }
 
 /** A batch member; `carry` (origin's own landings riding first) is never ejectable. */
 export type OwnedBranch = BatchBranch & { readonly carry?: boolean }
@@ -368,33 +391,42 @@ export function attributeFailingTests<B extends OwnedBranch>(
   io: TestOwnershipIo,
 ): TestOwnership<B> {
   const failing = gateFailing.filter(f => !baseRed.includes(f))
-  if (!failing.length)
-    return { kind: 'ambiguous', reason: 'no branch-caused failing test file in the gate log' }
-  if (group.length < 2) return { kind: 'ambiguous', reason: 'single-member group' }
+  const ambiguous = (reason: string, reach: readonly MemberReachSummary[] = []) =>
+    ({ kind: 'ambiguous', reason, reach }) as const
+  if (!failing.length) return ambiguous('no branch-caused failing test file in the gate log')
+  if (group.length < 2) return ambiguous('single-member group')
   const view = makeBranchView(git, repo, baseSha, baseSha)
   const claims = new Map<string, B[]>(failing.map(f => [f, []]))
   const candidates = new Set<B>() // full-reach members: claim every file, prove none
+  const reaches: { readonly member: B; readonly reach: TestReach }[] = []
+  const summary = () =>
+    reaches.map(({ member, reach }): MemberReachSummary => {
+      const claimed = [...claims].filter(([, o]) => o.includes(member)).map(([f]) => f)
+      return reach.kind === 'full'
+        ? { branch: member.name, kind: 'full', reason: reach.reason, claimed }
+        : { branch: member.name, kind: 'closure', tests: reach.tests.size, claimed }
+    })
   for (const b of group) {
     let changed: Set<string>
     try {
       changed = view.touched(b)
     } catch (err) {
-      return { kind: 'ambiguous', reason: (err as Error).message }
+      return ambiguous((err as Error).message, summary())
     }
     const reach = io.reach([...changed])
+    reaches.push({ member: b, reach })
     if (reach.kind === 'full') candidates.add(b)
     for (const [f, owners] of claims)
       if (reach.kind === 'full' || changed.has(f) || reach.tests.has(f)) owners.push(b)
   }
   const unclaimed = [...claims].filter(([, o]) => !o.length).map(([f]) => f)
-  if (unclaimed.length)
-    return { kind: 'ambiguous', reason: `no member reaches ${unclaimed.join(',')}` }
+  if (unclaimed.length) return ambiguous(`no member reaches ${unclaimed.join(',')}`, summary())
   const owners = group.filter(b => [...claims.values()].some(o => o.includes(b)))
   if (owners.length === group.length)
-    return { kind: 'ambiguous', reason: 'every member reaches a failing test' }
+    return ambiguous('every member reaches a failing test', summary())
   const carried = owners.find(b => b.carry)
   if (carried)
-    return { kind: 'ambiguous', reason: `failing tests owned by the carried ${carried.name}` }
+    return ambiguous(`failing tests owned by the carried ${carried.name}`, summary())
   const testsOf = (b: B, only: boolean) =>
     [...claims]
       .filter(([, o]) => o.includes(b) && (!only || (o.length === 1 && !candidates.has(b))))

@@ -68,6 +68,8 @@ export interface RollingFanoutIo<M, R> {
   readonly now: () => number
   /** ROLLING_LAND telemetry sink. */
   readonly say: (line: string) => void
+  /** Decision-ledger sink (merge-batch-decision-ledger `rolling_land`): the passers one rolling group landed. */
+  readonly landed: (landed: readonly R[]) => void
 }
 
 /**
@@ -101,6 +103,7 @@ export async function runRollingFanout<M, R>(
     if (!landed.length) return
     const waitMs = io.now() - Math.min(...landed.map(p => p.passedAt))
     io.say(formatRollingLandLine({ group: k, passers: landed.length, waitMs }))
+    io.landed(landed.map(p => p.result))
   }
   // First gate/roll rejection: siblings stop pulling new work, but in-flight gates/rolls are awaited (no orphaned
   // landing keeps mutating the base after the caller has seen the rejection); then the first error is rethrown.
@@ -175,6 +178,8 @@ export interface BlameEjectionIo<M, R> {
   readonly land: (result: R) => Promise<void>
   /** Today's solo fan-out over `group`. */
   readonly fanout: (group: readonly M[]) => Promise<void>
+  /** Decision-ledger sink (merge-batch-decision-ledger `blame_eject` / `blame_ambiguous`), before acting on `own`. */
+  readonly record: (own: TestOwnership<M>) => void
 }
 
 /**
@@ -190,6 +195,7 @@ export async function runBlameEjection<M, R>(
   group: readonly M[],
   io: BlameEjectionIo<M, R>,
 ): Promise<void> {
+  io.record(own)
   switch (own.kind) {
     case 'ambiguous':
       return io.fanout(group)
