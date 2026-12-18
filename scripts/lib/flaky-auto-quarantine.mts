@@ -8,6 +8,10 @@
  *                          times within the last 24h on >= 2 distinct base SHAs, while the manifest stays within
  *                          `maxQuarantinedCases` (<= TOOLING_QUARANTINE_MAX_CASES). A merge-batch FLAKY re-run verdict
  *                          (`AutoQuarantineHit`: one base) never qualifies on its own; kernel and product suites never do.
+ *                          SYSTEMATIC-HATCHET: c (operator-approved): a `second-strike` candidate (flakyCandidates: a
+ *                          case with >= 1 prior `flaky_quarantined` ledger row that qualifies AGAIN on failures dated
+ *                          after its latest quarantine) is never re-quarantined: it becomes a `hatchet_delete` action
+ *                          (scripts/test-hatchet.mts cuts the case), under the same kernel / pure-tooling preconditions.
  *   commitAutoQuarantine() git plumbing (temp index, no worktree): one commit on top of the landing tip that only
  *                          rewrites tests/QUARANTINE.json.
  *
@@ -23,6 +27,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import type { FlakyRow, FlakyTestRow } from './flaky-test-ledger.mts'
 
 const HOUR_MS = 60 * 60 * 1000
 /** AUTO-QUARANTINE: b auto-quarantine lifetime (operator decision: +48h max, then the entry fails the gate). */
@@ -58,6 +63,8 @@ export interface QuarantineDoc {
   readonly entries: readonly QuarantineEntry[]
   readonly [k: string]: unknown
 }
+/** An entry the planner adds: always carries its auto-quarantine lifetime. */
+export type AutoQuarantineEntry = QuarantineEntry & { readonly autoQuarantine: AutoQuarantineMeta }
 /** merge-batch FLAKY re-run verdict on ONE base sha: never enough evidence to quarantine on its own. */
 export interface AutoQuarantineHit {
   readonly test: string
@@ -82,7 +89,27 @@ export interface CrossBranchFlakyHit {
   readonly ledgerRef: string
   readonly failures: readonly FlakyFailure[]
 }
-export type QuarantineCandidate = AutoQuarantineHit | CrossBranchFlakyHit
+/**
+ * SYSTEMATIC-HATCHET: c evidence for ONE case quarantined before: `failures` are only the ledgered failures naming the
+ * case dated after its latest `flaky_quarantined` row (`priorQuarantines` >= 1). Never quarantined again.
+ */
+export interface SecondStrikeFlakyHit {
+  readonly kind: 'second-strike'
+  readonly test: string
+  readonly cases: readonly [string]
+  readonly priorQuarantines: number
+  readonly ownerStream: string
+  readonly ledgerRef: string
+  readonly failures: readonly FlakyFailure[]
+}
+export type QuarantineCandidate = AutoQuarantineHit | CrossBranchFlakyHit | SecondStrikeFlakyHit
+/** Cut `cases` of `file` with `scripts/test-hatchet.mts delete` (SYSTEMATIC-HATCHET: c second strike). */
+export interface HatchetDeleteAction {
+  readonly action: 'hatchet_delete'
+  readonly file: string
+  readonly cases: readonly string[]
+  readonly ledgerRefs: readonly string[]
+}
 export type QuarantineSkipReason =
   | 'kernel-exempt'
   | 'single-base-evidence'
@@ -93,10 +120,12 @@ export type QuarantineSkipReason =
   | 'cap-full'
 export interface AutoQuarantinePlan {
   readonly doc: QuarantineDoc
-  readonly added: QuarantineEntry[]
+  readonly added: AutoQuarantineEntry[]
   readonly skipped: { test: string; reason: QuarantineSkipReason }[]
   /** Auto entries dropped because their 48h lifetime ran out (deterministic, before any add). */
   readonly pruned: QuarantineEntry[]
+  /** Second-strike cuts, one per test file (never a quarantine entry, never a de-flake dispatch). */
+  readonly hatchet: HatchetDeleteAction[]
 }
 
 /** True when `e` is an auto entry still inside its lifetime at `nowMs` (malformed timestamps are not live). */
@@ -148,13 +177,14 @@ export function planAutoQuarantine(
     e => e.autoQuarantine !== undefined && !isLiveAutoEntry(e, ctx.nowMs),
   )
   const entries = doc.entries.filter(e => !pruned.includes(e))
-  const added: QuarantineEntry[] = []
+  const added: AutoQuarantineEntry[] = []
   const skipped: AutoQuarantinePlan['skipped'] = []
   const cap = Math.min(doc.maxQuarantinedCases, TOOLING_QUARANTINE_MAX_CASES)
   const has = (file: string, testName: string) =>
     entries.some(e => e.file === file && e.testName === testName)
   const quarantinedAt = new Date(ctx.nowMs).toISOString()
   const expiresAt = new Date(ctx.nowMs + AUTO_QUARANTINE_TTL_MS).toISOString()
+  const cuts = new Map<string, { cases: string[]; ledgerRefs: string[] }>()
   for (const h of hits) {
     const skip = (reason: QuarantineSkipReason) => skipped.push({ test: h.test, reason })
     if (ctx.isKernelTest(h.test)) {
@@ -183,13 +213,21 @@ export function planAutoQuarantine(
       skip('already-quarantined')
       continue
     }
+    if (h.kind === 'second-strike') {
+      const cut = cuts.get(h.test) ?? { cases: [], ledgerRefs: [] }
+      cuts.set(h.test, {
+        cases: [...cut.cases, ...fresh],
+        ledgerRefs: [...cut.ledgerRefs, h.ledgerRef],
+      })
+      continue
+    }
     if (entries.length + fresh.length > cap) {
       skip('cap-full')
       continue
     }
     const shas = [...new Set(evidence.map(f => f.baseSha.slice(0, 12)))].join(',')
     for (const testName of fresh) {
-      const e: QuarantineEntry = {
+      const e: AutoQuarantineEntry = {
         file: h.test,
         testName,
         ownerStream: h.ownerStream,
@@ -201,7 +239,81 @@ export function planAutoQuarantine(
       added.push(e)
     }
   }
-  return { doc: { ...doc, entries }, added, skipped, pruned }
+  const hatchet = [...cuts].map(([file, c]): HatchetDeleteAction => ({
+    action: 'hatchet_delete',
+    file,
+    ...c,
+  }))
+  return { doc: { ...doc, entries }, added, skipped, pruned, hatchet }
+}
+
+/**
+ * The candidates in flaky-ledger `rows` at `nowMs`: per test with a `flaky_test` failure in the evidence window, one
+ * `cross-branch` candidate (first strike) over its never-quarantined cases plus one `second-strike` candidate per case
+ * with >= 1 prior `flaky_quarantined` row. A case a `flaky_hatcheted` row already cut is never a candidate again.
+ */
+export function flakyCandidates(
+  rows: readonly FlakyRow[],
+  ctx: {
+    readonly nowMs: number
+    readonly ownerStream: (test: string) => string
+    readonly ledgerRef: (row: FlakyTestRow) => string
+  },
+): Exclude<QuarantineCandidate, AutoQuarantineHit>[] {
+  const byTest = new Map<string, FlakyTestRow[]>()
+  const quarantinedAt = new Map<string, number[]>()
+  const cut = new Set<string>()
+  const key = (test: string, c: string) => `${test}\0${c}`
+  for (const r of rows) {
+    if (r.kind === 'flaky_test') byTest.set(r.test, [...(byTest.get(r.test) ?? []), r])
+    if (r.kind === 'flaky_quarantined')
+      for (const c of r.cases)
+        quarantinedAt.set(key(r.test, c), [
+          ...(quarantinedAt.get(key(r.test, c)) ?? []),
+          Date.parse(r.ts),
+        ])
+    if (r.kind === 'flaky_hatcheted') for (const c of r.cases) cut.add(key(r.test, c))
+  }
+  const failure = (r: FlakyTestRow): FlakyFailure => ({ baseSha: r.baseSha, at: r.ts })
+  const out: Exclude<QuarantineCandidate, AutoQuarantineHit>[] = []
+  for (const [test, testRows] of [...byTest].sort(([a], [b]) => a.localeCompare(b))) {
+    const live = testRows.filter(r => {
+      const at = Date.parse(r.ts)
+      return at <= ctx.nowMs && ctx.nowMs - at <= FLAKY_EVIDENCE_WINDOW_MS
+    })
+    if (!live.length) continue
+    const cases = [...new Set(live.flatMap(r => r.cases))]
+      .sort()
+      .filter(c => !cut.has(key(test, c)))
+    if (live.some(r => r.cases.length) && !cases.length) continue // every named case is already cut
+    const meta = {
+      test,
+      ownerStream: ctx.ownerStream(test),
+      ledgerRef: ctx.ledgerRef(live[live.length - 1]),
+    }
+    const firstStrike = cases.filter(c => !quarantinedAt.has(key(test, c)))
+    if (firstStrike.length || !cases.length)
+      out.push({
+        kind: 'cross-branch',
+        ...meta,
+        cases: firstStrike,
+        failures: testRows.map(failure),
+      })
+    for (const c of cases.filter(x => quarantinedAt.has(key(test, x)))) {
+      const prior = quarantinedAt.get(key(test, c))!
+      const since = Math.max(...prior)
+      const after = testRows.filter(r => r.cases.includes(c) && Date.parse(r.ts) > since)
+      out.push({
+        kind: 'second-strike',
+        ...meta,
+        cases: [c],
+        priorQuarantines: prior.length,
+        ledgerRef: after.length ? ctx.ledgerRef(after[after.length - 1]) : meta.ledgerRef,
+        failures: after.map(failure),
+      })
+    }
+  }
+  return out
 }
 
 /**
