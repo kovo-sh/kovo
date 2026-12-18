@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { dockerdDns } from './linux-dns.mjs'
+import { cgroupDriverArgs, kvmGroupRoute, stopDockerd, waitForUserManager } from './linux-session.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -17,6 +18,7 @@ import { dockerdDns } from './linux-dns.mjs'
  *   rm(path: string, opts: { recursive: true, force: true }): Promise<void>,
  *   access(path: string): Promise<void>,
  *   chmod(path: string, mode: number): Promise<void>,
+ *   open(path: string, flags: string): Promise<{ close(): Promise<void> }>,
  * }} RuntimeFs
  * @typedef {{
  *   exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>,
@@ -113,6 +115,8 @@ export function linuxPaths(home) {
     manifest: join(root, 'install.json'),
     run,
     pidfile: join(run, 'dockerd.pid'),
+    /** The background dockerd's XDG_RUNTIME_DIR (its socket's dir), written beside the pidfile. */
+    engineDir: join(run, 'dockerd.runtime-dir'),
     xdgFallback: join(run, 'xdg-runtime'),
     enableScript: join(run, 'enable-sandbox.sh'),
     rootLedger: join(run, 'root-steps.json'),
@@ -228,9 +232,10 @@ async function probe(ctx) {
     return blocked('Kovo\'s rootless Docker supports x86_64 and aarch64 Linux only.', 'Install Docker Engine yourself, then re-run setup')
   }
   const { uid } = await identity(ctx)
-  const rootlessSock = join(await runtimeDir(ctx, uid), 'docker.sock')
+  const recorded = await recordedEngineDir(ctx)
+  const rootlessDirs = new Set([await runtimeDir(ctx, uid), ...(recorded === null ? [] : [recorded])])
   const { clients, podman } = await dockerClients(ctx)
-  const endpoints = [null, 'unix:///var/run/docker.sock', `unix://${rootlessSock}`]
+  const endpoints = [null, 'unix:///var/run/docker.sock', ...[...rootlessDirs].map(dir => `unix://${join(dir, 'docker.sock')}`)]
   for (const client of clients) {
     for (const endpoint of endpoints) {
       const env = engineEnv(ctx, endpoint)
@@ -304,14 +309,20 @@ export async function ensureRunning(ctx) {
   if (found.kind !== 'stopped') return describe(ctx, found)
   const p = linuxPaths(ctx.homedir)
   const ident = await identity(ctx)
-  const xdg = await runtimeDir(ctx, ident.uid)
-  const endpoint = `unix://${join(xdg, 'docker.sock')}`
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   const alive = pid !== undefined && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))
-  let mode = 'background'
-  if (!alive) {
+  const recorded = alive ? await recordedEngineDir(ctx) : null
+  const current = await runtimeDir(ctx, ident.uid)
+  /** @type {{ mode: string, xdg: string }} */
+  let started = { mode: 'background', xdg: current }
+  if (!alive || recorded !== current) {
     try {
-      mode = await restartEngine(ctx, xdg)
+      if (alive) {
+        // The runtime dir moved under a live dockerd (linger, or a later login): its socket is not where Kovo looks.
+        ctx.log(`linux runtime: dockerd pid ${pid} serves ${recorded ?? 'an unrecorded dir'}, not ${current}; restarting it`)
+        await stopDockerd(ctx, /** @type {string} */ (pid), () => isOurPid(ctx, /** @type {string} */ (pid)))
+      }
+      started = await restartEngine(ctx, ident)
     } catch (error) {
       return {
         kind: 'blocked',
@@ -320,13 +331,21 @@ export async function ensureRunning(ctx) {
       }
     }
   }
-  ctx.log(`linux runtime: ensureRunning ${alive ? `found dockerd pid ${pid}` : `started dockerd (${mode})`}; waiting for ${endpoint}`)
+  const endpoint = `unix://${join(started.xdg, 'docker.sock')}`
+  const how = alive && recorded === current ? `found dockerd pid ${pid}` : `started dockerd (${started.mode})`
+  ctx.log(`linux runtime: ensureRunning ${how}; waiting for ${endpoint}`)
   if (await waitForEngine(ctx, endpoint)) return ready('kovo-rootless-docker', endpoint, p.docker, managedCompose(p))
-  return engineDidNotStart(ctx, mode)
+  return engineDidNotStart(ctx, ident, started.mode)
+}
+
+/** The background dockerd's recorded runtime dir. @returns {Promise<string | null>} */
+async function recordedEngineDir(ctx) {
+  const dir = (await readOrNull(ctx, linuxPaths(ctx.homedir).engineDir))?.trim()
+  return dir ? dir : null
 }
 
 /** Start the installed engine again: the existing user unit when present, else a background dockerd. */
-async function restartEngine(ctx, xdg) {
+async function restartEngine(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
   const launch = await dockerdLaunch(ctx)
   if (await exists(ctx, p.unit)) {
@@ -334,10 +353,10 @@ async function restartEngine(ctx, xdg) {
     await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env))
     await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
     const start = await run(ctx, 'systemctl', ['--user', 'start', SERVICE_NAME])
-    if (start.code === 0) return 'systemd'
+    if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }
     ctx.log(`linux runtime: systemctl --user start failed (${start.stderr.trim()}); using a background dockerd`)
   }
-  return spawnBackground(ctx, xdg, launch)
+  return spawnBackground(ctx, ident, launch)
 }
 
 /** @param {never} value */
@@ -485,6 +504,7 @@ function guardedAptInstall(pkg) {
 
 /** Write the one root-fix script and hand it to the human: pkexec (GUI dialog) on a desktop, else sudo. */
 async function needsHuman(ctx, reasons, lines) {
+  const user = (await identity(ctx)).user
   const p = linuxPaths(ctx.homedir)
   const script = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu', ...lines, ''].join('\n')
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
@@ -494,11 +514,13 @@ async function needsHuman(ctx, reasons, lines) {
   const desktop = Boolean(ctx.env.DISPLAY?.trim() || ctx.env.WAYLAND_DISPLAY?.trim())
   const viaPkexec = desktop && (await hasCommand(ctx, 'pkexec'))
   const command = `${viaPkexec ? 'pkexec' : 'sudo'} sh ${shQuote(p.enableScript)}`
-  const how = viaPkexec ? 'one password dialog' : 'in a terminal, with your password'
+  const how = viaPkexec ? 'one password dialog' : 'in a terminal, as a user who can use sudo'
+  const fix = `Run \`${command}\` (${how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.`
+  const kvm = await kvmGroupRoute(ctx, user)
   return {
     kind: 'needs_human',
     reason: `The sandbox needs a one-time system change: ${reasons.join('; ')}.`,
-    action: `Run \`${command}\` (${how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.`,
+    action: kvm.kind === 'kvm_group' ? `Quickest: ${kvm.title.replace(/^./, c => c.toLowerCase())} (\`${kvm.command}\`). Or: ${fix}` : fix,
     resumeCommand: RESUME_COMMAND,
   }
 }
@@ -648,12 +670,15 @@ export function systemdUnit(paths, dockerdArgs, env) {
   ].join('\n')
 }
 
-/** systemd --user only when it works AND the user lingers (else dockerd would die at logout). */
-async function useSystemd(ctx, user) {
-  if ((await run(ctx, 'systemctl', ['--user', 'show-environment'])).code !== 0) return false
-  const linger = await run(ctx, 'loginctl', ['show-user', user, '--property=Linger', '--value'])
+/**
+ * Lingering first, whether or not this session reaches a user manager: it gives a `su` / `sudo -u` / cron session the
+ * user slice + `/run/user/<uid>` that rootless dockerd's systemd cgroup driver needs, and keeps dockerd past logout.
+ * @returns {Promise<boolean>} lingering
+ */
+async function ensureLinger(ctx, ident) {
+  const linger = await run(ctx, 'loginctl', ['show-user', ident.user, '--property=Linger', '--value'])
   if (linger.code === 0 && linger.stdout.trim() === 'yes') return true
-  const enable = await run(ctx, 'loginctl', ['enable-linger', user])
+  const enable = await run(ctx, 'loginctl', ['enable-linger', ident.user])
   if (enable.code !== 0) {
     ctx.log(`linux runtime: lingering denied (${enable.stderr.trim()}); using a background dockerd started on demand`)
     return false
@@ -661,8 +686,15 @@ async function useSystemd(ctx, user) {
   // Uninstall disables lingering again only when Kovo turned it on.
   const p = linuxPaths(ctx.homedir)
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
-  await ctx.fs.writeFile(p.lingerMarker, `${user}\n`)
+  await ctx.fs.writeFile(p.lingerMarker, `${ident.user}\n`)
+  if (!(await waitForUserManager(ctx, ident.uid))) ctx.log('linux runtime: lingering enabled, but no user manager appeared yet')
   return true
+}
+
+/** systemd --user only when the user lingers (else dockerd would die at logout) AND this session reaches it. */
+async function useSystemd(ctx, ident) {
+  if (!(await ensureLinger(ctx, ident))) return false
+  return (await run(ctx, 'systemctl', ['--user', 'show-environment'])).code === 0
 }
 
 /** dockerd args + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}). */
@@ -673,38 +705,46 @@ async function dockerdLaunch(ctx) {
   return { args, env: dns.env }
 }
 
-async function startEngine(ctx, ident, xdg) {
+/** @returns {Promise<{ mode: 'systemd' | 'background', xdg: string }>} */
+async function startEngine(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
   const launch = await dockerdLaunch(ctx)
-  if (await useSystemd(ctx, ident.user)) {
+  if (await useSystemd(ctx, ident)) {
     await ctx.fs.mkdir(join(ctx.homedir, '.config', 'systemd', 'user'), { recursive: true })
     await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env))
     await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
     const start = await run(ctx, 'systemctl', ['--user', 'enable', '--now', SERVICE_NAME])
-    if (start.code === 0) return 'systemd'
+    if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }
     ctx.log(`linux runtime: systemctl --user start failed (${start.stderr.trim()}); using a background dockerd`)
     await ctx.fs.rm(p.unit, { recursive: true, force: true })
   }
-  return spawnBackground(ctx, xdg, launch)
+  return spawnBackground(ctx, ident, launch)
 }
 
-/** Detached rootless dockerd with a pidfile (hosts without a lingering systemd user manager). */
-async function spawnBackground(ctx, xdg, launch) {
+/**
+ * Detached rootless dockerd with a pidfile (hosts without a lingering systemd user manager). Its runtime dir is
+ * recorded beside the pidfile: `/run/user/<uid>` may appear later (linger, a login), and the socket stays where it was.
+ * @returns {Promise<{ mode: 'background', xdg: string }>}
+ */
+async function spawnBackground(ctx, ident, launch) {
   const p = linuxPaths(ctx.homedir)
+  const xdg = await runtimeDir(ctx, ident.uid)
   await ctx.fs.mkdir(join(ctx.homedir, '.kovo', 'logs'), { recursive: true })
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.mkdir(xdg, { recursive: true, mode: 0o700 })
+  const args = [...launch.args, ...(await cgroupDriverArgs(ctx, ident.uid, xdg))]
   const path = `${p.bin}:${ctx.env.PATH ?? '/usr/bin:/bin'}`
   const env = { ...ctx.env, ...launch.env, XDG_RUNTIME_DIR: xdg, PATH: path, KOVO_DOCKERD_LOG: p.dockerdLog }
   const spawn = await ctx.exec(
     'sh',
-    ['-c', 'nohup setsid "$0" "$@" >>"$KOVO_DOCKERD_LOG" 2>&1 </dev/null & echo $!', p.dockerdRootless, ...launch.args],
+    ['-c', 'nohup setsid "$0" "$@" >>"$KOVO_DOCKERD_LOG" 2>&1 </dev/null & echo $!', p.dockerdRootless, ...args],
     { env, timeoutMs: QUERY_TIMEOUT_MS },
   )
   const pid = spawn.stdout.trim()
   if (spawn.code !== 0 || !/^\d+$/.test(pid)) throw new Error(`could not start dockerd: ${spawn.stderr.trim()}`)
+  await ctx.fs.writeFile(p.engineDir, `${xdg}\n`)
   await ctx.fs.writeFile(p.pidfile, `${pid}\n`)
-  return 'background'
+  return { mode: 'background', xdg }
 }
 
 async function waitForEngine(ctx, endpoint) {
@@ -754,9 +794,6 @@ async function installWith(ctx, pinTable) {
     return ready(found.engine, found.endpoint, found.client, [p.compose])
   }
   const ident = await identity(ctx)
-  const xdg = await runtimeDir(ctx, ident.uid)
-  const endpoint = `unix://${join(xdg, 'docker.sock')}`
-
   const fixes = await hostFixes(ctx, ident)
   if (fixes.kind === 'blocked') return fixes
   if (fixes.lines.length > 0) return needsHuman(ctx, fixes.reasons, fixes.lines)
@@ -765,14 +802,15 @@ async function installWith(ctx, pinTable) {
     await installBinaries(ctx, pins, { engine: true })
     await ctx.fs.writeFile(p.manifest, `${JSON.stringify({ docker: DOCKER_VERSION, compose: COMPOSE_VERSION, buildx: BUILDX_VERSION, arch })}\n`)
   }
-  const mode = await startEngine(ctx, ident, xdg)
+  const { mode, xdg } = await startEngine(ctx, ident)
+  const endpoint = `unix://${join(xdg, 'docker.sock')}`
   ctx.log(`linux runtime: dockerd started (${mode}); waiting for ${endpoint}`)
   if (await waitForEngine(ctx, endpoint)) return ready('kovo-rootless-docker', endpoint, p.docker, managedCompose(p))
-  return engineDidNotStart(ctx, mode)
+  return engineDidNotStart(ctx, ident, mode)
 }
 
 /** @returns {Promise<Extract<InstallResult, { kind: 'needs_human' | 'blocked' }>>} */
-async function engineDidNotStart(ctx, mode) {
+async function engineDidNotStart(ctx, ident, mode) {
   const p = linuxPaths(ctx.homedir)
   const tail = await engineLogTail(ctx, mode)
   ctx.log(`linux runtime: dockerd did not come up:\n${tail}`)
@@ -781,10 +819,14 @@ async function engineDidNotStart(ctx, mode) {
     const reasons = ['AppArmor blocks unprivileged user namespaces', ...chromium.reasons]
     return needsHuman(ctx, reasons, [...apparmorLines(p.rootlesskit), ...chromium.lines])
   }
+  const kvm = await kvmGroupRoute(ctx, ident.user)
   return {
     kind: 'blocked',
     reason: `Kovo's rootless Docker did not start (${mode}). Last log lines:\n${tail.trim()}`,
-    remediation: [{ title: 'Inspect ~/.kovo/logs, fix the engine error, then re-run setup', command: RESUME_COMMAND }],
+    remediation: [
+      ...(kvm.kind === 'kvm_group' ? [{ title: kvm.title, command: kvm.command }] : []),
+      { title: 'Inspect ~/.kovo/logs, fix the engine error, then re-run setup', command: RESUME_COMMAND },
+    ],
   }
 }
 
@@ -816,6 +858,7 @@ export async function cleanup(ctx, { purge }) {
   if (pid && /^\d+$/.test(pid)) {
     if (await isOurPid(ctx, pid)) await run(ctx, 'kill', ['-TERM', pid])
     await ctx.fs.rm(p.pidfile, { recursive: true, force: true })
+    await ctx.fs.rm(p.engineDir, { recursive: true, force: true })
     removed.push(p.pidfile)
   }
   // Image layers are owned by subordinate uids: delete them from inside the user namespace first.
