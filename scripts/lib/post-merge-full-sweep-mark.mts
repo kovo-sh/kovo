@@ -4,7 +4,7 @@
  *   - `FAST_IMPACT_P0`: an all-p0 batch admitted to its bounded closure (`admitFastImpactGate`, marked BEFORE it gates);
  *   - `SCOPED_GATE`: any other merge gate whose PASS ran a non-full fast lane (graph / scripts / docs / attested
  *     residual / coordinator shard list), or a gate-cache hit (its lane is not recorded: fail closed, mark it).
- * The landing (`scheduleFullSweepAfterLanding`) reads the mark back and ledgers + runs the sweep; an unmarked tip
+ * The landing (`scheduleFullSweepAfterLanding`) reads the mark back and ledgers the sweep (the hourly timer runs it); an unmarked tip
  * (its gate ran the full suite) owes nothing. A mark that cannot be written leaves the PASS unusable (the caller
  * reports the gate unavailable or skips the cache), so a scoped landing can never lose its sweep.
  */

@@ -10,13 +10,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { NOTES_REF, SCOPED_GATE_LANE } from '../scripts/lib/post-merge-full-sweep-mark.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MERGE_STREAM_SH = join(REPO_ROOT, 'scripts/merge-stream.sh')
 const LEDGER = 'post-merge-full-sweep.jsonl'
+const SWEEP_RUNNER = join(REPO_ROOT, 'scripts/lib/post-merge-full-sweep.mts')
 
 /** The merged tree's worker-gate.sh: `--print-plan` answers the plan probe, a run prints the lane banner. */
 const WORKER_GATE = `[[ "\${1:-}" == --print-plan ]] && { echo '{"fastTestMode":"full"}'; exit 0; }
@@ -94,21 +94,25 @@ function run(f: ReturnType<typeof setup>, args: readonly string[], lane: string)
   )
 }
 
-/** The detached sweep runner's log reports DONE; wait so the temp repo outlives it. Returns the ledger. */
-async function settled(f: ReturnType<typeof setup>, sha: string): Promise<string> {
-  const log = join(f.stateDir, 'merge-logs', `post-merge-full-sweep-runner-${sha.slice(0, 12)}.log`)
-  for (
-    let i = 0;
-    i < 200 && !(existsSync(log) && /POST_MERGE_FULL_SWEEP_DONE/.test(readFileSync(log, 'utf8')));
-    i++
-  )
-    await sleep(25)
-  assert.match(readFileSync(log, 'utf8'), /POST_MERGE_FULL_SWEEP_DONE outcome=passed/)
+/**
+ * The landing only ledgers the owed sweep (no runner spawned per landing); the hourly timer's `run` (the real runner
+ * CLI here) then sweeps the newest owed head. Returns the ledger.
+ */
+function settled(f: ReturnType<typeof setup>, sha: string): string {
+  assert.equal(existsSync(join(f.stateDir, 'merge-logs', `post-merge-full-sweep-runner-${sha.slice(0, 12)}.log`)), false)
+  assert.doesNotMatch(f.ledger(), /"event":"(started|passed)"/, 'no runner spawned by the landing')
+  const r = spawnSync(process.execPath, [SWEEP_RUNNER, 'run', '--repo', f.repo, '--base', 'main', '--state-dir', f.stateDir], {
+    cwd: f.repo,
+    encoding: 'utf8',
+    env: { ...process.env, KOVO_TMPDIR: join(f.dir, 'tmp'), KOVO_POST_MERGE_SWEEP_CMD: 'true', KOVO_COMPUTE_POOL: '' },
+    timeout: 30_000,
+  })
+  assert.match(r.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/, r.stderr)
   return f.ledger()
 }
 
 describe('merge-stream.sh: a scoped-gate landing owes the post-merge full sweep', () => {
-  test('scoped lane PASS: tip marked SCOPED_GATE, landing ledgers and runs the sweep', async t => {
+  test('scoped lane PASS: tip marked SCOPED_GATE, landing ledgers the sweep, the timer run settles it', async t => {
     const f = setup(t)
     const res = run(f, ['feat/x'], 'graph')
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
@@ -119,7 +123,7 @@ describe('merge-stream.sh: a scoped-gate landing owes the post-merge full sweep'
       { lane: JSON.parse(mark.stdout).lane, fastLane: JSON.parse(mark.stdout).fastLane },
       { lane: SCOPED_GATE_LANE, fastLane: 'graph' },
     )
-    const rows = await settled(f, tip)
+    const rows = settled(f, tip)
     assert.match(
       rows,
       new RegExp(`"sha":"${tip}".*"event":"scheduled"|"event":"scheduled".*"sha":"${tip}"`),
@@ -144,6 +148,6 @@ describe('merge-stream.sh: a scoped-gate landing owes the post-merge full sweep'
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
     const tip = f.git('rev-parse', 'main')
     assert.equal(JSON.parse(f.note(tip).stdout).lane, SCOPED_GATE_LANE)
-    assert.match(await settled(f, tip), new RegExp(tip))
+    assert.match(settled(f, tip), new RegExp(tip))
   })
 })

@@ -4,8 +4,8 @@
  * Admission: an all-p0 non-kernel batch gates on its bounded closure + the contract/parity/merge-infra guards via the
  * gate's own `--shard 1/1 --shard-files`; any kernel / proof-kernel / build-config / gate-runner path, a FULL or
  * kernel-dependency selector verdict, or a closure over the ceiling fails closed to the unchanged default gate; a
- * p1/p2 batch keeps normal selection. Landing: merge-batch-landing `fastForward` schedules the detached sweep runner
- * (real process) for a marked tip; the runner coalesces under its lock, records a pass, confirms a failure on the
+ * p1/p2 batch keeps normal selection. Landing: merge-batch-landing `fastForward` only ledgers a marked tip's owed sweep
+ * (no runner spawned); the hourly runner CLI (real process) coalesces under its lock, records a pass, confirms a failure on the
  * same SHA before stamping main-red.lock, and records a killed sweep as inconclusive (no lock).
  */
 import { test } from 'node:test'
@@ -224,7 +224,7 @@ const fastPlan = async (): Promise<FastImpactPlan> => ({
   reason: 'stub',
 })
 
-test('admitted p0 tip gates on --shard-files-from and its landing schedules a detached full sweep (pass)', async t => {
+test('admitted p0 tip gates on --shard-files-from; its landing owes a full sweep the timer run passes', async t => {
   const fx = repoFixture(t, { 'src/client/leaf.ts': 'export {}\n' })
   process.env.KOVO_POST_MERGE_SWEEP_CMD = 'echo full-suite-ok'
   const req = { repo: fx.repo, baseSha: fx.base, tipSha: fx.tip, branches: ['agents/p0-fix'] }
@@ -233,13 +233,21 @@ test('admitted p0 tip gates on --shard-files-from and its landing schedules a de
   assert.ok(admitted.line.startsWith('FAST_IMPACT_P0 admitted'), admitted.line)
   assert.deepEqual(fastForward(fx.repo, 'main', fx.base, fx.tip, 'p0'), { ok: true })
   assert.equal(fx.git('rev-parse', 'refs/heads/main'), fx.tip)
-  assert.equal((await waitFor(fx.stateDir, 'scheduled')).sha, fx.tip)
+  assert.deepEqual(
+    ledger(fx.stateDir).map(r => [r.event, r.sha]),
+    [['scheduled', fx.tip]],
+    'the landing ledgers only; no runner spawned',
+  )
+  assert.ok(!existsSync(join(fx.stateDir, 'merge-logs')), 'no per-landing runner log')
+  const ran = spawnSync(
+    process.execPath,
+    [RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir],
+    { encoding: 'utf8', env: process.env },
+  )
+  assert.equal(ran.status, 0, ran.stderr)
   assert.equal((await waitFor(fx.stateDir, 'passed')).sha, fx.tip)
   assert.ok(!existsSync(join(fx.stateDir, 'main-red.lock')))
-  const lock = join(fx.stateDir, 'post-merge-full-sweep.lock')
-  for (const t0 = Date.now(); existsSync(lock) && Date.now() - t0 < 2000;)
-    await new Promise(r => setTimeout(r, 20))
-  assert.ok(!existsSync(lock), 'the detached runner released its lock')
+  assert.ok(!existsSync(join(fx.stateDir, 'post-merge-full-sweep.lock')), 'the runner released its lock')
 })
 
 test('an unmarked landing schedules nothing', t => {
