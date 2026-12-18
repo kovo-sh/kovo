@@ -132,7 +132,8 @@ export function parseTriageReply(text: string, branches: readonly string[]): Tri
       return { kind: 'malformed', reason: `bad verdict for ${branch}` }
     if (typeof confidence !== 'string' || !CONFIDENCES.has(confidence))
       return { kind: 'malformed', reason: `bad confidence for ${branch}` }
-    if (typeof evidence !== 'string') return { kind: 'malformed', reason: `bad evidence for ${branch}` }
+    if (typeof evidence !== 'string')
+      return { kind: 'malformed', reason: `bad evidence for ${branch}` }
     if (verdict === 'culprit' && !evidence.trim())
       return { kind: 'malformed', reason: `culprit ${branch} cites no evidence` }
     members.push({
@@ -180,7 +181,9 @@ export function collectTriageInput(
 ): TriageInput {
   const lines = o.gateLog.split('\n')
   const first = lines.findIndex(l => gateFailFile(l) !== null)
-  const gateExcerpt = sized([{ file: 'gate log', diff: lines.slice(Math.max(first, 0)).join('\n') }])
+  const gateExcerpt = sized([
+    { file: 'gate log', diff: lines.slice(Math.max(first, 0)).join('\n') },
+  ])
   const members = o.group.map(m => {
     const mb = git(repo, ['merge-base', o.baseSha, m.sha], { allowFail: true })
     const from = mb.ok && mb.out ? mb.out : o.baseSha
@@ -200,7 +203,8 @@ export function collectTriageInput(
 
 /** The triage prompt: the evidence, the decision rule and the strict reply shape. Pure. */
 export function buildTriagePrompt(input: TriageInput): string {
-  const list = (xs: readonly string[]) => (xs.length ? xs.map(x => `- ${x}`).join('\n') : '- (none)')
+  const list = (xs: readonly string[]) =>
+    xs.length ? xs.map(x => `- ${x}`).join('\n') : '- (none)'
   const members = input.members
     .map(
       m =>
@@ -373,18 +377,36 @@ export async function runSmartTriage<M extends TriageMember, R>(
   switch (plan.kind) {
     case 'fallback':
       io.record({ kind: 'triage_fallback', batch: io.batch, reason: plan.reason })
-      io.say(formatSmartTriageLine({ batch: io.batch, culprits: [], regate: [], fallback: plan.reason }))
+      io.say(
+        formatSmartTriageLine({ batch: io.batch, culprits: [], regate: [], fallback: plan.reason }),
+      )
       return io.fallback()
     case 'eject': {
       const regate = plan.rest.map(m => m.name)
-      io.say(formatSmartTriageLine({ batch: io.batch, culprits: plan.culprits.map(c => c.member.name), regate }))
+      io.say(
+        formatSmartTriageLine({
+          batch: io.batch,
+          culprits: plan.culprits.map(c => c.member.name),
+          regate,
+        }),
+      )
       for (const c of plan.culprits) {
-        io.record({ kind: 'triage_eject', batch: io.batch, branch: c.member.name, evidence: c.verdict.evidence })
+        io.record({
+          kind: 'triage_eject',
+          batch: io.batch,
+          branch: c.member.name,
+          evidence: c.verdict.evidence,
+        })
         io.eject(c.member, triageEjectNote(c.verdict))
       }
       const again = await io.regate(plan.rest)
       const pass = io.isPass(again)
-      io.record({ kind: 'triage_regate', batch: io.batch, branches: regate, outcome: pass ? 'pass' : 'fail' })
+      io.record({
+        kind: 'triage_regate',
+        batch: io.batch,
+        branches: regate,
+        outcome: pass ? 'pass' : 'fail',
+      })
       return pass ? io.land(again) : io.regateFailed(again)
     }
     default:
@@ -412,7 +434,10 @@ export function createSmartTriage(o: {
   readonly say: (line: string) => void
 }) {
   const model = o.model === undefined ? reviewerTriageModel() : o.model
-  return <M extends TriageMember, R extends { readonly group: readonly M[]; readonly pass: boolean }>(
+  return <
+    M extends TriageMember,
+    R extends { readonly group: readonly M[]; readonly pass: boolean },
+  >(
     res: RedBatch<M>,
     hooks: Omit<SmartTriageIo<M, R>, 'batch' | 'triage' | 'record' | 'say' | 'isPass'> & {
       readonly gateLog: string
@@ -429,13 +454,27 @@ export function createSmartTriage(o: {
         let input: TriageInput
         try {
           const openFlaky = [...openFlakyTests(o.opts.stateDir)].sort()
-          const base = { baseSha: res.baseSha, group, gateLog: hooks.gateLog, baseRed: hooks.baseRed }
+          const base = {
+            baseSha: res.baseSha,
+            group,
+            gateLog: hooks.gateLog,
+            baseRed: hooks.baseRed,
+          }
           input = collectTriageInput(o.git, o.repo, { ...base, openFlaky })
         } catch (err) {
           return { kind: 'model_failed', reason: `triage input: ${(err as Error)?.message ?? err}` }
         }
-        const req = { repo: o.repo, baseSha: res.baseSha, tip: res.tip, prompt: buildTriagePrompt(input) }
-        return askTriage(model, req, group.map(m => m.name))
+        const req = {
+          repo: o.repo,
+          baseSha: res.baseSha,
+          tip: res.tip,
+          prompt: buildTriagePrompt(input),
+        }
+        return askTriage(
+          model,
+          req,
+          group.map(m => m.name),
+        )
       },
     })
 }
