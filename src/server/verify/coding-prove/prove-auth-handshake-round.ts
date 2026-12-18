@@ -35,6 +35,7 @@ import {
   remaskHandshakeHops,
   type HandshakeLedgerRef,
 } from './prove-handshake-ledger.ts'
+import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -90,6 +91,8 @@ export interface RoundAuthHandshakeApi {
     signal: AbortSignal,
   ) => Promise<CodingProvePersonaInfo>
   readonly secret: (persona: unknown, slot: unknown) => string
+  /** The round's `user.secret` placeholder registry + vault port (`user.newPage()` fills resolve through it). */
+  readonly secretCustody: SecretPlaceholderCustody
 }
 
 /** Every key a script-built `loginAs` external flow may carry (anything else is a misuse, never silently dropped). */
@@ -406,6 +409,7 @@ export function openRoundAuthHandshake(
 
   return Object.freeze({
     loginAs,
+    secretCustody: session,
     secret: (persona: unknown, slot: unknown) => {
       vaultOf(core)
       return kovoSecretPlaceholder(

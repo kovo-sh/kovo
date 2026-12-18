@@ -1,0 +1,159 @@
+/**
+ * Host-side text projections of `user.newPage()` live pages (`layer: verify`, split from `prove-playwright-page.ts`):
+ * script text crossing INTO a page resolves round mint handles to plaintext after a forged-handle check, and every
+ * string leaving a page is masked back (mint plaintexts to handles, substituted vault secrets to their labels).
+ *
+ * `user.secret(slot)` placeholders (`prove-secret-placeholders.ts`, the same resolver `user.loginAs` sends use) resolve
+ * ONLY in a `locator.fill` value, and only when the filled document is the page's own top-level document whose current
+ * origin is a registered vault login origin of the secret's persona. A placeholder anywhere else (a url, selector,
+ * route pattern, `selectOption` / `setInputFiles` / dialog value), a fill inside a `frameLocator` (its document origin
+ * is not host-attested here) or a fill on a foreign-origin page fails closed (`secret_foreign_origin`) with no secret
+ * on the wire. A page that leaves the origin while the fill runs rejects the call the same way. The arm transcript
+ * records the label, never the value; a substituted value is masked from every later page read, response, header,
+ * url and from the fill's own error, and the round's `dispose` releases it (R7).
+ */
+import { isRegExp } from 'node:util/types'
+import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
+import { type NamedSecret, redactExactValues } from '../../redact.ts'
+import { scopedBrowserHref, type BrowserUrlScope, type ProveBrowserCustody } from './prove-browser.ts'
+import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import {
+  holdsSecretPlaceholder,
+  labelSecretPlaceholders,
+  resolveSecretPlaceholders,
+  type SecretPlaceholderCustody,
+} from './prove-secret-placeholders.ts'
+
+export const PAGE_USAGE =
+  'const page = await user.newPage(); await page.goto(url); await page.getByRole(role, { name }).click(); ' +
+  'page.locator(css).fill(value) / textContent() / ...; user.pages(); await user.waitForEvent("page")'
+const SECRET_USAGE =
+  "await page.getByLabel('Password').fill(owner.secret('password')) (top-level page on the persona's login origin)"
+
+/** Live counter: a `locator.fill` value carried a `user.secret` placeholder the host substituted. */
+const SECRET_FILLED_COUNTER = 'coding_prove.live_page.secret_filled'
+/** Live counter prefix: a `user.secret` placeholder refused on a page (suffix = the carrier that held it). */
+const SECRET_REFUSED_COUNTER = 'coding_prove.live_page.secret_refused'
+
+export const misuse = (problem: string, usage = PAGE_USAGE, code = 'sandbox_api_misuse'): never => {
+  throw new ProveSandboxApiMisuseError(`live page: ${problem}`, usage, code)
+}
+
+export const stringArg = (v: unknown, what: string): string =>
+  typeof v === 'string' ? v : misuse(`${what} must be a string`)
+
+/** The round deps the page text projections read (`RoundUserPagesDeps` extends it). */
+export interface PageIoDeps {
+  /** The round's `kovo.browser` custody: mint handle substitution of navigation urls and typed values. */
+  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText'>
+  /** Round mint plaintexts -> handles (`scrubMintedSecretsFromBody`) on every string leaving the page. */
+  readonly mask: (text: string) => string
+  /** The round's `user.secret` placeholder registry + vault port (`RoundAuthHandshakeApi.secretCustody`). */
+  readonly secrets: SecretPlaceholderCustody
+  readonly origin: string
+  readonly origins: readonly string[]
+  readonly gate: <T>(op: () => Promise<T>) => Promise<T>
+  readonly callScript: (
+    fn: (...a: unknown[]) => unknown,
+    args: readonly unknown[],
+  ) => Promise<unknown>
+  readonly emitCounter: (name: string, delta?: number) => void
+  /** Host-clock bracket of a root page's FIRST `goto`, binding its brokered entry (`roundLiveEntry`). */
+  readonly liveEntry: <T>(
+    persona: string,
+    custody: LiveNavCustody,
+    op: () => Promise<T>,
+  ) => Promise<T>
+}
+
+/** The document a fill lands in: its page's current (masked) url, and whether a `frameLocator` scopes it. */
+export interface FillTarget {
+  readonly url: () => string
+  readonly framed: boolean
+}
+
+/** Host-side text projections of one round's pages: script text in (handles -> plaintext), page text out (masked). */
+export interface PageIo {
+  readonly text: (v: unknown, what: string) => string
+  readonly textOrRegExp: (v: unknown, what: string) => string | RegExp
+  readonly url: (v: unknown, usage: string) => string
+  /** One `fill`: `run(value, transcript)` types `value` (secret-substituted) and records `transcript` (labelled). */
+  readonly fill: (
+    v: unknown,
+    target: FillTarget,
+    run: (value: string, transcript: string) => Promise<void>,
+  ) => Promise<void>
+  readonly mask: (text: string) => string
+  readonly maskOrNull: (text: string | null) => string | null
+  readonly headers: (h: Record<string, string>) => Record<string, string>
+  readonly gate: PageIoDeps['gate']
+  readonly callScript: PageIoDeps['callScript']
+  readonly liveEntry: PageIoDeps['liveEntry']
+  /** Round teardown: release every substituted secret value (R7). */
+  readonly dispose: () => void
+}
+
+const originOf = (url: string): string => URL.parse(url)?.origin ?? 'null'
+
+export function pageIoOf(deps: PageIoDeps): PageIo {
+  const scope: BrowserUrlScope = {
+    base: deps.origin,
+    allowed: new Set([deps.origin, ...deps.origins]),
+    emitCounter: deps.emitCounter,
+  }
+  /** Substituted vault value -> its labelled secret (masked from every later egress string). */
+  const revealed = new Map<string, NamedSecret>()
+  const mask = (t: string): string => redactExactValues(deps.mask(t), [...revealed.values()])
+  const refuse = (carrier: string, problem: string): never => {
+    deps.emitCounter(`${SECRET_REFUSED_COUNTER}.${carrier}`)
+    return misuse(`user.secret: ${problem}`, SECRET_USAGE, 'secret_foreign_origin')
+  }
+  const minted = (v: unknown, what: string): string => {
+    const s = stringArg(v, what)
+    assertNoForgedMintHandle(s, what)
+    return deps.custody.resolveText(s)
+  }
+  const text = (v: unknown, what: string): string => {
+    const s = minted(v, what)
+    if (holdsSecretPlaceholder(deps.secrets, s)) refuse('text', `${what} never carries a secret`)
+    return s
+  }
+  const fill: PageIo['fill'] = async (v, target, run) => {
+    const s = minted(v, 'fill value')
+    if (!holdsSecretPlaceholder(deps.secrets, s)) return run(s, s)
+    if (target.framed) refuse('frame', 'a frameLocator fill has no host-attested document origin')
+    const origin = originOf(target.url())
+    const resolved = resolveSecretPlaceholders(deps.secrets, s, origin)
+    if (resolved.kind === 'refused')
+      return refuse('origin', `${origin} is not the persona's registered login origin`)
+    for (const secret of resolved.used) revealed.set(secret.value, secret)
+    try {
+      await run(resolved.text, labelSecretPlaceholders(deps.secrets, s))
+    } catch (err) {
+      if (err instanceof Error) {
+        err.message = mask(err.message)
+        if (err.stack !== undefined) err.stack = mask(err.stack)
+      }
+      throw err
+    }
+    if (originOf(target.url()) !== origin) refuse('origin', 'the page left the login origin during fill')
+    deps.emitCounter(SECRET_FILLED_COUNTER)
+  }
+  return {
+    text,
+    textOrRegExp: (v, what) => (isRegExp(v) ? v : text(v, what)),
+    url: (v, usage) => {
+      const href = deps.custody.resolveUrl(scopedBrowserHref(v, scope, usage))
+      if (holdsSecretPlaceholder(deps.secrets, href)) refuse('url', 'a page url never carries a secret')
+      return href
+    },
+    fill,
+    mask,
+    maskOrNull: t => (t === null ? null : mask(t)),
+    headers: h => Object.fromEntries(Object.entries(h).map(([k, v]) => [k, mask(v)])),
+    gate: deps.gate,
+    callScript: deps.callScript,
+    liveEntry: deps.liveEntry,
+    dispose: () => revealed.clear(),
+  }
+}

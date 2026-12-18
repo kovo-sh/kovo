@@ -13,6 +13,7 @@
  * the host after a forged-handle check; a navigation url passes the same origin gate as `kovo.browser`
  * (`scopedBrowserHref`). Every string leaving the page (`textContent`, `content()`, `url()`, response bodies and
  * headers, intercepted requests, dialog text) is masked back to handles, so minted plaintext stays host-custodied.
+ * `owner.secret(slot)` resolves only in a top-level same-login-origin `fill` (`prove-playwright-page-io.ts`).
  * Every async call parks behind the round call gate (never `kovo.sync`'s barrier: `Promise.all` stays the language
  * intrinsic); script callbacks (`route` handlers, `dialog` listeners, `waitForResponse` predicates) enter the realm
  * only through the round's watchdog-bounded `callScript`. `route.fulfill()` fails closed
@@ -46,20 +47,21 @@ import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import {
-  browserInputFilesOf,
-  scopedBrowserHref,
-  type BrowserUrlScope,
-  type ProveBrowserCustody,
-} from './prove-browser.ts'
+import { browserInputFilesOf } from './prove-browser.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
-import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import {
+  misuse,
+  PAGE_USAGE,
+  pageIoOf,
+  stringArg,
+  type FillTarget,
+  type PageIo,
+  type PageIoDeps,
+} from './prove-playwright-page-io.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
-const PAGE_USAGE =
-  'const page = await user.newPage(); await page.goto(url); await page.getByRole(role, { name }).click(); ' +
-  'page.locator(css).fill(value) / textContent() / ...; user.pages(); await user.waitForEvent("page")'
 const ROUTE_USAGE =
   "await page.route('**/api/**', route => route.continue({ headers })) (glob string; continue or abort, never fulfill)"
 const FILES_USAGE =
@@ -139,36 +141,14 @@ interface RoundUserPages extends UserPagesPort {
   readonly closeAll: () => Promise<void>
 }
 
-interface RoundUserPagesDeps {
+interface RoundUserPagesDeps extends PageIoDeps {
   readonly binding: ProveBrowserBinding
   /** The round's ONE quiesce admission of every page subrequest (`roundBrowserQuiesceOf`). */
   readonly quiesceOf: ProveRoundQuiesceOf
-  /** The round's `kovo.browser` custody: mint handle substitution of navigation urls and typed values. */
-  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText'>
-  /** Round mint plaintexts -> handles (`scrubMintedSecretsFromBody`) on every string leaving the page. */
-  readonly mask: (text: string) => string
   /** Host-minted nonces the passive dialog observer watches when a page opens (`browserExecNonce` plaintexts). */
   readonly dialogNonces: () => readonly string[]
-  readonly origin: string
-  readonly origins: readonly string[]
-  readonly gate: <T>(op: () => Promise<T>) => Promise<T>
-  readonly callScript: (
-    fn: (...a: unknown[]) => unknown,
-    args: readonly unknown[],
-  ) => Promise<unknown>
   /** Round cancellation: its abort tears every open page (and its Chromium lease) down. */
   readonly signal: AbortSignal
-  readonly emitCounter: (name: string, delta?: number) => void
-  /** Host-clock bracket of a root page's FIRST `goto`, binding its brokered entry (`roundLiveEntry`). */
-  readonly liveEntry: <T>(
-    persona: string,
-    custody: LiveNavCustody,
-    op: () => Promise<T>,
-  ) => Promise<T>
-}
-
-const misuse = (problem: string, usage = PAGE_USAGE, code = 'sandbox_api_misuse'): never => {
-  throw new ProveSandboxApiMisuseError(`live page: ${problem}`, usage, code)
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -202,50 +182,11 @@ const navigationOf = (raw: unknown, what: string): LiveNavigationOptions => {
   return o as LiveNavigationOptions
 }
 
-const stringArg = (v: unknown, what: string): string =>
-  typeof v === 'string' ? v : misuse(`${what} must be a string`)
-
-/** Host-side text projections of one page: script text in (handles -> plaintext), page text out (masked). */
-interface PageIo {
-  readonly text: (v: unknown, what: string) => string
-  readonly textOrRegExp: (v: unknown, what: string) => string | RegExp
-  readonly url: (v: unknown, usage: string) => string
-  readonly mask: (text: string) => string
-  readonly maskOrNull: (text: string | null) => string | null
-  readonly headers: (h: Record<string, string>) => Record<string, string>
-  readonly gate: <T>(op: () => Promise<T>) => Promise<T>
-  readonly callScript: RoundUserPagesDeps['callScript']
-  readonly liveEntry: RoundUserPagesDeps['liveEntry']
-}
-
-function pageIoOf(deps: RoundUserPagesDeps): PageIo {
-  const scope: BrowserUrlScope = {
-    base: deps.origin,
-    allowed: new Set([deps.origin, ...deps.origins]),
-    emitCounter: deps.emitCounter,
-  }
-  const text = (v: unknown, what: string): string => {
-    const s = stringArg(v, what)
-    assertNoForgedMintHandle(s, what)
-    return deps.custody.resolveText(s)
-  }
-  return {
-    text,
-    textOrRegExp: (v, what) => (isRegExp(v) ? v : text(v, what)),
-    url: (v, usage) => deps.custody.resolveUrl(scopedBrowserHref(v, scope, usage)),
-    mask: deps.mask,
-    maskOrNull: t => (t === null ? null : deps.mask(t)),
-    headers: h => Object.fromEntries(Object.entries(h).map(([k, v]) => [k, deps.mask(v)])),
-    gate: deps.gate,
-    callScript: deps.callScript,
-    liveEntry: deps.liveEntry,
-  }
-}
-
-/** Where an action lands: its root lease's host nav custody and the target's canonical locator chain. */
+/** Where an action lands: its root lease's host nav custody, the target's locator chain and its fill document. */
 interface ActionSite {
   readonly custody: LiveNavCustody
   readonly path: string
+  readonly document: FillTarget
 }
 
 /** JSON with RegExp arguments kept as their source text (`JSON.stringify` would erase them to `{}`). */
@@ -255,6 +196,7 @@ const canonical = (v: unknown): string =>
 const childSite = (site: ActionSite, step: string, args: readonly unknown[]): ActionSite => ({
   custody: site.custody,
   path: `${site.path} >> ${step}(${canonical(args).slice(1, -1)})`,
+  document: { url: site.document.url, framed: site.document.framed || step === 'frameLocator' },
 })
 
 /**
@@ -491,11 +433,12 @@ function locatorOf(l: ScopedLiveLocator, io: PageIo, site: ActionSite): KovoLoca
         return l.click(t(o, 'click'))
       }),
     fill: (v: unknown, o?: unknown) =>
-      io.gate(async () => {
-        const value = io.text(v, 'fill value')
-        act('fill', value)
-        return l.fill(value, t(o, 'fill'))
-      }),
+      io.gate(() =>
+        io.fill(v, site.document, (value, transcript) => {
+          act('fill', transcript)
+          return l.fill(value, t(o, 'fill'))
+        }),
+      ),
     hover: (o?: unknown) =>
       io.gate(async () => {
         act('hover')
@@ -571,7 +514,11 @@ function pageOf(
   registry: PageRegistry,
   root: { readonly root: boolean; readonly custody: LiveNavCustody },
 ): KovoPage {
-  const site: ActionSite = { custody: root.custody, path: root.root ? 'page' : 'popup' }
+  const site: ActionSite = {
+    custody: root.custody,
+    path: root.root ? 'page' : 'popup',
+    document: { url: () => live.url(), framed: false },
+  }
   const act = (verb: string, ...args: unknown[]) => recordArmActionTranscript(site, verb, args)
   // The root page's first `goto` loads the lease's entry document; every later navigation is an action.
   let entered = !root.root
@@ -743,6 +690,7 @@ function boundUserPages(
       const roots = [...open].filter(e => e.root)
       open.clear()
       const closed = await Promise.allSettled(roots.map(e => e.live.close()))
+      io.dispose()
       const failed = closed.find(c => c.status === 'rejected')
       if (failed !== undefined) throw failed.reason
     },

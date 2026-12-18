@@ -462,6 +462,8 @@ export function openRoundSandbox(
     quiesceOf: browserQuiesce,
     custody: browserCustody,
     mask: t => scrubMintedSecretsFromBody(t, state),
+    // `owner.secret(...)` fill values resolve through the round's ONE placeholder registry (`user.loginAs`'s).
+    secrets: handshake.secretCustody,
     dialogNonces: () =>
       [...state.mints.values()].flatMap(m => (m.kind === 'browserExecNonce' ? [m.plaintext] : [])),
     origin: core.targetOrigin,
