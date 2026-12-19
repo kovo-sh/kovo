@@ -67,7 +67,9 @@ export function dataFileRoute(file: string): ScriptsJsonRoute | undefined {
   for (const [re, route] of PARITY_DATA_PATTERN_ROUTES) if (re.test(file)) return route
   const structural = STRUCTURAL_CONFIG_JSON.get(file)
   if (structural !== undefined) return { mode: 'full', reason: structural }
-  return SCRIPTS_DATA_JSON_RE.test(file) && !NESTED_BUILD_INPUT_RE.test(file) ? REFERRERS : undefined
+  return SCRIPTS_DATA_JSON_RE.test(file) && !NESTED_BUILD_INPUT_RE.test(file)
+    ? REFERRERS
+    : undefined
 }
 
 /**

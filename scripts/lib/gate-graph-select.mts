@@ -34,11 +34,7 @@ import { join } from 'node:path'
 import { loadKernelManifestStrict } from '../kernel-manifest-membership.ts'
 import { isKernelOrCriticalTestFile, parseTestFileTags } from '../test-tiers.ts'
 import type { ChangeBase } from './test-impact-barrel-symbols.mts'
-import {
-  computeImpactedTests,
-  dataFileRoute,
-  type ImpactOptions,
-} from './test-impact.ts'
+import { computeImpactedTests, dataFileRoute, type ImpactOptions } from './test-impact.ts'
 
 /** test-impact's `selectorCode`: the selector's own code FULL (default) or traced (the base ∪ tip lane plan only). */
 type SelectorCode = NonNullable<ImpactOptions['selectorCode']>
@@ -232,7 +228,9 @@ export function selectGraphTests(
     if (impact.mode !== 'scoped')
       return { kind: 'full', reason: `graph selector: ${impact.reason}` }
     // Telemetry (`FAST_LANE=` / `mode=` reason): name every scripts JSON the data route scoped.
-    const routed = changedFiles.filter(f => f.startsWith('scripts/') && dataFileRoute(f) !== undefined)
+    const routed = changedFiles.filter(
+      f => f.startsWith('scripts/') && dataFileRoute(f) !== undefined,
+    )
     const unselected = newKernelTests.filter(f => !impact.selectedTests.includes(f))
     if (unselected.length)
       return {

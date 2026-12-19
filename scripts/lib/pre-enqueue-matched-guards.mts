@@ -110,7 +110,9 @@ export function matchedGuardTests(
         [...own, ...subjects].some(f => changed.has(f))
       )
         branch.add(guard)
-      const baselineOnMain = [...subjects].some(f => mainChanged.has(f) && dataFileRoute(f) !== undefined)
+      const baselineOnMain = [...subjects].some(
+        f => mainChanged.has(f) && dataFileRoute(f) !== undefined,
+      )
       if ([...own].some(f => mainChanged.has(f)) || baselineOnMain) main.add(guard)
     }
   }

@@ -395,14 +395,14 @@ export function computeImpactedTests(
             edges.some(([target, kind]) => kind === 'path' && target === f),
           ))
       const cls = scopedShell
-          ? 'data'
-          : classifyChanged(
-              root,
-              f,
-              kernelClosure ? new Set<string>() : kernel,
-              machinery,
-              kernelClosure,
-            )
+        ? 'data'
+        : classifyChanged(
+            root,
+            f,
+            kernelClosure ? new Set<string>() : kernel,
+            machinery,
+            kernelClosure,
+          )
       if (typeof cls === 'object') return full(cls.full)
       if (cls === 'data') dataFiles.push(f)
       const viaShell = shellRunnable(root, f, kernelClosure)
@@ -423,7 +423,9 @@ export function computeImpactedTests(
     if (universe.length === 0) return full('no fast tests discovered')
     const staleSpine = staleSpineEntry(root, changed, universe)
     if (staleSpine !== undefined)
-      return full(`always-on spine suite missing from the fast universe (fail-closed): ${staleSpine}`)
+      return full(
+        `always-on spine suite missing from the fast universe (fail-closed): ${staleSpine}`,
+      )
     const kRoots = kernelRoots(root, kernel)
     const graphRoots = [...new Set([...universe, ...kRoots])]
     const guardScan = loadGuards()
@@ -459,8 +461,9 @@ export function computeImpactedTests(
     const edges = buildReverseEdges(graph)
     const core = kernelTouched ? kernelCore : undefined
     if (core) {
-      const failClosed =
-        changed.find(f => graph.opaque.has(f) || (f.startsWith('tests/') && ghosts.has(f)))
+      const failClosed = changed.find(
+        f => graph.opaque.has(f) || (f.startsWith('tests/') && ghosts.has(f)),
+      )
       if (failClosed)
         return full(`kernel-core lane fails closed (opaque/deleted change): ${failClosed}`)
     }
@@ -485,7 +488,9 @@ export function computeImpactedTests(
         !readers.some(r => !r.startsWith('tests/')) &&
         shellEntrySeeds((shell ??= shellEntries(root)), f).length === 0
       )
-        return full(`data JSON has no reader outside tests/ (path, drop-in directory, or shell entry): ${f}`)
+        return full(
+          `data JSON has no reader outside tests/ (path, drop-in directory, or shell entry): ${f}`,
+        )
       for (const r of readers)
         for (const t of [r, ...(reverse.get(r) ?? [])]) if (universeSet.has(t)) seeds.add(t)
     }
