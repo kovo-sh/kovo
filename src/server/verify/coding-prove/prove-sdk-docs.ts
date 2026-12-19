@@ -292,10 +292,13 @@ type KovoPageTimeout = { timeout?: number }
 type KovoPageNavigation = KovoPageTimeout & { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit' }
 /** In-memory upload file (no host path form). */
 type KovoUploadFile = { name: string; mimeType: string; content: string; encoding: 'utf8' | 'base64' }
-/** A Playwright-style response the live page received (minted plaintext masked back to handles). */
+/** A live page response (minted plaintext masked back to handles). */
 interface KovoPageResponse {
   status(): number; ok(): boolean; url(): string; headers(): Record<string, string>
-  text(): Promise<string>; json(): Promise<unknown>
+  text(): Promise<string>; json(): Promise<unknown>; request(): KovoPageRequest
+}
+interface KovoPageRequest {
+  url(): string; method(): string; headers(): Record<string, string>; postData(): string | null; resourceType(): string
 }
 interface KovoLocatorFactory {
   locator(selector: string): KovoLocator
@@ -327,13 +330,12 @@ interface KovoPageDialog {
   accept(promptText?: string): Promise<void>; dismiss(): Promise<void>
 }
 interface KovoPageRoute {
-  request(): { url(): string; method(): string; headers(): Record<string, string>; postData(): string | null;
-    resourceType(): string }
+  request(): KovoPageRequest
   /** Hands the request to the host wire tap (scope + custody re-applied). */
   continue(overrides?: { url?: string; method?: string; headers?: Record<string, string>; postData?: string }):
     Promise<void>
   abort(errorCode?: string): Promise<void>
-  /** Always rejects with \`route_fulfill_forbidden\`: a script never forges a response into the page. */
+  /** Always rejects with \`route_fulfill_forbidden\` (no forged responses). */
   fulfill(response?: unknown): Promise<never>
 }
 /** A live Playwright page as one \`kovo.users\` persona (host-custodied jar); closed on round exit. */
@@ -341,20 +343,20 @@ interface KovoPage extends KovoLocatorFactory {
   goto(url: string, options?: KovoPageNavigation): Promise<KovoPageResponse | null>
   reload(options?: KovoPageNavigation): Promise<KovoPageResponse | null>
   close(): Promise<void>; isClosed(): boolean; url(): string; content(): Promise<string>
-  waitForURL(url: string | RegExp, options?: KovoPageNavigation): Promise<void>
+  waitForURL(url: string | RegExp | ((url: URL) => boolean), options?: KovoPageNavigation): Promise<void>
   waitForLoadState(state?: 'load' | 'domcontentloaded' | 'networkidle', options?: KovoPageTimeout): Promise<void>
   waitForResponse(
     matcher: string | RegExp | ((response: KovoPageResponse) => boolean | Promise<boolean>),
     options?: KovoPageTimeout,
   ): Promise<KovoPageResponse>
-  waitForEvent(event: 'popup', options?: KovoPageTimeout): Promise<KovoPage>
+  waitForEvent(event: 'popup' | 'close', options?: KovoPageTimeout): Promise<KovoPage>
   readonly keyboard: { press(key: string): Promise<void> }
   on(event: 'dialog', listener: (dialog: KovoPageDialog) => unknown): void
   /** \`pattern\` is a glob string; the handler continues or aborts the request. */
   route(pattern: string, handler: (route: KovoPageRoute) => unknown): Promise<void>
 }
 interface KovoUser {
-  /** A live Playwright page bound to this user's host-custodied session; every page closes on round exit. */
+  /** A live Playwright page on this user's host-custodied session (closed on round exit). */
   newPage(): Promise<KovoPage>
   /** This user's open pages (\`newPage\` pages and the popups they opened). */
   pages(): KovoPage[]

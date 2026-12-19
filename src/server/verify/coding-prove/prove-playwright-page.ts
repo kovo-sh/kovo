@@ -15,8 +15,8 @@
  * headers, intercepted requests, dialog text) is masked back to handles, so minted plaintext stays host-custodied.
  * `owner.secret(slot)` resolves only in a top-level same-login-origin `fill` (`prove-playwright-page-io.ts`).
  * Every async call parks behind the round call gate (never `kovo.sync`'s barrier: `Promise.all` stays the language
- * intrinsic); script callbacks (`route` handlers, `dialog` listeners, `waitForResponse` predicates) enter the realm
- * only through the round's watchdog-bounded `callScript`. `route.fulfill()` fails closed
+ * intrinsic); script callbacks (`route` handlers, `dialog` listeners, `waitForResponse` / `waitForURL` predicates)
+ * enter the realm only through the round's watchdog-bounded `callScript`. `route.fulfill()` fails closed
  * (`route_fulfill_forbidden`): a script can never forge a response into the page.
  */
 import { createHash } from 'node:crypto'
@@ -33,7 +33,6 @@ import type {
   LiveNavigationOptions,
   LiveResponseMatcher,
   LiveTimeoutOptions,
-  LiveUrlMatcher,
   LiveWaitForState,
   ScopedLiveFrameLocator,
   ScopedLiveLocator,
@@ -59,14 +58,13 @@ import {
   type PageIoDeps,
 } from './prove-playwright-page-io.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS, waitForUrlPredicate } from './prove-playwright-page-wait-url.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const ROUTE_USAGE =
   "await page.route('**/api/**', route => route.continue({ headers })) (glob string; continue or abort, never fulfill)"
 const FILES_USAGE =
   "await locator.setInputFiles({ name, mimeType, content, encoding: 'utf8' | 'base64' }) (or an array of them)"
-/** Playwright's own default action / wait timeout (`user.waitForEvent('page')` without `timeout`). */
-const PLAYWRIGHT_DEFAULT_TIMEOUT_MS = 30_000
 
 /** A Playwright-style response the live page received (host-masked: no minted plaintext leaves). */
 interface KovoPageResponse {
@@ -76,6 +74,7 @@ interface KovoPageResponse {
   readonly headers: () => Record<string, string>
   readonly text: () => Promise<string>
   readonly json: () => Promise<unknown>
+  readonly request: () => ReturnType<typeof requestOf>
 }
 
 /** Locator factories shared by pages, frame locators and locators (Playwright names and arguments). */
@@ -223,6 +222,7 @@ function responseOf(r: ScopedLiveResponse, io: PageIo): KovoPageResponse {
     headers: () => io.headers(r.headers()),
     text,
     json: async () => wireJsonValue(await text()),
+    request: () => requestOf(r.request(), io),
   })
 }
 
@@ -328,16 +328,16 @@ function dialogOf(d: ObservedDialog, io: PageIo, site: ActionSite) {
 }
 
 /**
- * A `waitForURL` matcher: a host RegExp copy or a handle-resolved glob string. Playwright tests a URL predicate
- * synchronously on the host, which a realm callback (entered only through the async, watchdog-bounded `callScript`)
- * can never be, so a predicate fails closed instead of matching on a pending promise.
+ * `waitForURL(matcher)`: a host RegExp copy or a handle-resolved glob string goes straight to the live page; a predicate
+ * runs through the host's explicit re-test loop (`prove-playwright-page-wait-url.ts`).
  */
-function urlMatcherOf(raw: unknown, io: PageIo): LiveUrlMatcher {
-  if (typeof raw === 'function')
-    return misuse(
-      'waitForURL(matcher): pass a glob string or a RegExp (a predicate cannot run synchronously here)',
-    )
-  return io.textOrRegExp(raw, 'waitForURL url')
+function waitForUrlOf(live: ScopedLivePage, raw: unknown, o: unknown, io: PageIo): Promise<void> {
+  const options = navigationOf(o, 'waitForURL')
+  if (typeof raw !== 'function')
+    return live.waitForURL(io.textOrRegExp(raw, 'waitForURL url'), options)
+  const fn = raw as (...a: unknown[]) => unknown
+  const test = async (url: URL) => truthy(await io.callScript(fn, [url]))
+  return waitForUrlPredicate({ live, test, mask: io.mask, options })
 }
 
 function responseMatcherOf(raw: unknown, io: PageIo): LiveResponseMatcher {
@@ -525,7 +525,7 @@ function pageOf(
   const act = (verb: string, ...args: unknown[]) => recordArmActionTranscript(site, verb, args)
   // The root page's first `goto` loads the lease's entry document; every later navigation is an action.
   let entered = !root.root
-  return Object.freeze({
+  const page: KovoPage = Object.freeze({
     ...factoryOf(live, io, site),
     goto: (url: unknown, o?: unknown) =>
       io.gate(async () => {
@@ -546,7 +546,7 @@ function pageOf(
     url: () => io.mask(live.url()),
     content: () => io.gate(async () => io.mask(await live.content())),
     waitForURL: (m: unknown, o?: unknown) =>
-      io.gate(async () => live.waitForURL(urlMatcherOf(m, io), navigationOf(o, 'waitForURL'))),
+      io.gate(() => waitForUrlOf(live, m, o, io)),
     waitForLoadState: (state?: unknown, o?: unknown) =>
       io.gate(async () => {
         if (state !== undefined && !LOAD_STATES.includes(String(state)))
@@ -565,8 +565,14 @@ function pageOf(
       ),
     waitForEvent: (event: unknown, o?: unknown) =>
       io.gate(async () => {
+        if (event === 'close') {
+          await live.waitForEvent('close', timeoutOf(o, 'waitForEvent'))
+          return page
+        }
         if (event !== 'popup')
-          misuse(`page.waitForEvent supports 'popup' only (user.waitForEvent('page') for pages)`)
+          misuse(
+            `page.waitForEvent supports 'popup' and 'close' only (user.waitForEvent('page') for pages)`,
+          )
         return registry.track(
           persona,
           await live.waitForEvent('popup', timeoutOf(o, 'waitForEvent')),
@@ -605,6 +611,7 @@ function pageOf(
         })
       }),
   })
+  return page
 }
 
 /** A waiter of `user.waitForEvent('page')`: settled by the persona's next tracked page, a timeout or round exit. */

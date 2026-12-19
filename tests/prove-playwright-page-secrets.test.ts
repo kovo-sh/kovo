@@ -42,6 +42,13 @@ function response(url: string, body: string): ScopedLiveResponse {
     headers: () => ({}),
     text: async () => body,
     json: async () => JSON.parse(body) as unknown,
+    request: () => ({
+      url: () => url,
+      method: () => 'GET',
+      headers: () => ({}),
+      postData: () => null,
+      resourceType: () => 'document',
+    }),
   }
 }
 
