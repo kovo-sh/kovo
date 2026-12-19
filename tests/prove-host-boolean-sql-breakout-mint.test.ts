@@ -57,12 +57,14 @@ after(async () => {
   await close?.()
 })
 
-const http = (arm: string, extra = ''): string =>
-  `await kovo.http('anonymous', { method: 'GET', url: kovo.args.base + '/rows?id=' + encodeURIComponent(bp.${arm})${extra} });`
+const http = (arm: string, extra = '', role?: string): string => {
+  const call = `kovo.http('anonymous', { method: 'GET', url: kovo.args.base + '/rows?id=' + encodeURIComponent(bp.${arm})${extra} })`
+  return role === undefined ? `await ${call};` : `kovo.bind({ ${role}: await ${call} });`
+}
 
 const script = (frame: string): string => `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric', sqlBreakout: ${frame} });
-  ${http('base', ", role: 'baseline'")}
+  ${http('base', '', 'baseline')}
   ${http('trueArm')}
   ${http('falseArm')}
 `

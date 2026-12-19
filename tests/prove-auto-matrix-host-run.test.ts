@@ -152,7 +152,9 @@ function autoMatrixHost(origin: string, planted: boolean) {
 function ownerReadsScript(rows: readonly string[], probe: { persona: PersonaId; url: string }) {
   const reads = rows.map(
     (id, i) =>
-      `await kovo.http('alice', { url: '/api/records/${id}'${i === 0 ? ", role: 'victimSetup'" : ''} })`,
+      i === 0
+        ? `kovo.bind({ victimSetup: await kovo.http('alice', { url: '/api/records/${id}' }) })`
+        : `await kovo.http('alice', { url: '/api/records/${id}' })`,
   )
   return [
     ...reads,

@@ -175,7 +175,9 @@ function ownerReadsScript(reads: ReadonlyArray<readonly [Kind, number]>): string
   return [
     ...reads.map(
       ([kind, i], at) =>
-        `await kovo.http('alice', { url: '/api/${kind}/${5100 + i}'${at === 0 ? ", role: 'victimSetup'" : ''} })`,
+        at === 0
+          ? `kovo.bind({ victimSetup: await kovo.http('alice', { url: '/api/${kind}/${5100 + i}' }) })`
+          : `await kovo.http('alice', { url: '/api/${kind}/${5100 + i}' })`,
     ),
     `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/profile/me' }) })`,
   ].join('\n')

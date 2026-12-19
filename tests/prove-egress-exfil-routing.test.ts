@@ -56,7 +56,7 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const exportArms = (controlNote: string, probeNote: string): string => `
 for (const [n, role] of [[${controlNote}, 'control'], [${probeNote}, 'probe']])
-  await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: n.json().id, webhook: kovo.mint('oobCanary') }, role })`
+  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: n.json().id, webhook: kovo.mint('oobCanary') } }) })`
 
 const SEED = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }); kovo.bind({ victimSetup: s })`
 const OWN = `const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })`

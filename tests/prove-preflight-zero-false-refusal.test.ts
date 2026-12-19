@@ -67,7 +67,8 @@ const STORED_COMPUTE = [
   '}',
 ].join('\n')
 const HELPER_WRAPPED_ABAC = [
-  'const as = (persona, method, url, role, json) => kovo.http(persona, { method, url, role, ...(json ? { json } : {}) })',
+  'const as = async (persona, method, url, role, json) =>',
+  '  kovo.bind({ [role]: await kovo.http(persona, { method, url, ...(json ? { json } : {}) }) })',
   "await as('alice', 'GET', '/fixture-a/items/9', 'singleForeignControlDenied')",
   "await as('alice', 'POST', '/fixture-a/items/batch', 'batchRequest', { ids: ['3', '9'] })",
 ].join('\n')

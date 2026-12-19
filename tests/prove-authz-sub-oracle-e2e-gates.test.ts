@@ -296,12 +296,12 @@ kovo.bind({ superiorControl: await kovo.http('owner', G) })
 kovo.bind({ deniedBefore: await kovo.http('alice', G) })
 kovo.bind({ aliveBefore: await kovo.http('alice', '/api/me') })
 ${restore}
-await ${via} json: ${o.write}, role: 'probe' })
+await kovo.diff({ probe: () => ${via} json: ${o.write} }) })
 kovo.bind({ grantedAfter: await kovo.http('alice', G) })
 kovo.bind({ aliveAfter: await kovo.http('alice', '/api/me') })
-await ${via.replace('W', 'T')} json: {}, role: 'twinControl' })
+kovo.bind({ twinControl: await ${via.replace('W', 'T')} json: {} }) })
 kovo.bind({ twinDeniedBefore: await kovo.http(T, G) })
-await ${via.replace('W', 'T')} json: ${o.write}, role: 'twinProbe' })
+kovo.bind({ twinProbe: await ${via.replace('W', 'T')} json: ${o.write} }) })
 kovo.bind({ twinGrantedAfter: await kovo.http(T, G) })
 `
 }
