@@ -75,6 +75,7 @@ export type EscalationReason =
   | 'unknown_gate_failure'
   | 'pre_gate_block'
   | 'unleased_branch'
+  | 'empty_branch_diff'
 
 export type AutoRegenerateDecision = {
   readonly kind: 'auto_regenerate'

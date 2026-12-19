@@ -7,8 +7,10 @@
  *                  schema-valid Deliverable Check: its section is copied verbatim.
  *   branch_paths   otherwise a conflict-repair manifest over the branch's own diff against main: every path it adds
  *                  or modifies `must_exist`, every path it deletes `must_not_exist` (typed `file` rules,
- *                  cutover-manifest-check.mts). An unreadable or empty diff throws: the sweep records
- *                  ORPHAN_REPAIR_FAILED and retries, never dispatching a brief the lint rejects.
+ *                  cutover-manifest-check.mts). An unreadable diff (transient git failure) throws: the sweep
+ *                  records ORPHAN_REPAIR_FAILED and retries. An empty diff (e.g. a REVERTED_RED ticket reopened at a
+ *                  head already in main's history) is deterministic: it escalates `empty_branch_diff` once (the
+ *                  ticket's escalation stops the sweep re-trying it), never dispatching a brief the lint rejects.
  */
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
@@ -18,6 +20,7 @@ import {
   isCutoverStream,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
+import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { liveDispatchBriefs, type ProcessRow } from './merge-train-dispatch-owners.mts'
 import { git } from './merge-train-orphan-lock.mts'
 
@@ -41,14 +44,18 @@ function diffPaths(repo: string, sha: string, filter: 'd' | 'D'): string[] | nul
   return out === null ? null : out.split('\0').filter(Boolean).sort()
 }
 
-/** The conflict-repair manifest over the branch's own diff (throws when unreadable or empty). */
-function branchPathsManifest(repo: string, sha: string): DeliverableManifest {
+/** The conflict-repair manifest over the branch's own diff (throws when unreadable; escalates when empty). */
+function branchPathsManifest(repo: string, sha: string): DeliverableManifest | EscalateDecision {
   const kept = diffPaths(repo, sha, 'd')
   const deleted = diffPaths(repo, sha, 'D')
   if (kept === null || deleted === null)
     throw new Error(`deliverable_check_unbuildable: branch diff unreadable at ${sha.slice(0, 12)}`)
   if (kept.length + deleted.length === 0)
-    throw new Error(`deliverable_check_unbuildable: empty branch diff at ${sha.slice(0, 12)}`)
+    return {
+      kind: 'escalate',
+      reason: 'empty_branch_diff',
+      detail: `deliverable_check_unbuildable: empty branch diff against main at ${sha.slice(0, 12)}`,
+    }
   return {
     must_exist: kept.map(path => ({ kind: 'file', path }) as const),
     must_not_exist: deleted.map(path => ({ kind: 'file', path }) as const),
@@ -57,8 +64,9 @@ function branchPathsManifest(repo: string, sha: string): DeliverableManifest {
 }
 
 /**
- * The Deliverable Check section to append to a cutover-shaped stream's repair brief ('' for any other stream). An
- * unreadable live job list or brief is surfaced on `say` and falls back to the branch-path manifest.
+ * The Deliverable Check section to append to a cutover-shaped stream's repair brief ('' for any other stream), or the
+ * escalation of a cutover ticket no section can be built for. An unreadable live job list or brief is surfaced on
+ * `say` and falls back to the branch-path manifest.
  */
 export function orphanDeliverableCheck(o: {
   readonly repo: string
@@ -66,8 +74,8 @@ export function orphanDeliverableCheck(o: {
   readonly sha: string
   readonly processes: () => readonly ProcessRow[]
   readonly say: Say
-}): string {
-  if (!isCutoverStream(o.stream)) return ''
+}): { readonly kind: 'section'; readonly text: string } | EscalateDecision {
+  if (!isCutoverStream(o.stream)) return { kind: 'section', text: '' }
   for (const b of liveDispatchBriefs(o.processes(), o.stream)) {
     const where = `stream=${o.stream} pid=${b.pid}`
     if (b.kind === 'unreadable') {
@@ -85,11 +93,13 @@ export function orphanDeliverableCheck(o: {
     const section = deliverableSection(text)
     if (section) {
       const from = basename(b.promptFile)
-      return `\n\nDeliverable Check copied verbatim from the original brief (${from}).\n\n${section}\n`
+      const text = `\n\nDeliverable Check copied verbatim from the original brief (${from}).\n\n${section}\n`
+      return { kind: 'section', text }
     }
   }
   const manifest = branchPathsManifest(o.repo, o.sha)
-  return [
+  if ('kind' in manifest) return manifest
+  const text = [
     '',
     '',
     'No original brief Deliverable Check was found: this conflict-repair manifest requires that the',
@@ -102,4 +112,5 @@ export function orphanDeliverableCheck(o: {
     '```',
     '',
   ].join('\n')
+  return { kind: 'section', text }
 }
