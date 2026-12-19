@@ -15,6 +15,7 @@ import {
 } from './prove-handle-squat-settlement.ts'
 import {
   runWideGrantPrincipalOf,
+  seedCustodyFactsOf,
   tenancyRejectFactsOf,
   tenancySettledResult,
 } from './prove-tenancy-reject-facts.ts'
@@ -48,7 +49,6 @@ import {
   grantSeedTierRefusalHint,
   grantSeedVictimMint,
   type GrantSeedBinding,
-  unadoptableSeedFactLine,
 } from './prove-grant-seed-binding.ts'
 import { armPlannedNegControls } from './prove-neg-control-planner.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -212,12 +212,10 @@ async function settleTenancy(
       missing.hint,
     )
     if (causal.kind === 'settled') return causal.result
-    const seedFact = unadoptableSeedFactLine(grantSeedBinding)
-    const rejected = rejectedSettlement(
-      pathTemplate,
-      missing.reasonCode,
-      `${missing.hint}${seedFact}`,
-    )
+    const rejected = rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
+    // A blocked unattested seed is the round's typed custody witness (never a prose fact line).
+    const seedCustody = seedCustodyFactsOf(grantSeedBinding)
+    if (seedCustody !== null) return withRejectFacts(rejected, seedCustody)
     const probe = selected.kind === 'probe' ? selected.probe : null
     const custody = privateReadCustodyGapOf(state.exchanges, probe, adopted.length)
     return withRejectFacts(rejected, mode === 'read' ? custody : null)

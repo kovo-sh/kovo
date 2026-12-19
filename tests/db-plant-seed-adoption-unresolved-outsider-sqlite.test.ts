@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { adoptionReport } from '../scripts/lib/db-plant-adopt.mts'
+import { ADOPTION_PARTIAL_EXIT_CODE, adoptionReport } from '../scripts/lib/db-plant-adopt.mts'
 import { runSqliteAdopt } from './helpers/db-plant-adopt-sqlite-harness.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -61,7 +61,7 @@ describe('kovo-db-plant --adopt-markers with an unresolved outsider persona (rea
       Object.values(M).map(plaintext => ({ persona: 'alice', plaintext })),
       ['alice', 'bob', 'carol'],
     )
-    assert.equal(res.status, 1, res.stdout)
+    assert.equal(res.status, ADOPTION_PARTIAL_EXIT_CODE, res.stdout)
     assert.equal(report.adoption['rowsAdopted'], 1, res.stdout)
     assert.deepEqual(report.adoption['refusalsByReason'], {
       owner_fk_foreign: 1,

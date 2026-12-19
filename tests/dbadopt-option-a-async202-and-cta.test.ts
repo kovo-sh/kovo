@@ -20,7 +20,6 @@ import {
   type Grant,
 } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { unadoptableSeedFactLine } from '../src/server/verify/coding-prove/prove-grant-seed-binding.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
@@ -409,19 +408,5 @@ describe('baselineCustodyVeto (pure)', () => {
       pathAndQuery: '/d/x',
     })
     assert.equal(veto([deferred, readback, bProbe]), null)
-  })
-})
-
-describe('unadoptableSeedFactLine', () => {
-  it('names the blocked unattested seed as machine-readable facts only', () => {
-    const line = unadoptableSeedFactLine({ kind: 'unattested_read_seed', blockedMarkers: 2 })
-    assert.deepEqual(JSON.parse(line.replace(/^\nseed_custody_fact: /, '')), {
-      seed_custody_status: 'unattested_read_seed',
-      blocked_markers: 2,
-      missing_leg: 'db_plant_custody',
-      remedy: 'create_fresh_object_in_round',
-      tier2_judged_eligible: true,
-    })
-    assert.equal(unadoptableSeedFactLine({ kind: 'none' }), '')
   })
 })

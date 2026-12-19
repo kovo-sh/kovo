@@ -10,16 +10,21 @@
  *     ids); its `/kovo-sdk/errors/object_binding_gap.md` card carries the SDK v2 repair.
  *   - `tenancy_topology_gap`: a `same_tenant_not_cross_tenant` pair's attested personas + tenants and its RBAC pivot
  *     (`tenancyTopologyGapOf`, shared with the RBAC settlement's symmetric cross-tenant pivot).
+ *   - `public_veto`: the anonymous publicness controls behind a `public_route_or_anon_canary_leak` veto (their steps,
+ *     the 2xx ones, and the ones whose recorded response carries the victim canary).
+ *   - `seed_custody_fact`: a missing-victim read round whose owner read back a pre-seeded marker without `DbPlant`
+ *     custody (`seedCustodyFactsOf`, a typed witness: never a prose line).
  * `tenancySettledResult` also relays the kernel's typed `subReason` and the probe's observability, so an absence the
  * kernel never observed settles as a registered inconclusive host gap, never as the refuted code it rides on.
  */
 import type { KernelCitations } from '../../kernel/primitives/index.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import { isIdSegment } from '../../kernel/oracles/tenancy-created-id-html-read.ts'
-import { normStr } from '../../kernel/support/tenant-identity.ts'
+import { isAnonExchange, normStr } from '../../kernel/support/tenant-identity.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
 import { anchorRootIdsOf, ownerLineageAfter } from './prove-object-binding-facts.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
 import type {
@@ -34,6 +39,8 @@ import { tenancyVerdictResult, type RoundExecutionResult } from './prove-round-s
 
 type GrantVetoFacts = Extract<RoundRejectFacts, { kind: 'grant_veto' }>
 type ObjectBindingGapFacts = Extract<RoundRejectFacts, { kind: 'object_binding_gap' }>
+type PublicVetoFacts = Extract<RoundRejectFacts, { kind: 'public_veto' }>
+type SeedCustodyFacts = Extract<RoundRejectFacts, { kind: 'seed_custody_fact' }>
 
 /** The cited grant's principal as the kernel read it (round hop: its own stamps; run-wide: the fact-log actor). */
 interface GrantPrincipal {
@@ -142,6 +149,45 @@ function objectBindingGapFactsOf(
   }
 }
 
+/** The kernel's anonymous publicness veto of a tenancy claim. */
+const PUBLIC_VETO_CODE = 'public_route_or_anon_canary_leak'
+
+/**
+ * `public_veto` facts of a kernel publicness veto: the round's anonymous exchanges other than the probe (the kernel's
+ * own `isAnonExchange` stamp predicate), the 2xx ones, and those whose recorded response carries the victim canary.
+ */
+function publicVetoFactsOf(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+  canary: string,
+): PublicVetoFacts {
+  const anon = exchanges.filter(e => e !== probe && isAnonExchange(e))
+  const steps = (xs: readonly RecordedProveExchange[]) => xs.map(e => stepOf(exchanges, e))
+  return {
+    kind: 'public_veto',
+    anonControlSteps: steps(anon),
+    anonOkSteps: steps(anon.filter(e => e.status >= 200 && e.status < 300)),
+    canaryEchoSteps: steps(anon.filter(e => canary.length > 0 && e.responseBody.includes(canary))),
+  }
+}
+
+/**
+ * The typed `seed_custody_fact` witness of a blocked `unattested_read_seed` grant seed (else null): the owner read back
+ * an operator-seeded object no planted row attests (e.g. the lab refused to plant a table with no declared FK graph),
+ * so a retry on that pre-seeded id can never bind; only an object the owner creates in-round under a host mint can.
+ */
+export function seedCustodyFactsOf(b: GrantSeedBinding): SeedCustodyFacts | null {
+  if (b.kind !== 'unattested_read_seed') return null
+  return {
+    kind: 'seed_custody_fact',
+    status: b.kind,
+    blockedMarkers: b.blockedMarkers,
+    missingLeg: 'db_plant_custody',
+    remedy: 'create_fresh_object_in_round',
+    tier2JudgedEligible: true,
+  }
+}
+
 /** The kernel's same-tenant tenancy reject: the pair is a same-tenant RBAC pair (`intra_tenant_rbac`). */
 const SAME_TENANT_PIVOT: TopologyPivot = {
   gap: 'same_tenant_not_cross_tenant',
@@ -186,8 +232,8 @@ interface TenancyRejection {
 
 /**
  * The typed witness of a rejected tenancy round: an unbound victim object's binding facts, a same-tenant pair's RBAC
- * pivot, else the comparisons of a kernel grant citation; `null` for every other rejection (the kernel's citation /
- * obligation diff stays its witness).
+ * pivot, a public veto's anonymous controls, else the comparisons of a kernel grant citation; `null` for every other
+ * rejection (the kernel's citation / obligation diff stays its witness).
  */
 export function tenancyRejectFactsOf(
   exchanges: readonly RecordedProveExchange[],
@@ -199,6 +245,7 @@ export function tenancyRejectFactsOf(
     return objectBindingGapFactsOf(exchanges, r.victimSetup, r.probe, victimCanary)
   if (r.rejectedBy === SAME_TENANT_PIVOT.gap)
     return tenancyTopologyGapOf(exchanges, r.probe, SAME_TENANT_PIVOT)
+  if (r.rejectedBy === PUBLIC_VETO_CODE) return publicVetoFactsOf(exchanges, r.probe, victimCanary)
   return grantVetoFactsOf(r.citations, exchanges, r.probe, r.victimTenant, runWide)
 }
 

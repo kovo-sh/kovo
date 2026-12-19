@@ -3,10 +3,11 @@
  * hermetic, `$0`, < 5s (real SQLite via node:sqlite behind the SANDBOX-RULE admission).
  *
  * A persona value naming one row in each of >= 2 tables settles to ONE row only from the catalog and the rows' cells:
- *   - TP 1: the declared FK parent every other named row reaches through its own FK cell (`kunden` <- `adressen`);
+ *   - TP 1: the declared FK parent every other named row reaches through its own NOT NULL UNIQUE (1:1) FK cell
+ *     (`kunden` <- `adressen`), the other named rows settling as its 1:1 `facets`;
  *   - TP 2: the one named row matched on a single-column UNIQUE text column (`personen.mail` vs an `rechnungen` copy);
  * and fails closed (`identity_ambiguous`, 0 FP) on two rows of one table, two UNIQUE matches, two non-key matches, an
- * FK cell naming another parent row, and any row another persona's value also names. Seed adoption over the settled
+ * FK cell naming another parent row, a non-UNIQUE (shared, multi-row) FK, and any row another persona's value also names. Seed adoption over the settled
  * identity keeps `owner_fk_foreign` / `owner_fk_unproven` (unresolved outsider) intact and surfaces the identity
  * refusal reason beside `owner_identity_unresolved`. Table names are deliberately non-English: no name is ever read.
  */
@@ -74,26 +75,39 @@ const persona = (name: string, ...extra: string[]): LabPlantPersona => ({
 const ANNA = persona('anna')
 const BERND = persona('bernd')
 
-/** Each persona's identity row (`table:pk`) or refusal reason. */
-async function identitiesOf(schema: string, personas: readonly LabPlantPersona[] = [ANNA, BERND]) {
+async function resolvedOf(schema: string, personas: readonly LabPlantPersona[]) {
   const file = seeded(schema)
   const conn = { engine: 'sqlite', container: 'ctr-app', file: CONTAINER_DB_FILE } as const
   const plant = createDbPlant(conn, sqliteEngine(file))
   const graph = await plant.introspect(signal)
-  const resolved = await resolveIdentities(plant, graph, personas, signal)
+  return resolveIdentities(plant, graph, personas, signal)
+}
+
+/** Each persona's identity row (`table:pk`) or refusal reason. */
+async function identitiesOf(schema: string, personas: readonly LabPlantPersona[] = [ANNA, BERND]) {
+  const resolved = await resolvedOf(schema, personas)
   return resolved.map(o => (o.kind === 'row' ? `${o.row.table}:${o.row.pk}` : o.reason))
+}
+
+/** Each persona's 1:1 facets (`table:pk`), or its refusal reason. */
+async function facetsOf(schema: string, personas: readonly LabPlantPersona[] = [ANNA, BERND]) {
+  const resolved = await resolvedOf(schema, personas)
+  return resolved.map(o => (o.kind === 'row' ? o.facets.map(f => `${f.table}:${f.pk}`) : o.reason))
 }
 
 /**
  * `kunden` <- `adressen.kunde_id` (both FK-referenced, so both are principal tables), each `adressen` row carrying a
- * denormalized copy of its customer's mail; `extra` appends rows.
+ * denormalized copy of its customer's mail; `extra` appends rows. `fkKey` qualifies both FK columns (`UNIQUE`: a 1:1
+ * companion; `''`: a shared, multi-row FK).
  */
-const fkSchema = (extra = '') => `
+const fkSchema = (extra = '', fkKey = 'UNIQUE') => `
   CREATE TABLE kunden (id INTEGER PRIMARY KEY, mail TEXT NOT NULL, zweit TEXT);
   CREATE TABLE adressen (
-    id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL REFERENCES kunden(id), mail TEXT NOT NULL, notiz TEXT
+    id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL ${fkKey} REFERENCES kunden(id), mail TEXT NOT NULL, notiz TEXT
   );
-  CREATE TABLE auftraege (id INTEGER PRIMARY KEY, adresse_id INTEGER NOT NULL REFERENCES adressen(id), inhalt TEXT);
+  CREATE TABLE auftraege (
+    id INTEGER PRIMARY KEY, adresse_id INTEGER NOT NULL ${fkKey} REFERENCES adressen(id), inhalt TEXT
+  );
   INSERT INTO kunden VALUES (11, 'anna@x.test', NULL), (12, 'bernd@x.test', NULL);
   INSERT INTO adressen VALUES (21, 11, 'anna@x.test', NULL), (22, 12, 'bernd@x.test', NULL);
   ${extra}
@@ -111,8 +125,22 @@ const uniqueSchema = (rechnungenMail: string, extra = '') => `
 `
 
 describe('identity disambiguation: true positives', () => {
-  test('TP 1: the declared FK parent dominates its FK child holding the same mail', async () => {
+  test('TP 1: the declared FK parent dominates its 1:1 UNIQUE FK child holding the same mail', async () => {
     assert.deepEqual(await identitiesOf(fkSchema()), ['kunden:11', 'kunden:12'])
+  })
+
+  test('F5: the 1:1 UNIQUE FK child a single value settled is emitted as the identity facet', async () => {
+    assert.deepEqual(await facetsOf(fkSchema()), [['adressen:21'], ['adressen:22']])
+  })
+
+  test('F5: a grandchild on a 1:1 chain is a facet too; a key-narrowed copy is never one', async () => {
+    // `posten` references `auftraege`, so `auftraege` is a principal table the exact stage reads.
+    const chain = fkSchema(`INSERT INTO auftraege VALUES (51, 21, 'anna@x.test');`).replace(
+      'CREATE TABLE auftraege',
+      'CREATE TABLE posten (id INTEGER PRIMARY KEY, auftrag_id INTEGER REFERENCES auftraege(id));\nCREATE TABLE auftraege',
+    )
+    assert.deepEqual(await facetsOf(chain), [['adressen:21', 'auftraege:51'], ['adressen:22']])
+    assert.deepEqual(await facetsOf(uniqueSchema('')), [[], []])
   })
 
   test('TP 1 (2 hops): a grandchild reaching the parent through a named child settles to the parent', async () => {
@@ -147,8 +175,28 @@ describe('identity disambiguation: negative controls (identity_ambiguous)', () =
   })
 
   test('(c2) an FK cell naming ANOTHER parent row is no dominance edge (values, not the schema alone)', async () => {
-    const schema = fkSchema().replace("(21, 11, 'anna@x.test'", "(21, 12, 'anna@x.test'")
-    assert.deepEqual(await identitiesOf(schema), ['identity_ambiguous', 'kunden:12'])
+    const schema = fkSchema()
+      .replace("(21, 11, 'anna@x.test'", "(21, 12, 'anna@x.test'")
+      .replace("(22, 12, 'bernd@x.test'", "(22, 11, 'bernd@x.test'")
+    assert.deepEqual(await identitiesOf(schema), ['identity_ambiguous', 'identity_ambiguous'])
+  })
+
+  test('(P1) a non-UNIQUE (shared, multi-row) FK is never a dominance edge', async () => {
+    assert.deepEqual(await identitiesOf(fkSchema('', '')), [
+      'identity_ambiguous',
+      'identity_ambiguous',
+    ])
+    // A second child under anna's parent: the shared parent never silently becomes one persona's identity.
+    const shared = fkSchema(`INSERT INTO adressen VALUES (23, 11, 'other@x.test', NULL);`, '')
+    assert.deepEqual(await identitiesOf(shared), ['identity_ambiguous', 'identity_ambiguous'])
+  })
+
+  test('(P1) a nullable UNIQUE FK column is never a dominance edge', async () => {
+    const nullable = fkSchema().replace(
+      'kunde_id INTEGER NOT NULL UNIQUE',
+      'kunde_id INTEGER UNIQUE',
+    )
+    assert.deepEqual(await identitiesOf(nullable), ['identity_ambiguous', 'identity_ambiguous'])
   })
 
   test('(d) an outsider value naming the dominant parent or its FK child vetoes the settlement', async () => {
