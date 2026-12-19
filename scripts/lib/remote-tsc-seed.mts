@@ -1,5 +1,6 @@
 /**
- * remote-tsc-seed: warm incremental-tsc seeds for remote gate worktrees (scripts/pool-scheduler.mjs runRemoteGate).
+ * remote-tsc-seed: warm incremental-tsc seeds for remote gate AND job worktrees (scripts/pool-scheduler.mjs
+ * runRemoteGate / runRemoteJob; a job also installs the shipped main seed into its worktree: remoteJobSeedLines).
  *
  * Remote gate worktrees are `--detach`ed, so the remote host's `main.tsbuildinfo` never advances. Before a remote
  * gate, the local host seeds (`main.tsbuildinfo` + `strict.tsbuildinfo`, same resolution as worker-gate.sh /
@@ -160,6 +161,32 @@ export function remoteSeedExportLines(stagedNames: readonly string[]): string[] 
         `if [ -s "$REMOTE_TMP/${s.stagedName}" ] && [ -s "$REMOTE_TMP/${s.stagedName}${ORIGIN_SUFFIX}" ]; ` +
         `then export ${s.gateEnv}="$REMOTE_TMP/${s.stagedName}"; fi`,
     ),
+  ]
+}
+
+/** Buildinfo every job worktree's own incremental tsc reads (worker-self-check.sh, wt-new.sh --seed-only). */
+const JOB_LOCAL_BUILDINFO = '.kovo/tsc.tsbuildinfo'
+
+/**
+ * POSIX sh lines for the remote JOB script (scripts/pool-scheduler.mjs buildRemoteJobScript, after the worktree's
+ * node_modules are linked): unpack + export the shipped seeds exactly as a gate does, then install the main seed into
+ * "$WT/.kovo/tsc.tsbuildinfo" through the tsc-seed CLI (`.origin.json` re-anchoring + TS version check), so the
+ * worker's first `tsc --incremental` is warm. Fail-open: a rejected / missing seed is a cold typecheck, never a
+ * failed job, and the reason is printed on stderr.
+ */
+export function remoteJobSeedLines(stagedNames: readonly string[]): string[] {
+  const exports = remoteSeedExportLines(stagedNames)
+  const main = TSC_SEED_SLOTS.find(s => s.slot === 'main')
+  if (main === undefined || !stagedNames.includes(main.stagedName)) return exports
+  const seed = `"$${main.gateEnv}"`
+  const install = `node "$WT/scripts/lib/tsc-seed.mts" install --root "$WT" --local "$WT/${JOB_LOCAL_BUILDINFO}" ${seed}`
+  return [
+    ...exports,
+    `if [ -n "\${${main.gateEnv}:-}" ]; then`,
+    `  if ! { mkdir -p "$WT/.kovo" && ${install} >&2; }; then`,
+    '    echo "[remote-job] tsc seed install failed; worker typechecks cold" >&2',
+    '  fi',
+    'fi',
   ]
 }
 
