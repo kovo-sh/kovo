@@ -71,6 +71,9 @@ test('(b) held branch landed or dropped: released; a pre-ticket hold is kept', t
   ] as const) {
     const { file, at } = queueWithHold(t)
     setState(file, X, state)
+    q.withQueue(file, (d: Doc & { entries: { updatedAt?: string }[] }) => {
+      d.entries.find(e => e.branch === X)!.updatedAt = new Date(at + 1).toISOString() // settled after the hold
+    })
     const v = hs.holdVerdict(holds(file)[0], q.readQueue(file).entries, facts(at))
     assert.deepEqual(v, { kind: 'release', reason })
     tick(file, facts(at))
