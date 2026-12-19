@@ -61,6 +61,33 @@ test('entity-id floors: one implementation re-exported by the k3 oracle; folded 
   assert.equal(floors.isHighEntropyTenancyCanary('kovo_tc_aaaaaaaaaaaaaaaaaaaaaaaa'), false)
 })
 
+test('CC-W1C: the subtracted 22-word baseline wordlist stays rejected by the floors and PUBLIC_TENANTS (@kernel)', () => {
+  const words = [
+    'default',
+    'example',
+    'sample',
+    'public',
+    'shared',
+    'global',
+    'system',
+    'template',
+    'welcome',
+  ]
+  words.push(
+    'onboarding',
+    'demo',
+    'test',
+    'null',
+    'undefined',
+    'anon',
+    'anonymous',
+    'unauthenticated',
+  )
+  words.push('unresolved', 'unknown', 'none', '00000000', '000000000000000')
+  const cased = (w: string) => [w, w.toUpperCase(), w[0]!.toUpperCase() + w.slice(1)]
+  for (const t of words.flatMap(cased)) assert.equal(floors.isValidBaselineObjectId(t), false, t)
+})
+
 const provenance = (
   authorship: SetupAuthorship,
   response: readonly string[],

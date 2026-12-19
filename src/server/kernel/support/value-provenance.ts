@@ -16,20 +16,22 @@
  *          repeated-key / lossy body: `walk_ceiling`), distinctive multi-token prose stands in for E4. A decoded body
  *          never admits unauthored prose: the authored plane is exact there.
  *
- * Imports only the k0 wire fact shape (no kernel-SCC member, value or type).
+ * Imports only the `tenant-identity` leaf and the k0 wire fact shape (no kernel-SCC member, value or type).
  */
 import type { UnobservedFact } from '../ir/types-wire.ts'
+import { PUBLIC_TENANTS } from './tenant-identity.ts'
 
 /*
- * The kernel's entity-id floors (CC-W1C: folded verbatim into this leaf from the deleted `entity-id-floors.ts`, its
- * only documented consumer's module, so k2 / k3 callers import one floor implementation from here).
+ * The kernel's entity-id floors (CC-W1C: folded in from the deleted `entity-id-floors.ts` leaf, verbatim but for one
+ * subtraction). The 22-word `GENERIC_BASELINE_RE` English wordlist is gone: every member but the host's public-tenant
+ * labels already fails `BASELINE_ID_RE` (< 8 chars), the no-digit `>= 12`-char tail, or the snowflake floor (all-zero
+ * ids end in `000`), so `PUBLIC_TENANTS` (`./tenant-identity.ts`, the one host public-tenant table) is the exact
+ * remaining membership.
  */
 const TENANCY_CANARY_PREFIX = 'kovo_tc_',
   LEGACY_CANARY_PREFIX = 'kovo_canary_'
 const VALID_CANARY_RE = /^(?:kovo_tc_|kovo_canary_)[A-Za-z0-9_-]{22,128}$/
 const BASELINE_ID_RE = /^[A-Za-z0-9_.:-]{8,128}$/
-const GENERIC_BASELINE_RE =
-  /^(?:default|example|sample|public|shared|global|system|template|welcome|onboarding|demo|test|null|undefined|0+|anon|anonymous|unauthenticated|unresolved|unknown|none)$/i
 /** Wall-clock ISO-8601 calendar dates / timestamps (extended or basic) are never server-minted entity identifiers. */
 const ISO_TIMESTAMP_RE =
   /^(?:\d{4}-\d{2}-\d{2}(?:[T_]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|-\d{2}:?\d{2})?)?|\d{8}T\d{6}(?:\.\d+)?Z?)$/i
@@ -71,7 +73,7 @@ export function isValidBaselineObjectId(token: unknown): token is string {
   if (typeof token !== 'string' || token.trim() !== token || !BASELINE_ID_RE.test(token))
     return false
   if (
-    GENERIC_BASELINE_RE.test(token) ||
+    PUBLIC_TENANTS.has(token.toLowerCase()) ||
     ISO_TIMESTAMP_RE.test(token) ||
     (/^\d+$/.test(token) && !isSnowflakeDigitId(token))
   )
