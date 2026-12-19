@@ -54,6 +54,7 @@ import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
+import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
 import {
   UNKNOWN_BRANCH_FILES,
   unrelatedGateFlakeVerdict,
@@ -683,7 +684,12 @@ export async function runJobDone(argv, deps = {}) {
     }
     // Scratch-worktree failures (pre-gate oxfmt / pre-enqueue) report git's own exit + stderr, never just "failed".
     const git = gitReportingWorktreeFailures(deps.git ?? defaultGit, job.stream, say)
-    const preGate = () => (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+    // worker-exec already formatted exactly this tip (PRE_GATE_OXFMT_SHA): no scratch worktree + oxfmt re-run here.
+    const preGate = () => {
+      const bound = preGateOxfmtBinding(job, parsePreGateOxfmtSha(logText), { git, repoRoot: ctx.repoRoot })
+      if (bound.kind === 'skip') return say(bound.line)
+      return (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+    }
     const runReview = () =>
       (deps.runKernelReview ?? kernelLaneChain(job, runKernelReviewChain))(job, gateDeps)
     // A critical job's pre-enqueue picks take the P0 placement path (pool-scheduler-priority `withPlacementLane`).

@@ -1,63 +1,92 @@
 /**
- * gate-ssh-mux: one OpenSSH ControlMaster per remote gate run (pool-scheduler.mjs `runRemoteGate`), the
- * kovo-pool-sync.mjs `controlMasterRun` pattern. A remote gate makes ~6 ssh / scp connections to one node (preflight,
- * bundle, tsc seeds, shard list, the gate itself, buildinfo pull-back, temp-dir removal); with `ControlMaster=auto`
- * the first one (the preflight probe) authenticates once and every later ssh / scp rides its socket.
+ * gate-ssh-mux: ONE shared, persistent OpenSSH ControlMaster per remote host for every short pool ssh / scp — the
+ * node probes (`sshExec` / `probePool`), remote gate and remote job control traffic (preflight, bundle / seed /
+ * shard-list scp, pull-back, cleanup, rescue) and the sharded gate's batch deliveries (`deliverGateBatch`). The first
+ * connection to a host authenticates once; every later one (from any process of this user) rides its socket until it
+ * idles out `ControlPersist` seconds after its last client.
  *
- * The socket lives in a fresh 0700 directory under the OS temp dir (`$TMPDIR/kovo-ssh-XXXXXX/cm`): short enough for
- * the 108-byte `sun_path` limit, private to the run, and removed by `close()` after `ssh -O exit` stops the master.
- * A run never shares a master with another run, so a dead node only ever fails its own connections.
+ * The sockets live in `$HOME/.cache/kovo/ssh-mux/%r@%h:%p`: a 0700 directory owned by this user (created 0700, a
+ * looser mode is tightened, a symlink or a foreign owner disables the mux — plain ssh, never a weaker socket).
+ *
+ * Long-lived streaming sessions (a remote gate / job's own run) deliberately stay OFF the shared master: sshd's
+ * per-connection `MaxSessions` (default 10) would refuse the 11th concurrent session on one master, and a refused
+ * mux session fails the ssh instead of opening a fresh connection. Short control traffic stays far below that bound.
  */
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, lstatSync, mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-/** Idle seconds the master outlives its last client; `close()` stops it explicitly as soon as the run ends. */
-const CONTROL_PERSIST_SEC = 60
+/** Idle seconds a shared master outlives its last client (then exits by itself; no run ever stops it). */
+const CONTROL_PERSIST_SEC = 120
+
+export type SshMux =
+  | { readonly kind: 'shared'; readonly dir: string; readonly opts: readonly string[] }
+  | { readonly kind: 'unavailable'; readonly dir: string; readonly reason: string }
 
 type Run<O, R> = (cmd: string, args: string[], o: O) => R
 
-export interface GateSshMux {
-  /** `-o` options every ssh / scp invocation of the run carries (first argv words). */
-  readonly opts: readonly string[]
-  /** `run` with `opts` prepended to every `sshBin` / `scpBin` invocation; other commands pass through. */
-  wrap<O, R>(run: Run<O, R>): Run<O, R>
-  /**
-   * Stop the master (`ssh -O exit`, only when its socket exists) and remove the socket directory. Resolves the
-   * telemetry word: `closed` (a master ran), `unused` (no master was ever established). Idempotent.
-   */
-  close(
-    host: string,
-    run: Run<{ env: NodeJS.ProcessEnv }, Promise<unknown>>,
-    env: NodeJS.ProcessEnv,
-  ): Promise<string>
+/** The 0700 socket directory, or why it cannot be used safely. */
+function ensurePrivateDir(dir: string): { ok: true } | { ok: false; reason: string } {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const st = lstatSync(dir)
+    if (!st.isDirectory()) return { ok: false, reason: 'not_a_directory' }
+    const uid = process.getuid?.()
+    if (uid !== undefined && st.uid !== uid) return { ok: false, reason: `foreign_owner_uid_${st.uid}` }
+    if ((st.mode & 0o777) !== 0o700) chmodSync(dir, 0o700)
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, reason: String((err as Error)?.message ?? err).split('\n')[0]! }
+  }
 }
 
-export function openGateSshMux(bins: { sshBin: string; scpBin: string }): GateSshMux {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-ssh-'))
-  const socket = join(dir, 'cm')
+/** The shared per-host mux for this user (`env.HOME`); `unavailable` names why plain ssh is used instead. */
+export function sharedSshMux(env: NodeJS.ProcessEnv = process.env): SshMux {
+  const dir = join(env.HOME || homedir(), '.cache', 'kovo', 'ssh-mux')
+  const ready = ensurePrivateDir(dir)
+  if (!ready.ok) return { kind: 'unavailable', dir, reason: ready.reason }
   const opts = Object.freeze(
     [
       'ControlMaster=auto',
-      `ControlPath=${socket}`,
+      `ControlPath=${join(dir, '%r@%h:%p')}`,
       `ControlPersist=${CONTROL_PERSIST_SEC}s`,
+      // Read by whichever connection becomes the master: a dead peer drops it (and its socket) within ~45s, so no
+      // later client queues behind a half-open TCP connection.
+      'ServerAliveInterval=15',
+      'ServerAliveCountMax=3',
     ].flatMap(o => ['-o', o]),
   )
-  let closed = false
-  return {
-    opts,
-    wrap: run => (cmd, args, o) =>
-      run(cmd, cmd === bins.sshBin || cmd === bins.scpBin ? [...opts, ...args] : args, o),
-    async close(host, run, env) {
-      if (closed) return 'unused'
-      closed = true
-      try {
-        if (!existsSync(socket)) return 'unused'
-        await run(bins.sshBin, ['-o', `ControlPath=${socket}`, '-O', 'exit', '--', host], { env })
-        return 'closed'
-      } finally {
-        rmSync(dir, { recursive: true, force: true })
-      }
-    },
+  return { kind: 'shared', dir, opts }
+}
+
+/** The `-o` argv words every muxed ssh / scp carries first (none when the mux is unavailable). */
+export function sshMuxOpts(mux: SshMux): readonly string[] {
+  switch (mux.kind) {
+    case 'shared':
+      return mux.opts
+    case 'unavailable':
+      return []
   }
+}
+
+/** One stderr telemetry line naming the mux a run rides. */
+export function sshMuxLine(mux: SshMux): string {
+  switch (mux.kind) {
+    case 'shared':
+      return `ssh mux: shared dir=${mux.dir}`
+    case 'unavailable':
+      return `ssh mux: unavailable dir=${mux.dir} reason=${mux.reason} (plain ssh)`
+  }
+}
+
+/** `run` with the mux opts prepended to every `sshBin` / `scpBin` invocation; other commands pass through. */
+export function wrapSshMux<O, R>(
+  mux: SshMux,
+  bins: { readonly sshBin: string; readonly scpBin: string },
+  run: Run<O, R>,
+): Run<O, R> {
+  const opts = sshMuxOpts(mux)
+  if (opts.length === 0) return run
+  return (cmd, args, o) =>
+    run(cmd, cmd === bins.sshBin || cmd === bins.scpBin ? [...opts, ...args] : args, o)
 }

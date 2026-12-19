@@ -107,6 +107,7 @@ import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RE
 import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
 import { resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
+import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
 import {
   SYNC_KERNEL_REVIEW_REASON_FLAG, SYNC_KERNEL_REVIEW_REASON_KEY, SYNC_KERNEL_REVIEW_REQUIRES_REASON,
   syncKernelReviewOptInLines, syncKernelReviewReasonProblem, syncKernelReviewReasonTypeProblem,
@@ -1491,7 +1492,9 @@ export async function runWorkerExec(argv, deps = {}) {
   } else if (exitCode === 0 && o.mode === 'implement') {
     const say = (l) => stderr.write(`${l}\n`)
     const oxfmtDeps = { stream: o.stream, base: o.base, env, say, git: deps.git ?? defaultGit, spawnSync: deps.spawnSync }
-    ;(deps.workerExecOxfmt ?? runWorkerExecOxfmt)(worktree, oxfmtDeps)
+    const formatted = (deps.workerExecOxfmt ?? runWorkerExecOxfmt)(worktree, oxfmtDeps)
+    const bound = preGateOxfmtShaLine(formatted, worktree, oxfmtDeps.git) // job-done skips its re-run on this head
+    if (bound) lines.push(bound)
   }
   let transportExit = exitCode
   if (o.mode === 'implement' && exitCode !== 0 && (remote || exitCode === ABORT_EXIT_CODE)) {
