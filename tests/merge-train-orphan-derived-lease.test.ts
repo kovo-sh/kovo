@@ -100,7 +100,7 @@ describe('orphan repair derives a lease for an unleased ticket', () => {
     assert.equal(launched.length, 1, says.join('\n'))
     assert.ok(!says.some(l => /ORPHAN_REPAIR_ESCALATED/.test(l)), says.join('\n'))
     assert.deepEqual(ticket.derivedLease, { sha: f.sha, globs: derived, allowLedgers: false })
-    assert.equal(ticket.lease, null, 'the enqueue lease stays the owner\'s (unleased)')
+    assert.equal(ticket.lease, null, "the enqueue lease stays the owner's (unleased)")
     const args = launched[0]!.args
     assert.deepEqual(args.slice(-2), ['--pool', 'auto'], 'a non-kernel diff keeps the pool lane')
     assert.deepEqual(manifestOf(args).jobs[0]!.lease, derived)

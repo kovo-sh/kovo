@@ -96,6 +96,10 @@ test('an orphan-sweep derived lease does not fence the owner pushing a new file 
     as: { kind: 'moved_head', by: 'orphan-sweep' },
   })
   assert.deepEqual(out, { kind: 'enqueued', head: b }, says.join('\n'))
+  assert.ok(
+    !says.some(l => l.includes('REQUEUE_MOVED_HEAD_FAILED')),
+    'the derived repair scope never refuses the owner push',
+  )
   const e = ticket()
   assert.equal(e.state, 'queued')
   assert.equal(e.sha, b)
