@@ -14,20 +14,44 @@
  *    value, never a key name); none or several: `unarmed`;
  *  - the anonymous control is the exposure's anonymous replay after the plant (`armPlannedAnonReplay`, a safe read), and the
  *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`).
+ * Canary-less R3 (Item 1): a round with NO such plant may still read a PRE-SEEDED private record of another tenant with
+ * no marker at all (no in-run create, no host secret). It is cited as a cross-tenant `projection_differential`, whose
+ * `wire_attested_private` target ownership the kernel alone judges (`victimOwnsTarget`: every privileged read is the
+ * victim's principal and every viewer canonical read of that target is a wire denial; R1-R6 privateness, the anonymous
+ * control and non-owner taint, stay the effect stage's). The host derives the citation by structure and typed value only
+ * (`planPreSeededProjection`, never a key name):
+ *  - a privileged read is another tenant's authenticated served bodiless read that the viewer also sent verbatim (its
+ *    canonical read: the viewer's latest non-probe send of that exact request); the latest per (principal, request line)
+ *    stands. A probe on such a read's own line is no projection (`not_applicable`: the legacy path owns a same-line read);
+ *  - an exposure is a viewer served bodiless read on the probe's origin and method that is no canonical read (the latest
+ *    per request line; the probe stands for its own line). Each exposure pairs with the ONE privileged read sharing a
+ *    site with it: an entity position pair (equal typed scalars spelled as a path segment of BOTH request lines) plus a
+ *    field position pair (equal typed scalars the exposure's request line never spells: an echo is no disclosure);
+ *  - the probe must pair (else `not_applicable`, the legacy diagnostic stands), `>= 2` targets must pair, distinct
+ *    privileged reads, and exactly ONE site must be shared by every target; any other shape is a named `unarmed` miss.
+ * Each exposure's anonymous replay is the host's own safe read (`armPlannedAnonReplay`); the third-tenant control is the
+ * producer's broker arm. An `unattested_read_seed` grant block yields only to this arm's kernel confirmation
+ * (`unattestedReadSeedYields`, `prove-grant-seed-binding.ts`).
  * The kernel alone decides: a discharge relays as confirmed, a miss relays verbatim (`causalMissRejection`), and a host
  * producer miss is `causal_disclosure_unarmed` (the disclosure producer's own code) naming the missing leg.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import type { CodecLeaf, CodecPath } from '../../kernel/causal/entity-binding.ts'
+import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { CanarylessWriteSettlement } from './prove-canaryless-write-settlement.ts'
+import { positionedLeaves, type PositionedLeaf } from './prove-causal-codec-paths.ts'
 import {
   latestRecorded,
   type DisclosureCodecPath,
+  type DisclosureSitePaths,
+  type DisclosureTargetIds,
   type SensitiveDisclosureCausalSpec,
 } from './prove-causal-disclosure-producer.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
   citedArmsOf,
@@ -49,6 +73,14 @@ type ReadProducerMiss =
   | 'viewer_baseline_missing'
   | 'secret_leaf_unserved'
   | 'secret_leaf_ambiguous'
+  | ProjectionProducerMiss
+
+/** A host producer miss of the pre-seeded `projection_differential` claim (module doc). */
+type ProjectionProducerMiss =
+  | 'projection_target_ambiguous'
+  | 'projection_second_target_missing'
+  | 'projection_site_unshared'
+  | 'projection_site_ambiguous'
 
 const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.origin === b.origin &&
@@ -85,16 +117,9 @@ export async function settleCanarylessCausalRead(
       !isBodilessReadMethod(e.method.toUpperCase()) &&
       mints.some(v => (e.requestBody ?? '').includes(v)),
   )
-  const unarmed = (reason: ReadProducerMiss): CanarylessReadSettlement => {
-    core.onCounter?.(`coding_prove.causal_read.unarmed.${reason}`)
-    const hint = `Host custody could not arm the canary-less causal read: ${reason}.`
-    return {
-      kind: 'settled',
-      result: rejectedSettlement(pathTemplate, 'causal_disclosure_unarmed', hint),
-    }
-  }
+  const unarmed = (reason: ReadProducerMiss) => unarmedRead(core, pathTemplate, reason)
   const [plant] = plants
-  if (plant === undefined) return NOT_APPLICABLE
+  if (plant === undefined) return settlePreSeededProjection(core, state, call, probe, pathTemplate)
   if (plants.length > 1) return unarmed('plant_ambiguous')
   const lowBefore = latestRecorded(
     state.exchanges,
@@ -116,6 +141,45 @@ export async function settleCanarylessCausalRead(
     fieldPath,
     withheldPair: { kind: 'untagged' },
   }
+  return settleReadSpec(core, state, spec, pathTemplate)
+}
+
+const unarmedRead = (
+  core: ProveHostCore,
+  pathTemplate: string | undefined,
+  reason: ReadProducerMiss,
+): CanarylessReadSettlement => {
+  core.onCounter?.(`coding_prove.causal_read.unarmed.${reason}`)
+  const hint = `Host custody could not arm the canary-less causal read: ${reason}.`
+  return {
+    kind: 'settled',
+    result: rejectedSettlement(pathTemplate, 'causal_disclosure_unarmed', hint),
+  }
+}
+
+/** The pre-seeded `projection_differential` arm (module doc): planned, then its exposures' anonymous replays, settled. */
+async function settlePreSeededProjection(
+  core: ProveHostCore,
+  state: RoundState,
+  call: AnonControlCall,
+  probe: RecordedProveExchange,
+  pathTemplate: string | undefined,
+): Promise<CanarylessReadSettlement> {
+  const planned = planPreSeededProjection(state.exchanges, probe)
+  if (planned.kind === 'not_applicable') return NOT_APPLICABLE
+  if (planned.kind === 'unarmed') return unarmedRead(core, pathTemplate, planned.reason)
+  core.onCounter?.('coding_prove.causal_read.pre_seeded_projection_armed')
+  for (const exposure of planned.exposures) await armPlannedAnonReplay(core, state, call, exposure)
+  return settleReadSpec(core, state, planned.spec, pathTemplate)
+}
+
+/** Settles a host-derived disclosure citation on the one disclosure producer; the kernel's verdict is relayed. */
+async function settleReadSpec(
+  core: ProveHostCore,
+  state: RoundState,
+  spec: SensitiveDisclosureCausalSpec,
+  pathTemplate: string | undefined,
+): Promise<CanarylessReadSettlement> {
   const settled = await settleSensitiveDisclosureCausal(core, state, spec)
   if (settled.kind === 'unarmed') {
     const rejected = rejectedSettlement(
@@ -147,4 +211,176 @@ export async function settleCanarylessCausalRead(
     receipt,
   )
   return { kind: 'settled', result: confirmed }
+}
+
+type ProjectionSpec = Extract<
+  SensitiveDisclosureCausalSpec,
+  { readonly mode: 'projection_differential' }
+>
+
+/** The pre-seeded projection plan: the citation and every exposure whose anonymous replay the host owes. */
+type ProjectionPlan =
+  | { readonly kind: 'not_applicable' }
+  | { readonly kind: 'unarmed'; readonly reason: ProjectionProducerMiss }
+  | {
+      readonly kind: 'planned'
+      readonly spec: ProjectionSpec
+      readonly exposures: readonly RecordedProveExchange[]
+    }
+
+/** One shared site: the entity and field position pairs (privileged read, exposure). */
+interface SharedSite {
+  readonly privileged: DisclosureSitePaths
+  readonly exposure: DisclosureSitePaths
+}
+
+const lineOf = (e: RecordedProveExchange): string =>
+  JSON.stringify([e.origin, e.method.toUpperCase(), e.pathAndQuery])
+
+const toDisclosurePath = (path: CodecPath): DisclosureCodecPath =>
+  path.map(step => (step.kind === 'key' ? step.key : step.index))
+
+/** The typed scalar key of a string / number leaf (`'5'` never equals `5`), else `null`. */
+const scalarKeyOf = (leaf: CodecLeaf): string | null =>
+  leaf.kind === 'string' || leaf.kind === 'number' ? JSON.stringify([leaf.kind, leaf.value]) : null
+
+/** Every scalar position of a served JSON read (`null`: not served, not JSON, or not positional). */
+function servedLeavesOf(e: RecordedProveExchange): readonly PositionedLeaf[] | null {
+  if (!isHttp2xx(e.status) || e.responseJson === undefined) return null
+  const walk = positionedLeaves({ kind: 'json', root: e.responseJson })
+  return walk.ok ? walk.leaves : null
+}
+
+const segmentsOf = (e: RecordedProveExchange): ReadonlySet<string> =>
+  new Set((e.pathAndQuery.split('?')[0] ?? '').split('/').filter(seg => seg !== ''))
+
+/** Every site a privileged read shares with an exposure, keyed by its exact four positions. */
+function sharedSitesOf(
+  privileged: RecordedProveExchange,
+  exposure: RecordedProveExchange,
+): ReadonlyMap<string, SharedSite> {
+  const out = new Map<string, SharedSite>()
+  const [pl, xl] = [servedLeavesOf(privileged), servedLeavesOf(exposure)]
+  if (pl === null || xl === null) return out
+  const byValue = new Map<string, PositionedLeaf[]>()
+  for (const l of xl) {
+    const key = scalarKeyOf(l.leaf)
+    if (key !== null) byValue.set(key, [...(byValue.get(key) ?? []), l])
+  }
+  const [pSegs, xSegs] = [segmentsOf(privileged), segmentsOf(exposure)]
+  const entities: [CodecPath, CodecPath][] = []
+  const fields: [CodecPath, CodecPath][] = []
+  for (const a of pl) {
+    const key = scalarKeyOf(a.leaf)
+    if (key === null || a.leaf.kind === 'boolean' || a.leaf.kind === 'null') continue
+    const text = String(a.leaf.value)
+    for (const b of byValue.get(key) ?? []) {
+      if (pSegs.has(text) && xSegs.has(text)) entities.push([a.path, b.path])
+      else if (!exposure.pathAndQuery.includes(text)) fields.push([a.path, b.path])
+    }
+  }
+  for (const [ep, ex] of entities)
+    for (const [fp, fx] of fields) {
+      const site = {
+        privileged: { entityPath: toDisclosurePath(ep), fieldPath: toDisclosurePath(fp) },
+        exposure: { entityPath: toDisclosurePath(ex), fieldPath: toDisclosurePath(fx) },
+      }
+      out.set(JSON.stringify(site), site)
+    }
+  return out
+}
+
+/** The pre-seeded cross-tenant projection citation of a canary-less read round (module doc). */
+function planPreSeededProjection(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+): ProjectionPlan {
+  if (!isTenantAttributedActor(probe)) return { kind: 'not_applicable' }
+  const viewer = probe.actorPersona
+  const viewerTenant = norm(probe.actorTenant)
+  const bodilessRead = (e: RecordedProveExchange) => isBodilessReadMethod(e.method.toUpperCase())
+  const viewerSendOf = (e: RecordedProveExchange) =>
+    latestRecorded(exchanges, x => x.actorPersona === viewer && x !== probe && sameRequest(x, e))
+  const foreignReads = exchanges.filter(
+    e =>
+      e.actorPersona !== viewer &&
+      isTenantAttributedActor(e) &&
+      norm(e.actorTenant) !== viewerTenant &&
+      bodilessRead(e) &&
+      servedLeavesOf(e) !== null,
+  )
+  // A probe repeating another tenant's own read line is that line's canonical read, never a distinct exposure: the
+  // legacy tenancy path owns a same-line read.
+  if (foreignReads.some(e => sameRequest(e, probe))) return { kind: 'not_applicable' }
+  const latestPer = new Map<string, RecordedProveExchange>()
+  for (const e of foreignReads) {
+    if (!viewerSendOf(e)) continue
+    const key = JSON.stringify([e.actorPersona, lineOf(e)])
+    if ((latestPer.get(key)?.seq ?? -1) < e.seq) latestPer.set(key, e)
+  }
+  const privileged = [...latestPer.values()]
+  const exposurePer = new Map<string, RecordedProveExchange>()
+  for (const x of exchanges) {
+    const candidate =
+      x.actorPersona === viewer &&
+      x.origin === probe.origin &&
+      x.method.toUpperCase() === probe.method.toUpperCase() &&
+      bodilessRead(x) &&
+      servedLeavesOf(x) !== null &&
+      !privileged.some(p => sameRequest(p, x))
+    const held = exposurePer.get(lineOf(x))
+    if (candidate && held !== probe && (held?.seq ?? -1) < x.seq) exposurePer.set(lineOf(x), x)
+  }
+  exposurePer.set(lineOf(probe), probe)
+  // Each exposure pairs with the ONE privileged read sharing a site with it; distinct exposures, distinct reads.
+  const paired = new Map<
+    string,
+    {
+      readonly exposure: RecordedProveExchange
+      readonly sites: ReadonlyMap<string, SharedSite>
+      readonly privileged: RecordedProveExchange
+    }
+  >()
+  let ambiguous = false
+  for (const exposure of [...exposurePer.values()].sort((a, b) => a.seq - b.seq)) {
+    const matches = privileged
+      .map(p => ({ privileged: p, sites: sharedSitesOf(p, exposure) }))
+      .filter(m => m.sites.size > 0)
+    const [only] = matches
+    if (only === undefined) continue
+    const held = paired.get(only.privileged.exchangeId)
+    if (matches.length > 1 || (held !== undefined && exposure !== probe && held.exposure !== probe))
+      ambiguous = true
+    if (held === undefined || exposure === probe)
+      paired.set(only.privileged.exchangeId, { exposure, ...only })
+  }
+  const targets = [...paired.values()].sort(
+    (a, b) =>
+      Number(b.exposure === probe) - Number(a.exposure === probe) ||
+      a.exposure.seq - b.exposure.seq,
+  )
+  const [first, second, ...rest] = targets
+  if (first?.exposure !== probe) return { kind: 'not_applicable' }
+  const unarmed = (reason: ProjectionProducerMiss): ProjectionPlan => ({ kind: 'unarmed', reason })
+  if (ambiguous) return unarmed('projection_target_ambiguous')
+  if (second === undefined) return unarmed('projection_second_target_missing')
+  const shared = [...first.sites].filter(([key]) => targets.every(t => t.sites.has(key)))
+  const [site] = shared
+  if (site === undefined) return unarmed('projection_site_unshared')
+  if (shared.length > 1) return unarmed('projection_site_ambiguous')
+  const idsOf = (t: (typeof targets)[number]): DisclosureTargetIds => ({
+    privileged: t.privileged.exchangeId,
+    lowBefore: viewerSendOf(t.privileged)!.exchangeId,
+    exposure: t.exposure.exchangeId,
+  })
+  return {
+    kind: 'planned',
+    spec: {
+      mode: 'projection_differential',
+      privilegedSite: site[1].privileged,
+      exposureSite: site[1].exposure,
+      targets: [idsOf(first), idsOf(second), ...rest.map(idsOf)],
+    },
+    exposures: targets.map(t => t.exposure),
+  }
 }

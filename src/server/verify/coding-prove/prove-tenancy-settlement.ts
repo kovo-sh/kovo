@@ -51,6 +51,7 @@ import {
   GRANT_SEED_TIER_REFUSED_COUNTER,
   grantSeedTierRefusalHint,
   grantSeedVictimMint,
+  unattestedReadSeedYields,
   type GrantSeedBinding,
 } from './prove-grant-seed-binding.ts'
 import { armPlannedNegControls } from './prove-neg-control-planner.ts'
@@ -186,8 +187,13 @@ export async function settleTenancy(
       return rejectProbe(selected)
     const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
     // PGT5-K6 / R2: a canary-less write's or read's causal claim settles on the causal kernel before the missing-canary exit.
+    // R3: a blocked unattested seed yields only to a kernel confirmation (a pre-seeded `wire_attested_private` read).
     const causal = await dispatchCanarylessRound(core, state, input, mode, selected, pathTemplate)
-    if (causal.kind === 'settled') return causal.result
+    if (
+      causal.kind === 'settled' &&
+      unattestedReadSeedYields(grantSeedBinding, causal.result, core.onCounter)
+    )
+      return causal.result
     const rejected = rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     // A blocked unattested seed is the round's typed custody witness (never a prose fact line).
     const seedCustody = seedCustodyFactsOf(grantSeedBinding)
