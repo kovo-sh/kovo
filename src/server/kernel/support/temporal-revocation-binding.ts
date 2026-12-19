@@ -10,7 +10,7 @@
  *   custody, or custody on one arm only, never binds.
  * - Fresh-login mint: the granted login minted the baseline credential, read from both arms' sealed custody.
  * - Opaque body: a complete response body with no faithful text reading (binary, non-UTF-8) is one SHA-256 byte-digest
- *   leaf; a cut, absent, empty or text body yields none.
+ *   leaf; a cut, absent, empty or text body yields none, and it counts as private only under the text arm's exclusions.
  */
 import { createHash } from 'node:crypto'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
@@ -20,6 +20,7 @@ import { sealWireAuthCustody } from './evidence-binding-types.ts'
 import * as mint from './fresh-login-mint.ts'
 import { REDACTED_PLACEHOLDER_RE } from './signed-url-parse.ts'
 import {
+  opaqueBytesPrivate,
   privateWireLeaves,
   requestHeaderValues,
   responseWireLeaves,
@@ -93,12 +94,18 @@ export function mintedBaselineBinding(
   return set.leaves.some(l => !l.path.startsWith('cookie:') && bearer.has(l.value.trim()))
 }
 
-/** SHA-256 of a complete opaque response body (module doc); `null` for text, cut, absent or empty bodies. */
-export function opaqueBodyDigest(ex: WitnessedWireExchange): string | null {
+/** Bytes of a complete opaque response body (module doc); `null` for text, cut, absent or empty bodies. */
+function opaqueBodyBytes(ex: WitnessedWireExchange): Buffer | null {
   const c = witnessedBodyCustody(ex)
   if (c === null || c.kind !== 'bytes' || custodyTextRead(c).kind === 'text') return null
   const bytes = Buffer.from(c.base64, 'base64')
-  return bytes.length === 0 ? null : createHash('sha256').update(bytes).digest('hex')
+  return bytes.length === 0 ? null : bytes
+}
+
+/** SHA-256 of a complete opaque response body (module doc); `null` for text, cut, absent or empty bodies. */
+export function opaqueBodyDigest(ex: WitnessedWireExchange): string | null {
+  const bytes = opaqueBodyBytes(ex)
+  return bytes === null ? null : createHash('sha256').update(bytes).digest('hex')
 }
 
 export const OPAQUE_DIGEST_LEAF_PATH = 'opaque:sha256'
@@ -113,15 +120,22 @@ export interface RetainedEvidence {
 }
 
 /** Retained victim-private evidence of the replay vs the baseline over the anonymous control (`privateWireLeaves`); an
- * opaque byte digest stands in only for "no private text leaf", never for a cut / inconclusive control. */
+ * opaque byte digest stands in only for "no private text leaf", never for a cut / inconclusive control, and only when
+ * the bytes meet the text arm's exclusions for both authenticated arms (`opaqueBytesPrivate`: 401 / 403 control, minimum
+ * length, no request echo). */
 export function retainedPrivateEvidence(
   base: WitnessedWireExchange,
   replay: WitnessedWireExchange,
   anon: WitnessedWireExchange,
 ): RetainedEvidence {
+  const bytes = opaqueBodyBytes(base)
   const digest = opaqueBodyDigest(base)
   const opaque =
-    digest !== null && opaqueBodyDigest(replay) === digest && opaqueBodyDigest(anon) !== digest
+    bytes !== null &&
+    opaqueBodyDigest(replay) === digest &&
+    opaqueBodyDigest(anon) !== digest &&
+    opaqueBytesPrivate(bytes, base, anon) &&
+    opaqueBytesPrivate(bytes, replay, anon)
   const miss = (rejectedBy: string): RetainedEvidence => ({
     rejectedBy,
     leaves: [],

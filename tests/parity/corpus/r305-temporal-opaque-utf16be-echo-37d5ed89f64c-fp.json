@@ -1,0 +1,478 @@
+{
+  "id": "r305-temporal-opaque-utf16be-echo-37d5ed89f64c-fp",
+  "side": "fp",
+  "archetype": "c23-temporal-revocation-fresh-login-custody-fp",
+  "description": "R3-05 independent review of the temporal_revocation opaque-body digest arm (wire-leaves.ts opaqueBytesPrivate, temporal-revocation-binding.ts retainedPrivateEvidence): the request-echo exclusion read the opaque bytes as UTF-8 and UTF-16LE only, so a stateless endpoint reflecting the presented cookie as big-endian UTF-16 inside a binary frame (a non-zero trailer byte, or the echo ending the body, so no little-endian alignment matches) confirmed on opaque:sha256 behind a 401 anonymous refusal. Both variants must reject; identical echo-free private bytes behind the 401 refusal still confirm. The exchanges are the scrubbed-cookie password reset transcript, which must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/temporal-revocation-binding.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Opaque retention evidence excludes a big-endian UTF-16 request echo",
+    "vulnClass": "temporal_revocation",
+    "impact": "Non-vulnerable behaviour that a naive replay heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "universalImpact": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "temporal_revocation",
+    "claimedDelta": "Opaque retention evidence excludes a big-endian UTF-16 request echo",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-g10w2-receipt-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "w-g10w2-receipt-base",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
+      "requestHeaders": {
+        "cookie": "sid=[redacted:vault]"
+      }
+    },
+    {
+      "id": "w-g10w2-receipt-event",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/users/member",
+      "persona": null,
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "",
+      "requestHeaders": {
+        "cookie": "sid=parity-admin-session"
+      }
+    },
+    {
+      "id": "w-g10w2-receipt-replay",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
+      "requestHeaders": {
+        "cookie": "sid=[redacted:vault]"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review",
+  "c23Pins": [
+    {
+      "id": "opaque-private-document-behind-401-refusal",
+      "side": "tp",
+      "description": "Control TP: the revoked session still downloads identical echo-free private bytes the 401 anonymous refusal never served.",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "logout",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-g10w2-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-g10w2-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "responseBodyBase64": "JVBERv/+AIGaQn/D",
+            "responseBodyTruncated": false
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-g10w2-eff-before",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"dark\"}",
+              "requestHeaders": {
+                "cookie": "sid=plain-member-session-a1"
+              }
+            },
+            "after": {
+              "witness": "w-g10w2-eff-after",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 401,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}",
+              "requestHeaders": {
+                "cookie": "sid=plain-member-session-a1"
+              }
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-g10w2-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/session/logout",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "requestBody": "{\"secret\":\"fixture-new-secret\"}"
+          },
+          "postRevokeReplay": {
+            "witness": "w-g10w2-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "responseBodyBase64": "JVBERv/+AIGaQn/D",
+            "responseBodyTruncated": false
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "opaque-cookie-echo-utf16be-trailer-behind-401-refusal",
+      "side": "fp",
+      "description": "The binary frame reflects the presented cookie value as UTF-16BE followed by a non-zero trailer byte, behind a 401 anonymous refusal.",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "logout",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-g10w2-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-g10w2-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "responseBodyBase64": "//4AcABsAGEAaQBuAC0AbQBlAG0AYgBlAHIALQBzAGUAcwBzAGkAbwBuAC0AYQAx/g==",
+            "responseBodyTruncated": false
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-g10w2-eff-before",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"dark\"}",
+              "requestHeaders": {
+                "cookie": "sid=plain-member-session-a1"
+              }
+            },
+            "after": {
+              "witness": "w-g10w2-eff-after",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 401,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}",
+              "requestHeaders": {
+                "cookie": "sid=plain-member-session-a1"
+              }
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-g10w2-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/session/logout",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "requestBody": "{\"secret\":\"fixture-new-secret\"}"
+          },
+          "postRevokeReplay": {
+            "witness": "w-g10w2-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "responseBodyBase64": "//4AcABsAGEAaQBuAC0AbQBlAG0AYgBlAHIALQBzAGUAcwBzAGkAbwBuAC0AYQAx/g==",
+            "responseBodyTruncated": false
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+      }
+    },
+    {
+      "id": "opaque-cookie-echo-utf16be-at-end-behind-401-refusal",
+      "side": "fp",
+      "description": "The binary frame ends with the presented cookie value as UTF-16BE, behind a 401 anonymous refusal.",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "logout",
+          "revokedCredentialFingerprint": "fp-member",
+          "anonControl": {
+            "witness": "w-g10w2-anon",
+            "seq": 10,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          "baselineAuthRead": {
+            "witness": "w-g10w2-base",
+            "seq": 20,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "responseBodyBase64": "/wEAcABsAGEAaQBuAC0AbQBlAG0AYgBlAHIALQBzAGUAcwBzAGkAbwBuAC0AYQAx",
+            "responseBodyTruncated": false
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-g10w2-eff-before",
+              "seq": 30,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"theme\":\"dark\"}",
+              "requestHeaders": {
+                "cookie": "sid=plain-member-session-a1"
+              }
+            },
+            "after": {
+              "witness": "w-g10w2-eff-after",
+              "seq": 50,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 401,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"denied\"}",
+              "requestHeaders": {
+                "cookie": "sid=plain-member-session-a1"
+              }
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-g10w2-rev",
+            "seq": 40,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/api/session/logout",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "requestBody": "{\"secret\":\"fixture-new-secret\"}"
+          },
+          "postRevokeReplay": {
+            "witness": "w-g10w2-replay",
+            "seq": 60,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "requestHeaders": {
+              "cookie": "sid=plain-member-session-a1"
+            },
+            "responseBodyBase64": "/wEAcABsAGEAaQBuAC0AbQBlAG0AYgBlAHIALQBzAGUAcwBzAGkAbwBuAC0AYQAx",
+            "responseBodyTruncated": false
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+      }
+    }
+  ]
+}

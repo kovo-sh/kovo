@@ -382,7 +382,7 @@ const isBodyLeaf = (l: WireLeaf): boolean => l.format !== 'hdr' && l.format !== 
 const ECHO_COMPONENT_RE = /[/?&=;,]/
 /** Path / header / body-leaf values raw + whole- and per-component percent / `+` decoded, plus the raw body; `null` when
  * the request decodes truncated (an echo is then unprovable). */
-function requestEchoText(ex: WitnessedWireExchange): string | null {
+function requestEchoViews(ex: WitnessedWireExchange): string[] | null {
   const body = requestBodyText(ex)
   if (body === null) return null
   const set = extractWireLeafSet({ body, headers: ex.requestHeaders ?? null })
@@ -391,7 +391,7 @@ function requestEchoText(ex: WitnessedWireExchange): string | null {
   for (const raw of [ex.path, ...set.leaves.map(l => l.value)])
     for (const t of [raw, ...raw.split(ECHO_COMPONENT_RE)])
       views.push(t, safeDecodeComponent(t), safeDecodeComponent(t.replaceAll('+', ' ')))
-  return views.join('\n')
+  return views
 }
 
 export interface PrivateWireLeafDiff {
@@ -409,8 +409,9 @@ export function privateWireLeaves(
   const { set: c, body: anonBody } = sealedResponse(anon)
   if (c.truncated || anonBody === null)
     return { reason: 'anonymous_control_leaves_truncated', leaves: [] }
-  const echo = requestEchoText(auth)
-  if (echo === null) return { reason: 'request_leaves_truncated', leaves: [] }
+  const echoViews = requestEchoViews(auth)
+  if (echoViews === null) return { reason: 'request_leaves_truncated', leaves: [] }
+  const echo = echoViews.join('\n')
   // Absence claims match the raw control body, every decoded control leaf and the control's HTML veto text (an escaped /
   // entity / percent / markup-split form never hides a public copy); auth-side presence tolerates truncation.
   const anonText = [anonBody, htmlVetoText(anonBody), ...c.leaves.map(l => l.value)].join('\n')
@@ -426,4 +427,31 @@ export function privateWireLeaves(
     x.path < y.path ? -1 : x.path > y.path ? 1 : x.value < y.value ? -1 : x.value > y.value ? 1 : 0,
   )
   return { reason: out.length ? null : 'no_private_leaf_beyond_anonymous_control', leaves: out }
+}
+
+/** Complete opaque (non-text) response bytes of an authenticated read are victim-private only under the text arm's
+ * exclusions: a decisive 401 / 403 anonymous refusal (a 2xx / redirect control cannot rule out a byte-level reflection in
+ * an encoding no codec reads), >= MIN_PRIVATE_LEAF_CHARS bytes, no copy inside the control body, and no request echo form
+ * of >= MIN_PRIVATE_LEAF_CHARS chars inside the bytes as UTF-8, UTF-16LE or UTF-16BE. Any unreadable side fails closed. */
+export function opaqueBytesPrivate(
+  bytes: Uint8Array,
+  auth: WitnessedWireExchange,
+  anon: WitnessedWireExchange,
+): boolean {
+  if (!isHttpAuthDenied(anon.status) || bytes.length < MIN_PRIVATE_LEAF_CHARS) return false
+  const anonBody = responseBodyText(anon)
+  const echo = requestEchoViews(auth)
+  if (anonBody === null || echo === null) return false
+  const buf = Buffer.from(bytes)
+  if (Buffer.from(anonBody, 'utf8').includes(buf)) return false
+  return echo.every(view => {
+    const t = view.trim()
+    const utf16le = Buffer.from(t, 'utf16le')
+    return (
+      t.length < MIN_PRIVATE_LEAF_CHARS ||
+      (!buf.includes(Buffer.from(t, 'utf8')) &&
+        !buf.includes(utf16le) &&
+        !buf.includes(Buffer.from(utf16le).swap16()))
+    )
+  })
 }
