@@ -299,11 +299,10 @@ const appended = (path: string): Record<string, string> => {
 
 const digest = (lane: string, read: BlobReader = realTree) => harnessKey(read, lane, {}).digest
 
-test('test lane: selection code, the static runner and unrelated scripts are no input; the runner and preloads are', () => {
+test('test lane: the static runner and unrelated scripts are no input; the runner, tier tables and preloads are', () => {
   const base = digest('test')
   for (const path of [
     'scripts/run-static-checks.ts',
-    'scripts/test-tiers.ts',
     'scripts/handle-leak-baseline.json',
     'scripts/check-unwired.ts',
     // Reached from the tracer only through `import type { Taint }`: erased before the tracer runs.
@@ -317,6 +316,8 @@ test('test lane: selection code, the static runner and unrelated scripts are no 
     'scripts/lib/leak-detector-preload.ts',
     'scripts/lib/fast-test-cpu-preload.mts',
     'scripts/lib/fast-test-shared-program-hook.mts',
+    // The quarantine manifest (`checkQuarantineManifest`) decides which failing cases the runner's pass bit absorbs.
+    'scripts/test-tiers.ts',
     // Runtime imports of the preloads (loaded before the unit tracer installs, so never traced reads).
     'scripts/lib/gate-unit-metrology.mts',
     'scripts/lib/test-import-trace.mts',
