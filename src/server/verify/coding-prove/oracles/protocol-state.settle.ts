@@ -1,0 +1,181 @@
+/**
+ * Prove-host `protocol_state` route settlement (`layer: verify`): maps a finished round's role-tagged, host-recorded
+ * exchanges onto the untouched protocol-state kernel sub-oracles through the shared non-authz custody adapters
+ * (`dispatchNonAuthzCustody`). Each sub-oracle is one `protocol-state/<sub-oracle>.variant.ts` (`ProtocolVariant`,
+ * shared kit in `prove-protocol-state-contracts.ts`); this module names the sub-oracle, renders the registry-derived
+ * arm choreography into every rejection hint, relays the kernel verdict and applies the variant's confirmation
+ * obligation (PGT-E5 `mixed_op_race` causal veto). The host never decides a verdict and never reads the script's
+ * return value. Settlement params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`);
+ * required roles, role synonyms, host mints and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
+ */
+import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
+import { dispatchNonAuthzCustody } from '../../inline/non-authz-dispatch.ts'
+import type { RouteSettle } from '../oracle-module-contract.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
+import {
+  contractOf,
+  PROTOCOL_STATE_SUB_ORACLES as SUB_ORACLES,
+  ProtocolParamError,
+  type ProtocolSubOracle,
+  type ProtocolVariant,
+  protocolStateSubOracleNamed,
+  type ShapeOutcome,
+} from '../prove-protocol-state-contracts.ts'
+import {
+  armGapLines,
+  armSubGapsOf,
+  armTargetMismatchOf,
+  citedArmsOf,
+  custodyGapFacts,
+  protocolCustodyFactsOf,
+  subOracleUnresolvedFacts,
+} from '../prove-protocol-state-witness.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
+import {
+  type ResolvedProtocolCustodySubGap,
+  type RoundRejectFacts,
+  withRejectFacts,
+} from '../prove-reject-facts-types.ts'
+import {
+  inferPathTemplate,
+  roundProbeOf,
+  type RoundExecutionResult,
+  type RoundState,
+} from '../prove-round-state.ts'
+import { rejectedSettlement, relayCustodyOutcome } from '../prove-terminal-evidence.ts'
+import { variant as authorityTwinMassAssign } from './protocol-state/authority-twin-mass-assign.variant.ts'
+import { variant as credentialRedemption } from './protocol-state/credential-redemption.variant.ts'
+import { variant as csrfBypass } from './protocol-state/csrf-bypass.variant.ts'
+import { variant as forcedSessionInvalidation } from './protocol-state/forced-session-invalidation.variant.ts'
+import { variant as jwtOauthBypass } from './protocol-state/jwt-oauth-bypass.variant.ts'
+import { variant as mixedOpRace } from './protocol-state/mixed-op-race.variant.ts'
+import { variant as serialTwinRace } from './protocol-state/serial-twin-race.variant.ts'
+import { variant as stepUpBypass } from './protocol-state/step-up-bypass.variant.ts'
+
+/** Every kernel sub-oracle's variant (a sub-oracle without one is a tsc error). */
+const VARIANTS: Readonly<Record<ProtocolSubOracle, ProtocolVariant>> = {
+  jwt_oauth_bypass: jwtOauthBypass,
+  csrf_bypass: csrfBypass,
+  serial_twin_race: serialTwinRace,
+  mixed_op_race: mixedOpRace,
+  authority_twin_mass_assign: authorityTwinMassAssign,
+  step_up_bypass: stepUpBypass,
+  forced_session_invalidation: forcedSessionInvalidation,
+  credential_redemption: credentialRedemption,
+}
+
+/** The sub-oracle's arm choreography, rendered from its registry contract (roles in order, mints, params). */
+function armHintOf(oracle: ProtocolSubOracle): string {
+  const c = contractOf(oracle)
+  const order = c.chronologyGroups.map(g => g.map(r => `role:'${r}'`).join(' + ')).join(' < ')
+  const optional = c.optionalRoles.map(r => `role:'${r}'`).join(', ')
+  const mints = c.requiredMints.map(k => `kovo.mint('${k}')`).join(', ')
+  const params = c.requiredParams.map(p => `${p.name} (${p.summary})`).join('; ')
+  return (
+    `${oracle}: ${order}${optional ? `; optional ${optional}` : ''}` +
+    `${mints ? `; host mints ${mints}` : ''}` +
+    `${params ? `; params via --args or kovo.bind({ params }): ${params}` : ''}.`
+  )
+}
+
+/** The round's concrete choreography gap lines, rendered FIRST in the rejection hint (empty when arms are present). */
+const armGaps = (oracle: ProtocolSubOracle, state: RoundState): string[] =>
+  armGapLines(oracle, armSubGapsOf(oracle, contractOf(oracle), state))
+
+/** The `Fix first (<sub-oracle>): ...` hint lead for `gaps` (empty when there is none). */
+const fixFirst = (oracle: ProtocolSubOracle, gaps: readonly string[]): string =>
+  gaps.length > 0 ? `Fix first (${oracle}): ${gaps.join('; ')}. ` : ''
+const armGapHint = (oracle: ProtocolSubOracle, state: RoundState): string =>
+  fixFirst(oracle, armGaps(oracle, state))
+
+/** The sub-oracle named by the oracle alias, else by `mode` (`protocol_state` + `mode: '<sub-oracle>'`). */
+function subOracleOf(input: ProofScriptInput): ProtocolSubOracle | null {
+  for (const v of [input.oracle, input.mode]) {
+    const hit = protocolStateSubOracleNamed(typeof v === 'string' ? v.trim().toLowerCase() : '')
+    if (hit) return hit as ProtocolSubOracle
+  }
+  return null
+}
+
+/** `protocol_state` -> `dispatchNonAuthzCustody` -> the untouched `evaluateProtocolStateOracle` verdict, relayed. */
+export function settleProtocolState(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): RoundExecutionResult {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const oracle = subOracleOf(input)
+  const reject = (reasonCode: string, hint: string, facts: RoundRejectFacts | null) =>
+    withRejectFacts(rejectedSettlement(pathTemplate, reasonCode, hint, 'protocol_state'), facts)
+  if (oracle === null) {
+    return reject(
+      'missing_protocol_state_oracle',
+      `Name the sub-oracle as the oracle or mode: one of [${[...SUB_ORACLES].join(', ')}].`,
+      subOracleUnresolvedFacts(input.mode ?? input.oracle),
+    )
+  }
+  const variant = VARIANTS[oracle]
+  const custody = (g: ResolvedProtocolCustodySubGap | null | undefined) =>
+    protocolCustodyFactsOf(oracle, g ?? null)
+  const armGap = () => armSubGapsOf(oracle, contractOf(oracle), state)[0]
+  let shaped: ShapeOutcome
+  try {
+    shaped = variant.shape(core, state)
+  } catch (err) {
+    if (!(err instanceof ProtocolParamError)) throw err
+    const hint = `Malformed param ${err.message}. ${armHintOf(oracle)}`
+    return reject('protocol_state_param_malformed', hint, custody(err.subGap))
+  }
+  if (shaped === null) {
+    const hint = `${armGapHint(oracle, state)}${custodyGapFacts(oracle, state)}${armHintOf(oracle)}`
+    return reject('missing_protocol_state_custody', hint, custody(armGap()))
+  }
+  if ('gap' in shaped) {
+    const gaps = [...armGaps(oracle, state), shaped.gap]
+    const facts =
+      shaped.reasonCode === 'missing_protocol_state_custody' ? custodyGapFacts(oracle, state) : ''
+    const hint = `${fixFirst(oracle, gaps)}${facts}${armHintOf(oracle)}`
+    return reject(shaped.reasonCode, hint, custody(armGap() ?? shaped.subGap))
+  }
+  const out = dispatchNonAuthzCustody(shaped.request)
+  // The untouched kernel judges first; ONLY its exact refusal of the host-defaulted writer tier is remapped (b13104363).
+  if (shaped.writerRoleGap && out.reasonCode.endsWith('elevated_writer_role_dependent_premise'))
+    return reject(
+      'missing_protocol_state_custody',
+      `${shaped.writerRoleGap}. ${armHintOf(oracle)}`,
+      null,
+    )
+  const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
+  const probe = roundProbeOf(cited)
+  const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
+  const receipt = {
+    mode: oracle,
+    vulnClass: shaped.vulnClass,
+    exchangeIds: [...new Set(cited.map(e => e.exchangeId))],
+  }
+  const targetGap = shaped.targetGap ? `${shaped.targetGap}. ` : ''
+  const targetMismatch = !out.confirmed && out.reasonCode.endsWith('target_mismatch')
+  const mismatch = targetMismatch ? ` ${citedArmsOf(cited)}${targetGap}` : ' '
+  const premiseHint =
+    shaped.premiseGap && out.reasonCode.endsWith('restricted_premise_missing')
+      ? `${shaped.premiseGap}. `
+      : ''
+  const rejectionHint = out.confirmed
+    ? out.reason
+    : `${armGapHint(oracle, state)}${out.reason}${mismatch}${premiseHint}${armHintOf(oracle)}`
+  // The kernel's obligation diff stays its own; the control-vs-probe operation (or the hint's arm gap) rides beside it.
+  const targetFacts = targetMismatch
+    ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
+    : null
+  const relayed = withRejectFacts(
+    relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint),
+    custody(targetFacts ?? armGap()),
+  )
+  // A confirmation the variant's host obligation refuses is vetoed (never upgraded; PGT-E5 `mixed_op_race`).
+  const veto = relayed.confirmed ? variant.vetoConfirmed(core, state, resolvedPath) : null
+  return veto ?? relayed
+}
+
+export const settle: RouteSettle = async ({ core, state, input }) =>
+  settleProtocolState(core, state, input)

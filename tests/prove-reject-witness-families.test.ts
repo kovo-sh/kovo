@@ -24,7 +24,7 @@ import { settleFieldScopeRls } from '../src/server/verify/coding-prove/prove-fie
 import { settleHandleSquat } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { PROTOCOL_STATE_CONTRACTS } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
-import { settleProtocolState } from '../src/server/verify/coding-prove/prove-protocol-state-settlement.ts'
+import { settleProtocolState } from '../src/server/verify/coding-prove/oracles/protocol-state.settle.ts'
 import {
   armSubGapsOf,
   armTargetMismatchOf,

@@ -1,5 +1,5 @@
 /**
- * Prove-host `step_up_bypass` settlement shaping (`layer: verify`), split out of `prove-protocol-state-settlement.ts`:
+ * Prove-host `step_up_bypass` settlement shaping (`layer: verify`) behind `oracles/protocol-state/step-up-bypass.variant.ts`:
  * one exhaustive switch over every kernel step-up effect. In-session effects shape the 5-arm request through the shared
  * custody adapter (`stepUpBypassCustodyRequest`, host-attested factor twin); login-stage effects (`session_elevation`,
  * `credential_rotation`) fail closed up front with a named custody gap. The caller owns param parsing and error typing

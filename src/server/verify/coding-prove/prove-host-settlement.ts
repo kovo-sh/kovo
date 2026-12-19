@@ -24,7 +24,6 @@ import {
 } from './prove-nonauthz-extra-settlement.ts'
 import { settleFileBoundary } from './prove-file-boundary-settlement.ts'
 import { settleAuthenticationRoute } from './prove-anti-abuse-settlement.ts'
-import { settleProtocolState } from './prove-protocol-state-settlement.ts'
 import {
   settlesTemporalSameSurface,
   settleTemporalSameSurface,
@@ -97,7 +96,6 @@ export async function settleRound(
       ),
     signed_url_upload_policy: () => settleSignedUrlUploadPolicy(core, state, input),
     egress_exfil: () => settleEgressExfil(core, state, input),
-    protocol_state: () => settleProtocolState(core, state, input),
     timing_dose: () =>
       settleTimingDose(
         state,
