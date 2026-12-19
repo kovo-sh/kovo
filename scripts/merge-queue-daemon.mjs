@@ -66,6 +66,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isParkedTicket } from './lib/merge-status.mts'
 import { firstE2lStatusLine, firstEnqueueToLand } from './lib/merge-train-first-enqueue.mts'
+import { groupPrecheckStatusLine, readGroupPrecheckStatus } from './lib/merge-train-group-precheck.mts'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { runConsumeCycle, runQueuedDaemon, spawnGroup } from './lib/merge-queue-consumer.mts'
 import { formatMergeLogClockLine } from './lib/merge-log-clock.mts'
@@ -968,6 +969,8 @@ export function collectStatus(opts) {
     staleHolds: staleHoldLines(queueDoc, hostHoldFacts(opts.repo, process.env, Date.now())), // HOLD_STALE
     silentFailureCount: silent.silentFailureCount + stall.silentCount,
     firstE2l: firstEnqueueToLand(entries, Date.now() - FIRST_E2L_WINDOW_MS, Date.now()), // merge-train-first-enqueue.mts
+    // queued-recheck group pre-check ledger: UNPLACED tickets per hour + outcomes (merge-train-group-precheck.mts)
+    groupPrecheck: readGroupPrecheckStatus(queuePath(), Date.now() - FIRST_E2L_WINDOW_MS, Date.now()),
   }
 }
 
@@ -989,6 +992,7 @@ function printStatus(s) {
   lines.push(`  superseded:          ${s.superseded.length ? s.superseded.map((e) => `${e.branch} [${e.status}]`).join(', ') : '-'}`)
   lines.push(...p0StatusLines(s.postMergeP0), ...p0RetryStatusLines(s.p0Retry), ...flakyStatusLines(s.flakyTests))
   lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s), firstE2lStatusLine(s.firstE2l))
+  lines.push(groupPrecheckStatusLine(s.groupPrecheck))
   const stallLine = trainStallLine(s.stall)
   if (stallLine) lines.push(stallLine)
   lines.push(livenessStatusLine(s.mergeTrainLiveness))
