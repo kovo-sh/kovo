@@ -61,8 +61,8 @@ import {
   canonicalBodyText,
   oracleFactId,
   safeSerialize,
-  type OracleExchangeLike,
 } from '../fact-graph/oracle-fact-adapter.ts'
+import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import {
   hasPublicVisibilityHead,
   hasVisibilityPolarity,
@@ -103,9 +103,12 @@ import {
 
 export interface AnchorWireControlQuery {
   readonly graph: EvidenceFactGraph
-  readonly pool: readonly OracleExchangeLike[]
-  /** Run-wide pre-probe exchanges (I2: a capability issued in an earlier round / session boot stays an issuer). */
-  readonly priorRunGrants: readonly OracleExchangeLike[]
+  readonly pool: readonly TenancyCanaryExchange[]
+  /**
+   * Run-wide exchanges (I2: a capability issued in an earlier round / session boot stays an issuer); one the sealed run
+   * axis proves sent after the probe completed issued nothing the probe sent ({@link priorRunIssuers}).
+   */
+  readonly priorRunGrants: readonly TenancyCanaryExchange[]
   readonly anchor: FactExchange
   readonly probe: FactExchange
   readonly victimTenant: string
@@ -170,6 +173,56 @@ function issuerTexts(
     out.push(f.pathAndQuery, safeSerialize(f.requestHeaders), r.text ?? '', safeSerialize(r.json))
   }
   return out.map(t => t.toLowerCase())
+}
+
+/**
+ * I2 run-wide issuers as the probe's differential reads them: `read` (lowercase issuer texts), `blind` (a pre-probe
+ * exchange whose response or victim-tenant request the seal cannot show may have issued any value), or `refused` (the
+ * prior graph fails integrity: fail closed).
+ */
+type PriorRunIssuers =
+  | { readonly kind: 'read'; readonly texts: readonly string[] }
+  | { readonly kind: 'blind' }
+  | { readonly kind: 'refused' }
+const NO_PRIOR_ISSUERS: PriorRunIssuers = Object.freeze({ kind: 'read', texts: [] })
+
+/**
+ * `f` sits on the host run axis: every raw exchange behind its fact id carries the host fact-log position (`factLogSeq`),
+ * which the host stamps only together with that fact's run-wide seq and span (`runAxisStampsOf`); a round-tick stamp or
+ * an unmatched hop carries none.
+ */
+function onRunAxis(raw: readonly TenancyCanaryExchange[], f: FactExchange): boolean {
+  const behind = raw.filter(x => oracleFactId(x) === f.exchangeId)
+  return behind.length > 0 && behind.every(x => Number.isSafeInteger(x.factLogSeq))
+}
+
+/**
+ * PGI-W0-4 (B1, single run axis): `[probe, ...prior]` sealed together. A prior exchange leaves the issuer set only when
+ * it was surely sent after the probe completed: both sit on the host fact-log run axis ({@link onRunAxis}) and the joint
+ * seal orders the stamped pair `probe.done < x.sent` with completion `seq` agreeing; its response cannot have issued a
+ * value the probe already sent. An unstamped, mixed-axis, straddling or unsealable pair stays pre-probe (fail closed),
+ * as does every prior exchange when the joint seal refuses.
+ */
+function priorRunIssuers(q: AnchorWireControlQuery, vt: string): PriorRunIssuers {
+  if (q.priorRunGrants.length === 0) return NO_PRIOR_ISSUERS
+  const { probe } = q
+  const g = buildOracleFactGraph(q.priorRunGrants)
+  if (!g.integrity.ok) return { kind: 'refused' }
+  const runAxis = sealFactCustodyView([probe, ...g.exchanges])
+  const probeOnAxis = onRunAxis(q.pool, probe) && probe.hostOrder !== null
+  const sentAfterProbe = (f: FactExchange): boolean =>
+    runAxis !== null &&
+    probeOnAxis &&
+    onRunAxis(q.priorRunGrants, f) &&
+    f.hostOrder !== null &&
+    runAxis.before(probe, f)
+  const texts = issuerTexts(
+    g.exchanges.filter(f => !sentAfterProbe(f)),
+    probe,
+    vt,
+    f => sealFactCustodyView([f])?.responseText(f) ?? null,
+  )
+  return texts === null ? { kind: 'blind' } : { kind: 'read', texts }
 }
 
 /** Audience pairs refuted by pre-probe wire denials, or `null` (no attestation: the lexical veto decides). */
@@ -336,19 +389,6 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
   // differing plane is a capability, never a bypass witness; nor is a differing plane naming a refuted/public audience.
   const poolIssuers = issuerTexts([anchor, ...facts], probe, vt, hv.responseText)
   if (poolIssuers === null) return null
-  const priorGraph = q.priorRunGrants.length > 0 ? buildOracleFactGraph(q.priorRunGrants) : null
-  if (priorGraph && !priorGraph.integrity.ok) return null
-  const priorIssuers =
-    priorGraph && priorGraph.exchanges.length > 0
-      ? issuerTexts(
-          priorGraph.exchanges,
-          probe,
-          vt,
-          f => sealFactCustodyView([f])?.responseText(f) ?? null,
-        )
-      : []
-  if (priorIssuers === null) return null
-  const issuers = [...poolIssuers, ...priorIssuers]
   const probeSent = sealedRequestOf(probe)
   if (probeSent === null) return null
   const probeBody = canonicalBodyText(probeSent.json ?? probeSent.text)
@@ -361,15 +401,20 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
       form.kind !== 'parsed' || form.pairs.some(([k, v]) => objectHasPublicAudience({ [k]: v }))
     )
   }
-  const tokenInIssuers = (t: string): boolean => {
-    const enc = encodeURIComponent(t).toLowerCase()
-    return issuers.some(i => boundedContains(i, t) || (enc !== t && boundedContains(i, enc)))
-  }
+  const tokenIn =
+    (issuers: readonly string[]) =>
+    (t: string): boolean => {
+      const enc = encodeURIComponent(t).toLowerCase()
+      return issuers.some(i => boundedContains(i, t) || (enc !== t && boundedContains(i, enc)))
+    }
   // pmr-b0d32e6c9335: a write / delete control must send the probe's exact body (a body differential is a field-level
   // authorization signal, never evidence about the object's audience); a control adding a body to a bodyless read, or
   // differing on visibility or CSRF/origin headers, never witnesses audience either.
   const writeClass = !probe.isReadOperation
-  const deltaClean = (f: FactExchange): boolean => {
+  const deltaClean = (
+    f: FactExchange,
+    prior: Exclude<PriorRunIssuers, { kind: 'refused' }>,
+  ): boolean => {
     const fBody = bodyKey(f)
     if (fBody === null) return false
     const bodyDiffers = fBody !== probeBody
@@ -383,25 +428,37 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
       )
     )
       return false
+    // PGI-W0-4: a blind pre-probe run-wide issuer may have issued ANY differing value (a short PIN under the capability
+    // floor alike), so every non-empty raw delta vetoes; only an empty one (the control merely adds planes) stays clean.
+    if (prior.kind === 'blind' && (diffHdrs.length > 0 || bodyDiffers)) return false
+    const issuers = prior.kind === 'read' ? [...poolIssuers, ...prior.texts] : poolIssuers
     const delta = [...diffHdrs.flat(), bodyDiffers ? probeBody.toLowerCase() : '']
     const carries = (v: string): boolean => delta.some(d => boundedContains(d, v))
     const tokens = delta.flatMap(capabilityTokens).filter(isCapabilityToken)
-    return !tokens.some(tokenInIssuers) && !pairs.some(([, v]) => carries(String(v).toLowerCase()))
+    return (
+      !tokens.some(tokenIn(issuers)) && !pairs.some(([, v]) => carries(String(v).toLowerCase()))
+    )
   }
   const anonDenied = pre.filter(f =>
     isAnonReplayRefused(anonArmOfFact(f), AUTH_DENIED, mayServeCanary(f, q.canary, hv)),
   )
   // I3: only the prober's own self-denied differential credits; an outsider / third-tenant denial never does.
-  const selfDenied = pre.filter(
+  const selfDeniedCandidates = pre.filter(
     f =>
       !isAnonFact(f) &&
       normStr(f.tenant) === at &&
       normStr(f.actorPersona) === ap &&
       cred(f) === cred(probe) &&
       (foldStatus(f.status).kind === 'forbidden' || isNotFoundOutcome(f)) &&
-      (!nonCredHeadersMatch(f, probe) || ![null, probeBody].includes(bodyKey(f))) &&
-      deltaClean(f),
+      (!nonCredHeadersMatch(f, probe) || ![null, probeBody].includes(bodyKey(f))),
   )
+  // PGI-W0-4: run-wide issuers bear only on a self-denied differential, so they are read only when one may credit.
+  let selfDenied: FactExchange[] = []
+  if (selfDeniedCandidates.length > 0) {
+    const prior = priorRunIssuers(q, vt)
+    if (prior.kind === 'refused') return null
+    selfDenied = selfDeniedCandidates.filter(f => deltaClean(f, prior))
+  }
   // R3-05 (DRV002 review): a third-tenant denial cannot refute a tenant-scoped audience the same-tenant (peer) prober is in.
   const outsiderDenied =
     at !== vt &&
