@@ -227,7 +227,10 @@ describe('plantedWriteAnchorOf (transition entity target)', () => {
     const anchor = plantedWriteAnchorOf(owner([ROW]), read, write, [read, write], [])
     assert.equal(anchor.kind, 'planted')
     assert.ok(anchor.kind === 'planted')
-    assert.deepEqual([anchor.read.exchangeId, anchor.row.pk, anchor.row.plaintext], ['r', PK, MARKER])
+    assert.deepEqual(
+      [anchor.read.exchangeId, anchor.row.pk, anchor.row.plaintext],
+      ['r', PK, MARKER],
+    )
   })
 
   it('fails closed without custody, on another object, a refused read, or a non-owner marker send', () => {
@@ -237,7 +240,12 @@ describe('plantedWriteAnchorOf (transition entity target)', () => {
     assert.deepEqual(plantedWriteAnchorOf(owner([ROW]), read, other, [read, other], []), none)
     const refused = { ...read, status: 404 }
     assert.deepEqual(plantedWriteAnchorOf(owner([ROW]), refused, write, [refused, write], []), none)
-    const sent = { ...write, exchangeId: 's', seq: 1, requestBody: JSON.stringify({ body: MARKER }) }
+    const sent = {
+      ...write,
+      exchangeId: 's',
+      seq: 1,
+      rawRequestBody: JSON.stringify({ body: MARKER }),
+    }
     assert.deepEqual(plantedWriteAnchorOf(owner([ROW]), read, write, [sent, read, write], []), none)
     const runSend = {
       actor: 'org_b',
@@ -245,6 +253,9 @@ describe('plantedWriteAnchorOf (transition entity target)', () => {
       rawRequestBody: MARKER,
       requestHeaders: {},
     }
-    assert.deepEqual(plantedWriteAnchorOf(owner([ROW]), read, write, [read, write], [runSend]), none)
+    assert.deepEqual(
+      plantedWriteAnchorOf(owner([ROW]), read, write, [read, write], [runSend]),
+      none,
+    )
   })
 })

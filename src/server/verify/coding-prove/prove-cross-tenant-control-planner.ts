@@ -14,7 +14,10 @@
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import { armThirdTenantDenialControl } from './auto-armer/families/auth-and-controls.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { isControlFirstControlOf, type ForeignPeerControlOutcome } from './prove-causal-arm-broker.ts'
+import {
+  isControlFirstControlOf,
+  type ForeignPeerControlOutcome,
+} from './prove-causal-arm-broker.ts'
 import { postControlReReadMiss } from './prove-causal-small-domain-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

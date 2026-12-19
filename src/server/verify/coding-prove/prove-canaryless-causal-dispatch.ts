@@ -87,7 +87,13 @@ export async function vetoConfirmedTenancy(
   const { mode, probe, noMintBaseline, victimSetup, beforeRead, afterRead } = claim
   if (noMintBaseline !== null) {
     const plaintexts = state.canaries.map(c => c.plaintext)
-    const veto = baselineCustodyVeto(state.exchanges, noMintBaseline, probe, plaintexts, pathTemplate)
+    const veto = baselineCustodyVeto(
+      state.exchanges,
+      noMintBaseline,
+      probe,
+      plaintexts,
+      pathTemplate,
+    )
     if (veto !== null) {
       core.onCounter?.(BASELINE_CUSTODY_VETO_COUNTER)
       return veto

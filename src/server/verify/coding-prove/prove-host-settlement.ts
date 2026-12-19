@@ -131,7 +131,10 @@ import {
 } from './prove-round-state.ts'
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
-import { dispatchCanarylessRound, vetoConfirmedTenancy } from './prove-canaryless-causal-dispatch.ts'
+import {
+  dispatchCanarylessRound,
+  vetoConfirmedTenancy,
+} from './prove-canaryless-causal-dispatch.ts'
 import type { FreshReanchorPolicy } from './prove-fresh-object-reanchor.ts'
 import { autoArmTenancyRejection, tenancyAutoArmPorts } from './auto-armer/families/tenancy.ts'
 import { originQuiesceInputOf, roundHopCredentialCustody } from './prove-prior-run-grants.ts'
@@ -336,7 +339,14 @@ async function settleTenancy(
       return rejectProbe(selected)
     const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
     // PGT5-K6: a canary-less write's causal claim settles on the pure causal kernel before the missing-canary exit.
-    const causal = await dispatchCanarylessRound(core, state, mode, selected, pathTemplate, missing.hint)
+    const causal = await dispatchCanarylessRound(
+      core,
+      state,
+      mode,
+      selected,
+      pathTemplate,
+      missing.hint,
+    )
     if (causal.kind === 'settled') return causal.result
     const seedFact = unadoptableSeedFactLine(grantSeedBinding)
     const rejected = rejectedSettlement(
