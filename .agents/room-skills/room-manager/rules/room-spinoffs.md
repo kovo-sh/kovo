@@ -5,6 +5,7 @@
 - **Attributes:** `name` is required (<= 60 chars, becomes the room title). Omit attributes that don't differ — missing `harness` (`agy` | `claude` | `opencode`), `model` (slug or label; mismatched models are dropped), `workspace` (absolute path or `~/…`), and Swarm, Room Manager and Autonomous Mode are inherited from this room (flip the card's switch to change Autonomous Mode). Set `from` to this room's `@slug`.
 - **Self-contained brief (max 8000 chars):** the body is delivered as the new room's first message (newlines collapse to spaces). Include goal, exact paths/SHAs/decisions, leases/constraints, exit gate, and one paraphrased line for the user's ask (no verbatim quote).
 - **After start:** the new room shows `↩ from <this room>`. Don't re-propose the same room; send further work via a `<pino-msg>` block ([`cross-room-handoffs.md`](cross-room-handoffs.md)).
+- **Closing a finished room:** when a room has nothing left to hand over, it ends its final reply with `<pino-archive-room reason='…'/>` (`reason` optional, at most 120 characters). The tag archives only the room that writes it (`room=`, `to=` and `slug=` are ignored; `@coordinator` and Pino are never archived). Pino shows a card that archives the room after 5 minutes unless the user presses Keep open (Archive now acts at once). To close another room, ask it with a `<pino-msg>`. Design-jam rooms do this after `ACCEPTED` ([`design-jam/SKILL.md`](../../design-jam/SKILL.md) item 6).
 
 ```xml
 <pino-room name="Switcher perf" from="coordinator">
