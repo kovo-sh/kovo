@@ -18,7 +18,7 @@
  * CLI: node scripts/proof-gt-distill.mts [--cassettes <path>] [--registry <dir>] [--write]
  *        [--format json|md|stdout] [--private-report <off-git path>]
  */
-import { existsSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -37,6 +37,7 @@ import { applyMatrixEnv } from '../tests/helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from '../tests/helpers/quirk-kit/seam-pool.ts'
 import { recipeOf, type ScenarioEntry } from '../tests/helpers/tp-scenarios/record-cell.ts'
 import { InvalidTwinCell, runTwinCell } from '../tests/helpers/tp-scenarios/twin-cell.ts'
+import { writeFileAtomic } from './lib/atomic-write.mts'
 import { type ShapeAxis, projectKisToScenario } from './lib/kis-shape.mts'
 import {
   type ProofGtCassetteV1,
@@ -212,6 +213,41 @@ function caseRecord(c: ProofGtCassetteV1, v: ProofGtReplayVerdict, startedAt: nu
   }
 }
 
+/** `path`'s bytes, or null when it does not exist. */
+function readBytesOrNull(path: string): Uint8Array | null {
+  try {
+    return readFileSync(path)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+}
+
+/**
+ * Publish one fidelity-passing scenario as `<registry>/<stem>.json` (power-cut recovery G11). An existing file is
+ * `already_present` only when it decodes through the codec as exactly this stem: a zero-byte or torn file a power cut
+ * left behind is re-distilled, never counted complete forever. `write` publishes atomically (temp + rename), so a
+ * crash mid-write never leaves a torn record; without it the scenario is only `distillable`.
+ */
+export function publishScenario(
+  registry: string,
+  entry: { readonly stem: string; readonly scenario: TpScenario },
+  write: boolean,
+): 'already_present' | 'distillable' | 'written' {
+  const path = join(registry, `${entry.stem}.json`)
+  const existing = readBytesOrNull(path)
+  if (existing !== null && decodeTpScenarioBytes(entry.stem, existing).ok) return 'already_present'
+  if (!write) return 'distillable'
+  const bytes = serializeCanonical(entry.scenario)
+  const decoded = decodeTpScenarioBytes(entry.stem, new TextEncoder().encode(bytes))
+  if (!decoded.ok)
+    throw new DistillError(
+      `proof-gt-distill: codec refused a realized scenario (${decoded.error.code})`,
+    )
+  writeFileAtomic(path, bytes, 0o644)
+  return 'written'
+}
+
 export async function distill(opts: {
   readonly cassettes: readonly ProofGtCassetteV1[]
   readonly registry: string
@@ -250,21 +286,13 @@ export async function distill(opts: {
         const outcome = await verifyFidelity(pool, entry)
         bump(outcomes, outcome)
         if (outcome !== 'fidelity_pass') continue
-        const path = join(opts.registry, `${entry.stem}.json`)
-        if (existsSync(path)) {
+        const published = publishScenario(opts.registry, entry, opts.write)
+        if (published === 'already_present') {
           alreadyPresent += 1
           continue
         }
         bump(newlyDistillable, entry.scenario.status.kind)
-        if (!opts.write) continue
-        const bytes = serializeCanonical(entry.scenario)
-        const decoded = decodeTpScenarioBytes(entry.stem, new TextEncoder().encode(bytes))
-        if (!decoded.ok)
-          throw new DistillError(
-            `proof-gt-distill: codec refused a realized scenario (${decoded.error.code})`,
-          )
-        writeFileSync(path, bytes)
-        written += 1
+        if (published === 'written') written += 1
       }
     } finally {
       await pool.dispose()

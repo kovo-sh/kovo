@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeFileAtomic } from './atomic-write.mts'
+import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
@@ -24,18 +25,17 @@ export function readJson(path) {
   }
 }
 
-export function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err?.code === 'EPERM'
-  }
+/**
+ * A worker row's PID is live only while it runs on the boot it was registered on with the same start time
+ * (`owner`, boot-safe-lock.mts): after a reboot a recycled PID never keeps a ghost `running` row. A row without an
+ * `owner` (pre-boot-id) is judged by the PID probe alone.
+ */
+export function pidAlive(pid, owner) {
+  return ownerAlive(pid, parseBootIdentity(owner))
 }
 
 /**
- * Normalize a registry object: dead `running` PIDs become `exited (stale pid)` (pruned after
+ * Normalize a registry object: dead `running` PIDs (`isAlive(pid, owner)`) become `exited (stale pid)` (pruned after
  * STALE_PRUNE_MS); finished entries are pruned after FINISHED_PRUNE_MS. Pure given `isAlive`.
  */
 export function reconcileRegistry(raw, { now = Date.now(), isAlive = pidAlive } = {}) {
@@ -48,7 +48,7 @@ export function reconcileRegistry(raw, { now = Date.now(), isAlive = pidAlive } 
     if (!entry || typeof entry !== 'object') continue
     const e = { ...entry }
     const touched = Date.parse(e.finishedAt ?? e.updatedAt ?? e.startedAt ?? '') || 0
-    if (e.status === 'running' && !e.finishedAt && !isAlive(e.pid)) {
+    if (e.status === 'running' && !e.finishedAt && !isAlive(e.pid, e.owner)) {
       if (now - touched > STALE_PRUNE_MS) continue
       e.status = 'exited (stale pid)'
     } else if (
@@ -235,6 +235,7 @@ export function registerWorkerStart(
       mode: opts.mode,
       model: info.model,
       pid,
+      owner: bootIdentity(pid),
       status: 'running',
       startedAt,
       exitCode: null,

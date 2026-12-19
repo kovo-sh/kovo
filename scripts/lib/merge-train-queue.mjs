@@ -61,6 +61,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { signalDrainerWake } from './drainer-wake.mts'
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { formatMergeLogClockLine } from './merge-log-clock.mts'
@@ -303,15 +304,14 @@ export function withQueue(file, mutate) {
   return out
 }
 
-function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err.code === 'EPERM'
-  }
-}
+/**
+ * `entries`' PID liveness: a claimant PID is live only while every claim it holds still names its boot and start time
+ * (`claimOwner`, boot-safe-lock.mts), so a PID recycled after a reboot never keeps a claim; any other PID (a recheck
+ * owner, a pre-boot-id claim) is the bare PID probe.
+ */
+const pidAliveIn = entries => pid =>
+  ownerAlive(pid, null) &&
+  entries.every(e => e.claimedBy !== pid || ownerAlive(pid, parseBootIdentity(e.claimOwner)))
 
 /**
  * Upsert a ticket. Same branch + same SHA is idempotent (a `failed` ticket stays failed while both the branch
@@ -563,6 +563,7 @@ export function dequeueReadyBatch({
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
+    const pidAlive = pidAliveIn(q.entries)
     for (const line of size.reclaimDeadClaims(q.entries, pidAlive, at)) log(line)
     for (const line of dropSupersededP0Tickets(q.entries, env, at)) log(line) // closed P0 fix-forwards
     // Dead / expired operator holds (merge-train-hold-sweep.mts): HOLD_AUTO_RELEASED / HOLD_EXPIRED
@@ -621,6 +622,7 @@ export function dequeueReadyBatch({
       Object.assign(e, {
         state: 'in_flight',
         claimedBy: claimant,
+        claimOwner: bootIdentity(claimant),
         claimedAt: at,
         updatedAt: at,
         attempts: (e.attempts || 0) + 1,
@@ -652,6 +654,7 @@ export function criticalClaimable(file, scope) {
 }
 const claimable = (file, scope) => {
   const q = readQueue(file) // dequeueReadyBatch holds the same claims meanwhile (an emergency one proceeds)
+  const pidAlive = pidAliveIn(q.entries)
   if (unverifiedHold(size.unverifiedInFlight(q.entries, pidAlive), scope).kind !== 'none') return []
   const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back
   return q.entries.filter(
@@ -690,6 +693,7 @@ function settle(q, landed, branch, sha, patch, from, requeue = null) {
   if (requeue) settleRequeue(e, requeue, patch.status ?? null, at)
   Object.assign(e, patch, { claimedBy: null, updatedAt: at })
   delete e.claimStop // settled: no claim left for a stop record to describe
+  delete e.claimOwner
   for (const line of reslice.retireSettledSlices(q, e, e.updatedAt)) log(line)
   if (patch.state === 'landed') landed.push(branch)
   return true

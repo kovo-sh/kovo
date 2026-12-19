@@ -1,0 +1,398 @@
+/**
+ * Power-cut recovery P1: red-revert infra faults are transient with a bounded backoff (G8), PID ownership is
+ * boot-safe across locks, claims and worker rows (G9), and Proof-GT distill writes are atomic and re-validated on
+ * resume (G11). Real git repos, real child processes, the real CLI scripts, real `/proc` facts.
+ */
+import assert from 'node:assert/strict'
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { acquireRunLock, bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
+import { inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
+import { makeRemoteRerunOnBase } from '../scripts/lib/merge-batch-remote-rerun.mts'
+import { attemptRedRevert, type RedRevertDeps } from '../scripts/lib/merge-train-red-revert.mts'
+import {
+  failedRecord,
+  type RecordBase,
+  readRedRevertRecord,
+  recordState,
+  redRevertStatusLine,
+} from '../scripts/lib/merge-train-red-revert-record.mts'
+import { publishScenario } from '../scripts/proof-gt-distill.mts'
+import { decodeTpScenarioBytes } from '../scripts/lib/tp-scenario.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
+const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
+const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const reg = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'worker-registry.mjs')).href)
+
+function tmp(t: TestContext, tag: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `kovo-powercut-p1-${tag}-`))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+/** A live child process (killed after the test). */
+function liveChild(t: TestContext): ChildProcess & { pid: number } {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  t.after(() => child.kill('SIGKILL'))
+  assert.ok(child.pid)
+  return child as ChildProcess & { pid: number }
+}
+
+/** A PID that is gone (a child that already exited). */
+function deadPid(): number {
+  const r = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' })
+  return Number(r.stdout.trim())
+}
+
+// ── G8: red-revert infra faults ────────────────────────────────────────────────────────────────────────────────
+
+const BASE: RecordBase = {
+  schema: 'kovo.merge-train.red-revert/v1',
+  lockKey: 'k1',
+  source: 'merge_batch_main_red',
+  redSha: 'a'.repeat(40),
+  tests: ['tests/x.test.ts'],
+  at: '2026-01-01T00:00:00.000Z',
+}
+
+test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdicts stay FAIL_CLOSED', () => {
+  const fail = { reason: 'inconclusive', detail: 'remote re-run @n1 node_lost', culprit: null } as const
+  const r1 = failedRecord(BASE, fail, false, null)
+  assert.equal(r1.outcome, 'INFRA_RETRY')
+  assert.ok(r1.outcome === 'INFRA_RETRY')
+  assert.equal(r1.attempt, 1)
+  assert.equal(r1.retryAt, '2026-01-01T00:01:00.000Z')
+  assert.deepEqual(recordState(r1), {
+    kind: 'transient',
+    status: 'inconclusive',
+    cause: 'no_verdict',
+  })
+  const r2 = failedRecord(BASE, { ...fail, reason: 'land_deadline' }, false, r1)
+  assert.ok(r2.outcome === 'INFRA_RETRY')
+  assert.equal(r2.attempt, 2)
+  assert.equal(r2.retryAt, '2026-01-01T00:02:00.000Z')
+  let prev = r2
+  for (let i = 0; i < 20; i += 1) {
+    const next = failedRecord(BASE, fail, false, prev)
+    assert.ok(next.outcome === 'INFRA_RETRY')
+    prev = next
+  }
+  assert.equal(prev.attempt, 22)
+  assert.equal(prev.retryAt, '2026-01-01T00:30:00.000Z', 'backoff is bounded')
+  assert.match(redRevertStatusLine(prev) ?? '', /RED_REVERT_INFRA_RETRY reason=inconclusive attempt=22 /)
+  // Another lock restarts the count; a stop signal stays INTERRUPTED; a real verdict stays FAIL_CLOSED.
+  const other = failedRecord({ ...BASE, lockKey: 'k2' }, fail, false, prev)
+  assert.ok(other.outcome === 'INFRA_RETRY' && other.attempt === 1)
+  assert.equal(failedRecord(BASE, fail, true, null).outcome, 'INTERRUPTED')
+  for (const reason of ['ambiguous', 'kernel_culprit', 'landing_unknown', 'error'] as const) {
+    const rec = failedRecord(BASE, { ...fail, reason }, false, prev)
+    assert.equal(rec.outcome, 'FAIL_CLOSED', reason)
+    assert.equal(recordState(rec).kind, 'failed')
+  }
+})
+
+const IDENTITY = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+
+test('G8: a node_lost probe during the bisect backs off and is re-attempted, never FAIL_CLOSED', async t => {
+  const root = tmp(t, 'red-revert')
+  const repo = join(root, 'repo')
+  mkdirSync(repo)
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', env: { ...process.env, ...IDENTITY } })
+      .toString()
+      .trim()
+  git('init', '-q', '-b', 'main')
+  mkdirSync(join(repo, 'tests'))
+  writeFileSync(join(repo, 'tests', 'x.test.ts'), 'ok\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'green')
+  const green = git('rev-parse', 'HEAD')
+  writeFileSync(join(repo, 'tests', 'x.test.ts'), 'broken\n')
+  git('commit', '-q', '-am', 'red')
+  const red = git('rev-parse', 'HEAD')
+  const lockFile = join(root, 'main-red.lock')
+  writeFileSync(
+    lockFile,
+    `source=merge_batch_main_red\nsha=${red}\nfailed_tests=tests/x.test.ts\nreason=red\n`,
+  )
+  const stateDir = join(root, 'state')
+  mkdirSync(stateDir)
+  // The pool loses its node mid-run (pool-scheduler: reason node_lost, INFRA_FAULT_EXIT) and `local` is disabled.
+  let remoteRuns = 0
+  const rerunOnBase = makeRemoteRerunOnBase({
+    pickHosts: async () => ['n1'],
+    runRemoteJob: async () => {
+      remoteRuns += 1
+      return { ok: false, exitCode: 75, reason: 'node_lost', error: 'ssh 255; re-probe failed' }
+    },
+    local: async () => inconclusive('remote', 'local disabled; pool re-run faulted: node_lost'),
+    exists: () => true,
+    say: () => {},
+    observe: () => {},
+  })
+  let nowMs = Date.parse('2026-01-01T00:00:00.000Z')
+  const lines: string[] = []
+  const deps: RedRevertDeps = {
+    repo,
+    base: 'main',
+    push: false,
+    lockFile,
+    stateDir,
+    queueFile: join(root, 'queue.json'),
+    greenBound: () => green,
+    rerunOnBase,
+    runMergeBatch: async () => {
+      throw new Error('never lands: the bisect has no verdict')
+    },
+    landingWait: {
+      budgetMs: 0,
+      pollMs: 1,
+      nowMs: () => nowMs,
+      sleep: async () => {},
+      signal: new AbortController().signal,
+    },
+    acquireLock: () => ({ release() {} }),
+    log: l => lines.push(l),
+    now: () => new Date(nowMs).toISOString(),
+  }
+  const first = await attemptRedRevert(deps)
+  assert.equal(first?.outcome, 'INFRA_RETRY', lines.join('\n'))
+  assert.ok(first?.outcome === 'INFRA_RETRY')
+  assert.equal(first.reason, 'inconclusive')
+  assert.equal(first.attempt, 1)
+  assert.match(first.detail, /node_lost/)
+  assert.ok(lines.some(l => /^RED_REVERT_INFRA_RETRY reason=inconclusive .*attempt=1/.test(l)))
+  assert.deepEqual(readRedRevertRecord(stateDir), first)
+  const runsAfterFirst = remoteRuns
+
+  nowMs += 30_000 // inside the 60s backoff: no attempt, no probe
+  assert.equal(await attemptRedRevert(deps), null)
+  assert.equal(remoteRuns, runsAfterFirst)
+
+  nowMs += 31_000 // past retryAt: re-attempted (the old code never retried a FAIL_CLOSED lock)
+  const second = await attemptRedRevert(deps)
+  assert.ok(second?.outcome === 'INFRA_RETRY')
+  assert.equal(second.attempt, 2)
+  assert.ok(remoteRuns > runsAfterFirst)
+})
+
+// ── G9: boot-safe ownership ────────────────────────────────────────────────────────────────────────────────────
+
+test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', onLinux, t => {
+  const child = liveChild(t)
+  const id = bootIdentity(child.pid)
+  assert.equal(id.host, hostname())
+  assert.match(id.bootId ?? '', /^[0-9a-f-]{36}$/)
+  assert.match(id.pidStart ?? '', /^\d+$/)
+  assert.equal(ownerAlive(child.pid, id), true)
+  assert.equal(ownerAlive(child.pid, null), true, 'a pre-boot-id record keeps the PID probe')
+  assert.equal(ownerAlive(child.pid, { ...id, bootId: 'old-boot' }), false, 'recorded on another boot')
+  assert.equal(ownerAlive(child.pid, { ...id, pidStart: '1' }), false, 'PID reused on this boot')
+  assert.equal(ownerAlive(deadPid(), id), false)
+  assert.equal(ownerAlive('42', id), false)
+})
+
+test('G9: merge-lock CLI reaps an owner whose live PID was recorded on another boot', onLinux, t => {
+  const dir = tmp(t, 'merge-lock')
+  const lockDir = join(dir, 'kovo-dispatch-merge.lock')
+  const child = liveChild(t)
+  const cli = (...args: string[]) =>
+    execFileSync(
+      process.execPath,
+      [join(ROOT, 'scripts', 'lib', 'kovo-dispatch-merge-lock.mjs'), ...args],
+      { encoding: 'utf8' },
+    ).trim()
+  const [state] = cli('acquire', lockDir, String(child.pid)).split(' ')
+  assert.equal(state, 'owned')
+  const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'))
+  assert.deepEqual(
+    { host: owner.host, bootId: owner.bootId, pidStart: owner.pidStart },
+    bootIdentity(child.pid),
+  )
+  assert.equal(cli('acquire', lockDir, String(process.pid)), `local ${child.pid}`, 'live owner')
+  // Power cut: the record names the previous boot, while PID child.pid now runs something unrelated.
+  writeFileSync(join(lockDir, 'owner.json'), JSON.stringify({ ...owner, bootId: 'old-boot' }))
+  const [reaped, , reapedPid] = cli('acquire', lockDir, String(process.pid)).split(' ')
+  assert.equal(reaped, 'owned')
+  assert.equal(reapedPid, String(child.pid))
+})
+
+test('G9: a worker row whose PID was recycled after a reboot is a stale ghost row', onLinux, t => {
+  const child = liveChild(t)
+  const now = Date.now()
+  const row = (owner: unknown) => ({
+    status: 'running',
+    pid: child.pid,
+    owner,
+    startedAt: new Date(now).toISOString(),
+  })
+  const id = bootIdentity(child.pid)
+  const out = reg.reconcileRegistry(
+    {
+      workers: {
+        live: row(id),
+        legacy: row(undefined),
+        rebooted: row({ ...id, bootId: 'old-boot' }),
+        reused: row({ ...id, pidStart: '1' }),
+      },
+    },
+    { now },
+  ).workers
+  assert.equal(out.live.status, 'running')
+  assert.equal(out.legacy.status, 'running')
+  assert.equal(out.rebooted.status, 'exited (stale pid)')
+  assert.equal(out.reused.status, 'exited (stale pid)')
+})
+
+test('G9: a queue claim held by a PID reused after a reboot is reclaimed', onLinux, t => {
+  const file = join(tmp(t, 'queue'), 'merge-train-queue.json')
+  const child = liveChild(t)
+  const branch = 'agents/powercut-claim'
+  q.enqueueBranch({ branch, sha: 'c'.repeat(40) }, { file })
+  const facts = { nowMs: Date.now(), tipOnMain: () => false, liveDispatcher: () => false }
+  const claim = () =>
+    q
+      .dequeueReadyBatch({ file, soloSlots: 4, claimant: child.pid, holdFacts: facts })
+      .map((e: { branch: string }) => e.branch)
+  assert.deepEqual(claim(), [branch])
+  const entry = () => q.readQueue(file).entries.find((e: { branch: string }) => e.branch === branch)
+  assert.deepEqual(entry().claimOwner, bootIdentity(child.pid))
+  assert.equal(q.claimableCount(file), 0, 'a live claimant keeps its claim')
+  q.withQueue(file, (d: { entries: { branch: string; claimOwner: object }[] }) => {
+    const e = d.entries.find(x => x.branch === branch)!
+    e.claimOwner = { ...e.claimOwner, bootId: 'old-boot' }
+  })
+  assert.equal(q.claimableCount(file), 1, 'the pre-reboot claim is dead though the PID is live')
+  assert.deepEqual(claim(), [branch], 're-claimed')
+  assert.equal(entry().claimOwner.bootId, bootIdentity(child.pid).bootId)
+})
+
+const lockOpts = (over: Partial<Parameters<typeof acquireRunLock>[1]> = {}) => ({
+  staleMs: 60_000,
+  heartbeatMs: 20,
+  waitMs: 200,
+  pollMs: 10,
+  aborted: () => false,
+  log: () => {},
+  ...over,
+})
+
+test('G9: run lock heartbeats, reclaims a past-TTL lock, and a waiter gives up after its limit', async t => {
+  const lock = join(tmp(t, 'run-lock'), 'post-land-orchestrator.lock')
+  const child = liveChild(t)
+  const holder = JSON.stringify({ pid: child.pid, nonce: 'n', ...bootIdentity(child.pid) })
+  writeFileSync(lock, holder)
+  // A live, fresh holder: the waiter gives up loudly instead of wedging.
+  await assert.rejects(acquireRunLock(lock, lockOpts()), /still held by a live heartbeating owner/)
+  assert.equal(readFileSync(lock, 'utf8'), holder)
+  // The same holder stopped heartbeating past the TTL (frozen / wedged): reclaimed.
+  const old = (Date.now() - 120_000) / 1000
+  utimesSync(lock, old, old)
+  const lines: string[] = []
+  const lease = await acquireRunLock(lock, lockOpts({ log: l => lines.push(l) }))
+  assert.match(lines.join('\n'), /RUN_LOCK_RECLAIMED .* mtime_ttl age_ms=/)
+  assert.equal(readFileSync(lock, 'utf8'), lease.token)
+  const before = statSync(lock).mtimeMs
+  await new Promise(r => setTimeout(r, 120))
+  assert.ok(statSync(lock).mtimeMs > before, 'the holder refreshes the mtime')
+  lease.release()
+  assert.equal(existsSync(lock), false)
+  // A stop signal ends the wait.
+  writeFileSync(lock, holder)
+  await assert.rejects(acquireRunLock(lock, lockOpts({ aborted: () => true })), /SIGTERM/)
+})
+
+test('G9: post-land-orchestrator reclaims a pre-reboot / past-TTL run lock end to end', onLinux, t => {
+  const root = tmp(t, 'orchestrator')
+  const repo = join(root, 'repo')
+  const state = join(root, 'state')
+  mkdirSync(repo)
+  mkdirSync(state)
+  const env = { ...process.env, ...IDENTITY, KOVO_STATE_DIR: state }
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, env })
+  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'base'], { cwd: repo, env })
+  writeFileSync(
+    join(state, 'post-land-triggers.json'),
+    JSON.stringify({ schema: 'kovo.post-land-triggers/v2', triggers: [] }),
+  )
+  const lock = join(state, 'post-land-orchestrator.lock')
+  const child = liveChild(t)
+  const run = () =>
+    spawnSync(
+      process.execPath,
+      [
+        join(ROOT, 'scripts', 'post-land-orchestrator.mts'),
+        ...['--state-dir', state, '--repo-dir', repo, '--json', '--pino-url', 'http://127.0.0.1:9'],
+      ],
+      { encoding: 'utf8', env, timeout: 30_000 },
+    )
+  // The lock names a PID that is live now but was recorded on the previous boot.
+  writeFileSync(
+    lock,
+    JSON.stringify({ pid: child.pid, nonce: 'n', ...bootIdentity(child.pid), bootId: 'old-boot' }),
+  )
+  const a = run()
+  assert.equal(a.status, 0, a.stderr)
+  assert.match(a.stderr, /RUN_LOCK_RECLAIMED .* dead_owner pid=/)
+  assert.equal(JSON.parse(a.stdout).action, 'run')
+  assert.equal(existsSync(lock), false, 'released after the run')
+  // A live owner that stopped heartbeating 11 minutes ago (past the 10-minute TTL).
+  writeFileSync(lock, JSON.stringify({ pid: child.pid, nonce: 'n', ...bootIdentity(child.pid) }))
+  const old = (Date.now() - 11 * 60_000) / 1000
+  utimesSync(lock, old, old)
+  const b = run()
+  assert.equal(b.status, 0, b.stderr)
+  assert.match(b.stderr, /RUN_LOCK_RECLAIMED .* mtime_ttl/)
+  assert.equal(existsSync(lock), false)
+})
+
+// ── G11: atomic, validated Proof-GT distill writes ────────────────────────────────────────────────────────────
+
+test('G11: a torn / zero-byte registry file is re-distilled and published by temp + rename', t => {
+  const src = join(ROOT, 'tests', 'parity', 'tp-scenarios')
+  const name = readdirSync(src).find(f => f.endsWith('.json'))
+  assert.ok(name)
+  const stem = name.slice(0, -'.json'.length)
+  const bytes = readFileSync(join(src, name))
+  const decoded = decodeTpScenarioBytes(stem, bytes)
+  assert.ok(decoded.ok)
+  const entry = { stem, scenario: decoded.scenario }
+  const registry = tmp(t, 'distill')
+  const path = join(registry, name)
+
+  writeFileSync(path, '') // power cut right after create
+  assert.equal(publishScenario(registry, entry, false), 'distillable', 'never counted present')
+  const tornIno = statSync(path).ino
+  assert.equal(publishScenario(registry, entry, true), 'written')
+  assert.deepEqual(readFileSync(path), bytes)
+  assert.notEqual(statSync(path).ino, tornIno, 'replaced by rename, never rewritten in place')
+  assert.deepEqual(readdirSync(registry), [name], 'no temp file left behind')
+  assert.equal(publishScenario(registry, entry, true), 'already_present')
+
+  writeFileSync(path, bytes.subarray(0, Math.floor(bytes.length / 2))) // torn mid-write
+  assert.equal(publishScenario(registry, entry, true), 'written')
+  assert.ok(decodeTpScenarioBytes(stem, readFileSync(path)).ok)
+})

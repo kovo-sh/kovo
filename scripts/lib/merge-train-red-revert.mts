@@ -41,7 +41,9 @@
  * Each lock (lock id + source + red sha + failing tests) is attempted once: the outcome is persisted in
  * `<gate state>/red-revert.json` and reported by `merge-queue-daemon.mjs --status` (`RED_REVERT_*` line). An attempt
  * the daemon's stop signal killed (QA f25ef5ceb: operator stop / consumer shutdown SIGTERMs probes and the gate) has
- * no verdict: it is ledgered `INTERRUPTED` (the shared classifier's transient `no_verdict`) and re-attempted.
+ * no verdict: it is ledgered `INTERRUPTED` (the shared classifier's transient `no_verdict`) and re-attempted. So is an
+ * infra fault (`inconclusive`: a probe lost its node / no run verdict; `land_deadline`): ledgered `INFRA_RETRY` and
+ * re-attempted after a bounded exponential backoff (merge-train-red-revert-record.mts), never a permanent FAIL_CLOSED.
  */
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -65,8 +67,18 @@ import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { type LandingRow, landRevertBranch } from './merge-train-red-revert-landing.mts'
 import { splitFastForwardPending } from './merge-train-red-revert-ff-split.mts'
 import {
+  RED_REVERT_RECORD_FILE,
+  RED_REVERT_RECORD_SCHEMA,
+  type RecordBase,
+  type RedRevertFailReason,
+  type RedRevertRecord,
+  failedRecord,
+  inInfraBackoff,
+  readRedRevertRecord,
+  recordState,
+} from './merge-train-red-revert-record.mts'
+import {
   TRANSIENT_RECHECK_POLL_MS,
-  type MergeOutcomeState,
   type TransientWait,
   abortableSleep,
 } from './merge-train-terminal-state.mts'
@@ -93,74 +105,11 @@ const kernelReview = (await import(sibling('./kovo-dispatch-kernel-review.mjs'))
 
 /** Queue status of a landed ticket whose landing was reverted off a red main (orphan-repairable). */
 export const REVERTED_RED_STATUS = 'REVERTED_RED'
-const RECORD_FILE = 'red-revert.json'
-const RECORD_SCHEMA = 'kovo.merge-train.red-revert/v1'
 /** Lock writers that name the red sha + failing tests a revert can be bisected from. */
 const REVERTIBLE_SOURCES: readonly string[] = [MAIN_RED_LOCK_SOURCE, ...CI_LOCK_SOURCES]
 const TEST_FILE_RE = /^tests\/[\w./-]+\.test\.[cm]?[jt]sx?$/
 const SHA_RE = /^[0-9a-f]{40}$/
 const MERGE_BATCH_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-batch.mjs')
-
-export type RedRevertFailReason =
-  | 'unsupported_source'
-  | 'no_failing_tests'
-  | 'unknown_red_sha'
-  | 'no_green_bound'
-  | 'red_sha_not_red'
-  | 'green_bound_not_green'
-  /** The lock's failing tests all pass on the CURRENT `<base>` head (CI healed it since the lock): never reverted. */
-  | 'head_healed'
-  | 'ambiguous'
-  | 'inconclusive'
-  | 'unmapped_landing'
-  /** The culprit is a first-parent commit no landed ticket accounts for (a direct push): never auto-reverted. */
-  | 'direct_commit_culprit'
-  | 'kernel_culprit'
-  | 'revert_conflict'
-  | 'revert_branch_exists'
-  | 'land_failed'
-  /** The revert's gate stayed transient (merge lock busy / base moving) until the landing budget ran out. */
-  | 'land_deadline'
-  /** The gate child left no verdict row and the base could not be read: whether the revert landed is unknown. */
-  | 'landing_unknown'
-  /** Unexpected git / spawn failure (detail = its message); recorded so the lock is not re-bisected every wake. */
-  | 'error'
-
-interface RecordBase {
-  readonly schema: typeof RECORD_SCHEMA
-  /**
-   * sha256(lock id, source, red sha, failing tests): one attempt per lock content under one id. A different writer's
-   * lock (new id) or a same-id rewrite naming another red sha / tests list is re-attempted.
-   */
-  readonly lockKey: string
-  readonly source: string
-  readonly redSha: string
-  readonly tests: readonly string[]
-  readonly at: string
-}
-export type RedRevertRecord =
-  | (RecordBase & {
-      readonly outcome: 'REVERTED'
-      readonly culprit: string
-      readonly revertBranch: string
-      readonly revertSha: string
-      readonly landedSha: string
-      /** Re-opened ticket's branch (null: the culprit's ticket left `landed` after the bisect mapped it). */
-      readonly ticket: string | null
-    })
-  | (RecordBase & {
-      readonly outcome: 'FAIL_CLOSED'
-      readonly reason: RedRevertFailReason
-      readonly detail: string
-      readonly culprit: string | null
-    })
-  /** Killed by the stop signal mid-attempt (`reason`: how it surfaced): no verdict, re-attempted on the next wake. */
-  | (RecordBase & {
-      readonly outcome: 'INTERRUPTED'
-      readonly reason: RedRevertFailReason
-      readonly detail: string
-      readonly culprit: string | null
-    })
 
 export interface RedRevertDeps {
   readonly repo: string
@@ -211,54 +160,6 @@ function tracked(repo: string, rev: string, path: string): boolean {
 /** `ref`'s commit; null only when git says there is none (rev-parse --verify --quiet exit 1). */
 const resolveSha = (repo: string, ref: string) =>
   git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], [0, 1]).out || null
-
-/** The last attempted lock's record (null when none / unreadable: --status shows `-`). */
-export function readRedRevertRecord(stateDir: string): RedRevertRecord | null {
-  const file = join(stateDir, RECORD_FILE)
-  const text = readFileTextOrNull(file)
-  if (text === null) return null
-  const rec = JSON.parse(text) as RedRevertRecord | null
-  return rec?.schema === RECORD_SCHEMA ? rec : null
-}
-
-/** `--status` line for the last red-revert attempt (null when none was ever made). */
-export function redRevertStatusLine(rec: RedRevertRecord | null): string | null {
-  if (!rec) return null
-  const lock = `lock=${rec.source}@${short(rec.redSha)} tests=${rec.tests.join(',')} at=${rec.at}`
-  switch (rec.outcome) {
-    case 'REVERTED':
-      return (
-        `  RED_REVERT_REVERTED culprit=${short(rec.culprit)} ticket=${rec.ticket ?? '-'} ` +
-        `revert=${rec.revertBranch}@${short(rec.revertSha)} landed=${short(rec.landedSha)} ${lock}`
-      )
-    case 'FAIL_CLOSED':
-    case 'INTERRUPTED':
-      return (
-        `  RED_REVERT_${rec.outcome} reason=${rec.reason} culprit=${rec.culprit ? short(rec.culprit) : '-'} ` +
-        `${lock} detail=${rec.detail}`
-      )
-    default:
-      return assertNeverRecord(rec)
-  }
-}
-
-function assertNeverRecord(x: never): never {
-  throw new Error(`unknown red-revert record ${JSON.stringify(x)}`)
-}
-
-/** A ledgered attempt through the shared terminality classifier: only a transient one is re-attempted. */
-function recordState(rec: RedRevertRecord): MergeOutcomeState {
-  switch (rec.outcome) {
-    case 'REVERTED':
-      return { kind: 'landed', status: rec.outcome }
-    case 'FAIL_CLOSED':
-      return { kind: 'failed', status: rec.reason }
-    case 'INTERRUPTED':
-      return { kind: 'transient', status: rec.reason, cause: 'no_verdict' }
-    default:
-      return assertNeverRecord(rec)
-  }
-}
 
 type Probe =
   | { readonly kind: 'red' }
@@ -606,7 +507,12 @@ async function revertCulprit(
   const rev = buildRevert(d, landing, head, why)
   d.log(`RED_REVERT_LANDING branch=${rev.branch} sha=${short(rev.sha)} culprit=${short(culprit)}`)
   const landed = await landRevertBranch({ ...d, lockToken, branch: rev.branch, sha: rev.sha })
-  if (landed.kind === 'failed') throw new FailClosed(landed.reason, landed.detail, culprit)
+  if (landed.kind === 'failed') {
+    // A deadline left the unlanded revert branch behind: drop it (only at our sha) so the infra retry rebuilds it.
+    if (landed.reason === 'land_deadline')
+      mustGit(d.repo, ['update-ref', '-d', `refs/heads/${rev.branch}`, rev.sha])
+    throw new FailClosed(landed.reason, landed.detail, culprit)
+  }
   const { landedSha } = landed
   const reason =
     `${REVERTED_RED_STATUS}: landing ${short(culprit)} reverted by ${rev.sha} on ${d.base} (${why}); ` +
@@ -651,12 +557,20 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
     .slice(0, 16)
   const prev = readRedRevertRecord(d.stateDir)
   if (prev?.lockKey === lockKey && recordState(prev).kind !== 'transient') return null
+  if (inInfraBackoff(prev, lockKey, d.now())) return null // infra retry not due yet (re-checked every wake)
   const flock = d.acquireLock()
   if (!flock) {
     d.log('RED_REVERT_DEFERRED consumer flock busy; retried on the next wake')
     return null
   }
-  const base: RecordBase = { schema: RECORD_SCHEMA, lockKey, source, redSha, tests, at: d.now() }
+  const base: RecordBase = {
+    schema: RED_REVERT_RECORD_SCHEMA,
+    lockKey,
+    source,
+    redSha,
+    tests,
+    at: d.now(),
+  }
   d.log(
     `RED_REVERT_START lock=${source || '-'}@${short(redSha) || '-'} tests=${tests.join(',') || '-'}`,
   )
@@ -668,19 +582,20 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
     )
   } catch (err) {
     const fc = err instanceof FailClosed ? err : new FailClosed('error', (err as Error).message)
-    // The stop signal killed a probe / the gate: whatever surfaced is no verdict on this lock (QA f25ef5ceb).
-    const outcome = d.landingWait.signal.aborted ? 'INTERRUPTED' : 'FAIL_CLOSED'
-    rec = { ...base, outcome, reason: fc.reason, detail: fc.detail, culprit: fc.culprit }
-    d.log(
-      `RED_REVERT_${outcome} reason=${fc.reason} detail=${fc.detail} ` +
-        (outcome === 'INTERRUPTED'
-          ? '(stop signal: retried on the next wake)'
-          : '(train stays idle on the lock)'),
-    )
+    // The stop signal killed a probe / the gate: whatever surfaced is no verdict on this lock (QA f25ef5ceb); an
+    // infra fault (node lost, landing deadline) is retried after a backoff (merge-train-red-revert-record.mts).
+    rec = failedRecord(base, fc, d.landingWait.signal.aborted, prev)
+    const then =
+      rec.outcome === 'INTERRUPTED'
+        ? '(stop signal: retried on the next wake)'
+        : rec.outcome === 'INFRA_RETRY'
+          ? `attempt=${rec.attempt} (infra fault: retried at ${rec.retryAt})`
+          : '(train stays idle on the lock)'
+    d.log(`RED_REVERT_${rec.outcome} reason=${fc.reason} detail=${fc.detail} ${then}`)
   } finally {
     flock.release()
   }
-  writeFileAtomic(join(d.stateDir, RECORD_FILE), `${JSON.stringify(rec, null, 2)}\n`, 0o644)
+  writeFileAtomic(join(d.stateDir, RED_REVERT_RECORD_FILE), `${JSON.stringify(rec, null, 2)}\n`, 0o644)
   return rec
 }
 

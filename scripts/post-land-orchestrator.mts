@@ -34,8 +34,10 @@
  *   never sent. A Pino delivery error records nothing (exit 1) so the next tick retries.
  *
  * Ledger `<state>/post-land-dispatched.json` (`kovo.post-land-dispatched/v1`, tmp + rename, 0600): `triggerId -> { sha,
- * status: passed|failed, dispatchedAt, room }`. Runs serialize on `<state>/post-land-orchestrator.lock` (dead holder
- * reclaimed). SIGTERM stops the active child, records nothing for the trigger in flight, releases the lock, exits 143.
+ * status: passed|failed, dispatchedAt, room }`. Runs serialize on `<state>/post-land-orchestrator.lock`
+ * (boot-safe-lock.mts: a dead / rebooted / PID-reused holder or an mtime past the heartbeat TTL is reclaimed; a waiter
+ * gives up after RUN_LOCK.waitMs). SIGTERM stops the active child, records nothing for the trigger in flight, releases
+ * the lock, exits 143.
  *
  * Verify queue (RECALL-GT-TURBO: b): before the triggers, a landing sha whose first-parent diff touches the kernel,
  * coding-prove or protocol codecs appends one deduplicated Foundry verify job (scripts/lib/post-land-verify-enqueue.mts;
@@ -48,7 +50,6 @@
  * Exit: 0 ok / skip / deferred, 1 invalid triggers file, corrupt ledger, transport, delivery or verify-queue error,
  * kernel post-review dispatch error, 2 usage.
  */
-import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -59,7 +60,7 @@ import {
   mutateBacklog,
   writeFileAtomic,
 } from './lib/coord-backlog.mts'
-import { createLockFile, pidSignalable, readLockFile, removeLockIf } from './lib/file-lock.mts'
+import { acquireRunLock } from './lib/boot-safe-lock.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { childVerdict, foldInfraVerdict } from './lib/merge-infra-verdict.mts'
 import {
@@ -96,8 +97,14 @@ const LOCK_FILENAME = 'post-land-orchestrator.lock'
 const LOCAL_PINO_URL = 'http://127.0.0.1:8787'
 const FAIL_ROOM = 'coordinator'
 const SHORT_SHA_CHARS = 12
-/** Poll interval while another live run holds the run lock. */
-const RUN_LOCK_POLL_MS = 1_000
+/** Run lock (boot-safe-lock.mts): poll while a live run holds it; the holder refreshes its mtime every heartbeat, so
+ *  an mtime older than the TTL (a frozen / crashed holder on a reused PID) is reclaimed; a waiter fails after the wait. */
+const RUN_LOCK = {
+  pollMs: 1_000,
+  heartbeatMs: 30_000,
+  staleMs: 10 * 60_000,
+  waitMs: 60 * 60_000,
+} as const
 /** Wall-clock bound on one loopback Pino POST, so a frozen Pino never pins the run lock forever. */
 const PINO_POST_DEADLINE_MS = 15_000
 const REPO_DIR = dirname(import.meta.dirname)
@@ -599,25 +606,6 @@ function pinoPoster(pinoUrl: string): OrchestratorDeps['postRoom'] {
 
 // ── Run lock + IO ───────────────────────────────────────────────────────────────────────────────────────────────
 
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-
-/** Hold `<state>/post-land-orchestrator.lock`: wait while a live run holds it, reclaim a dead holder's lock. */
-async function acquireRunLock(lock: string): Promise<string> {
-  const token = `${process.pid}:${randomBytes(6).toString('hex')}`
-  while (!createLockFile(lock, token)) {
-    const cur = readLockFile(lock)
-    if (cur === null) continue
-    const holder = Number.parseInt(cur.text.split(':')[0] ?? '', 10)
-    if (!(holder > 0 && pidSignalable(holder))) {
-      removeLockIf(lock, c => c.text === cur.text)
-      continue
-    }
-    if (sigtermSeen) throw new Error('SIGTERM while waiting for the run lock')
-    await sleep(RUN_LOCK_POLL_MS)
-  }
-  return token
-}
-
 function readJson<T>(
   path: string,
   decode: (v: unknown) => Parsed<T>,
@@ -756,7 +744,13 @@ async function main(argv: readonly string[]): Promise<number> {
 
   const ledgerPath = join(stateDir, LEDGER_FILENAME)
   const lockPath = join(stateDir, LOCK_FILENAME)
-  const token = dryRun ? null : await acquireRunLock(lockPath)
+  const lease = dryRun
+    ? null
+    : await acquireRunLock(lockPath, {
+        ...RUN_LOCK,
+        aborted: () => sigtermSeen,
+        log: line => process.stderr.write(`post-land-orchestrator: ${line}\n`),
+      })
   try {
     const ledger = readJson(ledgerPath, parseLedger)
     if (ledger.kind === 'invalid') return fail(`corrupt_ledger: ${ledger.detail}`, sha)
@@ -791,7 +785,7 @@ async function main(argv: readonly string[]): Promise<number> {
     if (sigtermSeen) return EXIT_SIGTERM
     return kernelFailed || verifyFailed || outcomes.some(o => o.outcome === 'error') ? EXIT_FAIL : 0
   } finally {
-    if (token !== null) removeLockIf(lockPath, c => c.text === token)
+    lease?.release()
   }
 }
 

@@ -75,7 +75,8 @@ import { queueLockTokenEnv, withoutMergeLockLease } from './lib/kovo-dispatch-me
 import {
   acquireQueueLock, queuePath, queueStandingConsumerPath, readQueue, runRollingTrain, trainPush,
 } from './lib/merge-train-queue.mjs'
-import { attemptRedRevert, defaultRedRevertDeps, readRedRevertRecord, redRevertStatusLine } from './lib/merge-train-red-revert.mts'
+import { attemptRedRevert, defaultRedRevertDeps } from './lib/merge-train-red-revert.mts'
+import { readRedRevertRecord, redRevertStatusLine } from './lib/merge-train-red-revert-record.mts'
 import { ciRedStatusLines, collectCiRedStatus } from './lib/ci-red-status.mts'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'

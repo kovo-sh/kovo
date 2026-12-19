@@ -1,7 +1,7 @@
 /**
  * Repo-wide kovo-dispatch merge lock (`<git-common-dir>/kovo-dispatch-merge.lock`), extracted from
  * kovo-dispatch-results.mjs (re-exported there). The CLI below lets merge-stream.sh use the same
- * directory lock and owner.json format `{ pid, host, at, nonce }`.
+ * directory lock and owner.json format `{ pid, host, at, nonce, bootId, pidStart }` (boot-safe-lock.mts).
  *
  * Invariant: the lock covers ONLY mechanical merge gates (merge-batch.mjs / merge-stream.sh), never an LLM
  * call. Ownership is tracked per async call chain (AsyncLocalStorage), so:
@@ -31,6 +31,7 @@ import {
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 
 export const MERGE_LOCK_NAME = 'kovo-dispatch-merge.lock'
@@ -42,14 +43,9 @@ export const MERGE_LOCK_ORPHAN_MS = 60_000
 /** Per async chain: lockDir -> ownership tokens (disposed with the chain's frames). */
 const chainLocks = new AsyncLocalStorage()
 
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err?.code === 'EPERM'
-  }
-}
+/** The owner record's PID still runs on the boot it recorded with the same start time (boot-safe-lock.mts): a PID
+ *  recycled after a reboot never holds the lock. */
+const ownerLive = (pid, owner) => ownerAlive(pid, parseBootIdentity(owner))
 
 export const MERGE_LOCK_TOKEN_ENV = 'KOVO_MERGE_LOCK_TOKEN'
 
@@ -99,7 +95,7 @@ function withFlock(file, fn, { wait = true } = {}) {
 
 const withReapLock = (lockDir, fn) => withFlock(`${lockDir}.reap`, fn).value
 
-function tryAcquire(lockDir, pid, { isAlive = pidAlive, now = Date.now } = {}) {
+function tryAcquire(lockDir, pid, { isAlive = ownerLive, now = Date.now } = {}) {
   return withReapLock(lockDir, () => {
     const ownerFile = join(lockDir, 'owner.json')
     const host = hostname()
@@ -113,7 +109,7 @@ function tryAcquire(lockDir, pid, { isAlive = pidAlive, now = Date.now } = {}) {
       const lock = statSync(lockDir, { throwIfNoEntry: false })
       const stale =
         lock?.isDirectory() &&
-        (owner ? sameHost && !isAlive(owner.pid) : now() - lock.mtimeMs > MERGE_LOCK_ORPHAN_MS)
+        (owner ? sameHost && !isAlive(owner.pid, owner) : now() - lock.mtimeMs > MERGE_LOCK_ORPHAN_MS)
       if (!stale) return { state: sameHost ? 'local' : 'busy', pid: owner?.pid }
       reapedPid = owner?.pid ?? 'unknown'
       rmSync(lockDir, { recursive: true })
@@ -123,7 +119,7 @@ function tryAcquire(lockDir, pid, { isAlive = pidAlive, now = Date.now } = {}) {
     try {
       writeFileSync(
         ownerFile,
-        JSON.stringify({ pid, host, at: new Date(now()).toISOString(), nonce }),
+        JSON.stringify({ ...bootIdentity(pid), pid, host, at: new Date(now()).toISOString(), nonce }),
       )
     } catch (err) {
       rmSync(lockDir, { recursive: true, force: true })
@@ -226,7 +222,7 @@ export function mergeLockTokenEnv(lease) {
  * Does the encoded lease token (MERGE_LOCK_TOKEN_ENV) name the CURRENT live owner of `lockDir`? Exact
  * `{ lockDir, host, pid, nonce }` match only; a dead owner pid is stale (the caller acquires and reaps it).
  */
-export function holdsMergeLockToken(lockDir, encoded, { isAlive = pidAlive } = {}) {
+export function holdsMergeLockToken(lockDir, encoded, { isAlive = ownerLive } = {}) {
   if (!encoded) return false
   const token = JSON.parse(encoded)
   if (typeof token?.nonce !== 'string' || !token.nonce) return false
@@ -236,7 +232,7 @@ export function holdsMergeLockToken(lockDir, encoded, { isAlive = pidAlive } = {
     owner?.host === hostname() &&
     owner.pid === token.pid &&
     owner.nonce === token.nonce &&
-    isAlive(owner.pid)
+    isAlive(owner.pid, owner)
   )
 }
 
@@ -278,7 +274,7 @@ function readQueueOwner(lockPath) {
  * `{ lockPath, pid, nonce }` match against the `.owner` record, a live owner pid, AND the flock really held (a
  * non-blocking probe from a fresh open file description finds it busy), so a stale `.owner` never grants it.
  */
-export function holdsQueueLockToken(lockPath, encoded, { isAlive = pidAlive } = {}) {
+export function holdsQueueLockToken(lockPath, encoded, { isAlive = ownerLive } = {}) {
   if (!encoded) return false
   const token = JSON.parse(encoded)
   if (typeof token?.nonce !== 'string' || !token.nonce) return false
