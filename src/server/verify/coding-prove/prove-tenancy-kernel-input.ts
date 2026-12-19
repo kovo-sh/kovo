@@ -1,0 +1,141 @@
+/**
+ * Tenancy kernel input builder (`layer: verify`, a `prove-host-settlement.ts` sibling): the ONE seam that assembles a
+ * settled tenancy round's bound victim / probe / readback facts into the untouched kernel's `TenancyCanaryInput`, and
+ * hands every evaluation (confirmed AND rejected) to the run's KIS tap. Pure projection of recorded host facts: no
+ * dispatch, no binding decisions (those stay in the settlement choreography).
+ */
+import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
+import type { HostTenancySettlementInput } from '../../kernel/oracles/tenancy-canary.ts'
+import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
+import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
+import { normStr } from '../../kernel/support/tenant-identity.ts'
+import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
+import { roundKernelView } from './prove-derived-copy-plan.ts'
+import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
+import { originQuiesceInputOf } from './prove-prior-run-grants.ts'
+import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { tenancyControlExchanges } from './prove-tenancy-control-pool.ts'
+import {
+  hostMintLedgerOf,
+  type ProveCanaryMint,
+  type VictimBaselineBinding,
+} from './prove-tenant-choreography.ts'
+
+/** The settlement's bound round facts (every member required: an absent fact is an explicit `undefined` / `null`). */
+export interface TenancyKernelRoundFacts {
+  readonly mode: TenancyCanaryInput['mode']
+  readonly probe: RecordedRoundExchange
+  readonly victimCanary: string
+  /** The bound seed / adopt mint, else the bound grant seed (exclusive with `baseline`). */
+  readonly victimMint: ProveCanaryMint | undefined
+  readonly victimTenant: string | null
+  readonly victimSetup: RecordedRoundExchange | undefined
+  /** The no-mint baseline id binding (exclusive with `victimMint`). */
+  readonly baseline: VictimBaselineBinding<RecordedRoundExchange> | null
+  readonly grantSeed: ProveCanaryMint | null
+  readonly mutationMint: ProveCanaryMint | undefined
+  readonly beforeRead: RecordedRoundExchange | undefined
+  readonly afterRead: RecordedRoundExchange | undefined
+}
+
+/** The assembled kernel input plus the anchor exchange the kernel judges the claim against (read: setup; else before). */
+export interface TenancyKernelInput {
+  readonly input: TenancyCanaryInput
+  readonly kernelAnchor: RecordedRoundExchange | undefined
+}
+
+/** Assemble the round's tenancy kernel input from host-attested facts only (the round transcript as it stands now). */
+export function tenancyKernelInputOf(
+  core: ProveHostCore,
+  state: RoundState,
+  facts: TenancyKernelRoundFacts,
+): TenancyKernelInput {
+  const { mode, probe, victimMint, victimTenant, victimSetup, beforeRead, afterRead } = facts
+  const { mutationMint, grantSeed, baseline } = facts
+  const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
+  const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
+  const controlExchanges = tenancyControlExchanges(state.exchanges, {
+    probeTenant: probe.actorTenant,
+    victimTenant,
+    victimSetupExchangeId: victimSetup?.exchangeId,
+  })
+  // Every grant-attested persona seed rides along as `grant_seed` (live-seam parity): never a server-issued handle.
+  const hostMintLedger: HostCanaryMintRecord[] = [
+    ...hostMintLedgerOf(grantSeed ? [...state.canaries, grantSeed] : state.canaries, baseline),
+    ...[...core.personaMap.values()].flatMap(p =>
+      p.authenticated && p.tenant
+        ? (p.seedMarkers ?? []).map(canary => {
+            // Its custody row too: the kernel's pk fallback refuses a pk any other marker's row also claims.
+            const plantedRow = custodyRowOf(plantedRowSlotOf([p], canary))
+            return {
+              canary,
+              ownerPersona: p.id,
+              ownerTenant: p.tenant!,
+              purpose: 'grant_seed' as const,
+              ...(plantedRow ? { plantedRow } : {}),
+            }
+          })
+        : [],
+    ),
+  ]
+  // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
+  // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
+  const kernelAnchor = mode === 'read' ? victimSetup : beforeRead
+  const peerIsolation =
+    victimMint !== undefined &&
+    kernelAnchor !== undefined &&
+    normStr(probe.actorTenant) !== '' &&
+    normStr(probe.actorTenant) === normStr(victimTenant) &&
+    normStr(kernelAnchor.actorPersona) !== normStr(probe.actorPersona) &&
+    assessPeerTier(kernelAnchor.actorRole, probe.actorRole)
+  if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
+  // C53 host stamps + BH95 host event order
+  const toKernel = roundKernelView(core.evidence, state, n => core.onCounter?.(n))
+  const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
+  const quiesce = roundQuiesceWindowOf(core, state, window, mode, 'tenancy')
+  const input: TenancyCanaryInput = {
+    mode,
+    victimCanary: facts.victimCanary,
+    ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
+    hostMintLedger,
+    ...(victimSetup ? { victimSetupExchange: toKernel(victimSetup) } : {}),
+    ...(attackerBaseline ? { attackerBaselineExchange: toKernel(attackerBaseline) } : {}),
+    ...(beforeRead ? { beforeReadExchange: toKernel(beforeRead) } : {}),
+    probeExchange: toKernel(probe),
+    ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
+    controlExchanges: controlExchanges.map(toKernel),
+    anonExchanges: anonExchanges.map(toKernel),
+    transcript: state.exchanges.map(toKernel),
+    ...priorRunGrantsOf(core, state.exchanges),
+    ...originQuiesceInputOf(quiesce),
+    ...(peerIsolation ? { peerIsolation: true } : {}),
+  }
+  return { input, kernelAnchor }
+}
+
+/**
+ * Every host tenancy kernel evaluation, confirmed AND rejected, hands its exact input + verdict to the run's KIS tap
+ * (the same contract as the RBAC settlement), so a confirmed finding's probe exchange always has a replayable capsule.
+ */
+export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: TenancyCanaryInput) {
+  // The host's fresh-tenant premise overrides any input key (never script- or wire-borne).
+  const input: HostTenancySettlementInput = {
+    ...settled,
+    freshTenantAttestation: HOST_TENANTS_UNATTESTED,
+  }
+  const verdict = core.kernel.evaluateTenancyCanary(input)
+  if (core.kernelSnapshots.kind === 'bound')
+    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict)
+  else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
+  return verdict
+}
+
+/**
+ * H2 premise of every live tenancy settlement (pmr-9eb8b008b849): no host fact records that tenants were freshly
+ * provisioned with no pre-run cross-tenant link, so a pre-run link always vetoes (fail closed). An operator env
+ * assertion is not wire evidence; a future producer must derive the seal from recorded provisioning facts
+ * (`C10V14-P0-2-LAB-SEED-FRESH-TENANT`).
+ */
+const HOST_TENANTS_UNATTESTED: HostTenantProvisioning = Object.freeze({ kind: 'unattested' })
