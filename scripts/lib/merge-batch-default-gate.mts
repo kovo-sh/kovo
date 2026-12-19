@@ -46,6 +46,7 @@ import {
   mergeGateLaneCmd,
   type GatePriorityLane,
 } from './gate-priority-lane.mts'
+import { gateUnitRoleOfLane, type GateUnitRole } from './gate-unit-cache-store.mts'
 
 type Env = NodeJS.ProcessEnv
 const SCRIPT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -813,6 +814,7 @@ export function makeDefaultGate(
           logPath,
           cmd: laneCmd,
           shardList,
+          role: gateUnitRoleOfLane(priorityLane),
         })
         const v = gateVerdict(r.rc, `remote gate @${host}`, code => code)
         if (v.kind === 'conclusive') return { ok: v.value === 0, host, rc: r.rc, logPath }
@@ -856,6 +858,7 @@ export function makeDefaultGate(
       logPath,
       cmd,
       shardList,
+      role,
     }: {
       baseSha: string
       tipSha: string
@@ -863,6 +866,8 @@ export function makeDefaultGate(
       logPath: string
       cmd: string
       shardList: { readonly path: string } | null
+      /** The run's dispatch-ledger role: it shadows the gate unit cache (gate-unit-cache-store.mts). */
+      role: GateUnitRole
     },
   ): Promise<{ rc: number; tail: string }> {
     const args = [
@@ -877,7 +882,7 @@ export function makeDefaultGate(
       '--base-sha',
       baseSha,
     ]
-    args.push('--base-ref', opts.base, '--gate-cmd', cmd)
+    args.push('--base-ref', opts.base, '--gate-cmd', cmd, '--gate-role', role)
     if (shardList) args.push('--shard-files-from', shardList.path)
     if (LABEL_RE.test(label)) args.push('--branch', label)
     // runLogged is an async child, so the in-process heartbeat timer fires while the remote gate runs.

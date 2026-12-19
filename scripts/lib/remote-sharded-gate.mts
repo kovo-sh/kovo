@@ -113,6 +113,7 @@ import {
   type FloorStragglerCheck,
 } from './sharded-gate-floor-straggler.mts'
 import { mergeGateLaneCmd, type GatePriorityLane } from './gate-priority-lane.mts'
+import { gateUnitRoleOfLane } from './gate-unit-cache-store.mts'
 import {
   planCoverFault,
   requestSelection,
@@ -962,6 +963,8 @@ export function remoteShardArgv(req: ShardedGateRequest, shard: Shard): string[]
     req.baseRef,
     '--gate-cmd',
     shardGateCmd(req, shard),
+    '--gate-role',
+    gateUnitRoleOfLane(req.priorityLane),
   ]
 }
 

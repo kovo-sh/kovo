@@ -87,7 +87,8 @@ import { formatGateRank, idlePreferredGateNodes, rankGateRemotes } from './lib/p
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { POOL_GUARDIAN_ROOT_VAR, resolveExternalMirrorDir } from './lib/pool-remote-worktree.mts'
 import { REMOTE_TSC_OUT_MARKER, pullBackTscSeed, shipTscSeeds } from './lib/remote-tsc-seed.mts'
-import { remoteGateMemoEntries, remoteGateMemoPullLines, remoteGateMemoSeedLines, takeRemoteGateMemoLine } from './lib/remote-gate-memo.mts'
+import { openRemoteGateUnit, remoteGateMemoEntries, remoteGateMemoPullLines, remoteGateMemoSeedLines, takeRemoteGateMemoLine } from './lib/remote-gate-memo.mts'
+import { isGateUnitRole } from './lib/gate-unit-cache-store.mts'
 import { gateCmdTypechecks } from './lib/gate-shard-balance.mts'
 import { sharedSshMux, sshMuxLine, sshMuxOpts, wrapSshMux } from './lib/gate-ssh-mux.mts'
 import { remoteGateCheckoutLines, remoteGateSlotKeepLines } from './lib/remote-gate-warm-slot.mts'
@@ -705,6 +706,7 @@ export function buildRemoteGateScript({
   layout = {},
   tscSeedNames = [],
   gateMemoEntries = [],
+  gateUnit = null,
 } = {}) {
   const repoExpr = remotePathExpr(remoteRepoDir)
   const validSha = validateSha(sha, 'sha')
@@ -759,8 +761,11 @@ export function buildRemoteGateScript({
     ...remoteGateCacheLines(),
     // Gate check memo PASSes for this tree ride in; this run's PASSes ride back on stderr (scripts/lib/remote-gate-memo.mts).
     ...remoteGateMemoSeedLines(gateMemoEntries),
+    // A role-dispatched gate shadows the gate unit cache: signed PASSes ride in, this run's ride back (remote-gate-memo.mts).
+    ...(gateUnit?.seedLines ?? []),
     ...remoteGateRunLines(gateCmd),
     ...remoteGateMemoPullLines(),
+    ...(gateUnit?.pullLines ?? []),
     ...remoteSeedPullBackLines(),
   )
   return lines.join('\n')
@@ -1040,6 +1045,7 @@ async function runRemoteGateOverMux({
   forceFullGate = false,
   sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS,
   nodeName,
+  gateRole = null,
   env = process.env,
   stdout = process.stdout,
   stderr = process.stderr,
@@ -1140,6 +1146,8 @@ async function runRemoteGateOverMux({
     // Only the typechecking role consults / records the check memo (scripts/lib/gate-check-memo.sh).
     const memoShipped = gateCmdTypechecks(gateCmd) ? remoteGateMemoEntries(repoDir, targetSha, env) : []
     stderr?.write?.(`[pool-scheduler] remote gate check memo: shipped=${memoShipped.length}\n`)
+    const say = (l) => stderr?.write?.(`[pool-scheduler] ${l}\n`)
+    const gateUnit = gateRole === null ? null : openRemoteGateUnit({ role: gateRole, runId, repoDir, env, log: say })
     if (listed) {
       const why = String(listed.stderr || listed.error || `exit ${listed.code}`).trim()
       if (listed.code !== 0) return noVerdict('shard_files_scp_failed', why)
@@ -1161,12 +1169,14 @@ async function runRemoteGateOverMux({
       layout: target.layout,
       tscSeedNames: seeds.shipped,
       gateMemoEntries: memoShipped,
+      gateUnit,
     })
     let tscOut = false
     let cleanupFailed = false
     const memoPulled = { installed: 0, rejected: [] }
     const onStderrLine = (line) => {
       if (line.startsWith(REMOTE_WORKTREE_CLEANUP_FAILED)) cleanupFailed = true
+      if (gateUnit?.take(line)) return true
       const memo = takeRemoteGateMemoLine(line, env)
       if (memo === 'installed') memoPulled.installed++
       else if (memo !== null) memoPulled.rejected.push(memo)
@@ -1195,6 +1205,7 @@ async function runRemoteGateOverMux({
     }
     const memoWhy = memoPulled.rejected.length ? ` rejected=[${memoPulled.rejected}]` : ''
     stderr?.write?.(`[pool-scheduler] remote gate check memo: pulled=${memoPulled.installed}${memoWhy}\n`)
+    if (gateUnit) say(gateUnit.summary())
     if (!ceilingVerdict && tscOut && runRes.code === 0 && !cleanupFailed) {
       cleanRemoteTmp = true
       const seeds = await pullBackTscSeed(seedIo, targetSha, baseRef)
@@ -1500,8 +1511,9 @@ export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs gc [--node-name <name>] [--dry-run] [--json]
   node scripts/pool-scheduler.mjs remote-gate --host <host> [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--sha <sha>] [--base-sha <sha>] [--base-ref <ref>] [--gate-cmd <cmd>] [--full]
-      [--shard-files-from <file>] [--node-name <name>] [--json]
+      [--shard-files-from <file>] [--node-name <name>] [--gate-role pre-enqueue|speculative|merge|sweep] [--json]
       (--shard-files-from: scp the test list into the remote temp dir; the gate runs --shard 1/1 over it)
+      (--gate-role: dispatch-ledger the run and shadow the gate unit cache: KOVO_GATE_UNIT_CACHE=shadow, seed + pull)
   node scripts/pool-scheduler.mjs remote-exec --host <host> (--cmd <cmd> | --cmd-file <file>) [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--base-ref <ref>] [--extra-ref <ref>]... [--attach <file>]... [--job-name <name>] [--job-kind <kind>]
       [--node-name <name>] [--json]
@@ -1590,6 +1602,11 @@ export function parseCliArgs(argv) {
     else if (flag === '--job-name') opts.jobName = take()
     else if (flag === '--job-kind') opts.jobKind = take()
     else if (flag === '--node-name') opts.nodeName = take()
+    else if (flag === '--gate-role') {
+      const v = take()
+      if (!isGateUnitRole(v)) throw new PoolConfigError(`--gate-role must be pre-enqueue|speculative|merge|sweep (got "${v}")`)
+      opts.gateRole = v
+    }
     else if (flag === '--exclude-node') opts.excludeNode = take()
     else if (flag === '--require-cap') opts.requiredCap = assertNodeCapability(take(), PoolConfigError)
     else if (flag === '--min-headroom') {
@@ -1612,6 +1629,7 @@ export function parseCliArgs(argv) {
   }
   if (opts.minHeadroom !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--min-headroom applies to pick only')
   if (opts.priority !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--priority applies to pick only')
+  if (opts.gateRole !== undefined && opts.cmd !== 'remote-gate') throw new PoolConfigError('--gate-role applies to remote-gate only')
   if (opts.cmd === 'pick') {
     if (!opts.job) throw new PoolConfigError('pick requires --job <kind>')
     resolveProfile(opts.job)
@@ -1822,6 +1840,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       forceFullGate: opts.forceFullGate,
       sshTimeoutMs: opts.sshTimeoutMs,
       nodeName: opts.nodeName,
+      gateRole: opts.gateRole ?? null,
       stdout: opts.json ? stderr : stdout,
       stderr,
       deps: { signalTarget: process },
