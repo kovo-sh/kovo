@@ -255,7 +255,7 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
       BASELINE,
       CONTROL,
       UNAUTH,
-      `const guest = (await kovo.http('anonymous', kovo.args.base + '/guest')).json().token`,
+      `const guest = (await (await kovo.http('anonymous', kovo.args.base + '/guest')).json()).token`,
       probeWith('guest'),
     ].join('\n')
     const out = await prove(s, 'clean', 'unverified_signature')

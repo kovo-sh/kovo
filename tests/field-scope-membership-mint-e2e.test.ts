@@ -104,7 +104,7 @@ describe('field_scope_rls membership mode settles through the real host + untouc
       const c = [kovo.mint.canary({ kind: 'owner' }), kovo.mint.canary({ kind: 'owner' })]
       const ids = []
       for (const notes of c)
-        ids.push(String((await owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } })).json().id))
+        ids.push(String((await (await owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } })).json()).id))
       kovo.bind({ params: { objectIds: ids } })
       for (const u of [owner, peer]) await u.fetch('/fixture-a/docs')
       const d = c.map(permutes => kovo.mint.membershipDecoy({ permutes }))

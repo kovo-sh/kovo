@@ -21,6 +21,7 @@ import {
   CONNECTION_SPECIFIC,
   connectionNominated,
   H2_FORBIDDEN,
+  h2RequestFieldAllowed,
   HOP_BY_HOP_HEADERS,
   PROFILE_FORBIDDEN,
   REPLAY_REWRITTEN,
@@ -70,9 +71,11 @@ describe('connection-header table + projections', () => {
         assert.equal(set.has(h), false, h)
       }
     }
-    // A browser-shaped profile may declare `TE: trailers`; HTTP/2 still drops it per send.
+    // A browser-shaped profile may declare `TE: trailers`; HTTP/2 admits only that value (RFC 9113 §8.2.2).
     assert.equal(PROFILE_FORBIDDEN.has('te'), false)
     assert.equal(H2_FORBIDDEN.has('te'), true)
+    assert.equal(h2RequestFieldAllowed('te', 'trailers'), true)
+    assert.equal(h2RequestFieldAllowed('te', 'gzip'), false)
     // Negotiation metadata is end-to-end: no strip projection drops it.
     for (const set of Object.values(PROJECTIONS)) assert.equal(set.has('accept-encoding'), false)
   })
@@ -114,6 +117,8 @@ describe('h2Headers strips connection-specific and nominated fields', () => {
       ':scheme': 'https',
       ':authority': 't.test',
       ':path': '/a?b=1',
+      // `te: trailers` is the one connection-specific field HTTP/2 admits (RFC 9113 §8.2.2).
+      te: 'trailers',
       accept: 'application/json',
       'accept-encoding': 'gzip',
     })

@@ -14,6 +14,7 @@ import { describe, test } from 'node:test'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import { armRequestDocumentOf } from '../src/server/verify/inline/arm-request-document.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
@@ -112,7 +113,17 @@ describe('arm request document frames forms by Content-Type', () => {
 describe('kovo.fetchPageBundles extracts assets without regex scanning', () => {
   async function bundleUrlsOf(html: string): Promise<readonly string[]> {
     const get = async (_persona: unknown, url: unknown) =>
-      url === '/page' ? { status: 200, body: html } : { status: 200, body: '' }
+      frameProveHttpResponse(
+        {
+          status: 200,
+          origin: 'https://app.test',
+          pathAndQuery: String(url),
+          responseHeaders: {},
+          exchangeId: 'gx-1',
+        },
+        url === '/page' ? html : '',
+        t => t,
+      )
     const result = await kovoFetchPageBundles(get, null)('alice', '/page', { maxBundles: 0 })
     return result.bundleUrls
   }

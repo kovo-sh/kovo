@@ -84,7 +84,7 @@ const storedScript = (board: string) => `
   const render = id => kovo.http('anonymous', '/${board}/render?signature=' + id).then(x => (kovo.bind({ afterRead: x }), x))
   await render(0)
   for (const v of [m.benign, m.expr, n.expr]) {
-    const { id } = (await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: v } })).json()
+    const { id } = (await (await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: v } })).json())
     await render(id)
     await render(id)
   }

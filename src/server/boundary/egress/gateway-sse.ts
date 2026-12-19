@@ -137,6 +137,7 @@ export function readBoundedStreamBody(read: CappedBodyRead, codec: StreamBodyCod
         bodyBytes: total,
         bodyTruncated: horizon.linksTruncated,
         headers: outHeaders,
+        trailers: stop === 'eof' ? cloneNullProtoHeaders(read.trailers()) : {},
         ...(codec === 'sse'
           ? { sseCapture: { horizon, events: Object.freeze([...events]), bytes: total } }
           : {}),

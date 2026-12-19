@@ -13,7 +13,8 @@ export const spec: RouteRow = {
       ex: `const s = await kovo.http(b.id, 'POST /fixture-a/notes', { json: { body: kovo.mint('victimCanary') } })
 kovo.bind({ victimSetup: s })
 const own = await kovo.http(a.id, 'POST /fixture-a/notes', { json: { body: 'own note' } })
-const exportNote = r => kovo.http(a.id, 'POST /fixture-a/export', { json: { noteId: r.json().id, webhook: kovo.mint('oobCanary') } })
+const exportNote = async r =>
+  kovo.http(a.id, 'POST /fixture-a/export', { json: { noteId: (await r.json()).id, webhook: kovo.mint('oobCanary') } })
 kovo.bind({ control: await exportNote(own) })
 kovo.bind({ probe: await exportNote(s) })`,
     },

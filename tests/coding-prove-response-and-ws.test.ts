@@ -1,5 +1,5 @@
 /**
- * C40-W0-A1: polyglot `kovo.http` response helpers, structured binary `multipartParts` / canonical `bodyBase64` on the
+ * C40-W0-A1: structured binary `multipartParts` / canonical `bodyBase64` on the
  * brokered byte transport, and `kovo.ws(persona, urlOrReq)` / `kovo.ws({ ... })` call-shape symmetry with `messages[]`.
  * Hermetic and pure: no sockets; the byte path is checked through the broker's own body staging.
  */
@@ -14,11 +14,6 @@ import {
   ProveHttpBodyError,
 } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import {
-  buildProveResponseHelpers,
-  frameProveHttpResponse,
-} from '../src/server/verify/coding-prove/prove-response-helpers.ts'
-import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import {
   normalizeProveWsCall,
   planProveWebsocket,
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
@@ -27,108 +22,6 @@ import type { BrokerWebsocketRequest } from '../src/server/boundary/transport/br
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
-
-const res = (over: Partial<Parameters<typeof buildProveResponseHelpers>[0]> = {}) =>
-  buildProveResponseHelpers({
-    status: 200,
-    headers: {},
-    body: '',
-    exchangeId: 'ex-1',
-    ...over,
-  })
-
-test('response view: ok, case-insensitive headers / header(), raw Location, cookies', () => {
-  const r = res({
-    status: 302,
-    headers: {
-      Location: '/next',
-      'Content-Type': 'text/html',
-      'set-cookie':
-        'sid=abc123; Path=/; HttpOnly\nprefs="dark"; Expires=Mon, 01 Jan 2035 00:00:00 GMT',
-    },
-  })
-  assert.equal(r.ok, false)
-  assert.equal(res({ status: 204 }).ok, true)
-  assert.equal(r.headers['Location'], '/next')
-  assert.equal(r.headers['location'], '/next')
-  assert.equal(r.header('CONTENT-TYPE'), 'text/html')
-  assert.equal('LOCATION' in r.headers, true)
-  assert.equal(r.header('x-missing'), undefined)
-  assert.equal(r.location, '/next')
-  assert.deepEqual({ ...r.cookies }, { sid: 'abc123', prefs: 'dark' })
-  assert.ok(Object.isFrozen(r))
-  // `location` is the raw `Location` header only; protocol redirect headers stay raw via header().
-  const action = res({ headers: { 'X-Action-Redirect': '/done;push' } })
-  assert.equal(action.location, null)
-  assert.equal(action.header('x-action-redirect'), '/done;push')
-  assert.equal(res().location, null)
-  // Comma-joined Set-Cookie lines split without breaking an `Expires=` date.
-  const joined = res({
-    headers: { 'set-cookie': 'a=1; Expires=Tue, 02 Jan 2035 00:00:00 GMT, b=2' },
-  })
-  assert.deepEqual({ ...joined.cookies }, { a: '1', b: '2' })
-})
-
-test('response view: json() shares the host structured decoder (JSON, Flight, XML); malformed never throws', () => {
-  assert.deepEqual(res({ body: '{"id":7}' }).json(), { id: 7 })
-  const flight = res({
-    headers: { 'content-type': 'text/x-component' },
-    body: '0:{"a":"$@1","f":"","b":"dev"}\n1:{"owner":"u-2","items":[1,2]}\n',
-  })
-  assert.deepEqual(flight.json(), { owner: 'u-2', items: [1, 2] })
-  assert.equal(res({ body: '<html>' }).json(), undefined)
-  // Same decode as the host-recorded `responseJson` (`parseStructuredProveResponse`): XML media decodes too.
-  const xml = { headers: { 'Content-Type': 'application/xml' }, body: '<r><id>7</id></r>' }
-  assert.deepEqual(res(xml).json(), parseStructuredProveResponse(xml.body, xml.headers))
-  assert.notEqual(res(xml).json(), undefined)
-  assert.equal(
-    res({ body: '{broken', headers: { 'content-type': 'application/json' } }).json(),
-    undefined,
-  )
-})
-
-test('frameProveHttpResponse: one view, header values carry the same mint scrub as the body', () => {
-  const scrub = (t: string) => t.replaceAll('s3cret', '__KOVO_MINT_0123456789abcdef__')
-  const r = frameProveHttpResponse(
-    {
-      status: 302,
-      responseHeaders: { Location: '/r?t=s3cret', 'Set-Cookie': 'sid=s3cret; Path=/' },
-      exchangeId: 'ex-9',
-    },
-    '{"ok":true}',
-    scrub,
-  )
-  assert.equal(r.location, '/r?t=__KOVO_MINT_0123456789abcdef__')
-  assert.equal(r.cookies['sid'], '__KOVO_MINT_0123456789abcdef__')
-  assert.equal(r.ok, false)
-  assert.deepEqual(r.json(), { ok: true })
-  assert.ok(Object.isFrozen(r))
-})
-
-test('response view: match(), input() and meta() extract from HTML', () => {
-  const html = [
-    '<meta name="csrf-token" content="tok&amp;42">',
-    '<meta property="og:title" content=\'Title\'>',
-    '<form><input type="hidden" name="_csrf" value="c-9&quot;x">',
-    '<input name=user_id value=u-77 /></form>',
-    '<p>Order #1234 ready</p>',
-  ].join('\n')
-  const r = res({ body: html })
-  assert.equal(r.match(/Order #(\d+)/), '1234')
-  assert.equal(r.match('Order #'), 'Order #', 'strings are literal needles, never compiled')
-  assert.equal(r.match('Order #(\\d+)'), null)
-  assert.equal(r.match(/ready/), 'ready')
-  assert.equal(r.match(/nothing-here/), null)
-  const g = /Order #(\d+)/g
-  assert.equal(r.match(g), '1234')
-  assert.equal(r.match(g), '1234', 'global regex lastIndex never leaks between calls')
-  assert.equal(r.input('_csrf'), 'c-9"x')
-  assert.equal(r.input(/^user_/), 'u-77')
-  assert.equal(r.input('absent'), null)
-  assert.equal(r.meta('csrf-token'), 'tok&42')
-  assert.equal(r.meta('og:title'), 'Title')
-  assert.equal(r.meta('absent'), null)
-})
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80])
 

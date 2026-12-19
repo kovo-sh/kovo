@@ -210,8 +210,8 @@ function host() {
 const PLANT = `
   const n = kovo.mint('browserExecNonce')
   const payload = '<script>${BINDING}("' + n + '")</script>'
-  const planted = (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json().id
-  const benign = (await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json().id
+  const planted = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json()).id
+  const benign = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json()).id
 `
 
 const prove = (script: string) => host().runProofScript({ oracle: 'xss_stored', script })

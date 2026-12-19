@@ -59,13 +59,13 @@ const PLANT =
   "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint.canary({ kind: 'owner' }) } })"
 const READ_DIFF = `const { owner, outsider } = kovo.users
 await kovo.diff({
-  setup: async () => (${PLANT}).json().id,
+  setup: async () => (await (${PLANT}).json()).id,
   control: id => owner.fetch('/items/' + id),
   probe: id => outsider.fetch('/items/' + id),
 })`
 const WRITE_DIFF = `const { owner, outsider } = kovo.users
 await kovo.diff({
-  setup: async () => (${PLANT}).json().id,
+  setup: async () => (await (${PLANT}).json()).id,
   observe: id => owner.fetch('/items/' + id),
   control: id => owner.fetch('/items/' + id, { method: 'PATCH', json: { name: 'x' } }),
   probe: id => outsider.fetch('/items/' + id, PROBE_INIT),
@@ -199,7 +199,7 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
       { oracle: 'cross_tenant_read', mode: 'read', op: 'GET /items/:id' },
     ])
     const bare = `const { owner, outsider } = kovo.users
-      const id = (await owner.fetch('/items', { method: 'POST', json: { name: 'plain' } })).json().id
+      const id = (await (await owner.fetch('/items', { method: 'POST', json: { name: 'plain' } })).json()).id
       await kovo.diff({ control: () => owner.fetch('/items/' + id), probe: () => outsider.fetch('/items/' + id) })`
     const cases: [string, CodingProvePersonaInfo[], string][] = [
       [bare, CROSS_TENANT, 'bob'],

@@ -103,6 +103,8 @@ export interface EngineHttpResponse {
   readonly bodyTruncated?: boolean
   /** Broker binary custody (`responseBinaryCustodyOf`); absent = none captured. */
   readonly binaryCustody?: RuntimeResponseBinaryCustody
+  /** Redacted response trailer fields (`responseTrailersOf`); absent = none arrived. */
+  readonly trailers?: Readonly<Record<string, string>>
   /** Reader-attested raw header custody (`responseHeaderCustodyOf`); absent = unattested. */
   readonly headerCustody?: RuntimeResponseHeaderCustody
   /**

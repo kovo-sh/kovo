@@ -22,7 +22,7 @@ import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../../kern
 import { TENANCY_MUT_CANARY_RE } from '../../inline/live-tenancy-baseline-helpers.ts'
 import { buildPersonaDirectory, HOST_MARKER_RE } from './host-persona-directory.ts'
 import { parseJsonSafe } from '../../adjudicator/v11-claim-adjudicator.ts'
-import { carriesBodyTruncatedMark } from '../prove-response-helpers.ts'
+import { carriesBodyTruncatedMark } from '../prove-web-response.ts'
 
 export type { HostCanaryMintRecord, IntraTenantRolePremise }
 export { registerBaselineIdsFromExchange } from '../../inline/live-tenancy-baseline-helpers.ts'

@@ -383,7 +383,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     {
       const fresh = await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: {} })
       kovo.bind({ freshState: fresh })
-      const code = fresh.json().code
+      const code = (await fresh.json()).code
       kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + code) })
       const send = async () => kovo.bind({ ${role}: [await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code } })] })
       ${role === 'parallel' ? 'await Promise.all([send(), send(), send()])' : 'for (let i = 0; i < 3; i++) await send()'}
@@ -429,7 +429,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     {
       const fresh = await kovo.http('member', kovo.args.base + '/invites', { method: 'POST', json: {} })
       kovo.bind({ freshState: fresh })
-      const own = fresh.json().token
+      const own = (await fresh.json()).token
       ${role === 'serial' ? 'spent = own' : ''}
       const invite = ${reuseSpent ? 'spent' : 'own'}
       const url = kovo.args.base + '/register'
@@ -467,7 +467,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     const s = `
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
-      const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
+      const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
       const valid = { displayName: 'ctl-name-1', csrf: token }
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', json: valid }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })

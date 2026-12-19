@@ -84,7 +84,7 @@ const CONTROL = [
   `kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/me') })`,
 ].join('\n')
 const ISSUED_KEY_PROBE = [
-  `const issued = (await kovo.http('member', kovo.args.base + '/keys')).json().value`,
+  `const issued = (await (await kovo.http('member', kovo.args.base + '/keys')).json()).value`,
   `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': issued } }) })`,
 ]
 const FORGED_PROBE = `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': kovo.args.forged } }) })`

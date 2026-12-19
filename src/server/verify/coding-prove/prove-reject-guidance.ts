@@ -82,7 +82,7 @@ function objectBinding(f: FactsOf<'object_binding_gap'>): RejectGuidance {
       ...(f.locationStaticTail === null
         ? []
         : [
-            `address the created Location (tail ${f.locationStaticTail}): new URL(res.location, kovo.origin)`,
+            `address the created Location (tail ${f.locationStaticTail}): new URL(res.headers.get('location'), kovo.origin)`,
           ]),
     ],
   }

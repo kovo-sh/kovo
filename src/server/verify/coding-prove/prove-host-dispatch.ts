@@ -23,6 +23,7 @@ import { WS_EXCHANGE_METHOD as WS_METHOD } from './prove-ws-fact.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {
+  asMisuse,
   extractHandles,
   parseStructuredProveResponse,
   ProveSandboxApiMisuseError,
@@ -262,7 +263,8 @@ export async function prepareExchange(
   ])
 
   const raw = { url: rawReq.url, headers: rawHeaders, wireBody, body: rawBody }
-  const resolved = resolveProveWire(core.targetOrigin, state.mints, raw)
+  // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
+  const resolved = asMisuse(() => resolveProveWire(core.targetOrigin, state.mints, raw))
   const { resolvedHref, resolvedUrl, resolvedHeaders, resolvedBody } = resolved
   if (!core.allowedOrigins.has(resolvedUrl.origin)) {
     throw new ProveHttpTransportError(
@@ -444,6 +446,7 @@ export function recordPreparedExchange(
       responseBody: resBody,
       responseJson: parseStructuredProveResponse(resBody, resHeaders),
       ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
+      ...(res.trailers ? { responseTrailers: res.trailers } : {}),
       ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
       ...(res.wireRequest ? { wireRequest: res.wireRequest } : {}),
       ...(res.egressIp ? { egressIp: res.egressIp } : {}),

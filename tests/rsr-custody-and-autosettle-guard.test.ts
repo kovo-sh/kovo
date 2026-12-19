@@ -313,7 +313,7 @@ const PLANT =
   "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint.canary({ kind: 'owner' }) } })"
 const READ_DIFF = `const { owner, outsider } = kovo.users
 await kovo.diff({
-  setup: async () => (${PLANT}).json().id,
+  setup: async () => (await (${PLANT}).json()).id,
   control: id => owner.fetch('/items/' + id),
   probe: id => outsider.fetch('/items/' + id),
 })`

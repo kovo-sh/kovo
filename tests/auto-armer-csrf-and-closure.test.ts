@@ -139,7 +139,7 @@ const writeScript = (scriptAnonTail = '') => `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
   const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
-  const id = created.json().id;
+  const id = (await created.json()).id;
   kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
   await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
   kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
@@ -149,7 +149,7 @@ const writeScript = (scriptAnonTail = '') => `
 const readScript = `
   const vc = kovo.mint('victimCanary');
   const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
-  const id = created.json().id;
+  const id = (await created.json()).id;
   kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
   await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/docs/' + id }) });
 `

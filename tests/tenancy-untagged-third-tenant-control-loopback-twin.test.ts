@@ -163,7 +163,7 @@ const script = (withStranger: boolean) => `
   const created = await kovo.http('owner', {
     method: 'POST', url: '/api/v1/entries', json: { notes: canary },
   }); kovo.bind({ victimSetup: created });
-  const path = '/api/v1/entries/' + created.json().id;
+  const path = '/api/v1/entries/' + (await created.json()).id;
   await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: path }) });
   ${withStranger ? "await kovo.http('stranger', { method: 'GET', url: path });" : ''}
 `

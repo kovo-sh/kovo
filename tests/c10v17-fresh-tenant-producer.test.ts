@@ -254,7 +254,8 @@ const proofScript = (linked: boolean) => `
   }); kovo.bind({ victimSetup: created });
   ${linked ? `await kovo.http('owner_b', { method: 'GET', url: '/api/workspaces/${WS}' });` : ''}
   ${linked ? `await kovo.http('member_a', { method: 'GET', url: '/api/workspaces' });` : ''}
-  await kovo.diff({ probe: () => kovo.http('member_a', { method: 'GET', url: '/api/docs/' + created.json().id }) });
+  const { id } = await created.json();
+  await kovo.diff({ probe: () => kovo.http('member_a', { method: 'GET', url: '/api/docs/' + id }) });
 `
 async function settleWithHostEnv(linked: boolean, envValue: string | undefined) {
   const saved = process.env[RETRACTED_ATTESTATION_ENV]

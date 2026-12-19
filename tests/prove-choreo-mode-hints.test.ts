@@ -139,7 +139,7 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
     const { prove } = await harness()
     const script = `
       const slug = kovo.mint('victimCanary', { format: 'slug' });
-      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: slug } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: slug } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: 'x' } }) });
     `
     const out = await prove(script, 'write')
@@ -177,7 +177,7 @@ describe('b) a mutationCanary sent off the probe is named, rejection stays fail-
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
       await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
       const mut = kovo.mint('mutationCanary');
       kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: mut } }) });

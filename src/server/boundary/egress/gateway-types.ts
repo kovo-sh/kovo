@@ -90,6 +90,8 @@ export interface EgressRawHttp1Response<TTls = unknown> extends ResponseWireCust
   body: string
   bodyBytes: number
   bodyTruncated: boolean
+  /** Trailer fields of a read body (`CappedResponseBody.trailers`); absent on a bodyless (HEAD / no-read) settle. */
+  trailers?: IncomingHttpHeaders
   /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
   sseCapture?: SseCaptureSummary
   tls?: TTls
@@ -110,6 +112,8 @@ export interface EgressHttp2Response extends ResponseWireCustody {
   body: string
   bodyBytes: number
   bodyTruncated: boolean
+  /** Trailer fields of a wholly read stream (the trailing HEADERS frame); `{}` when none arrived. */
+  trailers: Record<string, string>
   pinnedAddress: string
   egressIp?: string
   durationMs: number

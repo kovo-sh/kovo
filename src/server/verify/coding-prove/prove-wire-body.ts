@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
-import { isUint8Array } from 'node:util/types'
+import { isAnyArrayBuffer } from 'node:util/types'
 
 import type { BinaryCarrierProjection } from '../../protocol/request-body-encoder.ts'
 import {
@@ -22,6 +22,7 @@ import {
   buildMultipartParts,
   canonicalBodyBase64,
   decodeBodyBase64,
+  ProveHttpBodyError,
   wireTextOfBytes,
   type ProveMultipartWirePart,
 } from './prove-http-body.ts'
@@ -62,14 +63,19 @@ export function binaryCarrierBodyOf(
       }
     return { kind: 'text', text: wireTextOfBytes(decodeBodyBase64(raw['bodyBase64'])), ...octet }
   }
-  const view = raw['body']
-  if (!isUint8Array(view)) return undefined
-  const bytes = Buffer.from(view.buffer, view.byteOffset, view.byteLength)
+  const bytes = bodyBytesOf(raw['body'])
+  if (bytes === undefined) return undefined
   // An empty in-memory byte `body` stays an empty text body on every transport.
   if (byteBodies && bytes.byteLength > 0) {
     return { kind: 'wire', wire: { bodyBase64: bytes.toString('base64') }, ...octet }
   }
   return { kind: 'text', text: wireTextOfBytes(bytes), ...octet }
+}
+
+/** The bytes of a Fetch `BodyInit` byte carrier (`ArrayBuffer` or any `ArrayBufferView`), else `undefined`. */
+function bodyBytesOf(body: unknown): Buffer | undefined {
+  if (ArrayBuffer.isView(body)) return Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+  return isAnyArrayBuffer(body) ? Buffer.from(body) : undefined
 }
 
 /** The structured wire body a request carries, if any. */
@@ -105,10 +111,20 @@ function mapEncodedBytes(base64: string, fn: (text: string) => string): string {
   const text = bytes.toString(utf8 ? 'utf8' : 'latin1')
   const mapped = fn(text)
   if (mapped === text) return base64
-  // Replacing a handle in arbitrary binary bytes cannot preserve the caller's byte encoding.
-  if (!utf8) wireTextOfBytes(bytes)
-  return Buffer.from(mapped, 'utf8').toString('base64')
+  if (utf8) return Buffer.from(mapped, 'utf8').toString('base64')
+  // Non-UTF-8 bytes are mapped in Latin-1 space (one char per byte): every byte outside a substituted span stays
+  // exact, and a substitution must keep the byte length (offset tables, CRCs and length fields stay valid).
+  if (mapped.length !== text.length || !isLatin1(mapped))
+    throw new ProveHttpBodyError(
+      'binary_substitution_length_mismatch',
+      `a mint handle substituted inside a binary (non-UTF-8) body changes its byte length (${text.length} -> ` +
+        `${Buffer.byteLength(mapped, 'utf8')} bytes); send the handle in a UTF-8 text field or part instead`,
+    )
+  return Buffer.from(mapped, 'latin1').toString('base64')
 }
+
+/** Every char is one Latin-1 byte (the byte-exact round-trip domain of a binary body). */
+const isLatin1 = (text: string): boolean => Buffer.from(text, 'latin1').toString('latin1') === text
 
 /** The bounded decoded carrier used only for host-side handle custody, never for the public transcript. */
 export function proveWireBodyHandleCarrier(body: ProveWireBody): string {

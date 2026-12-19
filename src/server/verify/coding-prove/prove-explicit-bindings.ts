@@ -40,7 +40,6 @@ import {
   SINGLE_SLOTS,
 } from './prove-explicit-binding-keys.ts'
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
-import { htmlIdAttributeFacts, isIdToken } from './prove-adopt-html-facts.ts'
 import { jsonPointerMissFacts, maskedPreviewFacts, textSpanValue } from './prove-adopt-text-span.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -490,12 +489,7 @@ function unusableResponseFacts(
 ): string {
   const body = ex.responseBody
   const head = `status=${ex.status} content-type=${responseContentType(ex)} body=${body.length} chars`
-  const { href, action, value } = htmlIdAttributeFacts(body)
-  const htmlFacts =
-    href || action || value
-      ? ` html-id-attributes: href=${href} action=${action} value=${value} (adopt one: ${TEXT_SPAN_ADOPT_HINT})`
-      : ''
-  const tail = `${locationFacts(ex)}${htmlFacts}`
+  const tail = locationFacts(ex)
   return body.length === 0
     ? `${head}${tail}`
     : `${head}${maskedPreviewFacts(body, maskMinted, focusOffset)}${tail}`
@@ -528,9 +522,9 @@ function locationFacts(ex: RecordedProveExchange): string {
   return present ? ' location=present (not a same-origin created Location)' : ' location=none'
 }
 
-/** A created-`Location` segment shaped like an id: a decimal / UUID token, or any token carrying a digit (prefixed, hex). */
+/** A created-`Location` segment shaped like an id: any token carrying a digit (decimal, UUID, prefixed, hex). */
 // @syntactic-regex: wire-grammar — RFC 3986 path segment containing an ASCII digit.
-const isIdShapedSegment = (s: string): boolean => isIdToken(s) || /\d/.test(s)
+const isIdShapedSegment = (s: string): boolean => /\d/.test(s)
 
 /**
  * Whether a created `Location` names an id-shaped path segment (a `/lists/` listing redirect names none; a query-only

@@ -135,7 +135,7 @@ describe('kovo.sync: host-synchronized heterogeneous and homogeneous barriers', 
           () => kovo.http({ persona: 'alice', method: 'POST', url: '/het/redeem', json: { op: 'redeem' } }).then(x => (kovo.bind({ parallel: [x] }), x)),
           () => kovo.http({ persona: 'alice', method: 'PATCH', url: '/het/limit', json: { op: 'limit' } }).then(x => (kovo.bind({ parallel: [x] }), x)),
         ])
-        const ja = a.json(), jb = b.json()
+        const ja = (await a.json()), jb = (await b.json())
         return [a.status, b.status, ja.path, jb.path, ja.body, jb.together]`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -156,7 +156,7 @@ describe('kovo.sync: host-synchronized heterogeneous and homogeneous barriers', 
       timeoutMs: 4_000,
       script: `
         const rs = await kovo.sync(Array.from({ length: 3 }, () => () => kovo.http('alice', '/clone/redeem', { method: 'POST', json: { c: 1 } })))
-        return rs.map(r => r.status + ':' + r.json().together)`,
+        return Promise.all(rs.map(async r => r.status + ':' + (await r.json()).together))`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.deepEqual(out.returnValue, ['200:3', '200:3', '200:3'])

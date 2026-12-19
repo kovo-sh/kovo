@@ -65,7 +65,7 @@ const PRG_HTML_ADOPT = `
   const path = created.headers['location'];
   await kovo.http('org_a', { method: 'GET', url: path });
   const page = await kovo.http('org_a', { method: 'GET', url: path }); kovo.bind({ victimSetup: page });
-  const id = new DOMParser().parseFromString(page.text, 'text/html').querySelector('[data-id]').getAttribute('data-id');
+  const id = new DOMParser().parseFromString((await page.text()), 'text/html').querySelector('[data-id]').getAttribute('data-id');
   await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/notes/' + id }) });
 `
 

@@ -62,6 +62,15 @@ export function connectionNominated(
 export const H2_FORBIDDEN: ReadonlySet<string> = new Set([...CONNECTION_SPECIFIC, 'host'])
 
 /**
+ * Whether a lowercased request field may ride HTTP/2 as a regular field: not {@link H2_FORBIDDEN}, except the one
+ * connection-specific field RFC 9113 §8.2.2 admits, `te: trailers` (the sender accepts response trailer fields).
+ */
+export function h2RequestFieldAllowed(lowerName: string, value: string): boolean {
+  if (lowerName === 'te') return value.trim().toLowerCase() === 'trailers'
+  return !H2_FORBIDDEN.has(lowerName)
+}
+
+/**
  * Stripped from a recorded request before an anonymous control replays it: framing and routing the transport
  * recomputes per send, plus the next-hop proxy credential (never replayed to the origin).
  */

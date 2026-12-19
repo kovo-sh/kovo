@@ -75,7 +75,7 @@ describe('c82 proof-chain sandbox calls', () => {
       const h = kovo.bindFromHop(issued, '/token')
       console.log('handleShape', /^__KOVO_MINT_[a-f0-9]{16}__$/.test(h))
       console.log('again', kovo.bindFromHop(issued, 'token') === h)
-      console.log('issued body', issued.body)
+      console.log('issued body', (await issued.text()))
       const redeem = await kovo.http('alice', '/redeem', { method: 'POST', json: { token: h } })
       const hop = kovo.hop(redeem)
       console.log('hop1', hop.step + ':' + hop.edges)

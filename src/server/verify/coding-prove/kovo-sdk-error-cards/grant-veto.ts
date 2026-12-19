@@ -20,7 +20,7 @@ const created = await owner.fetch('/fixture-a/items', {
   json: { name: kovo.mint('victimCanary') },
 })
 kovo.bind({ victimSetup: created })
-const url = new URL(created.location ?? '/fixture-a/items/latest', kovo.origin).pathname
+const url = new URL(created.headers.get('location') ?? '/fixture-a/items/latest', kovo.origin).pathname
 // The host sends the anonymous control of the probe itself: never hand-code one.
 await kovo.diff({ probe: () => outsider.fetch(url) })
 `,

@@ -39,6 +39,7 @@ import type {
 import type { PageBundleArchive } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import {
   openPageBundleArchive,
   SHARED_BUNDLES_INDEX_FILE,
@@ -278,7 +279,20 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
     )
 
     // `kovo.fetchPageBundles` over the same archive lands the entry bundle in the SAME content-addressed file.
-    const get = async (_persona: unknown, url: unknown) => exchangeFor(String(url))
+    const get = async (_persona: unknown, url: unknown) => {
+      const ex = exchangeFor(String(url))
+      return frameProveHttpResponse(
+        {
+          status: ex.status,
+          origin: ex.origin,
+          pathAndQuery: ex.pathAndQuery,
+          responseHeaders: ex.respHeaders,
+          exchangeId: `gx-${ex.pathAndQuery}`,
+        },
+        ex.body,
+        t => t,
+      )
+    }
     const fetched = await kovoFetchPageBundles(get, archive)('owner', '/dash')
     const entryViaFetch = fetched.bundleFiles.find(f => f.url === '/assets/entry.js')
     assert.equal(

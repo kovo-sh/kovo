@@ -340,8 +340,8 @@ const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xf
 
 const DELETE_SCRIPT = (premise: boolean) => `
   ${premise ? "const canary = kovo.mint('victimCanary');" : "const canary = 'plain-label';"}
-  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/files',
-    multipart: [{ name: 'label', value: canary }] }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/files',
+    multipart: [{ name: 'label', value: canary }] }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
   kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/files/' + created.id }) });
   await kovo.diff({ probe: () => kovo.http('org_b', { method: 'POST', url: '/api/files/' + created.id + '/delete',
     multipart: [{ name: 'label', value: canary },
@@ -406,7 +406,7 @@ describe('C93 W0-D pre-probe arms over the production seam (loopback)', () => {
     const { app, rt } = await harness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
       await kovo.diff({ probe: () => kovo.http('org_a2', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const vuln = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
@@ -436,7 +436,7 @@ describe('C93 W0-D pre-probe arms over the production seam (loopback)', () => {
     const script = `
       const canary = kovo.mint('victimCanary');
       const created = await kovo.http('org_a', { method: 'POST', url: '/posts', form: { title: canary } }); kovo.bind({ victimSetup: created });
-      const loc = created.header('location');
+      const loc = created.headers.get('location');
       await kovo.http('org_a', { method: 'GET', url: loc });
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: loc }) });
     `

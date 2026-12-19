@@ -189,7 +189,7 @@ describe('kovo.browser broker.denied carries reason + origin', () => {
 })
 
 describe('custom-named Set-Cookie reflections stay scrubbed in script space', () => {
-  it('a minted plaintext in a non-allowlisted cookie never reaches headers, cookies or notes', async () => {
+  it('a minted plaintext in a non-allowlisted cookie never reaches headers, getSetCookie() or notes', async () => {
     let plaintext = ''
     const host = hostWith([], body => {
       plaintext = body.replace(/^.*"note":"([^"]+)".*$/, '$1')
@@ -199,7 +199,7 @@ describe('custom-named Set-Cookie reflections stay scrubbed in script space', ()
       oracle: 'tenancy_canary',
       script: `const c = kovo.mint('victimCanary')
         const r = await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } })
-        console.log('views', [r.headers['set-cookie'], r.cookies['_postal_session'], r.header('Set-Cookie')].join('|'))`,
+        console.log('views', [r.headers['set-cookie'], r.headers.getSetCookie()[0], r.headers.get('Set-Cookie')].join('|'))`,
     })
     assert.ok(plaintext.length >= 4, 'the canary plaintext reached the wire')
     assert.ok(!JSON.stringify(out).includes(plaintext), 'plaintext never surfaces to the script')

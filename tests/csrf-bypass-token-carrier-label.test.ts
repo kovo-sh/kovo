@@ -115,7 +115,7 @@ const brief = (out: ProofScriptOutcome): string =>
 const headerTokenScript = (probeHeaders: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
-  const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
+  const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
   const ctl = { 'x-csrf-token': token, 'x-trace': 'trace-control-1' }
   kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1', note: 'a' } }) })
   kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
@@ -141,7 +141,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
 
   it('a probe presenting a token rotated to the victim after the control is valid, not mismatched (0 FP)', async t => {
     const prove = await runtimeFor(t)
-    const rotated = `(await kovo.http('victim', kovo.args.base + '/csrf-rotate')).json().token`
+    const rotated = `(await (await kovo.http('victim', kovo.args.base + '/csrf-rotate')).json()).token`
     const s = headerTokenScript(`{ 'x-csrf-token': ${rotated} }`)
     const out = await prove(s, 'clean')
     assert.equal(out.confirmed, false, `rotated-token probe must not confirm: ${brief(out)}`)
@@ -162,7 +162,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     const s = (probeForm: string) => `
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
-      const html = (await kovo.http('victim', kovo.args.base + '/form')).text
+      const html = (await (await kovo.http('victim', kovo.args.base + '/form')).text())
       const token = /value="([^"]+)"/.exec(html)[1]
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', form: { displayName: 'ctl-name-1', _csrf: token } }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
@@ -190,7 +190,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
         `
         const c = kovo.mint('mutationCanary')
         const url = kovo.args.base + '/profile'
-        const token = /value="([^"]+)"/.exec((await kovo.http('victim', kovo.args.base + '/form')).text)[1]
+        const token = /value="([^"]+)"/.exec((await (await kovo.http('victim', kovo.args.base + '/form')).text()))[1]
         kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', form: { displayName: 'ctl-name-1', _csrf: token } }) })
         kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
         kovo.bind({ beforeRead: await kovo.http('victim', url) })
@@ -264,7 +264,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     const s = `
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
-      const echoed = (await kovo.http('victim', url)).json().profile.displayName
+      const echoed = (await (await kovo.http('victim', url)).json()).profile.displayName
       const ctl = { 'x-csrf-token': '${CSRF_TOKEN}' }
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, json: { displayName: echoed }, csrf: 'omit' }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
@@ -299,8 +299,8 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
       await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }) })
       kovo.bind({ afterRead: await kovo.http('victim', url) })`
-    const anonForm = `/value="([^"]+)"/.exec((await kovo.http('anonymous', kovo.args.base + '/form')).text)[1]`
-    const inlineScript = `/token = "([^"]+)"/.exec((await kovo.http('victim', kovo.args.base + '/page')).text)[1]`
+    const anonForm = `/value="([^"]+)"/.exec((await (await kovo.http('anonymous', kovo.args.base + '/form')).text()))[1]`
+    const inlineScript = `/token = "([^"]+)"/.exec((await (await kovo.http('victim', kovo.args.base + '/page')).text()))[1]`
     const other = await prove(s(anonForm), 'vuln')
     assert.equal(other.confirmed, false, `other persona: ${brief(other)}`)
     assert.match(other.reasonCode ?? '', /missing_protocol_state_custody/, brief(other))
@@ -317,7 +317,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     const s = `
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
-      const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
+      const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' } }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
       kovo.bind({ beforeRead: await kovo.http('victim', url) })
@@ -342,7 +342,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     const s = (echo: string) => `
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
-      const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
+      const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
       const theme = ${echo}
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', json: { displayName: 'n1', theme, _csrf: token } }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
@@ -351,7 +351,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', body: JSON.stringify({ displayName: c, theme }), headers, csrf: 'omit' }) })
       kovo.bind({ afterRead: await kovo.http('victim', url) })`
     // Echoed from the written resource (visible in its readback): resource data, so `_csrf` is the sole carrier.
-    const readBack = `(await kovo.http('victim', url)).json().profile.theme`
+    const readBack = `(await (await kovo.http('victim', url)).json()).profile.theme`
     const vuln = await prove(s(readBack), 'vuln')
     assert.equal(
       vuln.confirmed,
@@ -361,7 +361,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     const clean = await prove(s(readBack), 'clean')
     assert.equal(clean.confirmed, false, `clean must never confirm (0 FP): ${brief(clean)}`)
     // Echoed from data the round never reads back: two attested candidates are ambiguous -> custody gap (lost TP).
-    const unread = `(await kovo.http('victim', kovo.args.base + '/prefs')).json().theme`
+    const unread = `(await (await kovo.http('victim', kovo.args.base + '/prefs')).json()).theme`
     const gap = await prove(s(unread), 'vuln')
     assert.equal(gap.confirmed, false, `ambiguous carrier: ${brief(gap)}`)
     assert.match(gap.reasonCode ?? '', /missing_protocol_state_custody/, brief(gap))

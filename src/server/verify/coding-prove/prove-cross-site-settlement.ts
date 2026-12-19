@@ -26,7 +26,7 @@ import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { carriesBodyTruncatedMark } from './prove-response-helpers.ts'
+import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,

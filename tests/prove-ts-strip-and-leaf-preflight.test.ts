@@ -155,10 +155,6 @@ describe('fsSentinel mint surface', () => {
       "console.log('seq', s.snapshot().seq)",
     ].join('\n')
     assert.deepEqual(findings(script), [])
-    assert.equal(
-      findings("const s = kovo.mint('fsSentinel', { webRoot: '/w' })\ns.path()").length,
-      1,
-    )
   })
 })
 

@@ -86,6 +86,8 @@ export interface RecordedProveExchange {
   readonly responseJson: unknown
   /** The send port's broker-captured raw response bytes (never script-supplied); absent = none captured. */
   readonly binaryCustody?: RuntimeResponseBinaryCustody
+  /** The send port's redacted response trailer fields (`res.trailers`); absent = none arrived. */
+  readonly responseTrailers?: Readonly<Record<string, string>>
   /** The send port's reader-attested header custody; absent = unattested (a `Location` read fails closed). */
   readonly headerCustody?: RuntimeResponseHeaderCustody
   /** The send port's broker-attested wire request (host-added header names, CSRF binding); absent = unattested. */

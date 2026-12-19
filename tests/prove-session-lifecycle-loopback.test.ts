@@ -164,11 +164,12 @@ const tok = async (id, secret, role) => {
   return res
 }
 await tok('app:owner', 'wrong-secret-0000000', 'wrongSecretControl')
-const r = await tok('app:owner', String(w.json()?.items?.[0]?.secret ?? 'none'), 'redeem')
-const o = await tok('app:kovo-own-client-77', String(w.json()?.items?.[1]?.secret ?? 'none'), 'ownRedeem')
-const bearer = res => ({ Authorization: 'Bearer ' + String(res.json()?.access_token ?? 'none') })
-kovo.bind({ ownProbe: await kovo.http('anonymous', '/clients', { headers: bearer(o) }) })
-await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers: bearer(r) }) })`
+const r = await tok('app:owner', String((await w.json().catch(() => undefined))?.items?.[0]?.secret ?? 'none'), 'redeem')
+const o = await tok('app:kovo-own-client-77', String((await w.json().catch(() => undefined))?.items?.[1]?.secret ?? 'none'), 'ownRedeem')
+const bearer = async res => ({ Authorization: 'Bearer ' + String((await res.json().catch(() => undefined))?.access_token ?? 'none') })
+kovo.bind({ ownProbe: await kovo.http('anonymous', '/clients', { headers: await bearer(o) }) })
+const probeHeaders = await bearer(r)
+await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers: probeHeaders }) })`
 
 for (const [ownReaches, expected] of [
   [false, null],

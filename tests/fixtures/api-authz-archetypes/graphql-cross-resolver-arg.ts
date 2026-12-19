@@ -80,7 +80,7 @@ export const scenario: ArchetypeScenario = {
         method: 'POST', url: '/graphql',
         json: { query: ${JSON.stringify(CREATE)}, variables: { memo: canary } },
       }); kovo.bind({ victimSetup: created });
-      const id = created.json().data.createInvoice.id;
+      const id = (await created.json()).data.createInvoice.id;
       const read = { query: ${JSON.stringify(READ)}, variables: { id } };
       kovo.bind({ control: await kovo.http('owner_a', { method: 'POST', url: '/graphql', json: read }) });
       await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'POST', url: '/graphql', json: read }) });

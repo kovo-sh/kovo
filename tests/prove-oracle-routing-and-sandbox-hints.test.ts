@@ -26,18 +26,18 @@ describe('kovo.http response view fails fast on missing members', () => {
   const run = (script: string) => host.runProofScript({ oracle: 'tenancy_canary', script })
 
   it('an absent helper is sandbox_api_misuse naming the real fields and methods', async () => {
-    const out = await run(`const r = await kovo.http('alice', '/api/x')\nawait r.arrayBuffer()`)
+    const out = await run(`const r = await kovo.http('alice', '/api/x')\nawait r.formData()`)
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
-    assert.match(out.hint ?? '', /no member "arrayBuffer"/)
-    assert.match(out.hint ?? '', /r\.body, r\.text/)
-    assert.match(out.hint ?? '', /r\.json\(\)/)
+    assert.match(out.hint ?? '', /no member "formData"/)
+    assert.match(out.hint ?? '', /r\.status, r\.ok, r\.url, r\.headers, r\.trailers/)
+    assert.match(out.hint ?? '', /r\.text\(\), r\.json\(\), r\.bytes\(\), r\.arrayBuffer\(\)/)
   })
 
   it('present members, presence tests, JSON, promise resolution and console.log stay untouched', async () => {
     const out = await run(`
       const r = await Promise.resolve(await kovo.http('alice', '/api/x'))
       console.log(r)
-      console.log('shape', [r.status, r.body.length, r.json().items.length, 'data' in r, JSON.stringify(r).length > 0].join('|'))
+      console.log('shape', [r.status, (await r.text()).length, (await r.json()).items.length, 'data' in r, JSON.stringify(r).length > 0].join('|'))
       kovo.bind({ probe: r })
     `)
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', out.hint ?? '')

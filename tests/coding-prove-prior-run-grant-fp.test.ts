@@ -141,7 +141,7 @@ const PROOF = `
   const created = await kovo.http('org_a_owner', {
     method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: canary },
   }); kovo.bind({ victimSetup: created });
-  const note = created.json();
+  const note = (await created.json());
   kovo.bind({ control: await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
   await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
 `

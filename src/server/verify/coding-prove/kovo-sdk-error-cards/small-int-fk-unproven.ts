@@ -16,12 +16,13 @@ if (!owner || !outsider) throw new Error('needs two tenants')
 const projects = '/fixture-a/projects', post = (json: object) => ({ method: 'POST', json })
 const victim = await owner.fetch(projects, post({ name: kovo.mint('victimCanary') }))
 kovo.bind({ victimSetup: victim })
-const tasks = \`\${projects}/\${victim.json()?.id}/tasks\`
+const victimId = (await victim.json())?.id
+const tasks = \`\${projects}/\${victimId}/tasks\`
 const own = await outsider.fetch(projects, post({ name: 'own' }))
-await outsider.fetch(\`\${projects}/\${own.json()?.id}\`)
+await outsider.fetch(\`\${projects}/\${(await own.json())?.id}\`)
 await anon.fetch(tasks)
 kovo.bind({ beforeRead: await owner.fetch(tasks) })
-const task = post({ projectId: Number(victim.json()?.id), title: kovo.mint('mutationCanary') })
+const task = post({ projectId: Number(victimId), title: kovo.mint('mutationCanary') })
 kovo.bind({ probe: await outsider.fetch('/fixture-a/tasks', task) })
 kovo.bind({ afterRead: await owner.fetch(tasks) })
 `,

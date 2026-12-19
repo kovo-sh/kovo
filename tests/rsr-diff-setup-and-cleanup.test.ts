@@ -98,7 +98,7 @@ describe('kovo.diff result carries setup (real sandbox round)', () => {
       script: `
         const { owner, outsider } = kovo.users
         const seeded = await kovo.diff({
-          setup: async () => ({ id: (await owner.fetch('/notes', { method: 'POST', json: {} })).json().id, tag: 'x' }),
+          setup: async () => ({ id: (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id, tag: 'x' }),
           control: s => owner.fetch('/notes/' + s.id),
           probe: s => outsider.fetch('/notes/' + s.id),
         })
@@ -106,7 +106,7 @@ describe('kovo.diff result carries setup (real sandbox round)', () => {
           control: () => owner.fetch('/notes/' + seeded.setup.id),
           probe: () => outsider.fetch('/notes/' + seeded.setup.id),
         })
-        return [seeded.setup.id, seeded.setup.tag, seeded.probe.json().path, bare.setup === undefined,
+        return [seeded.setup.id, seeded.setup.tag, (await seeded.probe.json()).path, bare.setup === undefined,
           'setup' in bare].join('|')`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -130,7 +130,7 @@ describe('kovo.diff cleanup is the global afterEach (no teardown option)', () =>
         const { owner } = kovo.users
         await kovo.diff({
           setup: async () => {
-            const id = (await owner.fetch('/notes', { method: 'POST', json: {} })).json().id
+            const id = (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id
             afterEach(() => owner.fetch('/notes/' + id, { method: 'DELETE' }))
             return id
           },
@@ -175,7 +175,7 @@ describe('kovo.diff cleanup is the global afterEach (no teardown option)', () =>
         if (!owner || !outsider) return
         const { setup, probe } = await kovo.diff({
           setup: async () => {
-            const item = (await owner.fetch('/items', { method: 'POST', json: {} })).json() as { id: string }
+            const item = (await (await owner.fetch('/items', { method: 'POST', json: {} })).json()) as { id: string }
             afterEach(() => owner.fetch('/items/' + item.id, { method: 'DELETE' }))
             return item
           },

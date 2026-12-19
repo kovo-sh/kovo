@@ -490,7 +490,7 @@ function brokeredDeleteProveHost(t: TestContext, origin: string) {
  */
 const SEEDED_DELETE = `
   const list = await kovo.http('victim', { method: 'GET', url: '/api/records' });
-  const url = '/api/records/' + list.json().ids[0];
+  const url = '/api/records/' + (await list.json()).ids[0];
   kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url }) });
   kovo.bind({ anonControl: await kovo.http('anonymous', { method: 'DELETE', url }) });
   await kovo.diff({ probe: () => kovo.http('peer', { method: 'DELETE', url }) });

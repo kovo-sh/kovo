@@ -186,7 +186,7 @@ export function insideTryBlock(node: ts.Node): boolean {
 const isGuardedReference = (id: ts.Identifier): boolean =>
   ts.isTypeOfExpression(id.parent) || insideTryBlock(id)
 
-/** Single-slot memo: the realm-scope and response-property lints of one script share one checker program. */
+/** Single-slot memo: the realm-scope and call-shape lints of one script share one checker program. */
 let lastProgram: { readonly sf: ts.SourceFile; readonly program: ts.Program } | undefined
 
 /** The `noLib` checker program over a `roundScriptSourceOf` file plus the realm's ambient globals (never re-parsed). */
@@ -256,8 +256,6 @@ export const HTTP_REQUEST_MEMBER = 'http'
 const CALL_SHAPE_CODES: ReadonlySet<number> = new Set([2345, 2769, 2353, 2561, 2322])
 const NO_OVERLOAD_MATCHES = 2769
 const EXCESS_PROPERTY_CODES: ReadonlySet<number> = new Set([2353, 2561])
-/** `This expression is not callable.` */
-const NOT_CALLABLE = 2349
 
 /** A literal, or an object / array literal composed (recursively) only of literals: no value the round computes. */
 function isLiteralComposed(e: ts.Expression): boolean {
@@ -378,130 +376,11 @@ function callShapeFix(call: ts.CallExpression, member: string): string {
 const anchorStartOf = (sf: ts.SourceFile, n: ts.Expression): number =>
   ts.isPropertyAccessExpression(n) ? n.name.getStart(sf) : n.getStart(sf)
 
-/** Whether the checker types `e` as a type `kovo.d.ts` declares (`KovoResponse`, ...). */
-const sdkTyped = (checker: ts.TypeChecker, sdk: ts.SourceFile, e: ts.Expression): boolean =>
-  checker.getTypeAtLocation(e).getSymbol()?.declarations?.[0]?.getSourceFile() === sdk
-
-/** Whether `id` is the target of a destructuring assignment (`[r] = ...`, `({ r } = ...)`). */
-function destructuringTarget(id: ts.Identifier): boolean {
-  let n: ts.Node = id
-  while (
-    ts.isArrayLiteralExpression(n.parent) ||
-    ts.isObjectLiteralExpression(n.parent) ||
-    ts.isShorthandPropertyAssignment(n.parent) ||
-    ts.isPropertyAssignment(n.parent) ||
-    ts.isSpreadElement(n.parent) ||
-    ts.isSpreadAssignment(n.parent) ||
-    ts.isParenthesizedExpression(n.parent)
-  )
-    n = n.parent
-  return n !== id && ts.isBinaryExpression(n.parent) && n.parent.left === n
-}
-
 /**
- * Whether one reference `id` of a script variable writes it with anything but a `kovo.d.ts`-typed value: a plain
- * `=` / initializer of an SDK-typed value is fine, any other write (compound assignment, `++`, destructuring, a
- * loop variable) is not; a read is not a write.
- */
-function foreignWrite(checker: ts.TypeChecker, sdk: ts.SourceFile, id: ts.Identifier): boolean {
-  const p = id.parent
-  if (ts.isVariableDeclaration(p) && p.name === id)
-    return p.initializer !== undefined && !sdkTyped(checker, sdk, p.initializer)
-  if (ts.isBinaryExpression(p) && p.left === id) {
-    const op = p.operatorToken.kind
-    if (op === ts.SyntaxKind.EqualsToken) return !sdkTyped(checker, sdk, p.right)
-    return op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment
-  }
-  if (ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p))
-    return (
-      p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken
-    )
-  if ((ts.isForInStatement(p) || ts.isForOfStatement(p)) && p.initializer === id) return true
-  return destructuringTarget(id)
-}
-
-/**
- * Whether `e` is rooted (through property accesses, calls, awaits, parens) in the SDK `kovo` or in a plain script
- * variable (`const` / `let` / `var`, never a parameter, loop variable or destructured name) EVERY write of which is
- * a `kovo.d.ts`-typed value, so the checker's flow type cannot be an assignment the script made of another value.
- */
-function rootedInSdkBinding(
-  sf: ts.SourceFile,
-  checker: ts.TypeChecker,
-  sdk: ts.SourceFile,
-  e: ts.Expression,
-): boolean {
-  let x: ts.Expression = e
-  for (;;) {
-    if (ts.isParenthesizedExpression(x) || ts.isAwaitExpression(x)) x = x.expression
-    else if (ts.isPropertyAccessExpression(x) && !x.questionDotToken) x = x.expression
-    else if (ts.isCallExpression(x) && !x.questionDotToken) x = x.expression
-    else break
-  }
-  if (!ts.isIdentifier(x)) return false
-  const sym = checker.getSymbolAtLocation(x)
-  const decl = sym?.valueDeclaration
-  if (sym === undefined || decl === undefined) return false
-  if (decl.getSourceFile() === sdk) return true
-  if (!ts.isVariableDeclaration(decl) || !ts.isIdentifier(decl.name)) return false
-  const loop = decl.parent.parent
-  if (ts.isForInStatement(loop) || ts.isForOfStatement(loop)) return false
-  let foreign = false
-  const visit = (n: ts.Node): void => {
-    if (foreign) return
-    if (ts.isIdentifier(n) && n.text === x.text && checker.getSymbolAtLocation(n) === sym)
-      foreign = foreignWrite(checker, sdk, n)
-    ts.forEachChild(n, visit)
-  }
-  visit(sf)
-  return !foreign
-}
-
-/**
- * A call of a non-callable `kovo.d.ts` member (`res.text()` on a `KovoResponse`, `TS2349`): the receiver's type and
- * the member are declared by the SDK and the receiver is rooted in `kovo` or a variable only ever written SDK-typed
- * values (`rootedInSdkBinding`), so the round throws `TypeError: ... is not a function`. An optional call
- * (`res.text?.()`), a parameter, a loop variable or a variable the script also writes another value is skipped.
- */
-function notCallableFinding(
-  sf: ts.SourceFile,
-  checker: ts.TypeChecker,
-  sdk: ts.SourceFile,
-  d: ts.Diagnostic,
-): ScopeLintFinding | null {
-  const leaf = smallestEnclosingNode(sf, d.start!, d.length ?? 0)
-  const access = ts.isPropertyAccessExpression(leaf) ? leaf : leaf.parent
-  if (!ts.isPropertyAccessExpression(access) || access.questionDotToken) return null
-  const call = access.parent
-  if (!ts.isCallExpression(call) || call.expression !== access || call.questionDotToken) return null
-  if (insideTryBlock(call)) return null
-  const fromSdk = (n: ts.Node): boolean => {
-    const decl = checker.getSymbolAtLocation(n)?.declarations?.[0]
-    return decl !== undefined && decl.getSourceFile() === sdk
-  }
-  const receiverType = checker.getTypeAtLocation(access.expression)
-  const typeDecl = receiverType.getSymbol()?.declarations?.[0]
-  if (typeDecl?.getSourceFile() !== sdk || !fromSdk(access.name)) return null
-  if (!rootedInSdkBinding(sf, checker, sdk, access.expression)) return null
-  const name = skipParens(access.expression).getText(sf)
-  const prop = access.name.text
-  const kind = checker.typeToString(checker.getTypeAtLocation(access))
-  return {
-    code: 'sandbox_api_misuse',
-    ...scriptPositionOf(sf, access.name.getStart(sf)),
-    message:
-      `${name}.${prop}() calls a non-function: ${checker.typeToString(receiverType)}.${prop} is a ` +
-      `${kind} (the round would throw TypeError)`,
-    fix: `${name}.${prop} is a ${kind} property: read ${name}.${prop} without calling it`,
-  }
-}
-
-/**
- * Every sure `kovo.d.ts` misuse the checker reports against the run's own SDK declaration, outside any `try` block:
- *   - a call-shape mismatch (`TS2345` / `TS2769` / `TS2353` / `TS2561` / `TS2322`) of a direct `kovo.<member>(...)`
- *     call (its `kovo` resolves to the SDK's own global, never a script binding) at a literal LEAF
- *     (`sureLeafMisuse`): reported at the exact leaf `line:col`;
- *   - a call of a non-callable SDK member (`notCallableFinding`).
+ * Every sure `kovo.d.ts` misuse the checker reports against the run's own SDK declaration, outside any `try` block: a call-shape mismatch
+ * (`TS2345` / `TS2769` / `TS2353` / `TS2561` / `TS2322`) of a direct `kovo.<member>(...)` call (its `kovo` resolves to
+ * the SDK's own global, never a script binding) at a literal LEAF (`sureLeafMisuse`), reported at the exact leaf
+ * `line:col`.
  * Fail-open: a computed leaf, a diagnostic outside a call's arguments / callee, a `with` statement or a script that
  * does not parse cleanly is never flagged.
  */
@@ -531,10 +410,6 @@ export function sdkCallShapeFindings(sf: ts.SourceFile): ScopeLintFinding[] {
   return program.getSemanticDiagnostics(sf).flatMap(d => {
     const pos = d.start
     if (pos === undefined) return []
-    if (d.code === NOT_CALLABLE) {
-      const f = notCallableFinding(sf, checker, sdk, d)
-      return f === null ? [] : [f]
-    }
     if (!CALL_SHAPE_CODES.has(d.code)) return []
     const anchoredAt = (c: ts.CallExpression): boolean =>
       d.code === NO_OVERLOAD_MATCHES

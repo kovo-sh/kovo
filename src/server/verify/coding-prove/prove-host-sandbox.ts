@@ -55,7 +55,7 @@ import {
   ProveSandboxApiMisuseError,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
-import { frameProveHttpResponse } from './prove-response-helpers.ts'
+import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
   releaseRoundQuiesce,
   sandboxPersonasOf,

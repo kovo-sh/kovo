@@ -1,0 +1,388 @@
+/**
+ * Wire Codecs W1-B (Rung 1, < 5s, loopback stub only): the script-facing `kovo.http` / `user.fetch` response is a
+ * standard Web Platform `Response` read surface (`status`, `ok`, `url`, fetch `Headers` reads, async `text()` /
+ * `json()` / `bytes()` / `arrayBuffer()` with exact standard semantics: `json()` is `JSON.parse` and rejects with a
+ * `SyntaxError` on a non-JSON body, never a polyglot XML / CSV decode); a read of a member the view lacks fails fast;
+ * Fetch `BodyInit` byte carriers (`ArrayBuffer`, any `ArrayBufferView`) reach the wire byte-exact; and a mint handle
+ * substituted inside a binary (non-UTF-8) body must keep its byte length (`binary_substitution_length_mismatch`).
+ * Response trailer fields (HTTP/1.1 chunked trailer section, HTTP/2 trailing HEADERS) are captured by the shared
+ * capped reader (a real 127.0.0.1 HTTP/1.1 server; the HTTP/2 dial's loopback lives in
+ * `egress-reader-contract-fields.test.ts`), redacted by the broker like `respHeaders`, and read as `res.trailers`;
+ * `te: trailers` (the one connection-specific field RFC 9113 §8.2.2 admits) rides HTTP/2.
+ *
+ * Defensive QA verification only: benign fixture requests against a stub transport; no real target is reached.
+ */
+import assert from 'node:assert/strict'
+import { request } from 'node:http'
+import type { ClientHttp2Stream } from 'node:http2'
+import { PassThrough } from 'node:stream'
+import { describe, test } from 'node:test'
+import { h2RequestFieldAllowed } from '../src/server/core/http/hop-by-hop.ts'
+import {
+  type CappedResponseBody,
+  readCappedResponseBody,
+} from '../src/server/boundary/egress/gateway-http1.ts'
+import { stripHttp2HopByHopHeaders } from '../src/server/boundary/egress/gateway-headers.ts'
+import {
+  brokerTrailerProjection,
+  responseTrailersOf,
+} from '../src/server/boundary/transport/broker-response-custody.ts'
+import { collectH2Body, h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { ProveHttpBodyError } from '../src/server/verify/coding-prove/prove-http-body.ts'
+import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import {
+  bodyTruncatedMark,
+  frameProveHttpResponse,
+} from '../src/server/verify/coding-prove/prove-web-response.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+const ORIGIN = 'http://127.0.0.1:9'
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80])
+
+interface SentRequest {
+  readonly method: string
+  readonly path: string
+  readonly body: string | undefined
+  readonly bodyBase64: string | undefined
+}
+
+function stubHost(respond: (path: string) => RuntimeHttpResponse) {
+  const sent: SentRequest[] = []
+  const send = Object.assign(
+    async (
+      _persona: string | null,
+      req: { method: string; url: string; body?: string; bodyBase64?: string },
+    ) => {
+      const path = new URL(req.url).pathname
+      sent.push({ method: req.method, path, body: req.body, bodyBase64: req.bodyBase64 })
+      return respond(path)
+    },
+    { byteBodies: true },
+  )
+  const host = createCodingProveHost({
+    ...proveHostTestPorts(),
+    runId: 'web-response',
+    targetOrigin: ORIGIN,
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't1', role: 'user', authenticated: true, routingHeaders: {} },
+    ]),
+    send,
+  })
+  return { host, sent }
+}
+
+const ROUTES: Record<string, RuntimeHttpResponse> = {
+  '/json': {
+    status: 200,
+    headers: { 'Content-Type': 'application/json', 'Set-Cookie': 'a=1; Path=/\nb=2', ETag: '"v1"' },
+    body: '{"id":7,"name":"n"}',
+  },
+  '/xml': {
+    status: 403,
+    headers: { 'content-type': 'application/xml' },
+    body: '<r><id>7</id></r>',
+  },
+  '/png': {
+    status: 200,
+    headers: { 'content-type': 'image/png' },
+    body: PNG.toString('latin1'),
+    binaryCustody: { bodyBase64: PNG.toString('base64'), truncated: false },
+  },
+  '/cut': {
+    status: 200,
+    headers: { ...bodyTruncatedMark({ bodyTruncated: true }) },
+    body: '{"a":',
+  },
+  '/trailed': {
+    status: 200,
+    headers: { 'content-type': 'application/grpc' },
+    body: '',
+    trailers: { 'grpc-status': '0', 'grpc-message': 'OK', 'Server-Timing': 'db;dur=4' },
+  },
+}
+const respond = (path: string): RuntimeHttpResponse =>
+  ROUTES[path] ?? { status: 404, headers: {}, body: '' }
+
+describe('kovo.http responses are a Web Platform Response', () => {
+  test('status / ok / url / headers.get / getSetCookie and the async text() / json() readers', async () => {
+    const { host } = stubHost(respond)
+    const out = await host.runExploreScript({
+      script: `
+        const r = await kovo.http('alice', '/json')
+        const body = await r.json()
+        return [r.status, r.ok, r.url, r.headers.get('ETAG'), r.headers.has('etag'), r.headers.getSetCookie(),
+          await r.text(), body.id, await r.text() === await r.text(), r.bodyTruncated, typeof r.exchangeId]
+      `,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, [
+      200,
+      true,
+      `${ORIGIN}/json`,
+      '"v1"',
+      true,
+      ['a=1; Path=/', 'b=2'],
+      '{"id":7,"name":"n"}',
+      7,
+      true,
+      false,
+      'string',
+    ])
+  })
+
+  test('json() is JSON.parse: a non-JSON body (XML included) rejects with a SyntaxError, never a polyglot decode', async () => {
+    const { host } = stubHost(respond)
+    const out = await host.runExploreScript({
+      script: `
+        const x = await kovo.http('alice', '/xml')
+        let parsed = 'unset'
+        try { parsed = await x.json() } catch (e) { parsed = e.name }
+        const doc = new DOMParser().parseFromString(await x.text(), 'text/xml')
+        const cut = await kovo.http('alice', '/cut')
+        let cutJson = 'unset'
+        try { cutJson = await cut.json() } catch (e) { cutJson = e.name }
+        return [x.ok, parsed, doc.querySelector('id').textContent, cut.bodyTruncated, cutJson]
+      `,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, [false, 'SyntaxError', '7', true, 'SyntaxError'])
+  })
+
+  test('bytes() / arrayBuffer() return the broker raw bytes byte-exact', async () => {
+    const { host } = stubHost(respond)
+    const out = await host.runExploreScript({
+      script: `
+        const r = await kovo.http('alice', '/png')
+        const bytes = await r.bytes()
+        const buf = await r.arrayBuffer()
+        return [bytes instanceof Uint8Array, Array.from(bytes), buf instanceof ArrayBuffer, buf.byteLength]
+      `,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, [true, [...PNG], true, PNG.length])
+  })
+
+  test('a read of a removed non-standard member fails fast with the view shape', async () => {
+    const { host } = stubHost(respond)
+    for (const member of ['body', 'location', 'cookies', 'header', 'match']) {
+      const out = await host.runExploreScript({
+        script: `const r = await kovo.http('alice', '/json')\nreturn r.${member}`,
+      })
+      assert.equal(out.ok, false, member)
+      assert.match(JSON.stringify(out.error), new RegExp(`no member \\\\"${member}\\\\"`), member)
+      assert.match(JSON.stringify(out.error), /r\.text\(\)/, member)
+    }
+  })
+
+  test('frameProveHttpResponse scrubs minted plaintext out of headers, URL and binary bytes alike', async () => {
+    const secret = 'kovo_tc_0123456789abcdef'
+    const handle = '__KOVO_MINT_0123456789abcdef__'
+    const scrub = (t: string) => t.replaceAll(secret, handle)
+    const raw = Buffer.concat([PNG, Buffer.from(secret, 'latin1')])
+    const view = frameProveHttpResponse(
+      {
+        status: 302,
+        origin: ORIGIN,
+        pathAndQuery: `/r?t=${secret}`,
+        responseHeaders: { Location: `/next?t=${secret}` },
+        exchangeId: 'ex-1',
+        binaryCustody: { bodyBase64: raw.toString('base64'), truncated: false },
+      },
+      '',
+      scrub,
+    )
+    assert.equal(view.url, `${ORIGIN}/r?t=${handle}`)
+    assert.equal(view.headers.get('location'), `/next?t=${handle}`)
+    const bytes = Buffer.from(await view.bytes())
+    assert.ok(bytes.subarray(0, PNG.length).equals(PNG), 'non-secret bytes stay byte-exact')
+    assert.equal(bytes.subarray(PNG.length).toString('latin1'), handle)
+    assert.equal(
+      bytes.includes(Buffer.from(secret)),
+      false,
+      'the plaintext never reaches the script',
+    )
+  })
+})
+
+describe('Fetch BodyInit byte carriers and the binary substitution guard', () => {
+  test('ArrayBuffer and non-Uint8Array views are sent byte-exact on a byte transport', async () => {
+    const { host, sent } = stubHost(respond)
+    const out = await host.runExploreScript({
+      script: `
+        const bytes = new Uint8Array([${[...PNG].join(',')}])
+        await kovo.http('alice', '/up-a', { method: 'POST', body: bytes.buffer })
+        await kovo.http('alice', '/up-b', { method: 'POST', body: new DataView(bytes.buffer, 2, 4) })
+        return 'sent'
+      `,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    const [a, b] = sent
+    assert.equal(Buffer.from(a!.bodyBase64 ?? '', 'base64').equals(PNG), true)
+    assert.equal(Buffer.from(b!.bodyBase64 ?? '', 'base64').equals(PNG.subarray(2, 6)), true)
+  })
+
+  test('a same-length substitution keeps every other byte exact; a length change fails closed', () => {
+    const handle = '__KOVO_MINT_0123456789abcdef__'
+    const body = Buffer.concat([PNG, Buffer.from(handle, 'latin1'), PNG])
+    const same = 'X'.repeat(handle.length)
+    const mapped = mapProveWireBodyText({ bodyBase64: body.toString('base64') }, t =>
+      t.replaceAll(handle, same),
+    )
+    const out = Buffer.from(mapped.bodyBase64 ?? '', 'base64')
+    assert.ok(out.equals(Buffer.concat([PNG, Buffer.from(same), PNG])))
+    assert.throws(
+      () =>
+        mapProveWireBodyText({ bodyBase64: body.toString('base64') }, t =>
+          t.replaceAll(handle, `kovo_tc_${'a'.repeat(32)}`),
+        ),
+      (e: unknown) =>
+        e instanceof ProveHttpBodyError && e.reasonCode === 'binary_substitution_length_mismatch',
+    )
+    // A UTF-8 body re-encodes freely (no byte layout to preserve).
+    const text = mapProveWireBodyText(
+      { bodyBase64: Buffer.from(`id=${handle}`).toString('base64') },
+      t => t.replaceAll(handle, 'v'),
+    )
+    assert.equal(Buffer.from(text.bodyBase64 ?? '', 'base64').toString('utf8'), 'id=v')
+  })
+
+  test('a live binary body carrying a mint handle refuses with its own reason before any wire write', async () => {
+    const { host, sent } = stubHost(respond)
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const canary = kovo.mint('victimCanary')
+        const head = new Uint8Array([${[...PNG].join(',')}])
+        const tail = new TextEncoder().encode(canary)
+        const body = new Uint8Array(head.length + tail.length)
+        body.set(head, 0)
+        body.set(tail, head.length)
+        await kovo.diff({ probe: () => kovo.http('alice', '/up', { method: 'POST', body }) })
+      `,
+    })
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'binary_substitution_length_mismatch', out.hint ?? '')
+    assert.deepEqual(sent, [])
+  })
+})
+
+describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)', () => {
+  test('the shared capped reader settles HTTP/1.1 chunked trailers from a real 127.0.0.1 server', async t => {
+    const { port } = await listenDisposable(t, (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain', trailer: 'x-checksum' })
+      res.write('hello ')
+      res.addTrailers({ 'X-Checksum': 'sha256=abc' })
+      res.end('world')
+    })
+    const read = await new Promise<CappedResponseBody>((resolve, reject) => {
+      let done = false
+      request({ host: '127.0.0.1', port, path: '/', agent: false }, res => {
+        readCappedResponseBody({
+          wire: res,
+          headers: res.headers,
+          cap: 1024,
+          label: 'loopback H1',
+          isDone: () => done,
+          wireComplete: () => res.complete,
+          cancelWire: () => res.destroy(),
+          trailers: () => res.trailers,
+          settle: body => {
+            done = true
+            resolve(body)
+          },
+          fail: reject,
+        })
+      })
+        .on('error', reject)
+        .end()
+    })
+    assert.equal(read.body, 'hello world')
+    assert.deepEqual({ ...read.trailers }, { 'x-checksum': 'sha256=abc' })
+  })
+
+  test('collectH2Body settles the trailing HEADERS frame; a cut body never claims trailers', async () => {
+    const stream = Object.assign(new PassThrough(), { close: () => {} })
+    const pending = collectH2Body(stream as unknown as ClientHttp2Stream, {}, 1024)
+    stream.emit('trailers', { 'grpc-status': '0' })
+    stream.end('payload')
+    const read = await pending
+    assert.equal(read.body, 'payload')
+    assert.deepEqual({ ...read.trailers }, { 'grpc-status': '0' })
+    const cut = Object.assign(new PassThrough(), { close: () => {} })
+    const cutRead = collectH2Body(cut as unknown as ClientHttp2Stream, {}, 4)
+    cut.emit('trailers', { 'grpc-status': '0' })
+    cut.write('payload')
+    const truncated = await cutRead
+    assert.equal(truncated.bodyTruncated, true)
+    assert.deepEqual({ ...truncated.trailers }, {})
+    const out = h2Headers(new URL('http://127.0.0.1:9/svc'), 'POST', {
+      te: 'trailers',
+      connection: 'x',
+    })
+    assert.equal(out['te'], 'trailers')
+    assert.equal(out['connection'], undefined)
+  })
+
+  test('te rides HTTP/2 only as te: trailers; every other connection-specific field stays stripped', () => {
+    assert.equal(h2RequestFieldAllowed('te', ' Trailers '), true)
+    assert.equal(h2RequestFieldAllowed('te', 'gzip, trailers'), false)
+    assert.equal(h2RequestFieldAllowed('transfer-encoding', 'chunked'), false)
+    assert.equal(h2RequestFieldAllowed('host', 'a'), false)
+    assert.equal(h2RequestFieldAllowed('accept', '*/*'), true)
+    assert.deepEqual(
+      { ...stripHttp2HopByHopHeaders({ te: 'trailers', Upgrade: 'h2c', Accept: 'x' }) },
+      { te: 'trailers', accept: 'x' },
+    )
+    assert.deepEqual({ ...stripHttp2HopByHopHeaders({ TE: 'deflate' }) }, {})
+  })
+
+  test('the broker redacts trailer values like respHeaders and projects them onto the runtime response', () => {
+    const secret = 'sess_0123456789abcdef'
+    const projected = brokerTrailerProjection(
+      { 'X-Session-Echo': secret, 'grpc-status': '0', ':status': '200' },
+      [{ value: secret, placeholder: '[SESSION]' }],
+    )
+    assert.equal(
+      JSON.stringify(projected).includes(secret),
+      false,
+      'a secret never survives in a trailer',
+    )
+    assert.equal(projected.respTrailers?.['grpc-status'], '0')
+    assert.equal(Object.keys(projected.respTrailers ?? {}).includes(':status'), false)
+    assert.deepEqual(brokerTrailerProjection({}, []), {})
+    assert.deepEqual(responseTrailersOf({}), {})
+    assert.deepEqual(responseTrailersOf(projected).trailers, projected.respTrailers)
+  })
+
+  test('scripts read res.trailers with the fetch Headers reads; minted plaintext is scrubbed', async () => {
+    const { host } = stubHost(respond)
+    const out = await host.runExploreScript({
+      script: `
+        const r = await kovo.http('alice', '/trailed', { headers: { te: 'trailers' } })
+        const none = await kovo.http('alice', '/json')
+        return [r.trailers.get('GRPC-STATUS'), r.trailers.has('server-timing'), r.trailers.keys().length,
+          none.trailers.keys().length, none.trailers.get('grpc-status')]
+      `,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, ['0', true, 3, 0, null])
+    const secret = 'kovo_tc_0123456789abcdef'
+    const handle = '__KOVO_MINT_0123456789abcdef__'
+    const view = frameProveHttpResponse(
+      {
+        status: 200,
+        origin: ORIGIN,
+        pathAndQuery: '/t',
+        responseHeaders: {},
+        responseTrailers: { 'x-echo': `v=${secret}` },
+        exchangeId: 'ex-2',
+      },
+      '',
+      t => t.replaceAll(secret, handle),
+    )
+    assert.equal(view.trailers.get('x-echo'), `v=${handle}`)
+  })
+})

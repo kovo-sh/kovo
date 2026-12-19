@@ -130,7 +130,8 @@ async function proveRead(t: T, twin: Twin, reader: Handle) {
         method: 'POST', url: '/api/notes', json: { body: v },
       }); kovo.bind({ victimSetup: created });
       kovo.bind({ attackerBaseline: await kovo.http('${reader}', { method: 'GET', url: '/api/notes' }) });
-      await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + created.json().id }) });
+      const { id } = await created.json();
+      await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + id }) });
     `,
   })
   return { out, tapped: tap.tapped, counters }

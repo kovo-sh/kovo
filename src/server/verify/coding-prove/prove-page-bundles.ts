@@ -32,6 +32,7 @@ import { decodeHtmlAndNumericEntities } from '../../proof-kernel/reflection.ts'
 import { htmlAttributeOf, htmlTokens, type HtmlToken } from '../../core/http/html-wire-codec.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { isProveResponseView, type ProveResponseView } from './prove-web-response.ts'
 
 /** Every `opts` key `kovo.fetchPageBundles` reads; any other key (a typo like `pattern`) fails closed. */
 const PAGE_BUNDLE_OPTION_KEYS: ReadonlySet<string> = new Set([
@@ -340,14 +341,14 @@ function matcherOf(match: unknown): Matcher | null {
   }
 }
 
-function viewOf(res: unknown): PageResponseView {
-  const rec = (res ?? {}) as { readonly status?: unknown; body?: unknown; bodyTruncated?: unknown }
+/** The page read off the brokered `kovo.http` Web `Response` (its `text()` body and broker `bodyTruncated` mark). */
+async function viewOf(res: unknown): Promise<PageResponseView> {
+  if (typeof res !== 'object' || res === null || !isProveResponseView(res))
+    throw new Error('kovo.fetchPageBundles: the brokered GET returned no kovo.http Response')
+  const view = res as ProveResponseView
   return {
-    status: typeof rec.status === 'number' ? rec.status : 0,
-    body: readCompleteBrokerBody({
-      body: typeof rec.body === 'string' ? rec.body : '',
-      bodyTruncated: rec.bodyTruncated === true,
-    }),
+    status: view.status,
+    body: readCompleteBrokerBody({ body: await view.text(), bodyTruncated: view.bodyTruncated }),
   }
 }
 
@@ -390,12 +391,12 @@ export function kovoFetchPageBundles(
     )
     const matcher = matcherOf(opts?.match)
 
-    const page = viewOf(await get(persona, pagePath))
+    const page = await viewOf(await get(persona, pagePath))
     const { refs, inlineScripts } = extractPageScriptRefs(bodyTextOf(page.body))
     const { targets, crossOrigin } = sameOriginTargets(pagePath, refs)
     const chosen = targets.slice(0, maxBundles) // kovo-cap: physical:PAGE_BUNDLE_FETCH_GUARD
     const fetched = await Promise.all(
-      chosen.map(async url => ({ url, view: viewOf(await get(persona, url)) })),
+      chosen.map(async url => ({ url, view: await viewOf(await get(persona, url)) })),
     )
 
     const matches: KovoPageBundleMatch[] = []

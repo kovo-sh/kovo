@@ -240,6 +240,7 @@ function inProcessExchange(
           isDone: () => done,
           wireComplete: () => res.complete,
           cancelWire: () => res.destroy(),
+          trailers: () => res.trailers,
           settle: read => {
             done = true
             resolve({ status, ...read, ...custody })

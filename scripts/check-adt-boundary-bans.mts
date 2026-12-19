@@ -698,7 +698,6 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/remediation/patch-workflow-composite.ts": 1,
     "src/server/remediation/patch-workflow-replay-state.ts": 4,
     "src/server/verify/coding-prove/prove-page-bundles.ts": 9,
-    "src/server/verify/coding-prove/prove-response-helpers.ts": 1,
     "src/server/verify/replay/broker-prove-hop.ts": 1
   }
 }

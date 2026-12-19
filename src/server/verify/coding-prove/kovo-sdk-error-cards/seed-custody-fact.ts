@@ -16,8 +16,9 @@ export const SEED_CUSTODY_FACT_CARD: KovoSdkErrorCard<'seed_custody_fact'> = {
 if (!owner || !outsider) throw new Error('needs two tenants')
 const created = await owner.fetch('/fixture-a/items', { method: 'POST', json: { name: 'fresh item' } })
 kovo.bind({ victimSetup: created })
-if (created.location === null) throw new Error('read the created id from created.json()')
-const url = new URL(created.location, kovo.origin).pathname
+const location = created.headers.get('location')
+if (location === null) throw new Error('read the created id from await created.json()')
+const url = new URL(location, kovo.origin).pathname
 await kovo.diff({
   control: () => owner.fetch(url),
   probe: () => outsider.fetch(url),

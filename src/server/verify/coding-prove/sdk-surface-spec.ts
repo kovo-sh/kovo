@@ -438,7 +438,8 @@ interface KovoHttpOptions {
   query?: Record<string, string | number | boolean> | URLSearchParams | FormData
   cookies?: Record<string, string | number | boolean>
   /** Exactly one body carrier: body | json | form | bodyBase64 | multipart. A non-string \`body\` is encoded by the host:
-   *  URLSearchParams url-encoded, FormData as multipart/form-data, Uint8Array / Blob as bytes, other objects as JSON. */
+   *  URLSearchParams url-encoded, FormData as multipart/form-data, Blob / ArrayBuffer / any view as bytes, other objects
+   *  as JSON. */
   body?: string | number | boolean | object | null; json?: unknown
   /** Url-encoded (a FormData File entry throws: use \`body\`). */
   form?: Record<string, string | number | boolean | readonly (string | number | boolean)[]> | URLSearchParams | FormData | null
@@ -460,33 +461,35 @@ interface KovoHttpOptions {
 
 /** \`path\` is an alias of \`url\` (pass one). */
 type KovoHttpRequest = KovoHttpOptions & ({ url: string } | { path: string })
-/** Response header record + non-enumerable fetch-style reads (\`entries\` / \`keys\` / \`values\` return arrays). */
+/** Fetch \`Headers\` reads (case-insensitive) over a lowercase-keyed record (\`headers['content-type']\` also reads). */
 type KovoResponseHeaders = Readonly<Record<string, string>> & {
-  get(name: string): string | null; has(name: string): boolean
+  get(name: string): string | null; has(name: string): boolean; getSetCookie(): string[]
   forEach(cb: (value: string, name: string) => void): void
   entries(): [string, string][]; keys(): string[]; values(): string[]
 }
-/** Frozen, scrubbed response view. */
+/**
+ * Web Platform \`Response\` (read-only, mint-scrubbed; body reads are repeatable): \`await res.text()\`,
+ * \`await res.json()\` (\`JSON.parse\`: rejects with SyntaxError on a non-JSON body), \`await res.bytes()\`. Read HTML
+ * with \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with \`res.headers.get('location')\`.
+ */
 interface KovoResponse {
-  readonly status: number
-  readonly ok: boolean
-  /** Lowercase keys (\`headers['content-type']\`); fetch-style \`get\` / \`has\` are case-insensitive. */
+  readonly status: number; readonly ok: boolean
+  /** The request URL (origin + path and query). */
+  readonly url: string
   readonly headers: KovoResponseHeaders
-  /** Raw body string (empty on 204 / HEAD). */
-  readonly body: string
-  /** PROPERTY alias of \`body\` (read \`res.text\`, never call \`res.text()\`). */
-  readonly text: string
-  /** The broker cut the body at its response-size cap. */
+  /** Trailer fields (HTTP/1.1 chunked / HTTP/2 trailing HEADERS; send \`te: 'trailers'\` to ask for them); empty if none. */
+  readonly trailers: KovoResponseHeaders
+  text(): Promise<string>; json(): Promise<any>
+  bytes(): Promise<Uint8Array<ArrayBuffer>>; arrayBuffer(): Promise<ArrayBuffer>
+  /** The broker cut the body at its response-size cap: every body reader returns only the prefix. */
   readonly bodyTruncated: boolean
   /** Pass to \`kovo.bind\` / \`kovo.hop\`. */
   readonly exchangeId: string
-  readonly location: string | null; readonly cookies: Readonly<Record<string, string>>
-  header(name: string): string | undefined
-  /** METHOD: structured decode (JSON, XML, RSC Flight); \`undefined\` when not structured. */
-  json(): any
-  match(re: RegExp | string, group?: number): string | null
-  input(name: string | RegExp): string | null; meta(name: string): string | null
 }
+/** Fetch \`BodyInit\`: a string, \`URLSearchParams\`, \`FormData\`, or bytes (\`Blob\` / \`ArrayBuffer\` / any view, byte-exact). */
+type KovoBodyInit = string | Blob | ArrayBuffer | ArrayBufferView | FormData | URLSearchParams
+/** \`user.fetch\` init: the Fetch \`RequestInit\` fields plus the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...). */
+type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body'> & { body?: KovoBodyInit | null }
 
 /** Pass the url once: \`(persona, url | 'METHOD /path', opts?)\`, \`(persona, req)\` or \`({ persona, url, ... })\`. */
 interface KovoHttp {
@@ -500,7 +503,7 @@ type KovoSync = (thunks: ReadonlyArray<() => Promise<KovoResponse>>) => Promise<
 /** One host-custodied cookie jar. */
 interface KovoJar {
   /** \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
-  fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects'>): Promise<KovoResponse>
+  fetch(url: string, init?: KovoFetchInit): Promise<KovoResponse>
 }
 /** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
 interface KovoUser extends KovoPersona, KovoJar {

@@ -228,9 +228,10 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
   it('kovo.d.ts and the topic docs never offer a role on user.fetch', () => {
     const dts = renderKovoSdkDts()
     assert.ok(
-      dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects'>)") &&
+      dts.includes('fetch(url: string, init?: KovoFetchInit)') &&
+        dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body'>") &&
         !/\brole\?:/.test(/interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? 'role?:'),
-      'neither KovoUser.fetch nor kovo.http offers a role',
+      'neither KovoUser.fetch (KovoFetchInit) nor kovo.http offers a role',
     )
     const roleOnUserFetch = /\b(?:owner|outsider|peer|admin|anon|user)\.fetch\([^\n]*\brole\s*:/
     for (const doc of renderProveSdkDocs())
@@ -300,7 +301,7 @@ describe('kovo.d.ts: kovo.diff, mint.redirect formats and the widened afterEach 
         afterEach(async () => 'restored')
         afterEach(() => {})
         const { control, probe } = await kovo.diff({
-          setup: async () => (await owner.fetch('/items', { method: 'POST', json: {} })).json() as { id: string },
+          setup: async () => (await (await owner.fetch('/items', { method: 'POST', json: {} })).json()) as { id: string },
           observe: s => owner.fetch('/items/' + s.id),
           control: s => owner.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
           probe: s => outsider.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
@@ -378,7 +379,7 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
       script: `
         const { owner } = kovo.users
         const res = await owner.fetch('/api/items', { method: 'POST', json: { a: 1 } })
-        return res.status + ':' + res.json().id`,
+        return res.status + ':' + (await res.json()).id`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.equal(out.returnValue, '200:n1')
@@ -396,7 +397,7 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
         try { await owner.fetch('/x', { role: 'probe' }) } catch (e) { refused = e.message }
         const { control, probe } = await kovo.diff({
           setup: async () => {
-            const id = (await owner.fetch('/notes', { method: 'POST', json: {} })).json().id
+            const id = (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id
             afterEach(() => owner.fetch('/notes/' + id, { method: 'DELETE' }))
             return id
           },
@@ -404,7 +405,7 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
           // The probe is its one request (pre-probe host controls arm on it); preparation belongs in setup.
           probe: id => outsider.fetch('/notes/' + id, { method: 'PATCH', json: {} }),
         })
-        return [/takes no role option/.test(refused), control.status, probe.json().path,
+        return [/takes no role option/.test(refused), control.status, (await probe.json()).path,
           kovo.mint.redirect({ format: 'host' }).endsWith('.invalid')].join('|')`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

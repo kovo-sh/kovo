@@ -202,7 +202,7 @@ function formDeleteApp(twin: FormDeleteTwin): Route {
 /** Zero control boilerplate: the owner plants and reads; the prober loads its form page and posts the delete. */
 const FORM_DELETE = `
   const canary = kovo.mint('victimCanary')
-  const { id } = (await kovo.http('alice', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()
+  const { id } = (await (await kovo.http('alice', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json())
   kovo.bind({ beforeRead: await kovo.http('alice', { url: '/api/items/' + id }) })
   await kovo.http('bob', '/items/new')
   await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {} }) })
@@ -213,7 +213,8 @@ const FORM_DELETE = `
 const ECHOED_TOKEN_DELETE = FORM_DELETE.replace(
   `  await kovo.http('bob', '/items/new')
   await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {} }) })`,
-  `  const form = new DOMParser().parseFromString((await kovo.http('bob', '/items/new')).text, 'text/html')
+  `  const page = await (await kovo.http('bob', '/items/new')).text()
+  const form = new DOMParser().parseFromString(page, 'text/html')
   const csrf_token = form.querySelector('input[name=csrf_token]').getAttribute('value')
   await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: { csrf_token } }) })`,
 )
@@ -360,7 +361,7 @@ function xhrReadApp(twin: XhrReadTwin): Route {
 const XHR_READ = `
   const XHR = { 'x-requested-with': 'XMLHttpRequest' }
   const canary = kovo.mint('victimCanary')
-  const { id } = (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()
+  const { id } = (await (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json())
   kovo.bind({ control: await kovo.http('alice', { url: '/api/notes/' + id, headers: XHR }) })
   await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/notes/' + id, headers: XHR }) })
 `
@@ -497,8 +498,8 @@ const PRG_WRITE = `
 `
 
 const PRG_DELETE = `
-  const twin = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json().id
-  const target = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json().id
+  const twin = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json()).id
+  const target = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json()).id
   kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/' + twin + '/delete', form: {} }) })
   kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
   await kovo.diff({ probe: () => kovo.http('member', { method: 'POST', url: '/docs/' + target + '/delete', form: {} }) })
@@ -507,8 +508,8 @@ const PRG_DELETE = `
 
 /** The REST twin of {@link PRG_DELETE}: an HTTP `DELETE` probe (the destructive op the RBAC intent arms). */
 const REST_DELETE = `
-  const twin = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json().id
-  const target = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json().id
+  const twin = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json()).id
+  const target = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json()).id
   kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'DELETE', url: '/api/docs/' + twin }) })
   kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
   await kovo.diff({ probe: () => kovo.http('member', { method: 'DELETE', url: '/api/docs/' + target }) })
