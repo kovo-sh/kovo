@@ -16,8 +16,8 @@
  * check run, never a failed gate.
  *
  * Gate unit cache (Slice 2, `gate-unit-cache-store.mts`), for a remote gate dispatched with a role:
- *   ship:  `remoteGateUnitSeedLines` exports `KOVO_GATE_UNIT_CACHE=<mode>` (`dispatchedGateUnitMode`: `shadow` by
- *          default, `enforce` only when the coordinator runs with it) + the run's producer, sets the run's
+ *   ship:  `remoteGateUnitSeedLines` exports `KOVO_GATE_UNIT_CACHE=<mode>` (`dispatchedGateUnitMode`: `enforce` by
+ *          default, `shadow` when the coordinator runs with `shadow` / `off`) + the run's producer, sets the run's
  *          per-dispatch nonce as an UNEXPORTED shell variable (the gate's units never see it: their stdin is
  *          /dev/null and their env holds exported vars only), writes the coordinator's signed records into the node's
  *          replica (`<store>/<index>/<digest>.json`, tmp + rename) and stamps `$REMOTE_TMP/gate-unit.since`.
@@ -33,7 +33,7 @@
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { installMemoEntry, memoEntriesForTree, memoLinePath } from './gate-memo.mts'
-import { gateUnitCacheMode } from './gate-unit-cache.mts'
+import { GATE_UNIT_CACHE_ENV, gateUnitCacheMode } from './gate-unit-cache.mts'
 import { GATE_UNIT_CONSULT_ENV, readConsultLatch } from './gate-unit-cache-latch.mts'
 import {
   GATE_UNIT_PRODUCER_ENV,
@@ -120,10 +120,13 @@ const NONCE_RE = /^[0-9a-f]{32}$/
 type DispatchedGateUnitMode = 'shadow' | 'enforce'
 
 /**
- * The mode a coordinator ships into every role-dispatched gate: `enforce` only when the coordinator itself runs with
- * `KOVO_GATE_UNIT_CACHE=enforce`; otherwise (unset included) the default `shadow`. A malformed value throws.
+ * The mode a coordinator ships into every role-dispatched gate: the default `enforce` (`HIGH-LEVERAGE-REST: d`),
+ * including when the coordinator's own `KOVO_GATE_UNIT_CACHE` is unset; an explicit `shadow` or `off` keeps every
+ * dispatched gate measure-only `shadow` (an opt-out never enforces). A malformed value throws.
  */
 function dispatchedGateUnitMode(env: Env): DispatchedGateUnitMode {
+  const raw = env[GATE_UNIT_CACHE_ENV]
+  if (raw === undefined || raw === '') return 'enforce'
   return gateUnitCacheMode(env) === 'enforce' ? 'enforce' : 'shadow'
 }
 

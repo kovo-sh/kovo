@@ -231,7 +231,7 @@ test('sweep backstop: failing a skipped unit latches consults off until an opera
   assert.equal(readConsultLatch(faultEnv).kind, 'latched')
 })
 
-test('default: a dispatched gate ships shadow unless the coordinator runs with enforce', () => {
+test('default: a dispatched gate ships enforce unless the coordinator runs with shadow or off', () => {
   const shipped = (mode: string | undefined) => {
     const dir = join(scratch, `coord-${(n += 1)}`)
     const env: NodeJS.ProcessEnv = {
@@ -250,7 +250,8 @@ test('default: a dispatched gate ships shadow unless the coordinator runs with e
     assert.ok(u)
     return u.seedLines.filter(l => l.startsWith('export KOVO_GATE_UNIT_CACHE='))
   }
-  assert.deepEqual(shipped(undefined), ['export KOVO_GATE_UNIT_CACHE=shadow'])
+  assert.deepEqual(shipped(undefined), ['export KOVO_GATE_UNIT_CACHE=enforce'])
+  assert.deepEqual(shipped(''), ['export KOVO_GATE_UNIT_CACHE=enforce'])
   assert.deepEqual(shipped('off'), ['export KOVO_GATE_UNIT_CACHE=shadow'])
   assert.deepEqual(shipped('shadow'), ['export KOVO_GATE_UNIT_CACHE=shadow'])
   assert.deepEqual(shipped('enforce'), ['export KOVO_GATE_UNIT_CACHE=enforce'])
