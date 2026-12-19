@@ -16,16 +16,21 @@ export function workerFanout(): number {
   return Math.min(availableParallelism(), 4, Number(limit) || Infinity)
 }
 
-/** Workers running `moduleUrl`'s `exportName(request)` (no test-runner preloads, `execArgv: []`). */
+/**
+ * Workers running `moduleUrl`'s `exportName(request)` (awaited; no test-runner preloads, `execArgv: []`). Each worker
+ * starts from its own copy of `env` (default: `process.env` when the worker spawns).
+ */
 export class ModuleWorkerPool<Req, Res> {
   readonly #idle: Worker[] = []
   readonly #live = new Set<Worker>()
   readonly #moduleUrl: string
   readonly #exportName: string
+  readonly #env: NodeJS.ProcessEnv | undefined
 
-  constructor(moduleUrl: string, exportName: string) {
+  constructor(moduleUrl: string, exportName: string, env?: NodeJS.ProcessEnv) {
     this.#moduleUrl = moduleUrl
     this.#exportName = exportName
+    this.#env = env
   }
 
   /** `exportName(request)` on an idle (or new) worker; aborting `signal` terminates that worker. */
@@ -76,10 +81,11 @@ export class ModuleWorkerPool<Req, Res> {
   #spawn(): Worker {
     const boot = `const { parentPort, workerData } = require('node:worker_threads')
 const mod = import(workerData.module)
-parentPort.on('message', async req => parentPort.postMessage((await mod)[workerData.exportName](req)))`
+parentPort.on('message', async req => parentPort.postMessage(await (await mod)[workerData.exportName](req)))`
     const worker = new Worker(boot, {
       eval: true,
       execArgv: [],
+      env: this.#env ?? process.env,
       workerData: { module: this.#moduleUrl, exportName: this.#exportName },
     })
     this.#live.add(worker)

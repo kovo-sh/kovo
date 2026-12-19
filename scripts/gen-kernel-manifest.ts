@@ -310,9 +310,16 @@ function reExportTargetFiles(checker: ts.TypeChecker, sf: ts.SourceFile): ts.Sou
 }
 
 /**
+ * A file can export a `KERNEL_EXPORT_RE` name only if that name occurs in its text: literally (the unanchored pattern)
+ * or spelled with `\u` identifier escapes. Every other file is skipped without a parse.
+ */
+const KERNEL_EXPORT_TEXT_RE = new RegExp(`${KERNEL_EXPORT_RE.source.replace(/^\^|\$$/g, '')}|\\\\u`)
+
+/**
  * Scan all `src/server/*.ts` files and return every file exporting a symbol matching `KERNEL_EXPORT_RE` (useful for
  * export-staleness verification). The match is purely syntactic (`extractValueExportNames` reads one file's own AST),
- * so each listed file is parsed on its own: no `ts.Program` over the import closure, no module resolution.
+ * so each listed file is parsed on its own: no `ts.Program` over the import closure, no module resolution. Only files
+ * whose text can hold such a name (`KERNEL_EXPORT_TEXT_RE`) are parsed at all.
  */
 export function scanKernelExportFiles(rootDir: string = REPO_ROOT): Map<string, string[]> {
   const absRoot = resolve(rootDir)
@@ -323,7 +330,9 @@ export function scanKernelExportFiles(rootDir: string = REPO_ROOT): Map<string, 
   for (const file of listServerFiles(absRoot)) {
     const rel = normalizeRelPath(absRoot, file)
     if (!isServerSource(rel) || isInfraBoundary(rel)) continue
-    const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ESNext)
+    const text = readFileSync(file, 'utf8')
+    if (!KERNEL_EXPORT_TEXT_RE.test(text)) continue
+    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.ESNext)
     const hits = [...extractValueExportNames(sf).keys()].filter(name => KERNEL_EXPORT_RE.test(name)).sort()
     if (hits.length > 0) {
       matched.set(rel, hits)
