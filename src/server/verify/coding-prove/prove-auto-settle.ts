@@ -165,7 +165,9 @@ function autoSettleOfRound(f: AutoSettleRoundFacts): ExploreAutoSettle {
     const [c] = only.candidates as [AutoSettleCandidate]
     const fit = { oracle: c.oracle, mode: c.mode, op: c.op, match: only.match }
     const cause = destructiveHoldOf(f)
-    return cause === null ? { kind: 'promote', ...fit } : { kind: 'held_destructive', cause, ...fit }
+    return cause === null
+      ? { kind: 'promote', ...fit }
+      : { kind: 'held_destructive', cause, ...fit }
   }
   const seen = new Set<string>()
   const candidates = matches

@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
-import type { BrokerAuthMutation } from '../src/server/boundary/transport/broker-types.ts'
+import type { AuthMutation } from '../src/replay-spec.ts'
 import { SHARED_IMMUTABLE_ACCOUNT } from '../src/server/boundary/transport/broker-session-generations.ts'
 import {
   sessionDestructiveLogoutDenial,
@@ -52,7 +52,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 
 // ---- 1. session shield ----
 
-const ALG_NONE: BrokerAuthMutation = { kind: 'alg_none' }
+const ALG_NONE: AuthMutation = { kind: 'alg_none' }
 const OWN_SID = 'iso_sid_7d1e5b3f2a9c'
 const ISOLATED: SessionEndCustody = mintedSessionEndCustody({
   personaHandle: 'member_a',
@@ -124,7 +124,13 @@ describe('session shield: authMutation is never a session-destructive opt-in', (
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const recorded = (path: string, persona: string, status: number) =>
-  ({ exchangeId: `x-${path}`, origin: ORIGIN, path, actorPersona: persona, status }) as RecordedProveExchange
+  ({
+    exchangeId: `x-${path}`,
+    origin: ORIGIN,
+    path,
+    actorPersona: persona,
+    status,
+  }) as RecordedProveExchange
 const probe: GrantRestoreProbe = {
   persona: 'principal_a',
   gate: recorded('/gate', 'principal_a', 200),
@@ -231,8 +237,21 @@ async function exploreOn(script: string): Promise<ExploreAutoSettle> {
  * outsider's mutation-canary `PATCH` probe. Exactly one registry mode (`cross_tenant_write` `write`) fits it.
  */
 function writeDiffFacts(o: { setupCreates: boolean; cleanupWarnings?: number }): ExploreAutoSettle {
-  const ex = (exchangeId: string, method: string, who: string, status: number, used: string[] = []) =>
-    ({ exchangeId, method, path: '/items/7', actorPersona: who, status, usedHandles: used }) as unknown as RecordedProveExchange
+  const ex = (
+    exchangeId: string,
+    method: string,
+    who: string,
+    status: number,
+    used: string[] = [],
+  ) =>
+    ({
+      exchangeId,
+      method,
+      path: '/items/7',
+      actorPersona: who,
+      status,
+      usedHandles: used,
+    }) as unknown as RecordedProveExchange
   const core = {
     personaMap: new Map(
       attestedPersonas([persona('alice', 't-a'), persona('bob', 't-b')]).map(p => [p.id, p]),
@@ -285,7 +304,10 @@ describe('auto-settle: a lone fit is held when its explore round left state a re
     const held = writeDiffFacts({ setupCreates: false })
     assert.equal(held.kind, 'held_destructive', JSON.stringify(held))
     assert.equal(held.cause, 'preexisting_state_mutation')
-    assert.deepEqual([held.oracle, held.mode, held.op], ['cross_tenant_write', 'write', 'PATCH /items/:id'])
+    assert.deepEqual(
+      [held.oracle, held.mode, held.op],
+      ['cross_tenant_write', 'write', 'PATCH /items/:id'],
+    )
     const restore = writeDiffFacts({ setupCreates: true, cleanupWarnings: 1 })
     assert.equal(restore.kind === 'held_destructive' && restore.cause, 'cleanup_warnings')
   })
