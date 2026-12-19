@@ -9,11 +9,17 @@
  * an arm is that arm's own blank browser context and is closed when the arm ends (no cookie / storage bleed between
  * `control` and `probe`).
  *
+ * Send-time phase role: each attributed phase (`control`, `probe`, `beforeRead`, `afterRead`) runs in a role-forcing
+ * scope, so every hop it sends reaches `prepareExchange` carrying that phase's role (`scopedExchangeRole`): the
+ * pre-send host brokers (pre-probe causal arms, CONTROL_FIRST write arms) see the `probe` hop and the owner's
+ * `beforeRead` exactly as a `{ role }` tag would show them, with no script-supplied role. `setup` stays unforced.
+ *
  * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange, its single state-changing request,
  * else its single request; anything else (no request, two writes, two reads) fails closed as `sandbox_api_misuse`
- * before settlement. The attributed exchanges are bound through the round's `kovo.bind` path (`control`, `probe`,
- * `beforeRead`, `afterRead`), the one authoritative slot assignment settlement reads; a preparation request inside an
- * arm never carries the arm's slot. Never a forged, replayed or re-sent exchange: the untouched kernel still judges.
+ * before settlement. When a phase ends its other (preparation) exchanges drop the phase role, so a preparation request
+ * inside an arm never carries the arm's slot; the attributed exchanges are then bound through the round's `kovo.bind`
+ * path, the one authoritative slot assignment settlement reads. Never a forged, replayed or re-sent exchange: the
+ * untouched kernel still judges.
  *
  * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle (`kovo.mint.canary({ kind:
  * 'owner' })`) and the control's own persona sent it, that exchange is bound as `victimSetup` (the owner's planting
@@ -37,6 +43,7 @@ import {
 import type { KovoPage } from './prove-playwright-page.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { retagRecordedExchange } from './prove-wire-body.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const DIFF_USAGE =
@@ -74,6 +81,8 @@ export function enrolDiffArmPage(page: KovoPage): KovoPage {
 export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {
   /** Bind recorded exchanges to settlement slots (the round's `kovo.bind`). */
   readonly bind: (slots: Readonly<Record<string, string>>) => void
+  /** The round's live recorded exchanges (a phase's preparation exchanges drop its forced role in place). */
+  readonly roundExchanges: () => RecordedProveExchange[]
   /** The script-visible response view of a recorded exchange of this round. */
   readonly view: (recorded: RecordedProveExchange) => unknown
   /** True iff `handle` is one of this round's owner (`victimCanary`) canary mints. */
@@ -101,15 +110,30 @@ function attributedExchange(
   )
 }
 
-/** Run one phase in its own arm context and an unforced recording scope; its pages close when it ends. */
+/** Drop `role` from a phase's non-attributed exchanges: a preparation request never keeps the arm's slot. */
+function releasePreparation(
+  exchanges: RecordedProveExchange[],
+  role: DiffArmLabel,
+  recorded: readonly RecordedProveExchange[],
+  attributed: RecordedProveExchange,
+): void {
+  const prep = new Set(recorded.map(e => e.exchangeId).filter(id => id !== attributed.exchangeId))
+  exchanges.forEach((e, i) => {
+    if (prep.has(e.exchangeId) && e.roleTag === role) exchanges[i] = retagRecordedExchange(e)
+  })
+}
+
+/**
+ * Run one phase in its own arm context and recording scope (forcing `role` on every hop it sends; `null` for `setup`);
+ * its pages close when it ends.
+ */
 async function runDiffPhase(
+  role: DiffArmLabel | null,
   fn: () => Promise<unknown>,
 ): Promise<{ readonly value: unknown; readonly recorded: readonly RecordedProveExchange[] }> {
   const arm: DiffArm = { pages: [] }
   try {
-    return await diffArmStore.run(arm, () =>
-      runExchangeScope({ role: null, seriesRead: false }, fn),
-    )
+    return await diffArmStore.run(arm, () => runExchangeScope({ role, seriesRead: false }, fn))
   } finally {
     for (const page of arm.pages.splice(0)) if (!page.isClosed()) await page.close()
   }
@@ -145,13 +169,15 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     return deps.gate(async () => {
       let planted: readonly RecordedProveExchange[] = []
       if (setup !== null) {
-        const ran = await runDiffPhase(call(setup))
+        const ran = await runDiffPhase(null, call(setup))
         setupValue = unboxRealmValue(ran.value)
         planted = ran.recorded.filter(e => e.usedHandles.some(deps.isOwnerCanary))
       }
       const slots: Record<string, string> = {}
       const attributed = async (label: DiffArmLabel, fn: ScriptCallback) => {
-        const ex = attributedExchange(label, (await runDiffPhase(call(fn))).recorded)
+        const { recorded } = await runDiffPhase(label, call(fn))
+        const ex = attributedExchange(label, recorded)
+        releasePreparation(deps.roundExchanges(), label, recorded, ex)
         slots[label] = ex.exchangeId
         return ex
       }

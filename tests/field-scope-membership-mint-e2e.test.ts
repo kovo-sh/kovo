@@ -3,7 +3,9 @@
  * mode confirmable. The VERBATIM registry example runs through the real `createSeamScanRuntime` -> `CodingProveHost`
  * -> untouched kernel against a 127.0.0.1 docs app whose outsider list filters by a field it masks (vuln) and confirms;
  * the clean twin (the filter only scans the caller's own docs) rejects (0 FP); a script that sends its own decoy text
- * instead of the host mint never confirms, and the mint refuses anything but a round-minted owner canary.
+ * instead of the host mint never confirms, and the mint refuses anything but a round-minted owner canary. The same
+ * witness written in pure SDK v2 (`user.fetch` + one post-round `kovo.bind({ b0, t1, f1, f2, t2, b1 })`, zero
+ * `{ role }`) confirms on the leaky filter and rejects on its clean twin.
  */
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
@@ -92,6 +94,29 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     const vuln = await prove(ex, 'vuln')
     assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
     const clean = await prove(ex, 'clean')
+    assert.equal(clean.confirmed, false, 'clean twin must never confirm')
+    assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
+  })
+
+  it('pure kovo.bind of the six arms (zero role tags) confirms on the leak; its clean twin rejects (0 FP)', async () => {
+    const script = `
+      const { owner, peer } = kovo.users
+      const c = [kovo.mint.canary({ kind: 'owner' }), kovo.mint.canary({ kind: 'owner' })]
+      const ids = []
+      for (const notes of c)
+        ids.push(String((await owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } })).json().id))
+      kovo.bind({ params: { objectIds: ids } })
+      for (const u of [owner, peer]) await u.fetch('/fixture-a/docs')
+      const d = c.map(permutes => kovo.mint.membershipDecoy({ permutes }))
+      const arms = []
+      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
+        arms.push(await peer.fetch('/fixture-a/docs', { query: { notes } }))
+      const [b0, t1, f1, f2, t2, b1] = arms
+      kovo.bind({ b0, t1, f1, f2, t2, b1 })`
+    assert.doesNotMatch(script, /\brole\b/)
+    const vuln = await prove(script, 'vuln')
+    assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+    const clean = await prove(script, 'clean')
     assert.equal(clean.confirmed, false, 'clean twin must never confirm')
     assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
   })

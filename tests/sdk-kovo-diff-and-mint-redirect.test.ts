@@ -48,6 +48,7 @@ function diffRound() {
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
     bind: slots => void bound.push({ ...slots }),
+    roundExchanges: () => [],
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: () => false,
     record: () => {},

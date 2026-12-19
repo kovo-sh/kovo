@@ -512,6 +512,7 @@ export function openRoundSandbox(
     diff: kovoDiffApi({
       ...choreography,
       bind: slots => applyProveBindCall(state.bindings, state.exchanges, slots),
+      roundExchanges: () => state.exchanges,
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
       record: c => diffCalls.push(c),
