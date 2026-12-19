@@ -90,14 +90,16 @@ export interface UnitState {
   readonly treeRoots: readonly string[]
   readonly depsRoots: readonly string[]
   readonly ownDirs: string[]
-  readonly tempRoots: readonly string[]
+  /** Replaced when a warm runner opens the next unit's segment (`test-import-trace.mts` SEGMENT_API). */
+  tempRoots: readonly string[]
   readonly reads: Map<string, TracedRead>
   readonly taints: Set<string>
   /** Dirs whose `package.json` scope chain is already recorded. */
   readonly scopeDirs: Set<string>
   readonly listens: Set<number>
   readonly connects: Set<number>
-  readonly emit: (line: UnitTraceLine) => void
+  /** The current segment's record stream (a warm runner re-points it per unit). */
+  emit: (line: UnitTraceLine) => void
 }
 
 const sha256 = (b: string | Buffer): string => createHash('sha256').update(b).digest('hex')
@@ -314,6 +316,28 @@ function wrap(obj: object, name: string, before: (args: unknown[]) => unknown[] 
   Reflect.set(obj, name, patched)
 }
 
+/**
+ * Each root plus its `realpath` when that differs: a runner-owned temp dir reached through a symlink (the short
+ * `/tmp/kt-*` link to a `/dev/shm` or on-disk run dir) is the unit's own under both spellings, so a test that
+ * realpaths its sandbox stays inside it. Only the given roots gain an alias: every other `/dev/shm` path still taints.
+ */
+export function withRealAliases(
+  realpath: (p: string) => string,
+  roots: readonly string[],
+): string[] {
+  const out = new Set<string>()
+  for (const r of roots) {
+    out.add(r)
+    try {
+      out.add(realpath(r))
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
+    }
+  }
+  return [...out]
+}
+
 /** Capture the raw handles every digest (and runner metrology) reads through, before any patch installs. */
 export function captureRaw(): RawFs {
   const raw: RawFs = {
@@ -388,7 +412,8 @@ export function patchFs(st: UnitState, raw: RawFs): void {
     wrap(fs, n, () => taint(st, { kind: 'untraced_read', api: `fs.${n}` }))
   wrap(fs.promises, 'glob', () => taint(st, { kind: 'untraced_read', api: 'fs.promises.glob' }))
   const ownDir = (ret: unknown) => {
-    if (typeof ret === 'string') st.ownDirs.push(resolvePath(ret))
+    if (typeof ret === 'string')
+      st.ownDirs.push(...withRealAliases(raw.realpathSync, [resolvePath(ret)]))
     return ret
   }
   const mkdtempSyncOrig = fs.mkdtempSync
@@ -544,31 +569,44 @@ export function patchChildren(st: UnitState): void {
       // An explicit `execArgv` is the caller's own (Node validates it as written). An inherited one is
       // `process.execArgv`, whose process-wide / V8 flags (`--disable-proto`, `--regexp-*`) Node rejects as Worker
       // `execArgv` while still applying them to every thread: forward only the flags Node accepts per thread.
-      // The parent's own tracer `--import` (its token) is dropped: the Worker's fresh one replaces it.
-      const inherited = withoutTracer(
+      // The parent's own tracer `--import` (its token) is replaced in place by the Worker's fresh one, so preload order
+      // holds: under a nested unit (a test driving a fixture's traced unit) an outer tracer still loads before the
+      // inner one, which therefore never observes the outer tracer module as a read.
+      const execArgv = withFreshTracer(
         options?.execArgv ?? workerExecArgv(Base, process.execArgv),
         st.tracerHref,
+        tracerImport(st),
       )
-      super(filename, { ...options, execArgv: [...inherited, tracerImport(st)] })
+      super(filename, { ...options, execArgv })
     }
   }
   Reflect.set(workerThreads, 'Worker', TracedWorker)
+  // Forward the loader's arguments exactly: an explicit `undefined` flags argument is `invalid mode for dlopen()`.
   const dlopen = process.dlopen
-  process.dlopen = (module: object, filename: string, flags?: number) => {
-    taint(st, { kind: 'native_addon', name: basename(filename) })
-    return dlopen(module, filename, flags)
+  process.dlopen = (...args: Parameters<typeof dlopen>) => {
+    taint(st, { kind: 'native_addon', name: basename(args[1]) })
+    return Reflect.apply(dlopen, process, args) as ReturnType<typeof dlopen>
   }
 }
 
 /** `argv` without any `--import` of the tracer at `href` (either `--import=<spec>` or `--import <spec>`). */
-function withoutTracer(argv: readonly string[], href: string): string[] {
+/** `argv` with this tracer's `--import` swapped for `fresh` at its first position (appended when absent). */
+function withFreshTracer(argv: readonly string[], href: string, fresh: string): string[] {
   const out: string[] = []
+  let placed = false
+  const place = () => {
+    if (!placed) out.push(fresh)
+    placed = true
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
-    if (a.startsWith(`--import=${href}`)) continue
-    if (a === '--import' && argv[i + 1]?.startsWith(href) === true) i++
-    else out.push(a)
+    if (a.startsWith(`--import=${href}`)) place()
+    else if (a === '--import' && argv[i + 1]?.startsWith(href) === true) {
+      place()
+      i++
+    } else out.push(a)
   }
+  if (!placed) out.push(fresh)
   return out
 }
 

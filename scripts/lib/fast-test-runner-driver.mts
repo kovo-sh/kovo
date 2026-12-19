@@ -40,8 +40,7 @@
  * starts after it); parent -> `{ type: 'run', taskId, file, env }`; child -> `{ type: 'result', taskId, result }`.
  * The child exits when the IPC channel disconnects (parent gone or slot retired).
  */
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { unlinkSync, writeFileSync } from 'node:fs'
 import { constants as osConstants } from 'node:os'
 import { join } from 'node:path'
 import { mock, run } from 'node:test'
@@ -49,12 +48,15 @@ import { tap } from 'node:test/reporters'
 import { pathToFileURL } from 'node:url'
 import { getHeapStatistics } from 'node:v8'
 import { liveHandles } from './fast-test-hang-classifier.mts'
+import { metrology } from './gate-unit-metrology.mts'
 import type {
   FastTestCounts,
   IsolationTrapOperation,
   IsolationViolation,
   WarmFileResult,
 } from './fast-test-worker-pool.mts'
+import type { WarmSegment } from './fast-test-warm-units.mts'
+import { UNIT_SEGMENT_API, type UnitSegmentApi } from './test-import-trace.mts'
 
 const ARM_KEY = Symbol.for('kovo.fast-test-runner-driver.arm')
 /** Events `run()` subscribes per call; removed again once the run's file completes. */
@@ -156,16 +158,10 @@ function replaceEnv(next: NodeJS.ProcessEnv): void {
 }
 
 const PROC_SELF_STAT = '/proc/self/stat'
-/**
- * Runner metrology (`/proc/self/stat`, `getconf CLK_TCK`) reads through the gate unit tracer's pre-patch handles when
- * it is installed (`scripts/lib/gate-unit-cache-tracer-hooks.mts` `captureRaw`): the driver's own bookkeeping is never
- * a unit input or taint.
- */
-const metrology = (Reflect.get(globalThis, Symbol.for('kovo.gate-unit-trace.raw')) as
-  | (Pick<typeof import('node:fs'), 'existsSync' | 'readFileSync'> & {
-      execFileSync: typeof execFileSync
-    })
-  | undefined) ?? { existsSync, readFileSync, execFileSync }
+// Runner metrology (`/proc/self/stat`, `getconf CLK_TCK`) reads through `gate-unit-metrology.mts`: the driver's own
+// bookkeeping is never a unit input or taint.
+/** A shadow-traced driver's per-file unit segments (`fast-test-warm-units.mts`; absent when untraced). */
+const segments = Reflect.get(globalThis, Symbol.for(UNIT_SEGMENT_API)) as UnitSegmentApi | undefined
 /** The traced root's env API: re-key its env reads after the per-file in-place swap (absent when untraced). */
 const tracedEnv = Reflect.get(globalThis, Symbol.for('kovo.gate-unit-trace.env')) as
   | { rebase(): void }
@@ -181,8 +177,9 @@ function cpuUnavailable(reason: string): null {
 
 /** cutime + cstime (fields 16, 17) of `/proc/self/stat`: CPU of every descendant this process reaped. */
 function reapedChildCpuTicks(): number | null {
-  if (!metrology.existsSync(PROC_SELF_STAT)) return cpuUnavailable(`${PROC_SELF_STAT} missing`)
-  const stat = metrology.readFileSync(PROC_SELF_STAT, 'utf8')
+  const raw = metrology()
+  if (!raw.existsSync(PROC_SELF_STAT)) return cpuUnavailable(`${PROC_SELF_STAT} missing`)
+  const stat = raw.readFileSync(PROC_SELF_STAT, 'utf8')
   const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
   const ticks = Number(fields[13]) + Number(fields[14])
   return Number.isFinite(ticks)
@@ -195,7 +192,7 @@ function clkTck(): number | null {
   if (clockTicksPerSec !== undefined) return clockTicksPerSec
   try {
     const n = Number(
-      metrology.execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8', timeout: 5_000 }).trim(),
+      metrology().execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8', timeout: 5_000 }).trim(),
     )
     clockTicksPerSec =
       Number.isFinite(n) && n > 0 ? n : cpuUnavailable(`getconf CLK_TCK returned ${n}`)
@@ -359,9 +356,13 @@ async function runFile(
   taskId: number,
   file: string,
   fileEnv: NodeJS.ProcessEnv,
+  segment: WarmSegment | null,
   trap: TrapState,
 ): Promise<Extract<WarmFileResult, { kind: 'completed' }>> {
   const started = performance.now()
+  // The file's own gate unit segment opens before its wrapper exists: everything this task reads is its unit's. A
+  // segment asked of an untraced driver opens nothing, and its unit fails closed (`no_root_record`).
+  if (segment !== null) segments?.open(segment)
   const wrapper = join(scratchDir, `w${workerId}-t${taskId}.mjs`)
   // A fresh wrapper + query-keyed import per task: the ESM cache is keyed by URL.
   const href = `${pathToFileURL(file).href}?kovo-fast-test-task=${taskId}`
@@ -440,6 +441,8 @@ async function runFile(
     )
   for (const e of lateErrors) fileErrors.push(`${file}: late error after the last test: ${e}`)
   const wallMs = Math.round(performance.now() - started)
+  // Own CPU only: the file's traced node children report their own in the unit's records.
+  if (segment !== null) segments?.close(Math.round((cpu.user + cpu.system) / 1000))
   const ok =
     fileOk && tally.counts.fail === 0 && tally.counts.cancelled === 0 && fileErrors.length === 0
   return {
@@ -458,7 +461,13 @@ async function runFile(
   }
 }
 
-type RunMessage = { type: 'run'; taskId: number; file: string; env: NodeJS.ProcessEnv }
+type RunMessage = {
+  type: 'run'
+  taskId: number
+  file: string
+  env: NodeJS.ProcessEnv
+  segment: WarmSegment | null
+}
 
 function startDriverLoop(): void {
   const send = process.send?.bind(process)
@@ -473,8 +482,8 @@ function startDriverLoop(): void {
   // Registered before the trap patches `process.on`; the parent's disconnect (slot retired) ends this process.
   rawOn('disconnect', () => rawExit(0))
   rawOn('message', (msg: RunMessage) => {
-    void runFile(scratchDir, workerId, msg.taskId, msg.file, msg.env, trap).then(result =>
-      send({ type: 'result', taskId: msg.taskId, result }),
+    void runFile(scratchDir, workerId, msg.taskId, msg.file, msg.env, msg.segment, trap).then(
+      result => send({ type: 'result', taskId: msg.taskId, result }),
     )
   })
   installIsolationTrap(trap)

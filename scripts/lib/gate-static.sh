@@ -30,11 +30,23 @@ static_lanes_order() {
   STATIC_SPECS=("${node_specs[@]}" "${other_specs[@]}")
 }
 
+# One lane runner command (`bg_launch` sends its stdout + stderr to `<log>`). Under KOVO_GATE_UNIT_CACHE=shadow the runner's
+# `GATE_UNIT_SHADOW*` telemetry lines land in that log, which the gate prints only for a failed lane: once the runner
+# exits they are copied to the gate's own stderr (fd STATIC_GATE_ERR, saved at launch) beside the test lane's lines.
+static_lane_run() {
+  local log="$1" rc=0
+  shift
+  "$@" || rc=$?
+  # grep exits 1 when the lane logged no shadow line (cache off): that is not a lane failure.
+  grep -a '^GATE_UNIT_SHADOW' "$log" >&"$STATIC_GATE_ERR" || (( $? == 1 )) || echo "static lane: cannot read $log" >&2
+  return "$rc"
+}
+
 # Lane k of n runs `run-static-checks.ts --shard k/n`: the runner's longest-first partitioner
 # (scripts/lib/static-check-lanes.mts, shared with pre-enqueue) owns the split; `--print-lanes n` is its plan, one
 # lane per TSV row, so each check's watcher follows the lane that writes its rc.
 static_lanes_launch() {
-  local i k n m plan tsv="$GATE_LOG_DIR/static-lanes.tsv"
+  local i k n m plan log tsv="$GATE_LOG_DIR/static-lanes.tsv"
   static_lanes_order
   m="$STATIC_NODE_COUNT"
   n="${KOVO_GATE_STATIC_LANES:-4}"
@@ -48,8 +60,10 @@ static_lanes_launch() {
     mapfile -t STATIC_LANE_OF <<<"$plan"
     (( ${#STATIC_LANE_OF[@]} == m )) || { echo "worker-gate: --print-lanes planned ${#STATIC_LANE_OF[@]} of $m checks" >&2; exit 2; }
   fi
+  exec {STATIC_GATE_ERR}>&2
   for (( k = 1; k <= n; k++ )); do
-    bg_launch "$GATE_LOG_DIR/static-lane-$k.log" "$GATE_LOG_DIR/static-lane-$k.rc" \
+    log="$GATE_LOG_DIR/static-lane-$k.log"
+    bg_launch "$log" "$GATE_LOG_DIR/static-lane-$k.rc" static_lane_run "$log" \
       node scripts/run-static-checks.ts --specs "$tsv" --shard "$k/$n" --log-dir "$GATE_LOG_DIR"
     for (( i = 0; i < m; i++ )); do
       [[ "${STATIC_LANE_OF[i]}" == "$k" ]] || continue

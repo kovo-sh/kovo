@@ -34,6 +34,7 @@ import fs, {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -64,7 +65,12 @@ import {
   type HarnessKey,
 } from './gate-unit-cache-tree.mts'
 import { binVersion, mergeTrace, readIdentity, type HostFacts } from './gate-unit-cache-merge.mts'
-import { envSetDigest, envValueDigest, pathState } from './gate-unit-cache-tracer-hooks.mts'
+import {
+  envSetDigest,
+  envValueDigest,
+  pathState,
+  withRealAliases,
+} from './gate-unit-cache-tracer-hooks.mts'
 import {
   UNIT_ENV_KEYS_ENV,
   UNIT_ROOT_ENV,
@@ -301,8 +307,6 @@ export interface ShadowUnit {
 
 export interface GateUnitSession {
   begin(spec: GateUnitSpec): ShadowUnit
-  /** A unit that ran untraced (e.g. a shared warm-pool process): logged `uncacheable <reason>`. */
-  untraced(name: string, reason: string, wallMs: number): void
   /** The `GATE_UNIT_SHADOW_SUMMARY` line (appends this run to the local p50 history). */
   summary(): string
 }
@@ -398,8 +402,10 @@ export function openGateUnitSession(o: {
   return {
     begin(spec) {
       return timed(() => {
+        // Each runner-owned temp root under its realpath too (a `/tmp/kt-*` link to a `/dev/shm` run dir).
+        const tempRoots = withRealAliases(realpathSync, spec.tempRoots)
         const norm = (s: string) =>
-          [...spec.tempRoots]
+          [...tempRoots]
             .sort((a, b) => b.length - a.length)
             .reduce((a, r) => a.split(r).join('<unit-tmp>'), s)
         const id = `${o.lane}:${norm(spec.name)}` as UnitId
@@ -410,7 +416,7 @@ export function openGateUnitSession(o: {
         )
         const key: IndexKey = { unit: id, argv, toolchain, inputs, harness, digest }
         const index = unitIndexDigest(id, argv, inputs)
-        const ctx: UnitCtx = { env: spec.env, tempRoots: spec.tempRoots }
+        const ctx: UnitCtx = { env: spec.env, tempRoots }
         const bedrock = bedrockFresh(spec, id)
         const looked =
           bedrock !== null
@@ -428,7 +434,7 @@ export function openGateUnitSession(o: {
           env: {
             [UNIT_TRACE_DIR_ENV]: traceDir,
             [UNIT_ROOT_ENV]: root,
-            [UNIT_TEMP_ROOTS_ENV]: JSON.stringify(spec.tempRoots),
+            [UNIT_TEMP_ROOTS_ENV]: JSON.stringify(tempRoots),
             [UNIT_TOKEN_ENV]: rootToken,
             [UNIT_ENV_KEYS_ENV]: JSON.stringify(
               Object.keys(spec.env).filter(k => spec.env[k] !== undefined),
@@ -488,9 +494,6 @@ export function openGateUnitSession(o: {
           },
         }
       })
-    },
-    untraced(name, reason, wallMs) {
-      emit(`${o.lane}:${name}`, { would: 'uncacheable', reason }, 0, wallMs)
     },
     summary() {
       const count = (w: Lookup['would']) => samples.filter(s => s.would === w).length
@@ -687,6 +690,18 @@ function traceDivergence(stored: readonly Read[], fresh: Trace): string[] {
   return [...new Set(fresh.reads.map(readIdentity))].filter(r => !known.has(r))
 }
 
+/**
+ * A finished unit whose run left its process tainted or holding a kernel read: a long-lived (warm) process that ran it
+ * hands the taint / kernel read on to every later unit, so it is recycled first.
+ */
+export function carriesResidue(l: Lookup): boolean {
+  return (
+    l.would === 'uncacheable' ||
+    (l.would === 'fresh' &&
+      (l.reason.startsWith(KERNEL_READ_REASON) || l.reason.startsWith('bedrock:kernel_test:')))
+  )
+}
+
 /** Pre-run bedrock > would-hit > the run's own trace (taint / kernel read) > the lookup's miss. */
 function classify(h: HostFacts, pre: Lookup, trace: Trace): Lookup {
   if (pre.would === 'fresh' || pre.would === 'hit') return pre
@@ -731,8 +746,9 @@ export function runTracedUnit(
 /**
  * In-process gate lanes (`run-static-checks.ts`): under `shadow`, re-run `script` once per unit (each `args` a full
  * argv of this very command) as traced units of one session and return the combined exit status (a real failure
- * outranks an infra / config status); `null` when the cache is off or `env` already belongs to a traced unit (the
- * caller then runs normally).
+ * outranks an infra / config status); `null` when the cache is off or `env` already belongs to a traced unit of this
+ * checkout (one of these very units, whose root is this cwd; the caller then runs normally). A runner of another
+ * checkout under an outer unit (a test driving a fixture's static lane) opens its own nested session.
  */
 export function runGateUnitShadowed(o: {
   readonly lane: string
@@ -743,7 +759,12 @@ export function runGateUnitShadowed(o: {
   readonly tempRoots: readonly string[]
   readonly log: (line: string) => void
 }): number | null {
-  if (o.env[UNIT_TRACE_DIR_ENV]) return null
+  // The tracer keys an unrooted unit by its cwd (`test-import-trace.mts` installUnitTrace).
+  if (
+    o.env[UNIT_TRACE_DIR_ENV] &&
+    resolve(o.env[UNIT_ROOT_ENV] ?? process.cwd()) === resolve(process.cwd())
+  )
+    return null
   const session = openGateUnitSession({
     lane: o.lane,
     root: process.cwd(),

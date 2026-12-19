@@ -108,7 +108,9 @@ test('summary: counts, counterfactuals, overhead and the simulated p50 delta; en
   const env = { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: join(scratch, 'summary-cache') }
   const session = openGateUnitSession({ lane: 'twin', root, jobs: 2, env, log: () => {} })
   assert.ok(session)
-  session.untraced('warm.test.ts', 'warm_pool_shared_process', 10)
+  // A unit whose root never ran (no trace record) is logged uncacheable.
+  const spec = { name: 'warm.test.ts', argv: [], env: {}, tempRoots: [], inputs: [], runs: [] }
+  session.begin(spec).finish({ pass: true, wallMs: 10, attempt: 'first' })
   assert.match(
     session.summary(),
     /^GATE_UNIT_SHADOW_SUMMARY lane=twin role=local units=1 hit=0 miss=0 fresh=0 uncacheable=1 unsound=0 divergent=0 kernel_fresh=0 kernel_blob_eq_hit=0 hit_wall_ms=0 overhead_ms=\d+ delta_s=[\d.-]+ p50_delta_s=[\d.-]+ runs=1$/,
