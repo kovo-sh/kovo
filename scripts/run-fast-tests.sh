@@ -1692,6 +1692,7 @@ try {
   process.exit(1)
 } finally {
   await warmPool?.close()
+  testSlots?.releaseParked() // the pool drained: parked host slots go back to the host for other runners
 }
 const results = poolOutcome.results
 if (warmPool) console.error(`fast-test warm pool: ${JSON.stringify(warmPool.telemetry)}`)
