@@ -610,7 +610,7 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCana
     ...(ex(c.attackerBaseline) ? { attackerBaselineExchange: ex(c.attackerBaseline)! } : {}),
     probeExchange: probe,
     ...(ex(c.after) ? { afterReadExchange: ex(c.after)! } : {}),
-    ...lists, ...windowPremises(c),
+    ...lists, ...windowPremises(c), ...(s.bindingLedger ? { bindingLedger: s.bindingLedger } : {}), // OB-W1D: re-sealed ledger
   }
 }
 

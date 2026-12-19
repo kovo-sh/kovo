@@ -1,8 +1,6 @@
-/**
- * C111-W1 freeze-preserving extraction (budget in `scripts/legacy-oracle-freeze.json`): pure, k2-safe helpers
- * moved verbatim out of the frozen `oracles/tenancy-canary.ts` monolith, which re-exports them until the
- * c111 cutover. Shrink-only: new behavior belongs on the causal replacement, never here.
- */
+// C111-W1 freeze-preserving extraction (`scripts/legacy-oracle-freeze.json`) of frozen `oracles/tenancy-canary.ts`
+// k2-safe types (re-exported there until the c111 cutover). Shrink-only: new behavior goes on the causal replacement.
+import type { SealedHostBindingLedger } from './binding-ledger-types.ts'
 import type { HostTenantProvisioning } from './tenancy-grant-provenance.ts'
 import type { OriginQuiesceProof, WindowEvidenceExchange } from './tenancy-window-soundness.ts'
 
@@ -47,6 +45,8 @@ export interface TenancyCanaryInput {
   readonly originQuiesceProof?: OriginQuiesceProof
   /** C10V14-P0-2 H2: host-sealed fresh-tenant attestation (absent / unsealed = `FRESH_TENANTS_UNATTESTED`). */
   readonly freshTenantAttestation?: HostTenantProvisioning
+  /** OB-W1D: the sealed host binding ledger (live seal / KIS replay re-seal; absent on pre-OB-W1C corpus inputs). */
+  readonly bindingLedger?: SealedHostBindingLedger
 }
 /** C10V14-P0-2: every host settlement passes the provisioning boundary's attestation (unattested stays explicit). */
 export type HostTenancySettlementInput = TenancyCanaryInput & {

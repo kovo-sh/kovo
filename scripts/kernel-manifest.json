@@ -235,6 +235,7 @@
     "src/server/kernel/support/anti-abuse-envelope.ts",
     "src/server/kernel/support/anti-abuse-readback-control.ts",
     "src/server/kernel/support/bare-object-action-get.ts",
+    "src/server/kernel/support/binding-ledger-types.ts",
     "src/server/kernel/support/boolean-base-scalar.ts",
     "src/server/kernel/support/boolean-pair.ts",
     "src/server/kernel/support/bounded-json-walk.ts",
@@ -3839,6 +3840,14 @@
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/binding-ledger-types.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/boolean-base-scalar.ts",
