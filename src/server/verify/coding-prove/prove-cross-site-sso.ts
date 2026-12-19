@@ -265,7 +265,9 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
  * sealed foreign redirect / navigation `#fragment` / query / form_post parameter landing on the cross-site origin):
  * the exact candidate set the 3A judge reads, never a script-forged (`isTrusted: false`) or self-origin message.
  */
-export function trustedCrossSiteCallbackArtifacts(pages: readonly SsoPageRef[]): ReadonlySet<string> {
+export function trustedCrossSiteCallbackArtifacts(
+  pages: readonly SsoPageRef[],
+): ReadonlySet<string> {
   const out = new Set<string>()
   for (const r of collect3ACallbackReceipts(pages)) if (r.isTrusted) out.add(r.artifact)
   return out

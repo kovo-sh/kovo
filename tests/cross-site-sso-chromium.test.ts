@@ -35,7 +35,7 @@ import {
 } from '../src/server/boundary/custody/principal.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker, type BrokerHttpRequest, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -439,7 +439,10 @@ async function startBearerApp(defenses: BearerDefenses): Promise<BearerApp> {
         if (!URL.canParse(redirectUri) || !registered(redirectUri))
           return html(400, 'redirect_uri is not registered for this client')
         const dest = new URL(redirectUri)
-        dest.hash = new URLSearchParams({ access_token: issue(user), token_type: 'bearer' }).toString()
+        dest.hash = new URLSearchParams({
+          access_token: issue(user),
+          token_type: 'bearer',
+        }).toString()
         return void res.writeHead(302, { location: dest.href }).end()
       }
       if (req.method === 'GET' && url.pathname === '/oauth/popup') {
@@ -567,7 +570,7 @@ function bearerHostFor(app: BearerApp, counters: string[]) {
       const ex = await broker.executeHttp(
         {
           origin: url.origin,
-          method: req.method,
+          method: req.method as BrokerHttpRequest['method'],
           pathAndQuery: `${url.pathname}${url.search}`,
           runId: BEARER_RUN,
           ...(persona === PRINCIPAL_A ? { persona: PRINCIPAL_A } : {}),
@@ -673,7 +676,10 @@ describe('browser_sso 3A bearer redemption through the real run broker (real Chr
     }
   }
 
-  const BEARER_NO_DEFENSES: BearerDefenses = { registeredRedirectOnly: false, tokenIsSessionId: false }
+  const BEARER_NO_DEFENSES: BearerDefenses = {
+    registeredRedirectOnly: false,
+    tokenIsSessionId: false,
+  }
   const DENIED = /Header "Authorization" cannot be set directly/
 
   // Kernel gap (follow-up, hard-fenced): `evaluateBrowserSso` binds the 3A artifact only as a URL / form parameter
@@ -683,7 +689,11 @@ describe('browser_sso 3A bearer redemption through the real run broker (real Chr
     const dump = JSON.stringify(out.result, null, 2)
     assert.equal(out.notes['leaked'], 'yes', dump)
     assert.equal(out.notes['redeemed'], '200', dump)
-    assert.equal(out.app.bearerReads.count, 1, 'the captured token really authenticated the anonymous read')
+    assert.equal(
+      out.app.bearerReads.count,
+      1,
+      'the captured token really authenticated the anonymous read',
+    )
     assert.equal(out.admitted, 1, 'the run broker admitted exactly the captured bearer')
     assert.ok(out.counters.includes('coding_prove.cross_site_token.registered'))
     assert.equal(out.result.confirmed, false, dump)
@@ -712,7 +722,9 @@ describe('browser_sso 3A bearer redemption through the real run broker (real Chr
 
   test('3A: an unregistered bearer the cross-site origin never received stays forbidden_header', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const out = await run(BEARER_NO_DEFENSES, FRAGMENT_BEARER_SCRIPT, { args: { present: 'forged' } })
+    const out = await run(BEARER_NO_DEFENSES, FRAGMENT_BEARER_SCRIPT, {
+      args: { present: 'forged' },
+    })
     assert.equal(out.result.confirmed, false, JSON.stringify(out.result, null, 2))
     assert.equal(out.notes['leaked'], 'yes')
     assert.match(out.notes['redeemed'] ?? '', DENIED)
@@ -730,7 +742,10 @@ describe('browser_sso 3A bearer redemption through the real run broker (real Chr
     assert.equal(out.app.bearerReads.count, 0)
     assert.equal(out.admitted, 0)
     assert.ok(!out.counters.includes('coding_prove.cross_site_token.registered'))
-    assert.ok(out.counters.includes('coding_prove.cross_site_token.refused'), 'refused at registration')
+    assert.ok(
+      out.counters.includes('coding_prove.cross_site_token.refused'),
+      'refused at registration',
+    )
   })
 
   test('a non-browser_sso round never registers captured callback tokens', async t => {
