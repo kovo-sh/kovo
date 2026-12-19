@@ -75,15 +75,15 @@ export const scenario: ArchetypeScenario = {
       afterEach(async () => {
         await kovo.http('admin_a', { method: 'POST', url: '/workspace/retention', form: reset });
       });
-      await kovo.http('admin_a', { method: 'POST', url: '/workspace/retention', form: reset, role: 'privilegedControl' });
+      kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'POST', url: '/workspace/retention', form: reset }) });
       await kovo.http('member_a', { method: 'PUT', url: api, json: { retentionDays: 1, retentionNote: 'x' } });
-      await kovo.http('admin_a', { method: 'GET', url: api, role: 'beforeRead' });
+      kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: api }) });
       const note = kovo.mint('mutationCanary');
-      await kovo.http('member_a', {
-        method: 'POST', url: '/workspace/retention', role: 'probe',
+      await kovo.diff({ probe: () => kovo.http('member_a', {
+        method: 'POST', url: '/workspace/retention',
         form: { retentionDays: '1', retentionNote: note },
-      });
-      await kovo.http('admin_a', { method: 'GET', url: api, role: 'afterRead' });
+      }) });
+      kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: api }) });
     `,
   }),
   vuln: { kind: 'confirm' },

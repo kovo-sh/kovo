@@ -27,10 +27,10 @@ const RECORDS = '/api/records'
  */
 const RECORDS_TENANCY_SCRIPT = [
   "const canary = kovo.mint('victimCanary')",
-  `const created = await kovo.http('member_a', { method: 'POST', url: '${RECORDS}', json: { note: canary }, role: 'victimSetup' })`,
+  `const created = await kovo.http('member_a', { method: 'POST', url: '${RECORDS}', json: { note: canary } }); kovo.bind({ victimSetup: created })`,
   'const rec = created.json()',
-  `await kovo.http('member_a', { method: 'GET', url: '${RECORDS}/' + rec.id, role: 'control' })`,
-  `await kovo.http('member_b', { method: 'GET', url: '${RECORDS}/' + rec.id, role: 'probe' })`,
+  `kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url: '${RECORDS}/' + rec.id }) })`,
+  `await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url: '${RECORDS}/' + rec.id }) })`,
 ].join('\n')
 
 /**

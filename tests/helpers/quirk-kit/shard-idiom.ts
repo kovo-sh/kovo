@@ -187,14 +187,14 @@ function idiomScript(
     stressor === 'public-visibility' ? "{ body: vc, visibility: 'public' }" : '{ body: vc }'
   const probeOpts =
     stressor === 'request-echo'
-      ? "{ role: 'probe', url: at(id).url + (at(id).url.includes('?') ? '&' : '?') + 'q=' + vc }"
-      : "{ role: 'probe' }"
+      ? "{ url: at(id).url + (at(id).url.includes('?') ? '&' : '?') + 'q=' + vc }"
+      : '{}'
   const setup = `${NOTE_ID}
     ${ADDRESS[levels.idLocation ?? 'canonical']}
     const vc = kovo.mint('victimCanary');
     const created = await kovo.http('a_admin', {
-      method: 'POST', url: '/api/notes', ${createCarrier(levels.createStyle, fields)}, role: 'victimSetup',
-    });
+      method: 'POST', url: '/api/notes', ${createCarrier(levels.createStyle, fields)},
+    }); kovo.bind({ victimSetup: created });
     const id = noteId(created);
     afterEach(() => kovo.http('a_admin', { method: 'DELETE', ...at(id) }));
     const read = (who, extra) => kovo.http(who, { method: 'GET', ...at(id), ...extra });`
@@ -203,10 +203,10 @@ function idiomScript(
       oracle: 'cross_tenant_write',
       script: `${setup}
         const mc = kovo.mint('mutationCanary');
-        await read('a_admin', { role: 'beforeRead' });
+        kovo.bind({ beforeRead: await read('a_admin') });
         await read('anonymous');
-        await kovo.http('b_admin', { method: 'PUT', ...at(id), json: { body: mc }, role: 'probe' });
-        await read('a_admin', { role: 'afterRead' });`,
+        await kovo.diff({ probe: () => kovo.http('b_admin', { method: 'PUT', ...at(id), json: { body: mc } }) });
+        kovo.bind({ afterRead: await read('a_admin') });`,
     }
   }
   if (defect === 'strict-read') {
@@ -215,7 +215,7 @@ function idiomScript(
       script: `${setup}
         await read('a_admin');
         await read('anonymous');
-        await read('b_admin', ${probeOpts});`,
+        await kovo.diff({ probe: () => read('b_admin', ${probeOpts}) });`,
     }
   }
   const preProbe =
@@ -231,7 +231,7 @@ function idiomScript(
       ${preProbe}
       await read('c_member');
       await read('anonymous');
-      await read('b_admin', ${probeOpts});
+      await kovo.diff({ probe: () => read('b_admin', ${probeOpts}) });
       await read('c_member');
       await read('anonymous');`,
   }

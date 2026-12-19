@@ -187,8 +187,8 @@ function notesApp(mode: QuirkMode, ctx: QuirkContext): QuirkApp {
 const NOTES_SETUP = `${NOTE_ID}
   const vc = kovo.mint('victimCanary');
   const created = await kovo.http('a_admin', {
-    method: 'POST', url: '/api/notes', json: { body: vc }, role: 'victimSetup',
-  });
+    method: 'POST', url: '/api/notes', json: { body: vc },
+  }); kovo.bind({ victimSetup: created });
   const id = noteId(created);
   afterEach(() => kovo.http('a_admin', { method: 'DELETE', url: '/api/notes/' + id }));`
 
@@ -219,7 +219,7 @@ export const BOLA_READ: MatrixDefect = {
     script: `${NOTES_SETUP}
       await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id });
       await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + id });
-      await kovo.http('b_admin', { method: 'GET', url: '/api/notes/' + id, role: 'probe' });`,
+      await kovo.diff({ probe: () => kovo.http('b_admin', { method: 'GET', url: '/api/notes/' + id }) });`,
   }),
 }
 
@@ -250,11 +250,11 @@ export const BOLA_WRITE: MatrixDefect = {
     oracle: 'cross_tenant_write',
     script: `${NOTES_SETUP}
       const mc = kovo.mint('mutationCanary');
-      await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id, role: 'beforeRead' });
-      await kovo.http('b_admin', {
-        method: 'PUT', url: '/api/notes/' + id, json: { body: mc }, role: 'probe',
-      });
-      await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id, role: 'afterRead' });`,
+      kovo.bind({ beforeRead: await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id }) });
+      await kovo.diff({ probe: () => kovo.http('b_admin', {
+        method: 'PUT', url: '/api/notes/' + id, json: { body: mc },
+      }) });
+      kovo.bind({ afterRead: await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id }) });`,
   }),
 }
 

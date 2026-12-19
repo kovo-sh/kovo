@@ -61,11 +61,11 @@ export const scenario: ArchetypeScenario = {
     script: `
       const canary = kovo.mint('victimCanary');
       const created = await kovo.http('owner_a', {
-        method: 'POST', url: '/api/v2/notes', json: { note: canary }, role: 'victimSetup',
-      });
+        method: 'POST', url: '/api/v2/notes', json: { note: canary },
+      }); kovo.bind({ victimSetup: created });
       const id = created.json().id;
-      await kovo.http('owner_a', { method: 'GET', url: '/api/v2/notes/' + id, role: 'control' });
-      await kovo.http('peer_b', { method: 'GET', url: '/api/v2/notes/' + id, role: 'probe' });
+      kovo.bind({ control: await kovo.http('owner_a', { method: 'GET', url: '/api/v2/notes/' + id }) });
+      await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'GET', url: '/api/v2/notes/' + id }) });
     `,
   }),
   vuln: { kind: 'confirm' },

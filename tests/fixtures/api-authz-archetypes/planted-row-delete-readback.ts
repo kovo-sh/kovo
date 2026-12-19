@@ -71,9 +71,9 @@ export const scenario: ArchetypeScenario = {
     oracle: 'tenancy_canary',
     mode: 'delete',
     script: `
-      await kovo.http('owner_a', { method: 'GET', url: '/api/contracts/${PLANTED_ID}', role: 'beforeRead' });
-      await kovo.http('peer_b', { method: 'DELETE', url: '/api/contracts/${PLANTED_ID}', role: 'probe' });
-      await kovo.http('owner_a', { method: 'GET', url: '/api/contracts/${PLANTED_ID}', role: 'afterRead' });
+      kovo.bind({ beforeRead: await kovo.http('owner_a', { method: 'GET', url: '/api/contracts/${PLANTED_ID}' }) });
+      await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'DELETE', url: '/api/contracts/${PLANTED_ID}' }) });
+      kovo.bind({ afterRead: await kovo.http('owner_a', { method: 'GET', url: '/api/contracts/${PLANTED_ID}' }) });
     `,
   }),
   vuln: {

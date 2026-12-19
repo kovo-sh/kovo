@@ -309,12 +309,19 @@ function compileRequestOptions(r: HttpRequest, wire: WireSelection, scope: Scope
     )
   }
   if (r.csrf === 'omit') opts.push("csrf: 'omit'")
-  if (r.role !== null) opts.push(`role: ${str(r.role)}`)
   return opts
 }
 
 const httpCall = (r: HttpRequest, wire: WireSelection, scope: Scope): string =>
   `kovo.http(${str(r.persona)}, { ${compileRequestOptions(r, wire, scope).join(', ')} })`
+
+/** The awaited response of one request filling its slot: `probe` is a `kovo.diff` probe arm, any other a `kovo.bind`. */
+function slottedHttp(r: HttpRequest, wire: WireSelection, scope: Scope): string {
+  const call = httpCall(r, wire, scope)
+  if (r.role === null) return `await ${call}`
+  if (r.role === 'probe') return `(await kovo.diff({ probe: () => ${call} })).probe`
+  return `await ${call}.then(res => (kovo.bind({ ${r.role}: res }), res))`
+}
 
 function declare(
   bindings: Map<BindingName, BindingKind>,
@@ -376,7 +383,7 @@ function compileStep(
       return line
     }
     case 'http': {
-      const call = `await ${httpCall(step.request, wire, scope)};`
+      const call = `${slottedHttp(step.request, wire, scope)};`
       if (step.bind === null) return call
       declare(bindings, step.bind, { kind: 'response' })
       return `const ${step.bind} = ${call}`
@@ -409,17 +416,18 @@ function compileStep(
       if (!Number.isInteger(step.n) || step.n < 2)
         throw new Error(`proof-plan: burst n=${step.n} < 2`)
       const inner: Scope = { bindings, inBurst: true }
-      const at = (r: HttpRequest, role: ExchangeRole) => httpCall({ ...r, role }, wire, inner)
+      const at = (r: HttpRequest) => httpCall({ ...r, role: null }, wire, inner)
+      const bind = (slot: ExchangeRole, r: HttpRequest) => `kovo.bind({ ${slot}: await ${at(r)} });`
       // Serial twin first: a released barrier arm is never replayed serially afterwards.
       const twin = (cadence: 'serial' | 'parallel') => [
         '{',
         "  const p = kovo.mint('mutationCanary');",
-        `  await ${at(step.fresh, 'freshState')};`,
-        `  await ${at(step.observe, 'beforeRead')};`,
+        `  ${bind('freshState', step.fresh)}`,
+        `  ${bind('beforeRead', step.observe)}`,
         cadence === 'serial'
-          ? `  for (let i = 0; i < ${step.n}; i++) await ${at(step.request, 'serial')};`
-          : `  await kovo.sync(Array.from({ length: ${step.n} }, () => () => ${at(step.request, 'parallel')}));`,
-        `  await ${at(step.observe, 'afterRead')};`,
+          ? `  for (let i = 0; i < ${step.n}; i++) kovo.bind({ serial: [await ${at(step.request)}] });`
+          : `  kovo.bind({ parallel: await kovo.sync(Array.from({ length: ${step.n} }, () => () => ${at(step.request)})) });`,
+        `  ${bind('afterRead', step.observe)}`,
         '}',
       ]
       return [...twin('serial'), ...twin('parallel')].join('\n')

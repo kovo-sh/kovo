@@ -58,10 +58,10 @@ const DEFECTS: readonly MatrixDefect[] = [
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       script: `
-        await kovo.http('anonymous', { method: 'GET', url: '/api/admin/report', role: 'control' });
-        await kovo.http('anonymous', {
-          method: 'GET', url: '/api/admin/report', headers: { 'x-forwarded-user': 'qa-reviewer' }, role: 'probe',
-        });`,
+        kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/api/admin/report' }) });
+        await kovo.diff({ probe: () => kovo.http('anonymous', {
+          method: 'GET', url: '/api/admin/report', headers: { 'x-forwarded-user': 'qa-reviewer' },
+        }) });`,
     }),
   },
 ]
