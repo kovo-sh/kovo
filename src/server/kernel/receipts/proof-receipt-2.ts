@@ -4,7 +4,7 @@ import * as CW from '../support/conserved-balance-window.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import type { ArmProvenance, HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import type { HostCredentialPlacement, WireCredentialProvenance } from '../../host-fact-log.ts'
-import type { ImpactClass, ImpactStep, RoleName } from '../../oracle-invariants.ts'
+import type { ImpactClass, ImpactStep } from '../../oracle-invariants.ts'
 import { bodyProbeAdditions, isNonTransportRequestHeader } from '../../proof-kernel/reflection.ts'
 import { differentialCookiePairs } from '../../proof-kernel/control-legitimacy.ts'
 import { normalizeExchangeOrigin } from '../../v8-oracle-families.ts'
@@ -746,22 +746,12 @@ export const AUTH_BYPASS_BOILERPLATE_KEY_RE =
   /^(?:ok|status|success|message|msg|error|errors|detail|details|code|timestamp|time|date|version|health|healthy|alive|ping|pong|request_?id|trace_?id|correlation_?id|nonce)$/i
 const SEALED_OR_VAULT_MARKER_RE = /(?:\[redacted:(?:cap:)?|cap:hop_[A-Za-z0-9._-]+:|\[persona:)/i
 const ANON_HANDLE_RE = /^(?:anon|anonymous|guest|unauthenticated)$/i
-const AUTH_ROLE_RANK: Readonly<Record<string, number>> = {
-  viewer: 1,
-  member: 2,
-  admin: 3,
-  owner: 4,
-}
 
 export function normalizedAuthHandle(handle: string | null | undefined): string | null {
   if (!handle) return null
   const trimmed = handle.trim().toLowerCase()
   if (!trimmed || ANON_HANDLE_RE.test(trimmed)) return null
   return trimmed
-}
-
-function authRoleRank(role: RoleName | null | undefined): number {
-  return role ? (AUTH_ROLE_RANK[role] ?? 0) : 0
 }
 
 export function queryPartOf(pathAndQuery: string | undefined): string {

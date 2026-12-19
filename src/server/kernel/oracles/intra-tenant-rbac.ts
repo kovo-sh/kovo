@@ -17,7 +17,7 @@ import type { EvidenceFactGraph, FactExchange, FactPredicateOutcome } from '../f
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { unobservedCapabilityLattice } from '../support/capability-lattice.ts'
 import { latticeRoleOrder } from '../support/lattice-role-order.ts'
-import { wireEqualTierPeer } from '../causal/adapters/rbac-role-order-sealer.ts'
+import { sealWireRoleOrderDominance } from '../causal/adapters/rbac-role-order-sealer.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import {
   all as allOf,
@@ -934,12 +934,12 @@ const atLeastRoleOver = (reqRole: string, actorRole: string) => {
 }
 
 /**
- * C68-W1-K1: the probe actor's order against a required role. `below` only on proof (calibrated ranks or an observed
- * lattice edge over an exact holder) that the behavioral `latticeRoleOrder` witness never refutes (Gen10-W2: a counter
+ * C68-W1-K1: the probe actor's order against a required role. `below` only on proof (calibrated ranks, an observed
+ * lattice edge over an exact holder, or a sealed wire dominance witness: `sealWireRoleOrderDominance`) that the behavioral `latticeRoleOrder` witness never refutes (Gen10-W2: a counter
  * cell or reverse edge vetoes even a calibrated ladder order); `not_below` only on positive evidence (same/higher
  * calibrated role, any `atLeastRole` holder the actor dominates, or a counter cell where the actor succeeded and a
  * holder was denied);
- * opaque tokens the lattice leaves silent are a premise gap, never a refutation; a lattice the order would read that
+ * opaque tokens the lattice and the wire witnesses leave silent are a premise gap, never a refutation; a lattice the order would read that
  * is past a physical ceiling is `lattice_unobserved` (its empty edge set would silence the veto).
  */
 type RoleOrder = 'below' | 'not_below' | 'uncalibrated_opaque' | 'lattice_unobserved'
@@ -976,8 +976,11 @@ function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: stri
     if (w.kind === 'unobserved') return 'lattice_unobserved'
     if (w.kind === 'refuted') return 'not_below'
     if (w.kind === 'dominated') return 'below'
-    // WRU-K2: a silent lattice never lets the ladder order two personas the wire shows as peers on the probe's op.
-    if (!opaque(r) && wireEqualTierPeer(graph.exchanges, pf, holders(r))) return 'not_below'
+    // WRU-K2b: over a silent lattice the sealed wire witnesses speak before any ladder rank: an equal-tier peer or a
+    // reverse dominance refutes; a holder's global / scoped dominance over the actor orders even opaque roles.
+    const wire = sealWireRoleOrderDominance(graph.exchanges, pf, holders(r))
+    if (wire === 'refuted') return 'not_below'
+    if (wire === 'dominated') return 'below'
     return opaque(r) ? 'uncalibrated_opaque' : 'below'
   }
   return { actor, over, order, lat, atLeast: (reqRole: string) => atLeastRoleOver(reqRole, role) }
