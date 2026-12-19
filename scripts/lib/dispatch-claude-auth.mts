@@ -35,8 +35,13 @@ export function formatAuthMissingAlert({ node, model }: { node: string; model: s
   return `[kovo-dispatch] AUTH_MISSING_ALERT node=${node} model=${model} action=relogin`
 }
 
-/** The Claude CLI's own unauthenticated result text (`Not logged in · …`, `Invalid API key · Please run /login`). */
-const CLAUDE_LOGIN_PROMPT_RE = /\bnot logged in\b|\bplease run \/login\b/i
+/**
+ * The Claude CLI's own unauthenticated result text (`Not logged in · …`, `Invalid API key · Please run /login`), and
+ * its expired-login result (`Failed to authenticate: OAuth session expired and could not be refreshed`, an
+ * `is_error` result with subtype `success`): both need a re-login, never a content retry.
+ */
+const CLAUDE_LOGIN_PROMPT_RE =
+  /\bnot logged in\b|\bplease run \/login\b|\bfailed to authenticate\b|\boauth (?:session|token) (?:has )?expired\b/i
 /** Env that authenticates `claude -p` without an interactive login (presence only; values are never read). */
 const CLAUDE_AUTH_ENV = Object.freeze([
   'ANTHROPIC_API_KEY',
