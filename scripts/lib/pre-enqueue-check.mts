@@ -21,7 +21,7 @@ import {
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS, parseShardTestList } from './gate-batch-dispatch.mts'
 import { shellQuote } from './heavy-script-offload.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
-import { fanoutPlanner, forkDiff } from './pre-enqueue-remote-plan.mts'
+import { forkDiff } from './pre-enqueue-remote-plan.mts'
 import { LOCAL_BUILDINFO } from './incremental-tsc.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
@@ -472,7 +472,6 @@ export function runPlacedPreEnqueueCheck(
       if (p.where === 'unplaced') return unplaced(p.reason)
       if (p.where === 'local') return local(p.why)
       const fanout = runsTests(env)
-      const git = deps.git ?? defaultGit
       const primary = { repo: input.repoRoot, ...prep, primary: p }
       const sharded =
         fanout &&
@@ -480,7 +479,6 @@ export function runPlacedPreEnqueueCheck(
         tryPreEnqueueFanout(primary, stats, {
           spawn,
           env,
-          plan: fanoutPlanner({ ...primary, step, post, env, git, spawn, say: place.say }),
           step,
           say: place.say,
         })

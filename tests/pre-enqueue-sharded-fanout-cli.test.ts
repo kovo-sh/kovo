@@ -49,7 +49,7 @@ const stats = (selected: number, deferredBuild: number, selection: string) => ({
 function standIn(outcome: unknown, exit = 0) {
   const script = `
     const req = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
-    if (process.argv[1] !== 'pre-enqueue-fanout' || JSON.stringify(req.tests) !== ${JSON.stringify(JSON.stringify(FILES))})
+    if (process.argv[1] !== 'pre-enqueue-fanout' || req.merged !== ${JSON.stringify(range.merged)} || 'tests' in req)
       { process.stderr.write('bad request'); process.exit(9) }
     process.stdout.write(${JSON.stringify(JSON.stringify(outcome))} + '\\n')
     process.exitCode = ${exit}
@@ -65,12 +65,17 @@ function fanout(spawn: Parameters<typeof tryPreEnqueueFanout>[2]['spawn'], env =
   const r = tryPreEnqueueFanout(range, stats, {
     spawn,
     env,
-    plan: () => ({ tests: [...FILES], selection: 'graph' }),
     step: (_budget, run) => run(),
     say: l => void lines.push(l),
   })
   return { r, lines }
 }
+
+/** The fanout's wire outcome value: the plan it ran beside shard 1's checks, and its verdict. */
+const fanned = (result: PreEnqueueResult, tests: readonly string[] = FILES) => ({
+  plan: { tests: [...tests], selection: 'graph' },
+  result,
+})
 
 const pass = (sharded: number, ran: readonly string[] = FILES): PreEnqueueResult => ({
   ok: true,
@@ -86,7 +91,7 @@ const pass = (sharded: number, ran: readonly string[] = FILES): PreEnqueueResult
 
 test('real fanout CLI: an off-contract invocation fails, never printing a verdict', () => {
   const r = spawnSync(process.execPath, [CLI, 'pre-enqueue-fanout'], {
-    input: JSON.stringify({ ...range, main: 'nope', tests: FILES }),
+    input: JSON.stringify({ ...range, main: 'nope' }),
     env: fanoutEnv(),
     encoding: 'utf8',
   })
@@ -95,10 +100,13 @@ test('real fanout CLI: an off-contract invocation fails, never printing a verdic
   assert.match(r.stderr, /invalid pre-enqueue fanout invocation/)
 })
 
-test('real fanout CLI: a selection below the shard threshold starts no fanout (conclusive null)', () => {
+test('real fanout CLI: with no shard peer it starts no fanout (conclusive null)', () => {
   const r = spawnSync(process.execPath, [CLI, 'pre-enqueue-fanout'], {
-    input: JSON.stringify({ ...range, tests: FILES }),
-    env: fanoutEnv(),
+    input: JSON.stringify(range),
+    env: {
+      ...fanoutEnv(),
+      KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'primary', host: 'primary.invalid' }] }),
+    },
     encoding: 'utf8',
   })
   assert.equal(r.status, 0, r.stderr)
@@ -109,14 +117,16 @@ test('tryPreEnqueueFanout over the real CLI: an unstarted fanout permits the ord
   const spawned: string[][] = []
   const { r } = fanout((cmd, args, opts) => {
     spawned.push(args)
-    return spawnSync(cmd, args, opts as never) as never
+    // The CLI's own ledger check parks the fanout before any remote plan + checks run starts.
+    const env = { ...(opts.env as NodeJS.ProcessEnv), KOVO_POOL_LEASES_OFF: '1' }
+    return spawnSync(cmd, args, { ...opts, env } as never) as never
   })
   assert.deepEqual(spawned, [[CLI, 'pre-enqueue-fanout']], 'the real fanout CLI ran')
   assert.equal(r, null)
 })
 
-test('primary-alone start: a complete sharded=1 pass is a verdict, with the coordinator plan wall added', () => {
-  const { r } = fanout(standIn({ kind: 'conclusive', value: pass(1) }))
+test('primary-alone start: a complete sharded=1 pass is a verdict over the plan the fanout ran', () => {
+  const { r } = fanout(standIn({ kind: 'conclusive', value: fanned(pass(1)) }))
   assert.equal(r?.kind, 'conclusive')
   assert.ok(r.kind === 'conclusive' && r.value.ok)
   assert.equal(r.value.sharded, 1)
@@ -138,13 +148,20 @@ test('primary-alone start: a conclusive sharded=1 failure refuses the branch', (
     elapsedMs: 0,
     sharded: 1,
   }
-  const { r } = fanout(standIn({ kind: 'conclusive', value: failure }))
+  const { r } = fanout(standIn({ kind: 'conclusive', value: fanned(failure) }))
   assert.ok(r?.kind === 'conclusive' && !r.value.ok)
   assert.equal(r.value.reason, 'fast-test')
 })
 
-test('fail closed: sharded=0 or an incomplete exact cover is never accepted as a pass', () => {
-  for (const value of [pass(0), pass(1, [FILES[0]])]) {
+test('fail closed: sharded=0, an inexact cover of the plan, or no plan is never accepted as a pass', () => {
+  const values = [
+    fanned(pass(0)),
+    fanned(pass(1, [FILES[0]])),
+    fanned(pass(1), [FILES[0]]),
+    fanned(pass(1), [...FILES, 'tests/c.test.ts']),
+    { result: pass(1) },
+  ]
+  for (const value of values) {
     const { r } = fanout(standIn({ kind: 'conclusive', value }))
     assert.equal(r?.kind, 'inconclusive', JSON.stringify(value))
     assert.ok(r.kind === 'inconclusive' && r.fault === 'no_verdict')
@@ -159,6 +176,6 @@ test('fail closed: an inconclusive primary-alone shard or a crashed orchestrator
   }
   const deferred = fanout(standIn(lost)).r
   assert.deepEqual(deferred, lost)
-  const crashed = fanout(standIn({ kind: 'conclusive', value: pass(1) }, 1)).r
+  const crashed = fanout(standIn({ kind: 'conclusive', value: fanned(pass(1)) }, 1)).r
   assert.ok(crashed?.kind === 'inconclusive' && /exited 1/.test(crashed.detail))
 })

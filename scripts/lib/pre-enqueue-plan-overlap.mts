@@ -1,0 +1,177 @@
+/**
+ * Pre-enqueue plan overlap: the fanout's test-impact plan runs on the primary node in the SAME remote checkout as
+ * shard 1's checks (tsc + static ratchets), concurrently, instead of a separate remote round trip before the fanout.
+ *
+ * Node side (`runPlanOverlap`, the `pre-enqueue-remote-plan.mts --checks` CLI): spawns the `tree --checks-only` child
+ * first, then the plan child (`pre-enqueue-remote-plan.mts` without `--checks`). Both children's stdout is relayed
+ * line by line (whole lines only, so the plan line and the checks receipt never interleave). The plan line is relayed
+ * as soon as the plan child prints it; the checks keep running. A `null` plan (do not shard) or a plan child without a
+ * plan line kills the checks (the coordinator then runs the ordinary single-node check). Otherwise the exit is the
+ * checks child's: the log carries one plan line and the checks' `PRE_ENQUEUE_RESULT` receipt.
+ *
+ * Coordinator side (`awaitPlanLine`): tails the remote-gate log until the plan line arrives or the run exits.
+ */
+import { spawn as nodeSpawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { parseShardTestList } from './gate-batch-dispatch.mts'
+import { type ChildExit, closeExit, exitStatus } from './merge-infra-verdict.mts'
+
+export const PLAN_MARKER = 'PRE_ENQUEUE_PLAN '
+export const PLAN_SCRIPT = 'scripts/lib/pre-enqueue-remote-plan.mts'
+const TREE_SCRIPT = 'scripts/lib/pre-enqueue-check.mts'
+/** The plan child ended without a plan line: no verdict on this node (pre-enqueue `INFRA_FAULT_EXIT`). */
+const PLAN_FAULT_EXIT = 75
+
+export interface ShardPlan {
+  readonly tests: string[]
+  readonly selection: string
+}
+/** The `PRE_ENQUEUE_PLAN` payload: the selection (null = do not shard) and the plan's own wall on the node. */
+export interface PlanLine {
+  readonly plan: ShardPlan | null
+  readonly planMs: number
+}
+
+export const formatPlanLine = (line: PlanLine): string => `${PLAN_MARKER}${JSON.stringify(line)}`
+
+/** A plan line's payload back into a PlanLine; a reason string when off-contract. */
+export function parsePlanLine(text: string): PlanLine | string {
+  let v: unknown
+  try {
+    v = JSON.parse(text)
+  } catch (err) {
+    return `plan line is not JSON (${String(err)})`
+  }
+  if (!v || typeof v !== 'object') return 'plan line is not an object'
+  const o = v as Record<string, unknown>
+  const planMs = o.planMs
+  if (typeof planMs !== 'number' || !Number.isFinite(planMs) || planMs < 0)
+    return 'plan line has no planMs'
+  if (o.plan === null) return { plan: null, planMs }
+  const p = o.plan as Record<string, unknown> | undefined
+  const tests = p && typeof p === 'object' ? parseShardTestList(JSON.stringify(p.tests)) : null
+  if (!tests || typeof p?.selection !== 'string') return 'plan line is off-contract'
+  return { plan: { tests, selection: p.selection }, planMs }
+}
+
+/** One node-side child: its relayed stdout lines go to `onLine`; `done` is its end. */
+export interface OverlapChild {
+  readonly done: Promise<ChildExit>
+  kill(): void
+}
+export type OverlapSpawn = (argv: readonly string[], onLine: (line: string) => void) => OverlapChild
+
+/** The production child spawner: `node <argv>` in `cwd`, stdout relayed line by line, stderr inherited. */
+export const overlapSpawn =
+  (cwd: string, env: NodeJS.ProcessEnv): OverlapSpawn =>
+  (argv, onLine) => {
+    const child = nodeSpawn(process.execPath, [...argv], {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    let partial = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      const parts = (partial + chunk).split('\n')
+      partial = parts.pop() ?? ''
+      parts.forEach(onLine)
+    })
+    const done = new Promise<ChildExit>(resolveP => {
+      child.once('error', err => resolveP({ kind: 'spawn_error', message: err.message }))
+      child.once('close', (code, signal) => {
+        if (partial) onLine(partial)
+        resolveP(closeExit(code, signal, ''))
+      })
+    })
+    const kill = () =>
+      void (child.exitCode === null && child.signalCode === null && child.kill('SIGTERM'))
+    return { done, kill }
+  }
+
+/** The node-side overlap (module doc): resolves to the process exit code. */
+export async function runPlanOverlap(o: {
+  readonly main: string
+  readonly tip: string
+  readonly out: (line: string) => void
+  readonly spawn: OverlapSpawn
+}): Promise<number> {
+  const spawn = o.spawn
+  const range = ['--main', o.main, '--tip', o.tip]
+  // The checks start first: tsc + static never wait for the plan.
+  const checks = spawn([TREE_SCRIPT, 'tree', ...range, '--checks-only'], o.out)
+  let planned: PlanLine | string | null = null
+  const plan = spawn([PLAN_SCRIPT, ...range], line => {
+    if (!line.startsWith(PLAN_MARKER)) return o.out(line)
+    planned = parsePlanLine(line.slice(PLAN_MARKER.length))
+    o.out(line)
+  })
+  const stop = () => {
+    checks.kill()
+    plan.kill()
+  }
+  process.once('SIGTERM', stop)
+  try {
+    const planExit = await plan.done
+    // A closure write (the line callback): TS narrows the `let` to its initializer here.
+    const got = planned as PlanLine | string | null
+    if (got === null || typeof got === 'string' || exitStatus(planExit) !== 0 || !got.plan) {
+      checks.kill()
+      await checks.done
+      if (got !== null && typeof got !== 'string' && !got.plan) return 0
+      o.out(
+        `PRE_ENQUEUE_PLAN_FAULT exit=${exitStatus(planExit)} ${typeof got === 'string' ? got : ''}`,
+      )
+      return PLAN_FAULT_EXIT
+    }
+    return exitStatus(await checks.done)
+  } finally {
+    process.removeListener('SIGTERM', stop)
+  }
+}
+
+export type PlanArrival =
+  | { readonly kind: 'planned'; readonly plan: ShardPlan; readonly planMs: number }
+  | { readonly kind: 'no-fanout'; readonly detail: string }
+
+/** Tail `logPath` for the plan line until it arrives, the run exits (`exited`), or `signal` aborts. */
+export async function awaitPlanLine(o: {
+  readonly logPath: string
+  readonly exited: () => boolean
+  readonly signal: AbortSignal
+  readonly pollMs: number
+}): Promise<PlanArrival> {
+  const read = (p: string) => readFileSync(p, 'utf8')
+  for (;;) {
+    // Exit observed before the read: a final read sees every line the run wrote.
+    const ended = o.exited()
+    const line = read(o.logPath)
+      .split('\n')
+      .find(l => l.startsWith(PLAN_MARKER))
+    if (line) {
+      const parsed = parsePlanLine(line.slice(PLAN_MARKER.length))
+      if (typeof parsed === 'string') return { kind: 'no-fanout', detail: parsed }
+      if (!parsed.plan) return { kind: 'no-fanout', detail: 'the plan selected no fanout' }
+      return { kind: 'planned', plan: parsed.plan, planMs: parsed.planMs }
+    }
+    if (ended) return { kind: 'no-fanout', detail: 'the plan run exited without a plan line' }
+    if (o.signal.aborted) return { kind: 'no-fanout', detail: 'cancelled' }
+    await delay(o.pollMs)
+  }
+}
+
+/**
+ * The fanout's critical-path phases: the plan overlaps shard 1's checks, so only its wall beyond
+ * `max(tsc, static)` is charged to `plan`, and `tests` is the fanout wall beyond both (`plan + max(tsc, static) +
+ * tests` = the fanout wall, the pre-enqueue-phase-ms.mts sum).
+ */
+export function overlapPhases(
+  checks: { readonly tsc: number; readonly static: number },
+  planMs: number,
+  fanMs: number,
+): { readonly plan: number; readonly tests: number } {
+  const checked = Math.max(checks.tsc, checks.static)
+  const plan = Math.max(0, Math.round(planMs - checked))
+  return { plan, tests: Math.max(0, Math.round(fanMs - checked - plan)) }
+}
