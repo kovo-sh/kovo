@@ -1,0 +1,209 @@
+/**
+ * The merge-train modules widened onto scripts/lib/merge-infra-git.mts: a git run that names no verdict (an exit git
+ * does not document for that command, or a killed child) is an infra fault, never the verdict it used to settle.
+ * Real repos with a `git` PATH shim that faults one subcommand (exit 128 or SIGKILL) and delegates every other call
+ * to the real git; each fault case is paired with the unchanged real-verdict case.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { MERGE_STATUS } from '../scripts/lib/merge-status.mts'
+import { repoRefusalIo } from '../scripts/lib/merge-train-head-refusal.mts'
+import { rearmConflictRepairs } from '../scripts/lib/merge-train-orphan-budget.mts'
+import { defaultRedRevertDeps } from '../scripts/lib/merge-train-red-revert.mts'
+import { rebaseConflictSiblings } from '../scripts/lib/merge-train-sibling-rebase.mts'
+import type { BatchRow, Settled } from '../scripts/lib/merge-train-speculative.mts'
+
+const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+const IDENTITY = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+type Mode = 'exit128' | 'kill'
+
+/** A repo on `main` with one commit, plus a `git` shim that faults subcommand `$KOVO_TEST_GIT_FAULT`. */
+function setup(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-raw-git-widen-'))
+  const repo = join(root, 'repo')
+  const bin = join(root, 'bin')
+  mkdirSync(repo)
+  mkdirSync(bin)
+  writeFileSync(
+    join(bin, 'git'),
+    [
+      '#!/bin/sh',
+      'if [ -n "$KOVO_TEST_GIT_FAULT" ] && [ "$1" = "$KOVO_TEST_GIT_FAULT" ]; then',
+      '  if [ "$KOVO_TEST_GIT_FAULT_MODE" = kill ]; then kill -9 $$; fi',
+      '  echo "fatal: shim fault" >&2',
+      '  exit 128',
+      'fi',
+      `exec ${JSON.stringify(REAL_GIT)} "$@"`,
+      '',
+    ].join('\n'),
+  )
+  chmodSync(join(bin, 'git'), 0o755)
+  const saved = { ...process.env }
+  Object.assign(process.env, IDENTITY, { PATH: `${bin}:${process.env.PATH ?? ''}` })
+  t.after(() => {
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]
+    Object.assign(process.env, saved)
+    rmSync(root, { recursive: true, force: true })
+  })
+  const git = (...args: string[]) =>
+    execFileSync(REAL_GIT, args, { cwd: repo, encoding: 'utf8', env: { ...saved, ...IDENTITY } }).trim()
+  const commit = (file: string, text: string, msg: string) => {
+    mkdirSync(join(repo, file, '..'), { recursive: true })
+    writeFileSync(join(repo, file), text)
+    git('add', '-A')
+    git('commit', '-q', '-m', msg)
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  const base = commit('a.txt', 'a\n', 'base')
+  const fault = (sub: string | null, mode: Mode = 'exit128') => {
+    if (sub === null) delete process.env.KOVO_TEST_GIT_FAULT
+    else Object.assign(process.env, { KOVO_TEST_GIT_FAULT: sub, KOVO_TEST_GIT_FAULT_MODE: mode })
+  }
+  return { repo, git, commit, base, fault }
+}
+
+test('head refusal: a faulted main diff never keeps a head refused; real verdicts unchanged', t => {
+  const { repo, commit, base, fault } = setup(t)
+  const io = repoRefusalIo(repo)
+  const file = 'tests/x.test.ts'
+  assert.equal(io.mainTouched(base, [file]), false, 'main did not touch it: the refusal stands')
+  commit(file, 'fixed\n', 'fix lands on main')
+  assert.equal(io.mainTouched(base, [file]), true, 'main touched it: the refusal lifts')
+  for (const mode of ['exit128', 'kill'] as const) {
+    fault('diff', mode)
+    assert.equal(io.mainTouched(base, ['tests/other.test.ts']), true, `${mode}: no verdict, the gate decides again`)
+  }
+})
+
+test('orphan budget: a faulted main diff keeps the conflict record (retried), a real diff re-arms', t => {
+  const { repo, git, commit, base, fault } = setup(t)
+  git('checkout', '-q', '-b', 'agents/s')
+  const head = commit('c.txt', 'branch\n', 'branch')
+  git('checkout', '-q', 'main')
+  const entry = () => ({
+    branch: 'agents/s',
+    stream: 's',
+    sha: head,
+    state: 'failed',
+    status: MERGE_STATUS.CONFLICT_DEFERRED,
+    orphanRepairSha: head,
+    orphanRepairAt: '2026-01-01T00:00:00.000Z',
+    orphanRepairConflict: { mainSha: base, files: ['c.txt'] },
+  })
+  const run = (e: ReturnType<typeof entry>) => {
+    const said: string[] = []
+    let writes = 0
+    const q = { entries: [{ ...e }] }
+    rearmConflictRepairs({
+      repo,
+      file: 'unused',
+      entries: [e] as never,
+      withQueue: ((_f: string, mutate: (q: never) => unknown) => {
+        writes += 1
+        return mutate(q as never)
+      }) as never,
+      say: l => void said.push(l),
+    })
+    return { said, writes, queued: q.entries[0]! }
+  }
+  commit('c.txt', 'main\n', 'main changes the conflicting file')
+  for (const mode of ['exit128', 'kill'] as const) {
+    fault('diff', mode)
+    const e = entry()
+    const r = run(e)
+    assert.equal(r.writes, 0, `${mode}: the queue record is never dropped on a fault`)
+    assert.deepEqual(e.orphanRepairConflict, { mainSha: base, files: ['c.txt'] })
+    assert.equal(r.said.length, 1)
+    assert.match(r.said[0]!, /ORPHAN_REPAIR_REARM_UNREADABLE branch=agents\/s .* fault=/)
+  }
+  fault(null)
+  const e = entry()
+  const r = run(e)
+  assert.equal(r.writes, 1, 'real verdict: main changed the conflicting file, re-armed')
+  assert.equal(r.queued.orphanRepairConflict, undefined)
+  assert.match(r.said.join('\n'), /ORPHAN_REPAIR_REARMED branch=agents\/s/)
+})
+
+test('sibling rebase: a faulted git step is an infra_fault row, never a kept conflict verdict', t => {
+  const { repo, git, commit, fault } = setup(t)
+  git('checkout', '-q', '-b', 'agents/sib')
+  const sha = commit('s.txt', 'sib\n', 'sibling')
+  git('checkout', '-q', 'main')
+  const mainSha = commit('m.txt', 'main\n', 'main moves')
+  const results: BatchRow[] = [{ branch: 'agents/sib', status: MERGE_STATUS.CONFLICT_DEFERRED }]
+  for (const [sub, mode] of [
+    ['merge-tree', 'exit128'],
+    ['merge-tree', 'kill'],
+    ['merge-base', 'exit128'],
+    ['worktree', 'kill'],
+  ] as const) {
+    fault(sub, mode)
+    const seen: BatchRow[][] = []
+    const lines: string[] = []
+    let failed = 0
+    rebaseConflictSiblings(
+      [{ branch: 'agents/sib', sha }],
+      results,
+      rows => {
+        seen.push([...rows])
+        return { landed: [], requeued: [], failed: [], stale: [] } satisfies Settled
+      },
+      {
+        queue: {
+          withQueue: () => assert.fail('nothing is published on a fault'),
+          markFailed: () => ++failed > 0,
+        },
+        repo,
+        file: 'unused',
+        mainSha,
+        log: l => void lines.push(l),
+      },
+    )
+    assert.equal(failed, 0, `${sub}/${mode}: never settled failed`)
+    const row = seen[0]![0] as BatchRow & { outcome?: string; fault?: string }
+    assert.equal(row.outcome, 'infra_fault', `${sub}/${mode}: ${lines.join('\n')}`)
+    assert.match(lines[0]!, /outcome=infra_fault .*git named no verdict/)
+  }
+})
+
+test('red revert: a faulted base listing is inconclusive, never "the test file is absent on base"', async t => {
+  const { repo, base, fault } = setup(t)
+  const deps = await defaultRedRevertDeps(
+    { repo, base: 'main', remoteGate: 'local', push: false },
+    {
+      lockFile: join(repo, 'unused.lock'),
+      stateDir: repo,
+      queueFile: join(repo, 'unused.json'),
+      env: process.env,
+      acquireLock: () => null,
+      log: () => {},
+      abortSignal: new AbortController().signal,
+    },
+  )
+  for (const mode of ['exit128', 'kill'] as const) {
+    fault('ls-tree', mode)
+    await assert.rejects(
+      deps.rerunOnBase({
+        repo,
+        baseSha: base,
+        files: ['tests/x.test.ts'],
+        scope: { kind: 'any' },
+        ranOn: () => assert.fail('nothing runs on a fault'),
+      }),
+      (err: Error) => /^inconclusive: /.test(err.message),
+      mode,
+    )
+  }
+})

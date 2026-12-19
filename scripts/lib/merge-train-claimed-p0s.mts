@@ -5,8 +5,8 @@
  * the ticket (`claimedP0s`) so `admitTicketLane` raises an open-P0 fix-forward to critical from its commits, never from
  * its branch or stream name (a relaunched / renamed fix keeps its claim).
  */
-import { spawnSync } from 'node:child_process'
 import { parseClosesPostReviewTrailers } from './kernel-post-review.ts'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
 
 /**
@@ -14,11 +14,10 @@ import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
  * unreadable diff (= kernel lane): when git cannot read the range the head claims nothing, so it is never raised.
  */
 export function claimedP0sOf(repo: string, base: string, head: string): string[] {
-  const r = spawnSync('git', ['-C', repo, 'log', '--format=%B%x1e', `${base}..${head}`], {
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-  })
-  if (r.status !== 0) return []
+  // `git log` documents exit 0 only: any other end (fault or non-zero exit) is an unreadable range.
+  const run = trainGit(repo, ['log', '--format=%B%x1e', `${base}..${head}`], process.env)
+  const r = gitVerdict(run, 'git log', [0])
+  if (r.kind !== 'verdict') return []
   const ids = new Set<string>()
   for (const message of r.stdout.split('\x1e'))
     for (const id of claimedP0IdsOfMessage(message)) ids.add(id)

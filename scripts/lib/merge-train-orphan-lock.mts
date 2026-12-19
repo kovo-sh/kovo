@@ -8,7 +8,6 @@
  * (merge-train-orphan-budget.mts). The per-stream repair claim (kovo-dispatch-repair-claim.mts) still keeps
  * one owner per branch.
  */
-import { spawnSync } from 'node:child_process'
 import { appendDispatchRejection } from './dispatch-rejections.mts'
 import {
   type LandedOnMain,
@@ -17,21 +16,26 @@ import {
   landedOnMain,
   spawnGitRun,
 } from './landed-on-main.mts'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { resolveStateDir } from './post-merge-review-ledger.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
 
-/** Trimmed stdout of a git read; null when it failed, was killed or could not spawn (callers treat it as unreadable). */
+/**
+ * Trimmed stdout of a git read that exited 0; null on any other end (a non-zero exit, kill or spawn fault: callers
+ * treat it as unreadable, never as an answer).
+ */
 export function git(repo: string, args: readonly string[]): string | null {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 })
-  return r.status === 0 ? (r.stdout ?? '').trim() : null
+  const r = gitVerdict(trainGit(repo, args, process.env), `git ${args[0] ?? ''}`, [0])
+  return r.kind === 'verdict' ? r.stdout.trim() : null
 }
 
-/** `a` is an ancestor of `b` (null: git could not tell). */
+/** `a` is an ancestor of `b` (exit 0 / 1); null: git named no verdict (fault or another exit). */
 export function ancestry(repo: string, a: string, b: string): boolean | null {
-  const r = spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', a, b])
-  return r.status === 0 ? true : r.status === 1 ? false : null
+  const run = trainGit(repo, ['merge-base', '--is-ancestor', a, b], process.env)
+  const r = gitVerdict(run, 'git merge-base --is-ancestor', [0, 1])
+  return r.kind === 'verdict' ? r.code === 0 : null
 }
 
 /** Sorted paths `head` changed against its fork point with `base` (null: unreadable). */

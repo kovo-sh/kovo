@@ -27,6 +27,7 @@ import { hostname } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { markLanded, queuePath, readQueue } from './merge-train-queue.mjs'
 import { clearFastLaneWait, writeFastLaneWait } from './merge-train-fast-lane-wait.mts'
 import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
@@ -240,10 +241,7 @@ export function readProcCmdline(pid: number): string[] | null {
 }
 
 export function mergeLockDir(repo: string): string {
-  const r = spawnSync('git', ['-C', repo, 'rev-parse', '--git-common-dir'], { encoding: 'utf8' })
-  if (r.status !== 0)
-    throw new Error(`git rev-parse --git-common-dir failed: ${(r.stderr || '').trim()}`)
-  return join(resolve(repo, r.stdout.trim()), MERGE_LOCK_NAME)
+  return join(resolve(repo, gitOut(repo, ['rev-parse', '--git-common-dir'], process.env).trim()), MERGE_LOCK_NAME)
 }
 
 /** Collect the live stall report for `--status`. */
@@ -458,8 +456,9 @@ export interface FastLaneCliOpts {
   readonly push: boolean | null
 }
 
-const gitOk = (repo: string, args: readonly string[]) =>
-  spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
+/** One git run -> its exit when it is one of `codes` (git's documented verdicts for it), else its infra fault. */
+const gitRun = (repo: string, args: readonly string[], codes: readonly number[]) =>
+  gitVerdict(trainGit(repo, args, process.env), `git ${args[0] ?? ''}`, codes)
 
 /** Production deps: real flock, `origin/<base>` ancestry, and a `merge-batch.mjs <b> … --json` child per branch. */
 export function defaultFastLaneDeps(
@@ -476,17 +475,14 @@ export function defaultFastLaneDeps(
 ): FastLaneDeps {
   const originRef = `refs/remotes/origin/${opts.base}`
   const branchHead = (branch: string): string | null => {
-    const r = gitOk(opts.repo, [
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      `refs/heads/${branch}^{commit}`,
-    ])
-    return r.status === 0 ? r.stdout.trim() : null
+    const ref = `refs/heads/${branch}^{commit}`
+    // 0 the head, 1 no such branch; a fault is unknown too (null: merge-batch reads the branch itself).
+    const r = gitRun(opts.repo, ['rev-parse', '--verify', '--quiet', ref], [0, 1])
+    return r.kind === 'verdict' && r.code === 0 ? r.stdout.trim() : null
   }
-  const fetch = gitOk(opts.repo, ['fetch', '--quiet', 'origin', opts.base])
-  if (fetch.status !== 0)
-    io.log(`notice — git fetch origin ${opts.base} failed; using the local ${originRef}`)
+  const fetch = gitRun(opts.repo, ['fetch', '--quiet', 'origin', opts.base], [0])
+  if (fetch.kind !== 'verdict')
+    io.log(`notice — git fetch origin ${opts.base} failed (${fetch.detail}); using the local ${originRef}`)
   return {
     acquireLock: () => io.acquireQueueLock(io.lockPath, 0),
     lockWaitMs: resolveMergeGateHangBudget('remoteGateWallMs', process.env),
@@ -507,8 +503,9 @@ export function defaultFastLaneDeps(
     onBase: branch => {
       const head = branchHead(branch)
       if (head === null) return null // unknown branch: merge-batch reports it
-      const anc = gitOk(opts.repo, ['merge-base', '--is-ancestor', head, originRef])
-      return anc.status === 0 ? head : null
+      // 0 on base; 1 or a fault (no verdict) is not ALREADY_ON_BASE: merge-batch decides the branch.
+      const anc = gitRun(opts.repo, ['merge-base', '--is-ancestor', head, originRef], [0, 1])
+      return anc.kind === 'verdict' && anc.code === 0 ? head : null
     },
     settleTicket: (branch, head, landedSha) => {
       const file = queuePath(process.env)

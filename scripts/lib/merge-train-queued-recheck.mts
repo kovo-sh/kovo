@@ -54,6 +54,8 @@ import {
   shellExit,
   type ChildExit,
 } from './merge-infra-verdict.mts'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
+import { MergeInfraFault } from './merge-train-thrown-fail.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import {
   foldTypecheckGroup,
@@ -160,15 +162,11 @@ function syncExit(r: { status: number | null; signal: string | null; error?: Err
     : closeExit(r.status, r.signal, '')
 }
 
+/** One git run through the train runner (merge-infra-git.mts); `status` is null when it has no exit of its own. */
 function git(cwd: string, args: readonly string[], env: Env) {
-  const r = spawnSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) }),
-    maxBuffer: 64 << 20,
-  })
-  const err = r.error?.message ?? (r.stderr || '').trim()
-  return { status: r.status, exit: syncExit(r), out: (r.stdout || '').trim(), err }
+  const run = trainGit(cwd, args, env)
+  if (run.kind === 'fault') return { run, status: null, out: '', err: run.detail }
+  return { run, status: run.code, out: run.stdout.trim(), err: run.stderr.trim() }
 }
 
 function mustGit(cwd: string, args: readonly string[], env: Env): string {
@@ -190,18 +188,27 @@ function planTicket(
   t: Ticket,
   id: string,
 ): Verdict | Pending {
-  if (git(repo, ['cat-file', '-e', `${t.sha}^{commit}`], env).status !== 0)
-    return { kind: 'skipped', detail: 'ticket sha not in this repo' }
-  if (git(repo, ['merge-base', '--is-ancestor', t.sha, mainSha], env).status === 0)
-    return { kind: 'skipped', detail: 'already contained in base' }
+  // rev-parse --verify --quiet: 0 a commit, 1 none; any other end (or a kill) is a tooling error, never "absent".
+  const known = gitVerdict(
+    git(repo, ['rev-parse', '--verify', '--quiet', `${t.sha}^{commit}`], env).run,
+    'git rev-parse',
+    [0, 1],
+  )
+  if (known.kind !== 'verdict') return { kind: 'error', detail: known.detail }
+  if (known.code === 1) return { kind: 'skipped', detail: 'ticket sha not in this repo' }
+  const ancestor = gitVerdict(
+    git(repo, ['merge-base', '--is-ancestor', t.sha, mainSha], env).run,
+    'git merge-base --is-ancestor',
+    [0, 1],
+  )
+  if (ancestor.kind !== 'verdict') return { kind: 'error', detail: ancestor.detail }
+  if (ancestor.code === 0) return { kind: 'skipped', detail: 'already contained in base' }
   const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages', mainSha, t.sha]
   const m = git(repo, args, env)
   // merge-tree: 0 clean, 1 conflicts; a kill / spawn failure / other exit is inconclusive -> tooling error.
-  const merged = childVerdict(m.exit, 'git merge-tree', code =>
-    code === 0 || code === 1 ? code === 1 : null,
-  )
-  if (merged.kind === 'inconclusive') return { kind: 'error', detail: `${merged.detail}: ${m.err}` }
-  const hasConflicts = merged.value
+  const merged = gitVerdict(m.run, 'git merge-tree', [0, 1])
+  if (merged.kind !== 'verdict') return { kind: 'error', detail: merged.detail }
+  const hasConflicts = merged.code === 1
   const [tree, ...conflicted] = lines(m.out)
   if (!tree) return { kind: 'error', detail: 'git merge-tree printed no tree' }
   if (hasConflicts && !isGeneratedJsonOnlyConflict(conflicted)) {
@@ -601,6 +608,8 @@ function restLine(outcome: RestOutcome, regate: RestRegate, tc: SettledTypecheck
 function blameRunner(env: Env): GitRunner {
   return (cwd, args, opts) => {
     const r = git(cwd, args, env)
+    // A run with no exit of its own is never an answer, even where a non-zero exit is allowed.
+    if (r.run.kind === 'fault') throw new MergeInfraFault(r.run.fault, `git ${args[0]}: ${r.err}`)
     if (r.status !== 0 && !opts?.allowFail)
       throw new Error(`git ${args.join(' ')} failed (rc=${r.status}): ${r.err}`)
     return { ok: r.status === 0, out: r.out }
@@ -694,7 +703,10 @@ async function recheckQueue(o: {
         repoRoot: o.repo,
         git: (cwd, args) => {
           const r = git(cwd, args, o.env)
-          return { code: r.status ?? 1, stdout: r.out }
+          // A run with no exit of its own is never read as an exit code.
+          if (r.run.kind === 'fault')
+            throw new MergeInfraFault(r.run.fault, `git ${args[0]}: ${r.err}`)
+          return { code: r.run.code, stdout: r.out }
         },
         env: o.env,
         say,

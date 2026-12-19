@@ -27,8 +27,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { spawnSync } from 'node:child_process'
 import { installGeneratedJsonMergeDriver } from './merge-driver-generated-json.mts'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { splitTrainOwned } from './merge-train-owned-paths.mts'
 import { createDagMergeTrain } from './merge-train-queue.mjs'
 import { streamKeyOf } from './merge-train-stream-key.mts'
@@ -148,21 +148,21 @@ export type PrecheckResult =
 /** `git merge-tree --write-tree` of `branch` onto BASE_REF (merge drivers apply); no worktree/ref is touched. */
 export function precheckMerge(repo: string, branch: string): PrecheckResult {
   installGeneratedJsonMergeDriver(repo)
-  const r = spawnSync(
-    'git',
-    ['merge-tree', '--write-tree', '--name-only', '--no-messages', BASE_REF, branch],
-    { cwd: repo, encoding: 'utf8' },
-  )
-  if (r.status === 0) return { kind: 'clean' }
+  const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages', BASE_REF, branch]
+  // merge-tree --write-tree: 0 clean, 1 conflicts; any other end (or a kill / spawn failure) is an error.
+  const r = gitVerdict(trainGit(repo, args, process.env), 'git merge-tree', [0, 1])
+  const failed = (why: string): PrecheckResult => ({
+    kind: 'error',
+    reason: `git merge-tree ${BASE_REF} ${branch} failed: ${why}`,
+  })
+  if (r.kind !== 'verdict') return failed(r.detail)
+  if (r.code === 0) return { kind: 'clean' }
   // Exit 1 is also an unresolvable ref; a real conflict always prints the (conflicted) tree OID first.
   const [treeOid, ...rest] = r.stdout.split('\n')
-  if (r.status === 1 && /^[0-9a-f]{40,64}$/.test(treeOid ?? '')) {
-    const { owned, others } = splitTrainOwned([...new Set(rest.filter(Boolean))])
-    if (owned.length && !others.length) return { kind: 'clean_generated_only', files: owned }
-    return { kind: 'conflict', files: others }
-  }
-  const why = r.error?.message ?? (r.stderr.trim() || `exit ${r.status}`)
-  return { kind: 'error', reason: `git merge-tree ${BASE_REF} ${branch} failed: ${why}` }
+  if (!/^[0-9a-f]{40,64}$/.test(treeOid ?? '')) return failed(r.stderr.trim() || 'exit 1')
+  const { owned, others } = splitTrainOwned([...new Set(rest.filter(Boolean))])
+  if (owned.length && !others.length) return { kind: 'clean_generated_only', files: owned }
+  return { kind: 'conflict', files: others }
 }
 
 async function landViaMergeTrain(

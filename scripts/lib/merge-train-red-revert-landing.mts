@@ -15,9 +15,9 @@
  *     have); every ref read and none contains it -> not landed; otherwise `landing_unknown` (fail closed as unknown,
  *     never as "failed"; the revert ref is kept for the operator).
  */
-import { spawnSync } from 'node:child_process'
 import { clearRedLockById, readRedLock } from './main-red-lock-ownership.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
+import { type GitRun, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import {
   type MergeOutcomeState,
@@ -49,30 +49,15 @@ type BaseObservation =
   | { readonly kind: 'absent' }
   | { readonly kind: 'unknown'; readonly detail: string }
 
-type GitRun =
-  | { readonly kind: 'exit'; readonly code: number; readonly out: string; readonly err: string }
-  | { readonly kind: 'fault'; readonly detail: string }
-
 const short = (sha: string) => sha.slice(0, 8)
 
-function git(repo: string, args: readonly string[]): GitRun {
-  const r = spawnSync('git', ['-C', repo, ...args], {
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-    timeout: LANDING_GIT_TIMEOUT_MS,
-  })
-  if (r.error) return { kind: 'fault', detail: r.error.message }
-  if (r.status === null) return { kind: 'fault', detail: `killed by ${r.signal ?? 'signal'}` }
-  return {
-    kind: 'exit',
-    code: r.status,
-    out: (r.stdout ?? '').trim(),
-    err: (r.stderr ?? '').trim(),
-  }
-}
+/** A git run under the landing's registered bound; a kill / spawn failure is a `fault`, never an exit code. */
+const git = (repo: string, args: readonly string[]): GitRun =>
+  trainGit(repo, args, process.env, LANDING_GIT_TIMEOUT_MS)
+const out = (r: GitRun) => (r.kind === 'exited' ? r.stdout.trim() : '')
 
 const describeRun = (r: GitRun) =>
-  r.kind === 'fault' ? r.detail : `rc=${r.code} ${r.err.split('\n')[0] ?? ''}`.trim()
+  r.kind === 'fault' ? r.detail : `rc=${r.code} ${r.stderr.trim().split('\n')[0] ?? ''}`.trim()
 
 /** The oldest first-parent commit of `ref` containing `sha`: `sha` itself when it is on that chain (fast-forward). */
 function landingCommit(repo: string, sha: string, ref: string): string {
@@ -83,10 +68,10 @@ function landingCommit(repo: string, sha: string, ref: string): string {
     '--reverse',
     `${sha}..${ref}`,
   ])
-  const first = fp.kind === 'exit' && fp.code === 0 ? fp.out.split('\n').find(Boolean) : undefined
+  const first = fp.kind === 'exited' && fp.code === 0 ? out(fp).split('\n').find(Boolean) : undefined
   if (!first) return sha
   const parent = git(repo, ['rev-parse', '--verify', '--quiet', `${first}^1`])
-  return parent.kind === 'exit' && parent.out === sha ? sha : first
+  return parent.kind === 'exited' && out(parent) === sha ? sha : first
 }
 
 /** Whether `sha` reached `<base>`: the local ref, and origin's when the gate publishes there. */
@@ -96,14 +81,14 @@ function observeBase(repo: string, base: string, push: boolean, sha: string): Ba
   if (push) {
     const tracking = `refs/remotes/origin/${base}`
     const f = git(repo, ['fetch', '--quiet', 'origin', `+refs/heads/${base}:${tracking}`])
-    if (f.kind === 'exit' && f.code === 0) refs.push(tracking)
+    if (f.kind === 'exited' && f.code === 0) refs.push(tracking)
     else unread.push(`fetch origin ${base}: ${describeRun(f)}`)
   }
   for (const ref of refs) {
     const a = git(repo, ['merge-base', '--is-ancestor', sha, ref])
-    if (a.kind === 'exit' && a.code === 0)
+    if (a.kind === 'exited' && a.code === 0)
       return { kind: 'landed', ref, landedSha: landingCommit(repo, sha, ref) }
-    if (a.kind !== 'exit' || a.code !== 1) unread.push(`${ref}: ${describeRun(a)}`)
+    if (a.kind !== 'exited' || a.code !== 1) unread.push(`${ref}: ${describeRun(a)}`)
   }
   return unread.length ? { kind: 'unknown', detail: unread.join('; ') } : { kind: 'absent' }
 }
@@ -170,7 +155,7 @@ export async function landRevertBranch(io: {
   const row = settled.outcome
   if (settled.kind === 'terminal' && row.status === 'MERGED') {
     const head = git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${base}^{commit}`])
-    return { kind: 'landed', landedSha: row.sha || (head.kind === 'exit' && head.out) || sha }
+    return { kind: 'landed', landedSha: row.sha || (head.kind === 'exited' && head.code === 0 && out(head)) || sha }
   }
   const gate = `merge-batch ${branch}`
   const dropRef = () => git(repo, ['update-ref', '-d', `refs/heads/${branch}`, sha]) // CAS: only our own revert ref
