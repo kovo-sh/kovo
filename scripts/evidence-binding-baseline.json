@@ -84,7 +84,7 @@
     "src/server/kernel/oracles/tenancy-canary.ts::isCanonicalUnfilteredCollectionRead": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/tenancy-context-swap.ts::tenantContextSwap": "BH86-KERNEL-SELECTION-BINDING: 6 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts::assessPeerIsolation": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
-    "src/server/kernel/oracles/tenancy-peer-unauth.ts::assessUnauthPrivateWitness": "BH86-KERNEL-SELECTION-BINDING: 3 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
+    "src/server/kernel/oracles/tenancy-peer-unauth.ts::assessUnauthPrivateWitness": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/tenancy-secondary-fk.ts::evaluateSecondaryFkWrite": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/tenancy-secondary-fk.ts::hasPublicVeto": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/tenancy-secondary-fk.ts::sameParentCollection": "BH86-KERNEL-SELECTION-BINDING: 3 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
