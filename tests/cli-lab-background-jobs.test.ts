@@ -337,8 +337,11 @@ test('after a reboot setup restores a stopped lab before reporting ready; status
   assert.equal(broken.envelope.remediation[0]?.command, 'kovo lab boot --json')
 })
 
-/** Fake engine for the restore primitives: `probes` answers each origin probe in order. */
-function restoreEngine(project: string, probes: Res[]) {
+/**
+ * Fake engine for the restore primitives: `probes` answers each origin probe in order; `serviceUp: false` means the
+ * lab's entry service has no running container (e.g. after a reboot).
+ */
+function restoreEngine(project: string, probes: Res[], serviceUp = true) {
   const log: string[] = []
   const inputs: string[] = []
   const engine = {
@@ -352,7 +355,10 @@ function restoreEngine(project: string, probes: Res[]) {
     },
     docker: async (args: string[]) => {
       log.push(`docker ${args[0] === 'exec' ? `exec ${args[1]} ${args[2]}` : args.join(' ')}`)
-      if (args[0] === 'ps') return ok('kovo0\n')
+      if (args[0] === 'ps') {
+        const lab = args.some(a => a.startsWith('label=com.docker.compose.service=') && !a.endsWith('=kovo'))
+        return ok(lab && !serviceUp ? '' : 'kovo0\n')
+      }
       if (args[0] === 'inspect') return ok(JSON.stringify({ kovo_default: {} }))
       if (args[0] === 'network') return ok()
       if (args[0] === 'exec') return probes.shift() ?? fail('ECONNREFUSED')
@@ -362,7 +368,7 @@ function restoreEngine(project: string, probes: Res[]) {
   return { engine, log, inputs, project }
 }
 
-test('labLive probes the recorded origin once; labRestore re-ups the recorded project with its alias override', async t => {
+test('labLive retries a slow probe while the service runs and calls a lab with no running service down at once; labRestore re-ups the recorded project with its alias override', async t => {
   const user = tempUser(t)
   const home = join(user, '.kovo')
   const repo = join(user, 'shop')
@@ -386,12 +392,20 @@ test('labLive probes the recorded origin once; labRestore re-ups the recorded pr
   )
   const live = restoreEngine(project, [ok('200\n')])
   assert.deepEqual(await restore.labLive(time, live.engine, home, repo), { kind: 'live' })
-  const dead = restoreEngine(project, [fail('ECONNREFUSED')])
+  // One slow `docker exec node` on a busy VM (round 7: a healthy lab read as down and restarted) is retried.
+  const slow = restoreEngine(project, [fail('TimeoutError'), ok('200\n')])
+  assert.deepEqual(await restore.labLive(time, slow.engine, home, repo), { kind: 'live' })
+  assert.equal(slow.log.filter(l => l.startsWith('docker exec')).length, 2, 'retried while the service runs')
+  const dead = restoreEngine(project, [fail('ECONNREFUSED')], false)
   assert.deepEqual(await restore.labLive(time, dead.engine, home, repo), {
     kind: 'down',
-    reason: 'ECONNREFUSED',
+    reason: 'ECONNREFUSED; the web container is no longer running',
   })
-  assert.equal(dead.log.filter(l => l.startsWith('docker exec')).length, 1, 'one probe, no waiting')
+  assert.equal(dead.log.filter(l => l.startsWith('docker exec')).length, 1, 'an exited lab is down after one probe')
+  const silent = restoreEngine(project, [])
+  const before = time.now()
+  assert.equal((await restore.labLive(time, silent.engine, home, repo)).kind, 'down')
+  assert.ok(time.now() - before >= restore.LAB_LIVENESS_GRACE_MS, 'a running lab that never answers waits out the grace')
 
   const back = restoreEngine(project, [ok('200\n')])
   const progress: string[] = []

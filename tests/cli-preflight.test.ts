@@ -134,6 +134,12 @@ describe('Windows virtualization', () => {
 })
 
 describe('resources', () => {
+  test('an 8 GB VM just under 8 GiB after firmware reads "8.0 GB RAM" without an under-8 GB warning', async () => {
+    const vm = await preflight(ctx({ totalMemBytes: 8_583_323_648 }))
+    assert.deepEqual([byId(vm, 'ram').kind, byId(vm, 'ram').summary], ['ok', '8.0 GB RAM'])
+    assert.equal(byId(await preflight(ctx({ totalMemBytes: 7.9 * GB })), 'ram').kind, 'warn')
+  })
+
   test('low RAM warns; low disk blocks; unmeasurable disk warns', async () => {
     const low = await preflight(
       ctx({ totalMemBytes: 4 * GB, statfs: async () => ({ bavail: 5n * BigInt(GB), bsize: 1n }) }),

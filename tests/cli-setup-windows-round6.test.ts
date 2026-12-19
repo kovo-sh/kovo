@@ -95,7 +95,7 @@ test('setup --json on a ready Kovo skips image load and compose up while the sta
   h.calls.length = 0
   const again = await h.cli(['setup', '--json'])
   assert.equal(again.code, 0, JSON.stringify(again.data))
-  assert.ok(h.calls.includes('ensure_running'), 'the engine is still proven by the start job')
+  assert.ok(h.calls.includes('ensure_running'), 'the engine is still proven')
   assert.ok(!h.calls.includes('start'), 'no compose up for an unchanged healthy stack')
 
   h.calls.length = 0

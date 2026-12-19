@@ -179,7 +179,7 @@ async function ensureDistroDockerd(ctx) {
     ? ' If it keeps failing after a retry, uninstalling Kovo (kovo uninstall) and installing it again resets the engine.'
     : ''
   return blocked(`The Docker engine in the Kovo WSL distro did not start${again}.${engineLogTail(withoutWslNotices(stderr))}${lastResort}`, [
-    { title: 'Retry Kovo setup (the Docker engine usually starts on the next try)', command: SETUP_RETRY },
+    { title: 'Retry Kovo setup; the Docker engine usually starts on the next try', command: SETUP_RETRY },
   ])
 }
 

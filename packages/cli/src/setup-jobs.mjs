@@ -242,18 +242,27 @@ export const jobDeps = {
 
 /**
  * "done" is history, not liveness: after a reboot the engine and server are down. When `start` has passed but
- * /health does not answer, or a booted lab is about to be probed through the engine, run the start job again
- * before any later step talks to the server or the engine.
+ * /health does not answer, or the stack changed (e.g. a CLI upgrade), run the start job again before any later step
+ * talks to the server or the engine. A healthy server does not prove the engine a booted lab is probed through (a
+ * dockerd that died can leave its containers serving), so with a lab recorded the engine is proven here first; the
+ * proven runtime is kept on `local` so the lab probe that follows does not start it a second time.
  * @param {object} local setup context (KOVO_HOME set) @param {string} home @param {object} state setup state
  * @param {JobDeps} deps @param {number} deadline @param {Announce} announce @returns {Promise<StackRevival>}
  */
 export async function reviveStack(local, home, state, deps, deadline, announce) {
   if (!isPassed(state.steps.start)) return { kind: 'live' }
-  // A lab probe drives the engine, and a healthy server does not prove it works (a dockerd that died can leave its
-  // containers serving): the start job brings the engine up in the background, so a broken one never blocks this call.
-  // With the stack unchanged and healthy that job only proves the engine (no image load, no compose up).
-  if (!labRecorded(state) && (await deps.checkHealth(local, localConnection(local, home))).ok) return { kind: 'live' }
+  const healthy = (await deps.checkHealth(local, localConnection(local, home))).ok
+  if (healthy && !labRecorded(state)) return { kind: 'live' }
   announce('start')
+  if (healthy) {
+    const runtime = await deps.runtime(local, false).ensureRunning()
+    // The start job would report the same engine issue after the same wait.
+    if (runtime.kind !== 'ready') return { kind: 'issue', result: runtime }
+    if (startedStackUnchanged(home, stackFingerprint({ ...local, stackRuntime: runtime }, home))) {
+      local.stackRuntime = runtime
+      return { kind: 'live' }
+    }
+  }
   return startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline))
 }
 

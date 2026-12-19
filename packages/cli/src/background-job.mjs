@@ -16,6 +16,8 @@ import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 export const JOB_SCHEMA = 'kovo.job/v1'
 /** How long one `--json` call waits on a job before reporting progress (agent tool calls time out at ~2 min). */
 export const JOB_WAIT_MS = 25_000
+/** Progress of a job whose process has not published its own yet (no content: the window does not print it). */
+export const JOB_STARTING = Object.freeze({ label: 'starting', step: 0, total: null })
 /** Shortest wait even when the call's budget is spent, so quick jobs still finish in the same call. */
 const JOB_MIN_WAIT_MS = 1_000
 const JOB_POLL_MS = 500
@@ -143,7 +145,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
         if (readJob(home, name) === null) {
           const startedAt = ctx.now()
           const pid = await spawnJob(home, name, task, startedAt)
-          const progress = { label: 'starting', step: 0, total: null }
+          const progress = JOB_STARTING
           try {
             const text = `${JSON.stringify({ schema: JOB_SCHEMA, kind: 'running', pid, task, startedAt, progress })}\n`
             writeFileSync(jobPath(home, name), text, { mode: 0o600, flag: 'wx' })
@@ -162,7 +164,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
       if (now?.kind === 'running')
         return { kind: 'running', progress: now.progress, startedAt: now.startedAt }
       if (now === null) {
-        const progress = { label: 'starting', step: 0, total: null }
+        const progress = JOB_STARTING
         return { kind: 'running', progress, startedAt: ctx.now() }
       }
       continue

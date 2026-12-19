@@ -79,7 +79,9 @@ const blocked = (id, summary, reason, remediation) => ({
   remediation,
 })
 const manual = text => ({ text, command: null })
-const gib = bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`
+/** RAM/disk as shown to the user, to one decimal (an "8 GB" VM reports a little under 8 GiB after firmware). */
+const gibTenths = bytes => Math.round((bytes / 1024 ** 3) * 10) / 10
+const gib = bytes => `${gibTenths(bytes).toFixed(1)} GB`
 
 /** Windows build number from `os.release()` (`10.0.22631` -> 22631), or null. */
 export function windowsBuild(osRelease) {
@@ -209,7 +211,8 @@ function checkArch(ctx) {
 
 /** @param {PreflightContext} ctx */
 function checkRam(ctx) {
-  if (ctx.totalMemBytes >= RECOMMENDED_RAM_BYTES) return ok('ram', `${gib(ctx.totalMemBytes)} RAM`)
+  // Compared as displayed, so the check never warns "under 8 GB" beside "8.0 GB RAM".
+  if (gibTenths(ctx.totalMemBytes) >= gibTenths(RECOMMENDED_RAM_BYTES)) return ok('ram', `${gib(ctx.totalMemBytes)} RAM`)
   return warn(
     'ram',
     `${gib(ctx.totalMemBytes)} RAM`,

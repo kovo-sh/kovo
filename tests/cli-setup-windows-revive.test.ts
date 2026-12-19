@@ -1,8 +1,7 @@
 /**
  * `kovo setup` reviving a finished Windows setup whose engine broke (hermetic: recorded fakes, jobs inline, temp
- * homes): a healthy server does not prove the engine, so the revive goes through the background start job and
- * answers env_missing with a real retry command instead of starting the engine in the foreground (and throwing a
- * command-less error); the resume window shows the step header and keeps its 2-space margin on the final lines.
+ * homes): a healthy server does not prove the engine, so the revive proves it before the lab probe and answers
+ * env_missing with a real retry command (never a command-less error thrown by the probe's engine); the resume window shows the step header and keeps its 2-space margin on the final lines.
  */
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
@@ -31,12 +30,12 @@ async function brokenAfterReady(t: TestContext) {
     }),
     checkHealth: async () => ({ ok: true, status: 200 }),
     labLive: async () =>
-      assert.fail('the lab is never probed through an engine the start job did not bring up'),
+      assert.fail('the lab is never probed through an engine that did not start'),
   })
   return { h, ensures }
 }
 
-test('a revive with a broken engine answers env_missing from the start job with a real retry command', async t => {
+test('a revive with a broken engine answers env_missing with a real retry command', async t => {
   const { h, ensures } = await brokenAfterReady(t)
   const revived = await h.cli(['setup', '--json'])
   assert.equal(revived.envelope!.status, 'env_missing')
@@ -48,7 +47,7 @@ test('a revive with a broken engine answers env_missing from the start job with 
     commands.every(c => c === 'kovo setup --json'),
     JSON.stringify(commands),
   )
-  assert.deepEqual(ensures, ['ensure_running'], 'the engine is started once, by the start job')
+  assert.deepEqual(ensures, ['ensure_running'], 'the engine is started once')
   assert.ok(!h.calls.includes('start'), 'the stack is not started on a broken engine')
 })
 
