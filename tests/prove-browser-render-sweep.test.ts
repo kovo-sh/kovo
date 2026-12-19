@@ -120,6 +120,7 @@ function host(
   const h: RenderSweepHost = {
     exchanges,
     personas: ['alice', 'bob'],
+    credentialOf: p => p,
     port,
     budget: { remainingMs },
     attestationNonce: 'sweep-nonce-0123456789abcdef',

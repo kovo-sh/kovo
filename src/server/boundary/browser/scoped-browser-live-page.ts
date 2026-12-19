@@ -499,7 +499,9 @@ export async function openIsolatedLivePage(
       latch,
     }
 
-    // Every page of the context (popups included) gets the passive observer the moment Chromium creates it.
+    // Every page of the context (popups included) gets the passive observer the moment Chromium creates it, and every
+    // page other than the root the lease's C-8 binding (the root is armed explicitly before its first `goto`).
+    let rootOpened: Page | null = null
     const observers = new WeakMap<Page, PassiveDialogObserver>()
     const observe = (page: Page): PassiveDialogObserver => {
       let observer = observers.get(page)
@@ -513,7 +515,10 @@ export async function openIsolatedLivePage(
       }
       return observer
     }
-    context.on('page', page => void observe(page))
+    context.on('page', page => {
+      observe(page)
+      if (rootOpened !== null && page !== rootOpened) void witness.armWindow(page)
+    })
 
     const wrap = (page: Page, root: boolean): ScopedLivePage => {
       const observer = observe(page)
@@ -569,7 +574,10 @@ export async function openIsolatedLivePage(
             throw new TypeError(
               `live page waitForEvent supports 'popup' and 'close' only, got ${String(event)}`,
             )
-          return wrap(await latch.run(() => page.waitForEvent('popup', options)), false)
+          const popup = await latch.run(() => page.waitForEvent('popup', options))
+          // Armed (memoized with the context's `page` event) before the script can drive the popup.
+          await witness.armWindow(popup)
+          return wrap(popup, false)
         },
         keyboardPress: async key => {
           g.screenValue(key, 'keyboard.press')
@@ -592,6 +600,7 @@ export async function openIsolatedLivePage(
       return Object.freeze(scoped)
     }
     const rootPage = asLivePlaywrightPage(await context.newPage())
+    rootOpened = rootPage
     // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(rootPage)
     // C-8: the host binding is installed before the first `goto` (never by a script option).

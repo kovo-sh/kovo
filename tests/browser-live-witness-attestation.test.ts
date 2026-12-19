@@ -156,6 +156,7 @@ function silentSweep(): { sweep: BrowserExecRenderSweep; visits: string[] } {
     kind: 'bound',
     port,
     personas: ['alice', 'bob'],
+    credentialOf: p => `fp-${p}`,
     budget: { remainingMs: () => 30_000 },
     emitCounter: () => undefined,
   }

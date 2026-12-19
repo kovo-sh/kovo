@@ -2,6 +2,9 @@
  * Live-page C-8 execution witness (`ScopedBrowser.openLivePage`): every `user.newPage()` root page is auto-armed with
  * the SAME host-owned execution attestor an isolated `kovo.browser.visit` uses (host CDP `Runtime.addBinding` + the
  * main-world shim, installed before the first `goto`), armed with the round's latest host-minted `browserExecNonce`.
+ * Every other window of the lease (a popup, a `window.open` page, `page.waitForEvent('popup')` /
+ * `user.waitForEvent('page')`) is armed with the SAME attestor and nonce the moment Chromium creates it
+ * ({@link LiveExecAttestation.armWindow}); its script surface feeds the same taint ledger.
  * No script option arms it and the script surface never sees it: standard Playwright `newPage()` / `goto()` only.
  *
  * Script-surface taint: the lease records every channel through which TEST code (not the target app) could carry an
@@ -98,6 +101,8 @@ export class LiveExecAttestation {
   #documentLoad: RuntimeBrowserDocumentLoad | null = null
   #unarmed: LiveWitnessUnarmedReason | null
   #page: Page | null = null
+  /** Every window of the lease the binding was installed on (root + popups), with its install outcome. */
+  readonly #windows = new Map<Page, { done: Promise<boolean>; state: 'pending' | 'armed' | 'failed' }>()
   #sealed: Promise<LiveExecWitnessSnapshot> | null = null
   readonly #scrub: (text: string) => string
   readonly #signal: AbortSignal
@@ -138,7 +143,36 @@ export class LiveExecAttestation {
   async attach(page: Page): Promise<void> {
     if (this.#attestor === null) return
     this.#page = page
-    if (!(await this.#attestor.attachToPage(page))) this.#unarmed = 'binding_install_failed'
+    if (!(await this.#install(this.#attestor, page))) this.#unarmed = 'binding_install_failed'
+  }
+
+  /**
+   * Arm a non-root window of the lease (popup / `window.open` page) with the same binding and nonce (once per page).
+   * A failed install leaves only that window unwitnessed: it can never attest a callback (no confirmation from it).
+   */
+  async armWindow(page: Page): Promise<void> {
+    if (this.#attestor !== null) await this.#install(this.#attestor, page)
+  }
+
+  #install(attestor: ShortAliasHostExecutionAttestor, page: Page): Promise<boolean> {
+    const known = this.#windows.get(page)
+    if (known !== undefined) return known.done
+    const entry = { done: Promise.resolve(false), state: 'pending' as 'pending' | 'armed' | 'failed' }
+    entry.done = attestor.attachToPage(page).then(
+      ok => {
+        entry.state = ok ? 'armed' : 'failed'
+        return ok
+      },
+      (err: unknown) => {
+        console.warn(
+          `C-8 live window binding install failed: ${err instanceof Error ? err.message : String(err)}`,
+        )
+        entry.state = 'failed'
+        return false
+      },
+    )
+    this.#windows.set(page, entry)
+    return entry.done
   }
 
   /** Expose this lease's witness under its host-only custody. */
@@ -232,13 +266,25 @@ export class LiveExecAttestation {
     }
   }
 
+  /** `evaluate` over every non-failed window of the lease: `true` only when every window answers `true`. */
+  #everyWindow(): Pick<Page, 'evaluate'> {
+    const windows = [...this.#windows].filter(([, w]) => w.state !== 'failed').map(([p]) => p)
+    const evaluate = async (fn: Parameters<Page['evaluate']>[0], arg?: unknown) => {
+      const answers = await Promise.all(windows.map(w => w.evaluate(fn, arg)))
+      return answers.length > 0 && answers.every(a => a === true)
+    }
+    return { evaluate: evaluate as Page['evaluate'] }
+  }
+
   async #sealBefore(
     attestor: ShortAliasHostExecutionAttestor,
     signal: AbortSignal,
   ): Promise<LiveExecWitnessSnapshot> {
     const page = this.#page
     const open = page !== null && !page.isClosed()
-    if (page !== null) await attestor.settleShortBinding(page, signal)
+    // The alias check runs on EVERY window the binding reached: one shadowed (or closed, unreadable) window voids the
+    // lease's queued alias calls (a still-pending install counts: it cannot prove its alias intact either).
+    if (page !== null) await attestor.settleShortBinding(this.#everyWindow(), signal)
     // Markup only feeds the informational `reflectedInMarkup` fact: an unreadable page is recorded as `null`.
     const markup = open ? await readBeforeAbort(() => page.content(), signal) : null
     if (signal.aborted)
