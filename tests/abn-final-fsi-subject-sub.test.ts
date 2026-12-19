@@ -31,7 +31,8 @@ const SHARED_PRINCIPAL = 'usr_shared_9c0d1e2f'
 const b64 = (doc: object): string => Buffer.from(JSON.stringify(doc)).toString('base64url')
 const signedJwt = (claims: object): string =>
   `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(claims)}.${Buffer.from('sig-bytes-0123456789').toString('base64url')}`
-const unsignedJwt = (claims: object): string => `${b64({ alg: 'none', typ: 'JWT' })}.${b64(claims)}.`
+const unsignedJwt = (claims: object): string =>
+  `${b64({ alg: 'none', typ: 'JWT' })}.${b64(claims)}.`
 
 function persona(handle: string, secret: string): ResolvedPersona {
   return {

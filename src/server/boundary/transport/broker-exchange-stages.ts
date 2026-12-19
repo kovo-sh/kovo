@@ -406,7 +406,12 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
           ? [...(grant.personas?.keys() ?? [])]
               .filter(handle => handle !== personaHandle)
               .flatMap(handle => {
-                const g = this.isolatedSessions.generationOf(runKey, isolatedKey, handle, s.initialOrigin)
+                const g = this.isolatedSessions.generationOf(
+                  runKey,
+                  isolatedKey,
+                  handle,
+                  s.initialOrigin,
+                )
                 return g === null ? [] : [g]
               })
           : [],

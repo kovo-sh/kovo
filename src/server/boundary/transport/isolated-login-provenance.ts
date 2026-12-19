@@ -139,7 +139,9 @@ export function personaHopAccountCustody(input: {
     const sub = jwsSubject(value)
     if (sub !== null) foreignPrincipalIds.add(sub)
   }
-  const roundValues = [...roundEntries].map(s => s.value.trim()).filter(v => !nonRoundForeign.has(v))
+  const roundValues = [...roundEntries]
+    .map(s => s.value.trim())
+    .filter(v => !nonRoundForeign.has(v))
   const ownValues = new Set<string>()
   for (const { value } of generation.loginObserved) if (!foreign.has(value)) ownValues.add(value)
   const principalIds = new Set<string>()
