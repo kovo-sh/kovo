@@ -20,6 +20,7 @@ import {
   type HostTick,
   type StreamCaptureStop,
   type StreamHorizon,
+  isNdjsonMediaType,
   streamHorizonAttestsAbsence,
   streamHorizonOf,
 } from '../../core/http/stream-horizon.ts'
@@ -58,8 +59,7 @@ export function streamBodyCodecOf(headers: IncomingHttpHeaders): StreamBodyCodec
   if (typeof value !== 'string') return null
   const mediaType = value.split(';', 1)[0]!.trim().toLowerCase()
   if (mediaType === 'text/event-stream') return 'sse'
-  // NDJSON / JSON Lines: the de-facto `application/x-ndjson` and the JSON Lines `application/jsonl` registrations.
-  if (mediaType === 'application/x-ndjson' || mediaType === 'application/jsonl') return 'ndjson'
+  if (isNdjsonMediaType(mediaType)) return 'ndjson'
   return null
 }
 

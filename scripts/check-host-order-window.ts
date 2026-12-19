@@ -24,7 +24,8 @@
  * c79 Move #7 / QA-D3B9C4FCF: ONE scope for both axes: `SCAN_DIR`, every `scripts/kernel-manifest.json` `.ts` file
  * (no timestamp-only tier for the monoliths outside `SCAN_DIR`) and the explicit `SCAN_FILES` monoliths; an unreadable
  * manifest fails closed. Host span bounds (`startedAt` / `endedAt`) and the receive stamp (`receivedAtMs`) are raw host
- * clock fields too (property / element reads only). The two canonical comparators are exempt. Pre-existing sites are pinned per file in the shrink-only
+ * clock fields too (property / element reads only), as is every `*AtMs` name; Pack 3B: a sealed unit's `tick` (property
+ * reads only) and a capture's own `streamTick` count as `host-tick`. The two canonical comparators are exempt. Pre-existing sites are pinned per file in the shrink-only
  * `scripts/host-order-window-baseline.json` (`sites`; array-index sites under `indexSites`): a file above its pin (or
  * unpinned with sites) fails; a file below its pin fails until pruned with `--write-baseline`, which only ever lowers
  * pins. Conserved mass: a validated `liveShimUntil` split (`scripts/path-moves.json`) is ONE pooled group on both axes

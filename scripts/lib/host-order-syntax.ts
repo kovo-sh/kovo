@@ -113,8 +113,11 @@ export const hasExport = (n: ts.Node): boolean =>
   ts.canHaveModifiers(n) &&
   (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
 
-/** What a raw comparison of the field orders by; each kind names its own failure detail. */
-export type OrderKind = 'completion-order' | 'completion-rank' | 'timestamp' | 'host-span'
+/**
+ * What a raw comparison of the field orders by; each kind names its own failure detail. `host-tick`: a sealed unit's
+ * `tick` or a capture's own `streamTick` (a per-capture dispatch axis): order goes through the host-order primitives.
+ */
+export type OrderKind = 'completion-order' | 'completion-rank' | 'timestamp' | 'host-span' | 'host-tick'
 const ORDER_FIELDS: ReadonlyMap<string, OrderKind> = new Map([
   ['seq', 'completion-order'],
   ['factLogSeq', 'completion-order'],
@@ -130,6 +133,8 @@ const ORDER_FIELDS: ReadonlyMap<string, OrderKind> = new Map([
   ['done', 'host-span'],
   ['sentOrder', 'host-span'],
   ['doneOrder', 'host-span'],
+  ['tick', 'host-tick'],
+  ['streamTick', 'host-tick'],
 ])
 /** Generic names that are completion-order fields only as a property / element read, never as a bare identifier. */
 const PROPERTY_ONLY_FIELDS: ReadonlySet<string> = new Set([
@@ -142,7 +147,12 @@ const PROPERTY_ONLY_FIELDS: ReadonlySet<string> = new Set([
   'done',
   'sentOrder',
   'doneOrder',
+  'tick',
 ])
+/** Every `*AtMs` name (`sentAtMs`, `settledAtMs`, ...) is a raw host-clock field (property / element reads only). */
+const CLOCK_FIELD_SUFFIX = 'AtMs'
+const clockField = (name: string): boolean =>
+  name.length > CLOCK_FIELD_SUFFIX.length && name.endsWith(CLOCK_FIELD_SUFFIX)
 export interface OrderRead {
   readonly kind: OrderKind
   readonly what: string
@@ -156,16 +166,17 @@ export const isAggregate = (x: ts.Expression): x is ts.CallExpression =>
   x.expression.expression.text === 'Math' &&
   (x.expression.name.text === 'min' || x.expression.name.text === 'max')
 
-/** `.seq` / `['seq']` / bare `seq` (and every other ORDER_FIELDS name). */
+/** `.seq` / `['seq']` / bare `seq` (and every other ORDER_FIELDS name, plus every `*AtMs` clock field). */
 export function orderFieldRead(e: ts.Expression): OrderRead | null {
   const x = unwrap(e)
   const of = (name: string, what: string): OrderRead | null => {
-    const kind = ORDER_FIELDS.get(name)
+    const kind = ORDER_FIELDS.get(name) ?? (clockField(name) ? 'timestamp' : undefined)
     return kind === undefined ? null : { kind, what }
   }
   if (ts.isPropertyAccessExpression(x)) return of(x.name.text, `.${x.name.text}`)
   if (ts.isElementAccessExpression(x) && ts.isStringLiteralLike(x.argumentExpression))
     return of(x.argumentExpression.text, `['${x.argumentExpression.text}']`)
-  if (ts.isIdentifier(x) && !PROPERTY_ONLY_FIELDS.has(x.text)) return of(x.text, x.text)
+  if (ts.isIdentifier(x) && !PROPERTY_ONLY_FIELDS.has(x.text) && !clockField(x.text))
+    return of(x.text, x.text)
   return null
 }

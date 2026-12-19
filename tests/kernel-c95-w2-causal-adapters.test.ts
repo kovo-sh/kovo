@@ -1266,15 +1266,19 @@ describe('stream wire events: async_poll (bounded) and event_plane (ws_frame / s
   })
 
   test('absence admits only complete_eof (a public stream included)', () => {
-    const truncated = pollFixture(
-      x => x.arms[4]!,
-      x => [{ kind: 'sse_event', carrier: x.arms[5]!, termination: 'truncated' }],
-    )
-    rejected(
-      adaptStreamWireEvent(truncated.e, truncated.s.p),
-      'causal_effect_unwitnessed',
-      'absence_stream_incomplete',
-    )
+    // Every canonical cut kind (`core/http/stream-horizon.ts`) declines, a transport error included.
+    const cuts = ['idle_window', 'event_budget', 'byte_budget', 'duration_window', 'transport_error'] as const
+    for (const termination of cuts) {
+      const cut = pollFixture(
+        x => x.arms[4]!,
+        x => [{ kind: 'sse_event', carrier: x.arms[5]!, termination }],
+      )
+      rejected(
+        adaptStreamWireEvent(cut.e, cut.s.p),
+        'causal_effect_unwitnessed',
+        'absence_stream_incomplete',
+      )
+    }
     const eof = pollFixture(
       x => x.arms[4]!,
       x => [

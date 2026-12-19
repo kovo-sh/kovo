@@ -210,7 +210,7 @@ const intraBoundary = {
   entitlement: intraTenant().entitlement,
 } as const
 /** An async poll observing an intra-tenant role delta (a cross-tenant poll is the bridge's claim: never settles here). */
-const asyncPoll = (termination: 'complete_eof' | 'truncated' = 'complete_eof') =>
+const asyncPoll = (termination: 'complete_eof' | 'byte_budget' = 'complete_eof') =>
   ({
     family: 'stream_wire_event',
     kind: 'async_poll',
@@ -808,7 +808,7 @@ const FAMILIES: readonly FamilyCase[] = [
   {
     name: 'stream_wire_event async_poll',
     tp: () => asyncPoll(),
-    twin: () => asyncPoll('truncated'),
+    twin: () => asyncPoll('byte_budget'),
     twinCode: 'causal_effect_unwitnessed',
     twinReason: 'absence_stream_incomplete',
   },
