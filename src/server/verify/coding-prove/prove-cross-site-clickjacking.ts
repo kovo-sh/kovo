@@ -1,0 +1,171 @@
+/**
+ * Cross-site frame-embedding (clickjacking) kernel input assembly (`layer: verify`): projects one `kovo.diff`
+ * cross-site recording — the victim page's CDP witness (host-dispatched click, two-stage OOPIF hit test, isolated-world
+ * activation, dialog and frame-survival facts), its sealed wire exchanges, the host-stamped `observe()` readbacks, and
+ * the unauthenticated `control` page as `unauthFramedTwin` — onto `BrowserClickjackingInput` and judges it through the
+ * untouched kernel oracle `evaluateBrowserClickjacking`. Every missing fact becomes an unsealed / NaN-spanned value the
+ * kernel rejects (never synthesized evidence).
+ */
+import {
+  evaluateBrowserClickjacking,
+  type BrowserClickjackingInput,
+  type OopifHitTest,
+  type ProtectedStateReadback,
+  type SealedClickAction,
+  type SealedFramedDocument,
+  type UnauthFramedTwin,
+} from '../../kernel/oracles/browser-clickjacking.ts'
+import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
+import type { CrossSiteDispatchedClick } from '../../boundary/browser/cross-site-cdp-witness.ts'
+
+/** One framed-click arm: its page session plus the `observe()` readbacks bracketing it. */
+export interface CrossSiteClickjackingArm {
+  readonly session: CrossSiteOriginPageSession
+  readonly beforeReadback: ProtectedStateReadback
+  readonly afterReadback: ProtectedStateReadback
+}
+
+export interface CrossSiteClickjackingRecord {
+  readonly targetOrigin: string
+  readonly embedderOrigin: string
+  readonly victim: CrossSiteClickjackingArm
+  /** The readback taken after the pre-click drain, immediately before the victim click (`null`: none was taken). */
+  readonly preClickStabilityReadback: ProtectedStateReadback | null
+  /** The unauthenticated `control` arm (`null`: none, the kernel rejects `clickjacking_missing_unauth_twin`). */
+  readonly twin: CrossSiteClickjackingArm | null
+}
+
+/** The host's relayed clickjacking kernel judgement (never synthesized outside the kernel). */
+export interface CrossSiteClickjackingJudgement {
+  readonly oracle: 'browser_clickjacking'
+  readonly confirmed: boolean
+  readonly reasonCode: string
+  readonly reason: string
+  /** URL of the framed target document the victim clicked into (`null`: none sealed). */
+  readonly framedUrl: string | null
+}
+
+const UNSPANNED = { sent: Number.NaN, done: Number.NaN }
+
+const UNSEALED_DOC: SealedFramedDocument = {
+  sealed: false,
+  frameId: '',
+  url: '',
+  status: 0,
+  requestHeaders: { kind: 'truncated' },
+  responseHeaders: { kind: 'truncated' },
+  hostSpan: UNSPANNED,
+}
+
+const UNSEALED_CLICK_ACTION: SealedClickAction = {
+  sealed: false,
+  hasUserGesture: false,
+  frameId: '',
+  hostSpan: UNSPANNED,
+}
+
+const MISSING_READBACK: ProtectedStateReadback = {
+  lossless: false,
+  stateDigest: '',
+  hostSpan: UNSPANNED,
+}
+
+const hitFrameOf = (click: CrossSiteDispatchedClick | undefined): string | null =>
+  click?.hitTest.kind === 'hit' ? click.hitTest.top.contentFrameId : null
+
+/**
+ * The ONE target-origin document load into `frameId` that completed before `click` was sent (redirect hops excluded).
+ * Zero or several such loads return `null` (fail closed: the displayed document is never guessed).
+ */
+function framedDocumentBefore(
+  session: CrossSiteOriginPageSession,
+  targetOrigin: string,
+  frameId: string,
+  click: CrossSiteDispatchedClick,
+): SealedFramedDocument | null {
+  const loads = session.exchanges().filter(({ exchange: ex }) => {
+    if (ex.frameId !== frameId || URL.parse(ex.url)?.origin !== targetOrigin) return false
+    if (ex.status >= 300 && ex.status < 400) return false
+    return ex.hostSpan.done < click.hostSpan.sent
+  })
+  if (loads.length !== 1) return null
+  const ex = loads[0]!.exchange
+  return {
+    sealed: ex.sealed,
+    frameId,
+    url: ex.url,
+    status: ex.status,
+    requestHeaders: ex.requestHeaders,
+    responseHeaders: ex.responseHeaders,
+    hostSpan: ex.hostSpan,
+  }
+}
+
+/** The arm's first click, its hit frame, and that frame's pre-click framed document. */
+function armFacts(session: CrossSiteOriginPageSession, targetOrigin: string) {
+  const clicks = session.witness.dispatchedClicks()
+  const click = clicks[0]
+  const frameId = hitFrameOf(click)
+  const framedDoc =
+    click !== undefined && frameId !== null
+      ? framedDocumentBefore(session, targetOrigin, frameId, click)
+      : null
+  return { clicks, click, frameId, framedDoc }
+}
+
+function unauthFramedTwinOf(arm: CrossSiteClickjackingArm, targetOrigin: string): UnauthFramedTwin {
+  const { clicks, click, framedDoc } = armFacts(arm.session, targetOrigin)
+  return {
+    browserContextId: arm.session.browserContextId,
+    authenticated: arm.session.authenticated,
+    framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
+    clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
+    dispatchedClicksInContext: clicks.length,
+    beforeReadback: arm.beforeReadback,
+    afterReadback: arm.afterReadback,
+  }
+}
+
+/** Assemble the host-sealed `BrowserClickjackingInput` and judge it through `evaluateBrowserClickjacking`. */
+export function judgeCrossSiteClickjacking(
+  record: CrossSiteClickjackingRecord,
+): CrossSiteClickjackingJudgement {
+  const { session } = record.victim
+  const { clicks, click, frameId, framedDoc } = armFacts(session, record.targetOrigin)
+  const hit = click?.hitTest
+  const hitTest: OopifHitTest =
+    hit?.kind === 'hit'
+      ? { top: hit.top, child: hit.child, controlComputed: { opacity: hit.controlOpacity } }
+      : {
+          top: { hitNodeId: 0, iframeOwnerNodeId: -1, contentFrameId: '' },
+          child: { frameId: '', hitNodeId: 0, controlNodeId: -1 },
+          controlComputed: { opacity: 0 },
+        }
+  const input: BrowserClickjackingInput = {
+    targetOrigin: record.targetOrigin,
+    embedderOrigin: record.embedderOrigin,
+    browserContextId: session.browserContextId,
+    childFrameId: frameId ?? '',
+    beforeReadback: record.victim.beforeReadback,
+    framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
+    preClickStabilityReadback: record.preClickStabilityReadback ?? MISSING_READBACK,
+    hitTest,
+    click: { dispatchedClicksInContext: clicks.length, hostSpan: click?.hostSpan ?? UNSPANNED },
+    clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
+    afterReadback: record.victim.afterReadback,
+    dialogEventsCount: session.witness.dialogEventsCount(),
+    frameSurvival:
+      click !== undefined && frameId !== null
+        ? session.witness.frameSurvival(frameId, click)
+        : { preClickAttachedFrameId: null, postClickAttachedFrameId: null, embedderTopLevelNavigations: 0 },
+    unauthFramedTwin: record.twin === null ? null : unauthFramedTwinOf(record.twin, record.targetOrigin),
+  }
+  const v = evaluateBrowserClickjacking(input)
+  return {
+    oracle: v.oracle,
+    confirmed: v.confirmed,
+    reasonCode: v.reasonCode,
+    reason: v.reason,
+    framedUrl: framedDoc?.url ?? null,
+  }
+}

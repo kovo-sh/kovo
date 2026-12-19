@@ -55,6 +55,7 @@ import {
   livePageLocators,
   liveResponse,
   type LivePageGuards,
+  type LocatorClickDispatch,
 } from './scoped-browser-live-locator.ts'
 import type { ScopedLivePage } from './scoped-browser-live-page-types.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
@@ -335,7 +336,8 @@ export async function openCrossSiteOriginServer(
  * - egress text is scrubbed of grant secrets (`personaSecrets`);
  * - `goto` admits only the virtual cross-site origin or origins granted by `grant.canRead`;
  * - `route()` always fails closed (`cross_site_page_route_forbidden`, Mode 2 never intercepts);
- * - `waitForEvent('popup')` wraps the popup under the same guards and invokes `onPopup` before returning.
+ * - `waitForEvent('popup')` wraps the popup under the same guards and invokes `onPopup` before returning;
+ * - locator `click()` goes through `click` (the root page: the CDP witness's host-dispatched click; a popup: Playwright).
  */
 export function wrapCrossSiteLivePage(deps: {
   readonly page: Page
@@ -346,8 +348,9 @@ export function wrapCrossSiteLivePage(deps: {
   readonly closeRoot: () => Promise<void>
   readonly observers: WeakMap<Page, PassiveDialogObserver>
   readonly latch: LiveFailureLatch
+  readonly click: LocatorClickDispatch
 }): ScopedLivePage {
-  const { page, root, crossSiteOrigin, grant, onPopup, closeRoot, observers, latch } = deps
+  const { page, root, crossSiteOrigin, grant, onPopup, closeRoot, observers, latch, click } = deps
   const secrets = personaSecrets(grant.personas ?? new Map())
   const scrub = (text: string): string => (secrets.length > 0 ? redact(text, secrets) : text)
   const observe = (p: Page): PassiveDialogObserver => {
@@ -395,7 +398,7 @@ export function wrapCrossSiteLivePage(deps: {
   const respond = (r: Awaited<ReturnType<Page['goto']>>) =>
     r === null ? null : liveResponse(r, guards)
   const scoped: ScopedLivePage = {
-    ...livePageLocators(page, guards),
+    ...livePageLocators(page, guards, click),
     goto: async (url, options) => {
       const target = screenUrl(url)
       return respond(await latch.run(() => page.goto(target.href, options)))
@@ -438,6 +441,7 @@ export function wrapCrossSiteLivePage(deps: {
         closeRoot,
         observers,
         latch,
+        click: playwrightClick,
       })
     },
     keyboardPress: async key => {
@@ -458,6 +462,8 @@ export function wrapCrossSiteLivePage(deps: {
   }
   return Object.freeze(scoped)
 }
+
+const playwrightClick: LocatorClickDispatch = (loc, options) => loc.click(options)
 
 // kovo-cap: physical:CROSS_SITE_PAGE_DRAIN_MS — upper bound waiting for in-flight CDP wire records during page teardown.
 const CROSS_SITE_PAGE_DRAIN_MS = 10_000
@@ -486,6 +492,11 @@ export interface CrossSiteOriginPageSession {
   readonly witness: CrossSiteCdpWitness
   /** Every CDP wire exchange observed on this page (and any popup in its context), sealed when complete. */
   exchanges(): readonly CrossSiteRecordedWireExchange[]
+  /**
+   * Install (or clear with `null`) the host step run after the pre-click drain and immediately before each root-page
+   * locator click dispatches (`kovo.diff`'s pre-click stability readback).
+   */
+  setBeforeClickHook(hook: (() => Promise<void>) | null): void
   /** Wait for started navigations and in-flight CDP wire records on this context to finish and seal. */
   drain(signal?: AbortSignal): Promise<void>
   close(): Promise<void>
@@ -582,7 +593,7 @@ export async function openCrossSiteOriginPage(deps: {
           })
       }
       await Promise.allSettled(recorderAttaches)
-      await Promise.allSettled(recorders.map(r => r.drain(waitSignal)))
+      await Promise.allSettled([...recorders.map(r => r.drain(waitSignal)), witness.drain(waitSignal)])
     }
 
     let pageClosing: Promise<void> | null = null
@@ -590,6 +601,7 @@ export async function openCrossSiteOriginPage(deps: {
       (pageClosing ??= (async () => {
         deps.onClose(session)
         await drain()
+        witness.sealSurvival()
         // BrowserContext.close() is idempotent; only a browser torn down underneath it is expected.
         await context.close().catch((err: unknown) => {
           if (!isPlaywrightTargetClosed(err))
@@ -599,6 +611,18 @@ export async function openCrossSiteOriginPage(deps: {
 
     const observers = new WeakMap<Page, PassiveDialogObserver>()
     const latch = new LiveFailureLatch()
+    let beforeClick: (() => Promise<void>) | null = null
+    // Scroll the (attached, stable) target into view, then ONE host-dispatched click at its box centre, so the witness
+    // owns the click's host span, hit test and activation facts. Never Playwright's `trial` click: on an `<iframe>` it
+    // still delivers a click into the frame.
+    const witnessedClick: LocatorClickDispatch = async (loc, options) => {
+      await loc.scrollIntoViewIfNeeded(options)
+      const box = await loc.boundingBox(options)
+      if (box === null) throw new Error('cross_site_click_target_has_no_box')
+      await drain()
+      if (beforeClick !== null) await beforeClick()
+      await witness.dispatchClick({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
+    }
     const scoped = wrapCrossSiteLivePage({
       page: rootPage,
       root: true,
@@ -608,6 +632,7 @@ export async function openCrossSiteOriginPage(deps: {
       closeRoot: closePage,
       observers,
       latch,
+      click: witnessedClick,
     })
 
     const session: CrossSiteOriginPageSession = {
@@ -618,6 +643,9 @@ export async function openCrossSiteOriginPage(deps: {
       page: scoped,
       witness,
       exchanges: () => recorders.flatMap(r => r.exchanges()),
+      setBeforeClickHook: hook => {
+        beforeClick = hook
+      },
       drain,
       close: closePage,
     }

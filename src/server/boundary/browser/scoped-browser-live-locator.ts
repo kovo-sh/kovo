@@ -178,44 +178,56 @@ export async function runScriptRoute(
   if (!settled) await route.fallback()
 }
 
+/** How a locator `click()` reaches the page: Playwright's own click, or a host-dispatched witnessed click. */
+export type LocatorClickDispatch = (
+  loc: Locator,
+  options: Parameters<ScopedLiveLocator['click']>[0],
+) => Promise<void>
+
 function liveFactory(
   target: Page | Locator | FrameLocator,
   g: LivePageGuards,
+  click: LocatorClickDispatch,
 ): ScopedLiveLocatorFactory {
+  const wrap = (loc: Locator) => liveLocator(loc, g, click)
   return {
     locator: selector => {
       g.screenSelector(selector)
-      return liveLocator(target.locator(selector), g)
+      return wrap(target.locator(selector))
     },
-    getByRole: (role, options) => liveLocator(target.getByRole(role, options), g),
-    getByText: (text, options) => liveLocator(target.getByText(text, options), g),
-    getByLabel: (text, options) => liveLocator(target.getByLabel(text, options), g),
-    getByPlaceholder: (text, options) => liveLocator(target.getByPlaceholder(text, options), g),
-    getByTestId: testId => liveLocator(target.getByTestId(testId), g),
+    getByRole: (role, options) => wrap(target.getByRole(role, options)),
+    getByText: (text, options) => wrap(target.getByText(text, options)),
+    getByLabel: (text, options) => wrap(target.getByLabel(text, options)),
+    getByPlaceholder: (text, options) => wrap(target.getByPlaceholder(text, options)),
+    getByTestId: testId => wrap(target.getByTestId(testId)),
     frameLocator: selector => {
       g.screenSelector(selector)
-      return Object.freeze(liveFactory(target.frameLocator(selector), g))
+      return Object.freeze(liveFactory(target.frameLocator(selector), g, click))
     },
   }
 }
 
 /** The page's own locator factories (`page.locator(...)`, `page.getByRole(...)`, `page.frameLocator(...)`). */
-export function livePageLocators(page: Page, g: LivePageGuards): ScopedLiveLocatorFactory {
-  return liveFactory(page, g)
+export function livePageLocators(
+  page: Page,
+  g: LivePageGuards,
+  click: LocatorClickDispatch,
+): ScopedLiveLocatorFactory {
+  return liveFactory(page, g, click)
 }
 
-function liveLocator(loc: Locator, g: LivePageGuards): ScopedLiveLocator {
+function liveLocator(loc: Locator, g: LivePageGuards, click: LocatorClickDispatch): ScopedLiveLocator {
   const run = <T>(op: () => Promise<T>) => g.latch.run(op)
   const input = <T>(op: () => Promise<T>) => {
     g.activate()
     return run(op)
   }
   const scoped: ScopedLiveLocator = {
-    ...liveFactory(loc, g),
-    first: () => liveLocator(loc.first(), g),
-    last: () => liveLocator(loc.last(), g),
-    nth: (index: number) => liveLocator(loc.nth(index), g),
-    click: options => input(() => loc.click(options)),
+    ...liveFactory(loc, g, click),
+    first: () => liveLocator(loc.first(), g, click),
+    last: () => liveLocator(loc.last(), g, click),
+    nth: (index: number) => liveLocator(loc.nth(index), g, click),
+    click: options => input(() => click(loc, options)),
     fill: (value, options) => {
       g.screenValue(value, 'fill')
       return input(() => loc.fill(value, options))
