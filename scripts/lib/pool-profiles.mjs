@@ -189,7 +189,8 @@ export function nodeRole(node) {
 
 /**
  * Split placeable nodes for a job of `workloadClass`: `admitted` (role admits the class), `refused` rejection rows
- * (`node_role_gate_only`, or `node_gate_disabled` for a gate class on a `gateDisabled` node), and `preferred` (the admitted `merge_checks_first` nodes: ranked first for merge checks;
+ * (`node_role_gate_only`, or `node_gate_disabled` for a gate class on a `gateDisabled` node), and `preferred` (the
+ * admitted `merge_checks_first` nodes: ranked first for merge checks;
  * empty for every other class). Throws on an unknown role or class (fail closed, never a silent admit).
  */
 export function partitionByNodeRole(nodes, workloadClass) {

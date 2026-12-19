@@ -123,7 +123,7 @@ const SECRET_RES = [
   /\b[A-Za-z0-9+/_-]{48,}={0,2}/g,
 ]
 const SIGNAL_RE =
-  /merge-stream:|merge-batch:|first-failing-test|_PHASES=|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
+  /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
 const FAILED_PHASES_PREFIX = 'worker-gate: FAILED_PHASES='
 /** worker-gate.sh prints these right after FAILED_PHASES= (merge-gate-phases.mts `parseFailedPhases` reads them). */
 const COLLATERAL_PHASES_RE = /^worker-gate: (?:ABORTED|INFRA)_PHASES=/
@@ -138,7 +138,7 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
     .split('\n')
     .map(l => l.replace(/\s+$/, ''))
     .filter(l => l.trim())
-  const picked = lines.filter(l => SIGNAL_RE.test(l))
+  const picked = lines.filter(l => SIGNAL_RE.test(l) || COLLATERAL_PHASES_RE.test(l))
   const seen = new Set()
   const out = []
   for (const raw of (picked.length ? picked : lines).slice(-4 * maxLines)) {
