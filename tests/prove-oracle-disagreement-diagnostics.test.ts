@@ -75,7 +75,7 @@ describe('oracle_disagreement terminal arm detail lines', () => {
 
   it('names a missing control and an identical request', () => {
     const solo = detail([exchange({ seq: 1, roleTag: 'probe', status: 302 })])
-    assert.equal(solo[0], "terminal arm control: none recorded with role:'control'")
+    assert.equal(solo[0], 'terminal arm control: none recorded in the control slot')
     assert.ok(solo[1]!.endsWith('none non-json; no control to compare'), solo[1])
     const twin = detail([
       exchange({ seq: 1, roleTag: 'control', status: 403 }),

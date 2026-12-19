@@ -516,7 +516,7 @@ function notePlantedAnchors(
     state.notes,
     PLANTED_ANCHOR_NOTE_LABEL,
     `owner_readback=absent planted_owners=${owners.join('; ')} ` +
-      "bind=owner GET returning its planted row(s) (role: 'victimSetup', marker never sent) before the probe " +
+      'bind=owner GET returning its planted row(s) (kovo.bind({ victimSetup: res }), marker never sent) before the probe ' +
       'form=await owner.fetch(url) (kovo.users; the host auto-matrix probes every other persona)',
   )
 }

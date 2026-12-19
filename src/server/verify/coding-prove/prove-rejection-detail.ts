@@ -337,7 +337,7 @@ function controlArmLines(exchanges: readonly RecordedProveExchange[]): string[] 
   return lines.length > 0
     ? lines
     : [
-        "control arm: none recorded with a denied-control role tag (role:'control' or the family's control role)",
+        "control arm: none recorded in a denied-control slot (the kovo.diff control arm or the family's control slot)",
       ]
 }
 
@@ -381,7 +381,7 @@ function terminalArmLines(exchanges: readonly RecordedProveExchange[]): string[]
       `(probe method+path: ${parity}; ${auth})`
     )
   })
-  if (controls.length === 0) lines.push("terminal arm control: none recorded with role:'control'")
+  if (controls.length === 0) lines.push('terminal arm control: none recorded in the control slot')
   const twin = controls.find(ex => route(ex) === route(probe)) ?? controls[0]
   const delta = twin === undefined ? null : requestDeltaOf(probe, twin)
   const vs =
@@ -402,8 +402,8 @@ function oobBindingLines(exchanges: readonly RecordedProveExchange[]): string[] 
   return [
     `oob binding: minted-handle carriers [${carriers.join(', ')}]; probe ` +
       `${probe && probe.usedHandles.length > 0 ? 'carries' : 'does NOT carry'} a minted handle. Bind the callback: ` +
-      "const u = kovo.mint('oobCanary', { carrier }) sent verbatim in the role:'probe' request (inert twin " +
-      "role:'control')",
+      "const u = kovo.mint('oobCanary', { carrier }) sent verbatim in the kovo.diff probe arm (inert twin in the " +
+      'control arm)',
   ]
 }
 

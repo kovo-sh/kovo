@@ -98,7 +98,7 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
   const arms = (role: string): [RecordedProveExchange, ...RecordedProveExchange[]] => {
     const [first, ...rest] = armsOf(role)
     if (first === undefined)
-      throw new ClaimGap('missing_witness_role', `Tag the ${role} arm role:'${role}'.`)
+      throw new ClaimGap('missing_witness_role', `Bind the ${role} arm: kovo.bind({ ${role}: res }).`)
     return [first, ...rest]
   }
   const args = effectiveProveArgs(state.bindings)
@@ -107,7 +107,10 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
       const exposure = arms('exposure')[0]
       const [served, withheld] = [armsOf('served')[0], armsOf('withheld')[0]]
       if ((served === undefined) !== (withheld === undefined))
-        throw new ClaimGap('missing_witness_role', "Tag both role:'served' and role:'withheld'.")
+        throw new ClaimGap(
+          'missing_witness_role',
+          'Bind both arms: kovo.bind({ served: a, withheld: b }).',
+        )
       return {
         kind: 'claim',
         exposures: [exposure],

@@ -227,7 +227,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc:
       'Host-tracked `browser_exec` sink nonce: plant the handle in the payload (kovo.http), then arm a ' +
       "`kovo.browser.visit` / `session` with `{ attestationNonce: handle, role: 'probe' }` plus a same-page " +
-      "`role: 'control'` clean-twin visit armed with the same handle.",
+      "clean-twin visit armed with the same handle (`{ attestationNonce: handle, role: 'control' }`).",
   },
 }
 

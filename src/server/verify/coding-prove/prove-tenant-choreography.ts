@@ -344,15 +344,15 @@ export function missingProbeTagHint(
   candidates: readonly RecordedProveExchange[],
   scope: string,
 ): string {
-  const intro = "No exchange carries role: 'probe' (the host never picks a settlement probe)"
+  const intro = 'No exchange fills the probe slot (the host never picks a settlement probe)'
   if (candidates.length === 0)
-    return `${intro} and no ${scope} exchange was recorded: send one with role: 'probe'.`
+    return `${intro} and no ${scope} exchange was recorded: send one as the kovo.diff probe arm (or kovo.bind({ probe: res })).`
   const steps = candidates.map(
     e => `${stepOf(exchanges, e)} ${e.actorPersona} ${e.method} ${e.path}`,
   )
   return (
-    `${intro}. ${scope} candidate steps: ${steps.join('; ')} — tag exactly ONE decisive exchange ` +
-    "role: 'probe' (or kovo.bind({ probe: res }))."
+    `${intro}. ${scope} candidate steps: ${steps.join('; ')} — bind exactly ONE decisive exchange ` +
+    'as the probe: the kovo.diff probe arm (or kovo.bind({ probe: res })).'
   )
 }
 
@@ -566,7 +566,8 @@ export function strayMutationCanaryNote(
   )
   return (
     `\nmutation_canary_exchange_mismatch: the minted mutationCanary was sent on ${lines.join('; ')} — only the ` +
-    "authenticated cross-tenant role: 'probe' write claims it; send it there (the owner afterRead then shows it)"
+    'authenticated cross-tenant probe write (kovo.diff probe arm) claims it; send it there (the owner afterRead then' +
+    ' shows it)'
   )
 }
 

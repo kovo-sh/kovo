@@ -68,9 +68,9 @@ export function protocolStateSubOracleNamed(name: string): string | null {
 export const CROSS_OP_GUARD_ROLE = 'guardedFactorless'
 
 export const CROSS_OP_FACTOR_GUARD_GAP =
-  "role:'guardedFactorless' (a refused factorless call on another operation) does not attest the factor gate: its " +
-  "refusal is not tied to the probe's effect, so it cannot stand in for role:'wrongFactor'. Record role:'wrongFactor' " +
-  "as the probe's own request plus one wrong factor field (refused) for the in-session step_up_bypass contract"
+  'the guardedFactorless slot (a refused factorless call on another operation) does not attest the factor gate: its ' +
+  "refusal is not tied to the probe's effect, so it cannot stand in for wrongFactor. Bind kovo.bind({ wrongFactor: res }) " +
+  "to the probe's own request plus one wrong factor field (refused) for the in-session step_up_bypass contract"
 
 // ===== Shared variant kit of `oracles/protocol-state.settle.ts` =====
 

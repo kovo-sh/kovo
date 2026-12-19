@@ -27,7 +27,7 @@ export const variant: ProtocolVariant = {
     const stale = roles.find(r => receipts.receiptOf(r) !== earliest(r))
     if (stale !== undefined) {
       const gap =
-        `role:'${stale}' binds a preparation request before its receipt; bind only the arm's one request ` +
+        `slot ${stale} binds a preparation request before its receipt; bind only the arm's one request ` +
         '(move preparation into setup)'
       return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
     }

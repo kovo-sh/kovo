@@ -117,8 +117,9 @@ export function freshStateOf(
 }
 
 const FRESH_STATE_FIX =
-  "each twin needs its own role:'freshState' setup carrying a fresh kovo.mint('mutationCanary') handle (or whose " +
-  "2xx JSON response serves ONE value every arm of the twin sends), sent before the twin's role:'beforeRead'"
+  "each twin needs its own freshState setup (kovo.bind({ freshState: res })) carrying a fresh kovo.mint('mutationCanary') " +
+  'handle (or whose 2xx JSON response serves ONE value every arm of the twin sends), sent before the twin\'s beforeRead ' +
+  '(kovo.bind({ beforeRead: res }))'
 
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
 export function shapeSerialTwinRace(
@@ -130,11 +131,13 @@ export function shapeSerialTwinRace(
   const parallel = xs.filter(e => e.roleTag === 'parallel')
   const serial = xs.filter(e => e.roleTag === 'serial')
   const emptyBurst = [
-    ...(parallel.length === 0 ? ["role:'parallel'"] : []),
-    ...(serial.length === 0 ? ["role:'serial'"] : []),
+    ...(parallel.length === 0 ? ['parallel'] : []),
+    ...(serial.length === 0 ? ['serial'] : []),
   ]
   if (emptyBurst.length > 0) {
-    const gap = `no ${emptyBurst.join(' / ')} burst exchange was recorded (tag every burst request)`
+    const gap =
+      `no ${emptyBurst.join(' / ')} burst exchange was recorded (bind every burst request: ` +
+      'kovo.bind({ parallel: [res, ...] }) / kovo.bind({ serial: [res, ...] }))'
     return { kind: 'burst_missing', gap }
   }
   const built = raceTranscriptOf(core, xs)
@@ -158,9 +161,9 @@ export function shapeSerialTwinRace(
     if (t.freshState !== null) return []
     return [
       t.fresh
-        ? `the ${side} twin's role:'freshState' ${t.fresh.exchangeId} carried no host-minted mutationCanary ` +
+        ? `the ${side} twin's freshState ${t.fresh.exchangeId} carried no host-minted mutationCanary ` +
           'handle and its response served no one value every arm sends'
-        : `the ${side} twin has no role:'freshState' exchange before its burst`,
+        : `the ${side} twin has no freshState exchange (kovo.bind({ freshState: res })) before its burst`,
     ]
   })
   if (unbound.length > 0)
@@ -256,8 +259,9 @@ function raceArmOf(arm: ProtocolReadArm): ProtocolReadArm {
 }
 
 const MIXED_RUN_FIX =
-  "one role:'freshState' setup per run, then its race arms (role:'parallel' released together by ONE " +
-  "kovo.sync([...]) barrier, or role:'serial' awaited one by one, before the barrier), then its role:'afterRead' GET readback"
+  'one freshState setup per run (kovo.bind({ freshState: res })), then its race arms (kovo.bind({ parallel: [...] }) ' +
+  'released together by ONE kovo.sync([...]) barrier, or kovo.bind({ serial: [...] }) awaited one by one, before the ' +
+  'barrier), then its afterRead GET readback (kovo.bind({ afterRead: res }))'
 
 /**
  * `mixed_op_race` custody over the round's runs (`timed` = the settlement's host-timed kernel arm of one exchange).
@@ -297,7 +301,7 @@ export function shapeMixedOpRace(
   const unfresh = runs.filter(r => fresh.get(r) === null).map(r => r.fresh.exchangeId)
   if (unfresh.length > 0) {
     const gap =
-      `role:'freshState' ${unfresh.join(', ')} carried no host-minted mutationCanary handle and served no one ` +
+      `freshState ${unfresh.join(', ')} carried no host-minted mutationCanary handle and served no one ` +
       `value every arm of its run sends: ${MIXED_RUN_FIX}`
     return { kind: 'fresh_state_unbound', gap }
   }

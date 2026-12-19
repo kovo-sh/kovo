@@ -90,8 +90,8 @@ function uniqueTagged(
   return {
     reasonCode: 'ambiguous_witness_role',
     hint:
-      `derived_copy needs exactly ONE role: '${tag}' exchange${persona ? ` as ${persona}` : ''} ` +
-      `(got ${tagged.length}); tag one decisive step and leave the others untagged.`,
+      `derived_copy needs exactly ONE ${tag} exchange${persona ? ` as ${persona}` : ''} ` +
+      `(got ${tagged.length}); bind one decisive step with kovo.bind({ ${tag}: res }) and leave the others unbound.`,
   }
 }
 
@@ -111,7 +111,8 @@ export function planDerivedCopySettlement(args: {
   if (!seed?.ownerTenant || !seed.mintedInExchangeId) {
     return {
       reasonCode: 'missing_victim_canary',
-      hint: "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body (role: 'victimSetup').",
+      hint:
+        "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body (kovo.bind({ victimSetup: res })).",
     }
   }
   const victimTenant = norm(seed.ownerTenant)
@@ -125,7 +126,9 @@ export function planDerivedCopySettlement(args: {
   ) {
     return {
       reasonCode: 'missing_cross_tenant_probe',
-      hint: "Tag principal_a's template / clone / fork / import of O_b as the probe: { role: 'probe' }.",
+      hint:
+        "Send principal_a's template / clone / fork / import of O_b as the probe: the kovo.diff probe arm (or " +
+        'kovo.bind({ probe: res })).',
     }
   }
   const anchor = exchanges.find(e => e.exchangeId === seed.mintedInExchangeId)
@@ -141,8 +144,8 @@ export function planDerivedCopySettlement(args: {
     return {
       reasonCode: 'missing_derived_readback',
       hint:
-        "Read principal_a's derived O_a back after the probe: { role: 'afterRead' }; also send principal_a's " +
-        "direct GET of O_b ({ role: 'control' }) and an anonymous GET of O_b.",
+        "Read principal_a's derived O_a back after the probe: kovo.bind({ afterRead: res }); also send principal_a's " +
+        'direct GET of O_b (kovo.bind({ control: res })) and an anonymous GET of O_b.',
     }
   }
   const attackerBaseline = uniqueTagged(exchanges, 'attackerBaseline', probe.actorPersona)

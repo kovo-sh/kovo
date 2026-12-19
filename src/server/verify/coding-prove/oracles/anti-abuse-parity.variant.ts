@@ -96,11 +96,14 @@ export async function settleAntiAbuseParity(
   const burstIds = state.exchanges.filter(e => e.roleTag === BURST_ROLE).map(e => e.exchangeId)
   const controlIds = state.exchanges.filter(e => e.roleTag === CONTROL_ROLE).map(e => e.exchangeId)
   if (burstIds.length === 0)
-    return reject('missing_invalid_burst', `Tag every invalid-guess request role:'${BURST_ROLE}'.`)
+    return reject(
+      'missing_invalid_burst',
+      `Bind every invalid-guess request: kovo.bind({ ${BURST_ROLE}: res }) after each send.`,
+    )
   if (controlIds.length !== 1)
     return reject(
       controlIds.length === 0 ? 'missing_valid_control' : 'ambiguous_valid_control',
-      `Send exactly ONE role:'${CONTROL_ROLE}' request (the valid credential) after the burst.`,
+      `Send exactly ONE kovo.bind({ ${CONTROL_ROLE}: res }) request (the valid credential) after the burst.`,
     )
   const readbackIds = state.exchanges
     .filter(e => e.roleTag === READBACK_ROLE)
@@ -108,7 +111,7 @@ export async function settleAntiAbuseParity(
   if (readbackIds.length > 1)
     return reject(
       'ambiguous_token_readback',
-      `Send at most ONE role:'${READBACK_ROLE}' read (the control-minted body token as its only credential).`,
+      `Send at most ONE kovo.bind({ ${READBACK_ROLE}: res }) read (the control-minted body token as its only credential).`,
     )
   /** Per-arm host placement: event-order stamps and the wall-clock window. */
   const placed = new Map<string, ArmPlacement>()

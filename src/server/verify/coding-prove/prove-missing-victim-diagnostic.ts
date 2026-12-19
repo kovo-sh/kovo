@@ -50,8 +50,9 @@ function strictFieldAdvice(mode: TenancyHintMode): string {
 
 /** The canary-less write recipe: the host arms the controls; the causal kernel judges the owner's reads. */
 const WRITE_RECIPE =
-  "the owner creates its object (role: 'victimSetup') or reads a pre-seeded one (role: 'beforeRead'), the other " +
-  "tenant writes it (role: 'probe'), the owner reads it back (role: 'afterRead'); the host sends the controls first"
+  'the owner creates its object (kovo.bind({ victimSetup: res })) or reads a pre-seeded one (kovo.bind({ beforeRead: ' +
+  'res })), the other tenant writes it (the kovo.diff probe arm), the owner reads it back (kovo.bind({ afterRead: res' +
+  ' })); the host sends the controls first'
 
 /** Case-folded stem of the host's opaque `__KOVO_MINT_<hex>__` handle (the host's own token, never target vocabulary). */
 const MINT_HANDLE_STEM = 'kovo_mint_'
@@ -169,7 +170,8 @@ function missingVictimHop(
       reasonCode: 'victim_canary_not_owner_sent',
       hint:
         'victimCanary reached the wire, but never from a tenant-owner persona outside the probe: anonymous or ' +
-        "role: 'probe' sends cannot own it. Keep the existing mint and send the setup as the owner with role: 'victimSetup'.",
+        'probe-arm sends cannot own it. Keep the existing mint and send the setup as the owner with ' +
+        'kovo.bind({ victimSetup: res }).',
     }
   }
   return {
@@ -182,15 +184,15 @@ function missingVictimHop(
         ? `A formatted victimCanary never binds in ${mode} mode: ${strictFieldAdvice(mode)}.`
         : formatted.length > 0
           ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
-            "tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (role: 'victimSetup') " +
-            "and reads the object back (role: 'beforeRead'); the role: 'probe' cross-tenant exchange must then target " +
-            'it in its path, query, or JSON body.'
+            'tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (kovo.bind({ victimSetup: ' +
+            'res })) and reads the object back (kovo.bind({ beforeRead: res })); the cross-tenant kovo.diff probe arm ' +
+            'must then target it in its path, query, or JSON body.'
           : mode === 'write'
             ? `Recipe (no canary): ${WRITE_RECIPE}.`
             : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
-              "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant " +
-              "(role: 'probe'). Read mode without a mint: target the object id the owner's authenticated 2xx response " +
-              "returned from the role: 'probe' exchange; the host binds it by firstSight (it never guesses ids)."),
+              'text field of an object it owns in a 2xx setup (kovo.bind({ victimSetup: res })), then probe that object ' +
+              "cross-tenant (the kovo.diff probe arm). Read mode without a mint: target, from the probe arm, the object " +
+              "id the owner's authenticated 2xx response returned; the host binds it by firstSight (it never guesses ids)."),
   }
 }
 

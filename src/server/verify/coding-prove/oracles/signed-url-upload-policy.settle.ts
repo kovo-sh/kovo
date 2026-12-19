@@ -97,7 +97,7 @@ function settleSignedUrlUploadPolicy(
       rejectedSettlement(
         pathTemplate,
         'missing_probe_exchange',
-        'Send the upload-URL mint request tagged role:"probe".',
+        'Send the upload-URL mint request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
         'signed_url_upload_policy',
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { probe }),

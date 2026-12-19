@@ -160,7 +160,7 @@ describe('prove-host tenant persona choreography', () => {
     assert.match(out.hint ?? '', /never picks a settlement probe/)
     assert.match(
       out.hint ?? '',
-      /candidate steps: #4 \[-\] HTTP 200 org_b GET \/api\/notes\/[^;]+ — tag exactly ONE/,
+      /candidate steps: #4 \[-\] HTTP 200 org_b GET \/api\/notes\/[^;]+ — bind exactly ONE/,
     )
     assert.doesNotMatch(
       out.hint ?? '',
@@ -519,7 +519,11 @@ describe('prove-tenant-choreography selectors', () => {
       hint,
       /candidate steps: #3 \[-\] HTTP 200 org_b GET \/api\/notes\/n1; #4 \[-\] HTTP 200 org_b GET/,
     )
-    assert.match(hint, /tag exactly ONE decisive exchange role: 'probe'/)
+    assert.match(
+      hint,
+      /bind exactly ONE decisive exchange as the probe: the kovo\.diff probe arm \(or kovo\.bind\(\{ probe: res \}\)\)/,
+    )
+    assert.doesNotMatch(hint, /role:\s*['"]/)
     assert.match(
       missingProbeTagHint(xs, [], 'authenticated cross-tenant'),
       /no authenticated cross-tenant exchange/,

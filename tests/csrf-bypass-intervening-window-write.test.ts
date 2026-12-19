@@ -134,7 +134,7 @@ describe('csrf_bypass vetoes an uncited mutation inside the readback window', ()
     assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
     assert.match(
       String(out.hint),
-      /role:'control' sent 2 requests \(2 state-changing\)/,
+      /control slot sent 2 requests \(2 state-changing\)/,
       brief(out),
     )
   })

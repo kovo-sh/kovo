@@ -154,7 +154,8 @@ export async function settleAggregateCountRound(
     return rejectedSettlement(
       pathTemplate,
       code,
-      `Tag every prober read role:'${READ_ROLE}', owner create role:'${PLANT_ROLE}' and owner delete role:'${UNPLANT_ROLE}'.`,
+      `Bind every prober read kovo.bind({ ${READ_ROLE}: res }), the owner create kovo.bind({ ${PLANT_ROLE}: res }) ` +
+        `and the owner delete kovo.bind({ ${UNPLANT_ROLE}: res }).`,
     )
   }
   // The kernel cites the latest anonymous replay of the read's own request (the host records it here when absent).
