@@ -125,13 +125,30 @@ function recorded(
   return ex
 }
 
-/** A sweep port whose visits render the pre-write page silently (no callback): the host's clean twin. */
-function silentSweep(): { sweep: BrowserExecRenderSweep; visits: string[] } {
+/** Host credential identity of the hermetic personas (one fingerprint per label unless a test aliases one). */
+type CredentialOf = (persona: string) => string | null
+const ownCredential: CredentialOf = p => `fp-${p}`
+
+/**
+ * A sweep port whose visits render the pre-write page; `twinCalls` = verified callbacks each render reports (`0` = the
+ * host's silent clean twin, `> 0` = a twin the payload already fired in BEFORE the write).
+ */
+function silentSweep(
+  credentialOf: CredentialOf = ownCredential,
+  twinCalls = 0,
+  personas: readonly string[] = ['alice', 'bob'],
+): { sweep: BrowserExecRenderSweep; visits: string[] } {
   const visits: string[] = []
   const port: RenderSweepBrowserPort = {
     visit: async req => {
       visits.push(req.url)
       const now = Date.now()
+      const fired = Array.from({ length: twinCalls }, () => ({
+        frameUrl: req.url,
+        runtimeOrigin: ORIGIN,
+        attestedAtMs: now,
+        channel: 'isolated_binding' as const,
+      }))
       return {
         kind: 'loaded',
         documentLoad: { finalUrl: req.url, status: 200 },
@@ -140,10 +157,11 @@ function silentSweep(): { sweep: BrowserExecRenderSweep; visits: string[] } {
         wire: [],
         finalUrl: req.url,
         attestation: {
-          renderedMarkupCarriesNonce: false,
-          callback: null,
-          callbackCount: 0,
-          callbacks: [],
+          renderedMarkupCarriesNonce: twinCalls > 0,
+          callback:
+            twinCalls > 0 ? { frameOrigin: ORIGIN, attestedAtMs: now, frameUrl: req.url } : null,
+          callbackCount: twinCalls,
+          callbacks: fired,
           documentLoad: { url: req.url, finalUrl: req.url, status: 200, hops: [] },
           rejectedAttempts: 0,
           shortAlias: { status: 'intact' },
@@ -155,8 +173,8 @@ function silentSweep(): { sweep: BrowserExecRenderSweep; visits: string[] } {
   const sweep: BrowserExecRenderSweep = {
     kind: 'bound',
     port,
-    personas: ['alice', 'bob'],
-    credentialOf: p => `fp-${p}`,
+    personas,
+    credentialOf,
     budget: { remainingMs: () => 30_000 },
     emitCounter: () => undefined,
   }
@@ -226,16 +244,25 @@ const custodyDouble = (): LiveNavCustody =>
  * handle, then `viewer`'s live page (armed, executing `calls` times) enters `/feed`; `taint` drives its script surface.
  */
 async function liveRound(
-  viewer: string,
+  viewer: string | readonly string[],
   calls: number,
   taint: (lease: LiveExecAttestation, nonce: string) => Promise<void> | void = () => undefined,
+  opts: {
+    readonly credentialOf?: CredentialOf
+    /** The host pre-write twin: `silent` (clean), `fired` (executed pre-write) or `missing` (never captured). */
+    readonly twin?: 'silent' | 'fired' | 'missing'
+    /** Configured personas the sweep may drive (every one reads `/feed` before the write). */
+    readonly personas?: readonly string[]
+  } = {},
 ) {
+  const credentialOf = opts.credentialOf ?? ownCredential
+  const twin = opts.twin ?? 'silent'
   const state = newState()
   const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
-  recorded(state, 'alice', 'GET', '/feed', 200)
-  recorded(state, 'bob', 'GET', '/feed', 200)
-  const { sweep, visits } = silentSweep()
-  await captureRenderSweepTwinsBeforeWrite(
+  const personas = opts.personas ?? ['alice', 'bob']
+  for (const p of personas) recorded(state, p, 'GET', '/feed', 200)
+  const { sweep, visits } = silentSweep(credentialOf, twin === 'fired' ? 1 : 0, personas)
+  if (twin !== 'missing') await captureRenderSweepTwinsBeforeWrite(
     state,
     {
       persona: 'alice',
@@ -249,29 +276,32 @@ async function liveRound(
     () => sweep,
   )
   recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle])
-  const attestor = attestorHelper(calls)
-  const lease = new LiveExecAttestation({
-    nonces: [mint.nonce],
-    helpers: attestor.helpers,
-    scrub: t => t,
-    signal: new AbortController().signal,
-    sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
-  })
-  await lease.attach(fakePage)
-  const custody = custodyDouble()
-  lease.register(custody)
-  await withLiveWitnessEntry(state, async (_p, _c, op) => op())(viewer, custody, async () => {
-    lease.noteUrl(new URL(FEED))
-    lease.noteScriptNavigation()
-    lease.noteRootDocument(FEED, 200)
-    lease.noteCommitted(FEED)
-    attestor.execute()
-    await taint(lease, mint.nonce)
-  })
+  // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
+  for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
+    const attestor = attestorHelper(calls)
+    const lease = new LiveExecAttestation({
+      nonces: [mint.nonce],
+      helpers: attestor.helpers,
+      scrub: t => t,
+      signal: new AbortController().signal,
+      sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
+    })
+    await lease.attach(fakePage)
+    const custody = custodyDouble()
+    lease.register(custody)
+    await withLiveWitnessEntry(state, async (_p, _c, op) => op())(v, custody, async () => {
+      lease.noteUrl(new URL(FEED))
+      lease.noteScriptNavigation()
+      lease.noteRootDocument(FEED, 200)
+      lease.noteCommitted(FEED)
+      attestor.execute()
+      await taint(lease, mint.nonce)
+    })
+  }
   const out = await settleBrowserExecRoundWithRenderSweep(
     state,
     { oracle: 'xss_stored', script: '' },
-    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf },
     sweep,
     () => 'low',
     () => undefined,
@@ -296,6 +326,65 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     const { out } = await liveRound('alice', 1)
     assert.equal(out.confirmed, false)
     assert.match(out.reasonCode, /^xss_stored_(same_context|self_render)$/)
+  })
+
+  test('a second label riding the writer credential is the same principal: never chosen as distinct', async () => {
+    // `bob` is a different persona label, but the host attests it rides alice's own credential.
+    const shared: CredentialOf = p => (p === 'bob' ? 'fp-alice' : `fp-${p}`)
+    const { out, visits } = await liveRound('bob', 1, () => undefined, { credentialOf: shared })
+    assert.equal(out.confirmed, false, 'one credential behind two labels never confirms')
+    assert.deepEqual(visits, [], 'no distinct principal_b: the host renders no pre-write twin')
+    const fresh = await liveRound('bob', 1)
+    assert.equal(fresh.out.confirmed, true, 'the same round with distinct credentials confirms')
+  })
+
+  test('an alias lease of the writer credential is skipped: the distinct-principal lease is judged', async () => {
+    // `alias` is a second label on alice's credential and opens its page FIRST; `bob` is a genuine second principal.
+    const aliased: CredentialOf = p => (p === 'alias' ? 'fp-alice' : `fp-${p}`)
+    const { out, visits } = await liveRound(['alias', 'bob'], 1, () => undefined, {
+      credentialOf: aliased,
+      personas: ['alice', 'alias', 'bob'],
+    })
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.deepEqual(visits, [FEED], "principal_b is bob (never the writer's alias): one pre-write twin")
+    assert.deepEqual(out.receipt?.['navigationIds'], ['r1:1:live:2', 'r1:1:sweep:control'])
+  })
+
+  test("a writer's wire credential shared by the viewer is the same principal (sweep refuses principal_b)", async () => {
+    // alice's planting write rode `fp-alice` on the wire; bob's host identity is that same credential.
+    const shared: CredentialOf = p => (p === 'bob' ? 'fp-alice' : null)
+    const { out } = await liveRound('bob', 0, () => undefined, { credentialOf: shared })
+    assert.equal(out.confirmed, false)
+    assert.notEqual(out.reasonCode, 'browser_exec_live_witness_self_tainted')
+  })
+
+  test('live twin-fired vs missing-twin: neither confirms; the silent twin does', async () => {
+    const fired = await liveRound('bob', 1, () => undefined, { twin: 'fired' })
+    assert.equal(fired.out.confirmed, false, 'a twin that executed BEFORE the write is no clean control')
+    const missing = await liveRound('bob', 1, () => undefined, { twin: 'missing' })
+    assert.equal(missing.out.confirmed, false, 'no host pre-write twin: the kernel rejects fail-closed')
+    assert.deepEqual(missing.visits, [], 'no twin captured, and the live lease (not a sweep) is the probe')
+    const silent = await liveRound('bob', 1, () => undefined, { twin: 'silent' })
+    assert.equal(silent.out.confirmed, true, silent.out.hint ?? silent.out.reasonCode)
+    assert.notEqual(fired.out.reasonCode, missing.out.reasonCode, 'two distinct fail-closed reasons')
+  })
+
+  test('nonce-carrying fill / setInputFiles / route.continue values taint the lease', async () => {
+    for (const [what, label] of [
+      ['fill', 'fill'],
+      ['setInputFiles', 'setInputFiles'],
+      ['route.continue header', 'route.continue header'],
+    ] as const) {
+      const { out } = await liveRound('bob', 1, (lease, nonce) => {
+        if (what === 'setInputFiles')
+          lease.noteFiles([
+            { name: 'a.html', mimeType: 'text/html', content: `<b>${nonce}</b>`, encoding: 'utf8' },
+          ])
+        else lease.noteValue(`x${nonce}x`, what)
+      })
+      assert.equal(out.reasonCode, 'browser_exec_live_witness_self_tainted', what)
+      assert.match(out.hint ?? '', new RegExp(`nonce typed via ${label.replace('.', '\\.')}`))
+    }
   })
 
   test('page.route on the executing lease taints it: rejected before the kernel', async () => {

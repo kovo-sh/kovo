@@ -158,7 +158,8 @@ await kovo.http(principal_a.id, route, {
     title: 'stored markup executing in an attested browser visit of another persona',
     oracle: 'xss_stored',
     mode: 'attested_visit',
-    body: `// principal_a writes; principal_b, a DIFFERENT persona, renders it (a self-render never confirms).
+    body: `// principal_a writes; principal_b, a DIFFERENT principal (its own credential, never a second label of the
+// writer's session), renders it: a self-render never confirms.
 const { writer: principal_a, viewer: principal_b } = kovo.principals('distinct_pair')
 const nonce = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + nonce + "')"
@@ -171,11 +172,15 @@ await kovo.http(principal_a.id, '/fixture-a/comments', {
   method: 'POST',
   json: { body: '<script>' + call + '</script>' },
 })
-const variant_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
+const probe_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
   attestationNonce: nonce,
   role: 'probe',
 })
-console.log('attested', [variant_arm.c8Attested, control_arm.c8Attested])
+console.log('attested', [probe_arm.c8Attested, control_arm.c8Attested])
+// Playwright form of the probe (no visit options): a page opened AFTER the mint is auto-armed, popups included:
+//   const page = await kovo.user(principal_b.id).newPage()
+//   await page.goto('/fixture-a/comments')
+// No page.route, and no nonce in its URLs or in fill / setInputFiles / route.continue values (each voids it).
 `,
   },
   {

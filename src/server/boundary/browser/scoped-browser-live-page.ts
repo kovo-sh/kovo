@@ -314,6 +314,8 @@ export async function openIsolatedLivePage(
   // The origins this page's hops reached (a round-jar rotation re-mirrors only those).
   const hopOrigins = new Set<string>()
   const quiesceOf: BrowserQuiesceOf = async origin => {
+    // A surfaced popup is armed before any later hop of the lease (its own navigations included) reaches the target.
+    await witness.windowsArmed()
     const admitted: BrowserHopQuiesce = { ...(await req.quiesceOf(origin)) }
     hopOrigins.add(origin)
     if (round !== null) {

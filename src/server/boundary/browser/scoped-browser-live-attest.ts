@@ -3,8 +3,10 @@
  * the SAME host-owned execution attestor an isolated `kovo.browser.visit` uses (host CDP `Runtime.addBinding` + the
  * main-world shim, installed before the first `goto`), armed with the round's latest host-minted `browserExecNonce`.
  * Every other window of the lease (a popup, a `window.open` page, `page.waitForEvent('popup')` /
- * `user.waitForEvent('page')`) is armed with the SAME attestor and nonce the moment Chromium creates it
- * ({@link LiveExecAttestation.armWindow}); its script surface feeds the same taint ledger.
+ * `user.waitForEvent('page')`) is armed with the SAME attestor and nonce the moment Playwright surfaces it
+ * ({@link LiveExecAttestation.armWindow}; Playwright surfaces a popup once its initial URL committed, so that first
+ * document's synchronous scripts precede the binding: a recall gap, never a confirmation), and every lease hop waits
+ * for pending window installs. Its script surface feeds the same taint ledger.
  * No script option arms it and the script surface never sees it: standard Playwright `newPage()` / `goto()` only.
  *
  * Script-surface taint: the lease records every channel through which TEST code (not the target app) could carry an
@@ -152,6 +154,12 @@ export class LiveExecAttestation {
    */
   async armWindow(page: Page): Promise<void> {
     if (this.#attestor !== null) await this.#install(this.#attestor, page)
+  }
+
+  /** Settles once every window install started so far settled: a lease hop waits on it, so no hop issued after a
+   * popup surfaced (its own navigations included) is fulfilled before the popup's binding is in place. */
+  async windowsArmed(): Promise<void> {
+    await Promise.all([...this.#windows.values()].map(w => w.done))
   }
 
   #install(attestor: ShortAliasHostExecutionAttestor, page: Page): Promise<boolean> {
