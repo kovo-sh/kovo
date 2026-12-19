@@ -10,6 +10,8 @@
  *
  * Fail closed (every row runs fresh, `GATE_CHECK_MEMO_MISS reason=<why>` on stderr) when:
  *   - the memo is unavailable: `KOVO_GATE_NO_MEMO=1`, an unresolvable ref, or a checkout with tracked changes;
+ *   - the checkout has untracked, non-ignored files (`git ls-files --others --exclude-standard`): a PASS may depend on
+ *     a file the HEAD tree lacks, so neither `hits` nor `pass` touches the memo (`GATE_MEMO_SKIPPED reason=untracked`);
  *   - the diff `<merge-base>...HEAD` touches a confirmation-kernel file, a kernel manifest, a package manifest or
  *     a lockfile, or that diff / the kernel manifest cannot be read.
  * A memo entry matches only its exact key (gate-memo.mts): (HEAD tree, Node, TypeScript, installed deps, check) for a
@@ -22,7 +24,7 @@
  * Strict-scope is no memo row at all: it always runs.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadKernelManifestStrict } from '../kernel-manifest-membership.ts'
@@ -101,11 +103,34 @@ function memoRefusal(cwd: string, base: string): string | null {
   return hit ? `${kernel.has(hit) ? 'kernel_file' : 'manifest_or_lockfile'}:${hit}` : null
 }
 
+/**
+ * The one guard of both the `hits` and the `pass` path: the memo of checkout `cwd`, or null (stderr says why) when it
+ * is unavailable or the checkout holds untracked, non-ignored files the HEAD tree the memo is keyed on lacks.
+ */
+function openCleanTreeMemo(cwd: string, base: string, env: Env): GateMemo | null {
+  const ls = spawnSync('git', ['-C', cwd, 'ls-files', '--others', '--exclude-standard', '-z'], {
+    encoding: 'utf8',
+    maxBuffer: 64 << 20,
+  })
+  if (ls.status !== 0) {
+    process.stderr.write(
+      `GATE_MEMO_SKIPPED reason=untracked_unreadable status=${ls.status ?? ls.signal}\n`,
+    )
+    return null
+  }
+  const untracked = ls.stdout.split('\0').filter(Boolean).length
+  if (untracked > 0) {
+    process.stderr.write(`GATE_MEMO_SKIPPED reason=untracked n=${untracked}\n`)
+    return null
+  }
+  return openGateMemo(cwd, base, env)
+}
+
 /** The rows of `rows` whose memo check is a fresh exact PASS (stderr: one hit / miss line per decision). */
 function memoHits(cwd: string, base: string, rows: readonly string[], env: Env): string[] {
   const log = (line: string) => process.stderr.write(`${line}\n`)
   const refusal = memoRefusal(cwd, base)
-  const memo: GateMemo | null = refusal ? null : openGateMemo(cwd, base, env)
+  const memo: GateMemo | null = refusal ? null : openCleanTreeMemo(cwd, base, env)
   if (!memo) {
     log(`GATE_CHECK_MEMO_MISS rows=${rows.length} reason=${refusal ?? 'memo_unavailable'}`)
     return []
@@ -124,7 +149,7 @@ function memoHits(cwd: string, base: string, rows: readonly string[], env: Env):
 
 /** Record the PASS of every memoizable row on checkout `cwd` against `base`; the recorded count, or null (no memo). */
 function recordPasses(cwd: string, base: string, rows: readonly string[], env: Env): number | null {
-  const memo = openGateMemo(cwd, base, env)
+  const memo = openCleanTreeMemo(cwd, base, env)
   if (!memo) return null
   let recorded = 0
   for (const r of rows.map(row => memoRow(cwd, row))) {
@@ -156,13 +181,20 @@ function cli(argv: readonly string[], stdin: string, env: Env = process.env): nu
   return 0
 }
 
-const entry = process.argv[1]
-if (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)) {
+/** CLI entry: `argv` (without node + script) and the rows on stdin; the exit status. */
+export async function main(argv: readonly string[]): Promise<number> {
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer | string))
+  const stdin = Buffer.concat(chunks).toString('utf8')
   try {
-    process.exitCode = cli(process.argv.slice(2), readFileSync(0, 'utf8'))
+    return cli(argv, stdin)
   } catch (err) {
     // No answer is no hit: worker-gate runs every check fresh.
     process.stderr.write(`GATE_CHECK_MEMO_MISS reason=error:${(err as Error)?.message ?? err}\n`)
-    process.exitCode = 1
+    return 1
   }
 }
+
+const entry = process.argv[1]
+if (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url))
+  process.exitCode = await main(process.argv.slice(2))
