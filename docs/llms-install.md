@@ -220,7 +220,7 @@ not name the app; you find it with them:
 2. If there is no git repo, or the user says no, ask for one of:
    - a folder on this computer,
    - a GitHub URL (Kovo clones it into `~/.kovo/apps/`),
-   - the URL of an app that is already running.
+   - the URL of an app that is already running (only as a last resort; see "Testing a live app" below).
 3. Always confirm the final choice with the user before you boot it ("Kovo will test `<app>`. OK?"). Never pick an
    app and boot it without that yes.
 
@@ -455,6 +455,30 @@ Do you want to commit it so anyone can boot the same lab? Secrets stay in `.kovo
 
 **What the user will see:** one question about which app to test. Then you working on the lab file, if needed. The
 app starts empty: Kovo does not add test data to it yet (that comes in a later version).
+
+### Testing a live app (last resort)
+
+Kovo tests apps in this order. Move down only when the step above failed:
+
+1. A local lab with fakes (Kovo's sign-in and email fakes, Emulate).
+2. A local lab with some real services in test mode (`.kovo/lab.json`).
+3. A live deployment: staging, or production only if there is no staging and the user explicitly allows it.
+
+Propose step 3 only after you tried steps 1 and 2 and they failed; tell the user why.
+
+The first `kovo scan --origin <url> --json` against a live app (any URL that is not a lab Kovo booted) starts
+nothing. It returns `needs_human` (exit 3) with `data.question`. Write that question to the user word for word, in
+full, and wait for their own answer. Never answer it yourself, never guess staging or production, and never infer
+permission from earlier messages. Then record their answer with the matching `remediation` command:
+
+- staging: `kovo target confirm <url> --environment staging --owner-confirmed --json`
+- production: `kovo target confirm <url> --environment production --owner-confirmed --staging-unavailable "<their
+  reason>" --json`. Production needs the user's own reason why staging is not available.
+
+Run `kovo scan --origin <url> --json` again afterwards. Kovo keeps one confirmed app: confirming another URL replaces
+it, so a new URL asks again. Live scans default to 10 requests per second (`--max-rps`) and the quick spend preset
+($10, unless the user picks another). Production scans run read-only and refuse `--tier 3`; on staging Kovo may
+create and change test data. Sign in only with test accounts made for the test, never the user's own real account.
 
 ## Step 5: done
 
