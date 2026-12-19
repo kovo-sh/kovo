@@ -144,6 +144,7 @@ async function fakeKovo(t: T, status = 'complete') {
   )
   const handlers: Record<string, (data: any) => unknown> = {
     createProject: () => ({ id: PROJECT_ID }),
+    projectData: () => ({ assets: [{ origin: 'http://app.test', thirdParty: false }] }),
     createRun: () => ({ id: RUN_ID }),
     commandRun: () => ({ ok: true }),
     runData: () => runPayload(status),
@@ -395,7 +396,7 @@ test('kovo scan exports into the repo whose lab registered the project once the 
     join(repo, 'src'),
   )
   assert.equal(r.code, 2, r.stderr)
-  const out = JSON.parse(r.stdout)
+  const out = JSON.parse(r.stdout).data
   const dir = join(repo, '.kovo', 'runs', RUN_ID)
   assert.equal(out.export.kind, 'written')
   assert.equal(out.export.report, join(dir, 'report.md'))
@@ -415,7 +416,7 @@ test('a URL app or an unlinked project is skipped with a note; nothing is writte
   const confirm = [
     'target',
     'confirm',
-    'http://app.test',
+    'https://app.test',
     '--environment',
     'staging',
     '--owner-confirmed',
@@ -425,7 +426,7 @@ test('a URL app or an unlinked project is skipped with a note; nothing is writte
     [
       'scan',
       '--origin',
-      'http://app.test',
+      'https://app.test',
       '--dir',
       home,
       '--url',
@@ -437,8 +438,8 @@ test('a URL app or an unlinked project is skipped with a note; nothing is writte
     repo,
   )
   assert.equal(scan.code, 2, scan.stderr)
-  assert.equal(JSON.parse(scan.stdout).export.kind, 'skipped')
-  assert.match(JSON.parse(scan.stdout).export.reason, /running URL/)
+  assert.equal(JSON.parse(scan.stdout).data.export.kind, 'skipped')
+  assert.match(JSON.parse(scan.stdout).data.export.reason, /running URL/)
 
   const r = await cli(
     ['run', 'export', RUN_ID, '--dir', home, '--url', url, '--token', TOKEN, '--json'],
@@ -450,11 +451,15 @@ test('a URL app or an unlinked project is skipped with a note; nothing is writte
   assert.deepEqual(readdirSync(repo).sort(), ['.git', '.gitignore'])
 })
 
-test('kovo run export --json reports a bad run id as an error envelope', async t => {
+test('kovo run export --json reports a bad run id as a usage envelope pointing at kovo runs list', async t => {
   const { repo } = fixture(t)
   const r = await cli(['run', 'export', 'not-a-run', '--json'], repo)
-  assert.equal(r.code, 1)
+  assert.equal(r.code, 8)
   const envelope = JSON.parse(r.stdout)
-  assert.equal(envelope.status, 'error')
+  assert.equal(envelope.status, 'usage')
   assert.match(envelope.data.message, /run id/)
+  assert.deepEqual(envelope.remediation.map((fix: { command: string }) => fix.command), ['kovo runs list --json'])
+  const missing = await cli(['run', 'export', '--json'], repo)
+  assert.equal(missing.code, 8)
+  assert.equal(JSON.parse(missing.stdout).status, 'usage')
 })

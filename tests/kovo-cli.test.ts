@@ -296,7 +296,7 @@ test('cli: --version/-v, --help, subcommand help, and invalid args exit 1 with a
   assert.equal(badFlag.code, 1)
   assert.match(badFlag.stderr, /--bogus/)
   assert.equal((await cli(['runs', 'nope'])).code, 1)
-  assert.equal((await cli(['runs', 'inspect', 'not-a-uuid', '--token', TOKEN])).code, 1)
+  assert.equal((await cli(['runs', 'inspect', 'not-a-uuid', '--token', TOKEN])).code, 8, 'a bad run id is a usage error')
   assert.equal((await cli(['down', 'extra-positional'])).code, 1)
 })
 
@@ -753,14 +753,14 @@ test('kovo runs list / inspect / export over Web-RPC', async t => {
 
   const list = await cli(['runs', 'list', ...conn, '--project', PROJECT_ID, '--json'])
   assert.equal(list.code, 0, list.stderr)
-  assert.deepEqual(JSON.parse(list.stdout).map((r: { id: string }) => r.id), [RUN_ID])
+  assert.deepEqual(JSON.parse(list.stdout).data.runs.map((r: { id: string }) => r.id), [RUN_ID])
   const table = await cli(['runs', 'list', ...conn, '--limit', '1'])
   assert.match(table.stdout, /^RUN\s+STATUS\s+PHASE/)
   assert.equal(table.stdout.trim().split('\n').length, 2)
 
   const inspect = await cli(['runs', 'inspect', RUN_ID, ...conn, '--json'])
   assert.equal(inspect.code, 0, inspect.stderr)
-  const summary = JSON.parse(inspect.stdout)
+  const summary = JSON.parse(inspect.stdout).data.run
   assert.equal(summary.status, 'complete')
   assert.deepEqual(summary.findings.bySeverity, { critical: 0, high: 1, medium: 1, low: 0, informational: 0 })
   assert.equal(summary.findings.total, 3)
@@ -776,7 +776,7 @@ test('kovo runs list / inspect / export over Web-RPC', async t => {
   assert.equal(md.stdout, `# Report ${REPORT_ID}\n`)
   const json = await cli(['runs', 'export', RUN_ID, ...conn, '--format', 'json'])
   assert.equal(JSON.parse(json.stdout).id, RUN_ID)
-  assert.equal((await cli(['runs', 'export', RUN_ID, ...conn, '--format', 'pdf'])).code, 1)
+  assert.equal((await cli(['runs', 'export', RUN_ID, ...conn, '--format', 'pdf'])).code, 8)
 
   // Server-side errors surface as clean CliErrors with redacted secrets.
   const failing = await fakeKovo(t, { runData: () => { throw new Error(`MODEL_REQUIRED token=${TOKEN}`) } })
@@ -803,7 +803,7 @@ function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[],
   let polls = 0
   return fakeKovo(t, {
     createProject: (data: { name: string; seeds: string[]; environment: string; requestId: string }) => {
-      assert.deepEqual(data.seeds, ['http://target.test'])
+      assert.deepEqual(data.seeds, ['https://target.test'])
       assert.equal(data.environment, 'public')
       assert.match(data.requestId, /^[0-9a-f-]{36}$/)
       return { id: PROJECT_ID }
@@ -823,7 +823,7 @@ function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[],
         if (polls === 1) return { ...runPayload({ status: 'running', phase: 'discovery' }), subdomainDiscoveryPending: true }
         const p = runPayload({ status: 'waiting', phase: 'review' })
         p.run.candidates = [
-          { id: ASSET_ID, origin: 'http://target.test', thirdParty: false },
+          { id: ASSET_ID, origin: 'https://target.test', thirdParty: false },
           { id: '66666666-6666-4666-8666-666666666666', origin: 'http://cdn.third.test', thirdParty: true },
         ] as never
         return p
@@ -844,12 +844,12 @@ function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[],
   })
 }
 
-const SCAN_ARGS = ['--origin', 'http://target.test/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3', '--repo', 'https://github.com/acme/app']
+const SCAN_ARGS = ['--origin', 'https://target.test/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3', '--repo', 'https://github.com/acme/app']
 
-/** `http://target.test` is a live app (no lab record): record the user's staging permission first. */
+/** `https://target.test` is a live app (no lab record): record the user's staging permission first. */
 async function confirmedHome(dir: string) {
   const home = join(dir, 'home')
-  const r = await cli(['target', 'confirm', 'http://target.test', '--environment', 'staging', '--owner-confirmed', '--dir', home])
+  const r = await cli(['target', 'confirm', 'https://target.test', '--environment', 'staging', '--owner-confirmed', '--dir', home])
   assert.equal(r.code, 0, r.stderr)
   return home
 }
@@ -863,8 +863,12 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
   const reports = ['--sarif', sarif, '--markdown', markdown, '--json']
   const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, ...reports])
   assert.equal(r.code, 2, r.stderr)
-  const out = JSON.parse(r.stdout)
-  assert.equal(out.exitCode, 2)
+  const envelope = JSON.parse(r.stdout)
+  assert.equal(envelope.schemaVersion, 'kovo.agent/v1')
+  assert.equal(envelope.exitCode, 2)
+  assert.equal(envelope.status, 'findings_or_reproduced')
+  assert.equal(envelope.telemetry.runId, RUN_ID)
+  const out = envelope.data
   assert.equal(out.failOn, 'high')
   assert.deepEqual(out.budget, { kind: 'custom', preset: null, usd: 1.5 })
   assert.equal(out.url, `${fake.url}/runs/${RUN_ID}`)
@@ -898,9 +902,9 @@ test('kovo scan --fail-on: 0 when verified findings are below threshold; 2 when 
 
   assert.equal(runs.determineExitCode([{ severity: 'critical', status: 'static_verified' }], 'critical', 'complete'), 2)
   assert.equal(runs.determineExitCode([{ severity: 'low', status: 'confirmed' }], 'high', 'complete'), 0)
-  assert.equal((await cli(['scan', '--origin', 'http://t.test', '--fail-on', 'severe', '--token', TOKEN])).code, 1)
-  assert.equal((await cli(['scan', '--token', TOKEN])).code, 1, '--origin or --project is required')
-  assert.equal((await cli(['scan', '--origin', 'ftp://t.test', '--token', TOKEN])).code, 1)
+  assert.equal((await cli(['scan', '--origin', 'http://t.test', '--fail-on', 'severe', '--token', TOKEN])).code, 8)
+  assert.equal((await cli(['scan', '--token', TOKEN])).code, 8, '--origin or --project is required')
+  assert.equal((await cli(['scan', '--origin', 'ftp://t.test', '--token', TOKEN])).code, 8)
 })
 
 test('kovo scan --no-wait returns the run id right after scope approval', async t => {
@@ -921,7 +925,7 @@ test('kovo scan --budget deep sends $50 on createRun + scope and reports the pre
   const args = ['scan', ...SCAN_ARGS.filter((_, i, a) => a[i] !== '--budget-usd' && a[i - 1] !== '--budget-usd'), '--budget', 'deep']
   const r = await cli([...args, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait', '--json'])
   assert.equal(r.code, 0, r.stderr)
-  assert.deepEqual(JSON.parse(r.stdout).budget, { kind: 'preset', preset: 'deep', usd: 50 })
+  assert.deepEqual(JSON.parse(r.stdout).data.budget, { kind: 'preset', preset: 'deep', usd: 50 })
   assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.budgetUsd, 50)
   assert.equal(fake.calls.find(c => c.name === 'commandRun' && c.data.action === 'scope')?.data.budgetUsd, 50)
 })
