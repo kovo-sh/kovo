@@ -149,6 +149,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     app_stated_limits: 'auth_bypass',
     browser_csrf: 'csrf',
     browser_clickjacking: 'clickjacking',
+    browser_sso: 'sso_credential_leak',
   }
 
   it('persists every canonical prove route under its exact settled sub-class', () => {

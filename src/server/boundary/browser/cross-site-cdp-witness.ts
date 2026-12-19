@@ -24,6 +24,8 @@ import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
 
 // kovo-cap: physical:CROSS_SITE_CDP_WITNESS_RECORDS — per-session CDP request / OOPIF / postMessage records (surplus counted).
 export const CROSS_SITE_CDP_MAX_RECORDS = 512
+// kovo-cap: physical:CROSS_SITE_POST_MESSAGE_BYTES — per-message payload retained from the isolated-world listener (over-ceiling = null).
+export const CROSS_SITE_POST_MESSAGE_MAX_BYTES = 64 * 1024
 
 const WITNESS_WORLD = 'kovo-cross-site-witness'
 const POST_MESSAGE_BINDING = '__kovoCrossSitePostMessage'
@@ -31,7 +33,24 @@ const CLICK_BINDING = '__kovoCrossSiteClick'
 const WITNESS_LISTENER_SCRIPT = `(() => {
   const report = globalThis[${JSON.stringify(POST_MESSAGE_BINDING)}];
   if (typeof report === 'function') addEventListener('message', e => {
-    report(JSON.stringify({ isTrusted: e.isTrusted === true, origin: String(e.origin), frameUrl: location.href, dataType: typeof e.data }));
+    let data = null;
+    let dataTruncated = false;
+    try {
+      if (typeof e.data === 'string') data = e.data;
+      else if (e.data !== undefined && e.data !== null) data = JSON.stringify(e.data);
+    } catch { data = null; }
+    if (typeof data === 'string' && data.length > ${CROSS_SITE_POST_MESSAGE_MAX_BYTES}) {
+      data = null;
+      dataTruncated = true;
+    }
+    report(JSON.stringify({
+      isTrusted: e.isTrusted === true,
+      origin: String(e.origin),
+      frameUrl: location.href,
+      dataType: typeof e.data,
+      data,
+      dataTruncated,
+    }));
   }, true);
   const reportClick = globalThis[${JSON.stringify(CLICK_BINDING)}];
   if (typeof reportClick === 'function') addEventListener('click', e => {
@@ -79,6 +98,8 @@ export interface CrossSitePostMessage {
   readonly origin: string
   readonly frameUrl: string
   readonly dataType: string
+  readonly data: string | null
+  readonly receivedAt: number
   readonly target: CdpWitnessTarget
 }
 
@@ -249,7 +270,11 @@ async function effectiveControlOpacity(send: CdpSend, backendNodeId: number): Pr
   return effective
 }
 
-function parsePostMessage(payload: string, target: CdpWitnessTarget): CrossSitePostMessage | null {
+function parsePostMessage(
+  payload: string,
+  target: CdpWitnessTarget,
+  receivedAt: number,
+): CrossSitePostMessage | null {
   let raw: unknown
   try {
     raw = JSON.parse(payload)
@@ -260,11 +285,19 @@ function parsePostMessage(payload: string, target: CdpWitnessTarget): CrossSiteP
   const origin = str(r.origin)
   const frameUrl = str(r.frameUrl)
   if (typeof r.isTrusted !== 'boolean' || origin === null || frameUrl === null) return null
+  if (r.dataTruncated === true) {
+    process.emitWarning(
+      `cross-site witness postMessage payload exceeded ${CROSS_SITE_POST_MESSAGE_MAX_BYTES} bytes; omitted fail-closed`,
+      { code: 'KOVO_CROSS_SITE_POST_MESSAGE_TRUNCATED' },
+    )
+  }
   return {
     isTrusted: r.isTrusted,
     origin,
     frameUrl,
     dataType: str(r.dataType) ?? 'unknown',
+    data: str(r.data),
+    receivedAt,
     target,
   }
 }
@@ -359,7 +392,7 @@ export async function attachCrossSiteCdpWitness(
       const r = requestOf(requestId, target)
       if (r) r.responseStatus = num(params.statusCode)
     } else if (method === 'Runtime.bindingCalled' && params.name === POST_MESSAGE_BINDING) {
-      const observed = parsePostMessage(str(params.payload) ?? '', target)
+      const observed = parsePostMessage(str(params.payload) ?? '', target, hostNow())
       if (observed) keep(messages, observed)
     } else if (
       (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') &&
