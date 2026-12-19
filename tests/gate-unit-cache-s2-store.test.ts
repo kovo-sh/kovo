@@ -223,10 +223,22 @@ function runNode(name: string, producer: string) {
     KOVO_CACHE_DIR: cache,
     KOVO_TMPDIR: scratch,
   }
-  const session = openGateUnitSession({ lane: 'rt', root: repo, jobs: 1, env, log: l => lines.push(l) })
+  const session = openGateUnitSession({
+    lane: 'rt',
+    root: repo,
+    jobs: 1,
+    env,
+    log: l => lines.push(l),
+  })
   assert.ok(session)
   const unitEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin' }
-  const u = session.begin({ name: 'unit', argv: ['unit.mjs'], env: unitEnv, tempRoots: [], inputs: [] })
+  const u = session.begin({
+    name: 'unit',
+    argv: ['unit.mjs'],
+    env: unitEnv,
+    tempRoots: [],
+    inputs: [],
+  })
   const run = { tracer, execArgv: [], script: 'unit.mjs', args: [], cwd: repo, env: unitEnv }
   const r = runTracedUnit(u, run)
   assert.equal(r.status, 0, lines.join('\n'))
@@ -265,7 +277,10 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   const [seed] = c.store.seedRecords()
   assert.ok(seed && second.seedLines.some(l => l.includes(`/${seed.index}/${seed.digest}.json`)))
   mkdirSync(join(scratch, 'node-b-cache', 'gate-unit-cache', seed.index), { recursive: true })
-  writeFileSync(join(scratch, 'node-b-cache', 'gate-unit-cache', seed.index, `${seed.digest}.json`), seed.text)
+  writeFileSync(
+    join(scratch, 'node-b-cache', 'gate-unit-cache', seed.index, `${seed.digest}.json`),
+    seed.text,
+  )
   const b = runNode('node-b', 'pre-enqueue:run-b')
   assert.equal(b.lookup.would, 'hit', b.lines.join('\n'))
   // node-b re-records the PASS under run-b: admitted under its own ledger role, one more signed record.
@@ -276,5 +291,8 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   assert.equal(second.take(forged.pulled[0]!), true)
   assert.match(second.summary(), /pulled=1 rejected=\[producer\]$/)
   assert.equal(records(c.store.root).length, 2)
-  assert.match(say.at(-1)!, /^GATE_UNIT_REJECT reason=producer entry=pull run=run-never-dispatched role=merge ledger=absent$/)
+  assert.match(
+    say.at(-1)!,
+    /^GATE_UNIT_REJECT reason=producer entry=pull run=run-never-dispatched role=merge ledger=absent$/,
+  )
 })

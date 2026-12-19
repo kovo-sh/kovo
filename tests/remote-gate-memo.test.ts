@@ -93,8 +93,14 @@ const LIB = join(process.cwd(), 'scripts', 'lib')
 const unitRepo = join(root, 'unit-repo')
 const tracer = join(unitRepo, 'scripts', 'lib', 'test-import-trace.mjs')
 mkdirSync(dirname(tracer), { recursive: true })
-writeFileSync(tracer, stripTypeScriptTypes(readFileSync(join(LIB, 'test-import-trace.mts'), 'utf8')))
-writeFileSync(join(unitRepo, 'unit.mjs'), `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`)
+writeFileSync(
+  tracer,
+  stripTypeScriptTypes(readFileSync(join(LIB, 'test-import-trace.mts'), 'utf8')),
+)
+writeFileSync(
+  join(unitRepo, 'unit.mjs'),
+  `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`,
+)
 writeFileSync(join(unitRepo, 'fixture.json'), '{"a":1}')
 const unitGate = join(root, 'unit-gate.mjs')
 writeFileSync(
@@ -111,30 +117,40 @@ writeFileSync(
 function runUnitNode(name: string, seed: readonly string[], pull: readonly string[]): string[] {
   const tmp = join(root, `${name}-tmp`)
   mkdirSync(tmp, { recursive: true })
-  const r = spawnSync('sh', ['-c', ['set -eu', ...seed, `node ${JSON.stringify(unitGate)}`, ...pull].join('\n')], {
-    env: {
-      PATH: process.env.PATH,
-      HOME: join(root, `${name}-home`),
-      KOVO_CACHE_DIR: join(root, `${name}-cache`),
-      KOVO_TMPDIR: root,
-      REMOTE_TMP: tmp,
-      WT: unitRepo,
+  const r = spawnSync(
+    'sh',
+    ['-c', ['set -eu', ...seed, `node ${JSON.stringify(unitGate)}`, ...pull].join('\n')],
+    {
+      env: {
+        PATH: process.env.PATH,
+        HOME: join(root, `${name}-home`),
+        KOVO_CACHE_DIR: join(root, `${name}-cache`),
+        KOVO_TMPDIR: root,
+        REMOTE_TMP: tmp,
+        WT: unitRepo,
+      },
+      encoding: 'utf8',
     },
-    encoding: 'utf8',
-  })
+  )
   assert.equal(r.status, 0, r.stderr)
   return r.stderr.split('\n').filter(Boolean)
 }
 
 test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and seeds the next node into a hit', () => {
-  const env = { KOVO_DATA_DIR: join(root, 'unit-data'), KOVO_CACHE_DIR: join(root, 'unit-coordinator') }
+  const env = {
+    KOVO_DATA_DIR: join(root, 'unit-data'),
+    KOVO_CACHE_DIR: join(root, 'unit-coordinator'),
+  }
   const say: string[] = []
   const open = (role: 'merge' | 'pre-enqueue', runId: string) =>
     openRemoteGateUnit({ role, runId, repoDir: unitRepo, env, log: l => say.push(l) })
   const first = open('merge', 'run-a')
   assert.ok(first, say.join('\n'))
   const a = runUnitNode('node-a', first.seedLines, first.pullLines)
-  assert.ok(a.some(l => /^GATE_UNIT_SHADOW unit=rt:unit would=miss reason=no_entry /.test(l)), a.join('\n'))
+  assert.ok(
+    a.some(l => /^GATE_UNIT_SHADOW unit=rt:unit would=miss reason=no_entry /.test(l)),
+    a.join('\n'),
+  )
   const pulled = a.filter(l => l.startsWith(REMOTE_GATE_UNIT_MARKER))
   assert.equal(pulled.length, 1, a.join('\n'))
   assert.ok(pulled.every(l => first.take(l)))
@@ -143,9 +159,15 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
   const second = open('pre-enqueue', 'run-b')
   assert.ok(second)
   const b = runUnitNode('node-b', second.seedLines, second.pullLines)
-  assert.ok(b.some(l => /^GATE_UNIT_SHADOW unit=rt:unit would=hit /.test(l)), b.join('\n'))
+  assert.ok(
+    b.some(l => /^GATE_UNIT_SHADOW unit=rt:unit would=hit /.test(l)),
+    b.join('\n'),
+  )
   const replica = join(root, 'node-b-cache', 'gate-unit-cache')
-  assert.equal(readdirSync(replica, { recursive: true, encoding: 'utf8' }).filter(f => f.includes('/')).length, 1)
+  assert.equal(
+    readdirSync(replica, { recursive: true, encoding: 'utf8' }).filter(f => f.includes('/')).length,
+    1,
+  )
   // Only this run's PASSes ride back: node-b's re-record carries run-b, the seeded replica never echoes.
   const back = b.filter(l => l.startsWith(REMOTE_GATE_UNIT_MARKER))
   assert.equal(back.length, 1)
@@ -157,19 +179,39 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
 
 test('real process: remote-gate refuses an unknown --gate-role; the gate script brackets the gate with seed / pull', async () => {
   const sched = join(process.cwd(), 'scripts', 'pool-scheduler.mjs')
-  const cli = (...args: string[]) => spawnSync(process.execPath, [sched, ...args], { encoding: 'utf8' })
+  const cli = (...args: string[]) =>
+    spawnSync(process.execPath, [sched, ...args], { encoding: 'utf8' })
   const bad = cli('remote-gate', '--host', 'kovo-test-a', '--gate-role', 'post-job')
   assert.equal(bad.status, 2, bad.stderr)
-  assert.match(bad.stderr, /--gate-role must be pre-enqueue\|speculative\|merge\|sweep \(got "post-job"\)/)
+  assert.match(
+    bad.stderr,
+    /--gate-role must be pre-enqueue\|speculative\|merge\|sweep \(got "post-job"\)/,
+  )
   const pick = cli('pick', '--job', 'merge-gate', '--gate-role', 'merge')
   assert.equal(pick.status, 2, pick.stderr)
   assert.match(pick.stderr, /--gate-role applies to remote-gate only/)
   const { buildRemoteGateScript } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
     buildRemoteGateScript: (o: Record<string, unknown>) => string
   }
-  const opts = { remoteTmp: '/tmp/kovo-rg-1', runId: 'r1', sha: 'a'.repeat(40), nodeName: 'kovo-test-a', gateCmd: 'echo THE-GATE' }
-  const lines = buildRemoteGateScript({ ...opts, gateUnit: { seedLines: ['#SEED'], pullLines: ['#PULL'] } }).split('\n')
+  const opts = {
+    remoteTmp: '/tmp/kovo-rg-1',
+    runId: 'r1',
+    sha: 'a'.repeat(40),
+    nodeName: 'kovo-test-a',
+    gateCmd: 'echo THE-GATE',
+  }
+  const lines = buildRemoteGateScript({
+    ...opts,
+    gateUnit: { seedLines: ['#SEED'], pullLines: ['#PULL'] },
+  }).split('\n')
   const gateAt = lines.findIndex(l => l.includes('THE-GATE'))
-  assert.ok(lines.indexOf('#SEED') >= 0 && lines.indexOf('#SEED') < gateAt && gateAt < lines.indexOf('#PULL'))
-  assert.ok(!buildRemoteGateScript(opts).includes('KOVO_GATE_UNIT'), 'a gate without a role never shadows the unit cache')
+  assert.ok(
+    lines.indexOf('#SEED') >= 0 &&
+      lines.indexOf('#SEED') < gateAt &&
+      gateAt < lines.indexOf('#PULL'),
+  )
+  assert.ok(
+    !buildRemoteGateScript(opts).includes('KOVO_GATE_UNIT'),
+    'a gate without a role never shadows the unit cache',
+  )
 })
