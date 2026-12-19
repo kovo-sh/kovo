@@ -13,13 +13,13 @@ export const CLOSED_STATUS_RE =
 export const ARCHIVE_TITLE = '# Kovo Priorities Archive'
 
 /** True when `text` carries a complete LIVE-START ... LIVE-END fenced block. */
-export function hasLiveMarkers(text) {
+export function hasLiveMarkers(text: string | null | undefined): boolean {
   const s = String(text ?? '').indexOf(LIVE_START)
-  return s >= 0 && String(text).indexOf(LIVE_END, s + LIVE_START.length) >= 0
+  return s >= 0 && String(text ?? '').indexOf(LIVE_END, s + LIVE_START.length) >= 0
 }
 
 /** Remove a legacy fenced AUTO:LIVE block (and its surrounding blank lines) from curated text. */
-export function stripLiveBlock(text) {
+export function stripLiveBlock(text: string | null | undefined): string {
   const src = String(text ?? '')
   if (!hasLiveMarkers(src)) return src
   const s = src.indexOf(LIVE_START)

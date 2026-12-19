@@ -17,7 +17,7 @@ const ROOT = join(import.meta.dirname, '..')
 const SRC_FREE_MODULES = [
   'scripts/lib/atomic-write.mts',
   'scripts/lib/recall-funnel-snapshot.mts',
-  'scripts/lib/live-block.mjs',
+  'scripts/lib/live-block.mts',
   'tests/helpers/spawn-async.ts',
   'scripts/lib/worker-registry.mjs',
   'scripts/lib/opus-review-cache.mjs',

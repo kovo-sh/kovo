@@ -47,7 +47,7 @@ import {
   LIVE_END,
   LIVE_START,
   stripLiveBlock,
-} from './lib/live-block.mjs'
+} from './lib/live-block.mts'
 import {
   FINISHED_PRUNE_MS,
   pidAlive,
