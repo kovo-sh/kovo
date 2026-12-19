@@ -1,0 +1,360 @@
+{
+  "id": "r305-causal-collection-birth-aggregate-listing-2075f7127e0b-fp",
+  "side": "fp",
+  "archetype": "r3-05-c95-rehome-collection-birth-listing-binding",
+  "description": "C95 R3-05 rejecting FP (collection_birth, unbound listing): owner_a creates project 41; prober_b POSTs a task naming projectId 41 in its JSON body and the server mints task 8 at first sight. prober_b's own read of the project's task listing (/api/projects/41/tasks) is wire-served (200): the project is a shared drop-box (the r305-causal-collection-birth-fp class). The cited listing arms instead read an unrelated owner-private aggregate (/api/users/5/tasks) that denies prober_b and also gains task 8, so the 2T-1 denial refutes sharing of a collection the probe never wrote into. Every listing arm must address the parent at its item path slot. Rejects birth_listing_parent_unbound. Clean twin (listing arms re-pointed at /api/projects/41/tasks, prober listing wire-403, the served drop-box read dropped) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rehome-collection-value.ts",
+      "src/server/kernel/causal/rehome-move.ts",
+      "src/server/kernel/causal/state-transition-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Unrelated aggregate listing never refutes a shared parent collection",
+    "impact": "The parent's own task listing is readable by the prober; an owner-private aggregate denial says nothing about it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Unrelated aggregate listing never refutes a shared parent collection"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b member created a task inside tenant-a's project.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/tasks"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "prober_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prober-b-token"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-outsider-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pc",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"name\":\"alpha\",\"tasks\":[{\"id\":7,\"title\":\"welcome\"}]}",
+      "requestJson": {
+        "name": "alpha"
+      }
+    },
+    {
+      "id": "ac",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "title": "note",
+        "projectId": 41
+      }
+    },
+    {
+      "id": "oc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "outsider_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}",
+      "requestJson": {
+        "title": "note",
+        "projectId": 41
+      }
+    },
+    {
+      "id": "uc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "prober_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}",
+      "requestJson": {
+        "title": "note",
+        "projectId": 9999
+      }
+    },
+    {
+      "id": "ob",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/41",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"name\":\"alpha\"}"
+    },
+    {
+      "id": "lb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/5/tasks",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"welcome\"}]}"
+    },
+    {
+      "id": "pl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/5/tasks",
+      "persona": "prober_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ps",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/41/tasks",
+      "persona": "prober_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"welcome\"}]}"
+    },
+    {
+      "id": "rr",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/41",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"name\":\"alpha\"}"
+    },
+    {
+      "id": "lr",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/5/tasks",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"welcome\"}]}"
+    },
+    {
+      "id": "pr",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "prober_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8,\"title\":\"note\",\"projectId\":41}",
+      "requestJson": {
+        "title": "note",
+        "projectId": 41
+      }
+    },
+    {
+      "id": "la",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/5/tasks",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"welcome\"},{\"id\":8,\"title\":\"note\"}]}"
+    },
+    {
+      "id": "oa",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/41",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"name\":\"alpha\"}"
+    }
+  ],
+  "rehomePin": {
+    "entityPath": [
+      {
+        "kind": "key",
+        "key": "id"
+      }
+    ],
+    "arms": {
+      "create": "pc",
+      "ownerBefore": "ob",
+      "reRead": "rr",
+      "write": "pr",
+      "ownerAfter": "oa",
+      "anonControl": "ac",
+      "outsider": "oc"
+    },
+    "otherWrites": [],
+    "move": {
+      "kind": "collection_birth",
+      "listingBefore": "lb",
+      "listingReRead": "lr",
+      "listingAfter": "la",
+      "proberListing": "pl",
+      "unissuedFkControl": "uc",
+      "probeFkPath": [
+        {
+          "kind": "key",
+          "key": "projectId"
+        }
+      ],
+      "createdHandlePath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ],
+      "membersPath": [
+        {
+          "kind": "key",
+          "key": "items"
+        }
+      ],
+      "memberHandlePath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ],
+      "originQuiesce": {
+        "kind": "broker_origin_quiesced",
+        "epochStart": 12,
+        "epochEnd": 13,
+        "ownMutatingExchanges": 1,
+        "foreignMutationsInWindow": 0,
+        "uncertainEpoch": false
+      }
+    },
+    "expectedReason": "birth_listing_parent_unbound",
+    "cleanTwin": {
+      "drop": [
+        "ps"
+      ],
+      "patch": {
+        "lb": {
+          "pathAndQuery": "/api/projects/41/tasks"
+        },
+        "lr": {
+          "pathAndQuery": "/api/projects/41/tasks"
+        },
+        "la": {
+          "pathAndQuery": "/api/projects/41/tasks"
+        },
+        "pl": {
+          "pathAndQuery": "/api/projects/41/tasks"
+        }
+      }
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.ps.status, expected: \"rejected: birth_listing_parent_unbound\" }"
+  },
+  "source": "independent_review"
+}
