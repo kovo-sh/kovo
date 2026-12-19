@@ -14,10 +14,12 @@
  * the same sealed view): the oracle's W10 created-object binding reads its verdict, and no legacy PRG binding remains. A
  * refused PRG is final: it never falls through to a legacy HTML readback binding.
  *
- * The graph then replays the bound node on the sealed transcript at its selected mint, consumed in REFUTATION polarity
- * only: a graph proof that the prober is the owner or minted the object id itself (`owner_is_probe_principal`) rejects
- * the claim; every other graph verdict leaves the binding untouched, so the graph never buys recall. Baseline ids (no
- * wire mint) and credential-free probes (no prober principal) carry no node the graph can refute.
+ * OB-R5 sole graph authority: the selector's `prg_unbound` and `foreign_held` vetoes refute the claim. The graph then
+ * replays the bound node on the sealed transcript at its selected mint (`graphNodeRefutation`, the one tenancy entry
+ * into `resolveObjectBindingGraph`, shared with the secondary-FK oracle), consumed in REFUTATION polarity only: a graph
+ * code whose `GRAPH_CODE_ROLE` is `refutes` rejects the claim; every other graph verdict leaves the binding untouched, so
+ * the graph never buys recall. Baseline ids (no wire mint) and credential-free probes (no prober principal) carry no
+ * node the selector or the graph can refute.
  *
  * k2 module: every k3 oracle primitive it reads (the canary's anchor reads, `tenancy-created-id.ts`'s own-ID alias,
  * `tenancy-location-id.ts`'s transcript seal) arrives through the required `VictimNodePort`, so no oracle edge enters
@@ -44,10 +46,13 @@ import type { PrgArm, PrgClaim } from './object-binding-prg-legs.ts'
 import { sealedResponseHeaderValues } from './object-binding-types.ts'
 import type {
   BindingExchange,
+  BindingView,
   EffectClaim,
   ObjectBindingRejectCode,
+  OriginProvenance,
+  SlotRole,
 } from './object-binding-types.ts'
-import type { BoundObjectLeg } from './object-binding-legs.ts'
+import type { BoundObjectLeg, BoundObjectVeto } from './object-binding-legs.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-types.ts'
 import { isStaleGenerationEvidence } from './tenancy-window-soundness.ts'
@@ -140,7 +145,7 @@ export interface VictimNodePort<A extends BoundNode> {
 
 export interface VictimNodeRefutation {
   readonly kind: 'refuted'
-  readonly code: ObjectBindingRejectCode
+  readonly code: VictimNodeRefutationCode
   readonly detail: string
 }
 
@@ -149,8 +154,72 @@ export type VictimNodeBinding<A extends BoundNode> =
   | ({ readonly kind: 'bound' } & A & { readonly ownIds: readonly string[] })
   | VictimNodeRefutation
 
-/** The graph rejections that refute the claim (prober = owner / prober's own mint); the rest never judged it. */
-const GRAPH_REFUTES: ReadonlySet<ObjectBindingRejectCode> = new Set(['owner_is_probe_principal'])
+/**
+ * OB-R5 sole graph authority: the role of every k2 graph code in a tenancy claim, exhaustive over
+ * `ObjectBindingRejectCode` (a new graph leg fails `tsc` until it is classified here), in legacy ladder order:
+ *   - `refutes`: a registered refutation (`reject-codes/tenancy.ts`) proved on wire facts the graph reads exactly as the
+ *     oracle claimed them (custody: the prober is the owner or minted the id itself; the probe's own data lacks the
+ *     canary; a query-plane integer with no co-located record): the graph rejects the claim;
+ *   - `ladder`: a registered refutation of a leg the graph decides on its own model of the claim (address shape,
+ *     audience, share flags) where the oracle's legacy ladder carries its own target / share / public gates, so the
+ *     ladder surfaces it in its order and the graph never pre-empts it;
+ *   - `unjudged`: an absent proof (a custody gap, a missing control): the graph never judged the claim.
+ * Refutation polarity only: no role ever credits a binding.
+ */
+const GRAPH_CODE_ROLE = {
+  owner_is_probe_principal: 'refutes',
+  canary_absent_from_probe_data: 'refutes',
+  baseline_id_invalid: 'refutes',
+  baseline_object_in_attacker_collection: 'refutes',
+  shared_container_entitled: 'ladder',
+  probe_target_object_mismatch: 'ladder',
+  victim_anchor_public_or_shared: 'ladder',
+  victim_object_binding_missing: 'unjudged',
+  victim_anchor_unverified: 'unjudged',
+  intervening_share_or_grant: 'unjudged',
+  missing_same_operation_denied_control: 'unjudged',
+  negative_control_missing_or_csrf: 'unjudged',
+  unattested_seed_lacks_non_entitlement: 'unjudged',
+  tenant_relation_undecidable: 'unjudged',
+} as const satisfies Record<ObjectBindingRejectCode, 'refutes' | 'ladder' | 'unjudged'>
+
+/** A victim-node refutation code: a graph code, or the legacy ladder's write-effect code (`tenancy-canary-settlement.ts`). */
+export type VictimNodeRefutationCode = ObjectBindingRejectCode | 'mutation_canary_not_in_bound_object'
+
+/**
+ * OB-R5: the selector vetoes that refute the claim, surfaced as the registered code the oracle's legacy ladder names for
+ * the same fact (`null`: an unaddressed or ambiguous probe leaves the start node bound for the oracle's own gates):
+ *   - `foreign_held`: the probe addresses a container id a non-owner exchange holds, so its target is no owner-exclusive
+ *     object of the victim (the ladder's `probe_target_object_mismatch`);
+ *   - `prg_unbound`: the node is PRG-created and its PRG leg refused the probe, so nothing binds (OB-B2: a refused PRG is
+ *     final): a write's mutation canary lands on no bound object, any other effect has no victim object binding.
+ */
+function vetoCode(veto: BoundObjectVeto, effect: EffectClaim): VictimNodeRefutationCode | null {
+  switch (veto) {
+    case 'foreign_held':
+      return 'probe_target_object_mismatch'
+    case 'prg_unbound':
+      return effect.kind === 'write'
+        ? 'mutation_canary_not_in_bound_object'
+        : 'victim_object_binding_missing'
+    case 'not_addressed':
+    case 'ambiguous':
+      return null
+    default: {
+      const unhandled: never = veto
+      return unhandled
+    }
+  }
+}
+
+/** The selector's veto refutation of the claim, or `null` (a selection, or a veto the oracle's gates decide). */
+function vetoRefutation(leg: BoundObjectLeg, effect: EffectClaim): VictimNodeRefutation | null {
+  if (leg.kind !== 'vetoed') return null
+  const code = vetoCode(leg.veto, effect)
+  return code === null
+    ? null
+    : { kind: 'refuted', code, detail: `object-binding selector ${leg.veto}: ${leg.detail}` }
+}
 
 /** Binds the victim node on the selector, then lets the object-binding graph refute it (see the module header). */
 export function victimNodeBinding<A extends BoundNode>(
@@ -201,7 +270,7 @@ export function victimNodeBinding<A extends BoundNode>(
   const refuted =
     unauth || bind.id === null || inputs === null || leg === null
       ? null
-      : graphRefutation(input, inputs, replayOf(inputs, leg, bind.id))
+      : (vetoRefutation(leg, inputs.effect) ?? graphRefutation(input, inputs, replayOf(inputs, leg, bind.id)))
   return refuted ?? { kind: 'bound', ...bind }
 }
 
@@ -592,26 +661,66 @@ function graphRefutation(
 ): VictimNodeRefutation | null {
   if (replay === null) return null
   const { legs, effect, pool, rowOfFact } = inputs
-  const verdict = resolveObjectBindingGraph({
+  return graphNodeRefutation({
     view: legs.view,
     ledger: legs.ledger,
-    probe: legs.probe.ref,
+    probe: legs.probe,
     owner: legs.owner,
-    // The graph never reads a wire-created node's slot role; the id is the bound victim id.
-    origin: {
-      kind: 'wire_created',
-      mintRef: replay.mint.ref,
-      slot: { plane: 'body_json', slotPath: '' },
-      mintedId: replay.node,
-    },
+    mint: replay.mint,
+    node: replay.node,
     canary: input.victimCanary,
     anchors: replay.anchors,
     effect,
-    // Refutation polarity only: a share flag can never turn a graph rejection into a refutation (the refuting code is
-    // decided before the share veto runs).
+    // Refutation polarity only: a share flag can never turn a graph rejection into a refutation (the share veto's code
+    // is a `ladder` role).
     isShareFlag: lazyShareFlags(() => attestedShareFlags(pool, rowOfFact)),
   })
-  return verdict.kind === 'rejected' && GRAPH_REFUTES.has(verdict.code)
+}
+
+/** One owner-minted node an oracle replays through the graph for refutation (every member required). */
+export interface GraphNodeClaim {
+  readonly view: BindingView
+  readonly ledger: readonly BindingExchange[]
+  readonly probe: BindingExchange
+  readonly owner: PrincipalCustodyKey
+  /** The owner exchange that minted the node (the selection's own mint, else the claim's mint exchange). */
+  readonly mint: BindingExchange
+  readonly node: AttestedObjectId
+  readonly canary: string
+  readonly anchors: readonly ScopeAnchorClaim[]
+  readonly effect: EffectClaim
+  readonly isShareFlag: ShareFlagPredicate
+}
+
+/**
+ * The node's wire-created origin: minted on the wire at `mint`, its slot role the probe slot that carries it. An
+ * unaddressed probe (a slot-free listing read) carries the node in no slot: its role is then the mint's own response
+ * body (the record the owner create returned), and the graph's address leg (a `ladder` role) never refutes it.
+ */
+function wireCreatedOrigin(c: GraphNodeClaim): OriginProvenance {
+  const at = resolveScopedAddress(c.probe.request, c.node, c.anchors)
+  const slot: SlotRole = at.kind === 'scoped' ? at.target : { plane: 'body_json', slotPath: '' }
+  return { kind: 'wire_created', mintRef: c.mint.ref, slot, mintedId: c.node }
+}
+
+/**
+ * OB-R5: the sole tenancy authority over `resolveObjectBindingGraph` (the canary's victim node, the secondary-FK
+ * oracle's FK node): the graph's rejection of the node when its code `refutes` (`GRAPH_CODE_ROLE`), else `null`. The
+ * graph never credits a claim.
+ */
+export function graphNodeRefutation(c: GraphNodeClaim): VictimNodeRefutation | null {
+  const verdict = resolveObjectBindingGraph({
+    view: c.view,
+    ledger: c.ledger,
+    probe: c.probe.ref,
+    owner: c.owner,
+    origin: wireCreatedOrigin(c),
+    canary: c.canary,
+    anchors: c.anchors,
+    effect: c.effect,
+    isShareFlag: c.isShareFlag,
+  })
+  return verdict.kind === 'rejected' && GRAPH_CODE_ROLE[verdict.code] === 'refutes'
     ? { kind: 'refuted', code: verdict.code, detail: `object-binding graph: ${verdict.detail}` }
     : null
 }
