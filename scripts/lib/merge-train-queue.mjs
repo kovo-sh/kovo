@@ -494,7 +494,13 @@ export function enqueueBranch(
         cur.flakeRearmSha = sha
       }
       // enqueuedAt = this re-arm (enqueue-to-land / queue-wait); firstEnqueuedAt keeps the first enqueue.
-      Object.assign(cur, { failedMainSha: null, claimedBy: null, claimedAt: null, enqueuedAt: at, updatedAt: at })
+      Object.assign(cur, {
+        failedMainSha: null,
+        claimedBy: null,
+        claimedAt: null,
+        enqueuedAt: at,
+        updatedAt: at,
+      })
       return { ...cur, enqueued: true }
     }
     const entry = {

@@ -32,8 +32,12 @@ function setup(t: TestContext) {
   const file = join(dir, 'merge-train-queue.json')
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   const enqueue = (at: string, mainSha?: string) =>
-    q.enqueueBranch({ branch: BRANCH, sha: SHA, ...(mainSha ? { mainSha } : {}) }, { file, env, now: () => at })
-  const ticket = (): Ticket => q.readQueue(file).entries.find((e: { branch: string }) => e.branch === BRANCH)
+    q.enqueueBranch(
+      { branch: BRANCH, sha: SHA, ...(mainSha ? { mainSha } : {}) },
+      { file, env, now: () => at },
+    )
+  const ticket = (): Ticket =>
+    q.readQueue(file).entries.find((e: { branch: string }) => e.branch === BRANCH)
   assert.equal(enqueue(T0).enqueued, true)
   q.markFailed(BRANCH, SHA, { file, status: 'GATE_FAILED', reason: 'gate red', mainSha: MAIN_A })
   assert.equal(ticket().state, 'failed')
