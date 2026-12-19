@@ -7,6 +7,8 @@
  *    today's path (blame -> solo fan-out -> bisect) on the re-gate's own result;
  *  - no culprit, every member a culprit (nothing left to prove), a malformed reply, a timeout or a spawn error:
  *    today's path unchanged on the original red batch.
+ * A gate whose every failed phase is typecheck / a static check never asks the model: that log names its culprits
+ * by line itself, so merge-batch-static-findings `redGateOwnership` stays the one ejection path for that class.
  * The model call is the post-merge reviewer's own Claude invocation (opus-diff-review.mjs `runReviewer`: pinned
  * model, its runaway ceiling, its per-file diff cap); this module adds no numeric cap of its own.
  */
@@ -21,6 +23,7 @@ import {
 } from './merge-batch-decision-ledger.mts'
 import { gateFailFile } from './merge-train-red-lock.mts'
 import { failingTestFilesFromGateLog, openFlakyTests } from './merge-batch-main-red.mts'
+import { gateFindings } from './merge-batch-static-findings.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { assertNever } from './merge-infra-verdict.mts'
 
@@ -82,6 +85,7 @@ export type TriageReply =
   | { readonly kind: 'malformed'; readonly reason: string }
   | { readonly kind: 'model_failed'; readonly reason: string }
   | { readonly kind: 'hermetic'; readonly reason: string }
+  | { readonly kind: 'static_only'; readonly reason: string }
 
 /** The model's raw text, or why the call produced none (timeout / spawn error / auth / non-zero exit). */
 export type TriageModelResult =
@@ -308,6 +312,7 @@ export function planTriage<M extends TriageMember>(
     case 'malformed':
     case 'model_failed':
     case 'hermetic':
+    case 'static_only':
       return { kind: 'fallback', reason: `${reply.kind}: ${reply.reason}` }
     case 'verdicts': {
       const named = new Map<string, CulpritVerdict>()
@@ -451,6 +456,10 @@ export function createSmartTriage(o: {
       isPass: r => r.group.length > 0 && r.pass,
       record: row => (o.opts.dryRun ? undefined : appendBatchDecision(o.opts.stateDir, row)),
       triage: async group => {
+        // Static-only red (typecheck / `static:` phases): the line-blame path owns it, the model is never asked.
+        const found = gateFindings(hooks.gateLog)
+        if (found.kind !== 'other')
+          return { kind: 'static_only', reason: `line blame owns a static-only red gate (${found.kind})` }
         let input: TriageInput
         try {
           const openFlaky = [...openFlakyTests(o.opts.stateDir)].sort()

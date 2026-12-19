@@ -136,6 +136,7 @@ async function run(env: Env, model: TriageModel, branches: string[], gate: unkno
       kernelReview: () => ({ ok: true }),
       skipSync: true,
       rerunOnBase: async () => ({ kind: 'conclusive', value: {} }), // branch-caused: never MAIN_RED / FLAKY
+      rerunChecksOnBase: async () => ({ kind: 'conclusive', value: { failing: new Map() } }), // static: green on base
       smartTriageModel: (req: Parameters<TriageModel>[0]) => {
         prompts.push(req.prompt)
         return model(req)
@@ -224,6 +225,37 @@ describe(
       assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=b1 regate=b2,b3\n/)
       assert.equal(prompts.length, 1, 'triage runs once: the red re-gate never re-triages')
       assert.deepEqual(ledger.at(-1), { ...ledger.at(-1), kind: 'triage_regate', outcome: 'fail' })
+    })
+
+    test('a static-only red gate never asks the model: line blame ejects the cited owner', async t => {
+      const env = setup(t, ['b1', 'b2', 'b3'])
+      const gated: string[][] = []
+      const passed: string[][] = []
+      const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
+        gated.push(branches)
+        if (!env.members(tipSha).includes('b2')) return (passed.push(branches), { ok: true })
+        const logPath = join(env.stateDir, `gate-${gated.length}.log`)
+        const log = ['== md lint', 'FAIL b2.md:1 bad heading', '', '== phase summary']
+        writeFileSync(logPath, [...log, 'worker-gate: FAILED_PHASES=static: md lint', ''].join('\n'))
+        return { ok: false, logPath }
+      }
+      // A wrong culprit: were the model asked, b1 would be ejected instead of b2.
+      const model: TriageModel = async () => ({ ok: true, text: reply([['b1', 'culprit']]) })
+      const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+      assert.equal(prompts.length, 0, 'the model is never asked about a static-only red gate')
+      assert.deepEqual(gated, [
+        ['b1', 'b2', 'b3'],
+        ['b1', 'b3'],
+      ])
+      assert.deepEqual(s.merged, ['b1', 'b3'])
+      assertLandedOnlyOnPass(s.merged, passed)
+      assert.equal(row('b2').status, 'GATE_FAILED')
+      assert.match(row('b2').note, /^ejected: static: md lint errors in b2\.md merged with /)
+      assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=- regate=- fallback="static_only: /)
+      assert.deepEqual(
+        ledger.map(r => r.kind),
+        ['triage_fallback'],
+      )
     })
 
     test("malformed JSON takes today's path (solo fan-out of the whole batch)", async t => {
