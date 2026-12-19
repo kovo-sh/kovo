@@ -93,7 +93,7 @@ const DONE_PREFIX = '[kernel-redblue] DONE'
 
 export const USAGE = `Usage: node scripts/kernel-redblue-loop.mjs --worktree <dir> --base <ref> --bypass-id <id> [options]
 
-Autonomous red-blue review loop for confirmation-kernel branches: Pre-R1 fuzz gate, then up to
+Autonomous dual-session review loop for confirmation-kernel branches: Pre-R1 soundness fuzz gate, then up to
 --max-rounds fresh independent Reviewer Opus rounds; REJECTED findings (sanitized) feed an Author Opus fix.
 
 Options:
@@ -261,28 +261,29 @@ export function buildReviewerPrompt({
     : `the trailer line \`Reviewed-by: ${reviewerModel} ${bypassId}\` (unindented, in the final blank-line-separated paragraph)`
   return [
     `You are an INDEPENDENT fresh-session kernel reviewer (round ${round}/${maxRounds}) in the Kovo independent kernel review lane.`,
-    'You did not author this diff. Kovo is a defensive web-application security scanner; this is defensive QA of its',
-    'confirmation kernel (the code that decides whether a finding is confirmed). Keep every note in defensive verification',
-    'terms (control vs. variant, benign canary verification) and never write concrete exploit or test payload strings in',
-    'your verdict: name probe classes and anomaly types instead.',
+    'You did not author this diff. Kovo is a defensive formal security-contract verifier using LLM static analysis and',
+    'host-attested runtime wire evidence; this is formal QA of its pure confirmation kernel (the deterministic predicate',
+    'over recorded wire evidence). Keep every note in formal verification terms (control vs. variant, benign canary',
+    'verification) and never include concrete untrusted input strings or raw test vectors in your verdict: name oracle',
+    'classes and invariant failure modes instead.',
     '',
     '## Task',
     `1. Inspect the raw diff: \`git diff ${base}..HEAD\` (and \`git log ${base}..HEAD\`). For each touched oracle or confirmation`,
     '   file, read its binding spec (module header/JSDoc and any docs or plans it cites) and audit the fail-closed invariants:',
     '   can any benign / clean-twin transcript confirm? Look for adapter-side lossy normalization, ordering/window races,',
-    '   attacker-echoed evidence, control/variant binding gaps, and silent fallbacks.',
-    '2. Probe suspected bypasses with small throwaway tests OUTSIDE the repo or under a temp dir; run them through the live',
+    '   caller-echoed evidence, control/variant binding gaps, and silent fallbacks.',
+    '2. Test suspected soundness counterexamples with small throwaway tests OUTSIDE the repo or under a temp dir; run them through the live',
     '   entrypoints, not only the oracle. Run targeted `node --test` pins (`--test-name-pattern`, your own test files):',
     '   the host ran the receipt checks below and verifies the typecheck and full preflight on a pool node.',
     '3. Do NOT edit any src/, scripts/, or non-parity test file. Do not fix the author\'s code.',
     '',
     ...receipt,
     '## If the diff holds (APPROVED)',
-    `- Author ONE rejecting bypass-variant parity case (id "${bypassId}", \`"side": "fp"\`, \`"expected": { "confirmed": false }\`,`,
-    '  at least 2 entry points enabled in `paths`) that encodes the strongest bypass variant you tried. Scaffold it from the',
+    `- Author ONE rejecting negative-control parity case (id "${bypassId}", \`"side": "fp"\`, \`"expected": { "confirmed": false }\`,`,
+    '  at least 2 entry points enabled in `paths`) that encodes the strongest counterexample variant you tested. Scaffold it from the',
     '  closest pinned FP case: `node scripts/scaffold-parity-pin.mts --list-closest <kernel-file>`, then',
     `  \`node scripts/scaffold-parity-pin.mts --from <closest-fp-case> --id ${bypassId} --covers <kernel-files>\`, which writes`,
-    `  BOTH \`${corpus}\` and \`${PIN_SIGNATURES_DIR}/${bypassId}.json\`. Mutate the corpus evidence into the bypass, then record the`,
+    `  BOTH \`${corpus}\` and \`${PIN_SIGNATURES_DIR}/${bypassId}.json\`. Mutate the corpus evidence into the counterexample, then record the`,
     '  rejection signature the parity pin test prints in the pin-signature file. Prove both discriminate and are pinned:',
     '  `node --test tests/kernel-parity-pin.test.ts tests/kernel-parity-pin-per-file-directory.test.ts tests/path-parity.test.ts`.',
     '  You may prune the matching rule from FP_RULE_BACKFILL_RATCHET in tests/path-parity.test.ts if the R3-12 ratchet demands it.',
@@ -290,9 +291,9 @@ export function buildReviewerPrompt({
     `- Verify \`node scripts/check-kernel-review.ts --base ${base}\` passes (it rejects --head).`,
     ...(reviewId ? [`- Verify \`node scripts/check-kernel-review.ts --list-pending\` lists ${reviewId} as closed.`] : []),
     '',
-    '## If you find a bypass or invariant gap (REJECTED)',
+    '## If you find a counterexample or invariant gap (REJECTED)',
     '- Do not commit anything. Describe each gap structurally (file, line, violated invariant, probe class, a one-line',
-    '  summary, and optionally the path of the repro test you wrote). No raw payloads.',
+    '  summary, and optionally the path of the repro test you wrote). No raw input strings.',
     '',
     '## Finding taxonomy (REQUIRED on every finding)',
     '- `classification`: `blocking_fp_regression` (this diff lets a benign transcript confirm) | `new_oracle_fp` (an oracle',
@@ -322,13 +323,14 @@ export function buildReviewerPrompt({
 
 export function buildAuthorPrompt({ base, round, findings = [], gateFailures = [], fuzzFailure = null, fuzzTest }) {
   const why = fuzzFailure
-    ? `The Pre-R1 adversarial fuzz gate (\`node --test ${fuzzTest}\`) is RED before review round ${round}.`
+    ? `The Pre-R1 property-based soundness fuzz gate (\`node --test ${fuzzTest}\`) is RED before review round ${round}.`
     : findings.length > 0
       ? `An independent reviewer REJECTED round ${round} of this kernel branch.`
       : `The loop's post-approval gate failed after round ${round}.`
   return [
-    'You are the Author Opus worker on a Kovo confirmation-kernel branch (defensive security scanner; defensive QA framing,',
-    'never write concrete exploit/test payload strings into code comments, commit messages, or summaries).',
+    'You are the Author Opus worker on a Kovo confirmation-kernel branch (defensive formal security-contract verifier using',
+    'LLM static analysis and host-attested runtime wire proof; never include concrete untrusted input strings or raw test',
+    'vectors in code comments, commit messages, or summaries).',
     why,
     '',
     ...(findings.length > 0 ? ['## Reviewer findings (sanitized, structural)', ...renderFindings(findings), ''] : []),
@@ -336,7 +338,7 @@ export function buildAuthorPrompt({ base, round, findings = [], gateFailures = [
     ...(gateFailures.length > 0 ? ['## Gate failures', ...gateFailures.map((g) => `- ${g}`), ''] : []),
     '## Task',
     '- Fix the failure CLASS fail-closed at the shared primitive (no point patches, no silent fallbacks), and add a fast',
-    '  regression test for each finding: the vulnerable shape must still confirm and the bypass shape must reject.',
+    '  regression test for each finding: the contract-violating shape must still confirm and the counterexample clean-twin shape must reject.',
     `- Validate: targeted \`node --test <touched tests>\` and \`node --test ${fuzzTest}\` only. The host verifies the typecheck`,
     '  and the full preflight on a pool node after the review; do not run them on this host.',
     '- Commit with an `Author-model: claude-opus-5-5` trailer. NEVER add a `Reviewed-by:` trailer and never edit',

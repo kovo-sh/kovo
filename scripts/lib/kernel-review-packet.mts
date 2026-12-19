@@ -285,7 +285,7 @@ function scaffoldHint(closest: readonly CorpusPinSummary[], files: readonly stri
   return [
     '### Scaffold your rejecting FP corpus pin',
     'Clone the closest FP pin into a new signed rejecting case (expected `confirmed: false`), then mutate its',
-    `evidence into your bypass: \`node scripts/scaffold-parity-pin.mts --from ${base} --id <new-r305-case-id> --covers ${files.join(',')}\``,
+    `evidence into your negative-control counterexample: \`node scripts/scaffold-parity-pin.mts --from ${base} --id <new-r305-case-id> --covers ${files.join(',')}\``,
     ...(closest.length === 0
       ? ['- (no FP pin covers a changed file; pick a base with `--list-closest <kernel-file>`)']
       : closest.map(p => `- \`${p.id}\` (covers ${p.coversFiles.length} file(s))`)),

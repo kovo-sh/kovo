@@ -164,10 +164,10 @@ export const TRAIN_PRODUCTION_RE =
  * Async post-merge review clause (rendered by scripts/opus-diff-review.mjs only when a train path is in the diff).
  * The merge train never blocks on this review.
  */
-export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train adversarial scope (P0 when proven, report as ruleId "R6"):
+export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train counterexample-falsification scope (P0 when proven, report as ruleId "R6"):
   this diff changes scripts/lib/merge-train-*, scripts/lib/pre-enqueue-* or scripts/lib/merge-batch-* production
   code. These helper modules are NOT covered by the R6 helper-only allowlist: they drive the live merge train. Trace
-  every changed branch adversarially and prove or falsify each of these failure modes:
+  every changed branch for counterexamples and prove or falsify each of these failure modes:
   (a) wrongly-ejected: a clean member is ejected/blamed for a sibling's or infra fault (flake, timeout, lock loss);
   (b) wrongly-refused: a recovered flake or retried member stays permanently refused/held after its cause cleared;
   (c) torn state: an append-only ledger/queue/receipt row is half-written, rewritten in place, or read without

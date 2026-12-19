@@ -230,9 +230,9 @@ export function buildPrompt({
 }) {
   const truncated = truncatedFiles.length > 0
   const sharded = shardCount > 1
-  return `You are the Kovo pre-merge Architecture & Seam Gate (defensive security scanner codebase).
+  return `You are the Kovo pre-merge Architecture & Seam Gate (defensive formal security-contract verifier codebase using LLM static analysis and host-attested runtime wire proof).
 Review ONLY the production diff below (${base}..${head}). Use repo-relative file paths in findings.
-Never quote raw probe/exploit strings in proofs; refer to them by class.
+Never quote raw untrusted input or test-vector strings in proofs; refer to them by oracle or input class.
 
 SEVERITY CONTRACT:
 - Reserve P0 strictly for indisputable, concrete correctness or security bugs, broken production wiring,
