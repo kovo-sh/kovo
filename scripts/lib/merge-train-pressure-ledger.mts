@@ -36,6 +36,7 @@ export type RepairClass = (typeof REPAIR_CLASSES)[number]
 export type ExemptReason =
   | 'read_only_mode'
   | 'operator_critical'
+  | 'critical_priority'
   | 'main_red'
   | 'train_tooling'
   | RepairClass
