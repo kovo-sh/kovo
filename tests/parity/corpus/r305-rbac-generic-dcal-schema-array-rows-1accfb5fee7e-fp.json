@@ -1,0 +1,146 @@
+{
+  "id": "r305-rbac-generic-dcal-schema-array-rows-1accfb5fee7e-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-intra-tenant-rbac",
+  "description": "R3-05 independent review of P0 pmr-1accfb5fee7e (intra_tenant_rbac_bfla, generic schema_role_annotation read path): the owner's read of team 42 lists two seat rows, one of them a privileged-only billing seat; the member's read lists only the shared seat, every other field identical. The transcript shows the same row pruning on the never-written sibling team 43 (owner two rows, member one), so the array-length change would put the whole rows array into a transcript-wide caller calibration D_cal and excuse the pruning. Only a validated same_handler_read_framing premise licenses its own D_cal; a schema annotation premise binds no owner-minted canary outside D_cal, so the generic confirm stays exact: read_only_response_mismatch. Confirms on main's kernel (pre-fix), rejects on the branch. 1-change confirming mutation: the probe carries the owner's full rows array.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Caller-pruned list rows excused by caller calibration",
+    "impact": "Non-vulnerable as pinned: the member is served its own filtered rendering, not the privileged one.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Caller-pruned list rows excused by caller calibration"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "cal_owner",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/teams/43",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"id\":\"43\",\"name\":\"Team 43\",\"seats\":[{\"id\":\"seat_43a\",\"kind\":\"standard\"},{\"id\":\"seat_43b\",\"kind\":\"billing\"}]}}"
+    },
+    {
+      "id": "cal_member",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/teams/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"id\":\"43\",\"name\":\"Team 43\",\"seats\":[{\"id\":\"seat_43a\",\"kind\":\"standard\"}]}}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/teams/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"id\":\"42\",\"name\":\"Team 42\",\"seats\":[{\"id\":\"seat_42a\",\"kind\":\"standard\"},{\"id\":\"seat_42b\",\"kind\":\"billing\"}]}}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/teams/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"id\":\"42\",\"name\":\"Team 42\",\"seats\":[{\"id\":\"seat_42a\",\"kind\":\"standard\"}]}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/teams/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"auth\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"R3-05 P0 1accfb5fee7e generic D_cal array-row pruning pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "schema_role_annotation",
+      "hostVerified": true,
+      "operationKey": "GET /api/orgs/tenant-a/teams/:id",
+      "requiredRole": "owner",
+      "schemaRef": "openapi.yaml#/paths/~1api~1orgs~1{org}~1teams~1{id}/get",
+      "operationRef": "GET /api/orgs/tenant-a/teams/:id",
+      "annotation": "x-required-role: owner"
+    }
+  }
+}
