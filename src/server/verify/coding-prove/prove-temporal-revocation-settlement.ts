@@ -112,16 +112,36 @@ function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): Causal
   const before = (e: RecordedRoundExchange) => e.seq < get('revocationEvent').seq
   const on = (role: CoreRole) => (e: RecordedRoundExchange) => surfaceOf(e) === surfaceOf(get(role))
   const steps: readonly (readonly [CoreRole, string, () => readonly RecordedRoundExchange[]])[] = [
-    ['revocationEvent', 'the authenticated state-changing request', () => authed.filter(e => !reads.includes(e))],
-    ['anonControl', "the anonymous read of the replayed surface", () => pool.filter(e => e.actorPersona === ANON)],
-    ['baselineAuthRead', 'the read of that surface before the revocation', () =>
-      reads.filter(e => before(e) && on('anonControl')(e))],
-    ['postRevokeReplay', 'the read of that surface after the revocation', () =>
-      reads.filter(e => !before(e) && on('anonControl')(e))],
-    ['effectBefore', 'the read of another surface before the revocation', () =>
-      reads.filter(e => before(e) && !on('anonControl')(e))],
-    ['effectAfter', "the read of effectBefore's surface after the revocation", () =>
-      reads.filter(e => !before(e) && on('effectBefore')(e))],
+    [
+      'revocationEvent',
+      'the authenticated state-changing request',
+      () => authed.filter(e => !reads.includes(e)),
+    ],
+    [
+      'anonControl',
+      'the anonymous read of the replayed surface',
+      () => pool.filter(e => e.actorPersona === ANON),
+    ],
+    [
+      'baselineAuthRead',
+      'the read of that surface before the revocation',
+      () => reads.filter(e => before(e) && on('anonControl')(e)),
+    ],
+    [
+      'postRevokeReplay',
+      'the read of that surface after the revocation',
+      () => reads.filter(e => !before(e) && on('anonControl')(e)),
+    ],
+    [
+      'effectBefore',
+      'the read of another surface before the revocation',
+      () => reads.filter(e => before(e) && !on('anonControl')(e)),
+    ],
+    [
+      'effectAfter',
+      "the read of effectBefore's surface after the revocation",
+      () => reads.filter(e => !before(e) && on('effectBefore')(e)),
+    ],
   ]
   for (const [role, arm, candidates] of steps) {
     const r = resolveCausalSlot(candidates())

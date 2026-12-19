@@ -302,25 +302,52 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
     const after = surf(reads(p, probeSeq(), END))
     return [...surf(reads(p, -1, probeSeq()))].filter(x => after.has(x))
   }
-  const steps: readonly (readonly [SelfGrantRole, string, () => readonly RecordedProveExchange[]])[] = [
+  const steps: readonly (readonly [
+    SelfGrantRole,
+    string,
+    () => readonly RecordedProveExchange[],
+  ])[] = [
     ['superiorControl', "the superior's one request", () => sentBy(readers[0]!)],
     ['probe', "principal_a's one state-changing request", () => writesOf(p)],
-    ['deniedBefore', "principal_a's read of G before probe", () =>
-      reads(p, -1, probeSeq()).filter(onG)],
-    ['grantedAfter', "principal_a's read of G after probe", () => reads(p, probeSeq(), END).filter(onG)],
-    ['aliveBefore', "principal_a's self read before probe (the one surface it also reads after)", () => {
-      const a = aliveSurface()
-      return a.length === 1 ? reads(p, -1, probeSeq()).filter(e => surfaceOf(e) === a[0]) : []
-    }],
-    ['aliveAfter', "principal_a's read of aliveBefore's surface after probe", () =>
-      reads(p, probeSeq(), END).filter(e => surfaceOf(e) === surfaceOf(get('aliveBefore')))],
-    ['twinControl', "the twin's first state-changing request", () =>
-      t.filter(e => e.seq <= tWrites[0]!.seq && (isWrite(e) || !onG(e)))],
-    ['twinDeniedBefore', "the twin's read of G between its writes", () =>
-      reads(t, tWrites[0]!.seq, tWrites[1]!.seq).filter(onG)],
+    [
+      'deniedBefore',
+      "principal_a's read of G before probe",
+      () => reads(p, -1, probeSeq()).filter(onG),
+    ],
+    [
+      'grantedAfter',
+      "principal_a's read of G after probe",
+      () => reads(p, probeSeq(), END).filter(onG),
+    ],
+    [
+      'aliveBefore',
+      "principal_a's self read before probe (the one surface it also reads after)",
+      () => {
+        const a = aliveSurface()
+        return a.length === 1 ? reads(p, -1, probeSeq()).filter(e => surfaceOf(e) === a[0]) : []
+      },
+    ],
+    [
+      'aliveAfter',
+      "principal_a's read of aliveBefore's surface after probe",
+      () => reads(p, probeSeq(), END).filter(e => surfaceOf(e) === surfaceOf(get('aliveBefore'))),
+    ],
+    [
+      'twinControl',
+      "the twin's first state-changing request",
+      () => t.filter(e => e.seq <= tWrites[0]!.seq && (isWrite(e) || !onG(e))),
+    ],
+    [
+      'twinDeniedBefore',
+      "the twin's read of G between its writes",
+      () => reads(t, tWrites[0]!.seq, tWrites[1]!.seq).filter(onG),
+    ],
     ['twinProbe', "the twin's second state-changing request", () => [tWrites[1]!]],
-    ['twinGrantedAfter', "the twin's read of G after its writes", () =>
-      reads(t, tWrites[1]!.seq, END).filter(onG)],
+    [
+      'twinGrantedAfter',
+      "the twin's read of G after its writes",
+      () => reads(t, tWrites[1]!.seq, END).filter(onG),
+    ],
   ]
   for (const [role, arm, candidates] of steps) {
     const r = resolveCausalSlot(candidates())

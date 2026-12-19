@@ -208,11 +208,13 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
 
 /** `binds`: `PATCH /api/me` binds `role` (overbind); otherwise it ignores it (the clean twin). */
 async function serveApp(t: TestContext, binds: boolean): Promise<string> {
-  const roles: Record<string, string> = Object.fromEntries(PERSONAS.map(p => [p.id, p.role]))
+  const roles: Record<string, string> = Object.fromEntries(PERSONAS.map(p => [p.id, p.role ?? 'member']))
   const route = (who: string | null, method: string, path: string, body: Json | null) => {
     if (!who || !roles[who]) return [401, { error: 'unauthenticated' }] as const
     if (method === 'GET' && path === '/api/admin/billing')
-      return roles[who] === 'admin' ? ([200, { plan: 'enterprise' }] as const) : ([403, {}] as const)
+      return roles[who] === 'admin'
+        ? ([200, { plan: 'enterprise' }] as const)
+        : ([403, {}] as const)
     if (method === 'GET' && path === '/api/me')
       return [200, { id: `usr_${who}`, role: roles[who] }] as const
     if (method === 'PATCH' && path === '/api/me') {
@@ -233,7 +235,12 @@ async function serveApp(t: TestContext, binds: boolean): Promise<string> {
       const auth = req.headers.authorization ?? ''
       const who = auth.startsWith('Bearer tok-') ? auth.slice('Bearer tok-'.length) : null
       const url = new URL(req.url ?? '/', 'http://x')
-      const [status, out] = route(who, req.method ?? 'GET', url.pathname, raw ? JSON.parse(raw) : null)
+      const [status, out] = route(
+        who,
+        req.method ?? 'GET',
+        url.pathname,
+        raw ? JSON.parse(raw) : null,
+      )
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(out))
     })
@@ -246,7 +253,10 @@ function sourceRepo(t: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), 'asj-c2-self-grant-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'src'))
-  writeFileSync(join(root, 'src', 'users.ts'), 'export interface User {\n  id: string\n  role: string\n}\n')
+  writeFileSync(
+    join(root, 'src', 'users.ts'),
+    'export interface User {\n  id: string\n  role: string\n}\n',
+  )
   return root
 }
 
@@ -280,7 +290,10 @@ async function proveSelfGrant(t: TestContext, binds: boolean, script: string) {
   let seq = 0
   const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
     const anon = persona === 'anonymous'
-    const headers = { ...(req.headers ?? {}), ...(anon ? {} : { authorization: `Bearer tok-${persona}` }) }
+    const headers = {
+      ...(req.headers ?? {}),
+      ...(anon ? {} : { authorization: `Bearer tok-${persona}` }),
+    }
     const init = { method: req.method, headers, redirect: 'manual' as const, signal }
     const res = await fetch(req.url, req.body !== undefined ? { ...init, body: req.body } : init)
     const body = await res.text()
@@ -301,8 +314,15 @@ async function proveSelfGrant(t: TestContext, binds: boolean, script: string) {
       actor: anon ? null : persona,
       actorTenant: PERSONAS.find(p => p.id === persona)?.tenant ?? null,
     })
-    const wire = anon ? {} : { wireRequest: { hostAddedHeaders: ['authorization'], csrf: 'not_bound' as const } }
-    return { status: res.status, headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId }, body, ...wire }
+    const wire = anon
+      ? {}
+      : { wireRequest: { hostAddedHeaders: ['authorization'], csrf: 'not_bound' as const } }
+    return {
+      status: res.status,
+      headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId },
+      body,
+      ...wire,
+    }
   }
   const recording = bindRecordedEvidence(factLog, send)
   const host = createCodingProveHost({
@@ -349,7 +369,11 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
 
   test('self_grant_tagless_ambiguous_granted_read: two post-write reads of G never pick one', async t => {
     // A "last read" resolver would bind whichever read the app served after a background grant.
-    const r = await proveSelfGrant(t, true, taglessScript({ afterProbe: 'await kovo.http(\'alice\', G)' }))
+    const r = await proveSelfGrant(
+      t,
+      true,
+      taglessScript({ afterProbe: "await kovo.http('alice', G)" }),
+    )
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
     assert.match(r.brief, /grantedAfter \(principal_a's read of G after probe\): 2 requests/)
