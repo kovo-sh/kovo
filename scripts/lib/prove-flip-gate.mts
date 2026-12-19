@@ -5,7 +5,9 @@
  * `confirmed` with zero decoy confirmations (`fpP0 === 0`) and every clean twin explicitly rejected. Anything else
  * (a requested case rejected / absent / a decoy, a confirming decoy, no bundle, no parseable report) fails closed.
  *
- * Node CLI (the coordinator runs it through `pool-scheduler.mjs remote-gate`, never on the dispatcher host):
+ * Node CLI (the coordinator runs it through `pool-scheduler.mjs remote-gate`, never on the dispatcher host) from a
+ * BASE-tree copy materialized beside the stream checkout, so a stream never grades itself: proof-gt-enqueue-gates
+ * `proveFlipPinnedGateCmd`):
  *   node scripts/lib/prove-flip-gate.mts replay --cases <csv> [--cassettes <bundle>]
  *     bundle default: `$KOVO_PROOF_GT_CASSETTES_DIR/rep12-latest.jsonl.gz`, else `.../latest.jsonl.gz`
  *   node scripts/lib/prove-flip-gate.mts evaluate --cases <csv> --report <proof-gt-replay --json report>
