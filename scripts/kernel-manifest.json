@@ -38,6 +38,7 @@
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
     "src/server/kernel/causal/count-dose.ts",
     "src/server/kernel/causal/credential-custody.ts",
+    "src/server/kernel/causal/cross-tenant-control.ts",
     "src/server/kernel/causal/delta-witness.ts",
     "src/server/kernel/causal/effects/effect-module-contract.ts",
     "src/server/kernel/causal/effects/event-plane-race-effect.ts",
@@ -1107,6 +1108,17 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/cross-tenant-control.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/neg-control.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/causal/delta-witness.ts",
