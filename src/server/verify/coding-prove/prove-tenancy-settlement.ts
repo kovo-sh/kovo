@@ -305,15 +305,15 @@ export async function settleTenancy(
       : verdict.rejectedBy === 'canary_reflected_from_request'
         ? canaryReflectedNote(state.exchanges, probe, victimCanary)
         : anchorDiag
-        ? tenancyAnchorFactsNote(
-            state.exchanges,
-            kernelAnchor,
-            probe,
-            victimCanary,
-            baseline?.canary ?? null,
-            verdict.rejectedBy!,
-          )
-        : ''
+          ? tenancyAnchorFactsNote(
+              state.exchanges,
+              kernelAnchor,
+              probe,
+              victimCanary,
+              baseline?.canary ?? null,
+              verdict.rejectedBy!,
+            )
+          : ''
   const extra = `${stray}${note}`
   const hinted = extra ? { ...result, hint: `${result.hint ?? ''}${extra}` } : result
   const runWide = (id: string) => runWideGrantPrincipalOf(core, id)

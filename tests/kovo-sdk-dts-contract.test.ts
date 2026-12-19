@@ -117,11 +117,24 @@ describe('kovo.d.ts proof-script SDK contract', () => {
 
   it('documents formatted canaries: every format, the mutation default kind, and the uuid delta refusal', () => {
     const flat = dts.replace(/\s*\n\s*\*\s*/g, ' ')
-    assert.match(flat, /Every format mints in every mode; a formatted victimCanary binds as the owner's baseline/)
-    assert.match(flat, /A uuid mutationCanary is refused as a typed state delta .*use `format: 'slug'`/)
-    assert.match(flat, /`kind: 'mutation'` \(default\).*the value an owner plants in `victimSetup` takes `\{ kind: 'owner' \}`/)
-    const mintDoc = renderProveSdkDocs().find(d => d.file === '03-mint-and-handles.md')?.markdown ?? ''
-    assert.match(mintDoc, /Strict fields \(slug \/ email \/ uuid \/ httpsUrl\) take a formatted mint/)
+    assert.match(
+      flat,
+      /Every format mints in every mode; a formatted victimCanary binds as the owner's baseline/,
+    )
+    assert.match(
+      flat,
+      /A uuid mutationCanary is refused as a typed state delta .*use `format: 'slug'`/,
+    )
+    assert.match(
+      flat,
+      /`kind: 'mutation'` \(default\).*the value an owner plants in `victimSetup` takes `\{ kind: 'owner' \}`/,
+    )
+    const mintDoc =
+      renderProveSdkDocs().find(d => d.file === '03-mint-and-handles.md')?.markdown ?? ''
+    assert.match(
+      mintDoc,
+      /Strict fields \(slug \/ email \/ uuid \/ httpsUrl\) take a formatted mint/,
+    )
     assert.match(mintDoc, /kovo\.mint\.canary\(\{ kind: 'owner', format: 'slug' \}\)/)
   })
 

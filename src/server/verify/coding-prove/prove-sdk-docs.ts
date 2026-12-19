@@ -122,7 +122,7 @@ const mintAndHandles = (): string =>
       "kovo.bind({ victimSetup: await owner.fetch('/api/notes', { method: 'POST', json: { body: canary } }) })",
     ),
     '',
-    "Strict fields (slug / email / uuid / httpsUrl) take a formatted mint. `kovo.mint.canary()` defaults to `kind:",
+    'Strict fields (slug / email / uuid / httpsUrl) take a formatted mint. `kovo.mint.canary()` defaults to `kind:',
     "'mutation'` (the probe's write value), so the owner's seed always passes `kind: 'owner'`:",
     '',
     ...fence(

@@ -218,11 +218,14 @@ describe('b) a mutationCanary sent off the probe is named, rejection stays fail-
   })
 })
 
-describe("d) owner-kind and reflection recovery hints", () => {
-  const OWNER_KIND = /victimSetup #1 \[victimSetup\] HTTP 201 sent a mutationCanary, not an owner seed: .*kind: 'owner'/
+describe('d) owner-kind and reflection recovery hints', () => {
+  const OWNER_KIND =
+    /victimSetup #1 \[victimSetup\] HTTP 201 sent a mutationCanary, not an owner seed: .*kind: 'owner'/
 
   it("a mutationCanary on victimSetup with zero victimCanary names kind: 'owner' (read / delete, never write)", () => {
-    const mints: ProveCanaryMint[] = [{ handle: 'm1', kind: 'mutationCanary', plaintext: 'kovo_tc_m' }]
+    const mints: ProveCanaryMint[] = [
+      { handle: 'm1', kind: 'mutationCanary', plaintext: 'kovo_tc_m' },
+    ]
     const setup = [ex({ roleTag: 'victimSetup', usedHandles: ['m1'] })]
     for (const mode of ['read', 'delete'] as const) {
       const out = missingVictimCanaryDiagnostic(mints, setup, mode)
@@ -244,8 +247,14 @@ describe("d) owner-kind and reflection recovery hints", () => {
     const note = canaryReflectedNote([probe], probe, 'kovo_tc_v')
     const lines = note.split('\n').filter(Boolean)
     assert.equal(lines.length, 2)
-    assert.match(lines[0]!, /^canary_reflected_from_request: probe #1 \[probe\] HTTP 201 .*request \(path\/query\)/)
-    assert.match(lines[1]!, /^recovery: .*kovo\.mint\.canary\(\{ kind: 'owner', format: 'slug' \}\)/)
+    assert.match(
+      lines[0]!,
+      /^canary_reflected_from_request: probe #1 \[probe\] HTTP 201 .*request \(path\/query\)/,
+    )
+    assert.match(
+      lines[1]!,
+      /^recovery: .*kovo\.mint\.canary\(\{ kind: 'owner', format: 'slug' \}\)/,
+    )
     assert.doesNotMatch(note, /kovo_tc_v/)
   })
 

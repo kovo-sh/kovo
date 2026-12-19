@@ -201,7 +201,10 @@ function missingVictimHop(
  * No victimCanary at all, but a minted `mutationCanary` rode a `victimSetup` send: the script most likely took the
  * `kovo.mint.canary()` default (`kind: 'mutation'`) for the owner's seed. Names the step and the `kind: 'owner'` fix.
  */
-function mutationSeedKindLine(cs: readonly ProveCanaryMint[], xs: readonly RecordedProveExchange[]) {
+function mutationSeedKindLine(
+  cs: readonly ProveCanaryMint[],
+  xs: readonly RecordedProveExchange[],
+) {
   if (cs.some(c => c.kind === 'victimCanary')) return ''
   const handles = cs.filter(c => c.kind === 'mutationCanary').map(c => c.handle)
   const setups = xs.filter(
