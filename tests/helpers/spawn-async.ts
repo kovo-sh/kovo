@@ -1,10 +1,54 @@
 /**
  * Async twins of `spawnSync` / `execFileSync` so a test can overlap independent child processes with `Promise.all`
- * instead of blocking the event loop on each one in turn. Children go through `spawnDisposable`, so the process group
- * is torn down by the test's `t.after` even when an assertion throws before a sibling child settles.
+ * instead of blocking the event loop on each one in turn. Each child leads its own process group, torn down by the
+ * test's `t.after` (SIGTERM, then SIGKILL after a grace) even when an assertion throws before a sibling settles.
+ * Node builtins only: pure script tests importing this helper never pull `src/server/runtime/**` into their graph.
  */
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import type { TestContext } from 'node:test'
-import { spawnDisposable } from './disposable.ts'
+import { setTimeout as delay } from 'node:timers/promises'
+
+/** Wait between `SIGTERM` and `SIGKILL` to a child's process group, and after `SIGKILL` before failing teardown. */
+const GROUP_KILL_GRACE_MS = 2_000
+const GROUP_EXIT_POLL_MS = 20
+
+/** `false` once the group is gone (`ESRCH`); any other error (e.g. `EPERM`) surfaces. */
+function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-pid, signal)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+    throw error
+  }
+}
+
+async function groupExited(pid: number, waitMs: number): Promise<boolean> {
+  const deadline = Date.now() + waitMs
+  while (signalGroup(pid, 0)) {
+    if (Date.now() >= deadline) return false
+    await delay(GROUP_EXIT_POLL_MS)
+  }
+  return true
+}
+
+/** Spawn `file` as a process-group leader whose whole group is killed in the test's `t.after`. */
+function spawnGroupForTest(
+  t: Pick<TestContext, 'after'>,
+  file: string,
+  args: readonly string[],
+  opts: Omit<SpawnOptions, 'detached'>,
+): ChildProcess {
+  const child = spawn(file, args, { ...opts, detached: true })
+  t.after(async () => {
+    const pid = child.pid
+    if (pid === undefined) return
+    if (!signalGroup(pid, 'SIGTERM') || (await groupExited(pid, GROUP_KILL_GRACE_MS))) return
+    if (!signalGroup(pid, 'SIGKILL') || (await groupExited(pid, GROUP_KILL_GRACE_MS))) return
+    throw new Error(`spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`)
+  })
+  return child
+}
 
 interface SpawnAsyncBase {
   readonly cwd: string
@@ -39,7 +83,7 @@ export function spawnAsync(
   options: SpawnAsyncOptions,
 ): Promise<SpawnAsyncResult> {
   return new Promise((resolve, reject) => {
-    const { child } = spawnDisposable(t, file, args, {
+    const child = spawnGroupForTest(t, file, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
       ...('signal' in options ? { signal: options.signal } : { timeout: options.timeout }),

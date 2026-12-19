@@ -23,13 +23,9 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  ARCHIVE_TITLE,
-  CLOSED_STATUS_RE,
-  kovoStateDir,
-  stripLiveBlock,
-  writeFileAtomic,
-} from './sync-priorities.mjs'
+import { writeFileAtomic } from './lib/atomic-write.mts'
+import { resolveKovoStateDir as kovoStateDir } from './lib/kovo-state-dir.mts'
+import { ARCHIVE_TITLE, CLOSED_STATUS_RE, stripLiveBlock } from './lib/live-block.mjs'
 
 export const PLANS_VERSION = 1
 export const PRIORITIES_TITLE = '# Kovo Active Priorities'
