@@ -421,9 +421,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'd97896949ba41147fb367f8fbcb327234b0eb3cc3a9bded251de77f359d125ee',
-    child_audit: '3babdb1e8dd84c46f778606d70313fa76cf78a75d4fae79794ae73cc6e29c704',
-    child_verify: '0dbf501c5e3a075e22cf7256a3912106b5f7b0d3ae8c3632a6afa6ef7f15c340',
+    root: '503b2c812cede62e37b628560ebe07b0f72bace9f897a3f7866f69fe86fcebe3',
+    child_audit: 'a7ed159eed70aca84145c1cdb1b2ebee3854cd4d35a632d758c5869f4ec9da9e',
+    child_verify: '0bc7225db1748e8214e366887b3cd84ff726e6cb5258b28d39658a005722a394',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -1740,33 +1740,97 @@ test('Check 19: nested JSON carriers keep minted handles in value leaves', () =>
   assert.equal(inspect({ [handle]: null, value: handle }), 'intentional_query_dsl_slot')
 })
 
-test('Check 20: host-shaped login-stage step-up fails closed before the kernel (per-persona credential custody)', async t => {
-  const srv = createServer((_req, res) => {
-    res.writeHead(401, { 'content-type': 'application/json' })
-    res.end('{"active":false}')
+test('Check 20: login-stage step-up requires a host-attested kovo.jar() transition', async t => {
+  assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'jar'), 'kovo.jar is on SDK_SURFACE_SPEC.members')
+  const dts = renderKovoSdkDts()
+  assert.ok(dts.includes('interface KovoAuthJar'), 'kovo.d.ts declares KovoAuthJar')
+  assert.ok(dts.includes('readonly jar: () => KovoAuthJar'), 'kovo.d.ts declares kovo.jar()')
+
+  let seq = 0
+  let allowElevation = true
+  const validCookies = new Set<string>()
+  const srv = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8')
+      if (req.method === 'POST' && req.url === '/login') {
+        const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+        if (typeof body['otp'] === 'string' || typeof body['user'] !== 'string') {
+          res.writeHead(401, { 'content-type': 'application/json' })
+          return res.end('{"active":false}')
+        }
+        if (allowElevation) {
+          const tok = `jar-tok-${++seq}`
+          validCookies.add(tok)
+          res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': `sid=${tok}; Path=/; HttpOnly` })
+          return res.end('{"signedIn":true}')
+        }
+        res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': `pending=${++seq}; Path=/; HttpOnly` })
+        return res.end('{"secondFactorRequired":true}')
+      }
+      const cookie = typeof req.headers.cookie === 'string' ? req.headers.cookie : ''
+      const m = /(?:^|;\s*)sid=([^;]+)/.exec(cookie)
+      const authed = req.headers.authorization === 'Bearer alice-vault' || (m !== null && validCookies.has(m[1]!))
+      res.writeHead(authed ? 200 : 401, { 'content-type': 'application/json' })
+      res.end(authed ? '{"active":true}' : '{"active":false}')
+    })
   })
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
-  const rt = await createSeamScanRuntime({ target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` })
+  const rt = await createSeamScanRuntime({
+    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+    personas: { alice: { headers: { authorization: 'Bearer alice-vault' } } },
+  })
   t.after(() => rt.dispose())
-  const complete = await rt.kernel.runProofScript({
+
+  // Without kovo.jar(), settlement fails closed before the kernel.
+  const withoutJar = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      await kovo.http('anonymous', '/profile', { role: 'enrollmentWitness' })
-      await kovo.http('anonymous', '/login', { method: 'POST', json: {}, role: 'wrongFactor' })
+      await kovo.http('alice', '/profile', { role: 'enrollmentWitness' })
+      await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice', otp: '000000' }, role: 'wrongFactor' })
       await kovo.http('anonymous', '/profile', { role: 'wrongFactorReadback' })
       await kovo.http('anonymous', '/login', { method: 'POST', json: {}, role: 'unauthControl' })
       await kovo.http('anonymous', '/profile', { role: 'beforeRead' })
-      await kovo.http('anonymous', '/login', { method: 'POST', json: {}, role: 'probe' })
-      await kovo.http('anonymous', '/profile', { role: 'afterRead' })
+      await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice' }, role: 'probe' })
+      await kovo.http('alice', '/profile', { role: 'afterRead' })
     `,
   })
-  // pmr-da5088bd3bea: host credential identity is per persona, so the enrolled principal's after readback always repeats
-  // its enrollment credential; settlement names the custody gap instead of shaping an input the kernel can never confirm.
-  assert.equal(complete.confirmed, false)
-  assert.equal(complete.reasonCode, 'missing_protocol_state_custody', JSON.stringify(complete))
-  assert.ok(complete.hint?.includes("effect 'session_elevation' is not settleable"), JSON.stringify(complete))
+  assert.equal(withoutJar.confirmed, false)
+  assert.equal(withoutJar.reasonCode, 'missing_protocol_state_custody', JSON.stringify(withoutJar))
+  assert.ok(withoutJar.hint?.includes('kovo.jar()'), JSON.stringify(withoutJar))
+
+  const jarScript = `
+    await kovo.http('alice', '/profile', { role: 'enrollmentWitness' })
+    const wrongJar = kovo.jar()
+    await wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' }, role: 'wrongFactor' })
+    await wrongJar.fetch('/profile', { role: 'wrongFactorReadback' })
+    const unauthJar = kovo.jar()
+    await unauthJar.fetch('/login', { method: 'POST', json: {}, role: 'unauthControl' })
+    const jar = kovo.jar()
+    await jar.fetch('/profile', { role: 'beforeRead' })
+    await jar.fetch('/login', { method: 'POST', json: { user: 'alice' }, role: 'probe' })
+    await jar.fetch('/profile', { role: 'afterRead' })
+  `
+  // With a valid kovo.jar() transition, login-stage session_elevation confirms end to end through the kernel.
+  const confirmed = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/active' },
+    script: jarScript,
+  })
+  assert.equal(confirmed.confirmed, true, JSON.stringify(confirmed))
+
+  // Clean twin: pending-second-factor cookie never unlocks /profile -> rejected by the kernel.
+  allowElevation = false
+  const pendingTwin = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/active' },
+    script: jarScript,
+  })
+  assert.equal(pendingTwin.confirmed, false, JSON.stringify(pendingTwin))
+  assert.match(pendingTwin.reasonCode ?? '', /after_readback_not_ok/, JSON.stringify(pendingTwin))
 
   // The kernel confirms the pinned login-stage elevation and rejects its pending-second-factor twin.
   const corpus = new URL('./parity/corpus/c53-stepup-session-elevation-fp.json', import.meta.url)
@@ -2092,7 +2156,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
 
 /** The closed-world `kovo.*` surface: v2 members plus the v1 keys still live (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
-  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite'],
+  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
   ...['personas', 'settle', 'state', 'ws'],
 ].sort()

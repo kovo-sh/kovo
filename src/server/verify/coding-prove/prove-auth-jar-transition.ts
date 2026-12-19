@@ -1,0 +1,412 @@
+/**
+ * Host-custodied auth jar (`kovo.jar()`) and fail-closed `AuthJarTransitionFact` sealing (`layer: verify`).
+ *
+ * Each `kovo.jar()` call opens one fresh, isolated anonymous broker session jar scoped to the round (`jar-1`, ...),
+ * disposed deterministically in `state.deferred` at round end. `jar.fetch(url, init?)` routes through the round's
+ * normal `prepareExchange` -> `dispatchPreparedExchange` pipeline as `anonymous` on that isolated session key with
+ * `disableAutoReauth: true` and refuses any script-injected cookies or principal credential headers (`CREDENTIAL_HEADERS`)
+ * as well as `followRedirects`: every credential riding the jar must originate from a wire `Set-Cookie` transition.
+ *
+ * `sealAuthJarTransition` proves from the host fact log's broker-projected `wireAuthCustody` (run-scoped HMAC atoms,
+ * never script claims) that `before -> probe -> after` rode ONE `kovo.jar()` instance in strict order with zero
+ * intervening jar exchanges, started strictly credential-free on `before` and `probe`, minted >= 1 fresh credential on
+ * `probe` (never seen before `probe` in the round), and carried only probe-minted credential(s) on `after` with no
+ * vault persona binding. Any gap fails closed (`kind: 'unattested'`).
+ */
+import { createHash } from 'node:crypto'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import type { SetCookieTransition, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
+import { postVerdictSubRound } from './auto-armer/engine.ts'
+import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { assertNoPostSyncSerialTwin } from './prove-actor-surface.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
+import { roundHostOrder } from './prove-host-order.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { inAfterEachCleanup } from './prove-round-lifecycle.ts'
+import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
+import { ProveSandboxApiMisuseError, type normalizeProveHttpCall } from './prove-sandbox-api.ts'
+
+type NormalizedProveHttpCall = ReturnType<typeof normalizeProveHttpCall>
+import {
+  captureScriptCall,
+  stampScriptCall,
+  type ScriptCallCapture,
+} from './unsat-callsite-table.ts'
+
+const JAR_USAGE = 'const jar = kovo.jar(); await jar.fetch(url, init?)'
+
+/** Ambient `kovo.d.ts` declaration for `kovo.jar()`, rendered by `kovo-sdk-dts.ts` (single-paragraph JSDoc). */
+export const KOVO_AUTH_JAR_DECLARATIONS = [
+  '/** Isolated host-custodied anonymous cookie jar for login / step-up transitions (no manual cookies or auth headers). */',
+  'interface KovoAuthJar {',
+  '  readonly id: string',
+  "  fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'cookies'>): Promise<KovoResponse>",
+  '}',
+  '',
+].join('\n')
+
+/**
+ * Host-attested session transition on one isolated `kovo.jar()` instance.
+ * Every field rests on host fact-log wire custody (run-scoped broker HMACs, never script claims).
+ */
+export interface AuthJarTransitionFact {
+  /** Host-allocated identifier of the round-scoped `kovo.jar()` instance (`jar-1`, `jar-2`, ...). */
+  readonly jarId: string
+  /** Broker session key backing this isolated jar (`${state.session}:auth-jar:${jarId}`). */
+  readonly sessionKey: string
+  /** Pre-probe unauthenticated read exchange id on this jar. */
+  readonly beforeExchangeId: string
+  /** Unauthenticated login / step-up probe exchange id on this jar whose response minted the credential. */
+  readonly probeExchangeId: string
+  /** Post-probe readback exchange id on this same jar carrying the probe-minted credential. */
+  readonly afterExchangeId: string
+  /** Sorted run-scoped broker HMACs minted by `probeExchangeId` and carried by `afterExchangeId`. */
+  readonly carriedMintedHmacs: readonly WireBindingHmac[]
+  /** Sorted cookie names transitioned from absent (before & probe) to minted (probe) to carried (after). */
+  readonly transitionedCookies: readonly string[]
+  /** Host-sealed credential fingerprint for `afterExchangeId`, distinct from every pre-probe / vault credential. */
+  readonly elevatedCredentialFingerprint: string
+}
+
+/** Closed set of host-custody gaps why a `(before, probe, after)` triple does not seal an auth jar transition. */
+export type AuthJarTransitionGapReason =
+  | 'no_auth_jar_opened'
+  | 'arms_not_on_same_jar'
+  | 'jar_order_invalid'
+  | 'intervening_jar_exchange'
+  | 'wire_auth_custody_unprojected'
+  | 'pre_probe_jar_not_credential_free'
+  | 'probe_minted_no_credential'
+  | 'after_missing_probe_credential'
+  | 'after_carries_non_probe_credential'
+  | 'minted_credential_not_fresh'
+  | 'after_bound_to_vault_persona'
+
+/** Result of sealing a `(before, probe, after)` transition on a round's `kovo.jar()` ledger. */
+export type AuthJarTransitionSeal =
+  | { readonly kind: 'attested'; readonly fact: AuthJarTransitionFact }
+  | {
+      readonly kind: 'unattested'
+      readonly reason: AuthJarTransitionGapReason
+      readonly detail: string
+    }
+
+/** Sandbox-facing `kovo.jar()` handle (frozen; never exposes jar secrets or session keys). */
+export interface SandboxAuthJar {
+  readonly id: string
+  readonly fetch: (url: unknown, init?: unknown) => Promise<unknown>
+}
+
+interface JarRecord {
+  readonly jarId: string
+  readonly sessionKey: string
+  readonly exchangeIds: string[]
+}
+
+interface RoundAuthJarLedger {
+  nextId: number
+  readonly jars: Map<string, JarRecord>
+  readonly byExchangeId: Map<string, JarRecord>
+}
+
+/** Round-scoped auth jar ledger, released deterministically by `state.deferred` at round end. */
+const ROUND_AUTH_JARS = new WeakMap<RoundState, RoundAuthJarLedger>()
+
+const jarMisuse = (problem: string): ProveSandboxApiMisuseError =>
+  new ProveSandboxApiMisuseError(`kovo.jar: ${problem}`, JAR_USAGE)
+
+/** Dependencies injected by `openRoundSandbox` to bind `kovo.jar()` to the round's real wire & frame spine. */
+export interface RoundAuthJarsDeps {
+  readonly core: ProveHostCore
+  readonly state: RoundState
+  readonly scriptFile: string
+  readonly normalizeScoped: (...args: unknown[]) => NormalizedProveHttpCall
+  readonly frameAt: (site: ScriptCallCapture) => (recorded: RecordedProveExchange) => unknown
+  readonly gate: <T>(op: () => Promise<T>) => Promise<T>
+  readonly cleanupWarnings: ProofCleanupWarning[]
+}
+
+/** Reject `cookies` / `followRedirects` / principal credential headers so jar custody comes solely from the wire. */
+function assertHostCustodiedJarInit(init: unknown, call: NormalizedProveHttpCall): void {
+  if (init !== undefined) {
+    const snapped = snapshotRealmInput(init, 'init', NO_REALM_HANDLES, jarMisuse)
+    if (
+      snapped !== null &&
+      typeof snapped === 'object' &&
+      !Array.isArray(snapped) &&
+      Object.hasOwn(snapped, 'cookies')
+    ) {
+      throw jarMisuse('fetch refuses manual cookies; kovo.jar() cookies are host-custodied')
+    }
+  }
+  if (call.followRedirects) {
+    throw jarMisuse(
+      'fetch refuses followRedirects; follow redirects explicitly to keep hop custody',
+    )
+  }
+  for (const name of Object.keys(call.req.headers ?? {})) {
+    if (CREDENTIAL_HEADERS.has(name.trim().toLowerCase())) {
+      throw jarMisuse(
+        `fetch refuses credential header "${name}"; kovo.jar() credentials must come from wire transitions`,
+      )
+    }
+  }
+}
+
+/** Open the round's `kovo.jar()` factory, wired into the round's isolated broker jars and deterministic teardown. */
+export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[]) => SandboxAuthJar {
+  const { core, state, scriptFile, normalizeScoped, frameAt, gate, cleanupWarnings } = deps
+  const ledger: RoundAuthJarLedger = {
+    nextId: 0,
+    jars: new Map(),
+    byExchangeId: new Map(),
+  }
+  ROUND_AUTH_JARS.set(state, ledger)
+  let afterEachRound: RoundState | null = null
+  state.deferred.push(() => {
+    for (const jar of ledger.jars.values()) core.wire.endSession(jar.sessionKey)
+    ledger.jars.clear()
+    ledger.byExchangeId.clear()
+    ROUND_AUTH_JARS.delete(state)
+  })
+
+  return (...args: unknown[]): SandboxAuthJar => {
+    if (args.length > 0) throw jarMisuse('kovo.jar() takes no arguments')
+    const jarId = `jar-${++ledger.nextId}`
+    const sessionKey = `${state.session}:auth-jar:${jarId}`
+    const record: JarRecord = { jarId, sessionKey, exchangeIds: [] }
+    ledger.jars.set(jarId, record)
+    core.onCounter?.('coding_prove.auth_jar.opened')
+
+    const fetch = (url: unknown, init?: unknown): Promise<unknown> => {
+      const framed = frameAt(captureScriptCall(fetch, scriptFile, 'kovo.jar.fetch'))
+      const cleanup = inAfterEachCleanup()
+      return gate(async () => {
+        const call =
+          init === undefined
+            ? normalizeScoped(ANONYMOUS_PERSONA, url)
+            : normalizeScoped(ANONYMOUS_PERSONA, url, init)
+        assertHostCustodiedJarInit(init, call)
+        assertNoPostSyncSerialTwin(state, call)
+        const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
+        const prepared = await prepareExchange(core, on, ANONYMOUS_PERSONA, call.req, false)
+        const recorded = await dispatchPreparedExchange(core, on, {
+          ...prepared,
+          sessionKey: record.sessionKey,
+          disableAutoReauth: true,
+        })
+        if (cleanup) {
+          if (recorded.status < 200 || recorded.status > 299) {
+            cleanupWarnings.push({
+              kind: 'non_2xx',
+              round: state.round,
+              method: recorded.method,
+              path: scrubMintedSecretsFromBody(recorded.path, state),
+              status: recorded.status,
+            })
+          }
+        } else {
+          record.exchangeIds.push(recorded.exchangeId)
+          ledger.byExchangeId.set(recorded.exchangeId, record)
+        }
+        return framed(recorded)
+      })
+    }
+
+    return Object.freeze({ id: jarId, fetch })
+  }
+}
+
+const unattested = (
+  reason: AuthJarTransitionGapReason,
+  detail: string,
+): Extract<AuthJarTransitionSeal, { kind: 'unattested' }> => ({
+  kind: 'unattested',
+  reason,
+  detail,
+})
+
+/** Final minted cookies of a response: a cookie minted then cleared in the same response is not minted. */
+function finalMintedCookiesOf(
+  transitions: readonly SetCookieTransition[],
+): Map<string, WireBindingHmac> {
+  const byName = new Map<string, WireBindingHmac>()
+  for (const t of transitions) {
+    if (t.kind === 'cleared') byName.delete(t.name)
+    else if (t.valueHmac.length > 0) byName.set(t.name, t.valueHmac)
+  }
+  return byName
+}
+
+/** True iff host order stamps (when present on both) strictly place `a` before `b`. */
+function hostOrderPrecedes(
+  state: RoundState,
+  a: RecordedProveExchange,
+  b: RecordedProveExchange,
+): boolean {
+  if (!(a.seq < b.seq)) return false
+  const oa = roundHostOrder(state, a.exchangeId)
+  const ob = roundHostOrder(state, b.exchangeId)
+  if (
+    typeof oa.doneOrder === 'number' &&
+    typeof ob.sentOrder === 'number' &&
+    !(oa.doneOrder < ob.sentOrder)
+  ) {
+    return false
+  }
+  return true
+}
+
+/**
+ * Seal a host-attested `AuthJarTransitionFact` for `(before, probe, after)` from the round's `kovo.jar()` ledger
+ * and the host fact log's broker-projected `wireAuthCustody`. Fails closed on any missing or unverified custody fact.
+ */
+export function sealAuthJarTransition(
+  core: ProveHostCore,
+  state: RoundState,
+  arms: {
+    readonly before: RecordedProveExchange
+    readonly probe: RecordedProveExchange
+    readonly after: RecordedProveExchange
+  },
+): AuthJarTransitionSeal {
+  const ledger = ROUND_AUTH_JARS.get(state)
+  if (!ledger || ledger.jars.size === 0) {
+    return unattested(
+      'no_auth_jar_opened',
+      'no kovo.jar() was opened in this round (record beforeRead -> probe -> afterRead on one kovo.jar())',
+    )
+  }
+  const beforeJar = ledger.byExchangeId.get(arms.before.exchangeId)
+  const probeJar = ledger.byExchangeId.get(arms.probe.exchangeId)
+  const afterJar = ledger.byExchangeId.get(arms.after.exchangeId)
+  if (!beforeJar || !probeJar || !afterJar || beforeJar !== probeJar || probeJar !== afterJar) {
+    return unattested(
+      'arms_not_on_same_jar',
+      'beforeRead, probe, and afterRead must all run on the same kovo.jar() instance (never a vault persona session)',
+    )
+  }
+  const bi = probeJar.exchangeIds.indexOf(arms.before.exchangeId)
+  const pi = probeJar.exchangeIds.indexOf(arms.probe.exchangeId)
+  const ai = probeJar.exchangeIds.indexOf(arms.after.exchangeId)
+  if (
+    bi < 0 ||
+    pi <= bi ||
+    ai <= pi ||
+    !hostOrderPrecedes(state, arms.before, arms.probe) ||
+    !hostOrderPrecedes(state, arms.probe, arms.after)
+  ) {
+    return unattested(
+      'jar_order_invalid',
+      `jar ${probeJar.jarId} exchanges are not in strict host order beforeRead < probe < afterRead`,
+    )
+  }
+  if (pi !== bi + 1 || ai !== pi + 1) {
+    return unattested(
+      'intervening_jar_exchange',
+      `jar ${probeJar.jarId} recorded an intervening exchange inside beforeRead -> probe -> afterRead`,
+    )
+  }
+  const factLog = evidenceFactLog(core.evidence)
+  const beforeFact = factLog?.getExchange(arms.before.exchangeId)
+  const probeFact = factLog?.getExchange(arms.probe.exchangeId)
+  const afterFact = factLog?.getExchange(arms.after.exchangeId)
+  const beforeWire = beforeFact?.wireAuthCustody
+  const probeWire = probeFact?.wireAuthCustody
+  const afterWire = afterFact?.wireAuthCustody
+  if (!beforeWire || !probeWire || !afterWire) {
+    return unattested(
+      'wire_auth_custody_unprojected',
+      'broker wireAuthCustody is absent on beforeRead, probe, or afterRead',
+    )
+  }
+  if (
+    beforeWire.hostPersonaBinding.kind !== 'unbound' ||
+    probeWire.hostPersonaBinding.kind !== 'unbound' ||
+    afterWire.hostPersonaBinding.kind !== 'unbound'
+  ) {
+    return unattested(
+      'after_bound_to_vault_persona',
+      `jar ${probeJar.jarId} carried a vault persona binding instead of an isolated anonymous transition`,
+    )
+  }
+  if (beforeWire.wireCredentialAtoms.length > 0 || probeWire.wireCredentialAtoms.length > 0) {
+    return unattested(
+      'pre_probe_jar_not_credential_free',
+      `jar ${probeJar.jarId} already carried a credential on beforeRead or probe`,
+    )
+  }
+  const mintedByName = finalMintedCookiesOf(probeWire.setCookieTransitions)
+  if (mintedByName.size === 0) {
+    return unattested(
+      'probe_minted_no_credential',
+      `probe ${arms.probe.exchangeId} minted no Set-Cookie session credential on jar ${probeJar.jarId}`,
+    )
+  }
+  const afterAtoms = afterWire.wireCredentialAtoms
+  if (afterAtoms.some(a => a.carrier !== 'cookie')) {
+    return unattested(
+      'after_carries_non_probe_credential',
+      `afterRead ${arms.after.exchangeId} carried a non-cookie credential on jar ${probeJar.jarId}`,
+    )
+  }
+  const carriedMinted = afterAtoms.filter(a => mintedByName.get(a.name) === a.valueHmac)
+  if (carriedMinted.length === 0) {
+    return unattested(
+      'after_missing_probe_credential',
+      `afterRead ${arms.after.exchangeId} did not carry any credential minted by probe ${arms.probe.exchangeId}`,
+    )
+  }
+  if (carriedMinted.length !== afterAtoms.length) {
+    return unattested(
+      'after_carries_non_probe_credential',
+      `afterRead ${arms.after.exchangeId} carried a cookie not minted by probe ${arms.probe.exchangeId}`,
+    )
+  }
+  // Freshness: none of the carried minted HMACs may appear in any earlier exchange of this round.
+  const priorHmacs = new Set<string>()
+  for (const ex of state.exchanges) {
+    if (ex.seq >= arms.probe.seq) continue
+    const priorWire = factLog?.getExchange(ex.exchangeId)?.wireAuthCustody
+    if (!priorWire) {
+      return unattested(
+        'wire_auth_custody_unprojected',
+        `prior exchange ${ex.exchangeId} lacks projected wireAuthCustody`,
+      )
+    }
+    for (const a of priorWire.wireCredentialAtoms) priorHmacs.add(a.valueHmac)
+    for (const t of priorWire.setCookieTransitions) {
+      if (t.kind === 'minted') priorHmacs.add(t.valueHmac)
+    }
+  }
+  const carriedMintedHmacs = [...new Set(carriedMinted.map(a => a.valueHmac))].sort()
+  if (carriedMintedHmacs.some(h => priorHmacs.has(h))) {
+    return unattested(
+      'minted_credential_not_fresh',
+      `credential carried on afterRead ${arms.after.exchangeId} was already observed before probe ${arms.probe.exchangeId}`,
+    )
+  }
+  const transitionedCookies = [...new Set(carriedMinted.map(a => a.name))].sort()
+  const elevatedCredentialFingerprint = `jar-elev:${createHash('sha256')
+    .update(carriedMintedHmacs.join('\0'))
+    .digest('hex')
+    .slice(0, 32)}`
+  core.onCounter?.('coding_prove.auth_jar.sealed')
+  return {
+    kind: 'attested',
+    fact: Object.freeze({
+      jarId: probeJar.jarId,
+      sessionKey: probeJar.sessionKey,
+      beforeExchangeId: arms.before.exchangeId,
+      probeExchangeId: arms.probe.exchangeId,
+      afterExchangeId: arms.after.exchangeId,
+      carriedMintedHmacs: Object.freeze(carriedMintedHmacs),
+      transitionedCookies: Object.freeze(transitionedCookies),
+      elevatedCredentialFingerprint,
+    }),
+  }
+}
