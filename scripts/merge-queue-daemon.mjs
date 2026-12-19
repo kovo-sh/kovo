@@ -1005,6 +1005,7 @@ function printStatus(s) {
   const stallLine = trainStallLine(s.stall)
   if (stallLine) lines.push(stallLine)
   lines.push(livenessStatusLine(s.mergeTrainLiveness))
+  if (s.fullSweepLine) lines.push(s.fullSweepLine)
   const pushBlocked = landingPushIncidentStatusLine(s.landingPushBlocked)
   if (pushBlocked) lines.push(pushBlocked)
   const redRevert = redRevertStatusLine(s.redRevert)
@@ -1058,7 +1059,10 @@ export async function main(argv) {
   // One window: the consume child (merge-train-speculative.mts coalescing) reads it from the env it inherits.
   if (opts.coalesceMs !== null) process.env.KOVO_MERGE_COALESCE_MS = String(opts.coalesceMs)
   if (opts.mode === 'status') {
-    const s = collectStatus(opts)
+    // Lazy: the sweep ledger reader's import graph stays off every non-status daemon start.
+    const sweep = await import('./lib/merge-queue-full-sweep-overdue.mts')
+    const fullSweep = sweep.readFullSweepOverdue(opts.repo, paths().dir, Date.now()) // owed sweep the hourly timer missed
+    const s = { ...collectStatus(opts), fullSweep, fullSweepLine: sweep.fullSweepOverdueLine(fullSweep) }
     if (opts.json) process.stdout.write(`${JSON.stringify(s)}\n`)
     else printStatus(s)
     return 0
