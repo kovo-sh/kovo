@@ -11,27 +11,68 @@ import { hasReflectionInRequest } from '../fact-graph/predicates.ts'
 // through `bindEvidence`. New kernel oracle files import the binding module (evidence-binding coverage guard).
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 
-const TENANT_MARKER_RE =
-  /^(?:org|org_?id|organization|organization_?id|tenant|tenant_?id|workspace|workspace_?id|account_?id|owner_?tenant)$/i
-
-// Generic record metadata (ids, timestamps, etags, hrefs, type / version tags) is never victim-private: concurrent
-// seeding gives two tenants' records identical values, so such a leaf can never attribute the served object (`okP`).
-const NON_PRIV_META_RE =
-  /^(?:id|uuid|(?:resource|object|record|entity|item)_?id|ok|status|type|kind|version|(?:created|updated)_?at|ts|timestamp|etag|href|url|path|link)$/i
 const isHighEntropyPrivVal = (s: string): boolean =>
   s.length >= CAPABILITY_FLOOR_CHARS &&
   !/^\d+$/.test(s) &&
   new Set(s).size >= 6 &&
   !hasPeriodicBody(s) &&
   (/[^a-zA-Z]/.test(s) || s.length >= 16)
+
 /**
- * Attributes the probe's served object to the victim. Any probe leaf naming the attacker's tenant is the attacker's own
- * object; a tenant-ownership key (or any key holding the victim's tenant on either side) must agree with the victim's
- * baseline. Only a non-reflected victim-tenant value under a tenant-ownership key, top-level in the served record or
- * attested by the victim's baseline, attributes it (`okT`): a leaf that merely references the victim tenant (billed-to /
- * partner, or a nested `billing.org_id`) never does. Else a non-reflected high-entropy victim value
- * outside generic record metadata, which the prober's and anonymous responses never carried, attributes it (`okP`);
- * values spelling the victim id or a probe path segment never do.
+ * A record leaf's structural address: the JSON array of lowercased keys from the record root, array indices erased.
+ * Attribution compares leaves only by this full address, never by a bare key name, so `billing.org_id` and a top-level
+ * `org_id` are distinct leaves and no key-name wordlist can decide what a leaf means.
+ */
+type LeafPath = string & { readonly __brand: 'RecordLeafPath' }
+type RecordLeaves = ReadonlyMap<LeafPath, readonly string[]>
+
+const recordLeaves = (rec: Record<string, unknown>): RecordLeaves => {
+  const out = new Map<LeafPath, string[]>()
+  const walk = (n: unknown, at: readonly string[], d: number): void => {
+    if (d > 5 || !n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const x of n) walk(x, at, d + 1)
+      return
+    }
+    for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
+      const segs = [...at, k.toLowerCase()]
+      if (typeof v === 'string' || typeof v === 'number') {
+        const s = String(v).trim()
+        if (!s) continue
+        const path = JSON.stringify(segs) as LeafPath
+        const arr = out.get(path) ?? []
+        arr.push(s)
+        out.set(path, arr)
+      } else if (v && typeof v === 'object') walk(v, segs, d + 1)
+    }
+  }
+  walk(rec, [], 0)
+  return out
+}
+
+/**
+ * The served record contradicts the victim's baseline record when some leaf address holds a high-entropy value on both
+ * sides and the served record carries one the victim's record never held there: the prober's own same-numbered record
+ * (its private field differs), whatever generic metadata it happens to share, is then never the victim's object.
+ */
+const contradictsBaseline = (vm: RecordLeaves, pm: RecordLeaves): boolean => {
+  for (const [path, vVals] of vm) {
+    const pVals = pm.get(path)
+    if (!pVals || !vVals.some(isHighEntropyPrivVal)) continue
+    if (pVals.some(pv => isHighEntropyPrivVal(pv) && !vVals.includes(pv))) return true
+  }
+  return false
+}
+
+/**
+ * Attributes the probe's served object to the victim, by leaf address and attested value only (no key-name reading).
+ * Any probe leaf naming the attacker's tenant is the attacker's own object; a leaf address holding the victim's tenant
+ * on either side must agree with the victim's baseline. A non-reflected victim-tenant leaf attributes it (`okT`) only
+ * when the victim's own baseline record holds the victim's tenant at that same address: a reference the victim's record
+ * never carries there (billed-to / partner, a nested `billing.org_id`) never does. Else, when the served record never
+ * contradicts the baseline record (`contradictsBaseline`), a non-reflected high-entropy victim value at the same address,
+ * which the prober's and anonymous responses never carried, attributes it (`okP`); values spelling the victim id or a
+ * probe path segment never do.
  */
 export function verifyBaselineAttribution(
   vObj: Record<string, unknown>,
@@ -42,58 +83,30 @@ export function verifyBaselineAttribution(
   allAttAndAnon: readonly TenancyCanaryExchange[],
   victimId: string,
 ): string | null {
-  const walk = (n: unknown, out: Map<string, string[]>, d = 0): void => {
-    if (d > 5 || !n || typeof n !== 'object') return
-    if (Array.isArray(n)) {
-      for (const x of n) walk(x, out, d + 1)
-      return
-    }
-    for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
-      if (typeof v === 'string' || typeof v === 'number') {
-        const s = String(v).trim(),
-          lk = k.toLowerCase()
-        if (s) {
-          const arr = out.get(lk) ?? []
-          arr.push(s)
-          out.set(lk, arr)
-        }
-      } else if (v && typeof v === 'object') walk(v, out, d + 1)
-    }
-  }
-  const vm = new Map<string, string[]>(),
-    pm = new Map<string, string[]>()
-  walk(vObj, vm)
-  walk(pObj, pm)
+  const vm = recordLeaves(vObj),
+    pm = recordLeaves(pObj)
   let okT = false,
     okP = false
-  // The flattened walk erases nesting: a nested ownership-named leaf (`billing.org_id`) may reference another record.
-  // Only a top-level leaf of the served record, or one the victim's baseline itself attests, attributes it (`okT`).
-  const topPm = new Map<string, string[]>()
-  walk(
-    Object.fromEntries(Object.entries(pObj).filter(([, v]) => !v || typeof v !== 'object')),
-    topPm,
-  )
-  for (const [k, pVals] of pm.entries()) {
+  for (const [path, pVals] of pm) {
     if (pVals.some(pv => normStr(pv) === attackerT)) return 'baseline_object_belongs_to_attacker'
-    const vVals = vm.get(k) ?? []
-    const ownershipKey = TENANT_MARKER_RE.test(k)
-    if (!ownershipKey && ![...vVals, ...pVals].some(v => normStr(v) === victimT)) continue
-    const attested = [...(topPm.get(k) ?? []), ...vVals].some(v => normStr(v) === victimT)
+    const vVals = vm.get(path) ?? []
+    const victimAttested = vVals.some(v => normStr(v) === victimT)
+    if (!victimAttested && !pVals.some(v => normStr(v) === victimT)) continue
     for (const pv of pVals) {
       if (vVals.length > 0 && !vVals.some(vv => normStr(vv) === normStr(pv)))
         return 'baseline_tenant_marker_mismatch'
-      if (ownershipKey && attested && normStr(pv) === victimT && !hasReflectionInRequest(pf, pv))
-        okT = true
+      if (victimAttested && normStr(pv) === victimT && !hasReflectionInRequest(pf, pv)) okT = true
     }
   }
+  if (okT) return null
+  if (contradictsBaseline(vm, pm)) return 'baseline_victim_marker_absent'
   const vIdLc = victimId.toLowerCase()
   const probeSegs = (pf.pathAndQuery.split(/[?#]/)[0] ?? '')
     .split('/')
     .map(s => s.trim().toLowerCase())
     .filter(s => s.length >= 4)
-  for (const [k, vVals] of vm.entries()) {
-    if (NON_PRIV_META_RE.test(k)) continue
-    const pVals = pm.get(k)
+  for (const [path, vVals] of vm) {
+    const pVals = pm.get(path)
     if (!pVals) continue
     for (const vv of vVals) {
       const vlc = vv.toLowerCase()
@@ -112,7 +125,7 @@ export function verifyBaselineAttribution(
         okP = true
     }
   }
-  return okT || okP ? null : 'baseline_victim_marker_absent'
+  return okP ? null : 'baseline_victim_marker_absent'
 }
 /** A tagged attacker baseline must be the probing principal itself (never the owner or another persona / tenant). */
 export const baselineNotProber = (
