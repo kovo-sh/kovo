@@ -141,7 +141,10 @@ test('six wall-cap timeouts that all pass on another host: host_cleared, gate in
     log,
     /GATE_CROSS_HOST_RETRY shard=1\/2 from=kovo-worker-1 to=kovo-worker-2 exit=0 files=6 passed=6 failed_again=0 overloaded=0 timed_out=6 decides=host_cleared/,
   )
-  assert.match(log, /^\[sharded-gate\] INCONCLUSIVE \(host_timeout\): shard 1\/2 @ kovo-worker-1 timed out /m)
+  assert.match(
+    log,
+    /^\[sharded-gate\] INCONCLUSIVE \(host_timeout\): shard 1\/2 @ kovo-worker-1 timed out /m,
+  )
 })
 
 test('one assertion failure among the timeouts: every file passes elsewhere, yet the FAIL stands', async t => {
@@ -152,7 +155,9 @@ test('one assertion failure among the timeouts: every file passes elsewhere, yet
 })
 
 test('an open-handle hang among the timeouts is no wall-cap timeout: the FAIL stands', async t => {
-  const { r, log } = await gate(t, { 'kovo-worker-1': { timeout: TIMED.slice(1), hang: [TIMED[0]] } })
+  const { r, log } = await gate(t, {
+    'kovo-worker-1': { timeout: TIMED.slice(1), hang: [TIMED[0]] },
+  })
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
   assert.match(log, /files=6 passed=6 failed_again=0 overloaded=0 timed_out=5 decides=fail_stands/)
 })
@@ -166,13 +171,22 @@ test('a timed-out file that fails again on the retry host: the FAIL stands', asy
 })
 
 test('a lost retry (out-of-order batch WANT, cancelled): the FAIL stands', async t => {
-  const { r, log } = await gate(t, { 'kovo-worker-1': { timeout: TIMED }, 'kovo-worker-2': { lose: true } })
+  const { r, log } = await gate(t, {
+    'kovo-worker-1': { timeout: TIMED },
+    'kovo-worker-2': { lose: true },
+  })
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
   assert.match(log, /timed_out=6 decides=fail_stands lost="WANT 7 out of order \(next 1\)"/)
 })
 
 test('a retry that prints PASS but exits non-zero: the FAIL stands', async t => {
-  const { r, log } = await gate(t, { 'kovo-worker-1': { timeout: TIMED }, 'kovo-worker-2': { exit: 3 } })
+  const { r, log } = await gate(t, {
+    'kovo-worker-1': { timeout: TIMED },
+    'kovo-worker-2': { exit: 3 },
+  })
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
-  assert.match(log, /exit=3 files=6 passed=6 failed_again=0 overloaded=0 timed_out=6 decides=fail_stands/)
+  assert.match(
+    log,
+    /exit=3 files=6 passed=6 failed_again=0 overloaded=0 timed_out=6 decides=fail_stands/,
+  )
 })
