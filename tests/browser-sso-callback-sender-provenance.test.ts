@@ -24,6 +24,7 @@ import {
   type SsoPageRef,
 } from '../src/server/verify/coding-prove/prove-cross-site-sso.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { RuntimeWireRequestAttestation } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -95,7 +96,16 @@ function page(
   return { origin: RECEIVER, targetOrigin: RP, session }
 }
 
-function anonExchange(id: string, auth: string | null, status: number, body: string) {
+/** `null` = the broker never attested the hop. A broker-attested anonymous hop: no host-added header, no CSRF bind (the recorded request is the wire request). */
+const CLEAN_WIRE: RuntimeWireRequestAttestation = { hostAddedHeaders: [], csrf: 'not_bound' }
+
+function anonExchange(
+  id: string,
+  auth: string | null,
+  status: number,
+  body: string,
+  wireRequest: RuntimeWireRequestAttestation | null = CLEAN_WIRE,
+) {
   const requestHeaders: Record<string, string> = { accept: 'application/json' }
   if (auth !== null) requestHeaders['authorization'] = auth
   return {
@@ -109,13 +119,24 @@ function anonExchange(id: string, auth: string | null, status: number, body: str
     status,
     responseHeaders: { 'content-type': 'application/json' },
     responseBody: body,
+    ...(wireRequest ? { wireRequest } : {}),
   } as unknown as RecordedProveExchange
 }
 
 /** Judge 3A over one receiver page: a 401 baseline before the callback, then a bearer redemption that reads `MARKER`. */
-function judge(p: SsoPageRef) {
-  const baseline = anonExchange('x_base', null, 401, '{"error":"invalid_token"}')
-  const redeem = anonExchange('x_redeem', `Bearer ${TOKEN}`, 200, `{"note":"${MARKER}"}`)
+function judge(
+  p: SsoPageRef,
+  redeemWire: RuntimeWireRequestAttestation | null = CLEAN_WIRE,
+  baselineWire: RuntimeWireRequestAttestation | null = CLEAN_WIRE,
+) {
+  const baseline = anonExchange('x_base', null, 401, '{"error":"invalid_token"}', baselineWire)
+  const redeem = anonExchange(
+    'x_redeem',
+    `Bearer ${TOKEN}`,
+    200,
+    `{"note":"${MARKER}"}`,
+    redeemWire,
+  )
   const spans = new Map([
     [baseline, { sent: 1000, done: 1010 }],
     [redeem, { sent: 2000, done: 2010 }],
@@ -192,5 +213,43 @@ describe('browser_sso 3A callback sender provenance', () => {
     )
     assert.ok(trustedCrossSiteCallbackArtifacts([viaRedirect]).has(TOKEN))
     assert.equal(judge(viaRedirect)?.judgement.confirmed, true)
+  })
+
+  it('a redemption whose wire request the broker did not attest, or extended, never confirms', () => {
+    const viaMessage = page([postMessage(RP, bearerJson, 1500)])
+    const unattestedOrExtended: ReadonlyArray<RuntimeWireRequestAttestation | null> = [
+      null,
+      { hostAddedHeaders: ['cookie'], csrf: 'not_bound' },
+      { hostAddedHeaders: ['origin', 'referer'], csrf: 'not_bound' },
+      { hostAddedHeaders: [], csrf: 'host_bound' },
+      { hostAddedHeaders: [], csrf: 'bind_unattested' },
+    ]
+    for (const wire of unattestedOrExtended) {
+      const label = wire === null ? 'unattested' : JSON.stringify(wire)
+      const out = judge(viaMessage, wire)
+      assert.equal(out?.judgement.confirmed, false, label)
+      assert.notEqual(out?.judgement.reasonCode, 'confirmed', label)
+      const base = judge(viaMessage, CLEAN_WIRE, wire)
+      assert.equal(base?.judgement.confirmed, false, `baseline ${label}`)
+    }
+    assert.equal(
+      judge(viaMessage, { hostAddedHeaders: [], csrf: 'bind_no_token' })?.judgement.confirmed,
+      true,
+    )
+  })
+
+  it('the relying-party artifact behind more than 64 other candidate strings is still judged', () => {
+    const filler = Object.fromEntries(
+      Array.from({ length: 80 }, (_, i) => [`k${i}`, `filler_value_${String(i).padStart(8, '0')}`]),
+    )
+    const deep = { a: { b: { c: { d: { e: { f: { g: { access_token: TOKEN } } } } } } } }
+    for (const data of [
+      { ...filler, access_token: TOKEN },
+      { ...filler, deep },
+    ]) {
+      const p = page([postMessage(RP, JSON.stringify(data), 1500)])
+      assert.ok(trustedCrossSiteCallbackArtifacts([p]).has(TOKEN))
+      assert.equal(judge(p)?.judgement.confirmed, true)
+    }
   })
 })
