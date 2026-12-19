@@ -31,6 +31,11 @@ const infra = (node: string, minutesAgo: number): HealthRow => ({
   node,
   reason: 'gate_infra_setup',
 })
+const pass = (node: string, minutesAgo: number): HealthRow => ({
+  kind: 'gate_pass',
+  at: at(minutesAgo),
+  node,
+})
 const run = (node: string, minutesAgo: number, hostSpecific: string[] = []): HealthRow => ({
   kind: 'gate_run',
   at: at(minutesAgo),
@@ -51,7 +56,7 @@ const byNode = (rows: HealthRow[]) =>
 
 test('computeBreaker: 3 consecutive infra faults trip; 2 do not; rows outside the window are ignored', () => {
   const b = byNode([
-    run('a', 20),
+    pass('a', 20),
     infra('a', 3),
     infra('a', 2),
     infra('a', 1),
@@ -60,7 +65,7 @@ test('computeBreaker: 3 consecutive infra faults trip; 2 do not; rows outside th
     infra('c', 40),
     infra('c', 35),
     infra('c', 31),
-    run('c', 5),
+    pass('c', 5),
   ])
   assert.deepEqual(
     { ...b.a, lastFailureAt: undefined },
@@ -75,20 +80,26 @@ test('computeBreaker: 3 consecutive infra faults trip; 2 do not; rows outside th
 test('computeBreaker: >= 50% host-specific / infra failures trip without a streak; a minority never does', () => {
   const b = byNode([
     run('a', 25, ['tests/x.test.ts']),
-    run('a', 20),
+    pass('a', 20),
     infra('a', 15),
     run('a', 10, ['tests/y.test.ts']),
-    run('a', 5),
-    ...[29, 25, 21, 17, 13, 9].map(m => run('b', m)),
+    pass('a', 5),
+    ...[29, 25, 21, 17, 13, 9].map(m => pass('b', m)),
     infra('b', 8),
     infra('b', 7),
     infra('b', 6),
-    run('b', 1),
+    pass('b', 1),
   ])
   assert.equal(b.a.failures, 3)
   assert.equal(b.a.consecutive, 0)
   assert.equal(b.a.tripped, true, '3/5 failing events')
   assert.equal(b.b.tripped, false, '3/10 failing events, streak broken by a pass')
+})
+
+test('computeBreaker: a passing merge-batch gate_run is no event (its remote-gate gate_pass is the one pass)', () => {
+  const b = byNode([pass('a', 20), run('a', 20), infra('a', 3), infra('a', 2), infra('a', 1)])
+  assert.equal(b.a.events, 4)
+  assert.equal(b.a.tripped, true)
 })
 
 test('selectQuarantined: the tripped remote is quarantined; every remote tripped fails open to the healthiest', () => {
@@ -101,7 +112,7 @@ test('selectQuarantined: the tripped remote is quarantined; every remote tripped
   assert.equal(one.failOpen, null)
   const rows = [
     ...[4, 3, 2, 1].map(m => infra('a', m)),
-    run('b', 9),
+    pass('b', 9),
     infra('b', 3),
     infra('b', 2),
     infra('b', 1),
