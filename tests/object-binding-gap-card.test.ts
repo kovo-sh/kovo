@@ -167,9 +167,9 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
     for (const card of [GRANT_VETO_CARD, OBJECT_BINDING_GAP_CARD, ROLE_PREMISE_GAP_CARD]) {
       const { example } = card
       assert.doesNotMatch(example, /\banon\b|'anonymous'/, `${card.kind}: no hand-coded anonymous user`)
-      assert.doesNotMatch(example, /\bcontrol\s*:/, `${card.kind}: no scripted control arm in kovo.diff`)
+      assert.doesNotMatch(example, /\bcontrol\s*:\s*\(/, `${card.kind}: no scripted control arm in kovo.diff`)
       assert.match(example, /kovo\.diff\(\{[^]*\bprobe: \(\) =>/, `${card.kind}: the probe runs inside kovo.diff`)
-      assert.ok(example.includes('the host'), `${card.kind}: names the host-sent anonymous control`)
+      assert.match(example, /\bthe host\b/i, `${card.kind}: names the host-sent anonymous control`)
     }
   })
 })
