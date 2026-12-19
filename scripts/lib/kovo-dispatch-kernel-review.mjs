@@ -5,9 +5,7 @@
  *      and the manifest itself. Missing or invalid manifests fail closed. An empty lane or format-equivalence
  *      proven for every file against main's pinned oxfmt and strict AST logs `KERNEL_REVIEW_SKIP`, as does an
  *      AST-verified pure `Kernel-move: <ticket>` (the checker's verdict: 0 behavioral diffs, 0 demotions).
- *   2. A fresh independent reviewer session (`--review-model auto|opus|neon`, default opus; explicit auto picks
- *      AgY `gemini-4-neon-high` only when summed Gemini quota across distinct subscriptions is >= 100%, else Opus
- *      5.5) reviews the raw diff and oracle spec, commits a rejecting FP pin, and emits
+ *   2. A fresh independent Opus 5.5 reviewer session (`--review-model opus`; kernel reviews are Opus-only) reviews the raw diff and oracle spec, commits a rejecting FP pin, and emits
  *      `KERNEL_REVIEW_VERDICT {...}`. Opus permits one `opus-cyber` hop on a genuine pre-commit exit-42 stop. Pool placement returns commits and stdout. On pass, the host validates the pin and
  *      handles `Reviewed-by:` and any branch-local `Closes-post-review:` trailers.
  *   3. Both `check-kernel-review.ts --base main` and `--fail-on-pending --base main --range-only` must pass on the pulled head.
@@ -90,7 +88,7 @@ import {
   reviewChainGit,
   reviewerSessionJson,
 } from './kernel-reviewer-sessions.mts'
-import { LOCAL_NODE, openAgyNodeStore, selectGeminiSpillover } from './agy-node-registry.mts'
+import { LOCAL_NODE } from './agy-node-registry.mts'
 import { HANDOFF_EXIT_CODE } from './worker-registry.mjs'
 import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import { cleanTwinFuzzPrecheck } from './kernel-clean-twin-precheck.mts'
@@ -108,7 +106,7 @@ export { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneF
 export { KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL }
 /** Every reviewer ID an R3-05 reviewer commit may attest (`Author-model:`); one per commit / session. */
 export const KERNEL_REVIEWER_MODELS = Object.freeze([KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL])
-export const REVIEW_MODEL_CHOICES = Object.freeze(['auto', 'opus', 'neon'])
+export const REVIEW_MODEL_CHOICES = Object.freeze(['opus'])
 export const DEFAULT_REVIEW_MODEL = 'opus'
 export const KERNEL_REVIEW_BASE = 'main'
 export const KERNEL_REVIEW_FAILED = 'kernel-review-failed'
@@ -117,45 +115,19 @@ const TRAIN_PARITY_CMD = 'train-parity'
 const SELF = fileURLToPath(import.meta.url)
 const OUT_TAIL_LINES = 12
 /**
- * R3-05 defaults to Opus. Explicit auto selects Neon on the best AgY node when summed Gemini quota across
- * distinct qualified subscriptions is >= 100%. Lower quota or an unreadable registry selects Opus.
+ * R3-05 pre-merge kernel review is Opus-only: no Gemini/Neon routing, regardless of Gemini quota. Any other
+ * override fails closed (the CLI rejects it earlier with exit 2).
  */
-export function selectKernelReviewer(override, { env = process.env, nodes = null } = {}) {
-  const choice = override ?? DEFAULT_REVIEW_MODEL
-  const opus = (reason, sumPct = null) => ({
+export function selectKernelReviewer(override) {
+  if (override != null && !REVIEW_MODEL_CHOICES.includes(override))
+    throw new Error(`invalid review model ${JSON.stringify(override)}: kernel reviews are Opus-only`)
+  return {
     kind: 'opus',
     model: KERNEL_REVIEW_MODEL,
-    reason,
-    sumPct,
+    reason: override == null ? 'default_opus' : 'explicit_opus',
+    sumPct: null,
     node: null,
-  })
-  if (choice === 'opus') return opus(override == null ? 'default_opus' : 'explicit_opus')
-  if (!REVIEW_MODEL_CHOICES.includes(choice))
-    throw new Error(`invalid review model ${JSON.stringify(choice)}`)
-  // Hermetic like kernel-reviewer-sessions.mts: a test runner without its own KOVO_STATE_DIR never reads host state.
-  const hermetic = Boolean(
-    (env.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT) && !env.KOVO_STATE_DIR,
-  )
-  const registry = nodes ?? (hermetic ? () => [] : openAgyNodeStore({ env }).nodes)
-  let pick
-  try {
-    pick = selectGeminiSpillover(registry(), { minSumPct: 100 })
-  } catch (err) {
-    if (choice === 'auto')
-      return opus(`conserve_gemini_registry_unreadable (${err?.message ?? err})`)
-    pick = { useGemini: false, sumPct: null, node: null }
   }
-  const neon = reason => ({
-    kind: 'neon',
-    model: KERNEL_REVIEW_NEON_MODEL,
-    reason,
-    sumPct: pick.sumPct,
-    node: pick.node,
-  })
-  if (choice === 'neon') return neon('explicit_neon')
-  return pick.useGemini
-    ? neon('summed_gemini_quota_spillover')
-    : opus('conserve_gemini_below_100pct', pick.sumPct)
 }
 
 /**
@@ -481,8 +453,7 @@ function kernelGatesFailure(job, { spawnSync, opts }, deltaSession = null) {
 
 /** Reviewer models a reused PASS may come from under the job's review policy (`--review-model`). */
 const reuseReviewerModels = choice =>
-  ({ opus: [KERNEL_REVIEW_MODEL], neon: [KERNEL_REVIEW_NEON_MODEL] })[choice] ??
-  KERNEL_REVIEWER_MODELS
+  ({ opus: [KERNEL_REVIEW_MODEL] })[choice] ?? KERNEL_REVIEWER_MODELS
 
 /**
  * Reuse a passing review whose kernel-diff fingerprint is byte-identical on this branch, else one whose
@@ -919,7 +890,7 @@ function reviewChain(job, deps) {
     reviewedSession: null,
   }
   const reviewerOf = () => {
-    passDeps.reviewer ??= selectKernelReviewer(job.reviewModel, { env })
+    passDeps.reviewer ??= selectKernelReviewer(job.reviewModel)
     return passDeps.reviewer
   }
   // Overlap binding (auto-merge kernel lane): every reviewer pass may only advance the head by its own commits.
