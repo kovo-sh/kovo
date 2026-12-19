@@ -10,6 +10,8 @@ import type { CsrfBind } from '../../../replay-spec.ts'
 import type { JarCookieEntry, SessionJar, StoredCsrfToken } from './broker-jar.ts'
 import type { BrokerMultipartPart } from './broker-types.ts'
 import type { CsrfWireCarrier, CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
+import { mirrorOutgoingCsrfCookie, stampWireCsrfBinding } from './broker-csrf-wire-stamp.ts'
+import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import { CSRF_HTML_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { csrfCookieNameRegex } from '../../core/http/csrf-extract.ts'
@@ -523,6 +525,8 @@ export interface CsrfCarrierBinding {
   readonly formConsumed: FormTokenConsumedFact | null
   /** Carriers this hop's binder put a persona token on (empty = none; the `csrf` wire attestation's one source). */
   readonly carriers: CsrfWireCarriers
+  /** ABN R6: the pre-redaction, names-only CSRF wire binding (`null` = the binder bound nothing). */
+  readonly wireBinding: WireCsrfBinding | null
 }
 
 // @syntactic-regex: form-submit-methods — RFC 9110 unsafe methods a CSRF carrier rides on.
@@ -716,6 +720,7 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
   const unbound: CsrfCarrierBinding = {
     ...{ body: hop.body, injectedHeaderName: undefined },
     ...{ vaultHeaderNames: [...hop.vaultHeaderNames], formConsumed: null, carriers: [] },
+    wireBinding: null,
   }
   if (!bind || hop.crossOrigin) return unbound
   const cfg = bind === true ? {} : bind
@@ -750,6 +755,7 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
     ? { injected: false, vaultHeaderNames: unbound.vaultHeaderNames }
     : bindCsrfHeader(scriptHop, headerName, token, unbound.vaultHeaderNames)
   const injectedHeaderName = header.injected ? headerName.toLowerCase() : echoed.headerNames[0]
+  const contentTypeBefore = headerEntry(hop.outboundHeaders, 'content-type')?.[1] ?? ''
   const body = bindsBody
     ? bindCsrfBody(scriptHop, cfg, token, field, presented, ports)
     : { body: echoedBody, formConsumed: null }
@@ -766,28 +772,22 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
     ...{ body: body.body, formConsumed: body.formConsumed },
     injectedHeaderName,
     vaultHeaderNames: header.vaultHeaderNames,
+    wireBinding: stampWireCsrfBinding({
+      ...{ jar, token, outgoingCookies: hop.outgoingCookies, vaultCookies: hop.vaultCookies },
+      ...{ injectedHeaderName: header.injected ? headerName.toLowerCase() : null },
+      ...{ headerValue: token.value, carrierField: field.name },
+      before: { body: echoedBody, multipartParts, contentType: contentTypeBefore },
+      after: {
+        ...{
+          body: body.body,
+          multipartParts: body.body === echoedBody ? multipartParts : undefined,
+        },
+        contentType: headerEntry(hop.outboundHeaders, 'content-type')?.[1] ?? '',
+      },
+    }),
     carriers: [
       ...(injectedHeaderName !== undefined ? ['header' as const] : []),
       ...(bodyCarrier ? [bodyCarrier] : []),
     ],
   }
-}
-
-/**
- * Double-submit custody: a cookie-carried CSRF token is valid only as the value of the SAME cookie the hop sends. When
- * the hop's outgoing `Cookie` header carries that cookie with another value (the app rotated it, a persona vault
- * re-login superseded the jar copy, a sibling jar write), the binder mirrors the live outgoing value instead of the
- * stored one. Non-cookie carriers (`<meta>` / body / response header) are never rewritten: a framework may keep a
- * secret, not the token, in its CSRF-named cookie.
- */
-export function mirrorOutgoingCsrfCookie(
-  token: StoredCsrfToken,
-  outgoingCookies: ReadonlyMap<string, string>,
-  decode: (raw: string) => string,
-): StoredCsrfToken {
-  if (token.sourceKind !== 'cookie' && token.sourceKind !== 'vault_cookie') return token
-  const raw = token.detectedName === undefined ? undefined : outgoingCookies.get(token.detectedName)
-  if (!raw) return token
-  const value = decode(raw)
-  return value === token.value ? token : { ...token, value, updatedAt: Date.now() }
 }

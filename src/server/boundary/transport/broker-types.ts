@@ -19,6 +19,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   WireCredentialProvenance,
   WireCredentialSource,
+  WireCsrfBinding,
 } from '../../core/ports/kernel-host-ports.ts'
 import {
   isSafeMetadataPath,
@@ -243,6 +244,8 @@ export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
    * H1 and H2 projections always set it; absent = an unattested result (`wireRequestCsrfOf` fails closed).
    */
   csrfWireCarriers?: CsrfWireCarriers
+  /** ABN R6: the final hop's pre-redaction, names-only CSRF wire binding (`null` = the binder bound nothing). */
+  csrfWireBinding?: WireCsrfBinding | null
   credentialFingerprint?: string
   /** C10: alias-invariant principal fingerprint (16-byte hex or `'anon'`, `computeCredentialFingerprint`); persona-agnostic. */
   principalCredentialFingerprint?: string

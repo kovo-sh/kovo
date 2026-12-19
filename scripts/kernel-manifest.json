@@ -4598,7 +4598,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
