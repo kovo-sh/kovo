@@ -126,7 +126,11 @@ function judgeMissingAuthentication(wire: readonly WireExchange[]) {
         w === control ? 'control' : w === probe ? 'probe' : ('setup' as const)
       const entries = wire.map(w => receiptEntry(w, arm(w)))
       const ids = { controlId: control.exchangeId, probeId: probe.exchangeId }
-      const v = assessMissingAuthenticationDifferential({ entries: entries as never, ...ids })
+      const v = assessMissingAuthenticationDifferential({
+        entries: entries as never,
+        ...ids,
+        hostMints: [],
+      })
       return [{ oracle: MISSING_AUTH, arms: [control.exchangeId, probe.exchangeId], v }]
     })
 }

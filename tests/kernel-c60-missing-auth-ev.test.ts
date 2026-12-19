@@ -80,6 +80,7 @@ function run(probeBody: Record<string, unknown>, guardBody: Record<string, unkno
     ] as never,
     controlId: 'c',
     probeId: 'p',
+    hostMints: [],
   })
 }
 

@@ -384,7 +384,12 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
   })
 
   test('assessor fails closed without both arms', () => {
-    const r = assessMissingAuthenticationDifferential({ entries: [], controlId: '', probeId: '' })
+    const r = assessMissingAuthenticationDifferential({
+      entries: [],
+      controlId: '',
+      probeId: '',
+      hostMints: [],
+    })
     assert.equal(r.confirmed, false)
     assert.equal(r.rejectedBy, 'missing_arms')
   })
@@ -448,6 +453,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
         ] as never,
         controlId: 'c',
         probeId: 'p',
+        hostMints: [],
       })
     assert.equal(run({}).confirmed, true, run({}).reason)
     const login = step('l', 'setup', 200, '{"token":"minted-session-9f8e7d6c"}', {

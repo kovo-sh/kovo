@@ -2,7 +2,9 @@
  * Prove-host `missing_authentication` settlement (`layer: verify`, CWE-306): routes round-recorded fact-log entries to
  * the untouched `assessMissingAuthenticationDifferential` kernel evaluator. The control arm is the round's
  * role:'control' exchange (else the first authenticated 2xx), the probe its role:'probe' exchange (else the first
- * anonymous one); both are rebuilt solely from the host fact log. Never decides a verdict itself.
+ * anonymous one); both are rebuilt solely from the host fact log. The round's host canary ledger (`state.canaries`
+ * plaintexts, including `slug` / `uuid` formatted mints) is the kernel's `hostMints` attestation. Never decides a
+ * verdict itself.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -66,6 +68,7 @@ export function settleMissingAuthentication(
     ...(control ? { controlId: control.exchangeId } : {}),
     ...(probe ? { probeId: probe.exchangeId } : {}),
     ...(probe ? { target: { method: probe.method, pathAndQuery: probe.pathAndQuery } } : {}),
+    hostMints: state.canaries.map(c => c.plaintext),
   })
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   if (!res.confirmed) {
