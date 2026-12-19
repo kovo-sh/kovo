@@ -8,7 +8,9 @@
     "files": [
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/support/carries-token.ts"
     ],
     "classes": [
       "bola",

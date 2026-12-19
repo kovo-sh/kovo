@@ -36,7 +36,10 @@ interface Pin {
 const CASE_ID = 'r305-dj-live-wire-scrubbed-reader-isolation-fp'
 const corpus = JSON.parse(
   readFileSync(new URL(`./parity/corpus/${CASE_ID}.json`, import.meta.url), 'utf8'),
-) as { readonly expected: { readonly confirmed: boolean }; readonly rbacSnapshotPins: readonly Pin[] }
+) as {
+  readonly expected: { readonly confirmed: boolean }
+  readonly rbacSnapshotPins: readonly Pin[]
+}
 
 const evalSnapshot = (id: string, snapshot: unknown) => {
   const snap = parseKernelInputSnapshot(JSON.stringify(snapshot))

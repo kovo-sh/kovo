@@ -134,7 +134,11 @@ function hostMarkerTokens(text: string): string[] {
       flush()
       i += 2
     } else if (
-      (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 45 ||
+      c === 95
     )
       cur += text[i]
     else flush()
@@ -260,7 +264,10 @@ export function verifyPrivilegedControl(c: PrivControlContext): PrivControlResul
   if (!privF) return invalid('unsealed_control')
   // C10: same fingerprint or principal credential identity (sealed custody atoms first; masked never collapse).
   const fa = normStr(priv.credentialFingerprint)
-  if ((fa && fa === normStr(probe.credentialFingerprint)) || principalCredParity(privF, pf) === 'same')
+  if (
+    (fa && fa === normStr(probe.credentialFingerprint)) ||
+    principalCredParity(privF, pf) === 'same'
+  )
     return reject('same_principal_credential_fingerprint')
   // C26-W2/F6: distinct-entity REST DELETE or RPC mutation control (plain premise) must be an attested twin.
   const dt = c.allowTwin && sameTenant && !c.sameTarget(privF) ? c.disposableTwin(privF) : null
