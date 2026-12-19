@@ -17,6 +17,11 @@
  * Auto refused-then-done: every candidate the host filed with the kernel for the round (`prove-auto-refused-then-done.ts`)
  * renders one line by route, actor and readback persona: `[auto-refused-then-done-confirmed]` for a persisted finding,
  * else `auto_refused_then_done:` with the kernel / FindingSink code.
+ *
+ * Auto-settle: the worker's plan of the round's `kovo.diff` reading (`kovo-run-auto-settle.ts`) renders one line:
+ * `[auto-settle]` + the exact `--prove ... --from r<N>` command a promotion runs now (its verdict follows the round's
+ * output; with `--json` as a second JSON document of the stream), else `auto_settle:` with the bail / repeat / abort
+ * fact or, fail closed, the ambiguous reading's copy-paste candidate override list.
  */
 import { existsSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -40,6 +45,8 @@ import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
 } from '../../verify/coding-prove/prove-shared-plane.ts'
+import type { AutoSettleCandidate } from '../../core/ports/explore-auto-settle.ts'
+import type { AutoSettlePlan } from './kovo-run-auto-settle.ts'
 import { cleanupWarningsKey, renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
 import { renderExploreRun } from './kovo-run-render.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -207,6 +214,60 @@ function renderAutoRefusedThenDoneRow(row: AutoRefusedThenDoneRow): string {
   }
 }
 
+/** The copy-paste proof command of one auto-settle candidate, replaying round `id`. */
+const autoSettleProveOf = (id: string, c: AutoSettleCandidate): string =>
+  `kovo-run --prove ${shellWord(c.oracle)} --mode ${shellWord(c.mode)} --op ${shellWord(c.op)} --from ${id}`
+
+/** The model-facing lines of a round's auto-settle plan (`[]`: the round made no settle-relevant `kovo.diff`). */
+export function renderAutoSettlePlan(id: string, plan: AutoSettlePlan): readonly string[] {
+  switch (plan.kind) {
+    case 'none':
+      return []
+    case 'bail_denied': {
+      const { op, probe, status } = plan.settle
+      return [`auto_settle: bail_denied ${op} probe=${probe} status=${status} (explore round only, no proof round)`]
+    }
+    case 'promote': {
+      const { match: m } = plan.settle
+      const head = `[auto-settle] ${m.op} control=${m.control} probe=${m.probe} 2xx`
+      return [`${head} -> ${autoSettleProveOf(id, plan.settle)}`]
+    }
+    case 'already_promoted':
+      return [
+        `auto_settle: ${plan.settle.op} already promoted once as ${plan.settle.oracle} --mode ${plan.settle.mode}; ` +
+          `explicit replay: ${autoSettleProveOf(id, plan.settle)}`,
+      ]
+    case 'aborted':
+      return [`auto_settle: ${plan.settle.op} not promoted: the run was aborted`]
+    case 'ambiguous': {
+      const { diffCalls, matches, candidates } = plan.settle
+      const ops = matches.map(m => `${m.op} control=${m.control} probe=${m.probe} 2xx`).join('; ')
+      const why =
+        diffCalls > 1
+          ? `${diffCalls} kovo.diff calls in one round (one diff per round auto-settles)`
+          : `${candidates.length} registry (oracle, mode) fit`
+      const fill = matches.map(m => `  kovo-run --prove <oracle> --mode <mode> --op ${shellWord(m.op)} --from ${id}`)
+      const lines = candidates.length > 0 ? candidates.map(c => `  ${autoSettleProveOf(id, c)}`) : fill
+      return [`auto_settle: ambiguous ${ops}: ${why}; not promoted, pass one explicitly:`, ...lines]
+    }
+    default:
+      return assertNever(plan, 'AutoSettlePlan')
+  }
+}
+
+/** JSON view of a round's auto-settle plan: the plan kind, the reading's raw facts and its proof command(s). */
+function autoSettleJson(id: string, plan: AutoSettlePlan) {
+  if (plan.kind === 'none') return { plan: plan.kind }
+  const { kind: reading, ...facts } = plan.settle
+  const prove =
+    plan.settle.kind === 'ambiguous'
+      ? plan.settle.candidates.map(c => autoSettleProveOf(id, c))
+      : plan.settle.kind === 'promote'
+        ? [autoSettleProveOf(id, plan.settle)]
+        : []
+  return { plan: plan.kind, reading, ...facts, prove }
+}
+
 /** JSON view of an auto refused-then-done row: the verdict kind + its code / finding id (no receipt body). */
 const autoRefusedThenDoneJson = ({ verdict: v, ...row }: AutoRefusedThenDoneRow) => ({
   ...row,
@@ -266,6 +327,7 @@ export function renderExploreOutput(
   plane: RunSharedPlane,
   json: boolean,
   matrix: ExploreMatrixHits,
+  autoSettle: AutoSettlePlan,
 ): string {
   const artifacts = artifactsOf(id, out, plane)
   if (json) {
@@ -309,6 +371,7 @@ export function renderExploreOutput(
       ...(out.autoRefusedThenDone
         ? { autoRefusedThenDone: out.autoRefusedThenDone.map(autoRefusedThenDoneJson) }
         : {}),
+      ...(autoSettle.kind !== 'none' ? { autoSettle: autoSettleJson(id, autoSettle) } : {}),
       artifacts,
       prove: `kovo-run --prove <oracle> --mode <mode> --from ${id}`,
     }
@@ -319,6 +382,7 @@ export function renderExploreOutput(
     ...matrix.hits.map(h => renderMatrixHit(id, h)),
     ...(out.autoMatrix ?? []).flatMap(row => renderAutoMatrixRow(id, row)),
     ...(out.autoRefusedThenDone ?? []).map(renderAutoRefusedThenDoneRow),
+    ...renderAutoSettlePlan(id, autoSettle),
   ]
   const cleanup = (out.cleanupWarnings ?? []).map(renderCleanupWarningLine)
   return [...cleanup, table, ...hitLines, renderArtifactFooter(artifacts)].join('\n')

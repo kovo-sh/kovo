@@ -312,10 +312,10 @@ describe('round DevTools HAR 1.2 artifact', () => {
     const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
     const matrix = exploreMatrixHitsOf(out)
     assert.match(
-      renderExploreOutput('r3', out, plane, false, matrix),
+      renderExploreOutput('r3', out, plane, false, matrix, { kind: 'none' }),
       /har \/kovo-scratch\/rounds\/r3\/network\.har \(2 entries\)/,
     )
-    const doc = JSON.parse(renderExploreOutput('r3', out, plane, true, matrix)) as {
+    const doc = JSON.parse(renderExploreOutput('r3', out, plane, true, matrix, { kind: 'none' })) as {
       artifacts: { har: ExploreScriptOutcome['roundHar'] }
     }
     assert.deepEqual(doc.artifacts.har, out.roundHar)

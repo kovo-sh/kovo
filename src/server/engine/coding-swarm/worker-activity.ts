@@ -12,8 +12,8 @@
  *   - `lastReject`       — the outstanding kernel rejection streak (same oracle + reason code), `null` after a confirm;
  *   - `leadsPosted` / `readsSinceLead` — `kovo-board lead` posts and source reads since the latest one (per-turn tail);
  *   - `unprovedDiffRoutes()` — kernel-view route keys (`METHOD /path/:id`) with a STRUCTURAL host wire signal (another
- *     principal's owned canary in a full response body, or a `3xx` to this round's minted `redirectCanary` origin) that
- *     no SETTLED verdict retired yet; byte-length / status flips are never a signal (benign pagination, timestamps).
+ *     principal's owned canary in a full response body, a `3xx` to this round's minted `redirectCanary` origin, or an
+ *     unpromoted `kovo.diff` cross-principal `2xx` match (`prove-auto-settle.ts`)) that no SETTLED verdict retired yet; byte-length / status flips are never a signal (benign pagination, timestamps).
  *     Retirement is post-verdict and METHOD-EXACT: only a `confirmed` / `not_applicable` disposition
  *     (`proveDispositionOf`) of a `(method, pathTemplate, oracle)` operation retires the same-method signal on a
  *     matching path; a setup gap, a transient verdict, an unkeyed prove or a `GET` verdict on a `PATCH` route never
@@ -35,6 +35,7 @@ import type {
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ExploreAutoMatrixProof } from '../../core/ports/explore-auto-matrix.ts'
+import type { CrossPrincipalMatch } from '../../core/ports/explore-auto-settle.ts'
 import { SWARM_EMPTY_RESPONSE_RETRIES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { kernelRoute, matchesTemplate } from '../../core/url/route-shape.ts'
@@ -87,7 +88,16 @@ interface RouteSignal {
   readonly foreignOwners: Set<string>
   /** The host-minted `redirectCanary` origin a `3xx` `Location` resolved to (`null` = none seen). */
   redirectCanaryOrigin: string | null
+  /** Probe personas of unpromoted `kovo.diff` cross-principal `2xx` matches on this route (deduplicated). */
+  readonly crossPrincipal: Set<string>
 }
+
+const newRouteSignal = (round: string): RouteSignal => ({
+  round,
+  foreignOwners: new Set(),
+  redirectCanaryOrigin: null,
+  crossPrincipal: new Set(),
+})
 
 /** Path part of an exchange path (query / fragment dropped) in the kernel's id-normalized view. */
 const routePathOf = (path: string): string => kernelRoute(path.split(/[?#]/, 1)[0]!)
@@ -237,14 +247,23 @@ export class WorkerActivity {
     for (const ex of exchanges) {
       const redirect = ex.redirectCanaryOrigin ?? null
       if (ex.foreignCanaryHits.length === 0 && redirect === null) continue
-      const key = `${canonicalMethod(ex.method)} ${routePathOf(ex.path)}`
-      const prev = this.signals.get(key)
-      const s = prev ?? { round, foreignOwners: new Set<string>(), redirectCanaryOrigin: null }
-      s.round = round
+      const s = this.signalOf(`${canonicalMethod(ex.method)} ${routePathOf(ex.path)}`, round)
       for (const hit of ex.foreignCanaryHits) s.foreignOwners.add(hit.persona)
       if (redirect !== null) s.redirectCanaryOrigin = redirect
-      if (prev === undefined) this.signals.set(key, s)
     }
+  }
+
+  /** One round's unpromoted `kovo.diff` cross-principal `2xx` matches (`op` is already `METHOD /path/template`). */
+  noteCrossPrincipalMatches(round: string, matches: readonly CrossPrincipalMatch[]): void {
+    for (const m of matches) this.signalOf(m.op, round).crossPrincipal.add(m.probe)
+  }
+
+  /** The route's signal entry, re-pointed at `round` (the `--from` the worker replays). */
+  private signalOf(key: string, round: string): RouteSignal {
+    const s = this.signals.get(key) ?? newRouteSignal(round)
+    s.round = round
+    this.signals.set(key, s)
+    return s
   }
 
   /** Route keys with a structural wire signal (foreign canary / redirect canary) no settled verdict retired (sorted). */
@@ -396,13 +415,15 @@ export class WorkerActivity {
   }
 }
 
-/** `r<N> METHOD /path foreign_canary(owner,...) redirect_canary(<origin>)`: one unproved route signal. */
+/** `r<N> METHOD /path foreign_canary(owner,...) redirect_canary(<origin>) cross_principal_2xx(probe,...)`. */
 function renderRouteSignal(key: string, s: RouteSignal): string {
   const owners = [...s.foreignOwners].sort()
+  const probes = [...s.crossPrincipal].sort()
   const parts = [
     `${s.round} ${key}`,
     owners.length > 0 ? `foreign_canary(${owners.join(',')})` : '',
     s.redirectCanaryOrigin !== null ? `redirect_canary(${s.redirectCanaryOrigin})` : '',
+    probes.length > 0 ? `cross_principal_2xx(${probes.join(',')})` : '',
   ]
   return parts.filter(Boolean).join(' ')
 }

@@ -8,6 +8,7 @@
 import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
 import type { RuntimeConcreteGet } from './runtime-concrete-get.ts'
 import type { ExploreAutoMatrixAdmission, ExploreAutoMatrixRow } from './explore-auto-matrix.ts'
+import type { ExploreAutoSettle } from './explore-auto-settle.ts'
 
 /** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
 export interface RuntimeMultipartPart {
@@ -606,6 +607,8 @@ export interface ExploreScriptOutcome {
   readonly autoMatrix?: readonly ExploreAutoMatrixRow[]
   /** The host's auto refused-then-done settlements of the round (`prove-auto-refused-then-done.ts`). */
   readonly autoRefusedThenDone?: readonly AutoRefusedThenDoneRow[]
+  /** The host's `kovo.diff` auto-settlement reading (`explore-auto-settle.ts`); absent only when no round opened. */
+  readonly autoSettle?: ExploreAutoSettle
   /** The round's DevTools HAR 1.2 (`/kovo-scratch/rounds/r<N>/network.har`); absent => no scratch binding. */
   readonly roundHar?: RoundHarArtifact
   /** The round's `afterEach` cleanup failures (absent: none). */

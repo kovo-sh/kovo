@@ -36,7 +36,7 @@ function diffRound() {
   const bound: Record<string, string>[] = []
   let seq = 0
   const send = async (method: string, path: string): Promise<RecordedProveExchange> => {
-    const ex = { exchangeId: `ex${++seq}`, method, path } as unknown as RecordedProveExchange
+    const ex = { exchangeId: `ex${++seq}`, method, path, usedHandles: [] } as unknown as RecordedProveExchange
     log.push(`${method} ${path}`)
     recordScopedExchange(ex)
     return ex
@@ -48,6 +48,8 @@ function diffRound() {
     afterEach: (fn, args) => void (log.push('afterEach registered'), cleanups.push({ fn, args })),
     bind: slots => void bound.push({ ...slots }),
     view: recorded => ({ view: recorded.exchangeId }),
+    isOwnerCanary: () => false,
+    record: () => {},
   }
   return { diff: kovoDiffApi(deps), send, log, cleanups, bound }
 }
