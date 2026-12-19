@@ -20,6 +20,10 @@ import type { CredentialStanding } from '../credential-custody.ts'
 import type { SmallDomainTarget } from '../delta-witness.ts'
 import type { EntityOrigin } from '../evaluator-helpers.ts'
 import { mapTargetArms, targetLinkArms } from '../linked-existence.ts'
+import {
+  mapCalibratedArms,
+  type CalibratedSubmitterField,
+} from '../calibrated-submitter-custody.ts'
 import type { BoundaryDimension, NegControl, PersonaTenancy } from '../neg-control.ts'
 import type { EpochRestoreReading } from '../policy-toggle.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
@@ -138,11 +142,18 @@ type SmallDomainArm = 'create' | 'ownerBefore' | 'ownerAfter' | 'anonControl' | 
  */
 export type CitedSmallDomainTransition = Omit<
   SmallDomainTransitionEffect,
-  SmallDomainArm | 'stability' | 'write' | 'entityOrigin' | 'target'
+  SmallDomainArm | 'stability' | 'write' | 'entityOrigin' | 'target' | 'probeField'
 > & { readonly [K in SmallDomainArm]: ArmId } & {
   readonly stability: { readonly kind: 're_read'; readonly arm: ArmId }
   /** Track 3: a dependent-child existence cites its child, twin creates and twin read (`../linked-existence.ts`). */
   readonly target: SmallDomainTarget<ArmId>
+  /**
+   * Gap 2A W2 (Move 6): a calibrated action-button probe cites the owner's calibration arms. The sealer never names
+   * them, so the calibration's create and submission stay in the write group every quiet window vetoes.
+   */
+  readonly probeField:
+    | Exclude<SmallDomainTransitionEffect['probeField'], { readonly kind: 'calibrated_submitter' }>
+    | CalibratedSubmitterField<ArmId>
 }
 /** A premise handoff (already id-addressed; a seal-minted re-observation has no cited form). */
 export type CitedPremise = Extract<PremiseHandoff, { readonly kind: 'same_epoch_union' }>
@@ -506,6 +517,8 @@ export function smallDomainTransition(
   }
   const check = cite.arm(e.stability.arm)
   const target = mapTargetArms(e.target, id => cite.arm(id))
+  const f = e.probeField
+  const probeField = f.kind === 'calibrated_submitter' ? mapCalibratedArms(f, cite.arm) : f
   // The write group the windows and control freshness read: the request's floor plus every unnamed poisoning exchange.
   const sealedEffect = (named: ReadonlySet<string>): SmallDomainTransitionEffect => {
     const poison = ledger.filter(a => !named.has(a.fact.exchangeId) && poisons(p, a))
@@ -513,7 +526,15 @@ export function smallDomainTransition(
       ...new Set([...cite.ids(e.otherWrites), ...poison.map(a => a.fact.exchangeId)]),
     ]
     const stable = { kind: 're_read', arm: check } as const
-    return { ...e, ...arms, target, stability: stable, write: probe, otherWrites, entityOrigin }
+    const sealed = {
+      target,
+      probeField,
+      stability: stable,
+      write: probe,
+      otherWrites,
+      entityOrigin,
+    }
+    return { ...e, ...arms, ...sealed }
   }
   const linked = targetLinkArms(target)
   const cited = [probe, check, ...Object.values(arms), ...linked].map(a => a.fact.exchangeId)

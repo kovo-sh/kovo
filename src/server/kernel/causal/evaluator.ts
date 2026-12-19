@@ -76,6 +76,8 @@ import {
   type NegControlReject,
 } from './neg-control.ts'
 import { judgeLinkedExistence } from './linked-existence.ts'
+import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
+import { codecDocumentOf, ownerRead } from './sealed-owner-read.ts'
 import { verifyConfirmedPremise, type PremiseHandoff } from './premise-chain.ts'
 import { isUnsafeArm, postControlReReadMiss } from './principal-echo.ts'
 import {
@@ -95,7 +97,6 @@ import {
 import {
   assertNeverEffect,
   assertNeverEntitlement,
-  codecDocumentOf,
   controlArms,
   victimArm,
   controlQuietWrites,
@@ -103,7 +104,6 @@ import {
   effectArms,
   namesProbe,
   leafNamesProbe,
-  ownerRead,
   postOwnerReads,
   probeSubmission,
   ROUND_REQUEST,
@@ -730,10 +730,14 @@ function smallDomainStage(
   const submission = probeSubmission(probe)
   // Gap 2A W1: an HTML read binds the probe through its one form targeting the probe's line, before entity custody.
   const owner = [e.ownerBefore, ...reads].map(arm => ownerRead(p, arm))
+  // Move 6: a calibrated action-button probe binds its own declared form (`judgeCalibratedTransition`), never the field's.
+  const f = e.probeField
   const form =
-    e.target.kind === 'field'
-      ? htmlFormBindingMiss([...owner, after], e.target.fieldPath, submission)
-      : null
+    f.kind === 'calibrated_submitter'
+      ? calibrationCustodyMiss(p, { ...e, write: probe }, f)
+      : e.target.kind === 'field'
+        ? htmlFormBindingMiss([...owner, after], e.target.fieldPath, submission)
+        : null
   if (form !== null) return miss(form)
   const addressed = linked ? [] : [probe, e.ownerBefore, e.ownerAfter, ...reads]
   const { create, entityOrigin, entityPath, ownerBefore } = e
@@ -751,7 +755,7 @@ function smallDomainStage(
         owner[1] === undefined ? { kind: 'single_read' } : { kind: 're_read', read: owner[1] },
       ownerAfter: after,
       postReads: postOwnerReads(p, e.ownerAfter),
-      intent: probeIntent(p, probe, e.probeField),
+      intent: probeIntent(p, probe, e),
       submission,
     })
   if (!r.ok) return miss(r.reject)

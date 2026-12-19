@@ -22,7 +22,7 @@ import {
   type EntityHandle,
 } from '../entity-binding.ts'
 import type { ActorEntitlement, CausalEffect, CausalProofEvaluation } from '../evaluator.ts'
-import { codecDocumentOf } from '../evaluator-helpers.ts'
+import { codecDocumentOf } from '../sealed-owner-read.ts'
 import type { NegControl, PersonaTenancy } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import { visibilityDenialArms } from '../visibility-entitlement.ts'

@@ -36,8 +36,8 @@ import type {
   PersonaTenancy,
   SingleDimension,
 } from './neg-control.ts'
-import { probeBodyCodecOf } from './form-request-body.ts'
-import { decodeHtmlFormDocument } from './html-form-document.ts'
+import { calibratedArms, type CalibratedSubmitterField } from './calibrated-submitter-custody.ts'
+import { codecDocumentOf, ownerRead, sealedRequestBody } from './sealed-owner-read.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
 import type { PremiseHandoff } from './premise-chain.ts'
 import type { VisibilityDenial } from './visibility-denial.ts'
@@ -133,10 +133,14 @@ export interface SmallDomainTransitionEffect {
   /** The probe's served write (must be the claim's probe). */
   readonly write: CustodyArm
   readonly ownerAfter: CustodyArm
-  /** Where a body-bearing probe carries the intended value (`none`: the probe must carry no body). */
+  /**
+   * Where a body-bearing probe carries the intended value (`none`: the probe must carry no body), or (Gap 2A W2 Move 6)
+   * the owner's calibration of the action-button submitter it carries (`./calibrated-submitter-custody.ts`).
+   */
   readonly probeField:
     | { readonly kind: 'request_path'; readonly path: CodecPath }
     | { readonly kind: 'none' }
+    | CalibratedSubmitterField<CustodyArm>
   /** A credential-free control of the probe's own request (wire-denied). */
   readonly anonControl: CustodyArm
   /** A principal of another tenant than the actor and the owner, wire-denied the probe's own request. */
@@ -332,23 +336,6 @@ export function assertNeverEntitlement(e: never): never {
   throw new TypeError(`unknown actor entitlement ${JSON.stringify(e)}`)
 }
 
-/** The single sealed `content-type` of one plane (`''`: none sent; `null`: unobserved or repeated). */
-function sealedContentType(
-  p: FactEvidenceProjection,
-  arm: CustodyArm,
-  plane: 'request' | 'response',
-): string | null {
-  const values = p.view.wireHeaders(arm.ref, plane, 'content-type')
-  if ('kind' in values || values.length > 1) return null
-  const [only] = values
-  return only === undefined ? '' : p.view.read(only)
-}
-
-/**
- * The arm's complete raw-wire response as a positional codec document: its JSON tree, or (a single sealed `text/html`
- * content type and a non-JSON body) the page's named form controls (`./html-form-document.ts`, fail closed to
- * `html_document`). Anything else is `unobserved`.
- */
 /**
  * The victim entity's request custody: another principal's server-minted create, else (a `host_planted` origin only)
  * the host DB custody of the victim's planted row through the victim's own planted-row read
@@ -397,20 +384,6 @@ export function originEntityCustody(
       throw new TypeError(`unknown entity origin ${JSON.stringify(unreachable)}`)
     }
   }
-}
-
-export function codecDocumentOf(p: FactEvidenceProjection, arm: CustodyArm): CodecDocument {
-  const walked = p.view.walkPayload(arm.ref, 'response', '')
-  if (walked.kind === 'unwalked' && walked.fact.kind === 'contradicted')
-    return { kind: 'unobserved' }
-  if (p.view.envelope(arm.ref).kind !== 'complete') return { kind: 'unobserved' }
-  const json = p.view.responseJson(arm.ref)
-  if (!('kind' in json)) return { kind: 'json', root: p.view.read(json) }
-  const contentType = sealedContentType(p, arm, 'response')
-  const essence = contentType?.split(';')[0]?.trim().toLowerCase()
-  const text = p.view.rawBodyText(arm.ref, 'response')
-  if (essence !== 'text/html' || 'kind' in text) return { kind: 'unobserved' }
-  return decodeHtmlFormDocument(p.view.read(text))
 }
 
 /** The denied arms a control cites (a policy toggle quiets its own enforcement bracket through the probe). */
@@ -504,7 +477,9 @@ export function effectArms(effect: DimensionBoundedEffect): readonly CustodyArm[
       const check = e.stability.kind === 're_read' ? [e.stability.arm] : []
       const link = e.target.kind === 'existence' ? e.target.link : undefined
       const linked = link === undefined ? [] : [link.childCreate, ...Object.values(link.twin)]
+      const f = e.probeField
       return [
+        ...(f.kind === 'calibrated_submitter' ? calibratedArms(f) : []),
         e.create,
         e.ownerBefore,
         ...check,
@@ -578,21 +553,6 @@ export function leafNamesProbe(effect: SelfControlledCausalEffect, probe: Custod
 }
 
 /**
- * A sealed owner read: a served whole JSON document or decidable HTML form page (Gap 2A W1: its forms bind the probe
- * only through `./small-domain-diff.ts`), a wire-credited `404`, or neither (truncated, duplicate key, ...).
- */
-export function ownerRead(p: FactEvidenceProjection, arm: CustodyArm): SmallDomainOwnerRead {
-  const o = foldSealedOutcome(p.view, arm.ref)
-  if (o.kind === 'ok' && o.payload === 'substantive') {
-    const document = codecDocumentOf(p, arm)
-    return document.kind === 'json' || document.kind === 'html_form'
-      ? { kind: 'served', url: arm.fact.pathAndQuery, document }
-      : { kind: 'unsettled' }
-  }
-  return outcomeAdmits(o, 'not_found', 'credit') ? { kind: 'absent' } : { kind: 'unsettled' }
-}
-
-/**
  * Gap 2A W1: the probe's request line (origin, method, target, headers; its body binds only through `probeIntent`) and
  * its attested actor identity (`canonicalActor`; anonymous: none).
  */
@@ -645,23 +605,51 @@ export function decodedWrite(p: FactEvidenceProjection, probe: CustodyArm): bool
 /**
  * The probe's sealed request body as intent: absent / empty is bodyless; any other body binds a declared path, read
  * through the codec its single sealed `content-type` names (an unobserved, repeated or unreadable form media type
- * binds nothing).
+ * binds nothing), or (Gap 2A W2 Move 6) a form body judged against the owner's cited calibration cycle, whose
+ * principals are the sealed arms' attested actors (an anonymous arm attests none).
  */
 export function probeIntent(
   p: FactEvidenceProjection,
   probe: CustodyArm,
-  field: SmallDomainTransitionEffect['probeField'],
+  e: Pick<SmallDomainTransitionEffect, 'create' | 'probeField'>,
 ): SmallDomainProbeIntent {
-  const body = p.view.rawBodyText(probe.ref, 'request')
-  if ('kind' in body)
-    return body.suffix === 'envelope_absent' ? { kind: 'bodyless' } : { kind: 'body_unbound' }
-  const text = p.view.read(body)
-  if (text.length === 0) return { kind: 'bodyless' }
-  const contentType = sealedContentType(p, probe, 'request')
-  const codec = contentType === null ? null : probeBodyCodecOf(contentType)
-  return field.kind === 'none' || codec === null
-    ? { kind: 'body_unbound' }
-    : { kind: 'body_text', codec, text, path: field.path }
+  const [body, field] = [sealedRequestBody(p, probe), e.probeField]
+  if (body.kind === 'bodyless') return body
+  if (body.kind === 'unread' || body.codec === null || field.kind === 'none')
+    return { kind: 'body_unbound' }
+  const { codec, text } = body
+  if (field.kind === 'request_path') return { kind: 'body_text', codec, text, path: field.path }
+  const cal = field.calibration
+  const calBody = sealedRequestBody(p, cal.submission)
+  if (
+    codec.kind === 'json' ||
+    calBody.kind !== 'text' ||
+    !calBody.codec ||
+    calBody.codec.kind === 'json'
+  )
+    return { kind: 'body_unbound' }
+  const actor = ({ fact }: CustodyArm) => (fact.isAnonymous ? '' : (fact.canonicalActor ?? ''))
+  const { origin, method, pathAndQuery } = cal.submission.fact
+  return {
+    kind: 'calibrated_form_submitter',
+    body: { codec, text },
+    formKey: field.formKey,
+    submitterName: field.submitterName,
+    submitterValue: field.submitterValue,
+    calibration: {
+      principals: {
+        targetOwner: actor(e.create),
+        calibrationCreator: actor(cal.create),
+        calibrationSubmitter: actor(cal.submission),
+      },
+      createResponse: codecDocumentOf(p, cal.create),
+      before: ownerRead(p, cal.before),
+      submission: { origin, method: method.trim().toUpperCase(), pathAndQuery },
+      body: { codec: calBody.codec, text: calBody.text },
+      after: ownerRead(p, cal.after),
+    },
+    afterAgain: ownerRead(p, field.afterAgain),
+  }
 }
 
 /** The sealed readings `./role-entitlement.ts` judges, built on this projection (its structural port). */
