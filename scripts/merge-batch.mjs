@@ -614,6 +614,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   /** Failed gate: all failing tests red on base too -> MAIN_RED; blame unknown (base re-run errored) -> GATE_UNAVAILABLE
    *  (bounded retry, never branch blame); else blame/`split`. */
   async function settleFail(res, retries, split = soloFanout) {
+    if (!res.group.length) return // test()'s empty result (conflicts / setup fault / NOOP): no outcome, members settled
     const unavailable = res.outcome.kind === 'infra_fault'
     const red = unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
     if (red?.flaky.length) flaky.note(red.flaky)
@@ -678,7 +679,6 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   async function solve(group, retries, regate = null, split = soloFanout) {
     if (!group.length) return
     const res = await test(group, 'any', undefined, regate)
-    if (!res.group.length) return
     if (res.pass) return land(res, retries)
     return settleFail(res, retries, split)
   }
