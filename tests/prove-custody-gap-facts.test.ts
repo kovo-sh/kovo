@@ -32,7 +32,7 @@ function round(hops: readonly Hop[]): RecordedProveExchange[] {
         ...h,
         // A host-credentialed persona carries its broker credential fingerprint; anonymous carries none.
         credentialFingerprint: h.actorPersona === 'anonymous' ? null : `fp-${h.actorPersona}`,
-      }) as RecordedProveExchange,
+      }) as unknown as RecordedProveExchange,
   )
 }
 

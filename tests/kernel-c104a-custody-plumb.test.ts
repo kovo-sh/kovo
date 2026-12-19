@@ -219,7 +219,7 @@ describe('C104a W0-A2: broker wire-auth custody plumbing (Edge E1)', () => {
     assert.ok((counters.get(COUNTER) ?? 0) > 0)
   })
 
-  test('roundFactExchanges names each hop\'s broker-attested credential headers (names only)', () => {
+  test("roundFactExchanges names each hop's broker-attested credential headers (names only)", () => {
     const log = new HostFactLog()
     const custody = new BrokerWireAuthCustody()
     const res = {

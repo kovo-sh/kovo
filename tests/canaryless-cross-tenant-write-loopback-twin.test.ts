@@ -157,7 +157,12 @@ async function prove(
       const exchangeId = `k6-write-twin:x${++seq}`
       // As `broker-prove-hop.ts` records a hop: its broker wire-auth custody, persona-bound by the broker's provenance.
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
