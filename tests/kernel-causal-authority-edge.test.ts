@@ -61,7 +61,12 @@ const plane = (held: readonly string[] | null, readings: readonly string[] = [])
 const set = (vs: readonly string[] | null): ReadonlySet<string> | null =>
   vs === null ? null : new Set(vs)
 
-function stamp<T extends { readonly id: string }>(x: T, span: Span, epoch?: string, request?: Stamp['request']): T {
+function stamp<T extends { readonly id: string }>(
+  x: T,
+  span: Span,
+  epoch?: string,
+  request?: Stamp['request'],
+): T {
   STAMPS.set(x.id, { span, ...(epoch ? { epoch } : {}), ...(request ? { request } : {}) })
   return Object.freeze(x)
 }

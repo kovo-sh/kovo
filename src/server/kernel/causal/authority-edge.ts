@@ -378,7 +378,11 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   const probeRef = refOf(probe)
   const sameRequest = (r: AblationReplay): boolean => {
     const rRef = refOf(r)
-    return rRef !== null && probeRef !== null && !('kind' in view.bind(rRef, probeRef, ABLATION_AXES, { baseline: null }))
+    return (
+      rRef !== null &&
+      probeRef !== null &&
+      !('kind' in view.bind(rRef, probeRef, ABLATION_AXES, { baseline: null }))
+    )
   }
   const ablated = (w: AuthorityCandidate): boolean => {
     const custody = probe.custody
