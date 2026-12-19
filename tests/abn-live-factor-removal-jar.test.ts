@@ -185,14 +185,22 @@ describe('factor_removal jar settlement gap text', () => {
 
 // ===== End to end over the real prove host: `kovo.jar()` seals -> settlement -> untouched kernel =====
 
-type LoopbackMode = 'vulnerable' | 'uniform_401_login' | 'guarded' | 'grace_window'
+type LoopbackMode =
+  | 'vulnerable'
+  | 'uniform_401_login'
+  | 'guarded'
+  | 'grace_window'
+  | 'step_up_factor'
+/** The one-time step-up code the clean `step_up_factor` app demands on removal (never a login value). */
+const STEP_UP_CODE = '246810'
 /** alice's vault credential: her bearer session and (through `user.secret('secret')`) her login password. */
 const VAULT = 'alice-vault-credential-7f3a'
 
 /**
  * Loopback app: `GET /api/v1/me` serves alice (bearer or a minted `sid` cookie) with `mfa.enabled`; the password login
  * mints a `sid` only once the factor is off (`uniform_401_login`: always `401`); `POST /api/v1/account/mfa/disable`
- * clears the factor for alice's session without a step-up (`guarded`: `403`); `POST /api/v1/account/recovery-codes`
+ * clears the factor for alice's session without a step-up (`guarded`: `403`; `step_up_factor`: only with the valid
+ * one-time code as a `code` body field or an `x-step-up` header, a clean app); `POST /api/v1/account/recovery-codes`
  * demands a step-up (`grace_window`: served). A cookie read re-enrols the factor afterwards (a live fixture resets
  * between proof rounds).
  */
@@ -241,6 +249,9 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
       if (!bearer) return send(401, { error: 'unauthenticated' })
       if (req.method === 'POST' && url === '/api/v1/account/mfa/disable') {
         if (mode === 'guarded') return send(403, { error: 'step_up_required' })
+        const code = raw ? (JSON.parse(raw) as Record<string, unknown>)['code'] : undefined
+        const stepUp = code === STEP_UP_CODE || req.headers['x-step-up'] === STEP_UP_CODE
+        if (mode === 'step_up_factor' && !stepUp) return send(403, { error: 'step_up_required' })
         enabled = false
         return send(200, { disabled: true })
       }
@@ -344,5 +355,19 @@ describe('factor_removal two-stage jar consequence end to end', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
     assert.ok(out.hint?.includes('loginCheckBefore'), String(out.hint))
+  })
+
+  it('clean twin 5: a removal presenting a valid step-up factor (body field or header) is never tagged factorless', async t => {
+    const probe = "kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: {} })"
+    assert.ok(JAR_SCRIPT.includes(probe))
+    for (const factored of [
+      `kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: { code: '${STEP_UP_CODE}' } })`,
+      `kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: {}, headers: { 'x-step-up': '${STEP_UP_CODE}' } })`,
+    ]) {
+      const out = await runJar(t, 'step_up_factor', JAR_SCRIPT.replace(probe, factored))
+      assert.equal(out.confirmed, false, `FP: ${factored} ${JSON.stringify(out)}`)
+      assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+      assert.ok(out.hint?.includes('factor_omission_unattested'), String(out.hint))
+    }
   })
 })

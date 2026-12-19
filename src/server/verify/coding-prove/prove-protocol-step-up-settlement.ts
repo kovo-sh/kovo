@@ -24,7 +24,11 @@ import {
   stepUpBypassCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
-import { STEP_UP_FACTOR_TWIN_GAP, stepUpFactorTwinAttested } from '../inline/step-up-factor-twin.ts'
+import {
+  STEP_UP_FACTOR_OMISSION_GAP,
+  STEP_UP_FACTOR_TWIN_GAP,
+  stepUpFactorTwinAttested,
+} from '../inline/step-up-factor-twin.ts'
 import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
 import {
   sealAuthJarTransition,
@@ -285,6 +289,7 @@ function shapeFactorRemovalJar(
     transcript: state.exchanges.flatMap(ex => factOf(ex) ?? []),
     credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
   })
+  if (request === null) return custodyGap('factor_omission_unattested', STEP_UP_FACTOR_OMISSION_GAP)
   return { request, cited, vulnClass: 'auth_bypass' }
 }
 
