@@ -75,15 +75,24 @@ export async function settleHeaderContract(
       return rejectedSettlement(
         pathTemplate,
         'missing_redirect_canary',
-        'Mint an external redirect canary via kovo.mint("redirectCanary"), send a role:"variant" carrying the canary, ' +
-          'then a benign role:"control".',
+        'Mint an external redirect canary via kovo.mint("redirectCanary") and send a role:"variant" carrying it in a ' +
+          'query or form parameter; the host sends the benign "/" twin as the control.',
         'header_contract',
       )
     }
-    const control = firstRoleArm(state.exchanges, contracts, 'control')
     // The latest exchange under the variant's tag: a resend after an edge turn-away (503 + Retry-After) is the arm, and
     // the kernel admits the earlier copies only as byte-identical turned-away retries.
     const redirectVariant = variant && state.exchanges.findLast(e => e.roleTag === variant.roleTag)
+    let control = firstRoleArm(state.exchanges, contracts, 'control')
+    if (redirectVariant && !control) {
+      // No scripted benign control: the planner's `'/'` twin of the variant (the kernel judges it like a scripted one).
+      await armPlannedNegControls(core, state, {
+        family: 'open_redirect',
+        variant: redirectVariant,
+        canaryOrigin: canary,
+      })
+      control = firstRoleArm(state.exchanges, contracts, 'control')
+    }
     if (!redirectVariant || !control || redirectVariant.exchangeId === control.exchangeId) {
       // Plain Playwright script pages as the arms (Gap 2B Track 5A): judged with their `live_submit_nav` witness.
       const pages = settleOpenRedirectScriptPages(core, state, canary, e =>
@@ -104,8 +113,9 @@ export async function settleHeaderContract(
         rejectedSettlement(
           pathTemplate,
           'missing_header_contract_arms',
-          'open_redirect needs distinct role:"control" (benign) and role:"variant" (canary) exchanges on one path, ' +
-            `or a canary-entry script page then a benign same-path script page.${pages.hint}`,
+          'open_redirect needs a role:"variant" carrying the redirect canary in a query or form parameter (the host ' +
+            'sends its benign "/" twin as the control), or a canary-entry script page then a benign same-path ' +
+            `script page.${pages.hint}`,
           'header_contract',
         ),
         roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', slots),

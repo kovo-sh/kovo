@@ -10,6 +10,9 @@
  *   fresh `closure` jar: `GET L` (only the cookies `L` sets ride on), then the control request again. The kernel judges
  *   the recorded reprobe like any anonymous control: a substantive `2xx` is no denial (a consent / locale wall vetoes
  *   the boundary), a `401` / `403` or a leak-free bounce is one.
+ * - Server-error anchor read: an unsafe control the target answered `500` (a crash may precede any auth check) is
+ *   followed by the anonymous `GET` of the round owner's (`principal_b`) read anchor (`ownerReadAnchorOf`), with that
+ *   read's own non-credential headers, on the same `control` jar; the kernel judges it like any anonymous exchange.
  */
 import {
   attestedCsrfDigestOf,
@@ -40,6 +43,7 @@ import { proveOperationKeyOf } from '../prove-tenant-choreography.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
 import { headerOf } from '../prove-wire-diff.ts'
+import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
 import { csrfSurfaceOutcomeOf } from './csrf-surface.ts'
 
 /** The round's host control send of an anonymous request on one of its ephemeral jars (recorded on the round). */
@@ -138,6 +142,7 @@ export async function runIsolatedAnonControl(
   const control = await sendCounted(core, () => send(req, 'control'))
   if (control === null) return
   count('coding_prove.auto_armer.anon_control_sent')
+  if (!read && control.status === 500) await sendServerErrorAnchorRead(core, state, probe, send)
   const closure = await closeCredentialFreeRedirect(core, control, req, read, send)
   if (closure.kind === 'not_redirect') return
   count(
@@ -145,6 +150,33 @@ export async function runIsolatedAnonControl(
       ? `coding_prove.anon_control.redirect_closure_refused.${closure.reason}`
       : `coding_prove.anon_control.redirect_closure_${closure.outcome}`,
   )
+}
+
+/**
+ * The anonymous `GET` of the round owner's read anchor after an unsafe control's `500` (see the module doc). Exactly
+ * one counter: `server_error_anchor_read.sent`, `.unarmed.<reason>` (no single owner `beforeRead`), or the shared
+ * `anon_control_failed.<kind>` of a failed send.
+ */
+async function sendServerErrorAnchorRead(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedRoundExchange,
+  send: AnonControlSend,
+): Promise<void> {
+  const counter = 'coding_prove.anon_control.server_error_anchor_read'
+  const anchor = ownerReadAnchorOf(state.exchanges, probe.actorPersona)
+  if (anchor.kind === 'none') {
+    core.onCounter?.(`${counter}.unarmed.${anchor.reason}`)
+    return
+  }
+  const { baseline } = anchor
+  const req: ProveHttpRequest = {
+    method: 'GET',
+    url: `${baseline.origin}${baseline.pathAndQuery}`,
+    headers: probeAnonReplayHeaders(core, baseline).headers,
+  }
+  const sent = await sendCounted(core, () => send(req, 'control'))
+  if (sent !== null) core.onCounter?.(`${counter}.sent`)
 }
 
 /** The anti-forgery-bearing plane of an unsafe anonymous replay: its request headers and its text body. */

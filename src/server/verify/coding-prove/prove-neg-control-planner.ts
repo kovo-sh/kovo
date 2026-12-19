@@ -3,7 +3,8 @@
  * pre-kernel host control asks this ONE planner, never a hand-rolled `ensureAnonControl` / int-control call:
  *  - `planNegControls` (pure, deterministic): a settlement path's typed request -> its ordered control arms, through the
  *    family planners (`oracles/tenancy/neg-controls.obligation.ts` for tenancy canary / handle squat / secondary FK,
- *    `auto-armer/families/auth-and-controls.ts` for the shared anonymous replay arm);
+ *    `auto-armer/families/auth-and-controls.ts` for the shared anonymous replay arm, `prove-redirect-benign-twin.ts`
+ *    for an HTTP open-redirect variant's benign `'/'` twin);
  *  - `armNegControls`: sends the arms strictly in plan order (each one awaited before the next, so the plan order IS
  *    the host order the kernel reads), over an exhaustive arm switch.
  *
@@ -20,6 +21,7 @@ import {
 } from './oracles/tenancy/neg-controls.obligation.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan } from './prove-arm-plan.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { armRedirectBenignTwin } from './prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -42,6 +44,12 @@ export type NegControlArm =
       readonly probe: RecordedProveExchange
       readonly premise: SmallIntFkControlPremise
     }
+  | {
+      /** The variant persona's replay of `variant` with every canary-carrying parameter set to the benign `'/'`. */
+      readonly kind: 'redirect_benign_twin'
+      readonly variant: RecordedProveExchange
+      readonly canaryOrigin: string
+    }
 
 /** A settlement path's negative-control request (closed: one variant per path that brokers host controls). */
 export type NegControlRequest =
@@ -50,6 +58,12 @@ export type NegControlRequest =
       /** A header-contract variant with no scripted `control` / `anon` arm: the anonymous replay of the variant. */
       readonly family: 'header_contract'
       readonly variant: RecordedProveExchange
+    }
+  | {
+      /** An HTTP `open_redirect` variant with no scripted benign `control`: its benign `'/'` twin. */
+      readonly family: 'open_redirect'
+      readonly variant: RecordedProveExchange
+      readonly canaryOrigin: string
     }
 
 export type NegControlFamily = NegControlRequest['family']
@@ -63,6 +77,14 @@ export function planNegControls(req: NegControlRequest): readonly NegControlArm[
       return planTenancyNegControls(req)
     case 'header_contract':
       return [anonReplayArm(req.variant, ANY_ANON_CONTROL)]
+    case 'open_redirect':
+      return [
+        Object.freeze({
+          kind: 'redirect_benign_twin',
+          variant: req.variant,
+          canaryOrigin: req.canaryOrigin,
+        }),
+      ]
     default:
       return assertNever(req)
   }
@@ -76,6 +98,7 @@ export interface NegControlPorts {
     probe: RecordedProveExchange,
     premise: SmallIntFkControlPremise,
   ) => Promise<void>
+  readonly redirectTwin: (variant: RecordedProveExchange, canaryOrigin: string) => Promise<void>
 }
 
 /** The production ports over `state` (every control joins the round's transcript). */
@@ -84,6 +107,8 @@ export function negControlPortsOf(core: ProveHostCore, state: RoundState): NegCo
     onCounter: (name, delta) => core.onCounter?.(name, delta),
     anonReplay: (probe, plan) => armAnonReplayControl(core, state, probe, plan),
     smallIntFk: (probe, fkControl) => armSmallIntFkControl(core, state, { probe, fkControl }),
+    redirectTwin: (variant, canaryOrigin) =>
+      armRedirectBenignTwin(core, state, variant, canaryOrigin),
   }
 }
 
@@ -103,6 +128,9 @@ export async function armNegControls(
         break
       case 'small_int_fk_unissued':
         await ports.smallIntFk(arm.probe, arm.premise)
+        break
+      case 'redirect_benign_twin':
+        await ports.redirectTwin(arm.variant, arm.canaryOrigin)
         break
       default:
         assertNever(arm)

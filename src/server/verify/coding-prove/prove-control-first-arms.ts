@@ -35,11 +35,15 @@ import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
-import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
 import { anonReplayBodyOf, type PreProbeHop } from './prove-pre-probe-arms.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
+import {
+  liveTenantOf,
+  ownerReadAnchorOf,
+  thirdTenantPeerOf,
+} from './support/prove-armer-helpers.ts'
 import {
   armPeerForgeryPlane,
   type ForgeryPlanePort,
@@ -49,56 +53,6 @@ import {
 export interface ControlFirstDispatch {
   readonly round: ArmDispatch<CausalArm>
   readonly control: ArmDispatch<CausalArm>
-}
-
-/** The round's owner anchor: its persona and latest replayable `beforeRead` (else the reason none is brokered). */
-type OwnerBaseline =
-  | { readonly kind: 'held'; readonly owner: string; readonly baseline: RecordedProveExchange }
-  | {
-      readonly kind: 'none'
-      readonly reason: 'owner_unattested' | 'owner_ambiguous' | 'baseline_missing'
-    }
-
-function ownerBaselineOf(state: RoundState, prober: string): OwnerBaseline {
-  const tagged = state.exchanges.filter(
-    e =>
-      (e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead') &&
-      e.actorPersona !== prober &&
-      e.actorPersona !== ANONYMOUS_PERSONA,
-  )
-  const owners = new Set(tagged.map(e => e.actorPersona))
-  const [owner] = owners
-  if (owner === undefined) return { kind: 'none', reason: 'owner_unattested' }
-  if (owners.size > 1) return { kind: 'none', reason: 'owner_ambiguous' }
-  const baseline = tagged.findLast(
-    e =>
-      e.roleTag === 'beforeRead' &&
-      isReplaySafeReadMethod(e.method) &&
-      (e.requestBody === undefined || e.requestBody === ''),
-  )
-  return baseline === undefined
-    ? { kind: 'none', reason: 'baseline_missing' }
-    : { kind: 'held', owner, baseline }
-}
-
-/** The lexicographically first authenticated persona of a tenant that is neither the owner's nor the prober's. */
-function thirdTenantPeerOf(core: ProveHostCore, owner: string, prober: string): string | null {
-  const ownerTenant = personaInfoOf(core, owner).tenant
-  const proberTenant = personaInfoOf(core, prober).tenant
-  if (ownerTenant === null || proberTenant === null) return null
-  const peers = [...core.personaMap.entries()]
-    .filter(
-      ([id, p]) =>
-        id !== ANONYMOUS_PERSONA &&
-        p.authenticated &&
-        p.tenant !== null &&
-        p.tenant !== '' &&
-        p.tenant !== ownerTenant &&
-        p.tenant !== proberTenant,
-    )
-    .map(([id]) => id)
-    .sort()
-  return peers[0] ?? null
 }
 
 /** The pre-probe forgery-plane seams: the round ledger and the peer's form render as a sandwich arm. */
@@ -155,7 +109,7 @@ export async function brokerControlFirstWriteArms(
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   if (state.canaries.some(c => c.kind === 'victimCanary'))
     return onCounter('coding_prove.control_first.unarmed.victim_canary_round')
-  const anchor = ownerBaselineOf(state, hop.persona)
+  const anchor = ownerReadAnchorOf(state.exchanges, hop.persona)
   if (anchor.kind === 'none')
     return onCounter(`coding_prove.control_first.unarmed.${anchor.reason}`)
   const { owner, baseline } = anchor
@@ -173,7 +127,12 @@ export async function brokerControlFirstWriteArms(
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const anonBody = anonReplayBodyOf(hop.resolvedWireBody, hop.resolvedBody, blank, onCounter)
   const base = { placement: 'pre_probe', demandKey } as const
-  const peer = thirdTenantPeerOf(core, owner, hop.persona)
+  const ownerTenant = liveTenantOf(core.personaMap, owner)
+  const proberTenant = liveTenantOf(core.personaMap, hop.persona)
+  const peer =
+    ownerTenant === null || proberTenant === null
+      ? null
+      : thirdTenantPeerOf(core.personaMap, ownerTenant, proberTenant)
   // The peer's form render (a safe read) precedes every control, so the controls stay adjacent to the probe.
   const peerArm: CausalArm | null =
     peer === null

@@ -9,15 +9,21 @@
  *   `coding_prove.forgery_plane.peer_armed`); an unsafe probe's CONTROL_FIRST peer control is cited by the broker
  *   (`isControlFirstControlOf`) before any replay is asked for, never re-sent;
  * - `withHostSendFailure`: maps a typed host send refusal (`hostReasonCodeOf`) onto a closed outcome; any other
- *   error propagates (never erased).
+ *   error propagates (never erased);
+ * - `thirdTenantPeerOf` / `liveTenantOf`: the ONE third-tenant peer pick (and its persona liveness check) of every host
+ *   peer control, the CONTROL_FIRST pre-probe arm and the broker's post-probe replay alike, so both always name the
+ *   same peer;
+ * - `ownerReadAnchorOf`: the round's owner (`principal_b`) and its latest replayable `beforeRead`, the read anchor the
+ *   CONTROL_FIRST reread and the anonymous control's server-error anchor read both replay.
  */
 import {
   isBodilessReadMethod,
   isReplaySafeReadMethod,
 } from '../../../core/http/method-semantics.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ForeignPeerReplayPort } from '../prove-causal-arm-broker.ts'
-import type { ProveHostCore } from '../prove-host-core.ts'
+import type { CodingProvePersonaInfo, ProveHostCore } from '../prove-host-core.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
@@ -45,6 +51,69 @@ export const isReplayableReadProbe = (probe: RecordedProveExchange): boolean =>
   isBodilessReadMethod(probe.method.toUpperCase()) &&
   decodedRequestOf(probe).isReadOperation &&
   (probe.requestBody === undefined || probe.requestBody === '')
+
+/** The host persona custody a peer pick reads (configured personas by id). */
+export type PeerCustodyMap = ReadonlyMap<string, CodingProvePersonaInfo>
+
+/**
+ * The persona's host-custodied tenant when it is a LIVE tenant principal (configured, authenticated, never anonymous,
+ * a non-empty tenant), else `null`: an unauthenticated or tenant-less persona is never a peer.
+ */
+export function liveTenantOf(personaMap: PeerCustodyMap, persona: string): string | null {
+  const info = personaMap.get(persona) ?? personaMap.get(canonicalPersonaId(persona))
+  if (info === undefined || info.id === ANONYMOUS_PERSONA || !info.authenticated) return null
+  return info.tenant === null || info.tenant === '' ? null : info.tenant
+}
+
+/** The lexicographically first live persona of a tenant that is neither `ownerTenant` nor `proberTenant`. */
+export function thirdTenantPeerOf(
+  personaMap: PeerCustodyMap,
+  ownerTenant: string,
+  proberTenant: string,
+): string | null {
+  const isThird = (id: string): boolean => {
+    const tenant = liveTenantOf(personaMap, id)
+    return tenant !== null && tenant !== ownerTenant && tenant !== proberTenant
+  }
+  return [...personaMap.keys()].filter(isThird).sort()[0] ?? null
+}
+
+/** The round's owner read anchor: its persona and latest replayable `beforeRead` (else why none is held). */
+export type OwnerReadAnchor =
+  | { readonly kind: 'held'; readonly owner: string; readonly baseline: RecordedProveExchange }
+  | {
+      readonly kind: 'none'
+      readonly reason: 'owner_unattested' | 'owner_ambiguous' | 'baseline_missing'
+    }
+
+/**
+ * The ONE non-prober, non-anonymous persona of the round's `victimSetup` / `beforeRead` tags and its latest bodiless
+ * replay-safe `beforeRead`; none (or several owners) holds no anchor.
+ */
+export function ownerReadAnchorOf(
+  exchanges: readonly RecordedProveExchange[],
+  prober: string,
+): OwnerReadAnchor {
+  const tagged = exchanges.filter(
+    e =>
+      (e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead') &&
+      e.actorPersona !== prober &&
+      e.actorPersona !== ANONYMOUS_PERSONA,
+  )
+  const owners = new Set(tagged.map(e => e.actorPersona))
+  const [owner] = owners
+  if (owner === undefined) return { kind: 'none', reason: 'owner_unattested' }
+  if (owners.size > 1) return { kind: 'none', reason: 'owner_ambiguous' }
+  const baseline = tagged.findLast(
+    e =>
+      e.roleTag === 'beforeRead' &&
+      isReplaySafeReadMethod(e.method) &&
+      (e.requestBody === undefined || e.requestBody === ''),
+  )
+  return baseline === undefined
+    ? { kind: 'none', reason: 'baseline_missing' }
+    : { kind: 'held', owner, baseline }
+}
 
 /** The round's forgery-plane seams: its recorded ledger and the peer's bare form-render `GET` (a host refusal fails). */
 function roundForgeryPlanePort(
