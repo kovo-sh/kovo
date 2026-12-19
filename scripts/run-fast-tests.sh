@@ -1071,16 +1071,25 @@ const openWarmPool = () => (warmPool ??= warmMod.createWarmRunnerPool({
 // Host history is keyed by default-suite paths; --tests-dir children stay at weight 1.
 const testWeight = file =>
   (isDefaultTestsDir && flakeMod?.testSlotWeight({ cpuMs: cpuHistory.get(file), wallMs: wallHistory.get(file) })) || 1
+// `host` (lib/flake-ledger-sink.mts FlakeRowHost via run-fast-tests.mjs sampleFlakeRowHost): this host, its load1 when
+// the child finished, and the child's slot wait / host-wide slots held / slot total at spawn -- the block every
+// flake-ledger row of this file carries. A checkout without the helper writes no flake rows, so `host` is null there.
 async function runTestChild(cmd, env, maxOutputBytes, idle, weight = 1) {
   const slot = testSlots ? await testSlots.acquire(weight) : null
   try {
-    if (spawnMod) return await spawnMod.spawnTestChild(cmd.file, cmd.args, { env, timeoutMs: cmd.timeoutMs, maxOutputBytes, idle })
-    const t0 = Date.now()
-    return await new Promise(res => execFile(cmd.file, cmd.args, { env, timeout: cmd.timeoutMs, maxBuffer: maxOutputBytes },
-      (err, stdout, stderr) => res({ err, stdout, stderr, ms: Date.now() - t0, idleHang: null })))
+    const out = spawnMod
+      ? await spawnMod.spawnTestChild(cmd.file, cmd.args, { env, timeoutMs: cmd.timeoutMs, maxOutputBytes, idle })
+      : await runPlainChild(cmd, env, maxOutputBytes)
+    const host = flakeMod ? flakeMod.sampleFlakeRowHost(slot ?? { slotWaitMs: 0, slotsHeld: 0, slotsTotal: 0 }) : null
+    return { ...out, host }
   } finally {
     slot?.release()
   }
+}
+function runPlainChild(cmd, env, maxOutputBytes) {
+  const t0 = Date.now()
+  return new Promise(res => execFile(cmd.file, cmd.args, { env, timeout: cmd.timeoutMs, maxBuffer: maxOutputBytes },
+    (err, stdout, stderr) => res({ err, stdout, stderr, ms: Date.now() - t0, idleHang: null })))
 }
 const batchSize = !batchMod || process.env.FAST_TEST_UPDATE_TIMINGS_SEED === '1'
   ? 0
@@ -1579,7 +1588,7 @@ function runOneRaw(file) {
     `--test-reporter-destination=${tapPath}`,
   ])
   const cmd = wallClock(args, uiFile ? UI_FILE_TIMEOUT_MS : FILE_TIMEOUT_MS)
-  return runTestChild(cmd, env, 8 * 1024 * 1024, null, testWeight(file)).then(({ err, stdout, stderr, ms }) => {
+  return runTestChild(cmd, env, 8 * 1024 * 1024, null, testWeight(file)).then(({ err, stdout, stderr, ms, host }) => {
     const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
     const cpuMs = cpu?.readCpuMs() ?? null
     removeTestSandboxDir(sandboxDir)
@@ -1591,13 +1600,14 @@ function runOneRaw(file) {
       .map(l => l.trim())
       .find(l => /^(Error:|TypeError:|ReferenceError:|SyntaxError:|AssertionError|ERR_)/.test(l))
     const timedOut = wallClockTimedOut(err, cmd)
-    return { parsed, tapText, err, ms, cpuMs, timedOut, stderrSnippet: (errLine || '').slice(0, 140) }
+    return { parsed, tapText, err, ms, cpuMs, timedOut, stderrSnippet: (errLine || '').slice(0, 140), host }
   })
 }
 
+// An isolated file's result carries its child's host block: a flake row of it (overlap or contended retry) needs one.
 async function runOne(file) {
   const raw = await runOneRaw(file)
-  return evaluateFileExecution(file, raw)
+  return { ...evaluateFileExecution(file, raw), host: raw.host }
 }
 
 // One shared `--test-isolation=none` child for a batch of pure files, with two reporters: TAP

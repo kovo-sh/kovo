@@ -25,7 +25,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createLiveSlotGovernor, hostCpuProbe } from './lib/dynamic-test-slots.mts'
 import { acquirePidLock, pidAlive, readPidLockHolder, releasePidLock } from './lib/pid-claim.mts'
-import { writeFlakeRows } from './lib/flake-ledger-sink.mts'
+import { readFlakeRowHost, writeFlakeRows } from './lib/flake-ledger-sink.mts'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -154,7 +154,12 @@ export async function runIsolatedFlakeRetries(
 
 /** The one flake-ledger path / sink resolver (lib/flake-ledger-sink.mts): `$KOVO_FLAKE_LEDGER`, else
  * `<merge-train queue dir>/flake-ledger.jsonl`; a sharded-gate shard child writes its rows into its gate log. */
-export { FLAKE_LEDGER_FILE, flakeLedgerPath, flakeLedgerSink } from './lib/flake-ledger-sink.mts'
+export {
+  FLAKE_LEDGER_FILE,
+  flakeLedgerPath,
+  flakeLedgerSink,
+  sampleFlakeRowHost,
+} from './lib/flake-ledger-sink.mts'
 
 /** Commit under test: `git rev-parse HEAD`, else `GITHUB_SHA`, else `'unknown'`. */
 export function resolveHeadSha({ root = REPO_ROOT, env = process.env, exec = spawnSync } = {}) {
@@ -181,7 +186,11 @@ export function isTimeoutFlakeRow(row) {
   )
 }
 
-/** Structured `{ ts, sha, file, reason }` ledger rows for isolated-retry passes. Pure. */
+/**
+ * Structured `{ ts, sha, file, reason, host }` ledger rows for isolated-retry passes; `host` is the failing first
+ * run's block (`f.first.host`, runTestChild's lib/flake-ledger-sink.mts `sampleFlakeRowHost`). A first run without
+ * one throws (the block is required). Pure.
+ */
 export function flakeLedgerEntries(flaky, { sha, now = () => new Date() } = {}) {
   const ts = now().toISOString()
   return (Array.isArray(flaky) ? flaky : []).map(f => ({
@@ -194,7 +203,15 @@ export function flakeLedgerEntries(flaky, { sha, now = () => new Date() } = {}) 
         .trim()}`,
       240,
     ),
+    host: firstRunHost(f),
   }))
+}
+
+function firstRunHost(f) {
+  const host = readFlakeRowHost(f?.first)
+  if (host === null)
+    throw new Error(`flake row for ${normFile(f?.file)}: first run carries no host block`)
+  return host
 }
 
 /**
@@ -299,7 +316,8 @@ function watchSlotDir(dir, onChange, onError) {
 /**
  * Host-wide weighted test-child slot pool over `slots` pid-claim files (`slot-<i>`, scripts/lib/pid-claim.mts) in
  * `dir`. A claim is held by this process's pid, so a crashed runner's slots are reclaimed by the next waiter
- * (dead-pid liveness). `acquire(weight)` resolves `{ index, indices, weight, release }` once `weight` slots
+ * (dead-pid liveness). `acquire(weight)` resolves `{ index, indices, weight, slotWaitMs, slotsHeld, slotsTotal, release }`
+ * (`slotsHeld`: slot files of every runner present right after the claim) once `weight` slots
  * (clamped to `1..slots`, so a heavy child always fits an idle pool) are claimed all-or-none: a partial claim is
  * rolled back, so a waiter never holds slots (no hold-and-wait, no deadlock). In-process waiters are served FIFO
  * (head-of-line), so a heavy child is never starved by lighter ones queued behind it. Across processes the same
@@ -412,12 +430,16 @@ export function createTestSlotPool({
       if (!ok) for (const i of got) releaseIndex(i)
     }
   }
-  const lease = (indices, weight) => {
+  const slotFilesPresent = () => readdirSync(dir).filter(n => SLOT_FILE_RE.test(n)).length
+  const lease = (indices, weight, slotWaitMs) => {
     let live = true
     return {
       index: indices[0],
       indices,
       weight,
+      slotWaitMs,
+      slotsHeld: slotFilesPresent(),
+      slotsTotal: slots,
       release: () => {
         if (!live) return 0
         live = false
@@ -453,7 +475,7 @@ export function createTestSlotPool({
           stats.waitedMs += waitedMs
           stats.maxWaitMs = Math.max(stats.maxWaitMs, waitedMs)
         }
-        return lease(indices, w)
+        return lease(indices, w, waitedMs)
       } finally {
         queue.splice(queue.indexOf(ticket), 1)
         if (queue.length === 0) {

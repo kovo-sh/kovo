@@ -31,7 +31,10 @@ const flakeWriter = (await import(
   pathToFileURL(join(ROOT, 'scripts', 'run-fast-tests.mjs')).href
 )) as {
   flakeLedgerPath(env: NodeJS.ProcessEnv): string
-  flakeLedgerEntries(flaky: { file: string; reason: string }[], o: { sha: string }): unknown[]
+  flakeLedgerEntries(
+    flaky: { file: string; reason: string; first: { host: object } }[],
+    o: { sha: string },
+  ): unknown[]
   appendFlakeLedger(
     entries: unknown[],
     o: { sink: { kind: 'file'; path: string } },
@@ -137,7 +140,15 @@ async function runCase(t: TestContext, c: Case): Promise<void> {
   )
   for (const sha of ['a'.repeat(40), 'b'.repeat(40)]) {
     const rows = flakeWriter.flakeLedgerEntries(
-      [{ file: FLAKY_FILE, reason: 'timed out after 30000ms' }],
+      [
+        {
+          file: FLAKY_FILE,
+          reason: 'timed out after 30000ms',
+          first: {
+            host: { name: 'h1', cores: 8, load1: 7.5, slotWaitMs: 0, slotsHeld: 6, slotsTotal: 6 },
+          },
+        },
+      ],
       { sha },
     )
     assert.deepEqual(
