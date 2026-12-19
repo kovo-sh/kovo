@@ -244,6 +244,12 @@ function attestedShareFlags(
   return (key, value) => value !== null && pairs.has(sharePair(key, value))
 }
 
+/** `build`'s predicate, built on its first call only (most graph verdicts never read a share flag). */
+function lazyShareFlags(build: () => ShareFlagPredicate): ShareFlagPredicate {
+  let built: ShareFlagPredicate | null = null
+  return (key, value) => (built ??= build())(key, value)
+}
+
 /** The graph's refutation of the legacy-bound node `victimId` minted at `c.mintedFactKey`, or `null` (never a credit). */
 function graphRefutation(
   graph: EvidenceFactGraph,
@@ -275,10 +281,9 @@ function graphRefutation(
     return null
   const pool = [...c.pending, ...(input.transcript ?? [])]
   const hostIds = factIdsByHostId(pool)
-  const headerNames = new Map<BindingExchange['ref'], readonly string[]>()
-  for (const f of graph.exchanges) {
-    const r = view.ref(f.exchangeId)
-    if (!('kind' in r)) headerNames.set(r, Object.keys(f.responseHeaders))
+  const headerNamesOf = (r: BindingExchange['ref']): readonly string[] | undefined => {
+    const f = graph.exchanges.find(x => view.ref(x.exchangeId) === r)
+    return f === undefined ? undefined : Object.keys(f.responseHeaders)
   }
   const leg = selectBoundObjectLeg({
     view,
@@ -297,7 +302,7 @@ function graphRefutation(
       const fact = hostIds.get(id)
       return fact === undefined || fact === null ? null : refOf(fact)
     },
-    responseHeaderValues: x => sealedHeaderValues(view, x.ref, headerNames.get(x.ref)),
+    responseHeaderValues: x => sealedHeaderValues(view, x.ref, headerNamesOf(x.ref)),
   })
   // The graph replays the legacy-bound node only: a selection of another object (a promoted container the legacy chain
   // did not bind) or a veto leaves the node at its legacy mint with no claims; the refuting code precedes every claim.
@@ -322,7 +327,7 @@ function graphRefutation(
     effect,
     // Refutation polarity only: a share flag can never turn a graph rejection into a refutation (the refuting code is
     // decided before the share veto runs).
-    isShareFlag: attestedShareFlags(pool, id => rowOf(refOf(id))),
+    isShareFlag: lazyShareFlags(() => attestedShareFlags(pool, id => rowOf(refOf(id)))),
   })
   return verdict.kind === 'rejected' && GRAPH_REFUTES.has(verdict.code)
     ? { kind: 'refuted', code: verdict.code, detail: `object-binding graph: ${verdict.detail}` }

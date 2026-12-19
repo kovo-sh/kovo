@@ -317,11 +317,15 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
     }
   }
   const named = namedContainers(c)
-  const listed = probeListsCanary(c)
-  const candidates = [...named].flatMap(v => {
-    const hit = listed ? null : containerCandidate(c, v, named)
-    return hit === null ? [] : [hit]
+  const addressed = [...named].flatMap(v => {
+    const key = v === c.node ? null : objectBindingKey(victimPrivateObjectHandle(v))
+    const at = key === null || key === c.node ? null : resolveScopedAddress(c.probe.request, key, [])
+    return key !== null && at?.kind === 'scoped' ? [{ v, key, at }] : []
   })
+  const candidates =
+    addressed.length === 0 || probeListsCanary(c)
+      ? []
+      : addressed.flatMap(a => containerCandidate(c, a, named) ?? [])
   if (candidates.length === 0)
     return listedRead(c, named)
       ? {
@@ -378,7 +382,8 @@ function probeListsCanary(c: ObjectBindingLegsCase): boolean {
 }
 
 /**
- * The probe-addressed container `v` (a folded leg-named value, never the node) and its leg, from one of three arms:
+ * The probe-addressed container `v` (a folded leg-named value, never the node; `key` its binding key, `at` the probe's
+ * address of it) and its leg, from one of three arms:
  *   1. read-addressed (legacy nested-entity ancestor bound by the read anchor): an owner 2xx replay-safe read in `shows`,
  *      surely before the probe, addresses `v` as one slot and its own response holds the canary under a record holding
  *      `v` (`shown_record`, at the node's own mint);
@@ -389,22 +394,18 @@ function probeListsCanary(c: ObjectBindingLegsCase): boolean {
  */
 function containerCandidate(
   c: ObjectBindingLegsCase,
-  v: string,
+  { v, key, at }: { readonly v: string; readonly key: AttestedObjectId; readonly at: ScopedAddress },
   named: ReadonlySet<string>,
 ): ContainerCandidate | null {
-  const key = v === c.node ? null : objectBindingKey(victimPrivateObjectHandle(v))
-  if (key === null || key === c.node) return null
-  const at = resolveScopedAddress(c.probe.request, key, [])
-  if (at.kind !== 'scoped') return null
   const shown = { key, leg: 'shown_record', mint: c.nodeMint, address: at.target } as const
   if (readAddressed(c, v, key)) return shown
   const mint = ownerMintOf(c, v)
   if (mint === null) return null
   if (c.nodeMint !== null && mint.ref === c.nodeMint.ref)
     return isOwnerWrite(c, mint) &&
-      soleSameResponseMint(c, named, mint) &&
+      otherCollection(at, mint) &&
       coResidesWithNode(c, v, mint) &&
-      otherCollection(at, mint)
+      soleSameResponseMint(c, named, mint)
       ? shown
       : null
   return mintedEarlier(c, mint) && roundParentSound(c, v, mint, at)
