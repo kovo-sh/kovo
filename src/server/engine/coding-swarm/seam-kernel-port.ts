@@ -53,7 +53,6 @@ import {
   createCodingProveHost,
   resolveOracleRoute,
   type CodingProvePersonaInfo,
-  type CodingProveWsSend,
 } from '../../verify/coding-prove/index.ts'
 import {
   AUTO_MATRIX_NO_WIRE_LEAK,
@@ -69,24 +68,11 @@ import {
 import { settleSingleHopProve } from '../../verify/coding-prove/prove-single-hop.ts'
 import { seamCredentialVaultPort } from './seam-credential-vault.ts'
 import { personaPrivilegeLookup } from '../../verify/coding-prove/prove-persona-privilege.ts'
-import {
-  bindRecordedEvidence,
-  createProveHostKernel,
-  type ProveSessionEnd,
-} from '../../verify/coding-prove/prove-host-ports.ts'
+import { bindRecordedEvidence, createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
-import type {
-  ProveBrowserBinding,
-  ProveOriginQuiescePort,
-  ProveWebsocketPort,
-} from '../../verify/coding-prove/prove-host-core.ts'
-import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { ProveFsSentinelPort } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold } from '../live-egress.ts'
-import type { ProveRedeemedTokenPort } from '../../verify/coding-prove/prove-redeemed-token-custody.ts'
-import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
-import { roundEphemeralJarSessionKeys } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
 import { KIS_RUN_STORAGE_CEILING_BYTES } from '../../run-safety-budgets.ts'
 import {
   createRoleWitnessPort,
@@ -102,13 +88,10 @@ import {
 } from './seam-host-receipt.ts'
 import { assertNever, horizonEngineBounds, resolveRunTimeHorizon } from './seam-contracts.ts'
 import { publishHostConfirmedProof, type HostReceiptRef } from './shared-plane-receipts.ts'
-import {
-  createRoundLeaseAttribution,
-  roundCancelOf,
-  roundHopAdmission,
-  type RoundLeaseAttribution as RoundLeases,
-  workerAssignmentIdOf,
-} from './seam-worker-identity.ts'
+import { roundCancelOf } from './seam-worker-identity.ts'
+import { createSeamRoundCustody } from './seam-round-custody.ts'
+
+export { createSeamRoundCustody, type SeamRoundCustody } from './seam-round-custody.ts'
 
 /**
  * Where the run's `kovo.mint('fsSentinel')` plants: `mounted_lab` hands the containerized target's lab mount port
@@ -226,154 +209,6 @@ function persistSourceLead(st: SeamKernelState, lead: RuntimeSourceLead): void {
         error,
       },
     )
-  }
-}
-
-/**
- * A proof round's broker custody: the lease-forwarding prove send, `kovo.ws` port and `kovo.browser` binding, the
- * round-end jar disposal, the quiesce port.
- */
-export interface SeamRoundCustody {
-  readonly send: SeamProveSend
-  readonly sendWebsocket: ProveWebsocketPort
-  readonly browser: ProveBrowserBinding
-  readonly endSession: ProveSessionEnd
-  /** `credential_redemption` redeemed-bearer registration on the run broker, scoped to the round's broker handle. */
-  readonly redeemedTokens: ProveRedeemedTokenPort
-  readonly originQuiesce: ProveOriginQuiescePort
-  /** Bridge close: count the run barrier's distinct worker buckets (`broker.quiesce.distinct_worker_buckets`). */
-  readonly reportQuiesceTelemetry: () => void
-}
-
-/** The seam's `kovo.ws` port: every conversation enters on its round admission ({@link roundHopAdmission}). */
-function seamWebsocketPort(st: SeamKernelState, leases: RoundLeases | null): ProveWebsocketPort {
-  const ws = st.seam.v9WebSocketTransport ?? null
-  if (!ws) return { kind: 'unavailable', reason: 'seam_websocket_transport_absent' }
-  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId) =>
-    ws(persona, req, roundHopAdmission(quiesce, leases, 'kovo.ws'), exchangeId)
-  return { kind: 'bound', send }
-}
-
-/**
- * The seam's `kovo.browser` binding: each round opens the run's ONE broker-proxied `ScopedBrowser` on its own quiesce
- * admission, so a page subrequest to an origin the round holds re-enters the round's lease ({@link roundHopAdmission})
- * instead of parking behind it until the visit aborts.
- */
-function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): ProveBrowserBinding {
-  const browser = st.seam.browser
-  if (!browser) return { kind: 'unavailable', reason: 'seam_browser_absent' }
-  const crossOriginRead = st.seam.v9CrossOriginRead ?? null
-  return {
-    kind: 'bound',
-    forRound: quiesceOf =>
-      withBrowserQuiesce(browser, async origin =>
-        roundHopAdmission(await quiesceOf(origin), leases, 'kovo.browser'),
-      ),
-    // The CORS browser witness: the run browser's Mode 2 cross-site read, seeding only the read persona's own cookies.
-    crossOriginRead: crossOriginRead
-      ? { kind: 'bound', read: crossOriginRead }
-      : { kind: 'unavailable', reason: 'seam_cross_origin_read_absent' },
-    // `kovo.crossSite(routes?)`: the run browser's Mode 2 virtual cross-site origin opener.
-    crossSite: st.seam.v9CrossSiteOrigin
-      ? { kind: 'bound', open: st.seam.v9CrossSiteOrigin }
-      : { kind: 'unavailable', reason: 'seam_cross_site_absent' },
-  }
-}
-
-/**
- * Round custody over the run broker (`seam.v9ProveRoundBroker`). The prove host acquires each round's
- * `EXCLUSIVE_PROVE` lease per origin through `originQuiesce` (as the port's barrier worker); a hop carrying the round's
- * `leaseToken` forwards it as the broker hold, so the round never waits on itself. `endSession` releases the round's
- * session jar. Explore hops carry no token and hold nothing. A seam without the port is counted, never a silent hold.
- */
-export function createSeamRoundCustody(
-  st: SeamKernelState,
-  proveSend: SeamProveSend,
-): SeamRoundCustody {
-  const port = st.seam.v9ProveRoundBroker ?? null
-  if (!port) {
-    st.bump('kernel.round_custody_unbound')
-    return {
-      send: proveSend,
-      sendWebsocket: seamWebsocketPort(st, null),
-      browser: seamBrowserBinding(st, null),
-      endSession: () => st.bump('kernel.round_session_unreleased'),
-      redeemedTokens: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
-      originQuiesce: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
-      reportQuiesceTelemetry: () => undefined,
-    }
-  }
-  const { workerId, broker } = port
-  // C93 M1: each round lease opens under its caller's worker-scoped assignment; its hops re-enter it as that worker.
-  const leases = createRoundLeaseAttribution(workerId, name => st.bump(name))
-  const send: SeamProveSend = (persona, req, signal, custody) =>
-    proveSend(
-      persona,
-      req,
-      signal,
-      custody,
-      req.leaseToken !== undefined ? leases.holdOf(req.leaseToken) : undefined,
-    )
-  const originQuiesce: ProveOriginQuiescePort = {
-    kind: 'bound',
-    acquire: (origin, signal, hold, caller) =>
-      leases.acquire(caller, assignmentId =>
-        broker.acquireQuiesceHold({ runId: st.runId, assignmentId, origin }, signal, hold),
-      ),
-    snapshot: leaseToken => broker.snapshotQuiesceLease(st.runId, leaseToken),
-    release: leaseToken => {
-      leases.forget(leaseToken)
-      try {
-        return broker.releaseQuiesceLease(st.runId, leaseToken)
-      } catch (err) {
-        // A torn-down run disposed its barrier (and the lease with it): reported here, counted by the prove host.
-        const error = err instanceof Error ? err.message : String(err)
-        st.seam.storage.event(
-          st.runId,
-          'kernel.round_lease_release_failed',
-          'Round lease not released',
-          {
-            error,
-          },
-        )
-        throw err
-      }
-    },
-    holdDeadline: leaseToken => broker.quiesceHoldDeadline(st.runId, leaseToken),
-    // The same mint `kovo.http` (live-egress) and `user.loginAs` (credential vault) key the round jar under.
-    assignmentOf: caller => workerAssignmentIdOf(workerId, caller),
-  }
-  const endSession: ProveSessionEnd = session => {
-    const jars = broker.releaseRoundSessionJar(st.runId, roundSessionBrokerHandle(session))
-    st.bump('kernel.round_session_jars_released', jars)
-    // C105 W0: the round's ephemeral anonymous control / closure jars die with it (never outlive its leases).
-    for (const key of roundEphemeralJarSessionKeys(session)) {
-      const n = broker.releaseRoundSessionJar(st.runId, roundSessionBrokerHandle(key))
-      if (n > 0) st.bump('broker.control_jar_disposed', n)
-    }
-  }
-  const redeemedTokens: ProveRedeemedTokenPort = {
-    kind: 'bound',
-    register: (session, origin, digests) =>
-      broker.registerRedeemedTokenDigests(
-        { runId: st.runId, round: roundSessionBrokerHandle(session), origin },
-        digests,
-      ),
-  }
-  return {
-    send: Object.assign(
-      send,
-      (proveSend as { byteBodies?: true }).byteBodies ? { byteBodies: true as const } : {},
-    ),
-    sendWebsocket: seamWebsocketPort(st, leases),
-    browser: seamBrowserBinding(st, leases),
-    endSession,
-    redeemedTokens,
-    originQuiesce,
-    reportQuiesceTelemetry: () => {
-      const { distinctWorkerBuckets } = broker.quiesceTelemetry(st.runId)
-      st.bump('broker.quiesce.distinct_worker_buckets', distinctWorkerBuckets)
-    },
   }
 }
 
