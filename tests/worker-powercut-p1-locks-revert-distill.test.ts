@@ -1,10 +1,10 @@
 /**
  * Power-cut recovery P1: red-revert infra faults are transient with a bounded backoff (G8), PID ownership is
  * boot-safe across locks, claims and worker rows (G9), and Proof-GT distill writes are atomic and re-validated on
- * resume (G11). Real git repos, real child processes, the real CLI scripts, real `/proc` facts.
+ * resume (G11). Real git repos, real live / exited processes, the real CLI scripts, real `/proc` facts.
  */
 import assert from 'node:assert/strict'
-import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -46,12 +46,10 @@ function tmp(t: TestContext, tag: string): string {
   return dir
 }
 
-/** A live child process (killed after the test). */
-function liveChild(t: TestContext): ChildProcess & { pid: number } {
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-  t.after(() => child.kill('SIGKILL'))
-  assert.ok(child.pid)
-  return child as ChildProcess & { pid: number }
+/** A live process other than this one: the `node --test` runner that spawned this file (alive throughout). */
+function livePeer(): { readonly pid: number } {
+  assert.ok(process.ppid > 1)
+  return { pid: process.ppid }
 }
 
 /** A PID that is gone (a child that already exited). */
@@ -72,7 +70,11 @@ const BASE: RecordBase = {
 }
 
 test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdicts stay FAIL_CLOSED', () => {
-  const fail = { reason: 'inconclusive', detail: 'remote re-run @n1 node_lost', culprit: null } as const
+  const fail = {
+    reason: 'inconclusive',
+    detail: 'remote re-run @n1 node_lost',
+    culprit: null,
+  } as const
   const r1 = failedRecord(BASE, fail, false, null)
   assert.equal(r1.outcome, 'INFRA_RETRY')
   assert.ok(r1.outcome === 'INFRA_RETRY')
@@ -95,7 +97,10 @@ test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdict
   }
   assert.equal(prev.attempt, 22)
   assert.equal(prev.retryAt, '2026-01-01T00:30:00.000Z', 'backoff is bounded')
-  assert.match(redRevertStatusLine(prev) ?? '', /RED_REVERT_INFRA_RETRY reason=inconclusive attempt=22 /)
+  assert.match(
+    redRevertStatusLine(prev) ?? '',
+    /RED_REVERT_INFRA_RETRY reason=inconclusive attempt=22 /,
+  )
   // Another lock restarts the count; a stop signal stays INTERRUPTED; a real verdict stays FAIL_CLOSED.
   const other = failedRecord({ ...BASE, lockKey: 'k2' }, fail, false, prev)
   assert.ok(other.outcome === 'INFRA_RETRY' && other.attempt === 1)
@@ -202,54 +207,62 @@ test('G8: a node_lost probe during the bisect backs off and is re-attempted, nev
 // ── G9: boot-safe ownership ────────────────────────────────────────────────────────────────────────────────────
 
 test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', onLinux, t => {
-  const child = liveChild(t)
-  const id = bootIdentity(child.pid)
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
   assert.equal(id.host, hostname())
   assert.match(id.bootId ?? '', /^[0-9a-f-]{36}$/)
   assert.match(id.pidStart ?? '', /^\d+$/)
-  assert.equal(ownerAlive(child.pid, id), true)
-  assert.equal(ownerAlive(child.pid, null), true, 'a pre-boot-id record keeps the PID probe')
-  assert.equal(ownerAlive(child.pid, { ...id, bootId: 'old-boot' }), false, 'recorded on another boot')
-  assert.equal(ownerAlive(child.pid, { ...id, pidStart: '1' }), false, 'PID reused on this boot')
+  assert.equal(ownerAlive(peer.pid, id), true)
+  assert.equal(ownerAlive(peer.pid, null), true, 'a pre-boot-id record keeps the PID probe')
+  assert.equal(
+    ownerAlive(peer.pid, { ...id, bootId: 'old-boot' }),
+    false,
+    'recorded on another boot',
+  )
+  assert.equal(ownerAlive(peer.pid, { ...id, pidStart: '1' }), false, 'PID reused on this boot')
   assert.equal(ownerAlive(deadPid(), id), false)
   assert.equal(ownerAlive('42', id), false)
 })
 
-test('G9: merge-lock CLI reaps an owner whose live PID was recorded on another boot', onLinux, t => {
-  const dir = tmp(t, 'merge-lock')
-  const lockDir = join(dir, 'kovo-dispatch-merge.lock')
-  const child = liveChild(t)
-  const cli = (...args: string[]) =>
-    execFileSync(
-      process.execPath,
-      [join(ROOT, 'scripts', 'lib', 'kovo-dispatch-merge-lock.mjs'), ...args],
-      { encoding: 'utf8' },
-    ).trim()
-  const [state] = cli('acquire', lockDir, String(child.pid)).split(' ')
-  assert.equal(state, 'owned')
-  const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'))
-  assert.deepEqual(
-    { host: owner.host, bootId: owner.bootId, pidStart: owner.pidStart },
-    bootIdentity(child.pid),
-  )
-  assert.equal(cli('acquire', lockDir, String(process.pid)), `local ${child.pid}`, 'live owner')
-  // Power cut: the record names the previous boot, while PID child.pid now runs something unrelated.
-  writeFileSync(join(lockDir, 'owner.json'), JSON.stringify({ ...owner, bootId: 'old-boot' }))
-  const [reaped, , reapedPid] = cli('acquire', lockDir, String(process.pid)).split(' ')
-  assert.equal(reaped, 'owned')
-  assert.equal(reapedPid, String(child.pid))
-})
+test(
+  'G9: merge-lock CLI reaps an owner whose live PID was recorded on another boot',
+  onLinux,
+  t => {
+    const dir = tmp(t, 'merge-lock')
+    const lockDir = join(dir, 'kovo-dispatch-merge.lock')
+    const peer = livePeer()
+    const cli = (...args: string[]) =>
+      execFileSync(
+        process.execPath,
+        [join(ROOT, 'scripts', 'lib', 'kovo-dispatch-merge-lock.mjs'), ...args],
+        { encoding: 'utf8' },
+      ).trim()
+    const [state] = cli('acquire', lockDir, String(peer.pid)).split(' ')
+    assert.equal(state, 'owned')
+    const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'))
+    assert.deepEqual(
+      { host: owner.host, bootId: owner.bootId, pidStart: owner.pidStart },
+      bootIdentity(peer.pid),
+    )
+    assert.equal(cli('acquire', lockDir, String(process.pid)), `local ${peer.pid}`, 'live owner')
+    // Power cut: the record names the previous boot, while PID peer.pid now runs something unrelated.
+    writeFileSync(join(lockDir, 'owner.json'), JSON.stringify({ ...owner, bootId: 'old-boot' }))
+    const [reaped, , reapedPid] = cli('acquire', lockDir, String(process.pid)).split(' ')
+    assert.equal(reaped, 'owned')
+    assert.equal(reapedPid, String(peer.pid))
+  },
+)
 
 test('G9: a worker row whose PID was recycled after a reboot is a stale ghost row', onLinux, t => {
-  const child = liveChild(t)
+  const peer = livePeer()
   const now = Date.now()
   const row = (owner: unknown) => ({
     status: 'running',
-    pid: child.pid,
+    pid: peer.pid,
     owner,
     startedAt: new Date(now).toISOString(),
   })
-  const id = bootIdentity(child.pid)
+  const id = bootIdentity(peer.pid)
   const out = reg.reconcileRegistry(
     {
       workers: {
@@ -269,17 +282,17 @@ test('G9: a worker row whose PID was recycled after a reboot is a stale ghost ro
 
 test('G9: a queue claim held by a PID reused after a reboot is reclaimed', onLinux, t => {
   const file = join(tmp(t, 'queue'), 'merge-train-queue.json')
-  const child = liveChild(t)
+  const peer = livePeer()
   const branch = 'agents/powercut-claim'
   q.enqueueBranch({ branch, sha: 'c'.repeat(40) }, { file })
   const facts = { nowMs: Date.now(), tipOnMain: () => false, liveDispatcher: () => false }
   const claim = () =>
     q
-      .dequeueReadyBatch({ file, soloSlots: 4, claimant: child.pid, holdFacts: facts })
+      .dequeueReadyBatch({ file, soloSlots: 4, claimant: peer.pid, holdFacts: facts })
       .map((e: { branch: string }) => e.branch)
   assert.deepEqual(claim(), [branch])
   const entry = () => q.readQueue(file).entries.find((e: { branch: string }) => e.branch === branch)
-  assert.deepEqual(entry().claimOwner, bootIdentity(child.pid))
+  assert.deepEqual(entry().claimOwner, bootIdentity(peer.pid))
   assert.equal(q.claimableCount(file), 0, 'a live claimant keeps its claim')
   q.withQueue(file, (d: { entries: { branch: string; claimOwner: object }[] }) => {
     const e = d.entries.find(x => x.branch === branch)!
@@ -287,7 +300,7 @@ test('G9: a queue claim held by a PID reused after a reboot is reclaimed', onLin
   })
   assert.equal(q.claimableCount(file), 1, 'the pre-reboot claim is dead though the PID is live')
   assert.deepEqual(claim(), [branch], 're-claimed')
-  assert.equal(entry().claimOwner.bootId, bootIdentity(child.pid).bootId)
+  assert.equal(entry().claimOwner.bootId, bootIdentity(peer.pid).bootId)
 })
 
 const lockOpts = (over: Partial<Parameters<typeof acquireRunLock>[1]> = {}) => ({
@@ -302,8 +315,8 @@ const lockOpts = (over: Partial<Parameters<typeof acquireRunLock>[1]> = {}) => (
 
 test('G9: run lock heartbeats, reclaims a past-TTL lock, and a waiter gives up after its limit', async t => {
   const lock = join(tmp(t, 'run-lock'), 'post-land-orchestrator.lock')
-  const child = liveChild(t)
-  const holder = JSON.stringify({ pid: child.pid, nonce: 'n', ...bootIdentity(child.pid) })
+  const peer = livePeer()
+  const holder = JSON.stringify({ pid: peer.pid, nonce: 'n', ...bootIdentity(peer.pid) })
   writeFileSync(lock, holder)
   // A live, fresh holder: the waiter gives up loudly instead of wedging.
   await assert.rejects(acquireRunLock(lock, lockOpts()), /still held by a live heartbeating owner/)
@@ -325,49 +338,66 @@ test('G9: run lock heartbeats, reclaims a past-TTL lock, and a waiter gives up a
   await assert.rejects(acquireRunLock(lock, lockOpts({ aborted: () => true })), /SIGTERM/)
 })
 
-test('G9: post-land-orchestrator reclaims a pre-reboot / past-TTL run lock end to end', onLinux, t => {
-  const root = tmp(t, 'orchestrator')
-  const repo = join(root, 'repo')
-  const state = join(root, 'state')
-  mkdirSync(repo)
-  mkdirSync(state)
-  const env = { ...process.env, ...IDENTITY, KOVO_STATE_DIR: state }
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, env })
-  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'base'], { cwd: repo, env })
-  writeFileSync(
-    join(state, 'post-land-triggers.json'),
-    JSON.stringify({ schema: 'kovo.post-land-triggers/v2', triggers: [] }),
-  )
-  const lock = join(state, 'post-land-orchestrator.lock')
-  const child = liveChild(t)
-  const run = () =>
-    spawnSync(
-      process.execPath,
-      [
-        join(ROOT, 'scripts', 'post-land-orchestrator.mts'),
-        ...['--state-dir', state, '--repo-dir', repo, '--json', '--pino-url', 'http://127.0.0.1:9'],
-      ],
-      { encoding: 'utf8', env, timeout: 30_000 },
+test(
+  'G9: post-land-orchestrator reclaims a pre-reboot / past-TTL run lock end to end',
+  onLinux,
+  t => {
+    const root = tmp(t, 'orchestrator')
+    const repo = join(root, 'repo')
+    const state = join(root, 'state')
+    mkdirSync(repo)
+    mkdirSync(state)
+    const env = { ...process.env, ...IDENTITY, KOVO_STATE_DIR: state }
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, env })
+    execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'base'], { cwd: repo, env })
+    writeFileSync(
+      join(state, 'post-land-triggers.json'),
+      JSON.stringify({ schema: 'kovo.post-land-triggers/v2', triggers: [] }),
     )
-  // The lock names a PID that is live now but was recorded on the previous boot.
-  writeFileSync(
-    lock,
-    JSON.stringify({ pid: child.pid, nonce: 'n', ...bootIdentity(child.pid), bootId: 'old-boot' }),
-  )
-  const a = run()
-  assert.equal(a.status, 0, a.stderr)
-  assert.match(a.stderr, /RUN_LOCK_RECLAIMED .* dead_owner pid=/)
-  assert.equal(JSON.parse(a.stdout).action, 'run')
-  assert.equal(existsSync(lock), false, 'released after the run')
-  // A live owner that stopped heartbeating 11 minutes ago (past the 10-minute TTL).
-  writeFileSync(lock, JSON.stringify({ pid: child.pid, nonce: 'n', ...bootIdentity(child.pid) }))
-  const old = (Date.now() - 11 * 60_000) / 1000
-  utimesSync(lock, old, old)
-  const b = run()
-  assert.equal(b.status, 0, b.stderr)
-  assert.match(b.stderr, /RUN_LOCK_RECLAIMED .* mtime_ttl/)
-  assert.equal(existsSync(lock), false)
-})
+    const lock = join(state, 'post-land-orchestrator.lock')
+    const peer = livePeer()
+    const run = () =>
+      spawnSync(
+        process.execPath,
+        [
+          join(ROOT, 'scripts', 'post-land-orchestrator.mts'),
+          ...[
+            '--state-dir',
+            state,
+            '--repo-dir',
+            repo,
+            '--json',
+            '--pino-url',
+            'http://127.0.0.1:9',
+          ],
+        ],
+        { encoding: 'utf8', env, timeout: 30_000 },
+      )
+    // The lock names a PID that is live now but was recorded on the previous boot.
+    writeFileSync(
+      lock,
+      JSON.stringify({
+        pid: peer.pid,
+        nonce: 'n',
+        ...bootIdentity(peer.pid),
+        bootId: 'old-boot',
+      }),
+    )
+    const a = run()
+    assert.equal(a.status, 0, a.stderr)
+    assert.match(a.stderr, /RUN_LOCK_RECLAIMED .* dead_owner pid=/)
+    assert.equal(JSON.parse(a.stdout).action, 'run')
+    assert.equal(existsSync(lock), false, 'released after the run')
+    // A live owner that stopped heartbeating 11 minutes ago (past the 10-minute TTL).
+    writeFileSync(lock, JSON.stringify({ pid: peer.pid, nonce: 'n', ...bootIdentity(peer.pid) }))
+    const old = (Date.now() - 11 * 60_000) / 1000
+    utimesSync(lock, old, old)
+    const b = run()
+    assert.equal(b.status, 0, b.stderr)
+    assert.match(b.stderr, /RUN_LOCK_RECLAIMED .* mtime_ttl/)
+    assert.equal(existsSync(lock), false)
+  },
+)
 
 // ── G11: atomic, validated Proof-GT distill writes ────────────────────────────────────────────────────────────
 

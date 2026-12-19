@@ -595,7 +595,11 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
   } finally {
     flock.release()
   }
-  writeFileAtomic(join(d.stateDir, RED_REVERT_RECORD_FILE), `${JSON.stringify(rec, null, 2)}\n`, 0o644)
+  writeFileAtomic(
+    join(d.stateDir, RED_REVERT_RECORD_FILE),
+    `${JSON.stringify(rec, null, 2)}\n`,
+    0o644,
+  )
   return rec
 }
 

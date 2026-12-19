@@ -163,7 +163,8 @@ export function failedRecord(
 ): RedRevertRecord {
   const { reason, detail, culprit } = fail
   if (aborted) return { ...base, outcome: 'INTERRUPTED', reason, detail, culprit }
-  if (!isInfraRetryReason(reason)) return { ...base, outcome: 'FAIL_CLOSED', reason, detail, culprit }
+  if (!isInfraRetryReason(reason))
+    return { ...base, outcome: 'FAIL_CLOSED', reason, detail, culprit }
   const attempt =
     prev?.lockKey === base.lockKey && prev.outcome === 'INFRA_RETRY' ? prev.attempt + 1 : 1
   const delayMs = Math.min(RED_REVERT_RETRY_BASE_MS * 2 ** (attempt - 1), RED_REVERT_RETRY_MAX_MS)

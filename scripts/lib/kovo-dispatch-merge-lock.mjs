@@ -109,7 +109,9 @@ function tryAcquire(lockDir, pid, { isAlive = ownerLive, now = Date.now } = {}) 
       const lock = statSync(lockDir, { throwIfNoEntry: false })
       const stale =
         lock?.isDirectory() &&
-        (owner ? sameHost && !isAlive(owner.pid, owner) : now() - lock.mtimeMs > MERGE_LOCK_ORPHAN_MS)
+        (owner
+          ? sameHost && !isAlive(owner.pid, owner)
+          : now() - lock.mtimeMs > MERGE_LOCK_ORPHAN_MS)
       if (!stale) return { state: sameHost ? 'local' : 'busy', pid: owner?.pid }
       reapedPid = owner?.pid ?? 'unknown'
       rmSync(lockDir, { recursive: true })
@@ -119,7 +121,13 @@ function tryAcquire(lockDir, pid, { isAlive = ownerLive, now = Date.now } = {}) 
     try {
       writeFileSync(
         ownerFile,
-        JSON.stringify({ ...bootIdentity(pid), pid, host, at: new Date(now()).toISOString(), nonce }),
+        JSON.stringify({
+          ...bootIdentity(pid),
+          pid,
+          host,
+          at: new Date(now()).toISOString(),
+          nonce,
+        }),
       )
     } catch (err) {
       rmSync(lockDir, { recursive: true, force: true })
