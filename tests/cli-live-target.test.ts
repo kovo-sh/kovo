@@ -158,7 +158,10 @@ test('first scan of a live app returns needs_human with the full question and st
     env.remediation[0].command,
     `kovo target confirm ${STAGING} --environment staging --owner-confirmed --json`,
   )
-  assert.equal(env.remediation[0].message.startsWith('Only after the user says it is staging'), true)
+  assert.equal(
+    env.remediation[0].message.startsWith('Only after the user says it is staging'),
+    true,
+  )
   assert.equal(
     env.remediation[1].command,
     `kovo target confirm ${STAGING} --environment production --owner-confirmed ` +
@@ -293,7 +296,20 @@ test('production needs the reason staging is unavailable and runs read-only', as
   ])
   assert.equal(refused.code, 8)
   assert.match(refused.stderr, /read-only/)
-  const refusedJson = await cli(['scan', '--origin', PROD, '--dir', dir, '--url', tier3.url, '--token', TOKEN, '--tier', '3', '--json'])
+  const refusedJson = await cli([
+    'scan',
+    '--origin',
+    PROD,
+    '--dir',
+    dir,
+    '--url',
+    tier3.url,
+    '--token',
+    TOKEN,
+    '--tier',
+    '3',
+    '--json',
+  ])
   assert.equal(JSON.parse(refusedJson.stdout).status, 'usage')
   assert.deepEqual(
     tier3.calls.map(c => c.name),
@@ -355,7 +371,11 @@ test('a lab Kovo booted is a local_lab target: no confirmation and the standard 
 test('a live origin the server refuses is a usage envelope before the permission question', async t => {
   const dir = home(t)
   const fake = await fakeKovo(t)
-  for (const origin of ['http://127.0.0.1:5173', 'http://staging.app-a.test', 'https://staging.app-a.test:8443']) {
+  for (const origin of [
+    'http://127.0.0.1:5173',
+    'http://staging.app-a.test',
+    'https://staging.app-a.test:8443',
+  ]) {
     const refused = await confirm(dir, origin, '--environment', 'staging', '--owner-confirmed')
     assert.equal(refused.code, 8, origin)
     assert.match(JSON.parse(refused.stdout).data.message, /public HTTPS name without a port/)
@@ -364,7 +384,10 @@ test('a live origin the server refuses is a usage envelope before the permission
     const env = JSON.parse(r.stdout)
     assert.equal(env.status, 'usage')
     assert.match(env.data.message, /kovo lab boot --json/)
-    assert.deepEqual(env.remediation.map((fix: { command: string }) => fix.command), ['kovo lab boot --json'])
+    assert.deepEqual(
+      env.remediation.map((fix: { command: string }) => fix.command),
+      ['kovo lab boot --json'],
+    )
   }
   assert.deepEqual(fake.calls, [], 'nothing reaches the server')
 })
@@ -390,9 +413,17 @@ test('the CLI live-origin rule matches the server public seed rule', async t => 
   }
 })
 
-test('the production placeholder reason is refused; it must be the user\'s own words', async t => {
+test("the production placeholder reason is refused; it must be the user's own words", async t => {
   const dir = home(t)
-  const r = await confirm(dir, PROD, '--environment', 'production', '--owner-confirmed', '--staging-unavailable', "<the user's reason>")
+  const r = await confirm(
+    dir,
+    PROD,
+    '--environment',
+    'production',
+    '--owner-confirmed',
+    '--staging-unavailable',
+    "<the user's reason>",
+  )
   assert.equal(r.code, 8)
   assert.match(JSON.parse(r.stdout).data.message, /Replace/)
 })
@@ -419,7 +450,10 @@ test('every scan failure with --json is exactly one kovo.agent/v1 envelope', asy
     assert.equal(env.exitCode, code)
   }
 
-  assert.equal((await confirm(dir, STAGING, '--environment', 'staging', '--owner-confirmed')).code, 0)
+  assert.equal(
+    (await confirm(dir, STAGING, '--environment', 'staging', '--owner-confirmed')).code,
+    0,
+  )
   const failing = await fakeKovo(t)
   failing.fail('createProject', 'MODEL_REQUIRED: configure a model')
   const r = await scan(dir, failing.url, STAGING)

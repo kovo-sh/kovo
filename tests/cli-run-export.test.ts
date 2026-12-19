@@ -458,7 +458,10 @@ test('kovo run export --json reports a bad run id as a usage envelope pointing a
   const envelope = JSON.parse(r.stdout)
   assert.equal(envelope.status, 'usage')
   assert.match(envelope.data.message, /run id/)
-  assert.deepEqual(envelope.remediation.map((fix: { command: string }) => fix.command), ['kovo runs list --json'])
+  assert.deepEqual(
+    envelope.remediation.map((fix: { command: string }) => fix.command),
+    ['kovo runs list --json'],
+  )
   const missing = await cli(['run', 'export', '--json'], repo)
   assert.equal(missing.code, 8)
   assert.equal(JSON.parse(missing.stdout).status, 'usage')
