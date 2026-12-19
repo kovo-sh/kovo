@@ -24,10 +24,12 @@ test('setup --json on a ready Kovo with an unchanged healthy stack runs no start
     }
   }
   const probed: unknown[] = []
-  h.setup.labLive = async (ctx: unknown) => {
-    probed.push((ctx as { stackRuntime?: unknown }).stackRuntime)
-    return { kind: 'live' }
-  }
+  Object.assign(h.setup, {
+    labLive: async (ctx: { stackRuntime?: unknown }) => {
+      probed.push(ctx.stackRuntime)
+      return { kind: 'live' }
+    },
+  })
   h.calls.length = 0
   const again = await h.cli(['setup', '--json'])
   assert.equal(again.code, 0, JSON.stringify(again.data))
@@ -37,7 +39,9 @@ test('setup --json on a ready Kovo with an unchanged healthy stack runs no start
   assert.deepEqual(h.calls, ['ensure_running'], 'the engine is proven once')
   assert.deepEqual(probed, [h.readyRuntime], 'the lab probe reuses the proven runtime')
 
-  const changed = await h.cli(['setup', '--json'], { env: { KOVO_IMAGE: 'ghcr.io/kovo-sh/kovo:other' } })
+  const changed = await h.cli(['setup', '--json'], {
+    env: { KOVO_IMAGE: 'ghcr.io/kovo-sh/kovo:other' },
+  })
   assert.equal(changed.code, 0, JSON.stringify(changed.data))
   assert.deepEqual(jobs, ['start'], 'a changed stack still goes through the start job')
 })
@@ -47,17 +51,34 @@ test('status --json while a restart is pending relays the waiting sign-in link',
   const url = 'https://openrouter.ai/auth?fresh=7'
   h.setup.browserSignIn = async () => {
     mkdirSync(join(h.home, 'run'), { recursive: true })
-    const waiting = { kind: 'waiting', pid: process.pid, sink: 'stage', url, expiresAt: Date.now() + 60_000 }
+    const waiting = {
+      kind: 'waiting',
+      pid: process.pid,
+      sink: 'stage',
+      url,
+      expiresAt: Date.now() + 60_000,
+    }
     writeFileSync(join(h.home, 'run', 'openrouter-signin.json'), JSON.stringify(waiting))
-    return { kind: 'needs_human', reason: `Sign in to OpenRouter and approve Kovo at ${url}.`, action: 'Sign in.', url }
+    return {
+      kind: 'needs_human',
+      reason: `Sign in to OpenRouter and approve Kovo at ${url}.`,
+      action: 'Sign in.',
+      url,
+    }
   }
   const parked = await h.cli(['setup', '--json', '--app-current'])
   assert.equal(parked.code, 3)
-  assert.match(parked.data.message, /^Sign in to OpenRouter and approve Kovo at https:\/\/openrouter\.ai\/auth\?fresh=7\. /)
+  assert.match(
+    parked.data.message,
+    /^Sign in to OpenRouter and approve Kovo at https:\/\/openrouter\.ai\/auth\?fresh=7\. /,
+  )
 
   const status = await h.cli(['status', '--json'])
   assert.equal(status.code, 0)
-  assert.match(status.data.message, /^Waiting for the OpenRouter sign-in\. Open https:\/\/openrouter\.ai\/auth\?fresh=7 /)
+  assert.match(
+    status.data.message,
+    /^Waiting for the OpenRouter sign-in\. Open https:\/\/openrouter\.ai\/auth\?fresh=7 /,
+  )
   assert.equal(status.data.signInUrl, url)
   assert.deepEqual(
     status.envelope!.remediation.map(r => r.command),
@@ -66,7 +87,13 @@ test('status --json while a restart is pending relays the waiting sign-in link',
 
   writeFileSync(
     join(h.home, 'run', 'openrouter-signin.json'),
-    JSON.stringify({ kind: 'waiting', pid: process.pid, sink: 'stage', url, expiresAt: Date.now() - 1 }),
+    JSON.stringify({
+      kind: 'waiting',
+      pid: process.pid,
+      sink: 'stage',
+      url,
+      expiresAt: Date.now() - 1,
+    }),
   )
   const expired = await h.cli(['status', '--json'])
   assert.doesNotMatch(expired.data.message, /fresh=7/, 'an expired link is never relayed')

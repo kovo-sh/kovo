@@ -356,7 +356,9 @@ function restoreEngine(project: string, probes: Res[], serviceUp = true) {
     docker: async (args: string[]) => {
       log.push(`docker ${args[0] === 'exec' ? `exec ${args[1]} ${args[2]}` : args.join(' ')}`)
       if (args[0] === 'ps') {
-        const lab = args.some(a => a.startsWith('label=com.docker.compose.service=') && !a.endsWith('=kovo'))
+        const lab = args.some(
+          a => a.startsWith('label=com.docker.compose.service=') && !a.endsWith('=kovo'),
+        )
         return ok(lab && !serviceUp ? '' : 'kovo0\n')
       }
       if (args[0] === 'inspect') return ok(JSON.stringify({ kovo_default: {} }))
@@ -395,17 +397,28 @@ test('labLive retries a slow probe while the service runs and calls a lab with n
   // One slow `docker exec node` on a busy VM (round 7: a healthy lab read as down and restarted) is retried.
   const slow = restoreEngine(project, [fail('TimeoutError'), ok('200\n')])
   assert.deepEqual(await restore.labLive(time, slow.engine, home, repo), { kind: 'live' })
-  assert.equal(slow.log.filter(l => l.startsWith('docker exec')).length, 2, 'retried while the service runs')
+  assert.equal(
+    slow.log.filter(l => l.startsWith('docker exec')).length,
+    2,
+    'retried while the service runs',
+  )
   const dead = restoreEngine(project, [fail('ECONNREFUSED')], false)
   assert.deepEqual(await restore.labLive(time, dead.engine, home, repo), {
     kind: 'down',
     reason: 'ECONNREFUSED; the web container is no longer running',
   })
-  assert.equal(dead.log.filter(l => l.startsWith('docker exec')).length, 1, 'an exited lab is down after one probe')
+  assert.equal(
+    dead.log.filter(l => l.startsWith('docker exec')).length,
+    1,
+    'an exited lab is down after one probe',
+  )
   const silent = restoreEngine(project, [])
   const before = time.now()
   assert.equal((await restore.labLive(time, silent.engine, home, repo)).kind, 'down')
-  assert.ok(time.now() - before >= restore.LAB_LIVENESS_GRACE_MS, 'a running lab that never answers waits out the grace')
+  assert.ok(
+    time.now() - before >= restore.LAB_LIVENESS_GRACE_MS,
+    'a running lab that never answers waits out the grace',
+  )
 
   const back = restoreEngine(project, [ok('200\n')])
   const progress: string[] = []
