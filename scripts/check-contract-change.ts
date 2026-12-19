@@ -23,7 +23,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 // Canonical KERNEL_TEST_RE imported from scripts/test-tiers.ts (via ./contract-change-trailers.ts):
 // ^tests\/.*(?:oracle|receipt|confirm-consistency|floor-recipe|verify-kernel|dispatch-funnel|contract-canary|path-parity|taxonomy-conformance).*\.test\.ts$
-import { KernelManifestError } from './gen-kernel-manifest.ts'
+import { KERNEL_MANIFEST_REL_PATH, KernelManifestError } from './gen-kernel-manifest.ts'
 import type {
   CheckGitRepoOptions,
   CommitParitySlice,
@@ -32,9 +32,22 @@ import type {
   ParityCorpusCaseMeta,
   ParityGateEvalResult,
 } from './contract-change-types.ts'
-import { REPO_ROOT } from './contract-change-trailers.ts'
+import {
+  REPO_ROOT,
+  isGateOrKernelTestFile,
+  isParityCorpusFile,
+  isTunableSourceFile,
+  loadKernelManifestFiles,
+  normalizeRel,
+} from './contract-change-trailers.ts'
 import { evaluateContractChange, evaluateParityGate } from './contract-change-gate.ts'
-import { gateGitProbe, gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
+import {
+  GATE_GIT_MAX_BUFFER_BYTES,
+  GateGitReadError,
+  gateGitProbe,
+  gateGitRead,
+  runGateFailingClosedOnGitRead,
+} from './lib/gate-git.mts'
 
 
 // Public surface re-exported from the sibling modules so callers keep importing this entry point.
@@ -133,13 +146,98 @@ export function resolveCommitBaseRef(rootDir: string, explicitBase?: string | nu
   return null
 }
 
+/** Pathspecs per git diff read (argv-length bound); a chunk whose stdout still overflows is bisected. */
+const PATHSPEC_CHUNK_GROUPS = 256
+
+/**
+ * `--name-status -z` output -> path groups. A rename/copy entry keeps BOTH sides in one group so a
+ * pathspec-limited read reproduces the same rename pairing as the unfiltered diff.
+ */
+function parseNameStatusGroups(nameStatusZ: string): string[][] {
+  const tokens = nameStatusZ.split('\0')
+  const groups: string[][] = []
+  let i = 0
+  while (i < tokens.length) {
+    const status = tokens[i]!.trim()
+    if (!status) { i += 1; continue }
+    const arity = status.startsWith('R') || status.startsWith('C') ? 2 : 1
+    const paths = tokens.slice(i + 1, i + 1 + arity)
+    if (paths.length !== arity || paths.some(p => !p)) {
+      throw new GateGitReadError(['--name-status', '-z'], `truncated name-status entry at token ${i} ("${status}")`)
+    }
+    groups.push(paths)
+    i += 1 + arity
+  }
+  return groups
+}
+
+function isGitStdoutOverflow(err: unknown): boolean {
+  return err instanceof GateGitReadError && err.reason.includes(`(${GATE_GIT_MAX_BUFFER_BYTES} bytes)`)
+}
+
+function readGroupsDiff(rootDir: string, diffArgs: readonly string[], groups: readonly string[][]): string {
+  try {
+    return gateGitRead(rootDir, ['--literal-pathspecs', ...diffArgs, '--', ...groups.flat()])
+  } catch (err) {
+    // Only a stdout overflow is split; one group past the ceiling (or any other failure) still fails closed.
+    if (!isGitStdoutOverflow(err) || groups.length < 2) throw err
+    const mid = Math.ceil(groups.length / 2)
+    return readGroupsDiff(rootDir, diffArgs, groups.slice(0, mid)) + readGroupsDiff(rootDir, diffArgs, groups.slice(mid))
+  }
+}
+
+/**
+ * Pathspec diffing for the governance gates: list the changed paths first (`nameStatusArgs`, which
+ * must emit `--name-status -z` with the same rename detection as `diffArgs`), then read unified diffs
+ * ONLY for groups touching a path the gate inspects, in pathspec chunks. A large cleanup outside the
+ * protected paths can no longer overflow the git stdout ceiling; every protected byte is still read
+ * (a failed or oversized protected read throws `GateGitReadError`, never an empty diff).
+ */
+export function readProtectedPathspecDiff(
+  rootDir: string,
+  opts: {
+    nameStatusArgs: readonly string[]
+    diffArgs: readonly string[]
+    isProtected: (relPath: string) => boolean
+  },
+): string {
+  const groups = parseNameStatusGroups(gateGitRead(rootDir, opts.nameStatusArgs))
+    .filter(group => group.some(p => opts.isProtected(normalizeRel(p))))
+  let out = ''
+  for (let i = 0; i < groups.length; i += PATHSPEC_CHUNK_GROUPS) {
+    out += readGroupsDiff(rootDir, opts.diffArgs, groups.slice(i, i + PATHSPEC_CHUNK_GROUPS))
+  }
+  return out
+}
+
+/**
+ * Paths the contract-change + parity gates inspect: tunable sources, gate/kernel tests, parity corpus,
+ * the kernel manifest, and every `src/` file (kernel membership at any historical ref, plus Kernel-move
+ * source/destination files). Dropping any other path can only make Kernel-move verification stricter.
+ */
+function contractDiffPathPredicate(rootDir: string): (relPath: string) => boolean {
+  const kernelFiles = loadKernelManifestFiles(rootDir)
+  return relPath =>
+    relPath.startsWith('src/') ||
+    kernelFiles.has(relPath) ||
+    relPath === KERNEL_MANIFEST_REL_PATH ||
+    isParityCorpusFile(relPath) ||
+    isTunableSourceFile(relPath) ||
+    isGateOrKernelTestFile(relPath, { rootDir })
+}
+
+const NO_PREFIX_CONFIG = ['-c', 'diff.mnemonicPrefix=false', '-c', 'diff.noprefix=false'] as const
+
 function readSingleCommitDiffAndMsg(rootDir: string, sha: string): CommitParitySlice {
   const shortSha = sha.slice(0, 7)
-  const diffText = gateGitRead(rootDir, [
-    '-c', 'diff.mnemonicPrefix=false',
-    '-c', 'diff.noprefix=false',
-    'diff-tree', '--no-commit-id', '-p', '-r', '--root', '--no-ext-diff', '--no-renames', '--unified=3', sha,
-  ])
+  const diffText = readProtectedPathspecDiff(rootDir, {
+    nameStatusArgs: ['diff-tree', '--no-commit-id', '--name-status', '-z', '-r', '--root', '--no-renames', sha],
+    diffArgs: [
+      ...NO_PREFIX_CONFIG,
+      'diff-tree', '--no-commit-id', '-p', '-r', '--root', '--no-ext-diff', '--no-renames', '--unified=3', sha,
+    ],
+    isProtected: contractDiffPathPredicate(rootDir),
+  })
   const commitMessage = gateGitRead(rootDir, ['log', '-1', '--format=%B', sha])
   // Probe: a root commit has no parent.
   const parentRes = gateGitProbe(rootDir, ['rev-parse', '--verify', `${sha}^`])
@@ -153,11 +251,11 @@ function readSingleCommitDiffAndMsg(rootDir: string, sha: string): CommitParityS
 }
 
 function readRangeDiff(rootDir: string, range: string): string {
-  return gateGitRead(rootDir, [
-    '-c', 'diff.mnemonicPrefix=false',
-    '-c', 'diff.noprefix=false',
-    'diff', '--no-ext-diff', '--no-renames', '--unified=3', range,
-  ])
+  return readProtectedPathspecDiff(rootDir, {
+    nameStatusArgs: ['diff', '--name-status', '-z', '--no-renames', range],
+    diffArgs: [...NO_PREFIX_CONFIG, 'diff', '--no-ext-diff', '--no-renames', '--unified=3', range],
+    isProtected: contractDiffPathPredicate(rootDir),
+  })
 }
 
 /**
