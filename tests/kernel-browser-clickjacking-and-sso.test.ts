@@ -116,7 +116,9 @@ describe('CSO-W1 browser clickjacking + SSO corpus pins (@kernel)', () => {
   })
 
   it('pins the single exact Authorization: Bearer <artifact> 3A carrier and its fail-closed variants', () => {
-    assert.ok(ssoPins.some(p => p.id === 'sso3a-tp-single-exact-bearer-artifact' && p.side === 'tp'))
+    assert.ok(
+      ssoPins.some(p => p.id === 'sso3a-tp-single-exact-bearer-artifact' && p.side === 'tp'),
+    )
     for (const id of [
       'sso3a-fp-bearer-non-artifact-token',
       'sso3a-fp-repeated-authorization-bearer-artifact-twice',

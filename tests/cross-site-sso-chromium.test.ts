@@ -698,7 +698,11 @@ describe('browser_sso 3A bearer redemption through the real run broker (real Chr
       2,
       'the captured token really authenticated one anonymous read per round',
     )
-    assert.equal(out.admitted, 2, 'the run broker admitted exactly the captured bearer once per round')
+    assert.equal(
+      out.admitted,
+      2,
+      'the run broker admitted exactly the captured bearer once per round',
+    )
     assert.ok(out.counters.includes('coding_prove.cross_site_token.registered'))
     assert.equal(out.result.reasonCode, 'confirmed', dump)
     assert.match(JSON.stringify(out.result.receipt), /"vulnClass":"sso_credential_leak"/)
