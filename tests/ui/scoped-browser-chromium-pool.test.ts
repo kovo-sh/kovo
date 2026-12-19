@@ -116,7 +116,10 @@ describe('pooled Chromium: one process, isolated per-context proxy + storage', (
       const fresh = await storageOf(contextB, 'http://app-a.test/check')
       assert.deepEqual(fresh, { owner: null, via: 'B', cookies: [] }, 'B starts empty')
       assert.ok(b.hits.length > 0, 'B traffic reached B’s own proxy')
-      assert.ok(b.hits.every(h => h.cookie === undefined), 'B never sent A’s cookie')
+      assert.ok(
+        b.hits.every(h => h.cookie === undefined),
+        'B never sent A’s cookie',
+      )
       assert.ok(a.hits.every(h => h.cookie === undefined || h.cookie === 'sid=A'))
       const aHits = a.hits.length
 
@@ -138,7 +141,8 @@ describe('pooled Chromium: one process, isolated per-context proxy + storage', (
       assert.equal(counter.launches, 1, 'four contexts, one Chromium launch')
       const process = contextA.browser()
       assert.ok(process)
-      for (const ctx of [contextB, real(contextC), real(contextD)]) assert.equal(ctx.browser(), process)
+      for (const ctx of [contextB, real(contextC), real(contextD)])
+        assert.equal(ctx.browser(), process)
       for (const ctx of [contextA, contextB, real(contextC), real(contextD)]) await ctx.close()
     } finally {
       await pool.close()
@@ -201,9 +205,15 @@ describe('ScopedBrowser visits reuse one pooled Chromium with a clean context ea
         )
       try {
         const seeded = await visit('/set')
-        assert.ok(seeded.localStorageKeys.includes('visit_owner'), 'the seeding visit wrote storage')
+        assert.ok(
+          seeded.localStorageKeys.includes('visit_owner'),
+          'the seeding visit wrote storage',
+        )
         assert.ok(seeded.cookieNames.includes('js_owner'), 'the seeding visit wrote a cookie')
-        const later = [await visit('/check'), ...(await Promise.all([visit('/check'), visit('/set')]))]
+        const later = [
+          await visit('/check'),
+          ...(await Promise.all([visit('/check'), visit('/set')])),
+        ]
         const [check, concurrentCheck, concurrentSet] = later
         for (const clean of [check, concurrentCheck]) {
           assert.deepEqual(clean?.localStorageKeys, [], 'no localStorage carried over')

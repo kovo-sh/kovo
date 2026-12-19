@@ -65,7 +65,9 @@ describe('PooledChromium', () => {
     const { launched, launch } = fakeLauncher()
     const pool = new PooledChromium(launch)
     assert.equal(launched.length, 0, 'no Chromium before the first context')
-    const contexts = await Promise.all([1001, 1002, 1003].map(port => pool.newContext(optionsFor(port))))
+    const contexts = await Promise.all(
+      [1001, 1002, 1003].map(port => pool.newContext(optionsFor(port))),
+    )
     const sequential = await pool.newContext(optionsFor(1004))
     assert.equal(launched.length, 1, 'one warm process serves every context')
     assert.deepEqual([...contexts, sequential].map(ownerOf), [1, 1, 1, 1])
