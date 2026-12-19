@@ -184,6 +184,12 @@ describe('missing_authentication anon-carrier Rule 8: cookie-only sibling, no co
     rejected(verdict(probe(minted), witness(ANON_CSRF)))
   })
 
+  test('clean twin #5: a duplicate cookie name pads the witness jar to hide the minted cookie -> REJECTED', () => {
+    // Sent {csrftoken} ∪ Set-Cookie {sessionid} = 2 names; `csrftoken=X; csrftoken=X` matches the size, omits sessionid.
+    const minted = 'sessionid=minted-signup-7c1e4a9b2d6f0e3a'
+    rejected(verdict(probe(minted), witness(`${ANON_CSRF}; ${ANON_CSRF}`)))
+  })
+
   test('clean twin #4: the authenticated sibling sends no Cookie header on the request -> REJECTED', () => {
     const cookieless = owner('ex-guard-authed', 200, {
       pathAndQuery: SIBLING,
