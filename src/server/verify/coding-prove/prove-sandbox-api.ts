@@ -48,6 +48,7 @@ import { installProveDomRealm } from './prove-dom-linkedom.ts'
 import { installProveResponseRealm } from './prove-sandbox-response.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
 import { noteRealmCopy } from './prove-realm-copy-identity.ts'
+import { type UsersSlotMiss, usersSlotMapMiss } from './prove-users-slot-guard.ts'
 import {
   encodeRequestBody,
   headerKeyOf,
@@ -468,13 +469,13 @@ const REALM_TOOLKIT_SOURCE = `'use strict';
   const btoa = s => bridge.btoa(String(s))
   const atob = s => bridge.atob(String(s))
   const poison = name => function () { throw bridge.poison(name) }
-  // A response view fails fast on a member it lacks. Inherited members and the generic serializer probes
+  // A response view / \`kovo.users\` map fails fast on a member it lacks (\`miss(k)\`: a realm error). Inherited members and the generic serializer probes
   // (promise \`then\`, JSON \`toJSON\`, error-shape \`name\`/\`message\` read by host value formatting) read through.
   const passThrough = new Set(['then', 'toJSON', 'name', 'message'])
-  const guardView = (copy, shape) => new Proxy(copy, {
+  const guardView = (copy, miss) => new Proxy(copy, {
     get(t, k, r) {
       if (typeof k !== 'string' || k in t || passThrough.has(k)) return Reflect.get(t, k, r)
-      throw bridge.viewMisuse(k, shape)
+      throw miss(k)
     },
   })
   for (const C of [Promise, Promise.prototype]) O.freeze(C)
@@ -506,7 +507,7 @@ interface RealmToolkit {
     stack: string | undefined,
     extra: object,
   ) => object
-  readonly guardView: (copy: object, shape: string) => object
+  readonly guardView: (copy: object, miss: (key: string) => unknown) => object
   readonly newObject: () => Record<string, unknown>
   readonly newArray: () => unknown[]
   readonly newBytes: (bytes: Uint8Array) => Uint8Array
@@ -679,8 +680,10 @@ function createRealmMembrane(
       const view = isProveResponseView(v)
       if (view) web.defineBodyUsed(copy as object)
       out = Object.isFrozen(v) ? Object.freeze(copy) : copy
-      if (view) {
-        const guarded = tk.guardView(out as object, responseViewShapeOf(v))
+      const miss = view ? responseViewMiss(v) : usersSlotMapMiss(v)
+      if (miss !== undefined) {
+        const misuse = (key: unknown) => new ProveSandboxApiMisuseError(...miss(String(key)))
+        const guarded = tk.guardView(out as object, wrapFn(misuse))
         unguarded.set(guarded, out as object)
         out = guarded
       }
@@ -693,11 +696,12 @@ function createRealmMembrane(
 }
 
 /** A script read of a member the `kovo.http` response view does not have. */
-function responseViewMisuse(key: string, shape: string): ProveSandboxApiMisuseError {
-  return new ProveSandboxApiMisuseError(
+function responseViewMiss(v: object): UsersSlotMiss {
+  const shape = responseViewShapeOf(v)
+  return key => [
     `kovo.http response has no member "${key}" (test presence with '${key}' in r)`,
     shape,
-  )
+  ]
 }
 
 function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
@@ -742,13 +746,7 @@ export function buildProveSandboxGlobals(
   const eventSourceOf = installProveEventSourceRealm(sandbox, tk.globals['URL'])
   const web = installProveFetchWebRealm(sandbox)
   const membrane = createRealmMembrane(tk, drain, shims, eventSourceOf, web)
-  Object.assign(
-    bridge,
-    realmShimBridge(membrane, {
-      poison: poisonedGlobalError,
-      viewMisuse: responseViewMisuse,
-    }),
-  )
+  Object.assign(bridge, realmShimBridge(membrane, { poison: poisonedGlobalError }))
   sandbox['kovo'] = membrane.toRealm(kovo)
   sandbox['console'] = membrane.toRealm(consoleApi)
   sandbox['afterEach'] = membrane.toRealm(scriptGlobals.afterEach)
