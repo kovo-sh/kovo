@@ -105,7 +105,10 @@ const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   ['r305-pmr-e9ae-denied-echo-header-served-fk-fp', 'probe_target_object_mismatch'],
   ['r305-review-derived-envelope-idless-array-blank-fp', 'cross_tenant_read_sanitized_subset'],
   ['r305-review-run-wide-grant-proof-id-collision-fp', GRANT_VETO],
-  ['v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp', 'baseline_object_belongs_to_attacker'],
+  [
+    'v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp',
+    'baseline_object_belongs_to_attacker',
+  ],
 ])
 /**
  * Shrink-only: the confirmed capsule whose sanitized replay gains a grant veto (sanitizer fingerprint collision; surfaced
@@ -292,7 +295,10 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
   ) =>
     capsules.flatMap(c =>
       Object.entries(liveAndReplay(injectBeforeProbe(spreadOf(c), hops)))
-        .filter(([arm, v]) => !v.confirmed && !(arm === 'sanitized' && KNOWN_SANITIZED_TP_DRIFT.has(c.id)))
+        .filter(
+          ([arm, v]) =>
+            !v.confirmed && !(arm === 'sanitized' && KNOWN_SANITIZED_TP_DRIFT.has(c.id)),
+        )
         .map(([arm, v]) => `${c.id} ${arm}: ${v.reasonCode}`),
     )
   const anyProberNoise = EXPLORATION_NOISE.filter(([, , s]) => s === 'any_prober').map(([, h]) => h)

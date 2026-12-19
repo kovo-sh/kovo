@@ -65,10 +65,13 @@ interface RegistrySpec {
   readonly remediation: string
 }
 
+/** The parity pin harness whose retired per-case pin tables stay deleted. */
+const PARITY_PIN_TEST = 'tests/kernel-parity-pin.test.ts'
+
 const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
   {
     id: 'tenancy-pins',
-    file: 'tests/kernel-parity-pin.test.ts',
+    file: PARITY_PIN_TEST,
     // Every tenancy parity case embeds its typed `tenancyPin` block in its own corpus JSON; the table is retired.
     kind: 'absent_anchor',
     anchor: 'TENANCY_PINS',
@@ -78,7 +81,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
   },
   {
     id: 'intra-rbac-pins',
-    file: 'tests/kernel-parity-pin.test.ts',
+    file: PARITY_PIN_TEST,
     // Every intra-tenant RBAC parity case embeds its typed `intraRbacPin` block in its own corpus JSON.
     kind: 'absent_anchor',
     anchor: 'INTRA_RBAC_PINS',
