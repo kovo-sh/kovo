@@ -1502,12 +1502,39 @@ export async function runDagDispatch(opts, host) {
     signalTarget.off?.('SIGINT', onSigint)
     nodeSignals.removeAllListeners()
   }
-  const exits = [...results.values()].filter(r => r.exit !== null).map(r => r.exit)
-  let exitCode = finalExitCode(exits)
+  const outcomes = opts.dag.map(n => dagJobOutcome(results.get(n.id)))
+  let exitCode = finalExitCode(outcomes.map(o => o.exit))
   if (abort.aborted && exitCode === 0) exitCode = ABORT_EXIT_CODE
   stdout.write(formatDagSummary(opts.dag, results, exitCode))
-  if (exitCode === 0 && !external) await requeueTargetHeads(opts, { repo: repoRoot, env, say })
+  // Only a DAG whose every job landed re-enqueues its targets: an unlanded node is missing from the target head.
+  const unlanded = opts.dag.filter((_, i) => outcomes[i].kind !== 'ok').map(n => n.id)
+  if (exitCode === 0 && unlanded.length)
+    say(`[kovo-dispatch] DAG_TARGET_REQUEUE_WITHHELD unlanded=${unlanded.join(',')}`)
+  if (exitCode === 0 && !unlanded.length && !external)
+    await requeueTargetHeads(opts, { repo: repoRoot, env, say })
   return exitCode
+}
+
+/**
+ * Typed per-job DAG outcome. Every node maps to exactly one kind; a skipped, aborted or never-run job carries a
+ * non-zero exit so the DAG can never report success with work left undone (null exits are never filtered out).
+ */
+function dagJobOutcome(r) {
+  if (r === undefined) return { kind: 'not-run', exit: 1 }
+  switch (r.status) {
+    case 'ok':
+      return { kind: 'ok', exit: 0 }
+    case 'failed':
+      return { kind: 'failed', exit: r.exit }
+    case DAG_HANDOFF_OVERRIDE:
+      return { kind: 'unlanded', exit: 0 }
+    case DAG_SKIPPED:
+      return { kind: 'not-run', exit: 1 }
+    case DAG_ABORTED:
+      return { kind: 'not-run', exit: ABORT_EXIT_CODE }
+    default:
+      throw new Error(`dagJobOutcome: unknown DAG status ${JSON.stringify(r.status)}`)
+  }
 }
 
 /**
