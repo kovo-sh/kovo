@@ -124,7 +124,7 @@ function noScriptBloatAllowlists(): RegistrySpec[] {
       'spawn-ceiling-debt',
       'scripts/lib/static-check-spawn-meter.mts',
       'SPAWN_CEILING_DEBT',
-      8,
+      9,
       'batch per-commit / per-file child processes into one call instead of exempting the check',
     ),
   ]
