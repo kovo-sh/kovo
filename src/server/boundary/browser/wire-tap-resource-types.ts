@@ -1,0 +1,192 @@
+/**
+ * WireTap resource + request-shaping bedrock (sibling of `wire-tap.ts`):
+ *
+ *  - `STATIC_RESOURCE_TYPES`: passive sub-resources (images, styles, fonts, media, scripts, manifests, text tracks)
+ *    never carry an operation; the operation ledger and the round exchange ledger record operation-bearing hops only.
+ *  - B4 cache bedrock: a page hop never carries an HTTP cache validator (`If-None-Match` / `If-Modified-Since`), so
+ *    the target always answers with a full representation (a `304` would leave the recorded exchange body-less), and
+ *    each live page root disables Chromium's HTTP cache over CDP (`Network.setCacheDisabled`).
+ *  - B5 credential + byte bedrock: an anonymous or `control` hop forwards NO `CREDENTIAL_HEADERS` value the page set
+ *    (an `x-api-key` the page learnt never rides a credential-free probe); `Origin` / `Referer` and every other page
+ *    header pass through verbatim; a request body is sent as Chromium's exact bytes (`postDataBuffer`, base64 when the
+ *    bytes are not lossless UTF-8, e.g. a binary multipart upload), and a body-bearing request whose body Chromium does
+ *    not expose is refused (`request_body_unavailable`), never sent body-less.
+ *  - RFC 9111 `Cache-Control` / `Vary` reads of the run's immutable static-chunk cache.
+ */
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
+import { isRfcRequestCredentialHeader } from '../transport/request-admission-headers.ts'
+import { BROWSER_PLACEHOLDER_MARKER } from './scoped-browser-wire-vault.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+
+/** Passive sub-resources never carry an operation; ledgers record operation-bearing requests only. */
+export const STATIC_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+  'image',
+  'stylesheet',
+  'font',
+  'media',
+  'script',
+  'manifest',
+  'texttrack',
+])
+
+/** Chromium resource type of a passive sub-resource ({@link STATIC_RESOURCE_TYPES}). */
+export function isStaticResourceType(resourceType: string): boolean {
+  return STATIC_RESOURCE_TYPES.has(resourceType)
+}
+
+/** RFC 9110 §13.1 cache validators a page hop never forwards (the target must answer with the full representation). */
+export const CONDITIONAL_CACHE_HEADERS: ReadonlySet<string> = new Set([
+  'if-none-match',
+  'if-modified-since',
+])
+
+/**
+ * Who a hop speaks for: `credentialed` = a persona hop (the broker injects persona custody); `credentialless` = an
+ * anonymous or `control` hop (no page-set credential value may ride it).
+ */
+export type HopPrincipal = 'credentialed' | 'credentialless'
+
+/**
+ * Page header the broker owns and never takes from Chromium (exact lowercase equality): the RFC credential carriers
+ * (the broker injects persona custody), RFC 9110 hop-by-hop / framing fields, and the `sec-fetch-*` / `sec-ch-*`
+ * fetch-metadata families of the page's own navigation context.
+ */
+function isBrowserForwardForbidden(lower: string): boolean {
+  return (
+    isRfcRequestCredentialHeader(lower) ||
+    HOP_BY_HOP_HEADERS.has(lower) ||
+    lower.startsWith('sec-fetch-') ||
+    lower.startsWith('sec-ch-')
+  )
+}
+
+/**
+ * The page request headers one hop forwards to the broker: broker-owned names, host wire-vault placeholders, cache
+ * validators, every credential value on a credential-less hop, and (passive asset hydration) every `x-*` context header
+ * dropped; `Origin`, `Referer` and the rest pass through byte for byte.
+ */
+export function browserForwardedHeaders(
+  headers: Readonly<Record<string, string>>,
+  hop: { readonly assetHydration: boolean; readonly principal: HopPrincipal },
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase()
+    // Host placeholders (wire-vault) never travel to the broker: it injects the persona's real credentials itself.
+    if (isBrowserForwardForbidden(lower) || value.includes(BROWSER_PLACEHOLDER_MARKER)) continue
+    if (CONDITIONAL_CACHE_HEADERS.has(lower)) continue
+    if (hop.principal === 'credentialless' && CREDENTIAL_HEADERS.has(lower)) continue
+    // Passive asset hydration never carries persona/tenant context (`x-*`) headers to a CDN origin.
+    if (hop.assetHydration && lower.startsWith('x-')) continue
+    out[name] = value
+  }
+  return out
+}
+
+/**
+ * The exact request body Chromium sent: `none`, lossless UTF-8 `text`, or `bytes` (not lossless UTF-8, e.g. a binary
+ * multipart upload; `text` is the UTF-8 view the ledgers decode, `base64` the bytes the broker sends).
+ */
+export type TappedBody =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'bytes'; readonly text: string; readonly base64: string }
+
+/** The request side of a Playwright `Request` the WireTap reads its body from. */
+export interface TappedBodySource {
+  postData(): string | null
+  /** Playwright's raw body bytes; a structural double without it is read through `postData()` (lossy bytes refused). */
+  postDataBuffer?(): Buffer | null
+}
+
+/** Methods whose request carries no body by RFC 9110 semantics (a stray body is still forwarded when present). */
+const BODYLESS_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/** A request that declares a body (`content-type`, or a non-zero `content-length`) on a body-bearing method. */
+function declaresBody(method: string, headers: Readonly<Record<string, string>>): boolean {
+  if (BODYLESS_METHODS.has(method)) return false
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase()
+    if (lower === 'content-type' && value.trim() !== '') return true
+    if (lower === 'content-length' && /^\s*[0-9]+\s*$/.test(value) && Number(value) > 0) return true
+  }
+  return false
+}
+
+/**
+ * Read the request body Chromium exposes, losslessly. `unavailable` (fail closed): the request declares a body that
+ * Chromium does not expose (a streamed / blob upload), or only a lossy UTF-8 decode of non-UTF-8 bytes is readable.
+ */
+export function tappedBodyOf(
+  method: string,
+  headers: Readonly<Record<string, string>>,
+  source: TappedBodySource,
+): TappedBody | { readonly kind: 'unavailable' } {
+  const text = source.postData()
+  const bytes = typeof source.postDataBuffer === 'function' ? source.postDataBuffer() : null
+  if (bytes !== null && bytes.length > 0) {
+    const utf8 = bytes.toString('utf8')
+    return Buffer.from(utf8, 'utf8').equals(bytes)
+      ? { kind: 'text', text: utf8 }
+      : { kind: 'bytes', text: utf8, base64: bytes.toString('base64') }
+  }
+  if (text !== null && text !== '') {
+    // Without the raw bytes a replacement character means Chromium's decode already lost them.
+    return text.includes('\uFFFD') ? { kind: 'unavailable' } : { kind: 'text', text }
+  }
+  return declaresBody(method, headers) ? { kind: 'unavailable' } : { kind: 'none' }
+}
+
+/** The UTF-8 view of a tapped body (`null` when the request carried none). */
+export function tappedBodyText(body: TappedBody): string | null {
+  return body.kind === 'none' ? null : body.text
+}
+
+/** The broker request body fields of a tapped body: the exact bytes, never a re-encoded decode. */
+export function brokerBodyFieldsOf(
+  body: TappedBody,
+): { readonly body?: string; readonly bodyBase64?: string } {
+  switch (body.kind) {
+    case 'none':
+      return {}
+    case 'text':
+      return { body: body.text }
+    case 'bytes':
+      return { bodyBase64: body.base64 }
+    default:
+      return assertNever(body, 'TappedBody')
+  }
+}
+
+/** RFC 9111 §5.2 `Cache-Control` as a lower-cased name -> value map (quoted-string unquoted; first occurrence wins). */
+function cacheControlDirectives(value: string): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const part of value.split(',')) {
+    const eq = part.indexOf('=')
+    const name = (eq < 0 ? part : part.slice(0, eq)).trim().toLowerCase()
+    if (!name || out.has(name)) continue
+    const raw = eq < 0 ? '' : part.slice(eq + 1).trim()
+    out.set(name, raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw)
+  }
+  return out
+}
+
+/** `Cache-Control` admits cross-visit reuse: `immutable`, or `public` + positive `max-age`, never private / no-store. */
+export function isImmutableCacheControl(value: string): boolean {
+  if (!value) return false
+  const directives = cacheControlDirectives(value)
+  if (directives.has('private') || directives.has('no-store') || directives.has('no-cache')) return false
+  if (directives.has('immutable')) return true
+  // RFC 9111 §1.2.2 delta-seconds: ASCII digits only (no sign, exponent, or fraction).
+  const maxAge = directives.get('max-age') ?? ''
+  return directives.has('public') && /^[0-9]+$/.test(maxAge) && Number(maxAge) > 0
+}
+
+/** `Vary` names a canonical credential header (or `*`): the representation is per-principal and never replayable. */
+export function variesOnCredentials(value: string): boolean {
+  return value
+    .toLowerCase()
+    .split(',')
+    .some(v => v.trim() === '*' || CREDENTIAL_HEADERS.has(v.trim()))
+}

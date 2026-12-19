@@ -382,23 +382,18 @@ export function recordPreparedExchange(
   // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
   const resHeaders: Readonly<Record<string, string>> = res.headers ?? {}
   const resBody = typeof res.body === 'string' ? res.body : ''
-  const seq = ++state.seq
-  const exchangeId =
-    resHeaders[EXCHANGE_ID_HEADER] ?? hostMintedExchangeId(core.runId, state, `x${seq}`)
   const pInfo = personaInfoOf(core, persona)
   const attested = res.credentialFingerprint
   const credFp = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
-
-  attributeCanaryMints(state.canaries, usedHandles, {
-    ...pInfo,
+  const committed = commitRoundExchange(core, state, {
+    recorderExchangeId: resHeaders[EXCHANGE_ID_HEADER] ?? null,
     persona,
-    exchangeId,
-    seq,
+    usedHandles,
     status: res.status,
-    ...(rawReq.role ? { roleTag: rawReq.role } : {}),
-  })
-
-  const recorded: RecordedRoundExchange = {
+    roleTag: rawReq.role ?? null,
+    sentOrder: sent.sentOrder,
+    doneOrder: sent.doneOrder,
+    build: ({ exchangeId, seq }) => ({
     exchangeId,
     seq,
     origin: resolvedUrl.origin,
@@ -426,10 +421,62 @@ export function recordPreparedExchange(
     credentialFingerprint: credFp,
     ...(rawReq.role ? { roleTag: rawReq.role } : {}),
     usedHandles: [...usedHandles],
-  }
-  rememberProveWireBody(recorded, p.resolvedWireBody)
-  recordHostOrder(state, exchangeId, sent.sentOrder, sent.doneOrder)
+    }),
+  })
+  rememberProveWireBody(committed, p.resolvedWireBody)
+  return committed
+}
+
+/** One answered hop as {@link commitRoundExchange} commits it (`kovo.http` hop or a round-bound live page hop). */
+export interface RoundExchangeCommit {
+  /** The run recorder's id of the exchange (host fact log), else the round mints one from its `seq`. */
+  readonly recorderExchangeId: string | null
+  readonly persona: string
+  readonly usedHandles: ReadonlySet<string>
+  readonly status: number
+  readonly roleTag: string | null
+  /** BH83 host order: handed to the transport / response landed (ticks of the round's one host order ledger). */
+  readonly sentOrder: number
+  readonly doneOrder: number
+  readonly build: (stamp: { readonly exchangeId: string; readonly seq: number }) => RecordedRoundExchange
+}
+
+/** Listeners of a round's jar rotations (round-scoped: they die with their `RoundState`). */
+const JAR_ROTATION_LISTENERS = new WeakMap<RoundState, Set<(origin: string) => void>>()
+
+/** Subscribe to every committed round exchange whose response rotated a jar (`Set-Cookie`); returns unsubscribe. */
+export function onRoundJarRotated(state: RoundState, listener: (origin: string) => void): () => void {
+  let listeners = JAR_ROTATION_LISTENERS.get(state)
+  if (listeners === undefined) JAR_ROTATION_LISTENERS.set(state, (listeners = new Set()))
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+
+/**
+ * THE round exchange ledger commit shared by every channel that records into a round (`kovo.http` hops and round-bound
+ * live page hops): one `seq`, one exchange id, canary attribution, host order, the ledger append, then jar-rotation
+ * listeners (a round-bound page re-mirrors the round jar the hop rotated).
+ */
+export function commitRoundExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  c: RoundExchangeCommit,
+): RecordedRoundExchange {
+  const seq = ++state.seq
+  const exchangeId = c.recorderExchangeId ?? hostMintedExchangeId(core.runId, state, `x${seq}`)
+  attributeCanaryMints(state.canaries, c.usedHandles, {
+    ...personaInfoOf(core, c.persona),
+    persona: c.persona,
+    exchangeId,
+    seq,
+    status: c.status,
+    ...(c.roleTag !== null ? { roleTag: c.roleTag } : {}),
+  })
+  const recorded = c.build({ exchangeId, seq })
+  recordHostOrder(state, exchangeId, c.sentOrder, c.doneOrder)
   state.exchanges.push(recorded)
+  const rotated = Object.keys(recorded.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
+  if (rotated) for (const listener of [...(JAR_ROTATION_LISTENERS.get(state) ?? [])]) listener(recorded.origin)
   return recorded
 }
 

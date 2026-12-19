@@ -55,7 +55,17 @@ import {
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import type { PlaywrightContext } from './scoped-browser-types.ts'
-import { installWireTap, type WireTapContext, type WireTapSite } from './wire-tap.ts'
+import {
+  installWireTap,
+  type BrowserHopQuiesce,
+  type BrowserQuiesceOf,
+  type WireTapContext,
+  type WireTapSite,
+} from './wire-tap.ts'
+import { isStaticResourceType } from './wire-tap-resource-types.ts'
+import { admitVisitSecrets } from './wire-tap-page-response.ts'
+import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
+import { openCdpEventSession } from './subresource-initiator-tally.ts'
 import { bindRootDocumentPage, isTopLevelDocumentExchange } from './wire-tap-document-load.ts'
 import {
   deniesOrigin,
@@ -71,6 +81,8 @@ import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 const LIVE_NAV_ROOT_ATTEMPT_RECORDED = 'coding_prove.live_nav.root_attempt_recorded'
 /** Run event: the lease's CDP navigation-request listener never attached (every root attempt stays `unattested`). */
 const LIVE_NAV_CDP_UNAVAILABLE = 'coding_prove.live_nav.cdp_unavailable'
+/** Run event: the root page's CDP session never disabled Chromium's HTTP cache (the WireTap still strips validators). */
+const LIVE_CACHE_DISABLE_UNAVAILABLE = 'coding_prove.live_page.cache_disable_unavailable'
 
 /** The last script-requested, scope-checked navigation: the WireTap's page origin and read-only primary href. */
 interface LiveNavigation {
@@ -120,6 +132,21 @@ function tapContextOf(context: BrowserContext, entry: LiveEntryCustody): WireTap
     addCookies: cookies => context.addCookies(cookies),
     clearCookies: filter => context.clearCookies(filter),
   }
+}
+
+/**
+ * B4: disable Chromium's HTTP cache on the root page (`Network.setCacheDisabled`), so every page load reaches the
+ * WireTap and the target answers it in full. `unavailable`: the page exposes no CDP session.
+ */
+async function disableHttpCache(
+  context: unknown,
+  page: unknown,
+): Promise<{ readonly kind: 'disabled' } | { readonly kind: 'unavailable'; readonly reason: string }> {
+  const session = await openCdpEventSession(context, page)
+  if (session === null) return { kind: 'unavailable', reason: 'page_exposes_no_cdp_session' }
+  await session.send('Network.enable')
+  await session.send('Network.setCacheDisabled', { cacheDisabled: true })
+  return { kind: 'disabled' }
 }
 
 /**
@@ -184,9 +211,20 @@ export async function openIsolatedLivePage(
     },
     url => navRequests.requestedOf(url),
   )
-  // The arm's forked jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline
-  // on first use and never shared with a sibling arm.
-  const jarSession = `lp_${randomBytes(12).toString('hex')}`
+  // A `lease` jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline on first
+  // use and never shared with a sibling arm. A `round` jar: the round's own session handle (the round releases it).
+  const round = req.jar.jar === 'round' ? req.jar.tap : null
+  const jarSession = round !== null ? round.scopeRef : `lp_${randomBytes(12).toString('hex')}`
+  // A round-bound hop's send tick, keyed by the hop's own admission object (one fresh object per hop).
+  const sentTicks = new WeakMap<BrowserHopQuiesce, number>()
+  // The broker assignment each origin's hops were keyed under (a round lease's worker), for round-jar re-mirroring.
+  const hopAssignments = new Map<string, string | undefined>()
+  const quiesceOf: BrowserQuiesceOf = async origin => {
+    const admitted: BrowserHopQuiesce = { ...(await req.quiesceOf(origin)) }
+    hopAssignments.set(origin, admitted.kind === 'round_lease' ? admitted.hold.workerId : undefined)
+    if (round !== null) sentTicks.set(admitted, round.tick())
+    return admitted
+  }
   const entry = openLiveEntryCustody(
     jarSession,
     req.entry,
@@ -213,9 +251,11 @@ export async function openIsolatedLivePage(
   const closed = new Promise<void>(resolve => {
     markClosed = resolve
   })
+  let unsubscribeRound: () => void = () => undefined
   const close = (): Promise<void> =>
     (teardown ??= (async () => {
       signal.removeEventListener('abort', onAbort)
+      unsubscribeRound()
       await witness.sealBeforeClose()
       lifetime.abort(new DOMException('live page closed', 'AbortError'))
       wireVault.clear()
@@ -225,8 +265,8 @@ export async function openIsolatedLivePage(
         await context?.close().catch(() => undefined)
         await browser.close().catch(() => undefined)
         await proxy.close().catch(() => undefined)
-        // After the context is gone, so no in-flight hop can re-mint the arm's jar.
-        host.broker.releaseRoundSessionJar(jarRunId, jarSession)
+        // After the context is gone, so no in-flight hop can re-mint the arm's jar (a round jar is the round's).
+        if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
         markClosed()
       }
     })())
@@ -256,7 +296,7 @@ export async function openIsolatedLivePage(
       persona: req.persona ?? undefined,
       validatedFetch: null,
       brokerScope: { runId: req.runId ?? undefined, session: jarSession },
-      quiesceOf: req.quiesceOf,
+      quiesceOf,
       requestGuard: req.requestGuard,
       secrets,
       timeoutMs: resolveVisitTimeoutMs({}),
@@ -271,6 +311,13 @@ export async function openIsolatedLivePage(
         const exchange = event.exchange
         if (exchange === null || event.assetHydration) return
         const exchangeRef = req.onExchange?.(exchange) ?? null
+        // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
+        const sentOrder = event.hop.admission === null ? undefined : sentTicks.get(event.hop.admission)
+        if (round !== null && !isStaticResourceType(record.resourceType) && sentOrder !== undefined) {
+          const { method, resourceType, headers, body } = event.hop
+          const request = { method, resourceType, headers, body }
+          round.commit({ url: event.url, request, exchange, exchangeRef, sentOrder, doneOrder: round.tick() })
+        }
         if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {
           witness.noteRootDocument(event.url.href, exchange.status)
           navLedger.noteRootDocumentResponse()
@@ -435,6 +482,41 @@ export async function openIsolatedLivePage(
           reason: cdp.reason,
         },
       )
+    const cache = await disableHttpCache(context, rootPage).catch(
+      (err: unknown) =>
+        ({ kind: 'unavailable', reason: err instanceof Error ? err.message : String(err) }) as const,
+    )
+    if (cache.kind === 'unavailable')
+      storage?.event(req.runId, LIVE_CACHE_DISABLE_UNAVAILABLE, 'Live page HTTP cache not disabled.', {
+        reason: cache.reason,
+      })
+    if (round !== null) {
+      const ctx = context
+      // A round `kovo.http` hop rotated the shared round jar: the page observes the same non-HttpOnly cookies.
+      unsubscribeRound = round.onJarRotated(origin => {
+        if (!hopAssignments.has(origin)) return
+        const assignmentId = hopAssignments.get(origin)
+        const cookies = host.broker.sessionCookiesForBrowser(
+          {
+            ...(req.persona !== null ? { persona: req.persona } : {}),
+            ...(req.runId !== null ? { runId: req.runId } : {}),
+            ...(assignmentId !== undefined ? { assignmentId } : {}),
+            session: jarSession,
+          },
+          origin,
+        )
+        admitVisitSecrets(
+          secrets,
+          cookies
+            .filter(c => c.value.length >= 6)
+            .map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })),
+        )
+        const seeded = cookies.flatMap(
+          c => toPlaywrightSeedCookie({ ...alignSeedCookieDomain(c, origin), httpOnly: false }, origin) ?? [],
+        )
+        if (seeded.length > 0) ctx.addCookies(seeded).catch((error: unknown) => latch.record(error))
+      })
+    }
     rootPage.on('framenavigated', frame => {
       if (frame !== rootPage.mainFrame()) return
       navLedger.noteRootFrameNavigated()

@@ -419,6 +419,7 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: nonces,
       entry: { kind: 'navigate' },
+      jar: { jar: 'lease' },
     })
   }
 

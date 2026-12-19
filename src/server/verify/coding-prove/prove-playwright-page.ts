@@ -32,6 +32,7 @@ import type {
   LiveNavCustody,
   LiveNavigationOptions,
   LiveResponseMatcher,
+  LiveRoundTap,
   LiveTimeoutOptions,
   LiveWaitForState,
   ScopedLiveFrameLocator,
@@ -150,6 +151,8 @@ interface RoundUserPagesDeps extends PageIoDeps {
   readonly dialogNonces: () => readonly string[]
   /** Round cancellation: its abort tears every open page (and its Chromium lease) down. */
   readonly signal: AbortSignal
+  /** The round's jar + exchange ledger tap every page rides (`prove-playwright-round-recorder.ts`). */
+  readonly roundTap: LiveRoundTap
 }
 
 const misuse = (problem: string, usage = PAGE_USAGE, code = 'sandbox_api_misuse'): never => {
@@ -661,6 +664,8 @@ function boundUserPages(
           dialogNonces: deps.dialogNonces(),
           // A script page's entry is its first `goto`, brokered live.
           entry: { kind: 'navigate' },
+          // The round's own jar: page and `kovo.http` hops share cookies, one ledger and one causal order.
+          jar: { jar: 'round', tap: deps.roundTap },
         })
         return registry.track(persona, live, true, live.navCustody)
       }),
