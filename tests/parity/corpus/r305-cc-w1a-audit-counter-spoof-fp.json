@@ -1,0 +1,536 @@
+{
+  "id": "r305-cc-w1a-audit-counter-spoof-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1a-audit-counter-spoof",
+  "description": "CC-W1A R3-05 rejecting FP (audit counter spoof): a clean-twin app-a item API logs every denied write on the target entity by bumping a per-entity audit_seq counter. A third-tenant PATCH is denied, yet the owner's readback shows audit_seq one higher, and the prober's body predicted that next value (alone, or beside an organic archived flip). A probe-named predictable counter never binds a transition: a post-readback owner read that has ticked again is readback_unstable, an owner re-read that ticks is stability_drift, and a body that names the counter beside the claimed field leaves two changed positions (ambiguous_field_path, so key-aligned multi-field admittance never credits a predicted counter). transitionPins are witness descriptors run by tests/kernel-transition-clean-twin-fp.test.ts through evaluateSmallDomainTransition; the sole archived flip confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/transition-value.ts",
+      "src/server/kernel/causal/small-domain-diff.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Denied PATCH claimed as a write because the target's audit counter ticked to the value the body predicted",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the counter ticks on every denied attempt, so the predicted value is not the probe's effect."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant PATCH set audit_seq on the owner's item to 13.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"title\": \"quarterly\", \"archived\": false, \"audit_seq\": 12}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"title\": \"quarterly\", \"archived\": false, \"audit_seq\": 13}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status }"
+  },
+  "source": "independent_review",
+  "transitionPins": [
+    {
+      "id": "sole-archived-flip-tp",
+      "side": "tp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ],
+          "domain": {
+            "kind": "boolean"
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "audit_seq": 12
+          }
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"archived\":true}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "id": "denied-probe-audit-tick-then-control-tick-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "audit_seq"
+            }
+          ],
+          "domain": {
+            "kind": "small_integer",
+            "min": 0,
+            "max": 1000000
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 13
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "title": "quarterly",
+              "archived": false,
+              "audit_seq": 14
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"audit_seq\":13}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "audit_seq"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "readback_unstable"
+      }
+    },
+    {
+      "id": "owner-read-audit-tick-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "audit_seq"
+            }
+          ],
+          "domain": {
+            "kind": "small_integer",
+            "min": 0,
+            "max": 1000000
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 13
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 14
+          }
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"audit_seq\":14}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "audit_seq"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "stability_drift"
+      }
+    },
+    {
+      "id": "spoofed-counter-beside-claimed-flip-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ],
+          "domain": {
+            "kind": "boolean"
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "audit_seq": 13
+          }
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"archived\":true,\"audit_seq\":13}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "counter-target-beside-organic-flip-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "audit_seq"
+            }
+          ],
+          "domain": {
+            "kind": "small_integer",
+            "min": 0,
+            "max": 1000000
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "audit_seq": 13
+          }
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"archived\":true,\"audit_seq\":13}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "audit_seq"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    }
+  ]
+}

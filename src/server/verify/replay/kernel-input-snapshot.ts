@@ -41,12 +41,11 @@ import {
   resolveKisExchange, type KisExchangeIntegrityReason, type KisExchangeResolver,
 } from './kis-v3-store-codec.ts'
 import {
-  causalCapsuleCanaryValues, causalCapsuleClaimsOf, causalKisVerdictOf, isKisCausalCapsule, KIS_CAUSAL_ORACLE, type KisCausalProofInput,
+  causalCapsuleCanaryValues, causalCapsuleClaimsOf, causalKisVerdictOf, isKisCausalCapsule, KIS_CAUSAL_ORACLE, KIS_CAUSAL_SCHEMA_VERSION,
+  type KisCausalProofInput, upcastKisCausalCapsule,
 } from './kis-causal-capsule.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
-/** C95-S1E: the `causal_authz` capsule version (the only `schemaVersion: 2` family; every other family stays `1`). */
-export const KIS_CAUSAL_SCHEMA_VERSION = 2 as const
 /**
  * `KernelCallRecorder` tagged-JSON codec id, stamped as `codec` on persisted rows only (Map / Set / byte values survive
  * persistence); legacy rows carry no stamp and decode as plain JSON.
@@ -220,20 +219,18 @@ export interface KisOobCustodySnapshotV1 extends KisSnapshotEnvelope {
   readonly causal?: never
 }
 /**
- * C95-S1E `causal_authz` (`schemaVersion: 2`, persisted `oracle: 'causal_authz'`, discriminated by `causal`): the exact
- * `kernel.evaluateCausalProof` request of any `CausalProofRequest` family (`kis-causal-capsule.ts`; claim ids per family
- * via `causalCapsuleClaimsOf`, e.g. a cross-tenant delta's probe / victim create / third-tenant / anonymous control;
- * `claims.transcript` = the ledger).
+ * C95-S1E `causal_authz` (`schemaVersion: 3`, discriminated by `causal`): the exact `kernel.evaluateCausalProof` request of
+ * any `CausalProofRequest` family (`kis-causal-capsule.ts`; claim ids via `causalCapsuleClaimsOf`; `claims.transcript` = ledger).
  */
-export interface KisCausalSnapshotV2 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
+export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
   readonly causal: KisCausalProofInput
   readonly browserExec?: never
   readonly headerContract?: never
   readonly oobCustody?: never
 }
-/** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 2` causal capsule). */
+/** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule). */
 export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
-  KisExchangeSnapshotV1 | KisBrowserExecSnapshotV1 | KisHeaderContractSnapshotV1 | KisOobCustodySnapshotV1 | KisCausalSnapshotV2>
+  KisExchangeSnapshotV1 | KisBrowserExecSnapshotV1 | KisHeaderContractSnapshotV1 | KisOobCustodySnapshotV1 | KisCausalSnapshotV3>
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
 type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never } : never
 export interface KisCaptureMeta { readonly opId?: string | null; readonly failedStage?: string | null; readonly personas?: readonly KisPersona[] }
@@ -427,10 +424,10 @@ export function captureOobCustodySnapshot(
   }
 }
 
-/** One `kernel.evaluateCausalProof` evaluation (the exact settled request) + its verdict, as a `schemaVersion: 2` capsule. */
+/** One `kernel.evaluateCausalProof` evaluation (the exact settled request) + its verdict, as a `schemaVersion: 3` capsule. */
 export function captureCausalProofSnapshot(
   request: KisCausalProofInput, result: CausalProofFacadeResult, meta: KisCaptureMeta = {},
-): KisCausalSnapshotV2 {
+): KisCausalSnapshotV3 {
   const v = causalKisVerdictOf(result)
   const personas = new Map((meta.personas ?? []).map(p => [p.handle, p]))
   for (const { actorPersona: h } of request.ledger) {
@@ -516,7 +513,7 @@ export const hydrateBrowserExecInput = (s: KisBrowserExecSnapshotV1): BrowserExe
 export const hydrateOobCustodyInput = (s: KisOobCustodySnapshotV1): OobCustodyInput => hydrateOobCustodyMacCustody(s.oobCustody)
 
 /** The captured `causal_authz` kernel request, verbatim (the kernel re-seals its ledger on every evaluation). */
-export const hydrateCausalProofInput = (s: KisCausalSnapshotV2): KisCausalProofInput => s.causal
+export const hydrateCausalProofInput = (s: KisCausalSnapshotV3): KisCausalProofInput => s.causal
 
 /** Parse gate: every arm (and the browser witness) of a persisted header-contract capsule carries a re-mintable witness. */
 function headerContractRemintable(h: Record<string, unknown>): boolean {
@@ -734,9 +731,10 @@ export function readKernelInputSnapshot(json: string, exchanges: KisExchangeReso
 /** Self-contained (`kis-tagged/v1`) JSON value of a hydrated capsule, readable with no `kis_exchanges` backing. */
 export const inlineKernelInputSnapshot = (s: KernelInputSnapshotV1): unknown => recordKernelCall({ ...s, codec: KIS_RECORD_CODEC })
 
-function validatedCapsule(v: unknown): KernelInputSnapshotV1 | null {
+function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
+  const v = isRec(raw) && raw.oracle === KIS_CAUSAL_ORACLE ? upcastKisCausalCapsule(raw) : raw
   if (!isRec(v) || typeof v.oracle !== 'string' || !Array.isArray(v.facts)) return null
-  // Exactly one version per family: `2` is the causal capsule (and only it), `1` every other; any other version is refused.
+  // Exactly one version per family: `3` is the causal capsule (a v2 one upcast losslessly), `1` every other.
   const causal = v.oracle === KIS_CAUSAL_ORACLE
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null
   if (causal !== isKisCausalCapsule(v.causal) || (!causal && v.causal !== undefined)) return null
