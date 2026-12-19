@@ -196,7 +196,8 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   return Object.freeze({ ...slots, all: Object.freeze(users) })
 }
 
-const USER_USAGE = "const user = kovo.user(kovo.personas[i].id) (a kovo.personas id, 'anonymous' included)"
+const USER_USAGE =
+  "const user = kovo.user(kovo.personas[i].id) (a kovo.personas id, 'anonymous' included)"
 
 /** `kovo.user(id)`: the `kovo.users` entry of a `kovo.personas` id; an unknown id fails fast with the known ids. */
 export function kovoUserApi(users: KovoUsers): (id: unknown) => SandboxUser {
