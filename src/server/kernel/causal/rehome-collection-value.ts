@@ -27,8 +27,9 @@
  *    owner's own read, e.g. opening an unread item, can drop it from a view).
  *  - `collection_birth` (a removal's dual): the probe mints a first-sight child that joins the owner's listing exactly
  *    (`before === reRead`, `after === before + child`, shaped like a member) in a write-quiet, broker-quiesced window;
- *    the probe names the owner's parent at its JSON FK, its unissued-FK twin is refused, the prober's listing read is
- *    denied, and the third tenant is neither the prober nor the owner (else `2t_shared_workspace_ambiguous`).
+ *    the probe names the owner's parent at its JSON FK, its unissued-FK twin is refused, every listing read addresses
+ *    the parent at its item path slot (no unrelated aggregate stands in for it), the prober's listing read is denied,
+ *    and the third tenant is neither the prober nor the owner (else `2t_shared_workspace_ambiguous`).
  * The move ADT and its arm helpers live in the import-free leaf `./rehome-move.ts`, so the sealer and
  * `./transition-value.ts` name it without closing a file cycle through this module's sealed-read imports.
  */
@@ -55,6 +56,7 @@ import {
   type EntityHandle,
 } from './entity-binding.ts'
 import { assessEntityRequestCustody } from './entity-request-custody.ts'
+import { bindsServerMintedHandleAtSlot } from './entity-slot-codec.ts'
 import type { SmallDomainTransitionEffect } from './evaluator-helpers.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
 import { codecDocumentOf, ownerRead, sealedRequestBody } from './sealed-owner-read.ts'
@@ -195,6 +197,7 @@ export type RehomeReject =
   | 'birth_not_exact'
   | 'birth_shape_mismatch'
   | 'birth_fk_unbound'
+  | 'birth_listing_parent_unbound'
   | 'birth_parent_not_intact'
 
 export type RehomeResult =
@@ -675,6 +678,10 @@ function judgeBirth(
   parent: EntityBinding,
   reads: readonly CustodyArm[],
 ): RehomeResult {
+  // 2T-1 binds to the collection the probe writes into: every listing arm addresses the parent at its item path slot.
+  const listings = [m.listingBefore, m.listingReRead, m.listingAfter, m.proberListing]
+  if (!listings.every(arm => bindsServerMintedHandleAtSlot(p, e.create, arm, parent.handle).ok))
+    return no('birth_listing_parent_unbound')
   if (!wireDenied(p, m.proberListing)) return no('collection_shared_with_prober')
   const ctrl = e.outsider.ctrl
   if (onPrincipal(p, probe, ctrl) || onPrincipal(p, e.create, ctrl))
