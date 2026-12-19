@@ -275,10 +275,18 @@ describe('firstSight auto-binding (pure)', () => {
       status: 'ambiguous',
       reason: 'multi_slot',
     })
-    // An owner request whose address surface is undecidable (a JSON body under no declared media type) may have
-    // carried the id: the kernel reads it as unreadable, so nothing binds.
-    const undeclared = { ...ownerCreate(), rawRequestHeaders: {} }
+    // An owner request whose address surface is undecidable (a non-JSON-container body under no declared media type)
+    // may have carried the id: the kernel reads it as unreadable, so nothing binds.
+    const undeclared = {
+      ...ownerCreate(),
+      rawRequestHeaders: {},
+      requestBody: 'body=a',
+      rawRequestBody: 'body=a',
+    }
     assert.deepEqual(infer([undeclared, probeOf()]), { status: 'none', reason: 'unreadable_plane' })
+    // OB-W2A prep 6: an undeclared complete JSON object reads as JSON, so it binds exactly as the declared create.
+    const undeclaredJson = { ...ownerCreate(), rawRequestHeaders: {} }
+    assert.deepEqual(infer([undeclaredJson, probeOf()]), infer([ownerCreate(), probeOf()]))
     // A prior ledger the host clock cannot strictly order fails closed inside the kernel's firstSight.
     const round = [ownerCreate(), ex({ exchangeId: 'list', actorPersona: 'org_a' }), probeOf()]
     const log = factLogOf(round)
