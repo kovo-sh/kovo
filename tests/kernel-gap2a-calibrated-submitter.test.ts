@@ -15,7 +15,7 @@ import {
   type SmallDomainOwnerRead,
   type SmallDomainProbeIntent,
   type SmallDomainTransitionWitness,
-} from '../src/server/kernel/causal/delta-witness.ts'
+} from '../src/server/kernel/causal/transition-value.ts'
 import type { CodecDocument, CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { decodeHtmlFormDocument } from '../src/server/kernel/causal/html-form-document.ts'
 

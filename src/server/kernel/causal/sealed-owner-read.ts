@@ -9,7 +9,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
-import type { SmallDomainOwnerRead } from './delta-witness.ts'
+import type { SmallDomainOwnerRead } from './transition-value.ts'
 import type { CodecDocument } from './entity-binding.ts'
 import { probeBodyCodecOf, type ProbeBodyCodec } from './form-request-body.ts'
 import { decodeHtmlFormDocument } from './html-form-document.ts'

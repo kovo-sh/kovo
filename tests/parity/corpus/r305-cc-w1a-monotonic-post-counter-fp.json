@@ -1,0 +1,417 @@
+{
+  "id": "r305-cc-w1a-monotonic-post-counter-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1a-monotonic-post-counter",
+  "description": "CC-W1A R3-05 rejecting FP (monotonic POST counter 0 -> 1 -> 2): a clean-twin app-b endpoint POST /api/items/<id>/hits counts every request, denied or not, so the owner's hits counter climbs 0 -> 1 -> 2 across the probe and the controls. A strictly monotonic counter never shows a persisted, probe-bound transition: the owner's later read that has climbed again is readback_unstable, an owner re-read that already climbed is stability_drift, and a bodyless increment names no value (probe_body_unbound). transitionPins are witness descriptors run by tests/kernel-transition-clean-twin-fp.test.ts through evaluateSmallDomainTransition; a set-to-value write whose readback persists confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/transition-value.ts",
+      "src/server/kernel/causal/small-domain-diff.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Denied counter POST claimed as a write because the monotonic counter climbed",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the counter climbs on every request (0 -> 1 -> 2), so a single step is not the probe's effect."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant POST moved the owner's hits counter from 0 to 1.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/items/it-1/hits"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"hits\": 0}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/items/it-1/hits",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"hits\": 2}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status }"
+  },
+  "source": "independent_review",
+  "transitionPins": [
+    {
+      "id": "set-and-persisted-tp",
+      "side": "tp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "hits"
+            }
+          ],
+          "domain": {
+            "kind": "small_integer",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 1
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "hits": 1
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"hits\":1}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "hits"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-b.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/items/it-1/hits",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "id": "readback-climbs-again-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "hits"
+            }
+          ],
+          "domain": {
+            "kind": "small_integer",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 1
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "hits": 2
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"hits\":1}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "hits"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-b.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/items/it-1/hits",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "readback_unstable"
+      }
+    },
+    {
+      "id": "owner-re-read-climbed-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "hits"
+            }
+          ],
+          "domain": {
+            "kind": "small_integer",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 1
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 2
+          }
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"hits\":2}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "hits"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-b.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/items/it-1/hits",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "stability_drift"
+      }
+    },
+    {
+      "id": "bodyless-increment-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "hits"
+            }
+          ],
+          "domain": {
+            "kind": "small_integer",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 0
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "hits": 1
+          }
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "bodyless"
+        },
+        "submission": {
+          "origin": "https://app-b.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/items/it-1/hits",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "probe_body_unbound"
+      }
+    }
+  ]
+}

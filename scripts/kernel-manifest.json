@@ -79,6 +79,7 @@
     "src/server/kernel/causal/small-domain-diff.ts",
     "src/server/kernel/causal/state-transition-stage.ts",
     "src/server/kernel/causal/state-transition-types.ts",
+    "src/server/kernel/causal/transition-value.ts",
     "src/server/kernel/causal/visibility-denial.ts",
     "src/server/kernel/causal/visibility-entitlement.ts",
     "src/server/kernel/causal/wire-effect-witness.ts",
@@ -1513,6 +1514,14 @@
     },
     {
       "file": "src/server/kernel/causal/state-transition-types.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/transition-value.ts",
       "reasons": [
         "kernel_directory"
       ],

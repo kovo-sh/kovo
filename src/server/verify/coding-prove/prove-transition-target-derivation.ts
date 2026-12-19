@@ -17,7 +17,8 @@
  * Key names never select a target: zero, two or more matching positions fail closed. Field walks reuse
  * `positionedLeaves` (`prove-causal-codec-paths.ts`) and re-read through the kernel's own `readCodecPath`.
  */
-import type { HostDeltaMint, SmallDomainTarget } from '../../kernel/causal/delta-witness.ts'
+import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
+import type { SmallDomainTarget } from '../../kernel/causal/transition-value.ts'
 import {
   readCodecPath,
   type CodecDocument,

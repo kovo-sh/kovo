@@ -21,7 +21,7 @@
  *    listing's path plus the entity's handle (`removesMember`); a probe expressing no removal never owns the drop (an
  *    owner's own read, e.g. opening an unread item, can drop it from a view).
  * The move ADT and its arm helpers live in the import-free leaf `./rehome-move.ts`, so the sealer and
- * `./delta-witness.ts` name it without closing a file cycle through this module's sealed-read imports.
+ * `./transition-value.ts` name it without closing a file cycle through this module's sealed-read imports.
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { ObligationResult } from '../primitives/obligation-types.ts'
@@ -31,7 +31,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
-import type { SmallDomainOwnerRead } from './delta-witness.ts'
+import type { SmallDomainOwnerRead } from './transition-value.ts'
 import {
   bindCreatedEntity,
   entityBoundAt,

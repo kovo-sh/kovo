@@ -17,7 +17,7 @@ import {
   type SmallDomainTransitionEffect,
 } from '../evaluator.ts'
 import type { CredentialStanding } from '../credential-custody.ts'
-import type { SmallDomainTarget } from '../delta-witness.ts'
+import type { SmallDomainTarget } from '../transition-value.ts'
 import type { EntityOrigin } from '../evaluator-helpers.ts'
 import { mapTargetArms, targetLinkArms } from '../linked-existence.ts'
 import {
