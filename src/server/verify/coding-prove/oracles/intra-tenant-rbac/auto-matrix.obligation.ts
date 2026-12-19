@@ -9,7 +9,10 @@ import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from '../../prove-round-state.ts'
 import { autoMatrixRead } from '../../prove-tenancy-settlement.ts'
-import { type AutoMatrixAdoption, settleWithAutoMatrix } from '../../support/auto-matrix-adoption.ts'
+import {
+  type AutoMatrixAdoption,
+  settleWithAutoMatrix,
+} from '../../support/auto-matrix-adoption.ts'
 
 /** An intra-tenant RBAC round's adoption: a read round (its ONE tagged probe a replay-safe read) adopts same-endpoint. */
 function rbacAutoMatrixAdoption(state: RoundState): AutoMatrixAdoption {

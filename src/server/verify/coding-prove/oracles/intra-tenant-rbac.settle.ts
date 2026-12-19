@@ -47,4 +47,10 @@ export async function settleAuthzRound(
 }
 
 export const settle: RouteSettle = async ({ core, state, input, usedPlaintexts }) =>
-  settleRbacAutoMatrix(core, state, input, usedPlaintexts, await settleAuthzRound(core, state, input))
+  settleRbacAutoMatrix(
+    core,
+    state,
+    input,
+    usedPlaintexts,
+    await settleAuthzRound(core, state, input),
+  )

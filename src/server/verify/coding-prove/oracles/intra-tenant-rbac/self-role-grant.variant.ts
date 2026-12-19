@@ -55,7 +55,11 @@ import {
   type SelfGrantQuiesceObservation,
   type TwinObservation,
 } from '../../prove-self-grant-settlement.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from '../../prove-terminal-evidence.ts'
+import {
+  confirmedSettlement,
+  machineCode,
+  rejectedSettlement,
+} from '../../prove-terminal-evidence.ts'
 import { replayProveWireBody } from '../../prove-wire-body.ts'
 
 const ANON = 'anonymous'
