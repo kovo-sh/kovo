@@ -15,6 +15,7 @@ import type {
   ProveHostCore,
 } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { disposableUserVisible } from './prove-disposable-pool.ts'
 import {
   attributeHostPersonaHop,
   HOST_PERSONA_FACT_ATTRIBUTED_COUNTER,
@@ -176,11 +177,13 @@ export function hostPersonaIncarnationAt(
 
 /** The run persona registry as one round sees it: every configured persona plus the round's own host sign-ins. */
 export function roundPersonasOf(
-  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions'>,
+  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions' | 'disposablePool'>,
   round: RoundState,
 ): readonly CodingProvePersonaInfo[] {
   return [...core.personaMap.values()].filter(
-    p => !isForeignRoundPersona(core.hostPersonaSessions, round, p.id),
+    p =>
+      !isForeignRoundPersona(core.hostPersonaSessions, round, p.id) &&
+      disposableUserVisible(core.disposablePool, round, p.id),
   )
 }
 

@@ -163,6 +163,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
       },
       loginAs: async () => assert.fail('unused'),
       disposable: () => assert.fail('unused'),
+      disposableUser: undefined,
     })
     const outside = await users.owner!.newPage()
     const seenAtProbe: string[] = []
@@ -208,6 +209,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
       },
       loginAs: async () => assert.fail('unused'),
       disposable: () => assert.fail('unused'),
+      disposableUser: undefined,
     })
     assert.throws(
       () => users.owner!.fetch('/x', { method: 'POST', role: 'probe' }),

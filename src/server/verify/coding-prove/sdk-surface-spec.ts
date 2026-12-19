@@ -343,6 +343,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`kovo.http`',
     'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`) keeps ONE account for both',
     'rounds and never rotates it on a `429`.',
+    '`kovo.users.disposableUser`: closed registration (no sign-up)? This round\'s vault-custodied pool `KovoUser`',
+    '(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1\'s.',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
@@ -534,6 +536,13 @@ interface KovoUsers {
    * rate-limit proof (\`anti_abuse_parity\`, \`app_stated_limits\`) keeps one account for both rounds: never rotated.
    */
   disposable(): { readonly email: string; readonly password: string }
+  /**
+   * This round's vault pool user (closed registration: operator-provisioned \`round_owned_disposable\` personas): a full
+   * \`KovoUser\` whose credentials never leave the vault, held by this round alone and retired at its end (round 2
+   * rotates to the next pool user; a rate-limit proof keeps round 1's, even after a \`429\`). Never in
+   * \`kovo.personas\` / \`all\`; \`undefined\` when no pool user is configured or left.
+   */
+  readonly disposableUser: KovoUser | undefined
 }
 
 /** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */

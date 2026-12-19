@@ -30,6 +30,7 @@ import {
   writePersonaPlantedRowsFile,
 } from './persona-planted-rows.ts'
 import { loginHeaderTemplates, resolveLoginPersonaExtraHeaders, withLoginEmailCanary } from './vault-login-headers.ts'
+import * as lifecycleFile from './persona-lifecycle-sidecar.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -166,6 +167,7 @@ export function createProjectPersona(
     writePersonaExtraHeadersFile(path, headerTemplates)
     writePersonaRoutingHeadersFile(path, routing)
     writePersonaPlantedRowsFile(path, plantedRows)
+    lifecycleFile.writePersonaLifecycleFile(path, input.lifecycle ?? 'shared')
     const dedupedAllowlist = [...new Set(input.originAllowlist)]
     if (initialBrowserBundle) {
       try {
@@ -193,7 +195,8 @@ export function createProjectPersona(
         createdAt: Date.now(),
       })
     } catch (error) {
-      const sidecars = [`${path}.session`, `${path}.headers`, path + PERSONA_PLANTED_ROWS_SUFFIX]
+      const sidecars = [`${path}.session`, `${path}.headers`, path + PERSONA_PLANTED_ROWS_SUFFIX,
+        path + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX]
       for (const p of [path, ...sidecars]) { try { unlinkSync(p) } catch { /* ignore */ } }
       throw error
     }
@@ -387,6 +390,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
       const plantedSuffix = PERSONA_PLANTED_ROWS_SUFFIX
       try { renameSync(oldBasePath + plantedSuffix, rotatedPath + plantedSuffix) } catch { /* no sidecar */ }
     }
+    lifecycleFile.carryPersonaLifecycleFile(oldBasePath, nextBasePath, input.lifecycle)
     // Invalidate any cached minted session when credentials or login config are updated.
     try { unlinkSync(oldBasePath + '.session') } catch { /* ignore */ }
 
@@ -602,7 +606,8 @@ export function deleteProjectPersona(storage: Store, input: z.output<typeof dele
     }
     storage.boundaryRows.deletePersona(existing.id)
     const basePath = join(kovoCredentialsDir(storage.directory), existing.credentialId)
-    const sidecars = [basePath + '.session', basePath + '.headers', basePath + PERSONA_PLANTED_ROWS_SUFFIX]
+    const sidecars = [basePath + '.session', basePath + '.headers', basePath + PERSONA_PLANTED_ROWS_SUFFIX,
+      basePath + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX]
     for (const p of [basePath, ...sidecars]) { try { unlinkSync(p) } catch { /* ignore */ } }
     removeRetiredPersonaNeedles(basePath)
     storage.event(null, 'persona.deleted', `Removed persona ${existing.handle}.`, { projectId: input.projectId, personaId: existing.id })
@@ -650,6 +655,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
       ...(retired.length > 0 ? { retiredNeedles: retired } : {}),
       ...(routing ? { routingHeaders: routing } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),
+      lifecycle: lifecycleFile.readPersonaLifecycleFile(path),
     }
 
     if (row.authKind === 'login') {

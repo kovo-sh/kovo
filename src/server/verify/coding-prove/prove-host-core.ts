@@ -43,7 +43,6 @@ import { declaredPersonaRank } from './prove-persona-privilege.ts'
 import {
   hostPersonaIncarnationAt,
   hostPersonaSessionSend,
-  isForeignRoundPersona,
   roundPersonasOf,
   type HostPersonaSessions,
 } from './prove-host-persona-sessions.ts'
@@ -117,6 +116,8 @@ export interface CodingProvePersonaInfo {
    * (`{}` = the grant attests none). The only broker-injected persona headers an anonymous / lower-tier replay may carry.
    */
   readonly routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>
+  /** A vault pool user (`kovo.users.disposableUser`, `prove-disposable-pool.ts`); absent = a `shared` persona. */
+  readonly lifecycle?: 'round_owned_disposable'
 }
 
 /** One host-verified source guard anchor (`kovo-run --prove --guard-anchor <relPath:line> --guard-scope <scope>`). */
@@ -392,7 +393,7 @@ export interface ProveHostCore {
   readonly bindWireValue: (value: string) => WireBindingHmac
   /** Run-scoped `persona_login` generation ordinal of `persona` (`<persona>#g<n>`): fresh on every call, never reused. */
   readonly nextHandshakeGenerationOrdinal: (persona: string) => number
-  /** Run-scoped `kovo.users.disposable()` pool: lease ordinals (`d<n>`, never shared by rounds) + retired leases. */
+  /** Run-scoped `kovo.users.disposable()` pool (lease ordinals + retired leases) and the vault pool user slots. */
   readonly disposablePool: DisposableRunPool
   readonly wire: {
     readonly byteBodies: boolean
@@ -454,7 +455,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
       generationOrdinals.set(persona, ordinal + 1)
       return ordinal
     },
-    disposablePool: openDisposableRunPool(),
+    disposablePool: openDisposableRunPool(opts.personas),
   }
 }
 
@@ -595,20 +596,20 @@ export function sandboxPersonasOf(
   return sandboxPersonaViews(roundPersonasOf(core, round))
 }
 
+/** One persona's view: configured metadata plus its declared role rank. */
+export const sandboxPersonaViewOf = (p: CodingProvePersonaInfo): SandboxPersonaView => ({
+  ...{ id: p.id, tenant: p.tenant, role: p.role, authenticated: p.authenticated },
+  ...{ rank: declaredPersonaRank(p), label: p.label ?? null },
+})
+
 /** The ONE persona view projection: `kovo.personas` and the run-shared plane's `personas.json` both render it. */
 export function sandboxPersonaViews(
   personas: Iterable<CodingProvePersonaInfo>,
 ): readonly SandboxPersonaView[] {
-  const configured = [...personas].map(p => {
-    return {
-      id: p.id,
-      tenant: p.tenant,
-      role: p.role,
-      authenticated: p.authenticated,
-      rank: declaredPersonaRank(p),
-      label: p.label ?? null,
-    }
-  })
+  // A vault pool user is never a roster entry: its round alone sees it, as `kovo.users.disposableUser`.
+  const configured = [...personas]
+    .filter(p => p.lifecycle !== 'round_owned_disposable')
+    .map(sandboxPersonaViewOf)
   if (configured.some(p => p.id === ANONYMOUS_PERSONA)) return configured
   return [
     ...configured,
@@ -628,8 +629,8 @@ export function sandboxPersonaViews(
  * live round's) or unauthenticated aliases go on the wire.
  */
 export function dispatchPersonaOf(core: ProveHostCore, round: RoundState, persona: string): string {
-  const visible = (id: string) =>
-    core.personaMap.has(id) && !isForeignRoundPersona(core.hostPersonaSessions, round, id)
+  // The round's own registry view: no foreign round's sign-in, no vault pool user another round holds.
+  const visible = (id: string) => roundPersonasOf(core, round).some(p => p.id === id)
   if (visible(persona)) return persona
   const canonical = canonicalPersonaId(persona)
   if (canonical === ANONYMOUS_PERSONA || visible(canonical)) return canonical
